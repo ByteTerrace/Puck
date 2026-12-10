@@ -63,6 +63,13 @@ public sealed class WorldPickMapBuilder {
         m_materials.Clear();
         m_snapshot = null;
     }
+    /// <summary>Forgets the static mesh draws, which the emission that owns them names again from zero. The instances
+    /// and materials stand: their ordinals and ids are seats (<see cref="Puck.SignedDistance.SdfProgramSegments"/>), so an emission names
+    /// its own over whatever held them, and one no emission names again belongs to nothing drawn.</summary>
+    public void ClearMeshes() {
+        m_meshes.Clear();
+        m_snapshot = null;
+    }
     /// <summary>Names the half-open SDF instance range emitted for one placement or stamped body.</summary>
     /// <param name="first">The first ordinal.</param>
     /// <param name="end">The exclusive end ordinal.</param>

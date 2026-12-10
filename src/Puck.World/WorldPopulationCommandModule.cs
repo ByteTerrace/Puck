@@ -358,6 +358,14 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         ),
         comparisonType: StringComparison.Ordinal
     );
+    // What the composition's emissions cost: how many composed the whole program on the frame thread against how many
+    // segments they emitted and kept, and the seats (instance ordinals and material ids) the segments span.
+    private static string DescribeEmissions(Puck.SdfVm.SdfCompositionFrameSource? composition) {
+        if (composition is null) { return string.Empty; }
+        var segments = composition.Segments;
+
+        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s)), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
+    }
     private string DescribeBudget(CommandContext context) {
         if (context.Principal.Kind != PrincipalKind.Console) {
             var definition = server.ReadView(context: context).Definition;
@@ -367,7 +375,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         }
         var (visibilityBytes, meshAttachmentBytes, glassBytes) = WorldViewBytes();
         var render = ((renderProbe?.Residency is { } node)
-            ? $"program {node.LiveProgramWords}/{node.ProgramWordCapacity} word(s), {node.LiveProgramInstances} instance(s), {node.LiveProgramMaterials} material(s), {node.LiveDynamicTransforms} dynamic slot(s), {node.LiveEmitterFaces} emitter face(s), screen slots {node.ScreenSlots.Resident} resident ({node.ScreenSlots.Emitters} emitter(s), {node.ScreenSlots.Degraded} degraded), {(renderProbe.ProgramBuildsSource?.Invoke() ?? 0)} program build(s), queryStepScale {node.LiveProgramStepScale.ToString(
+            ? $"program {node.LiveProgramWords}/{node.ProgramWordCapacity} word(s), {node.LiveProgramInstances} instance(s), {node.LiveProgramMaterials} material(s), {node.LiveDynamicTransforms} dynamic slot(s), {node.LiveEmitterFaces} emitter face(s), screen slots {node.ScreenSlots.Resident} resident ({node.ScreenSlots.Emitters} emitter(s), {node.ScreenSlots.Degraded} degraded), {(renderProbe.ProgramBuildsSource?.Invoke() ?? 0)} program build(s){DescribeEmissions(composition: renderProbe.Composition)}, queryStepScale{node.LiveProgramStepScale.ToString(
                 format: "G6",
                 provider: CultureInfo.InvariantCulture
             )}{((node.LiveProgramStepScale is > 0f and < 1f)

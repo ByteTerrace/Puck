@@ -97,6 +97,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     // One live registration: the resolved creation, its root source (a placement row — static or attached — OR a body
     // index), and the replay cursor state.
     private sealed class Registration(CreationRig rig) {
+        // The stamp of what the registration emits (EmitSegments), and what it was taken from.
+        public uint EmissionStamp;
+        public int StampedRootSlot = -1;
+        public object? StampedCreation;
+        public object? StampedMotion;
+        public object? StampedLook;
         public CompiledPlacementFrame StaticFrame;
         // The body-rooted stamp's population index, or null for a row-rooted registration. An ATTACHED row leaves this
         // null deliberately: FindBody keys the one-per-body creation-look registration, and an attached row rides a body
@@ -825,32 +831,113 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             if (m_pool[index] is not { } live) {
                 continue;
             }
-
-            var firstInstance = builder.InstanceCount;
-
-            live.Hidden = Isolation.HiddenFor(document: live.Creation.EngineDocument, prototype: live.Creation.Id.Value);
-            // Every instance of one registration is one object (SdfInstanceRange.JoinsPreviousObject), however its moving
-            // parts, text and glass bake, keyed by what the registration is: a body's form by the body and the creation
-            // it wears, a row's by the row, so a registration before it coming or going changes no key.
-            _ = builder.BeginObject(key: ((live.BodyIndex is { } body)
-                ? WorldPlacementStamper.ObjectKey(id: live.Creation.Id.Value, kind: (live.GuessLayer ? "guess" : "body"), ordinal: body)
-                : WorldPlacementStamper.ObjectKey(id: live.Row?.Id, kind: "row", ordinal: 0L)));
-            EmitOne(
-                builder: builder,
-                colors: colors,
-                live: live,
-                picks: picks,
-                rootSlot: (slotBase + RootSlotOffset(index: index)),
-                screenMaterials: CarriedScreenMaterials(live: live, screens: screens),
-                textCatalog: textCatalog
-            );
-            _ = builder.EndObject();
-            picks?.Instances(first: firstInstance, end: builder.InstanceCount, target: live.PickTarget);
+            EmitRegistration(builder: builder, colors: colors, live: live, picks: picks, rootSlot: (slotBase + RootSlotOffset(index: index)), screens: screens, textCatalog: textCatalog);
         }
         Rigid.Emit(builder, colors, (slotBase + ArticulatedSlotCount), textCatalog, (picks ?? new WorldPickMapBuilder()), Isolation);
         m_volumesDirty = true;
         // The isolation may have hidden other shapes, which each registration's volumes follow at its next visit.
         m_wakeAll = true;
+    }
+    /// <summary>The segment key of the rigid catalogue's templates (<see cref="EmitSegments"/>); a registration's is its
+    /// pool index, never negative.</summary>
+    public const long RigidSegment = -1L;
+    // The stamps handed out (Registration.EmissionStamp): none is handed out twice.
+    private uint m_emissionStamps;
+    // The rigid templates' stamp, and the slot and catalogue serial (WorldRigidAssets.TakeEmissionSerial) it was taken from.
+    private uint m_rigidStamp;
+    private int m_rigidStampedSlot = -1;
+    private long m_rigidStampedSerial = -1L;
+    // The scene revision the latest EmitSegments read.
+    private int m_emittedScene = -1;
+
+    /// <summary>Names the pool's segments of a composed program, as <see cref="Emit"/> emits its whole content: one a
+    /// registration, emitted when that registration's own emission moved (its creation, its look, its motion plan or
+    /// its root slot) or <paramref name="scene"/> did, and the rigid catalogue's templates as one more
+    /// (<see cref="RigidSegment"/>), emitted when the templates or <paramref name="scene"/> moved. A registration that
+    /// left the pool is not named, so its segment leaves the program; no other registration is emitted for it. Only an
+    /// emitted registration is woken to pose in full.</summary>
+    /// <param name="segments">The composition's segments, open on the owning emitter.</param>
+    /// <param name="scene">The revision of everything the owning emitter hands every registration alike (the definition,
+    /// the isolation, the colours, the text catalogue, the screens): moving it emits every segment again.</param>
+    /// <param name="colors">The color resolver the emissions bake bound colors through.</param>
+    /// <param name="slotBase">The owning emitter's dynamic-transform slot base.</param>
+    /// <param name="textCatalog">The world's packed font catalog, or <see langword="null"/>.</param>
+    /// <param name="picks">The presentation identity table populated alongside live emission.</param>
+    /// <param name="screens">The world's screen rows, or <see langword="null"/> for none.</param>
+    public void EmitSegments(SdfProgramSegments segments, int scene, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? textCatalog, WorldPickMapBuilder picks, IReadOnlyList<WorldScreen>? screens) {
+        ArgumentNullException.ThrowIfNull(argument: segments);
+        ArgumentNullException.ThrowIfNull(argument: colors);
+        ArgumentNullException.ThrowIfNull(argument: picks);
+
+        if (segments.Invalidated || (scene != m_emittedScene)) {
+            // The isolation may have hidden other shapes, which each registration's volumes follow at its next visit.
+            m_emittedScene = scene;
+            m_volumesDirty = true;
+            m_wakeAll = true;
+        }
+        var rigidSlot = (slotBase + ArticulatedSlotCount);
+        var rigidSerial = Rigid.TakeEmissionSerial();
+
+        if ((rigidSlot != m_rigidStampedSlot) || (rigidSerial != m_rigidStampedSerial)) {
+            (m_rigidStampedSlot, m_rigidStampedSerial) = (rigidSlot, rigidSerial);
+            m_rigidStamp = ++m_emissionStamps;
+        }
+        for (var index = 0; (index < m_poolCount); index++) {
+            if (m_pool[index] is not { } live) {
+                continue;
+            }
+            var rootSlot = (slotBase + RootSlotOffset(index: index));
+
+            // A registration's emission reads its creation, its motion plan, its look and its root slot: it takes a stamp
+            // no registration has held whenever one of them is another than it was stamped from, by comparison, so a
+            // pool entry's next occupant and a form restyled in place are emitted and nothing else is.
+            if ((live.StampedRootSlot != rootSlot) || !ReferenceEquals(objA: live.StampedCreation, objB: live.Creation) ||
+                !ReferenceEquals(objA: live.StampedMotion, objB: live.Motion) || !ReferenceEquals(objA: live.StampedLook, objB: live.Look)) {
+                (live.StampedRootSlot, live.StampedCreation, live.StampedMotion, live.StampedLook) = (rootSlot, live.Creation, live.Motion, live.Look);
+                live.EmissionStamp = ++m_emissionStamps;
+            }
+            var revision = ((((long)scene) << 32) | live.EmissionStamp);
+
+            if (segments.Emit(
+                emit: static (builder, state) => state.Pool.EmitRegistration(builder: builder, colors: state.Colors, live: state.Live, picks: state.Picks, rootSlot: state.RootSlot, screens: state.Screens, textCatalog: state.Text),
+                key: index,
+                revision: revision,
+                state: (Pool: this, Live: live, RootSlot: rootSlot, Colors: colors, Picks: picks, Screens: screens, Text: textCatalog)
+            )) {
+                WakeEntry(index: index);
+                m_volumesDirty = true;
+            }
+        }
+        if (segments.Emit(
+            emit: static (builder, state) => state.Pool.Rigid.Emit(builder, state.Colors, state.Slot, state.Text, state.Picks, state.Pool.Isolation),
+            key: RigidSegment,
+            revision: ((((long)scene) << 32) | m_rigidStamp),
+            state: (Pool: this, Colors: colors, Slot: rigidSlot, Text: textCatalog, Picks: picks)
+        )) {
+            m_volumesDirty = true;
+        }
+    }
+    // One registration's emission: every instance of it is one object (SdfInstanceRange.JoinsPreviousObject), however its
+    // moving parts, text and glass bake, keyed by what the registration is: a body's form by the body and the creation it
+    // wears, a row's by the row, so a registration before it coming or going changes no key.
+    private void EmitRegistration(SdfProgramBuilder builder, WorldBakedColors colors, Registration live, int rootSlot, PackedFontAtlasCatalog? textCatalog, WorldPickMapBuilder? picks, IReadOnlyList<WorldScreen>? screens) {
+        var firstInstance = builder.InstanceCount;
+
+        live.Hidden = Isolation.HiddenFor(document: live.Creation.EngineDocument, prototype: live.Creation.Id.Value);
+        _ = builder.BeginObject(key: ((live.BodyIndex is { } body)
+            ? WorldPlacementStamper.ObjectKey(id: live.Creation.Id.Value, kind: (live.GuessLayer ? "guess" : "body"), ordinal: body)
+            : WorldPlacementStamper.ObjectKey(id: live.Row?.Id, kind: "row", ordinal: 0L)));
+        EmitOne(
+            builder: builder,
+            colors: colors,
+            live: live,
+            picks: picks,
+            rootSlot: rootSlot,
+            screenMaterials: CarriedScreenMaterials(live: live, screens: screens),
+            textCatalog: textCatalog
+        );
+        _ = builder.EndObject();
+        picks?.Instances(first: firstInstance, end: builder.InstanceCount, target: live.PickTarget);
     }
     /// <summary>Whether a live body-rooted creation look owns the entity's part namespace.</summary>
     /// <param name="bodyIndex">The population entity index.</param>
