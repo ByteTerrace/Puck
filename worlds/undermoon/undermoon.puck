@@ -8,6 +8,7 @@ import "set" defaults
 import "sky"
 import "rock"
 import "zone"
+import "scenery"
 import "play"
 import "../standard/place"
 import "../standard/character"
@@ -86,13 +87,5 @@ prototypes {
 
 placements {
   zonePlacements()
-  placement "wall-a" {
-    prototype: "rock-wall"
-    position [6, -12, 0 - laneDepth]
-  }
-  placement "wall-b" {
-    prototype: "rock-wall"
-    position [37, -22, -0.6 - laneDepth]
-    yawDegrees: 4
-  }
+  zoneScenery()
 }

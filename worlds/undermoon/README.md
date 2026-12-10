@@ -18,6 +18,7 @@ everything here is Puck's own.
 | [zone.puck](zone.puck) | The zone as a body meets it: every piece of footing and wall by its bounds in the lane |
 | [play.puck](play.puck) | The rules: the mantle, the dial, the fall back to it, and the rising air |
 | [rock.puck](rock.puck) | The canyon's stone as a material, and the pieces the scenery is laid out of |
+| [scenery.puck](scenery.puck) | What stands behind and in front of the lane, in four layers by depth, room by room |
 
 ## What is its own
 
@@ -37,19 +38,23 @@ The game has a direction of its own inside the direction Puck's art is heading
 is copied or restyled from another world of this repository; the world imports the standard's mechanisms and sets
 every look value itself.
 
-**Moonlight in two values.** The pale moon stands behind the viewer's left shoulder and is the place's one shadow
-light. A face it reaches is a pale rose-cream and a face it does not is a deep violet, with a soft edge between
-them: the cel band holds every form in those two values, and the canyon reads by them before any detail does. The
-dark moon hangs in the picture, low over the far rim, and gives edges turned away a thin cold rim.
+**Seen against the light.** The pale moon stands behind the canyon, above the picture and to its left, and is the
+place's one shadow light. The place is therefore seen against it: what lies level and what faces left is a pale
+rose-cream, every face turned toward the viewer is a deep violet shade, and the cel band holds each form in those two
+values with a soft edge between them. Its light reaches the lane only over what is low in the wall behind it and
+through the gaps in that wall, so each room has its own share: the way in is open to it, the hall has one window
+whose light falls across the dial, and the roost has none. The dark moon hangs in the picture, low over the far rim.
 
-**The stone is bedded and water-cut.** The canyon is one warm sandstone laid down in beds, each bed its own value,
-the pile dipping a few degrees so no band rules a level line. Water has cut it into tall columns and flutes with
-smooth faces, so the beds show as bands that wander across every curve. What lies level wears pale dust, which also
-marks where a body can stand.
+**The stone is bedded.** The canyon is one warm sandstone laid down in beds, each bed its own value, the pile
+dipping a few degrees so no band rules a level line. Every mass is a pile of thicker beds, each a little wider or
+narrower than the one under it and turned a few degrees, so a wall steps in and out and each step casts a line of
+shade; wind and water have worn every edge round. What lies level wears pale dust, which also marks where a body
+can stand.
 
-**Depth in steps of air.** The lane's own stone is the warmest and the most contrasted. Each wall behind it stands a
-value lighter and bluer as the canyon's air takes it, toward the glow along the horizon; what hangs in front of the
-lane is near black, seen against the light.
+**Depth in steps of air.** The lane's own stone is the warmest and the most contrasted. A mist lies in the canyon's
+depths, so what is low and far sinks into one dim blue-violet; above it the air takes a little of the towers in the
+middle distance and most of the far rim, toward the glow along the horizon. What stands in front of the lane is near
+black.
 
 **The works are deep teal.** Everything the earlier people built is one old bronze gone teal, so a made thing reads
 at once against the stone. A slat of it is a deck a body can jump up through and drop down through.
@@ -121,12 +126,13 @@ shaft rides the rising air to the rim.
 
 - **The Moth.** A stand-in capsule plays the place. Her own body, restyled for it and wearing the mantle once it is
   earned, replaces it.
-- **The scenery.** Two lengths of the canyon wall stand behind the slot; the rest of the zone is its footing alone.
-  The far rim, what hangs in front of the lane, the works, the lamps, the sand and the plants are not laid.
+- **The scenery.** The stone of every room is laid, in four layers. The works (the instrument's rings and arcs, its
+  lamps), the sand and the plants are not, so nothing in the picture is lit by anything but the moons, and the far
+  rim is plain blocks.
 - **The dial and the mantle are not drawn**, and nothing on screen says what the context button does there.
 - **Depth layers as other worlds.** Each layer of scenery is to be a module in its own frame, so that one can later be
-  another world seen from here (the moon the dark moon's disc stands for). Today the walls are placements of this
-  world.
+  another world seen from here (the moon the dark moon's disc stands for). Today each layer is a frame of this world
+  that its pieces are placed under.
 - **Motion is not held to the lane.** Every piece of footing spans the lane's depth, so nothing pushes a body across
   it, but nothing forbids it either.
 - **A seat under no character cannot be told from one under a character** by a rule, so the one write its earning

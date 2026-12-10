@@ -1,20 +1,24 @@
 // Undermoon's sky: a held night under the two moons. It is a fragment of its own, since it authors `render`, and it
 // keeps no clock: the night stands still while the place is explored.
 //
-// The pale moon is the light of the place. It stands high behind the viewer's left shoulder, out of the picture, so the
-// faces that look out of the canyon wall toward the viewer take its light and their shadows fall away to the right and
-// down, and it is the one light that casts shadows. The dark moon hangs in the picture, low over the far rim on the
-// right: it is seen, and it gives the edges turned away from the viewer a thin cold rim.
+// The pale moon is the light of the place. It stands high behind the canyon and to the left, above the picture, so the
+// place is seen against its light: what lies level and what faces left take it, the faces turned toward the viewer
+// stand in a deep coloured shade, and shadows fall toward the viewer and to the right. It is the one light that casts
+// shadows. The dark moon hangs in the picture, low over the far rim on the right: it is seen, and it gives the edges
+// turned toward it a thin violet rim. What the viewer's side of the stone is lit by is the sky, the stone's own bounce
+// and the lamps of the works.
 //
 // The air glows from below: the sky is lightest along the horizon, where the canyon country's dust holds the moons'
 // light, and falls to a deep indigo overhead. The fog takes its colour from this sky (set.puck), so the far walls fade
 // toward the horizon's glow and stand lighter the farther they are.
 
 // A direction's level length, so a moon's height reads in the same units as its bearing.
-let paleMoon = [-0.5, 0.78, 0.38]
-let darkMoon = [0.42, 0.34, -0.84]
+let paleMoon = [-0.38, 0.76, -0.52]
+let darkMoon = [0.2, 0.24, -0.95]
 // The luminance, in nits, a colour of one shows at in the night's gradient.
 let nightLuminance = 1.1
+// The luminance the sky shows the eye at.
+let seenLuminance = 4.5
 
 render {
   lighting {
@@ -39,6 +43,7 @@ render {
   }
   sky {
     layers [
+      // The sky as it lights the place: dim, so the shade stays deep.
       gradient(
         name: "air",
         luminance: nightLuminance,
@@ -49,25 +54,38 @@ render {
           { elevation: 1, color: "#0B0D26" }
         ]
       )
+      // The sky as it is seen: the same colours several times brighter, for the eye alone, so the canyon stands dark
+      // against a sky with a glow along its foot.
+      gradient(
+        name: "seen",
+        luminance: seenLuminance,
+        visibility: camera,
+        stops: [
+          { elevation: -1, color: "#3A3A6E" }
+          { elevation: 0, color: "#6E6AB0" }
+          { elevation: 0.22, color: "#2E3478" }
+          { elevation: 1, color: "#10133A" }
+        ]
+      )
       stars(
         name: "stars",
-        luminance: nightLuminance,
-        density: 56,
-        brightness: 1.5,
+        luminance: seenLuminance,
+        density: 72,
+        brightness: 2.4,
         seed: 23,
         twinkle: { share: 0.35, depth: 0.5, rate: 0.7 }
       )
       skyDisc(
         name: "dark-moon-disc",
-        luminance: nightLuminance,
+        luminance: seenLuminance,
         follows: "dark-moon",
-        radius: 2.6deg,
+        radius: 3.2deg,
         intensity: 7,
         color: "#B9A8F0"
       )
       clouds(
         name: "wisps",
-        luminance: nightLuminance,
+        luminance: seenLuminance,
         coverage: 0.16,
         scale: 4,
         softness: 0.6,

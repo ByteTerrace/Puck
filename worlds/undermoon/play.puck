@@ -14,8 +14,8 @@
 // read, so a seat playing under no character keeps its mantle and its dial for as long as the world runs. A seat
 // playing under a character also keeps them on it, as the facts `mantle` and `dial` (../standard/character.puck),
 // under this package's name: they are written once when earned and read back whenever the character sits down, so they
-// come with the character on every visit. A seat under no character has nowhere to keep a fact, and the one write its
-// earning attempts is refused by name (`world.rule.failures` counts it once).
+// come with the character on every visit. A seat under no character has nowhere to keep a fact, and the one write
+// each earning attempts is refused by name (`world.rule.failures` counts it once).
 //
 // The world that expands the template imports the character document and the place carrier
 // (../standard/place.puck) the regions ride on.
@@ -83,19 +83,39 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
     save()
   }
 
-  // What each earning keeps on the character, and reads back from it.
+  // What each earning keeps on the character, and reads back from it. An earning is offered to the character once:
+  // its `Offered` cell steps from 0 to 1 when the body earns it, the write is tried while it reads 1, and it steps to 2
+  // whether or not the write was taken, so a seat under no character is refused one write and not one a tick.
   for kept in [{ fact: "mantle", row: "mantleHeld" }, { fact: "dial", row: "dialRested" }] {
+    state {
+      world {
+        table $"{kept.fact}Offered"
+      }
+    }
     rule $"{kept.fact}-recalled" {
       forEach: $players
       when identity(each, $"{kept.fact}") == 1 and ($"{kept.row}"[$each] ?? 0) == 0
       mode: Level
       $"{kept.row}"[$each] = 1
+      $"{kept.fact}Offered"[$each] = 2
     }
     rule $"{kept.fact}-kept" {
       forEach: $players
-      when ($"{kept.row}"[$each] ?? 0) == 1 and identity(each, $"{kept.fact}") == 0
-      mode: Edge
+      when ($"{kept.fact}Offered"[$each] ?? 0) == 1 and identity(each, $"{kept.fact}") == 0
+      mode: Level
       setIdentityFact(key: $each, fact: kept.fact, expression: 1)
+    }
+    rule $"{kept.fact}-offered" {
+      forEach: $players
+      when ($"{kept.fact}Offered"[$each] ?? 0) == 1
+      mode: Level
+      $"{kept.fact}Offered"[$each] = 2
+    }
+    rule $"{kept.fact}-offer" {
+      forEach: $players
+      when ($"{kept.row}"[$each] ?? 0) == 1 and ($"{kept.fact}Offered"[$each] ?? 0) == 0
+      mode: Level
+      $"{kept.fact}Offered"[$each] = 1
     }
   }
 
