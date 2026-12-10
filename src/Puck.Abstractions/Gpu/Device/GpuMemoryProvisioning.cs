@@ -33,6 +33,28 @@ public static class GpuMemoryProvisioning {
         Enter();
         return new Deferral();
     }
+    /// <summary>Creates something device memory backs inside a deferral, or answers <see langword="null"/> while a block
+    /// it needs is being made on the provisioning thread (<see cref="GpuMemoryRefusedException.Deferred"/>), so a caller
+    /// that can wait a frame asks again later. A refusal that is not a deferral goes on to the caller. What
+    /// <paramref name="create"/> made before the refusal is its own to free.</summary>
+    /// <typeparam name="TState">What the creation reads.</typeparam>
+    /// <typeparam name="TResult">What it creates.</typeparam>
+    /// <param name="state">The state passed to <paramref name="create"/>, so a static lambda captures nothing.</param>
+    /// <param name="create">The creation.</param>
+    /// <returns>What <paramref name="create"/> made, or <see langword="null"/> while its memory is being made.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="create"/> is <see langword="null"/>.</exception>
+    /// <exception cref="GpuMemoryRefusedException">The account or the device refused the memory.</exception>
+    public static TResult? TryDeferred<TState, TResult>(TState state, Func<TState, TResult> create) where TResult : class {
+        ArgumentNullException.ThrowIfNull(argument: create);
+
+        using var deferral = Defer();
+
+        try {
+            return create(arg: state);
+        } catch (GpuMemoryRefusedException refusal) when (refusal.Deferred) {
+            return null;
+        }
+    }
     /// <summary>Begins deferring block creation on the calling thread; each call is ended by one <see cref="Exit"/>.</summary>
     public static void Enter() => DeferringDepth++;
     /// <summary>Ends one <see cref="Enter"/> on the calling thread.</summary>

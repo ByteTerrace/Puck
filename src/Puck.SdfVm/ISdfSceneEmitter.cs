@@ -76,6 +76,23 @@ public interface ISdfSceneEmitter {
     /// range.</param>
     void Emit(SdfProgramBuilder builder, in SdfEmitContext context);
 
+    /// <summary>Names this source's segments of the composed program (<see cref="SdfProgramSegments.Emit{TState}"/>),
+    /// each a part of its content emitted alone and kept until the revision the source names for it moves. The host asks
+    /// only when a revision component of the source moved (<see cref="WriteRevision"/>), and its segments stand
+    /// otherwise; a segment the source held and does not name leaves the program. A segment's emission may run twice
+    /// (at other material ids and instance ordinals), so it records nothing it cannot record again, and whatever the
+    /// source keeps beside a segment (picks, draws, ranges of instances) it keeps for as long as the segment stands.
+    /// The default names one segment, <see cref="Emit"/>'s whole content, emitted each time the host asks.</summary>
+    /// <param name="segments">The composition's segments, open on this source.</param>
+    /// <param name="context">This call's context, as <see cref="Emit"/> takes it.</param>
+    void EmitSegments(SdfProgramSegments segments, in SdfEmitContext context) =>
+        segments.Emit(
+            emit: static (builder, state) => state.Emitter.Emit(builder: builder, context: in state.Context),
+            key: 0L,
+            revision: segments.PassSerial,
+            state: (Emitter: this, Context: context)
+        );
+
     /// <summary>Gets the actual encoded transform count after PrepareFrame. The host recomputes the live layout each frame.</summary>
     int DynamicSlotCount => 0;
 

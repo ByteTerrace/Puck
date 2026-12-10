@@ -111,14 +111,20 @@ public static unsafe class DirectXBarriers {
     /// <summary>Builds the barrier that moves every subresource of a texture between two layouts. Its accesses are the
     /// layouts' (<see cref="LayoutAccess"/>) and its synchronization is the caller's stages, made compatible with them
     /// (<see cref="Paired"/>) and widened to every stage wherever the stages are empty (a first use has prior work this
-    /// list cannot see). A transition out of an undefined layout makes no access on its before side.</summary>
+    /// list cannot see). A transition out of an undefined layout makes no access on its before side, and for a texture
+    /// that is asked to discard it carries <c>D3D12_TEXTURE_BARRIER_FLAG_DISCARD</c>, which initializes the texture's
+    /// compression metadata as <c>DiscardResource</c> does: the initialization a render target or depth stencil placed
+    /// in a heap needs before its first use (a clear, copy or discard; Enhanced Barriers specification, "Can only be
+    /// used when <c>LayoutBefore</c> is <c>D3D12_BARRIER_LAYOUT_UNDEFINED</c>").</summary>
     /// <param name="resource">The texture.</param>
     /// <param name="oldLayout">The layout the texture is in.</param>
     /// <param name="newLayout">The layout the texture moves to.</param>
     /// <param name="sourceStages">The stages whose accesses to the old layout the barrier waits for.</param>
     /// <param name="destinationStages">The stages that wait for the barrier.</param>
+    /// <param name="discard">Whether a transition out of the undefined layout discards the texture's contents and
+    /// initializes its metadata; ignored for any other transition.</param>
     /// <returns>The barrier, for <see cref="Record(ID3D12GraphicsCommandList7*, ReadOnlySpan{D3D12_TEXTURE_BARRIER})"/>.</returns>
-    public static D3D12_TEXTURE_BARRIER Texture(ID3D12Resource* resource, GpuImageLayout oldLayout, GpuImageLayout newLayout, GpuStage sourceStages, GpuStage destinationStages) {
+    public static D3D12_TEXTURE_BARRIER Texture(ID3D12Resource* resource, GpuImageLayout oldLayout, GpuImageLayout newLayout, GpuStage sourceStages, GpuStage destinationStages, bool discard = false) {
         newLayout = Entered(layout: newLayout);
 
         var (syncBefore, accessBefore) = Side(layout: oldLayout, stages: sourceStages);
@@ -127,6 +133,9 @@ public static unsafe class DirectXBarriers {
         return new D3D12_TEXTURE_BARRIER {
             AccessAfter = accessAfter,
             AccessBefore = accessBefore,
+            Flags = ((discard && (oldLayout == GpuImageLayout.Undefined))
+                ? D3D12_TEXTURE_BARRIER_FLAGS.D3D12_TEXTURE_BARRIER_FLAG_DISCARD
+                : D3D12_TEXTURE_BARRIER_FLAGS.D3D12_TEXTURE_BARRIER_FLAG_NONE),
             LayoutAfter = Layout(layout: newLayout),
             LayoutBefore = Layout(layout: oldLayout),
             Subresources = new D3D12_BARRIER_SUBRESOURCE_RANGE {

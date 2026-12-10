@@ -108,6 +108,12 @@ and resource flags vary), and `DirectXTextures.Create` (a single-mip,
 single-sample 2D texture on a default heap; extent, format, heap flags, initial
 state, resource flags and optimized clear value vary). `DirectXTextures.OfUsage`
 gives an image its flags and optimized clear value; private images start in COMMON.
+Every texture on an unflagged heap, render targets and depth stencils included,
+is placed in the device's heaps (`DirectXHeapArena`), so a thread that defers
+block creation (`GpuMemoryProvisioning.Defer`) never makes a heap for one; a
+placed render target or depth stencil is initialized by its first transition,
+which leaves the undefined layout with `D3D12_TEXTURE_BARRIER_FLAG_DISCARD`
+(`DirectXGpuRecorder.TransitionImageLayout`).
 `DirectXGpuExportableImage` states its own flags (simultaneous access, and a
 render target or storage image by its access) and the surface upload its own copy-destination
 state to `CreateCommitted`. A depth attachment's

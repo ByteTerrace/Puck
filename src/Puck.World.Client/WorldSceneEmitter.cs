@@ -90,10 +90,12 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     private readonly WorldScreenSlots m_screenSlots = new();
 
-    private void Compose(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, int slotBase) {
+    // The scene's own part of the program: its screens and its static placements, with everything kept beside them (the
+    // static volumes, mesh draws and their picks), which it writes anew each time.
+    private void EmitScene(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, int slotBase) {
         var client = m_client;
 
-        m_picks.Clear();
+        m_picks.ClearMeshes();
         // The diegetic screens: each a sampled ScreenSlab whose lit face samples its bound source (or shades as dark
         // glass when unbound). STATIC data — emitted every build (probe and live), so the
         // capacity floors cover them by construction (no probe-only branch). The sampled overload takes the explicit
@@ -126,16 +128,66 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             displacementFor: m_netDisplacement, volumeOwners: m_staticVolumeOwners);
         m_staticVolumesRevision++;
         m_meshDraws.Static = meshDraws;
+    }
+    // The segment key of the scene's screens and static placements (EmitScene); the pool's keys are its own
+    // (WorldCreationInstances.EmitSegments).
+    private const long SceneSegment = -2L;
+    // The revision components the pool's forms alone move: a form admitted, released or restyled, and a reconcile the
+    // forms asked for. Any other component moves what every segment reads.
+    private const int PoolComponent = 0;
+    private const int FormsComponent = (WorldClient.RevisionComponentCount + 6);
 
-        m_animator.Emit(
-            builder: builder,
-            colors: m_bakedColors,
-            slotBase: slotBase,
-            picks: m_picks,
-            textCatalog: m_text.Catalog,
-            screens: screens
+    // The components WriteRevision last wrote and the ones the segments were last emitted from; the count of emissions
+    // that read other scene inputs than the one before; and the stamp of the scene segment, which also moves with the
+    // slot its screens begin at.
+    private readonly int[] m_writtenRevision = new int[(WorldClient.RevisionComponentCount + 7)];
+    private readonly int[] m_emittedRevision = new int[(WorldClient.RevisionComponentCount + 7)];
+    private int m_sceneRevision;
+    private long m_sceneStamp;
+    private int m_sceneScreenSlot = -1;
+
+    /// <inheritdoc/>
+    /// <remarks>The scene's screens and static placements are one segment, each stamp-pool registration one, and the
+    /// rigid catalogue's templates one. A body's form coming, going or restyling moves only the pool's components, so it
+    /// emits that form's segment and nothing else; any other component moves what every segment reads (the definition,
+    /// the isolation, the baked colours, the carried screens, the templates), so every segment is emitted again.</remarks>
+    public void EmitSegments(SdfProgramSegments segments, in SdfEmitContext context) {
+        ArgumentNullException.ThrowIfNull(argument: segments);
+
+        var scene = segments.Invalidated;
+
+        for (var component = 0; (component < m_writtenRevision.Length); component++) {
+            if ((component != PoolComponent) && (component != FormsComponent) && (m_writtenRevision[component] != m_emittedRevision[component])) { scene = true; }
+        }
+        m_writtenRevision.AsSpan().CopyTo(destination: m_emittedRevision);
+        if (scene) {
+            m_sceneRevision++;
+            m_picks.Clear();
+            m_bakedColors.Begin();
+        }
+        var definition = m_client.PresentationDefinition;
+        var screenSlot = (context.SlotBase + m_animator.DynamicSlotCount);
+
+        if (scene || (screenSlot != m_sceneScreenSlot)) {
+            m_sceneScreenSlot = screenSlot;
+            m_sceneStamp++;
+        }
+        _ = segments.Emit(
+            emit: static (builder, state) => state.Emitter.EmitScene(builder: builder, creations: state.Definition.Creations, derivedFaces: state.Emitter.m_derivedFaceRows,
+                placements: state.Definition.Placements, screens: state.Definition.ScreenFrames, slotBase: state.SlotBase),
+            key: SceneSegment,
+            revision: m_sceneStamp,
+            state: (Emitter: this, Definition: definition, context.SlotBase)
         );
-
+        m_animator.EmitSegments(
+            colors: m_bakedColors,
+            picks: m_picks,
+            scene: m_sceneRevision,
+            screens: definition.ScreenFrames,
+            segments: segments,
+            slotBase: context.SlotBase,
+            textCatalog: m_text.Catalog
+        );
     }
     // A seat presented elsewhere (WorldContinuum.PresentedElsewhere) is drawn by the scene of the world it is presented
     // in, never at foreign coordinates in this one.
@@ -166,13 +218,22 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         var definition = m_client.PresentationDefinition;
 
         m_bakedColors.Begin();
-        Compose(
+        m_picks.Clear();
+        EmitScene(
             builder: builder,
             screens: definition.ScreenFrames,
             derivedFaces: m_derivedFaceRows,
             placements: definition.Placements,
             creations: definition.Creations,
             slotBase: context.SlotBase
+        );
+        m_animator.Emit(
+            builder: builder,
+            colors: m_bakedColors,
+            slotBase: context.SlotBase,
+            picks: m_picks,
+            textCatalog: m_text.Catalog,
+            screens: definition.ScreenFrames
         );
     }
 
@@ -409,6 +470,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         destination[(WorldClient.RevisionComponentCount + 4)] = m_animator.Rigid.HoldingComposeRevision;
         destination[(WorldClient.RevisionComponentCount + 5)] = m_animator.Rigid.StaticTemplateRevision;
         destination[(WorldClient.RevisionComponentCount + 6)] = m_formsRevision;
+        destination[..m_writtenRevision.Length].CopyTo(destination: m_writtenRevision);
     }
 
     private void RefreshCarryableScreens() {

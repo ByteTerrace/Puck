@@ -339,6 +339,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_builtRevisions = new int[(revisionCursor + 1)];
         m_pendingRevisions = new int[(revisionCursor + 1)];
         m_buildingRevisions = new int[(revisionCursor + 1)];
+        m_emittedRevisions = new int[(revisionCursor + 1)];
+        m_emittedSlotBases = new int[m_emitters.Count];
+        // No slot base is negative, so every emitter emits in the first pass.
+        Array.Fill(array: m_emittedSlotBases, value: -1);
         m_transforms = new DynamicTransform[slotCursor];
 
         m_programSlots = slotCursor;
@@ -360,22 +364,30 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <summary>Gets the live program's word count, or zero before its first build.</summary>
     public int ProgramWordCapacity => (m_program?.WordCount ?? 0);
 
-    // The composition owns its emission storage. Capture emits only after the previous asynchronous build has joined;
-    // Build snapshots its inputs, so neither a built program nor an observer borrows this builder after that join.
+    // The builder the background build links the composition's segments into. Only the build in flight touches it, and
+    // one build runs at a time.
     private readonly SdfProgramBuilder m_builder = new();
+    // The program's retained segments: each emitter's, emitted when its own revision components move and kept otherwise.
+    // Only the frame thread runs its passes, and only while no build is in flight.
+    private readonly SdfProgramSegments m_segments = new();
+    // The revision components, the slot base and the code revision each emitter's segments were last emitted from. They
+    // lead the built record while a build is in flight and after one fails, so the retry emits only what moved since.
+    private readonly int[] m_emittedRevisions;
+    private readonly int[] m_emittedSlotBases;
+    // The segments the held program and the build in flight link. The segments return one composition until a pass
+    // changes what they hold, so an emission whose composition is the held program's changed nothing.
+    private SdfProgramSegments.Composition? m_programComposition;
+    private SdfProgramSegments.Composition? m_buildingComposition;
 
-    private SdfProgramBuilder EmitProgram(SdfEmitContext context) {
-        var builder = m_builder;
-
-        builder.Clear();
-
-        Emit(
-            builder: builder,
-            context: context
-        );
-
-        return builder;
-    }
+    /// <summary>Gets the number of emissions that emitted every segment the composition holds, as its first does: the
+    /// whole program composed on the frame's thread. An emission that keeps a segment is not one.</summary>
+    public long WholeEmissions { get; private set; }
+    /// <summary>Gets the number of emissions that changed no segment, so built no program: the components that moved
+    /// changed nothing any emitter emits.</summary>
+    public long StandingEmissions { get; private set; }
+    /// <summary>Gets the composition's retained segments, whose counters say how many segments its emissions emitted,
+    /// kept and dropped. Read on the frame's thread.</summary>
+    public SdfProgramSegments Segments => m_segments;
     private double m_emitMilliseconds;
     private double m_buildMilliseconds;
 
@@ -396,6 +408,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
             Adopt(built: built);
             ProgramEmission = m_buildingEmission;
+            m_programComposition = m_buildingComposition;
             m_programDelta = delta;
             CountBuild(built: built, held: held);
             m_programLayout = m_buildingLayout;
@@ -409,43 +422,61 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         return false;
     }
-    // Shared by construction's probe and every live rebuild: every emitter's Emit in list order, wrapped in a material
-    // scope for any OwnsMaterialScope emitter (the only behavior difference from calling Emit directly; see
-    // SdfMaterialScope). context.SlotBase is overwritten per emitter from m_slotBases; the caller's context otherwise
-    // carries Probe/Time/RenderOrigin/ParkPosition through unchanged.
-    private void Emit(SdfProgramBuilder builder, SdfEmitContext context) {
+    // One emission pass over the segments: an emitter is asked for its segments when a revision component of its own, its
+    // slot base or the emitting code moved since its segments were last emitted, and is kept whole otherwise. A moved slot
+    // base or code revision makes everything the emitter holds stale (its segments bake the base in), so it emits them
+    // all; a moved component leaves that to the emitter, which names a revision for each segment. context.SlotBase is
+    // set per emitter from m_slotBases, and each segment of an OwnsMaterialScope emitter is emitted in a material scope.
+    private SdfProgramSegments.Pass EmitSegments(SdfEmitContext context) {
+        var code = CodeComponent;
+        var codeMoved = (m_pendingRevisions[code] != m_emittedRevisions[code]);
+
+        m_segments.BeginPass();
+        try {
+            for (var index = 0; (index < m_emitters.Count); index++) {
+                var emitter = m_emitters[index];
+                var start = m_revisionOffsets[index];
+                var length = (m_revisionOffsets[(index + 1)] - start);
+                var based = (m_emittedSlotBases[index] == m_slotBases[index]);
+
+                if (based && !codeMoved && m_pendingRevisions.AsSpan(length: length, start: start).SequenceEqual(other: m_emittedRevisions.AsSpan(length: length, start: start))) {
+                    m_segments.KeepOwner(owner: index);
+                    continue;
+                }
+                if (!based || codeMoved) { m_segments.Invalidate(owner: index); }
+                var emitContext = new SdfEmitContext(
+                    Probe: context.Probe,
+                    RenderOrigin: context.RenderOrigin,
+                    ParkPosition: context.ParkPosition,
+                    SlotBase: m_slotBases[index],
+                    InterpolationAlpha: context.InterpolationAlpha
+                );
+
+                m_segments.BeginOwner(materialScope: emitter.OwnsMaterialScope, owner: index);
+                emitter.EmitSegments(context: in emitContext, segments: m_segments);
+                m_emittedSlotBases[index] = m_slotBases[index];
+                m_pendingRevisions.AsSpan(length: length, start: start).CopyTo(destination: m_emittedRevisions.AsSpan(length: length, start: start));
+            }
+        } catch {
+            m_segments.AbandonPass();
+            throw;
+        }
+        m_emittedRevisions[code] = m_pendingRevisions[code];
+        return m_segments.EndPass();
+    }
+    // The instance runs the incidental emitters' segments hold in a composition. A new array each time: a frame holding
+    // the previous program keeps the runs it was emitted with.
+    private SdfInstanceSpan[] IncidentalOf(SdfProgramSegments.Composition composition) {
         List<SdfInstanceSpan>? incidental = null;
 
-        for (var index = 0; (index < m_emitters.Count); index++) {
-            var emitter = m_emitters[index];
-            var firstInstance = builder.InstanceCount;
-            var emitContext = new SdfEmitContext(
-                Probe: context.Probe,
-                RenderOrigin: context.RenderOrigin,
-                ParkPosition: context.ParkPosition,
-                SlotBase: m_slotBases[index],
-                InterpolationAlpha: context.InterpolationAlpha
-            );
+        for (var index = 0; (index < composition.Segments.Count); index++) {
+            var segment = composition.Segments[index];
 
-            if (emitter.OwnsMaterialScope) {
-                using var scope = builder.BeginMaterialScope();
-
-                emitter.Emit(
-                    builder: builder,
-                    context: in emitContext
-                );
-            } else {
-                emitter.Emit(
-                    builder: builder,
-                    context: in emitContext
-                );
-            }
-            if (emitter.Incidental && (builder.InstanceCount > firstInstance)) {
-                (incidental ??= []).Add(item: new SdfInstanceSpan(FirstInstance: firstInstance, InstanceCount: (builder.InstanceCount - firstInstance)));
+            if ((segment.InstanceCount > 0) && m_emitters[composition.Owners[index]].Incidental) {
+                (incidental ??= []).Add(item: new SdfInstanceSpan(FirstInstance: segment.InstanceBase, InstanceCount: segment.InstanceCount));
             }
         }
-        // A new array each emission: a frame holding the previous program keeps the runs it was emitted with.
-        m_emittedIncidental = ((incidental is null) ? [] : incidental.ToArray());
+        return ((incidental is null) ? [] : incidental.ToArray());
     }
     // The program instances each incidental emitter declared in the latest emission, and in the program the frames carry
     // (FinishCapture adopts the former once no build is in flight, as it does the template ranges).
@@ -815,7 +846,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private long[] m_copyRevisions = [];
 
     // Apart from CaptureFrame, whose closure scope would otherwise cover every frame: a steady frame starts no build.
-    private void StartBuild(SdfProgramBuilder builder) {
+    private void StartBuild(SdfProgramSegments.Composition composition) {
+        var builder = m_builder;
         var held = m_program;
         // The delta that led to the held program, which the build's delta follows (SdfProgramDelta.TryRunsFrom).
         var after = m_programDelta;
@@ -839,6 +871,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         // The worker holds the maker's claim until packing, delta creation and the observer all succeed.
         m_building = Task.Run(function: () => {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            composition.Link(builder: builder);
             var built = builder.Build(replaces: held, storage: m_storage);
 
             try {
@@ -972,7 +1006,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         if ((m_building is null) && (!fits || moved)) {
             var emitted = marks[3];
-            var builder = EmitProgram(
+            var pass = EmitSegments(
                 context: new SdfEmitContext(
                     Probe: false,
                     RenderOrigin: Vector3.Zero,
@@ -983,19 +1017,33 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             );
 
             Volatile.Write(location: ref m_emitMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: emitted).TotalMilliseconds);
-            Array.Copy(
-                sourceArray: m_pendingRevisions,
-                destinationArray: m_buildingRevisions,
-                length: m_buildingRevisions.Length
-            );
-            m_buildingLayout = m_layout;
-            m_templateLayoutChanged = !TemplateLayoutFits();
-            m_buildingEmission = ++Emissions;
+            var composition = m_segments.Compose();
 
-            StartBuild(builder: builder);
-            if (waitForBuild) {
-                rebuilt |= AdoptBuild(waitForBuild: true);
-                fits = true;
+            if (fits && ReferenceEquals(objA: composition, objB: m_programComposition)) {
+                // The components that moved changed no segment: the held program is the one this content calls for.
+                StandingEmissions++;
+                Array.Copy(
+                    sourceArray: m_pendingRevisions,
+                    destinationArray: m_builtRevisions,
+                    length: m_builtRevisions.Length
+                );
+            } else {
+                if (pass.Whole) { WholeEmissions++; }
+                Array.Copy(
+                    sourceArray: m_pendingRevisions,
+                    destinationArray: m_buildingRevisions,
+                    length: m_buildingRevisions.Length
+                );
+                m_buildingLayout = m_layout;
+                m_templateLayoutChanged = !TemplateLayoutFits();
+                m_buildingEmission = ++Emissions;
+                m_buildingComposition = composition;
+                m_emittedIncidental = IncidentalOf(composition: composition);
+                StartBuild(composition: composition);
+                if (waitForBuild) {
+                    rebuilt |= AdoptBuild(waitForBuild: true);
+                    fits = true;
+                }
             }
         }
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();

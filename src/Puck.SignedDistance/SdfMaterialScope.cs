@@ -32,6 +32,12 @@ public sealed class SdfMaterialScope : IDisposable {
         m_builder = builder;
         MaterialBase = materialBase;
     }
+    // A scope already closed over materialBase..materialEnd, which a linked segment's recolor windows are judged
+    // against (SdfProgramBuilder.AppendSegment). Disposing it does nothing.
+    internal SdfMaterialScope(SdfProgramBuilder builder, int materialBase, int materialEnd) : this(builder: builder, materialBase: materialBase) {
+        MaterialEnd = materialEnd;
+        m_disposed = true;
+    }
 
     /// <summary>Gets the material index (a past/future <see cref="SdfProgramBuilder.AddMaterial"/> return value) this
     /// scope opened at. Materials added to the builder before the scope opened belong to an outer scope (or none) and

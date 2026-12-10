@@ -31,6 +31,7 @@ public sealed class WorldBakedColors {
     private string[] m_tokens = [];
     private WorldStateConversion[] m_conversions = [];
     private int[] m_changed = [];
+    private readonly HashSet<(string Token, WorldStateConversion Conversion)> m_remembered = [];
 
     /// <summary>Initializes a new instance of the <see cref="WorldBakedColors"/> class over a state mirror.</summary>
     /// <param name="mirror">The mirror every bound color reads through; its installed document's manifest registers the
@@ -71,6 +72,7 @@ public sealed class WorldBakedColors {
     /// <summary>Starts a build: forgets the colors the previous build baked.</summary>
     public void Begin() {
         m_count = 0;
+        m_remembered.Clear();
         m_hasValueBindings = false;
         m_checkedColorRevision = (m_mirror?.ColorRevision ?? 0);
         m_checkedRevision = (m_mirror?.Revision ?? 0);
@@ -290,6 +292,10 @@ public sealed class WorldBakedColors {
         return mirror;
     }
     private void Remember(string token, WorldStateConversion conversion, int changed) {
+        // One entry a binding, however many emissions read it: a segment emitted alone reads its bindings again, and the
+        // entry the first reading made still carries the change count every segment baked at, since a moved binding
+        // starts the build anew (Begin) before any segment is emitted.
+        if (!m_remembered.Add(item: (token, conversion))) { return; }
         if (m_count == m_tokens.Length) {
             var capacity = Math.Max(
                 val1: 8,

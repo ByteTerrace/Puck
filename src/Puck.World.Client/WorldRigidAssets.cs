@@ -341,8 +341,31 @@ public sealed partial class WorldRigidAssets {
     /// <summary>Records the frame's view positions, which the next <see cref="UpdateScatter"/> streams around.</summary>
     /// <param name="viewers">The views' camera positions, in metres.</param>
     public void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_scatter.NoteViewers(viewers: viewers);
+    // The templates the latest Emit wrote, in order, and each one's slot offset.
+    private readonly List<WorldPrototype> m_emittedAssets = [];
+    private readonly List<int> m_emittedOffsets = [];
+    private long m_emissionSerial;
+
+    /// <summary>Returns a serial that moves whenever <see cref="Emit"/> would write other templates than its latest call
+    /// wrote: other creations, another order, other slot offsets, or other static templates
+    /// (<see cref="StaticTemplatesStand"/>). What an emission also reads from its caller (the slot base, the isolation,
+    /// the colours, the text) is the caller's to follow.</summary>
+    /// <returns>The serial.</returns>
+    public long TakeEmissionSerial() {
+        var stands = (StaticTemplatesStand && (m_assets.Count == m_emittedAssets.Count));
+
+        for (var index = 0; (stands && (index < m_assets.Count)); index++) {
+            stands = (ReferenceEquals(objA: m_assets[index], objB: m_emittedAssets[index]) && (m_offsets[index] == m_emittedOffsets[index]));
+        }
+        if (!stands) { m_emissionSerial++; }
+        return m_emissionSerial;
+    }
     /// <summary>Emits each local template once. Body membership and styling do not affect this program.</summary>
     public void Emit(SdfProgramBuilder builder, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? text, WorldPickMapBuilder picks, WorldShapeIsolation? isolation = null) {
+        m_emittedAssets.Clear();
+        m_emittedAssets.AddRange(collection: m_assets);
+        m_emittedOffsets.Clear();
+        m_emittedOffsets.AddRange(collection: m_offsets);
 
         m_isolation = isolation;
         // The isolation, the materials and the static copies an emit places are read by every copy's row.
