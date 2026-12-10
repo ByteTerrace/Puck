@@ -115,20 +115,7 @@ template freeCamera(
       placement $"{placementPrefix}-{slot}" {
         prototype: bead
         position: rest
-        inhabit {
-          count: 1
-          distribution {
-            fill {
-              name: "additive"
-              offset: 0
-              step: 0.001
-            }
-            region: disc(radius: 0.01)
-          }
-          kit: kit
-          look: bead
-          source: "Live"
-        }
+        inhabit: pointInhabit(kit: kit, look: bead, source: "Live")
       }
     }
   }
