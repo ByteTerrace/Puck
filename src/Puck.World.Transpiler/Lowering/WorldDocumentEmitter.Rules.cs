@@ -125,6 +125,17 @@ public static partial class WorldDocumentEmitter {
             foreach (var (statement, statementScope) in body) {
                 if (statement is PropertyNode { Name: "locals" } property) {
                     explicitLocalsByProp ??= new Dictionary<PropertyNode, JsonNode?>(comparer: ReferenceEqualityComparer.Instance);
+                    // Every entry's name is a local before any entry's expression lowers, as every `local` statement's
+                    // is, so an entry reading a sibling reads the local rather than a state row of its name, and the
+                    // list spells the same rule its `local` statements do.
+                    if (property.Value is ArrayExpressionNode entries) {
+                        foreach (var entry in entries.Elements) {
+                            if ((entry is ObjectExpressionNode declaration) && (declaration.Properties.FirstOrDefault(predicate: static member => (member.Name == "name")) is { } named) &&
+                                (DocumentLowering.EvaluateValue(named.Value, statementScope) is JsonValue value) && value.TryGetValue<string>(value: out var declared) && (declared.Length > 0)) {
+                                _ = localNames.Add(item: declared);
+                            }
+                        }
+                    }
                     var loweredLocals = LowerModelMember(holder: typeof(WorldRule), property: property, scope: statementScope);
 
                     explicitLocalsByProp[property] = loweredLocals;
