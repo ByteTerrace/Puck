@@ -2480,17 +2480,12 @@ Next: fill the engine gaps first:
 - [medium] The curvature gate refines sharp creases as turns (toes and soles
   about twice over): a measured cell whose fine samples are two affine faces
   should take its split as its contour stride.
-- [medium] Glyphs have no CPU reference: `SdfFieldEvaluator` has no `Glyph`
-  interpreter, so `puck mesh audit --cpu` and `puck mesh preview` bake text
-  empty. Add it as `sdfGlyph` reads it, then audit a plaque.
 - [medium · unconfirmed whether new] The Humble Brick's face at close range
   shows thin red lines across the bezel and a ragged d-pad outline on both
   backends: look again, then audit the device's groups.
 - [medium] Blend groups on the static union's lattice more than doubled the
   Moth's pooled bake: measure her frame cost on the bar devices; if it misses,
   coarsen at the cause (the union's base spacing or the level budget).
-- [medium] A carve moving against the surface it cuts keeps its rest cut with
-  no diagnostic (`CreationMotionPlan.Borrows`): PUCK122 could name it.
 - [medium] A flare's field bound is loose (`SdfProgramBuilder.AxialProfile`,
   `SdfProgram.FlareOperatorNorm`; slope about 0.22), so the bake refines more
   than needed; the bound stays sound, and its home is
@@ -3511,16 +3506,18 @@ flow following the river's course, and a moving cutter that re-carves
 ([water](water.md)'s gap 8), then the plan's lanes A3 to A5, then R3 and P1.
 The plan owns the feature; these are the defects it does not.
 
-- [high] Caustics on the submerged stones, read through the glass pass: gap G4
-  asks for them and assigns A4, whose outcome does not name them yet.
+- [high] Caustics on the submerged stones, read through the glass pass: no
+  lane of [water](water.md) names them yet; A4's pool and plunge basin is
+  where they show.
 - [high] Small stones and grooves in a wall sector bake at the sector's coarse
   cell, so the trough floor and moraine ridges read as hard facets; the lake's
   stones are their own creations at about 650,000 triangles. A near cell for
   the trough, or a creation for the cradle; the engine side is terrain baking
   coarser than it declares.
 - [high] A swimmer cannot leave a walled channel: `swimHold`
-  (`worlds/standard/kits.puck`) floats the body 1.25 m under the surface, the
-  walk steps up 0.3 m, and jump does nothing in water. Give the hold a way out
+  (`worlds/standard/kits.puck`) floats the body its `equilibriumOffset`
+  (1.2 m) under the surface, the walk steps up 0.3 m, and jump does nothing
+  in water. Give the hold a way out
   (a ledge climb or a jump from the surface), values in the standard.
 - [medium] Swimming switched the Moth into flight with `flightFuel` at 1000
   (suspected: jump reads zero for a tick across the hold change), and
