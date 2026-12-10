@@ -112,8 +112,14 @@ keep emission proportional and leave every consumer keyed by a number paying
 for the whole program again.
 
 **A build names what it changed.** The link knows which segments only one of
-two programs holds, and `SdfProgramDelta` carries their ordinals, ids and slots
-(`SdfProgramChanges`) beside the words that differ. A reader that holds the
+two programs holds. A segment both hold can still change: its hard shapes lose
+their step scales when a segment linked after it starts to read their
+magnitude. The build compares the step scales the two built programs computed
+(`SdfProgram.ShapeStepScaleAt`, after admission rewrote the instructions) and
+names every such segment as well; an estimate from the instructions as emitted
+can disagree with the program and is not used. `SdfProgramDelta` carries the
+ordinals, ids and slots of all these segments (`SdfProgramChanges`) beside the
+words that differ. A reader that holds the
 earlier program takes everything outside them as it stands. A reader that
 cannot use them falls back to treating the whole program as changed, which is
 always correct.

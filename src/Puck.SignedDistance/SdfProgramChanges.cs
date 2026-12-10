@@ -7,10 +7,11 @@ namespace Puck.SignedDistance;
 /// come, gone or changed size. A material outside <see cref="Materials"/> is the same material at the same id, a
 /// dynamic-transform slot outside <see cref="Slots"/> is read by the same instances in both, and the instructions no
 /// instance owns are the same, in the same order, unless <see cref="World"/> says otherwise.
-/// <para>Besides the segments only one program holds, <see cref="Instances"/> names those of a segment both hold whose
-/// shapes' step scales differ between the two (<see cref="SdfProgram.ShapeStepScaleAt"/>): a hard shape takes no step
-/// scale where any later instruction at the program's outermost depth reads its magnitude, so a segment that comes or goes
-/// with such a read decides the scales of the segments linked before it.</para></summary>
+/// <para>Besides the segments only one program holds, the change names whole (its instances, materials and slots) each
+/// segment both hold whose shapes take other step scales in the two programs (<see cref="SdfProgram.ShapeStepScaleAt"/>,
+/// as each program computed it): a hard shape takes no step scale where any later instruction at the program's outermost
+/// depth reads its magnitude, so a segment that comes or goes with such a read decides the scales of the segments linked
+/// before it.</para></summary>
 public sealed class SdfProgramChanges {
     /// <summary>The change between two programs that hold the same segments.</summary>
     public static readonly SdfProgramChanges None = new(instances: [], materials: [], slots: [], world: false);
@@ -29,8 +30,8 @@ public sealed class SdfProgramChanges {
     /// <summary>Gets the dynamic-transform slots the changed segments read, in either program, as half-open ranges,
     /// ascending and neither touching nor overlapping.</summary>
     public IReadOnlyList<(int First, int End)> Slots { get; }
-    /// <summary>Gets whether the instructions no instance owns may differ: a segment only one program holds, or one whose
-    /// step scales differ, holds some.</summary>
+    /// <summary>Gets whether the instructions no instance owns may differ: a segment only one program holds holds some, or
+    /// their step scales differ between the two programs.</summary>
     public bool World { get; }
     /// <summary>Gets whether nothing changed.</summary>
     public bool IsEmpty => ((Instances.Count == 0) && (Materials.Count == 0) && (Slots.Count == 0) && !World);
@@ -70,9 +71,13 @@ public sealed class SdfProgramChanges {
         );
     }
 
-    // The change between the compositions two programs were linked from: the ranges of every segment only one holds, and
-    // of every segment both hold whose step scales differ (the summary's second paragraph).
-    internal static SdfProgramChanges Between(SdfProgramSegments.Composition from, SdfProgramSegments.Composition to) {
+    // The change between the compositions two programs were linked from, read with the programs themselves: the ranges of
+    // every segment only one holds, and of every segment both hold whose shapes take other step scales in the two programs
+    // (the summary's second paragraph). The step scales are those each program computed after its admission rewrote its
+    // instructions (SdfProgram.ShapeStepScalesMatch), so no walk of the instructions as emitted can disagree with them.
+    // Comparing them costs the kept instances' instructions, on the build's thread, and nothing for two programs that
+    // clamp no shape.
+    internal static SdfProgramChanges Between(SdfProgramSegments.Composition from, SdfProgramSegments.Composition to, SdfProgram fromProgram, SdfProgram toProgram) {
         if (ReferenceEquals(objA: from, objB: to)) { return None; }
 
         var kept = new HashSet<SdfProgramBuilder.Segment>(collection: from.Segments, comparer: ReferenceEqualityComparer.Instance);
@@ -90,19 +95,19 @@ public sealed class SdfProgramChanges {
         foreach (var segment in from.Segments) {
             if (!held.Contains(item: segment)) { world |= Add(instances: instances, materials: materials, segment: segment, slots: slots); }
         }
-        // A segment both hold reads magnitude after it in one program and not the other: its hard shapes' step scales,
-        // which its words and every bake geometry of its shapes carry, differ.
-        var readAfter = ReadsAfter(composition: from);
-        var readsLater = false;
-
-        for (var index = (to.Segments.Count - 1); (index >= 0); index--) {
-            var segment = to.Segments[index];
-
-            if (readAfter.TryGetValue(key: segment, value: out var before) && (before != readsLater)) {
-                if (segment.InstanceCount > 0) { instances.Add(item: (segment.InstanceBase, (segment.InstanceBase + segment.InstanceCount))); }
-                world |= segment.HoldsWorld;
+        // A segment both hold whose shapes take other step scales (a segment linked after it that reads their magnitude came
+        // or went): its words and every bake geometry of its shapes carry the scales, so it is named whole, its materials
+        // and slots with its instances, as a segment that changed. The instructions no instance owns are compared apart.
+        if (fromProgram.ClampsShapes || toProgram.ClampsShapes) {
+            foreach (var segment in to.Segments) {
+                if (!kept.Contains(item: segment)) { continue; }
+                for (var ordinal = segment.InstanceBase; (ordinal < (segment.InstanceBase + segment.InstanceCount)); ordinal++) {
+                    if (toProgram.ShapeStepScalesMatch(instance: ordinal, other: fromProgram)) { continue; }
+                    _ = Add(instances: instances, materials: materials, segment: segment, slots: slots);
+                    break;
+                }
             }
-            readsLater |= segment.ReadsOuterMagnitude;
+            world |= !toProgram.WorldShapeStepScalesMatch(other: fromProgram);
         }
         return (((instances.Count == 0) && (materials.Count == 0) && (slots.Count == 0) && !world)
             ? None
@@ -115,19 +120,6 @@ public sealed class SdfProgramChanges {
         if (segment.MaterialCount > 0) { materials.Add(item: (segment.MaterialBase, (segment.MaterialBase + segment.MaterialCount))); }
         slots.AddRange(collection: segment.Slots);
         return segment.HoldsWorld;
-    }
-    // Each segment of a composition with whether a segment linked after it reads the magnitude of what stands before it.
-    private static Dictionary<SdfProgramBuilder.Segment, bool> ReadsAfter(SdfProgramSegments.Composition composition) {
-        var after = new Dictionary<SdfProgramBuilder.Segment, bool>(capacity: composition.Segments.Count, comparer: ReferenceEqualityComparer.Instance);
-        var reads = false;
-
-        for (var index = (composition.Segments.Count - 1); (index >= 0); index--) {
-            var segment = composition.Segments[index];
-
-            after[segment] = reads;
-            reads |= segment.ReadsOuterMagnitude;
-        }
-        return after;
     }
     // The ranges sorted by start, with every two that touch or overlap made one.
     internal static (int First, int End)[] Coalesce(List<(int First, int End)> ranges) {

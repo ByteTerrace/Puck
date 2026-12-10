@@ -100,10 +100,11 @@ public sealed partial class SdfMeshPathBake {
     private SampleKeys? SampleKeysOf(Group group) => CurrentCheckpoints(group)?.Samples;
 
     // A group's checkpoint keys while they key what the bake now meshes: taken under the bake's current code and identity,
-    // from the field it meshes; null otherwise, and for a group that keeps none. Read once by each caller, off the gate
-    // or under it: the keys are one immutable set (CheckpointKeys).
+    // under the field the group's instructions still stand at (Group.Stands, which no retired group passes); null
+    // otherwise, and for a group that keeps none. Read once by each caller, off the gate or under it: the keys are one
+    // immutable set (CheckpointKeys).
     private CheckpointKeys? CurrentCheckpoints(Group group) =>
-        ((group.Checkpoints is { } keys) && CodeCurrent(keys.Identity) && (keys.Field == group.FieldCount) ? keys : null);
+        ((group.Checkpoints is { } keys) && CodeCurrent(keys.Identity) && group.Stands(field: keys.Field) ? keys : null);
 
     private bool StageCodeCurrent(Group group) => (group.Checkpoints is not { } keys) || CodeCurrent(keys.Identity);
 

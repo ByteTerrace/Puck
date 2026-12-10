@@ -904,7 +904,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 built.Pack();
                 built.ValidateIsa();
                 Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
-                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition)), from: held, to: built)));
+                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition, fromProgram: held, program: built)), from: held, to: built)));
 
                 // A program sharing the held field already has the plans the observer made for it.
                 if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder, arg3: delta); }

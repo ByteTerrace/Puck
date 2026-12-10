@@ -62,7 +62,7 @@ public sealed class SdfMeshDemand {
     private FrustumMotion?[] m_heldFrustum = new FrustumMotion?[4];
     internal FrustumMotion? MotionOf(int index) => m_frustum[index];
     // The changes no odometer bounds since the bake last took them (TakeChanges), and whether they ran past what the list
-    // holds, which leaves every answer open.
+    // holds or the solid cores moved (Hide), either of which leaves every answer open.
     private readonly List<Change> m_changes = [];
     private bool m_overflowed = true;
 
@@ -143,8 +143,8 @@ public sealed class SdfMeshDemand {
 
     /// <summary>Hands over the changes since the last hand-over and starts the next list, for the one bake that measures by
     /// this demand.</summary>
-    /// <param name="overflowed">Whether more changes came than the list keeps (<see cref="MostChanges"/>), or none was
-    /// observed yet, so every answer may have moved.</param>
+    /// <param name="overflowed">Whether more changes came than the list keeps (<see cref="MostChanges"/>), none was
+    /// observed yet, or the solid cores moved (<see cref="Hide"/>), so every answer may have moved.</param>
     /// <returns>The changes, valid until the next observation.</returns>
     public IReadOnlyList<Change> TakeChanges(out bool overflowed) {
         overflowed = m_overflowed;
@@ -764,7 +764,10 @@ public sealed class SdfMeshDemand {
     /// them where it was built, so taking a program costs its cores and never its instances: from then on a
     /// framed demand point refuses a box a core hides from it as it refuses a box past its frustum, so the box's tier is
     /// what no point demands, and its slack toward that point is how far the point may move with the box still
-    /// hidden.</summary>
+    /// hidden. Cores that differ from those held move what any box reads against any point, as an overflow of the changes
+    /// does: the next <see cref="TakeChanges"/> says it overflowed, so the bake measures every box again, a core that left
+    /// uncovering what it hid and one that came hiding what lies behind it. Called only while no measure reads the
+    /// points, as the points' own changes are.</summary>
     /// <param name="cores">The program's distinct cores (<see cref="SdfProgram.SolidCores"/>).</param>
     /// <exception cref="ArgumentNullException"><paramref name="cores"/> is <see langword="null"/>.</exception>
     public void Hide(IReadOnlyList<SdfSolidCore> cores) {
@@ -779,6 +782,7 @@ public sealed class SdfMeshDemand {
             if (same) { return; }
         }
         Volatile.Write(location: ref m_cores, value: [.. cores]);
+        m_overflowed = true;
     }
     // Reads a box against every point into a read, a vector of points at a time.
     private void ReadInto(BoxRead read, Vector3 center, Vector3 half) {

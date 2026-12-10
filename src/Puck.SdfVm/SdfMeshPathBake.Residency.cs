@@ -254,7 +254,7 @@ public sealed partial class SdfMeshPathBake {
                 for (var at = 0; (at < followers.Count); at++) {
                     var follower = followers[at];
 
-                    if (follower.Done || !ReferenceEquals(objA: follower.Leader, objB: group)) { continue; }
+                    if (!follower.Follows(leader: group)) { continue; }
                     priority = MathF.Max(x: priority, y: follower.Priority);
                     inView |= follower.InView;
                 }
@@ -306,7 +306,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // Finishes one follower of a leader that is done, unless it no longer waits on that leader.
     private void FollowDone(Group group, Group leader) {
-        if (group.Done || !ReferenceEquals(objA: group.Leader, objB: leader)) { return; }
+        if (!group.Follows(leader: leader)) { return; }
         group.Leader = null;
         if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
             CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);

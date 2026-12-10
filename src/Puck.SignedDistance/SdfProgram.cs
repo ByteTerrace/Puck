@@ -219,6 +219,7 @@ public sealed partial class SdfProgram : ISdfFieldSource {
         // scale), so it runs before packing: the packed words and the typed stream describe one program. A warp-free,
         // seam-free program gets exactly 1.0f, and a factor-1 scope stays unpatched (Data1.y = 0 reads as no scale).
         StepScale = AnalyzeLipschitz(chainFactors: out var chainFactors, convexPolygonProfiles: m_convexPolygonProfiles, instructions: InstructionRows, maskSlopes: ReliefMaskSlopes(), reliefCharges: out var reliefCharges, shapeStepScales: out m_shapeStepScales, sweepCurves: m_sweepCurves);
+        m_worldShapeStepScales = WorldShapeStepScales(owners: instructionOwners, ranges: ranges, scales: m_shapeStepScales);
 
         FieldScopeClamps = ReadFieldScopeClamps(instructionOwners: instructionOwners);
 

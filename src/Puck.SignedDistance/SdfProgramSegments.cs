@@ -34,12 +34,19 @@ public sealed class SdfProgramSegments {
         public IReadOnlyList<SdfProgramBuilder.Segment> Segments { get; }
 
         /// <summary>Returns what differs between the program linked from <paramref name="from"/> and the one linked from
-        /// this composition.</summary>
+        /// this composition, read with the two built programs, whose step scales decide what a segment both hold reads
+        /// (<see cref="SdfProgramChanges"/>).</summary>
         /// <param name="from">The earlier composition.</param>
-        /// <returns>The instance ordinals and material ids of every segment only one of the two holds.</returns>
-        public SdfProgramChanges ChangesFrom(Composition from) {
+        /// <param name="fromProgram">The program built from <paramref name="from"/>.</param>
+        /// <param name="program">The program built from this composition.</param>
+        /// <returns>The instance ordinals, material ids and slots of every segment only one of the two holds, and of every
+        /// segment both hold whose shapes take other step scales in the two programs.</returns>
+        /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+        public SdfProgramChanges ChangesFrom(Composition from, SdfProgram fromProgram, SdfProgram program) {
             ArgumentNullException.ThrowIfNull(argument: from);
-            return SdfProgramChanges.Between(from: from, to: this);
+            ArgumentNullException.ThrowIfNull(argument: fromProgram);
+            ArgumentNullException.ThrowIfNull(argument: program);
+            return SdfProgramChanges.Between(from: from, fromProgram: fromProgram, to: this, toProgram: program);
         }
         /// <summary>Clears <paramref name="builder"/> and links every segment into it, ready to build.</summary>
         /// <param name="builder">The builder that composes the program.</param>
