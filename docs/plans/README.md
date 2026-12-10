@@ -115,6 +115,9 @@ Decisions: [rendering](../decisions/rendering.md),
   [GPU streaming with feedback](streaming-and-memory/gpu-streaming.md),
   [device budgets](streaming-and-memory/device-budgets.md) and
   [Puck's own residency code](streaming-and-memory/puck-today.md).
+- [Bake memory](bake-memory.md): the readings that judge the bake's
+  authoring pool on each machine, and the work it left open (parked copies,
+  the contour's lists and chunks, the audit's tasks, slots as regions).
 - [Visibility and submission](visibility.md): retained instances, incremental
   updates and shared multi-view work.
 - [Virtual geometry](virtual-geometry.md): LOD selection (including glass),
@@ -155,6 +158,8 @@ Decisions: [rendering](../decisions/rendering.md),
 - [The waystation lab](waystation.md): rain over a small place at night
   (generated particles, shelter, coatings, sound), its look and
   frame steps, and where each engine gap it met lives.
+- [The highland lab](highland.md): procedural terrain, ground cover, scatter
+  and paths in one upland basin; its look and its frame bar.
 
 ## Runtime, delivery and machines
 

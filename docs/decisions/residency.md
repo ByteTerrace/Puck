@@ -252,6 +252,53 @@ demand and priority rather than creating executors.
   `MemoryAccount.SetAuthoringOnPlayBar`) authoring reserves within play's
   room as play does, and a charge past it marks pressure and is still
   granted.
+- **The pool's budget starts from what the machine has free.** The carving
+  reads the OS's admissible memory (free physical memory, no more than what is
+  left of the commit limit), so the memory the process cannot refuse (a
+  driver's mapped shader cache, mapped files, images, code, the runtime's and
+  collector's heaps, the allocator's slack, and files on a memory-backed file
+  system such as Linux's tmpfs) is already out of it by construction; the
+  account credits back only its own owners' bytes. The process's own garbage
+  is given back first (`MemoryAccount.ReclaimForAuthoring`: the native
+  allocator's freed pages every carving, a managed collection when enough was
+  allocated since the last), since a carving that counted it as used would
+  keep the bake small for its whole run. `HostMemory.WalkProcess` names those
+  bytes in `host.memory`; it explains the budget and does not compute it. The
+  carving prints one `[memory.pool]` line, and Linux's memory pressure signal
+  is not read, since nothing waits on it.
+- **The shares follow the work.** The carving's even split across the size
+  classes (`MemoryAccount.SlotBytesOf`) is only the starting shape: a job whose
+  class has no free slot splits the smallest larger free slot into four of each
+  class below it, or merges free slots of smaller classes whose bytes make one
+  of its class (`MemoryAccount.TakeClassLocked`). The sizes divide each other,
+  so a split or a merge moves free bytes between classes and never adds any,
+  and no class starves while the pool's free bytes would hold its job. A slot
+  is a reservation, not a region: allocation still goes through the process's
+  allocator, which gives each worker its own heap.
+- **Every admission reads one answer.** The CLI's start admission and a
+  process's own pool leave the machine the same margin
+  (`MemoryAccount.AuthoringMarginOf`, an eighth of installed memory, at least
+  the headroom, which `HostLoadThresholds`' pressure floor reads). `HostProbe`
+  reads what each start and hold holds by `HostMemory.HeldBytes`, the figure
+  the account samples. A hold teaches `HostStartTracker` its peak as a start
+  does (`WorldAdmission.HoldHeavy`'s hold calls `HostStartTracker.Finish`), and
+  an offline bake's profile keeps its document (`HostStartProfile.Class`), so a
+  whole-world run and a selection of prototypes learn separate windows.
+- **What the account names is checked against what the allocators hold.**
+  At the samples that read the allocator's committed peak and the private
+  resident peak, the account keeps who held what (`MemoryPeakSplit`, printed
+  as `private-resident-peak-split` and `allocator-peak-split`): authoring's
+  owners and their unallocated slot bytes, play's owners, the host-placed
+  device blocks, the bytes no owner names, and the allocator's and collector's
+  commit. A bake worker returns its thread's freed pages as each stage ends
+  (`MemoryAccount.ReturnThreadMemory`), not only when it goes idle, which a
+  saturated pool never does.
+- **Memory decides when a bake job runs, never what it computes.** With less
+  memory than the scene wants, the bake runs fewer jobs at once, down to the
+  progress slot's one finishing job, never different jobs: no tier is stepped
+  down for memory, because a tier chosen by memory would make a mesh's bytes
+  depend on the machine and on admission order. A mesh's bytes depend only on
+  its group's plan, lattice and samples, none of which reads the pool.
 - **The bar is read against what it bounds.** The host bar holds what play
   holds and play's part of the private bytes beyond it
   (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a
