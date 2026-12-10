@@ -89,20 +89,21 @@ function solitaireSlots(layout) = solitaireBases(layout)[solitaireZones(layout)]
 function solitaireHome(layout, z) = let over = solitairePileAt(layout, z).over in (over >= 0) ? over : z
 function solitaireOnTop(layout, z) = contains(layout.top, solitaireHome(layout, z))
 function solitaireColumnOf(layout, z) = let home = solitaireHome(layout, z) in
-  contains(layout.top, home) ? indexOf(layout.top, home) : indexOf(layout.tableau, home)
-function solitaireColumnX(layout, z) = (
-  solitaireCentreX + (((layout.columns - 1) / 2) - solitaireColumnOf(layout, z)) * layout.pitch
-)
+contains(layout.top, home) ? indexOf(layout.top, home) : indexOf(layout.tableau, home)
+function solitaireColumnX(layout, z) = (solitaireCentreX +
+  (((layout.columns - 1) / 2) - solitaireColumnOf(layout, z)) * layout.pitch)
 // The glass's z of the card `j` places into a zone: along the top row's line, or fanned down the tableau.
-function solitaireRowZ(layout, z, j) = solitaireOnTop(layout, z) ? solitaireTopRowZ : (solitaireTableauZ - solitaireFan * j)
+function solitaireRowZ(layout, z, j) = solitaireOnTop(layout, z) ? solitaireTopRowZ : (solitaireTableauZ -
+  solitaireFan * j)
 
 // The piles the glass reads, a pile a tick: each read pile with the face-down part under it read first, as a pile of its
 // own, and the face-up part read after it, its cards standing past the face-down ones.
 function solitaireReads(layout) = flatMap(
   filter(layout.piles, p => p.read),
-  p => (p.under != "") ?
-    [{ zone: p.zone, pile: p.under, under: "", down: 1 }, { zone: p.zone, pile: p.pile, under: p.under, down: 0 }] :
-    [{ zone: p.zone, pile: p.pile, under: "", down: 0 }]
+  p => (p.under != "") ? [
+    { zone: p.zone, pile: p.under, under: "", down: 1 }
+    { zone: p.zone, pile: p.pile, under: p.under, down: 0 }
+  ] : [{ zone: p.zone, pile: p.pile, under: "", down: 0 }]
 )
 // The ticks the glass keeps reading after the last change: a pass over the piles and three more.
 function solitaireWindow(layout) = length(solitaireReads(layout)) + 3
@@ -262,7 +263,10 @@ template solitaireStationState(layout, stations) {
 
   table $"{rows}StationSlotBase" capacity(zones) = slice(solitaireBases(layout), 0, zones)
   table $"{rows}StationTopSlot" capacity(zones) = map(solitaireCaps(layout), cap => maximum(cap - 1, 0))
-  table $"{rows}StationUnder" capacity(zones) = map(range(0, zones), z => (solitairePileAt(layout, z).under != "") ? 1 : 0)
+  table $"{rows}StationUnder" capacity(zones) = map(
+    range(0, zones),
+    z => (solitairePileAt(layout, z).under != "") ? 1 : 0
+  )
   table $"{rows}StationPick" capacity(zones) = map(
     range(0, zones),
     z => contains(layout.draws, z) ? 2 : (contains(layout.lifts, z) ? 1 : 0)
@@ -401,8 +405,7 @@ template solitaireStationRules(layout, row) {
   // Any change in the game (a deal in progress, or an answered request) keeps the glass reading for a pass over the
   // piles and three ticks more.
   rule $"{game.rules}-glass-arm" {
-    when (shown[$each] == 1 and
-      (stage[$each] == 1 or stage[$each] == 2 or $"{rows}Act1Of"[$each].taken != synced[$each]))
+    when shown[$each] == 1 and (stage[$each] == 1 or stage[$each] == 2 or $"{rows}Act1Of"[$each].taken != synced[$each])
     mode: Level
     forEach: $"{rows}Table"
     left[$each] = window
@@ -627,6 +630,6 @@ template solitaireStationRules(layout, row) {
   // The line while the game is shown: its title, a deal under way, or a solved game.
   cardStationStatus(
     game: game,
-    code: (t) => ($"{rows}Stage"[t] == 1 or $"{rows}Stage"[t] == 2) ? 1 : (($"{rows}Stage"[t] == won) ? 2 : 0)
+    code: t => ($"{rows}Stage"[t] == 1 or $"{rows}Stage"[t] == 2) ? 1 : (($"{rows}Stage"[t] == won) ? 2 : 0)
   )
 }

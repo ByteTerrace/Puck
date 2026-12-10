@@ -27,22 +27,19 @@ let klondikeLayout = {
   title: "KLONDIKE"
   columns: 7
   pitch: 0.2
-  top: [0, 1, -1, 10, 11, 12, 13]
+  top [0, 1, -1, 10, 11, 12, 13]
   tableau: klondikeColumns
   piles: concat(
     [
       solitairePile(zone: 0, pile: "klondikeStockOf", cap: 24, read: false)
       solitairePile(zone: 1, pile: "klondikeWasteOf", cap: 24)
     ],
-    map(
-      klondikeColumns,
-      z => solitairePile(zone: z, pile: $"klondikePile{z}Of", under: $"klondikeDown{z}Of", cap: 19)
-    ),
+    map(klondikeColumns, z => solitairePile(zone: z, pile: $"klondikePile{z}Of", under: $"klondikeDown{z}Of", cap: 19)),
     map(klondikeFoundations, z => solitairePile(zone: z, pile: $"klondikePile{z}Of", cap: 13))
   )
   stock: 0
   lifts: concat([1], klondikeColumns, klondikeFoundations)
-  draws: [0]
+  draws [0]
   start: 2
   playing: klondikePlaying
   won: klondikeWon

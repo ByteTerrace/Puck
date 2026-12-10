@@ -35,7 +35,7 @@ let freecellLayout = {
   )
   stock: 16
   lifts: concat(range(0, 4), range(8, 16))
-  draws: []
+  draws []
   start: 8
   playing: freecellPlaying
   won: freecellWon
