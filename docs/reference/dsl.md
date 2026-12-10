@@ -125,17 +125,17 @@ A cell body holds `key = value` entries, a computed key (`$"{s}-held" = 1`, `[ex
 compile-time `let`, `for` and `if` that produce more entries:
 
 ```puck
-template patienceState(stations) {
+template solitaireState(stations) {
   let count = length(stations)
 
   for z in range(2, 9) {
     pile $"klondikeDown{z}Of"[count] of cardDeck capacity(z - 1)
   }
-  table patienceMarkerOf[count] as s capacity(2) {
+  table solitaireMarkerOf[count] as s capacity(2) {
     $"{stations[s].id}-cursor" = 0
     $"{stations[s].id}-held" = 1
   }
-  table patienceDealt capacity(52 * count) {
+  table solitaireDealt capacity(52 * count) {
     for station in stations {
       for k in range(0, 52) {
         $"{station.id}-card{k}" = -1

@@ -238,12 +238,15 @@ template cardRackDeal(station, id, rack, origin, row, faces) {
   }
 }
 
-// The deck's and the racks' state, once a world inside its `state.world` block: each station's member of the family
-// keying its card bodies by placement with their card numbers, the holodeck pool rows (a pool a station keyed by its
-// place in the list); the racks' slots (their piles' domain), the layout's tables by a hand's count, each station's card
-// places in a hand (the family a rack is laid by, card `p` keyed `p`), and the inks of a score line.
+// The deck's and the racks' state, once a world inside its `state.world` block: the cards (cardDeckState) every card
+// game's piles hold, each station's member of the family keying its card bodies by placement with their card numbers,
+// the holodeck pool rows (a pool a station keyed by its place in the list); the racks' slots (their piles' domain), the
+// layout's tables by a hand's count, each station's card places in a hand (the family a rack is laid by, card `p` keyed
+// `p`), and the inks of a score line.
 template cardStationState(stations, look = gameStationLook) {
   let count = length(stations)
+
+  cardDeckState()
 
   table cardStationCardOf[count] as s capacity(52) {
     for k in range(0, 52) {
@@ -551,7 +554,7 @@ template cardStationHands(game, seats, racked = (m, s) => 1, lifting = (m, s) =>
 // - The pick on a card of the hand hands the card to `picked` (a rule template taking `m`, `s`, `place` and the `card`);
 //   on the game's place `k` (from 1) in the middle to `chose` (taking `m`, `s`, `place` and `k`); and while the table
 //   stands between deals (`between(m)`) asks for the next.
-// - The menu's NEW GAME starts a new match.
+// - The menu's NEW GAME starts a new match (cardStationNewMatch).
 template cardStationPlay(
   game,
   seats,
@@ -672,7 +675,11 @@ template cardStationPlay(
     }
   }
 
-  // The menu's NEW GAME starts a new match.
+  cardStationNewMatch(game: game)
+}
+
+// The station menu's NEW GAME starts a new match of the game its station shows.
+template cardStationNewMatch(game) {
   rule $"{game.rules}-station-new-match" {
     when cardTablePlaying(game, $member) and gameStationFresh($member)
     mode: Level

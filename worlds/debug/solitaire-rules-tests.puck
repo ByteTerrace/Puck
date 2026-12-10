@@ -1,0 +1,511 @@
+// Klondike and FreeCell played as cells alone, each from its own library on tables of its own, with no game station:
+// `puck test worlds/debug/solitaire-rules-tests.puck --reproduce`. The world composes the standard's card games the way an
+// author's world that wants one of them does (../standard/games/cards/klondike.puck's header), so these claims hold for
+// the games themselves, whatever presents them. Klondike has one table and FreeCell two, each seated by `seat1` at its
+// first table; a table is asked for a deal through its `Ask` row and played through its seat's inbox, as a seat or the
+// console plays it. A position a rule is judged in is set up directly, the stage and the cards each pile holds. Card `k`
+// is suit `k / 13` (spades, hearts, clubs, diamonds) and rank `k % 13 + 1`, so 0 is the ace of spades, 18 the six of
+// hearts and 6 the seven of spades.
+
+schema: "puck.world.definition.v1"
+documentId: "solitaire-rules-tests"
+
+import "../standard/games/cards/klondike"
+import "../standard/games/cards/freecell"
+
+state {
+  world {
+    cardDeckState()
+    klondikeState(count: 1, players: [["seat1"]])
+    freecellState(count: 2, players: [["seat1"]])
+  }
+}
+cardPatterns()
+klondikeGame()
+freecellGame()
+
+// The seat asks for deals and plays through its inbox, as a player's seat would be granted to: writing cells, and only
+// in those rows.
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeAct1Of0" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeAsk" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeOption" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeTable" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:freecellAct1Of0" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:freecellAsk" }
+]
+
+// A deal gathers, shuffles and deals the tableau's 28 cards face down but the seven it turns over; the stock keeps 24.
+test "a Klondike table deals with no station" {
+  when {
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    klondikeStage[0] == 3
+    klondikeHandNo[0] == 1
+    klondikeAskResult[0] == 1
+    count(klondikeStockOf0) == 24
+    count(klondikeDown8Of0) == 6
+    count(klondikePile8Of0) == 1
+    count(klondikeDown2Of0) == 0
+    count(klondikePile2Of0) == 1
+  }
+}
+
+// Each table is its own: a deal at FreeCell's second table fills its columns and leaves the first table's deck whole.
+test "a FreeCell table deals by itself and leaves the other table as it stood" {
+  when {
+    seat1: world.state.cell.set freecellAsk 1 1 add
+    ticks 60
+  }
+  expect {
+    freecellStage[1] == 3
+    freecellHandNo[1] == 1
+    count(freecellStockOf1) == 0
+    count(freecellPile8Of1) == 7
+    count(freecellPile15Of1) == 6
+    freecellStage[0] == 0
+    freecellHandNo[0] == 0
+    count(freecellStockOf0) == 52
+  }
+}
+
+// A table switched off (as a station switches a game it does not show) keeps its request waiting and deals nothing.
+test "a Klondike table switched off holds its request" {
+  given {
+    klondikeTable[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    klondikeAsk[0] == 1 and klondikeAnswered[0] == 0 and klondikeHandNo[0] == 0 and count(klondikeStockOf0) == 52
+  }
+}
+
+// Switched on again, it answers the request it held.
+test "a Klondike table switched on deals the request it held" {
+  given {
+    klondikeTable[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 20
+    seat1: world.state.cell.set klondikeTable 0 1
+    ticks 60
+  }
+  expect {
+    klondikeAnswered[0] == 1 and klondikeHandNo[0] == 1 and count(klondikeStockOf0) == 24
+  }
+}
+
+// An ace goes to the foundation of its suit, scoring 10, and the column it left turns its next card over.
+test "Klondike plays an ace to its foundation and turns the next card over" {
+  given {
+    klondikeStage[0] = 3
+    klondikePile3Of0[0] = true
+    klondikeDown3Of0[40] = true
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 0
+    seat1: world.state.cell.set klondikeAct1Of0 from 3
+    seat1: world.state.cell.set klondikeAct1Of0 to 10
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == 1
+    klondikeAct1Of0.taken == 1
+    klondikeAct1Of0.card == -1
+    klondikePile10Of0[0] == 1
+    klondikeScore1[0] == 10
+    klondikeMoves[0] == 1
+    count(klondikePile3Of0) == 1
+    klondikePile3Of0[40] == 1
+    count(klondikeDown3Of0) == 0
+  }
+}
+
+// A red card goes onto the black card one rank above it, and carries the cards on it.
+test "Klondike moves a run onto a column in the other colour" {
+  given {
+    klondikeStage[0] = 3
+    klondikePile2Of0[6] = true
+    klondikePile3Of0[18] = true
+    klondikePile3Of0[4] = true
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 18
+    seat1: world.state.cell.set klondikeAct1Of0 from 3
+    seat1: world.state.cell.set klondikeAct1Of0 to 2
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == 1
+    count(klondikePile2Of0) == 3
+    klondikePile2Of0[18] == 1
+    klondikePile2Of0[4] == 1
+    count(klondikePile3Of0) == 0
+  }
+}
+
+// The same colour is refused, and the piles stand as they were.
+test "Klondike refuses a card on the same colour" {
+  given {
+    klondikeStage[0] = 3
+    klondikePile2Of0[19] = true
+    klondikePile3Of0[18] = true
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 18
+    seat1: world.state.cell.set klondikeAct1Of0 from 3
+    seat1: world.state.cell.set klondikeAct1Of0 to 2
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == -1
+    klondikeAct1Of0.taken == 1
+    klondikeMoves[0] == 0
+    count(klondikePile2Of0) == 1
+    count(klondikePile3Of0) == 1
+  }
+}
+
+// The waste is empty after the deal, so a move out of it is refused.
+test "Klondike refuses a move out of the empty waste" {
+  given {
+    klondikeStage[0] = 3
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 0
+    seat1: world.state.cell.set klondikeAct1Of0 from 1
+    seat1: world.state.cell.set klondikeAct1Of0 to 2
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == -1
+    klondikeMoves[0] == 0
+  }
+}
+
+// A draw turns the stock's top card over onto the waste, or three with the draw count at three.
+test "Klondike draws one card or three" {
+  given {
+    klondikeStage[0] = 3
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == 1
+    count(klondikeStockOf0) == 51
+    count(klondikeWasteOf0) == 1
+  }
+}
+
+test "Klondike draws three cards at a draw count of three" {
+  given {
+    klondikeStage[0] = 3
+    klondikeActiveOption[0] = 3
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 3
+  }
+  expect {
+    count(klondikeStockOf0) == 49
+    count(klondikeWasteOf0) == 3
+    klondikeMoves[0] == 1
+  }
+}
+
+// Dealt at a draw count of three, the stock's 24 cards go to the waste in eight draws, and a ninth turns the waste over
+// into the stock again.
+test "Klondike turns the waste over once the stock is spent" {
+  when {
+    seat1: world.state.cell.set klondikeOption 0 3
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 60
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+  }
+  expect {
+    count(klondikeStockOf0) == 0
+    count(klondikeWasteOf0) == 24
+    klondikePasses[0] == 0
+  }
+}
+
+test "Klondike recycles the waste into the stock" {
+  when {
+    seat1: world.state.cell.set klondikeOption 0 3
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 60
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
+    ticks 2
+  }
+  expect {
+    count(klondikeStockOf0) == 24
+    count(klondikeWasteOf0) == 0
+    klondikePasses[0] == 1
+    klondikeMoves[0] == 9
+    klondikeAct1Of0.result == 1
+  }
+}
+
+// The foundations hold every card but the king of spades, which goes up from its column: the game is won.
+test "Klondike is won when the foundations hold every card" {
+  given {
+    klondikeStage[0] = 3
+    klondikePile2Of0[12] = true
+    klondikePile10Of0[0] = true
+    klondikePile10Of0[1] = true
+    klondikePile10Of0[2] = true
+    klondikePile10Of0[3] = true
+    klondikePile10Of0[4] = true
+    klondikePile10Of0[5] = true
+    klondikePile10Of0[6] = true
+    klondikePile10Of0[7] = true
+    klondikePile10Of0[8] = true
+    klondikePile10Of0[9] = true
+    klondikePile10Of0[10] = true
+    klondikePile10Of0[11] = true
+    klondikePile11Of0[13] = true
+    klondikePile11Of0[14] = true
+    klondikePile11Of0[15] = true
+    klondikePile11Of0[16] = true
+    klondikePile11Of0[17] = true
+    klondikePile11Of0[18] = true
+    klondikePile11Of0[19] = true
+    klondikePile11Of0[20] = true
+    klondikePile11Of0[21] = true
+    klondikePile11Of0[22] = true
+    klondikePile11Of0[23] = true
+    klondikePile11Of0[24] = true
+    klondikePile11Of0[25] = true
+    klondikePile12Of0[26] = true
+    klondikePile12Of0[27] = true
+    klondikePile12Of0[28] = true
+    klondikePile12Of0[29] = true
+    klondikePile12Of0[30] = true
+    klondikePile12Of0[31] = true
+    klondikePile12Of0[32] = true
+    klondikePile12Of0[33] = true
+    klondikePile12Of0[34] = true
+    klondikePile12Of0[35] = true
+    klondikePile12Of0[36] = true
+    klondikePile12Of0[37] = true
+    klondikePile12Of0[38] = true
+    klondikePile13Of0[39] = true
+    klondikePile13Of0[40] = true
+    klondikePile13Of0[41] = true
+    klondikePile13Of0[42] = true
+    klondikePile13Of0[43] = true
+    klondikePile13Of0[44] = true
+    klondikePile13Of0[45] = true
+    klondikePile13Of0[46] = true
+    klondikePile13Of0[47] = true
+    klondikePile13Of0[48] = true
+    klondikePile13Of0[49] = true
+    klondikePile13Of0[50] = true
+    klondikePile13Of0[51] = true
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 12
+    seat1: world.state.cell.set klondikeAct1Of0 from 2
+    seat1: world.state.cell.set klondikeAct1Of0 to 10
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == 1
+    klondikeStage[0] == 4
+    klondikeWinners[0] == 1
+    count(klondikePile10Of0) == 13
+  }
+}
+
+// A won game takes the next deal asked for, which starts a new match.
+test "a won Klondike deals a new game when asked" {
+  given {
+    klondikeStage[0] = 4
+    klondikeWinners[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    klondikeAskResult[0] == 1
+    klondikeStage[0] == 3
+    klondikeHandNo[0] == 1
+    klondikeWinners[0] == 0
+    count(klondikeStockOf0) == 24
+  }
+}
+
+// A request while no deal is in play is refused, and the inbox is left empty.
+test "a move before the first deal is refused" {
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 0
+    seat1: world.state.cell.set klondikeAct1Of0 from 3
+    seat1: world.state.cell.set klondikeAct1Of0 to 10
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == -1
+    klondikeAct1Of0.card == -1
+    klondikeMoves[0] == 0
+  }
+}
+
+// Column 8 ends in the black seven of spades and column 9 in a run of three, the six of hearts, five of spades and four of
+// hearts; every other column holds a card, so no column is empty and a run goes as far as the empty cells allow, one more
+// than they number. With two free cells empty the run of three moves, with one it does not.
+test "FreeCell carries a run of three with two free cells empty" {
+  given {
+    freecellStage[0] = 3
+    freecellPile8Of0[6] = true
+    freecellPile9Of0[18] = true
+    freecellPile9Of0[4] = true
+    freecellPile9Of0[16] = true
+    freecellPile10Of0[40] = true
+    freecellPile11Of0[41] = true
+    freecellPile12Of0[42] = true
+    freecellPile13Of0[43] = true
+    freecellPile14Of0[44] = true
+    freecellPile15Of0[45] = true
+    freecellPile0Of0[50] = true
+    freecellPile1Of0[51] = true
+  }
+  when {
+    seat1: world.state.cell.set freecellAct1Of0 card 18
+    seat1: world.state.cell.set freecellAct1Of0 from 9
+    seat1: world.state.cell.set freecellAct1Of0 to 8
+    ticks 3
+  }
+  expect {
+    freecellAct1Of0.result == 1
+    count(freecellPile8Of0) == 4
+    count(freecellPile9Of0) == 0
+    freecellMoves[0] == 1
+  }
+}
+
+test "FreeCell refuses a run of three with one free cell empty" {
+  given {
+    freecellStage[0] = 3
+    freecellPile8Of0[6] = true
+    freecellPile9Of0[18] = true
+    freecellPile9Of0[4] = true
+    freecellPile9Of0[16] = true
+    freecellPile10Of0[40] = true
+    freecellPile11Of0[41] = true
+    freecellPile12Of0[42] = true
+    freecellPile13Of0[43] = true
+    freecellPile14Of0[44] = true
+    freecellPile15Of0[45] = true
+    freecellPile0Of0[50] = true
+    freecellPile1Of0[51] = true
+    freecellPile2Of0[49] = true
+  }
+  when {
+    seat1: world.state.cell.set freecellAct1Of0 card 18
+    seat1: world.state.cell.set freecellAct1Of0 from 9
+    seat1: world.state.cell.set freecellAct1Of0 to 8
+    ticks 3
+  }
+  expect {
+    freecellAct1Of0.result == -1
+    count(freecellPile8Of0) == 1
+    count(freecellPile9Of0) == 3
+    freecellMoves[0] == 0
+  }
+}
+
+// A card goes to an empty free cell and a second is refused while it holds one.
+test "FreeCell holds one card in a free cell" {
+  given {
+    freecellStage[0] = 3
+    freecellPile8Of0[6] = true
+    freecellPile9Of0[18] = true
+  }
+  when {
+    seat1: world.state.cell.set freecellAct1Of0 card 6
+    seat1: world.state.cell.set freecellAct1Of0 from 8
+    seat1: world.state.cell.set freecellAct1Of0 to 0
+    ticks 3
+    seat1: world.state.cell.set freecellAct1Of0 card 18
+    seat1: world.state.cell.set freecellAct1Of0 from 9
+    seat1: world.state.cell.set freecellAct1Of0 to 0
+    ticks 3
+  }
+  expect {
+    freecellAct1Of0.result == -1
+    freecellAct1Of0.taken == 2
+    count(freecellPile0Of0) == 1
+    freecellPile0Of0[6] == 1
+    count(freecellPile9Of0) == 1
+  }
+}
+
+// A foundation takes the ace of its suit and nothing else first.
+test "FreeCell builds a foundation from its ace" {
+  given {
+    freecellStage[0] = 3
+    freecellPile8Of0[0] = true
+    freecellPile9Of0[1] = true
+  }
+  when {
+    seat1: world.state.cell.set freecellAct1Of0 card 1
+    seat1: world.state.cell.set freecellAct1Of0 from 9
+    seat1: world.state.cell.set freecellAct1Of0 to 4
+    ticks 3
+    seat1: world.state.cell.set freecellAct1Of0 card 0
+    seat1: world.state.cell.set freecellAct1Of0 from 8
+    seat1: world.state.cell.set freecellAct1Of0 to 4
+    ticks 3
+    seat1: world.state.cell.set freecellAct1Of0 card 1
+    seat1: world.state.cell.set freecellAct1Of0 from 9
+    seat1: world.state.cell.set freecellAct1Of0 to 4
+    ticks 3
+  }
+  expect {
+    freecellAct1Of0.result == 1
+    freecellAct1Of0.taken == 3
+    count(freecellPile4Of0) == 2
+    freecellMoves[0] == 2
+  }
+}

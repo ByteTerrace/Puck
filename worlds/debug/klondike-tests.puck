@@ -1,8 +1,12 @@
-// The Klondike scenarios (../standard/games/cards/klondike.puck and station.puck) on a game station of its own
+// The Klondike scenarios (../standard/games/cards/klondike.puck and klondike-station.puck) on a game station of its own
 // (game-stations.puck's gameStationRoom), showing Klondike: `puck test worlds/debug/klondike-tests.puck --reproduce`.
 // The station deals by itself, from its own seeded stream, once Klondike is shown. Piles are 0 the stock, 1 the waste,
 // 2 to 8 the tableau's face-up parts (each column's face-down part its own pile) and 10 to 13 the foundations; the
-// station is table 0, so its cells are `klondike<Field>[0]` and its piles the families' members `klondike<Pile>Of0`.
+// station is table 0, so its cells are `klondike<Field>[0]` and its piles the families' members `klondike<Pile>Of0`,
+// and its seat plays through the inbox `klondikeAct1Of0`. The glass reads each card's slot, twice the layout's slot
+// and one more for a card lying face down (`klondikeStationSlotOf0`), and each slot's card (`klondikeStationCardAtOf0`):
+// the tableau's columns of 19 slots start at 48, then 67, 86 and on, so column 1's one card lies at slot 48 and column
+// 4's face-up card at slot 108 over its three face-down ones at 105 to 107.
 // What any one card's place is depends on the seeded deal, so these claims read only what every deal shares.
 
 schema: "puck.world.definition.v1"
@@ -23,8 +27,8 @@ test "the seeded deal fills the tableau and leaves 24 in the stock" {
     ticks 400
   }
   expect {
-    klondikeDeals[0] == 1
-    klondikeStatus[0] == 1
+    klondikeHandNo[0] == 1
+    klondikeStage[0] == 3
     count(klondikeStockOf0) == 24
     count(klondikeWasteOf0) == 0
     count(klondikePile2Of0) == 1
@@ -33,13 +37,11 @@ test "the seeded deal fills the tableau and leaves 24 in the stock" {
     count(klondikeDown5Of0) == 3
     count(klondikePile8Of0) == 1
     count(klondikeDown8Of0) == 6
-    // Face down are the stock's 24 and the columns' 21 behind their face-up cards; the seven face-up cards are not.
-    sum(klondikeFaceDownOf0) == 45
-    // The glass read the piles: column 1's one card lies at the column's first slot (76), and column 4's face-up card
-    // over its three face-down ones (133 to 136).
-    patienceSlotOf0[patienceCardAtOf0[76]] == 76
-    patienceSlotOf0[patienceCardAtOf0[135]] == 135
-    patienceSlotOf0[patienceCardAtOf0[136]] == 136
+    // The glass read the piles: column 1's one card lies at the column's first slot (48), and column 4's face-up card
+    // over its three face-down ones (105 to 108), a face-down card's key one more than twice its slot.
+    klondikeStationSlotOf0[klondikeStationCardAtOf0[48]] == 96
+    klondikeStationSlotOf0[klondikeStationCardAtOf0[107]] == 215
+    klondikeStationSlotOf0[klondikeStationCardAtOf0[108]] == 216
   }
 }
 
@@ -50,15 +52,13 @@ test "the stock draws a card to the waste" {
   }
   when {
     ticks 400
-    seat1: world.state.cell.set klondikeAction 0 3
-    seat1: world.state.cell.set klondikeRequest 0 1 add
+    seat1: world.state.cell.set klondikeAct1Of0 draw 1
     ticks 20
   }
   expect {
-    klondikeResult[0] == 1
+    klondikeAct1Of0.result == 1
     count(klondikeStockOf0) == 23
     count(klondikeWasteOf0) == 1
-    sum(klondikeFaceDownOf0) == 44
   }
 }
 
@@ -69,15 +69,13 @@ test "a move out of the empty waste is refused" {
   }
   when {
     ticks 400
-    seat1: world.state.cell.set klondikeFrom 0 1
-    seat1: world.state.cell.set klondikeTo 0 2
-    seat1: world.state.cell.set klondikeCard 0 0
-    seat1: world.state.cell.set klondikeAction 0 2
-    seat1: world.state.cell.set klondikeRequest 0 1 add
+    seat1: world.state.cell.set klondikeAct1Of0 card 0
+    seat1: world.state.cell.set klondikeAct1Of0 from 1
+    seat1: world.state.cell.set klondikeAct1Of0 to 2
     ticks 20
   }
   expect {
-    klondikeResult[0] == -1
+    klondikeAct1Of0.result == -1
     klondikeMoves[0] == 0
     count(klondikePile2Of0) == 1
   }
@@ -95,7 +93,7 @@ test "the deal materializes the cards, and a switch back to chess releases them"
     ticks 60
   }
   expect {
-    klondikeDeals[0] == 1
+    klondikeHandNo[0] == 1
     holodeckShown["0"] == 0
     chessShown[0] == 1
     chessHold0 == 0
@@ -115,5 +113,150 @@ test "while Klondike is shown every card stands in its slot and no piece does" {
     chessShown[0] == 0
     chessHold0 == 1
     holodeckAt["station-card0"] >= 0
+  }
+}
+
+// Seat 1 sits at the near chair with the context button and plays with the pointer straight down onto the glass at
+// y = 0.95. The layout's columns stand 0.2 apart from x = 0.6 (column 1) to x = -0.6 (column 7), the top row's line at
+// z = 0.704 (the stock over column 1, the waste beside it) and the tableau's first card at z = 0.446, a column fanning
+// 0.044 a card toward the player; a pointer at z = 0.5 is over a one-card column's card.
+
+// The cursor starts on the first column, the keys step across to the next, and the markers stand with the game.
+test "a seated player's cursor starts on the first column and the keys step across" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 10
+    seat1: body.press strafe 1 0.1 0
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    klondikeStationSeatCol[0] == 1
+    klondikeStationSeatZone[0] == 3
+    klondikeMarkerShown["0"] == 1
+    gameStationStatus[0] == "KLONDIKE"
+  }
+}
+
+// The pick over the stock draws a card to the waste.
+test "a pick on the stock draws" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatZone[0] == 0
+    klondikeAct1Of0.result == 1
+    count(klondikeStockOf0) == 23
+    count(klondikeWasteOf0) == 1
+  }
+}
+
+// The pick over a column's face-up card lifts it, and a second pick on the same column puts it back.
+test "a pick lifts a column's card" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatZone[0] == 2
+    klondikeStationSeatHeldZone[0] == 2
+    klondikeStationSeatHeldCard[0] == klondikeStationSeatCard[0]
+    klondikeStationSeatCard[0] >= 0
+  }
+}
+
+test "a second pick on the lifted column puts the card back" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatHeldZone[0] == -1
+    klondikeAct1Of0.taken == 0
+  }
+}
+
+// A pick on another column asks the game to play the lifted card there: the game answers either way (the deal's cards
+// decide whether it plays), the run is put down and the request is spent.
+test "a pick on another column asks the game to play the lifted card" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: source.pointer.origin 0.4 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatHeldZone[0] == -1
+    klondikeAct1Of0.taken == 1
+    klondikeAct1Of0.card == -1
+  }
+}
+
+// Standing up puts a lifted card back.
+test "standing up puts the lifted card back" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press interact
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 0
+    klondikeStationSeatHeldZone[0] == -1
   }
 }
