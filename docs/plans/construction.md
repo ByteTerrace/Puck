@@ -267,6 +267,19 @@ the commit that recorded this section.
      inhabited one, an authored mesh) shows no ghost. The refused tint has not
      been seen in play. A cross-seat undo of the same creation is refused by
      the journal's row-conflict rule.
+   - **The tool moves onto aims (the owner's ruling).** The C# tool answers the
+     build tool's question (where what a seat holds would land, then place it as
+     the seat's edit) by a path of its own: its choices live in presentation
+     state no rule reads, and it edits from the client through its own queue.
+     The standard's build tool (`worlds/standard/editor.puck`) already answers
+     that question in Puck, with rules over aims (`aimPlace`, `aimMove`,
+     `aimRemove`) and marks. Construction is rebuilt on those aims, with a
+     socket rest, mount and dig effects, and its choices in Puck cells, so one
+     build mechanism remains and its behaviour is Puck. The C# tool is then
+     deleted: the `build.*` verbs of `WorldEditorCommandModule` and its
+     `Construction` and `Pending` partials, `WorldEditorEditQueue`,
+     `WorldBuildTargets`, the construction state in `WorldEditorSeats` and its
+     part of `WorldFramePresenter.Editor`.
    - **Reused, not built.** The aim and surface probes of the editor, the seat
      contexts and binding pages of the standard, the grant kind masks, the
      generated names of `GeneratedName`, the creation canonicalizer and the one

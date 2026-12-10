@@ -1341,6 +1341,16 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
+**The C# sculpt registry is deleted (the owner's ruling).** Creation
+generators belong in Puck modules
+([decision](../decisions/engine-design.md#the-creation-library-is-this-repository)).
+`CreationSculptRegistry` ships empty and only
+`WorldSculptCommandModuleLawTests` registers a sculpt. Delete it with its
+family: `src/Puck.World.Authoring/Sculpting/` (`ICreationSculpt`,
+`CreationBuilder`, `SculptPatch`, `PatchPath`, `StateHoisting`),
+`WorldSculptCommandModule` in `Puck.World.Console`, that test, and the
+READMEs' lines for them.
+
 **The ground heights' probes still take eight samples a column.** Each column
 of `WorldGroundHeights` starts its probe within a column's edge of its block's
 highest ground and closes the gap by over-relaxed sphere steps. On the highland

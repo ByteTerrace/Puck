@@ -727,6 +727,10 @@ independently of its host, a library served under "a content pin grants no
 access", and an arriving creation priced against the receiving world's budget
 by the receiver's own measurement, never a shipped number.
 
+A creation generator is a Puck module, never C# (the owner's ruling): the
+engine keeps no C# content seam, so the C# sculpt registry is deleted
+([beside the queue](../plans/open-items.md#beside-the-queue)).
+
 ## A field formula lowers once per carrier
 
 The field's shared formulas (`SdfFieldFormulas`, in the closed expression
