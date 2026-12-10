@@ -2,19 +2,21 @@ namespace Puck.SignedDistance;
 
 // Where the segments of a composition stand in the packed stream (SdfProgramSegments seats them; SdfProgram.PackField and
 // SdfAppearance.Pack write at these addresses). A program built with one declares its tables at the rooms here, not at its
-// own counts, and writes each segment's rows where the segment's seats say, so a segment that comes, goes or changes moves
-// no other segment's words. Immutable.
+// own counts (SdfProgram.Layout), and writes each segment's rows where the segment's seats say, so a segment that comes,
+// goes or changes moves no other segment's words. Immutable.
 //
 // Invariant: every address a span names is the segment's alone for as long as a composition holds the segment at those
 // seats, and lies inside the room of its lane. The spans that hold instances are in ascending order of their instance
 // ordinals, and their directory rows ascend with them, which is the order the field interpreter walks the segment
-// directory in (mapCore's merge refuses a directory index that does not ascend).
+// directory in (mapCore refuses a directory index that does not ascend). SdfProgramSegments enforces both where it takes a
+// seat (Seats.TakeAt for every lane; the directory gap between a segment's instance neighbours for the order); the program
+// checks every span against what it packs and refuses one that does not hold it.
 internal sealed class SdfProgramPlacement {
     // One linked segment's seats. Rows are instruction rows (a header, its data and its shape bound); directory rows are
     // entries of the segment directory and of the rigid plan's directory beside it; heap vectors hold what the field
     // locates by an absolute vector (rigid leaves, side tables, part leaves and bindings), counted from the field heap's
     // first; appearance vectors hold what its material rows locate the same way (paints, their side tables, shade
-    // programs), counted from the appearance section's first.
+    // programs), counted from the appearance heap's first, which follows the material table.
     internal readonly record struct Span(
         int InstanceBase,
         int InstanceCount,
@@ -40,15 +42,33 @@ internal sealed class SdfProgramPlacement {
     public required int Instances { get; init; }
     // The field heap's vectors.
     public required int HeapVectors { get; init; }
-    // The material rows the material table holds room for, and the appearance vector the table starts at.
+    // The material rows the material table holds room for; it declares the program's own count.
     public required int Materials { get; init; }
-    public required int MaterialTable { get; init; }
-    // The appearance section's vectors: one past the highest any span or the material table holds.
+    // The appearance heap's vectors, after the material table.
     public required int AppearanceVectors { get; init; }
 
+    // The appearance section's vectors: the material table's room, then the appearance heap.
+    public int AppearanceSectionVectors => checked(((SdfAppearance.MaterialVectorsPerEntry * Materials) + AppearanceVectors));
+
+    // Whether another placement seats the same appearance: the same rooms and, span for span, the same materials at the
+    // same appearance vectors.
+    public bool SeatsAppearanceAs(SdfProgramPlacement? other) {
+        if (other is null) { return false; }
+        if (ReferenceEquals(objA: this, objB: other)) { return true; }
+        if ((Materials != other.Materials) || (AppearanceVectors != other.AppearanceVectors) || (Spans.Length != other.Spans.Length)) { return false; }
+        for (var index = 0; (index < Spans.Length); index++) {
+            var (mine, theirs) = (Spans[index], other.Spans[index]);
+
+            if ((mine.MaterialBase != theirs.MaterialBase) || (mine.MaterialCount != theirs.MaterialCount) ||
+                (mine.AppearanceBase != theirs.AppearanceBase) || (mine.AppearanceVectors != theirs.AppearanceVectors)) {
+                return false;
+            }
+        }
+        return true;
+    }
     // Whether another placement seats the same field: the same rooms and, span for span, the same instances at the same
     // rows, directory rows and heap vectors. Two programs of one field key packed under placements that differ here hold
-    // different field words.
+    // different field words; appearance seats are not compared, since a program sharing a field packs its own appearance.
     public bool SeatsFieldAs(SdfProgramPlacement? other) {
         if (other is null) { return false; }
         if (ReferenceEquals(objA: this, objB: other)) { return true; }

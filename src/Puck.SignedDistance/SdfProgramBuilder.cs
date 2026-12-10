@@ -211,6 +211,7 @@ public sealed partial class SdfProgramBuilder {
         m_shapeCount = 0;
         m_materialBase = 0;
         m_instanceBase = 0;
+        m_placement = null;
     }
 
     // Allocated only when a scope opens. Each entry owns its pop parameters and empty-scope admission count.
@@ -1283,6 +1284,6 @@ public sealed partial class SdfProgramBuilder {
             }
         );
 
-        return SdfProgram.Of(field: field, replaces: replaces, storage: storage);
+        return SdfProgram.Placed(field: field, placement: m_placement, replaces: replaces, storage: storage);
     }
 }

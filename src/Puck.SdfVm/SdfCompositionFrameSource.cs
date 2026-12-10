@@ -393,6 +393,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     public int InstanceCapacity => (m_program?.Instances.Count ?? 0);
     /// <summary>Gets the live program's word count, or zero before its first build.</summary>
     public int ProgramWordCapacity => (m_program?.WordCount ?? 0);
+    /// <summary>Gets whether the live program packs each segment's words at its seats (<see cref="SdfProgram.Seated"/>),
+    /// so a program change writes the words of the segments it changed; <see langword="false"/> before its first build.</summary>
+    public bool ProgramSeated => (m_program?.Seated ?? false);
 
     // The builder the background build links the composition's segments into. Only the build in flight touches it, and
     // one build runs at a time.

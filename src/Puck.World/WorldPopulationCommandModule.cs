@@ -361,12 +361,16 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         comparisonType: StringComparison.Ordinal
     );
     // What the composition's emissions cost: how many composed the whole program on the frame thread against how many
-    // segments they emitted and kept, and the seats (instance ordinals and material ids) the segments span.
+    // segments they emitted and kept, the seats (instance ordinals and material ids) the segments span, and the packed
+    // stream's lanes (instruction rows, directory rows, field heap and appearance heap vectors): each lane's top, free runs
+    // and room, whether the program packs at those seats, and how often a seat moved without an emission or the rooms grew.
     private static string DescribeEmissions(Puck.SdfVm.SdfCompositionFrameSource? composition) {
         if (composition is null) { return string.Empty; }
         var segments = composition.Segments;
 
-        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s); {composition.AdoptionWaits} capture(s) waited for room, {composition.LayoutWaits} held for a layout and at most {composition.LongestLayoutWait} in a row), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped, {segments.SegmentsSettled} settled), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
+        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s); {composition.AdoptionWaits} capture(s) waited for room, {composition.LayoutWaits} held for a layout and at most {composition.LongestLayoutWait} in a row), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped, {segments.SegmentsSettled} settled), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s); stream {(composition.ProgramSeated ? "seated" : "at its own counts")}: {Lane(space: segments.Rows, unit: "row")}, {Lane(space: segments.DirectoryRows, unit: "directory row")}, {Lane(space: segments.HeapVectors, unit: "heap vector")}, {Lane(space: segments.AppearanceVectors, unit: "appearance vector")}, {segments.SeatsMoved} seat(s) moved, rooms grown {segments.RoomsGrown} time(s)";
+
+        static string Lane(Puck.SignedDistance.SdfProgramSegments.Space space, string unit) => $"{space.Top}/{space.Room} {unit}(s) with {space.FreeRuns} free run(s)";
     }
     // What the stamp pool's reconciles visited since the world started, by kind: a body's change of form reconciles that
     // body (a bodies reconcile, its registrations and itself), and only a document delivery reconciles everything.

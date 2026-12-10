@@ -27,28 +27,17 @@ public readonly record struct SdfInstanceCost(int OwnedWords, int Shapes, int Sc
 /// <param name="Radius">The packed radius, float-safety padding included.</param>
 public readonly record struct SdfSkipSphere(uint Mode, int Slot, Vector3 Center, float Radius);
 public sealed partial class SdfProgram {
-    /// <summary>Gets the number of entries in the packed segment directory, after adjacent skippable segments merged.</summary>
-    public int SkipSegmentCount {
-        get {
-            var words = PackedWords;
-
-            return ((int)words[(SegmentDirectoryWord(words: words) + SegmentCountLane)]);
-        }
-    }
+    /// <summary>Gets the number of segments in the packed segment directory, after adjacent skippable segments merged. A
+    /// seated stream (<see cref="Seated"/>) declares more directory rows than this; the rows no segment holds are never
+    /// reached.</summary>
+    public int SkipSegmentCount => m_storage.EnsurePacked(owner: this).Directory.Length;
     /// <summary>Gets the number of directory segments that carry a rigid-leaf plan (<see cref="SegmentRigidPlanFlag"/>).</summary>
     public int RigidSegmentCount {
         get {
-            var words = PackedWords;
-            var segments = SegmentDirectoryWord(words: words);
-            var segmentCount = ((int)words[(segments + SegmentCountLane)]);
             var count = 0;
 
-            for (var segment = 0; (segment < segmentCount); segment++) {
-                var word = ((segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector);
-
-                if ((words[word] & SegmentRigidPlanFlag) != 0u) {
-                    count++;
-                }
+            for (var segment = 0; (segment < SkipSegmentCount); segment++) {
+                if (SegmentIsRigid(segment: segment)) { count++; }
             }
 
             return count;
@@ -70,16 +59,17 @@ public sealed partial class SdfProgram {
 
         return (metadata.First, metadata.End);
     }
-    // The second vector of a directory entry: (mode with its plan flag, slot, first instruction, end instruction).
+    // A directory segment's mode with its plan flag, read from the second vector of its entry at its row, and the
+    // instruction range it walks.
     private (uint Mode, int First, int End) SegmentMetadata(int segment) {
-        var words = PackedWords;
-        var segments = SegmentDirectoryWord(words: words);
+        var directory = m_storage.EnsurePacked(owner: this).Directory;
 
         ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: ((int)words[(segments + SegmentCountLane)]));
-        var word = ((segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: directory.Length);
+        var words = PackedWords;
+        var (row, first, end) = directory[segment];
 
-        return (words[word], ((int)words[(word + 2)]), ((int)words[(word + 3)]));
+        return (words[(DirectoryEntryWord(row: row, words: words) + WordsPerVector)], first, end);
     }
 
     /// <summary>Reads the packed skip sphere of one instruction. Only a <see cref="SdfOp.ShapeBlend"/> can carry one.</summary>
@@ -90,21 +80,22 @@ public sealed partial class SdfProgram {
         ArgumentOutOfRangeException.ThrowIfNegative(value: instruction);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instruction, other: InstructionRows.Length);
         var words = PackedWords;
+        var row = m_storage.EnsurePacked(owner: this).Row(instruction: instruction);
 
-        return ReadSkipSphere(words: words, word: (BoundsWord(words: words) + ((BoundRecordVectors * instruction) * WordsPerVector)), modeMask: uint.MaxValue);
+        return ReadSkipSphere(words: words, word: (BoundsWord(words: words) + ((BoundRecordVectors * row) * WordsPerVector)), modeMask: uint.MaxValue);
     }
     /// <summary>Reads the packed skip sphere of one segment-directory entry.</summary>
     /// <param name="segment">The zero-based directory entry, below <see cref="SkipSegmentCount"/>.</param>
     /// <returns>The sphere, with <see cref="BoundModeNone"/> when the segment always evaluates.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The entry is absent.</exception>
     public SdfSkipSphere SegmentSkipSphere(int segment) {
-        var words = PackedWords;
-        var segments = SegmentDirectoryWord(words: words);
+        var directory = m_storage.EnsurePacked(owner: this).Directory;
 
         ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: ((int)words[(segments + SegmentCountLane)]));
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: directory.Length);
+        var words = PackedWords;
 
-        return ReadSkipSphere(words: words, word: (segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)), modeMask: SegmentBoundModeMask);
+        return ReadSkipSphere(words: words, word: DirectoryEntryWord(row: directory[segment].Row, words: words), modeMask: SegmentBoundModeMask);
     }
     /// <summary>Reads an instance's live packed cost without re-emitting it or attributing shared tables to it.</summary>
     /// <param name="index">The zero-based instance ordinal.</param>
@@ -176,9 +167,11 @@ public sealed partial class SdfProgram {
     public float BoundRadiusOf(int index) => m_instanceRadii[index];
 
     // The first word of the per-instruction bound table, which follows the instruction data, then of the segment
-    // directory that follows it: as the field interpreter finds them (sdfLoadProgramLayout).
-    private int BoundsWord(ReadOnlySpan<uint> words) => (BoundsVectorOf(dataOffset: ((int)words[ProgramDataOffsetLane]), instructions: InstructionRows.Length) * WordsPerVector);
-    private int SegmentDirectoryWord(ReadOnlySpan<uint> words) => (BoundsWord(words: words) + ((BoundRecordVectors * InstructionRows.Length) * WordsPerVector));
+    // directory that follows it, then of one directory row's entry: as the field interpreter finds them from the header's
+    // declared rows (sdfLoadProgramLayout).
+    private static int BoundsWord(ReadOnlySpan<uint> words) => (BoundsVectorOf(dataOffset: ((int)words[ProgramDataOffsetLane]), instructions: ((int)words[ProgramInstructionCountLane])) * WordsPerVector);
+    private static int SegmentDirectoryWord(ReadOnlySpan<uint> words) => (BoundsWord(words: words) + ((BoundRecordVectors * ((int)words[ProgramInstructionCountLane])) * WordsPerVector));
+    private static int DirectoryEntryWord(ReadOnlySpan<uint> words, int row) => (SegmentDirectoryWord(words: words) + ((DirectoryHeaderVectors + (BoundRecordVectors * row)) * WordsPerVector));
     private static SdfSkipSphere ReadSkipSphere(ReadOnlySpan<uint> words, int word, uint modeMask) => new(
         Mode: words[(word + WordsPerVector)] & modeMask,
         Slot: ((int)words[((word + WordsPerVector) + 1)]),

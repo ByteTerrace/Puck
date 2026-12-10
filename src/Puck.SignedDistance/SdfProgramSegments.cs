@@ -2,11 +2,13 @@ namespace Puck.SignedDistance;
 
 /// <summary>The retained segments a program is composed from, and the seats they hold. Each owner (an emitter) names its
 /// segments by key in an emission pass (<see cref="Emit{TState}"/>): one whose revision stands is kept as it was emitted,
-/// one that is new or moved is emitted alone, and one the pass does not name is dropped. A segment's seat is the range
-/// of instance ordinals and the range of material ids it was emitted at; a seat is taken first-fit from the lowest free
-/// range and stands for as long as its segment's sizes do, so a segment coming, going or changing moves no other
-/// segment's ordinals or ids, and one that leaves and returns at the same sizes lands where it was while nothing lower
-/// has room for it. A pass therefore costs the segments it emits, never the program.</summary>
+/// one that is new or moved is emitted alone, and one the pass does not name is dropped. A segment holds a seat in each of
+/// six range spaces: its instance ordinals and material ids, which its emission writes, and its rows of the packed stream
+/// (instruction rows, directory rows, field heap vectors and appearance vectors), where the program packs its words
+/// (<see cref="Composition"/>). A seat is taken first-fit from the lowest free range and stands for as long as its
+/// segment's sizes do, so a segment coming, going or changing moves no other segment's ordinals, ids or words, and one
+/// that leaves and returns at the same sizes lands where it was while nothing lower has room for it. A pass therefore
+/// costs the segments it emits, never the program.</summary>
 /// <remarks>One thread runs passes and takes compositions (<see cref="Compose"/>); a composition is immutable and links
 /// on any thread.</remarks>
 public sealed class SdfProgramSegments {
@@ -21,17 +23,31 @@ public sealed class SdfProgramSegments {
         public bool Whole => (Kept == 0);
     }
 
+    /// <summary>One range space's extent: the top of what its seats hold, the free runs below it, and the room the packed
+    /// stream declares for it.</summary>
+    /// <param name="Top">One past the highest unit a seat holds.</param>
+    /// <param name="FreeRuns">The free runs below <paramref name="Top"/>.</param>
+    /// <param name="Room">The units the packed stream holds room for; it grows by half again past the top and is laid
+    /// again only then.</param>
+    public readonly record struct Space(int Top, int FreeRuns, int Room);
+
     /// <summary>The segments a program links, in link order, with the owner of each. Immutable.</summary>
     public sealed class Composition {
-        internal Composition(SdfProgramBuilder.Segment[] segments, int[] owners) {
+        internal Composition(SdfProgramBuilder.Segment[] segments, int[] owners, SdfProgramPlacement? placement) {
             Segments = segments;
             Owners = owners;
+            Placement = placement;
         }
 
         /// <summary>Gets each segment's owner, in step with <see cref="Segments"/>.</summary>
         public IReadOnlyList<int> Owners { get; }
         /// <summary>Gets the segments, in the order a builder links them.</summary>
         public IReadOnlyList<SdfProgramBuilder.Segment> Segments { get; }
+        /// <summary>Gets whether the program linked from this composition packs each segment's words at the segment's
+        /// seats (<see cref="SdfProgram.Seated"/>): every segment's instructions belong to its instances. A composition
+        /// holding instructions no instance owns packs at the program's own counts.</summary>
+        public bool Seated => (Placement is not null);
+        internal SdfProgramPlacement? Placement { get; }
 
         /// <summary>Returns what differs between the program linked from <paramref name="from"/> and the one linked from
         /// this composition, read with the two built programs, whose step scales decide what a segment both hold reads
@@ -48,12 +64,14 @@ public sealed class SdfProgramSegments {
             ArgumentNullException.ThrowIfNull(argument: program);
             return SdfProgramChanges.Between(from: from, fromProgram: fromProgram, to: this, toProgram: program);
         }
-        /// <summary>Clears <paramref name="builder"/> and links every segment into it, ready to build.</summary>
+        /// <summary>Clears <paramref name="builder"/> and links every segment into it, ready to build, with the seats
+        /// the program packs each segment's words at.</summary>
         /// <param name="builder">The builder that composes the program.</param>
         public void Link(SdfProgramBuilder builder) {
             ArgumentNullException.ThrowIfNull(argument: builder);
             builder.Clear();
             for (var index = 0; (index < Segments.Count); index++) { builder.AppendSegment(segment: Segments[index]); }
+            builder.Place(placement: Placement);
         }
     }
 
@@ -65,17 +83,28 @@ public sealed class SdfProgramSegments {
         public int Pass;
         public long Revision;
         public long Sequence;
+        // The segment's seats in the four lanes of the packed stream, valid while Laned.
+        public bool Laned;
+        public int RowBase;
+        public int DirectoryBase;
+        public int HeapBase;
+        public int AppearanceBase;
     }
 
     // A range space with holes: free runs below Top sorted by start and coalesced, none touching Top.
-    private sealed class Seats {
+    private sealed class Seats(int sparseFloor) {
         private readonly List<(int Start, int Length)> m_free = [];
 
         public int FreeCount { get; private set; }
         public int FreeRuns => m_free.Count;
         public int Top { get; private set; }
+        public int Held => (Top - FreeCount);
         // Whether the holes outweigh what is held, past a floor a few comings and goings leave.
-        public bool Sparse => (FreeCount > Math.Max(val1: SparseFloor, val2: (Top - FreeCount)));
+        public bool Sparse => (FreeCount > Math.Max(val1: sparseFloor, val2: Held));
+        // Whether the holes outweigh what is held three times over, past the floor: a space no settling brings down that
+        // far is started over (MustReseat).
+        public bool Overgrown => (FreeCount > Math.Max(val1: sparseFloor, val2: (3 * Held)));
+        public (int Start, int Length) this[int index] => m_free[index];
 
         // Whether a free range below the top holds count.
         public bool Fits(int count) {
@@ -103,6 +132,50 @@ public sealed class SdfProgramSegments {
 
             Top = checked((top + count));
             return top;
+        }
+        // Takes [start, start + count), which lies in one free run or at or past the top: the one door a seat at a
+        // chosen place is taken through, so no two seats ever share a unit.
+        public void TakeAt(int start, int count) {
+            if (count == 0) { return; }
+            if (start >= Top) {
+                if (start > Top) {
+                    m_free.Add(item: (Top, (start - Top)));
+                    FreeCount += (start - Top);
+                }
+                Top = checked((start + count));
+                return;
+            }
+            for (var index = 0; (index < m_free.Count); index++) {
+                var (runStart, length) = m_free[index];
+
+                if ((start < runStart) || ((start + count) > (runStart + length))) { continue; }
+                var before = (start - runStart);
+                var after = ((runStart + length) - (start + count));
+
+                if ((before > 0) && (after > 0)) {
+                    m_free[index] = (runStart, before);
+                    m_free.Insert(index: (index + 1), item: ((start + count), after));
+                } else if (before > 0) {
+                    m_free[index] = (runStart, before);
+                } else if (after > 0) {
+                    m_free[index] = ((start + count), after);
+                } else {
+                    m_free.RemoveAt(index: index);
+                }
+                FreeCount -= count;
+                return;
+            }
+            throw new InvalidOperationException(message: $"Seat [{start}, {start + count}) is not free.");
+        }
+        // Whether [start, start + count) lies in one free run or at or past the top.
+        public bool IsFree(int start, int count) {
+            if ((count == 0) || (start >= Top)) { return true; }
+            for (var index = 0; (index < m_free.Count); index++) {
+                var (runStart, length) = m_free[index];
+
+                if ((start >= runStart) && ((start + count) <= (runStart + length))) { return true; }
+            }
+            return false;
         }
         public void TakeTop(int count) => Top = checked((Top + count));
         public void Free(int start, int count) {
@@ -138,14 +211,23 @@ public sealed class SdfProgramSegments {
     private const int RememberedSizes = 4096;
     // The free ordinals or ids a range space holds before its holes count as sparse (Seats.Sparse).
     private const int SparseFloor = 1024;
+    // The free rows or vectors a lane of the packed stream holds before its holes count as sparse: a lane's unit is a row
+    // or a vector, of which a segment holds tens to thousands.
+    private const int LaneSparseFloor = 16384;
+    // The least room a lane of the packed stream declares.
+    private const int LeastRoom = 64;
     // The top past which sparse seats that cannot settle are given up for a whole emission (MustReseat): three quarters of
     // the least ceiling a program holds its instance ordinals and material ids under.
     private static readonly int ReseatTop = ((3 * Math.Min(val1: SdfProgramBuilder.MaxInstances, val2: SdfProgramBuilder.ScreenMaterialId)) / 4);
 
     private readonly Dictionary<(int Owner, long Key), Held> m_held = [];
-    private readonly Dictionary<(int Owner, long Key), (int Instances, int Materials)> m_sizes = [];
-    private readonly Seats m_instances = new();
-    private readonly Seats m_materials = new();
+    private readonly Dictionary<(int Owner, long Key), (int Instances, int Materials, int Directory)> m_sizes = [];
+    private readonly Seats m_instances = new(sparseFloor: SparseFloor);
+    private readonly Seats m_materials = new(sparseFloor: SparseFloor);
+    private readonly Seats m_rows = new(sparseFloor: LaneSparseFloor);
+    private readonly Seats m_directory = new(sparseFloor: LaneSparseFloor);
+    private readonly Seats m_heap = new(sparseFloor: LaneSparseFloor);
+    private readonly Seats m_appearance = new(sparseFloor: LaneSparseFloor);
     private readonly SdfProgramBuilder m_scratch = new();
     private readonly List<int> m_ownerEpochs = [];
     private readonly List<int> m_ownerKept = [];
@@ -160,6 +242,13 @@ public sealed class SdfProgramSegments {
     private long m_sequence;
     private int m_passEmitted;
     private bool m_passSettled;
+    // The rooms the packed stream declares for each lane, grown in Compose and kept until Reseat.
+    private int m_rowRoom;
+    private int m_directoryRoom;
+    private int m_instanceRoom;
+    private int m_heapRoom;
+    private int m_materialRoom;
+    private int m_appearanceRoom;
 
     /// <summary>Gets the number of segments held.</summary>
     public int Count => m_held.Count;
@@ -178,6 +267,14 @@ public sealed class SdfProgramSegments {
     public int MaterialTop => m_materials.Top;
     /// <summary>Gets the free runs of material ids below <see cref="MaterialTop"/>.</summary>
     public int MaterialFreeRuns => m_materials.FreeRuns;
+    /// <summary>Gets the instruction rows of the packed stream the seats span, with their room.</summary>
+    public Space Rows => new(FreeRuns: m_rows.FreeRuns, Room: m_rowRoom, Top: m_rows.Top);
+    /// <summary>Gets the segment directory rows of the packed stream the seats span, with their room.</summary>
+    public Space DirectoryRows => new(FreeRuns: m_directory.FreeRuns, Room: m_directoryRoom, Top: m_directory.Top);
+    /// <summary>Gets the field heap vectors of the packed stream the seats span, with their room.</summary>
+    public Space HeapVectors => new(FreeRuns: m_heap.FreeRuns, Room: m_heapRoom, Top: m_heap.Top);
+    /// <summary>Gets the appearance heap vectors of the packed stream the seats span, with their room.</summary>
+    public Space AppearanceVectors => new(FreeRuns: m_appearance.FreeRuns, Room: m_appearanceRoom, Top: m_appearance.Top);
     /// <summary>Gets the segments emitted over every pass.</summary>
     public long SegmentsEmitted { get; private set; }
     /// <summary>Gets the segments kept over every pass.</summary>
@@ -187,24 +284,32 @@ public sealed class SdfProgramSegments {
     /// <summary>Gets the segments emitted again to move them into a lower seat, over every pass; each is counted among
     /// <see cref="SegmentsEmitted"/> too.</summary>
     public long SegmentsSettled { get; private set; }
+    /// <summary>Gets the seats of the packed stream's rows, heap vectors and appearance vectors moved into a lower hole
+    /// without an emission, over every pass: the topmost seat of a sparse lane, one a lane a pass.</summary>
+    public long SeatsMoved { get; private set; }
+    /// <summary>Gets the times the stream's rooms grew past a top, over every pass: each lays the packed stream again.</summary>
+    public long RoomsGrown { get; private set; }
     /// <summary>Gets the owner of a segment that would settle if its owner were asked now: the topmost segment of a
     /// range space whose holes outweigh what it holds, when a hole below fits it. Negative when none would. A composer
     /// asks that owner in its next pass whatever its revisions say, so the seats' top comes down a segment a pass.</summary>
     public int SettlingOwner {
         get {
-            if (!m_instances.Sparse && !m_materials.Sparse) { return -1; }
+            if (!m_instances.Sparse && !m_materials.Sparse && !m_directory.Sparse) { return -1; }
             foreach (var held in m_held.Values) {
-                if (Settles(content: held.Content)) { return held.Owner; }
+                if (Settles(held: held)) { return held.Owner; }
             }
             return -1;
         }
     }
-    /// <summary>Gets whether the seats are sparse, no segment can settle and a top nears the most a program holds: the
-    /// composer then starts the seats over (<see cref="Reseat"/>), which costs one emission of everything, before an
-    /// emission at the top would pass the ceiling.</summary>
-    public bool MustReseat => ((m_instances.Sparse || m_materials.Sparse) && (Math.Max(val1: m_instances.Top, val2: m_materials.Top) > ReseatTop) && (SettlingOwner < 0));
+    /// <summary>Gets whether the seats are sparse, no segment can settle and a top nears the most a program holds, or a
+    /// lane of the packed stream holds three times its seats in holes: the composer then starts the seats over
+    /// (<see cref="Reseat"/>), which costs one emission of everything.</summary>
+    public bool MustReseat =>
+        ((((m_instances.Sparse || m_materials.Sparse) && (Math.Max(val1: m_instances.Top, val2: m_materials.Top) > ReseatTop)) ||
+        m_rows.Overgrown || m_directory.Overgrown || m_heap.Overgrown || m_appearance.Overgrown) && (SettlingOwner < 0));
 
-    /// <summary>Lets go of every segment and every seat, so the next pass emits each segment it names at the lowest seats.</summary>
+    /// <summary>Lets go of every segment and every seat, so the next pass emits each segment it names at the lowest seats
+    /// and the packed stream is laid again at rooms its new tops call for.</summary>
     /// <exception cref="InvalidOperationException">A pass is open.</exception>
     public void Reseat() {
         if (m_owner != -1) { throw new InvalidOperationException(message: "Reseat was called with a pass open."); }
@@ -212,13 +317,63 @@ public sealed class SdfProgramSegments {
         m_sizes.Clear();
         m_instances.Clear();
         m_materials.Clear();
+        m_rows.Clear();
+        m_directory.Clear();
+        m_heap.Clear();
+        m_appearance.Clear();
+        (m_rowRoom, m_directoryRoom, m_instanceRoom, m_heapRoom, m_materialRoom, m_appearanceRoom) = (0, 0, 0, 0, 0, 0);
         m_composition = null;
         for (var owner = 0; (owner < m_ownerEpochs.Count); owner++) { m_ownerEpochs[owner]++; }
     }
-    // Whether a held segment is the topmost of a sparse range space and a hole below fits it.
-    private bool Settles(SdfProgramBuilder.Segment content) =>
-        ((m_instances.Sparse && (content.InstanceCount > 0) && ((content.InstanceBase + content.InstanceCount) == m_instances.Top) && m_instances.Fits(count: content.InstanceCount)) ||
-        (m_materials.Sparse && (content.MaterialCount > 0) && ((content.MaterialBase + content.MaterialCount) == m_materials.Top) && m_materials.Fits(count: content.MaterialCount)));
+    // The directory rows a segment takes: those of its instances. A segment of no instances holds instructions only when
+    // they are the world's, whose composition packs at its own counts, so it takes none.
+    private static int DirectoryOf(SdfProgramBuilder.Segment content) => ((content.InstanceCount > 0) ? content.DirectoryRows : 0);
+    // Whether a held segment is the topmost of a sparse range space and a hole below fits it, its directory rows in order.
+    private bool Settles(Held held) {
+        var content = held.Content;
+        var topmost = ((content.InstanceCount > 0) && ((content.InstanceBase + content.InstanceCount) == m_instances.Top));
+
+        return ((topmost && (m_instances.Sparse || m_directory.Sparse) && (InstanceHoleFor(count: content.InstanceCount, directory: DirectoryOf(content: content), moving: held) >= 0)) ||
+            (m_materials.Sparse && (content.MaterialCount > 0) && ((content.MaterialBase + content.MaterialCount) == m_materials.Top) && m_materials.Fits(count: content.MaterialCount)));
+    }
+    // The directory rows free for a segment at an instance ordinal: past the directory of every held segment with instances
+    // below it and before that of every one above it, so the segment directory ascends with the instance ordinals
+    // (SdfProgramPlacement's invariant). The segment `moving` is left out. An upper end of int.MaxValue has none above.
+    private (int Lower, int Upper) DirectoryGap(int instanceBase, Held? moving) {
+        var (lower, upper) = (0, int.MaxValue);
+
+        foreach (var held in m_held.Values) {
+            if (ReferenceEquals(objA: held, objB: moving) || !held.Laned || (held.Content.InstanceCount == 0)) { continue; }
+            if (held.Content.InstanceBase < instanceBase) {
+                lower = Math.Max(val1: lower, val2: (held.DirectoryBase + DirectoryOf(content: held.Content)));
+            } else {
+                upper = Math.Min(val1: upper, val2: held.DirectoryBase);
+            }
+        }
+        return (lower, upper);
+    }
+    // The lowest free run of instance ordinals below the top that holds count and whose directory gap holds directory, or
+    // negative for none.
+    private int InstanceHoleFor(int count, int directory, Held? moving) {
+        for (var index = 0; (index < m_instances.FreeRuns); index++) {
+            var (start, length) = m_instances[index];
+
+            if (length < count) { continue; }
+            var (lower, upper) = DirectoryGap(instanceBase: start, moving: moving);
+
+            if ((((long)upper) - lower) >= directory) { return start; }
+        }
+        return -1;
+    }
+    // Takes count instance ordinals at the lowest hole whose directory gap holds directory, or at the top.
+    private int TakeInstances(int count, int directory, Held? moving) {
+        if (count == 0) { return m_instances.Top; }
+        var start = InstanceHoleFor(count: count, directory: directory, moving: moving);
+
+        if (start < 0) { start = m_instances.Top; }
+        m_instances.TakeAt(count: count, start: start);
+        return start;
+    }
 
     /// <summary>Begins an emission pass. Every owner is then either kept (<see cref="KeepOwner"/>) or asked for its
     /// segments (<see cref="BeginOwner"/>) before <see cref="EndPass"/>.</summary>
@@ -282,12 +437,16 @@ public sealed class SdfProgramSegments {
         if (known && (held!.Pass == m_pass)) { throw new InvalidOperationException(message: $"Owner {m_owner} named segment {key} twice in one pass."); }
         // One segment a pass settles: the topmost of a sparse range space moves into a hole that fits it, so the top
         // comes down as holes are left, a segment's emission at a time.
-        var settles = (known && !m_passSettled && Settles(content: held!.Content));
+        var settles = (known && !m_passSettled && Settles(held: held!));
 
         if (known && !settles && (held!.Revision == revision) && (held.Epoch == m_ownerEpochs[m_owner])) {
             held.Pass = m_pass;
             return false;
         }
+        // The rows a known segment held in the stream go back to their spaces; it takes them again once its content is
+        // known, where they stood when they still fit. Its directory rows leave first, so the gap its instance seat
+        // opens counts them.
+        var previous = (known ? ReleaseLanes(held: held!) : default);
         // A segment held keeps its seat while it fits; one remembered, or one that settles, takes the lowest range its
         // sizes fit; one never seen is emitted at the top, where anything fits.
         var seated = true;
@@ -299,13 +458,13 @@ public sealed class SdfProgramSegments {
             (instances, materials) = (held!.Content.InstanceCount, held.Content.MaterialCount);
             m_instances.Free(count: instances, start: held.Content.InstanceBase);
             m_materials.Free(count: materials, start: held.Content.MaterialBase);
-            instanceBase = m_instances.Take(count: instances);
+            instanceBase = TakeInstances(count: instances, directory: DirectoryOf(content: held.Content), moving: held);
             materialBase = m_materials.Take(count: materials);
         } else if (known) {
             (instances, materials, instanceBase, materialBase) = (held!.Content.InstanceCount, held.Content.MaterialCount, held.Content.InstanceBase, held.Content.MaterialBase);
         } else if (m_sizes.TryGetValue(key: id, value: out var size)) {
-            (instances, materials) = size;
-            instanceBase = m_instances.Take(count: instances);
+            (instances, materials) = (size.Instances, size.Materials);
+            instanceBase = TakeInstances(count: instances, directory: size.Directory, moving: null);
             materialBase = m_materials.Take(count: materials);
         } else {
             (instances, materials, instanceBase, materialBase, seated) = (0, 0, m_instances.Top, m_materials.Top, false);
@@ -315,15 +474,16 @@ public sealed class SdfProgramSegments {
         m_composition = null;
         try {
             content = Run(emit: emit, instanceBase: instanceBase, materialBase: materialBase, state: state);
-            if (seated && ((content.InstanceCount > instances) || (content.MaterialCount > materials))) {
-                // It outgrew its seat: give the seat back and emit it again at the top.
+            if (seated && ((content.InstanceCount > instances) || (content.MaterialCount > materials) || !DirectoryFits(content: content, moving: held))) {
+                // It outgrew its seat, or its directory rows do not fit between its instance neighbours': give the seat
+                // back and emit it again at the top.
                 m_instances.Free(count: instances, start: instanceBase);
                 m_materials.Free(count: materials, start: materialBase);
                 seated = false;
                 content = Run(emit: emit, instanceBase: m_instances.Top, materialBase: m_materials.Top, state: state);
             }
         } catch {
-            // The emission failed: the segment holds nothing and its seat is free, so the pass that retries emits it anew.
+            // The emission failed: the segment holds nothing and its seats are free, so the pass that retries emits it anew.
             if (seated) {
                 m_instances.Free(count: instances, start: instanceBase);
                 m_materials.Free(count: materials, start: materialBase);
@@ -344,6 +504,7 @@ public sealed class SdfProgramSegments {
             held = new Held { Content = content, Key = key, Owner = m_owner };
             m_held.Add(key: id, value: held);
         }
+        TakeLanes(held: held, previous: previous);
         held.Epoch = m_ownerEpochs[m_owner];
         held.Pass = m_pass;
         held.Revision = revision;
@@ -351,13 +512,66 @@ public sealed class SdfProgramSegments {
         m_passEmitted++;
         return true;
     }
+    // Whether a segment's directory rows fit the gap between its instance neighbours' at the seat it was emitted at.
+    private bool DirectoryFits(SdfProgramBuilder.Segment content, Held? moving) {
+        var directory = DirectoryOf(content: content);
+
+        if (directory == 0) { return true; }
+        var (lower, upper) = DirectoryGap(instanceBase: content.InstanceBase, moving: moving);
+
+        return ((((long)upper) - lower) >= directory);
+    }
+    // A segment's seats in the stream's lanes, as it held them.
+    private readonly record struct Lanes(bool Laned, int RowBase, int DirectoryBase, int HeapBase, int AppearanceBase);
+
+    // Gives back the lanes a held segment holds and returns where they stood.
+    private Lanes ReleaseLanes(Held held) {
+        if (!held.Laned) { return default; }
+        var content = held.Content;
+
+        m_rows.Free(count: content.InstructionCount, start: held.RowBase);
+        m_directory.Free(count: DirectoryOf(content: content), start: held.DirectoryBase);
+        m_heap.Free(count: content.HeapVectors, start: held.HeapBase);
+        m_appearance.Free(count: content.AppearanceVectors, start: held.AppearanceBase);
+        held.Laned = false;
+        return new Lanes(AppearanceBase: held.AppearanceBase, DirectoryBase: held.DirectoryBase, HeapBase: held.HeapBase, Laned: true, RowBase: held.RowBase);
+    }
+    // Seats a segment whose content is final in the stream's lanes: where it stood when that still fits, otherwise
+    // first-fit; its directory rows in the gap between its instance neighbours', which DirectoryFits proved holds them.
+    private void TakeLanes(Held held, Lanes previous) {
+        var content = held.Content;
+        var directory = DirectoryOf(content: content);
+
+        held.RowBase = TakeIn(seats: m_rows, count: content.InstructionCount, previous: (previous.Laned ? previous.RowBase : -1));
+        held.HeapBase = TakeIn(seats: m_heap, count: content.HeapVectors, previous: (previous.Laned ? previous.HeapBase : -1));
+        held.AppearanceBase = TakeIn(seats: m_appearance, count: content.AppearanceVectors, previous: (previous.Laned ? previous.AppearanceBase : -1));
+        if (directory == 0) {
+            held.DirectoryBase = 0;
+        } else {
+            var (lower, upper) = DirectoryGap(instanceBase: content.InstanceBase, moving: held);
+            var start = ((previous.Laned && (previous.DirectoryBase >= lower) && ((((long)previous.DirectoryBase) + directory) <= upper)) ? previous.DirectoryBase : lower);
+
+            m_directory.TakeAt(count: directory, start: start);
+            held.DirectoryBase = start;
+        }
+        held.Laned = true;
+    }
+    private static int TakeIn(Seats seats, int count, int previous) {
+        if (count == 0) { return 0; }
+        if ((previous >= 0) && seats.IsFree(count: count, start: previous)) {
+            seats.TakeAt(count: count, start: previous);
+            return previous;
+        }
+        return seats.Take(count: count);
+    }
     /// <summary>Abandons the open pass after an emission threw: every segment the pass did not reach stands as it was, and
     /// the one whose emission failed is gone, so the next pass emits it.</summary>
     public void AbandonPass() {
         m_owner = -1;
         m_emitting = false;
     }
-    /// <summary>Ends the pass, dropping every segment whose owner was asked and did not name it.</summary>
+    /// <summary>Ends the pass, dropping every segment whose owner was asked and did not name it, and moving the topmost
+    /// seat of each sparse lane of the packed stream into a lower hole that fits it.</summary>
     /// <returns>What the pass did.</returns>
     public Pass EndPass() {
         RequirePass();
@@ -368,14 +582,20 @@ public sealed class SdfProgramSegments {
             if ((held.Pass != m_pass) && (m_ownerKept[held.Owner] != m_pass)) { m_dropping.Add(item: id); }
         }
         foreach (var id in m_dropping) {
-            var content = m_held[id].Content;
+            var dropped = m_held[id];
+            var content = dropped.Content;
 
             if (m_sizes.Count >= RememberedSizes) { m_sizes.Clear(); }
-            m_sizes[id] = (content.InstanceCount, content.MaterialCount);
-            Release(content: content);
+            m_sizes[id] = (content.InstanceCount, content.MaterialCount, DirectoryOf(content: content));
+            _ = ReleaseLanes(held: dropped);
+            m_instances.Free(count: content.InstanceCount, start: content.InstanceBase);
+            m_materials.Free(count: content.MaterialCount, start: content.MaterialBase);
             _ = m_held.Remove(key: id);
         }
         if (m_dropping.Count > 0) { m_composition = null; }
+        MoveTopmost(seats: m_rows, lane: static held => (held.RowBase, held.Content.InstructionCount), move: static (held, start) => held.RowBase = start);
+        MoveTopmost(seats: m_heap, lane: static held => (held.HeapBase, held.Content.HeapVectors), move: static (held, start) => held.HeapBase = start);
+        MoveTopmost(seats: m_appearance, lane: static held => (held.AppearanceBase, held.Content.AppearanceVectors), move: static (held, start) => held.AppearanceBase = start);
         var pass = new Pass(Dropped: m_dropping.Count, Emitted: m_passEmitted, Kept: (m_held.Count - m_passEmitted));
 
         SegmentsDropped += pass.Dropped;
@@ -384,9 +604,26 @@ public sealed class SdfProgramSegments {
         m_owner = -1;
         return pass;
     }
+    // Moves the segment whose seat ends at a sparse lane's top into the lowest hole below that fits it. The lane's words
+    // carry no seat of their own, so the segment is not emitted again: the next program packs its words at the new seat.
+    private void MoveTopmost(Seats seats, Func<Held, (int Start, int Count)> lane, Action<Held, int> move) {
+        if (!seats.Sparse) { return; }
+        foreach (var held in m_held.Values) {
+            if (!held.Laned) { continue; }
+            var (start, count) = lane(arg: held);
+
+            if ((count == 0) || ((start + count) != seats.Top) || !seats.Fits(count: count)) { continue; }
+            seats.Free(count: count, start: start);
+            move(arg1: held, arg2: seats.Take(count: count));
+            SeatsMoved++;
+            m_composition = null;
+            return;
+        }
+    }
     /// <summary>Returns the segments held, in link order: ascending by first instance ordinal, a segment of no instances
-    /// before one that begins where it stands, and by age among those. The same composition is returned until a pass
-    /// changes what is held.</summary>
+    /// before one that begins where it stands, and by age among those, with the seats each holds in the packed stream.
+    /// The same composition is returned until a pass changes what is held. A room a top outgrew grows by half again past
+    /// the top, which lays the stream again.</summary>
     /// <returns>The composition.</returns>
     public Composition Compose() {
         if (m_composition is { } standing) { return standing; }
@@ -401,12 +638,61 @@ public sealed class SdfProgramSegments {
         });
         var segments = new SdfProgramBuilder.Segment[held.Length];
         var owners = new int[held.Length];
+        var spans = new SdfProgramPlacement.Span[held.Length];
+        var seatable = true;
 
         for (var index = 0; (index < held.Length); index++) {
-            segments[index] = held[index].Content;
-            owners[index] = held[index].Owner;
+            var entry = held[index];
+            var content = entry.Content;
+
+            segments[index] = content;
+            owners[index] = entry.Owner;
+            seatable &= (entry.Laned && !content.HoldsWorld);
+            spans[index] = new SdfProgramPlacement.Span(
+                AppearanceBase: entry.AppearanceBase,
+                AppearanceVectors: content.AppearanceVectors,
+                DirectoryBase: entry.DirectoryBase,
+                DirectoryRows: DirectoryOf(content: content),
+                HeapBase: entry.HeapBase,
+                HeapVectors: content.HeapVectors,
+                InstanceBase: content.InstanceBase,
+                InstanceCount: content.InstanceCount,
+                MaterialBase: content.MaterialBase,
+                MaterialCount: content.MaterialCount,
+                RowBase: entry.RowBase,
+                Rows: content.InstructionCount
+            );
         }
-        return (m_composition = new Composition(owners: owners, segments: segments));
+        SdfProgramPlacement? placement = null;
+
+        if (seatable) {
+            var grown = false;
+
+            grown |= Grow(room: ref m_rowRoom, top: m_rows.Top, ceiling: ((int)SdfProgram.RigidLeafShapeMask));
+            grown |= Grow(room: ref m_directoryRoom, top: m_directory.Top, ceiling: int.MaxValue);
+            grown |= Grow(room: ref m_instanceRoom, top: m_instances.Top, ceiling: SdfProgramBuilder.MaxInstances);
+            grown |= Grow(room: ref m_heapRoom, top: m_heap.Top, ceiling: int.MaxValue);
+            grown |= Grow(room: ref m_materialRoom, top: m_materials.Top, ceiling: SdfProgramBuilder.ScreenMaterialId);
+            grown |= Grow(room: ref m_appearanceRoom, top: m_appearance.Top, ceiling: int.MaxValue);
+            if (grown) { RoomsGrown++; }
+            placement = new SdfProgramPlacement {
+                AppearanceVectors = m_appearanceRoom,
+                DirectoryRows = m_directoryRoom,
+                HeapVectors = m_heapRoom,
+                Instances = m_instanceRoom,
+                Materials = m_materialRoom,
+                Rows = m_rowRoom,
+                Spans = spans,
+            };
+        }
+        return (m_composition = new Composition(owners: owners, placement: placement, segments: segments));
+    }
+    // Grows a lane's room past its top by half again, never past the ceiling; true when it grew.
+    private static bool Grow(ref int room, int top, int ceiling) {
+        if (top <= room) { return false; }
+        if (top > ceiling) { throw new SdfProgramCapacityException(capacity: "packed stream rows", limit: ceiling, message: $"A composed program's packed stream holds at most {ceiling} units in a lane; its seats reach {top}."); }
+        room = ((int)Math.Min(val1: ceiling, val2: Math.Max(val1: LeastRoom, val2: (((long)top) + (top / 2)))));
+        return true;
     }
 
     private SdfProgramBuilder.Segment Run<TState>(Action<SdfProgramBuilder, TState> emit, int instanceBase, int materialBase, TState state) {
@@ -424,10 +710,6 @@ public sealed class SdfProgramSegments {
         } finally {
             m_emitting = false;
         }
-    }
-    private void Release(SdfProgramBuilder.Segment content) {
-        m_instances.Free(count: content.InstanceCount, start: content.InstanceBase);
-        m_materials.Free(count: content.MaterialCount, start: content.MaterialBase);
     }
     private void Owner(int owner) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: owner);

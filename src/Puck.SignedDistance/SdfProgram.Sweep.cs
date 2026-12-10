@@ -90,13 +90,16 @@ public sealed partial class SdfProgram {
             )
             : 0.0f
         );
-    // Writes every Sweep curve's control points and per-strand radius endpoints into the side table appended after
-    // the convex-polygon table — fixed 3-uvec4 stride per curve (A.xyz+radiusStart, B.xyz+radiusEnd, C.xyz+bulge), so
-    // (unlike ConvexPolygon's variable vertex count) no per-entry count needs packing alongside the table offset.
-    private void PackSweepCurves(Span<uint> words, int[] curveOffsets) {
+    // Writes every Sweep curve's control points and per-strand radius endpoints into the heap seat of the span that owns
+    // its shape — a fixed 3-uvec4 record (A.xyz+radiusStart, B.xyz+radiusEnd, C.xyz+bulge), so (unlike ConvexPolygon's
+    // variable vertex count) no count needs packing beside the offset — and the record's vector into its shape's Data0.x.
+    private void PackSweepCurves(Span<uint> words, Seats seats, int[] owners) {
         for (var curveIndex = 0; (curveIndex < m_sweepCurves.Length); curveIndex++) {
             var curve = m_sweepCurves[curveIndex];
-            var entryBase = (curveOffsets[curveIndex] * WordsPerVector);
+            var offset = seats.Allocate(span: seats.SpanOfInstruction(instruction: curve.InstructionIndex, owners: owners), vectors: SweepCurveVectorsPerEntry);
+            var entryBase = (offset * WordsPerVector);
+
+            words[((seats.Layout.DataOffset + (InstructionDataVectors * seats.Row(instruction: curve.InstructionIndex))) * WordsPerVector)] = ((uint)offset);
 
             WriteVector4(
                 words: words,

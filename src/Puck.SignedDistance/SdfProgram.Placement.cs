@@ -4,12 +4,14 @@ using Puck.Maths;
 namespace Puck.SignedDistance;
 
 // What a retained segment can take of each lane it is seated in (SdfProgramSegments), read from the segment as emitted,
-// and where a program's tables stand once its segments are seated (SdfProgramPlacement).
+// and where one packing of a program writes each record (Seats): at a composition's seats (SdfProgramPlacement), or at
+// the program's own counts.
 public sealed partial class SdfProgram {
     // The seats this program's stream is packed at, or null for a program packed at its own counts: one built outside a
     // composition, and one that holds instructions no instance owns (a seat names an instance range, so the world's
-    // segments have none).
-    private readonly SdfProgramPlacement? m_placement;
+    // segments have none). A program that takes another appearance (WithAppearance) takes the placement it was linked
+    // at, whose field seats are this one's.
+    private SdfProgramPlacement? m_placement;
 
     /// <summary>Gets whether the packed stream stands at a composition's seats: its tables are declared at the rooms the
     /// composition provisioned and each segment's rows stand where its seats say, so the stream holds rows no reader
@@ -58,5 +60,142 @@ public sealed partial class SdfProgram {
         vectors += (((long)SweepCurveVectorsPerEntry) * curves.Length);
         foreach (var path in paths) { vectors += (2L * path.Edges.Count); }
         return checked((int)vectors);
+    }
+
+    // Where one packing writes each record: an instruction's row, a directory segment's row, and each heap record's
+    // vector, taken from the cursor of the span that owns it. At a placement every span is a linked segment; at the
+    // program's own counts one span holds everything, rows and directory rows are the indices themselves, and the heap
+    // is laid in the order the records are allocated.
+    //
+    // Invariant: every row, directory row and heap vector a span hands out lies inside the span's seats, so two segments
+    // never write one word and a segment's words move only when its seats do. Enforced here, with
+    // InvalidOperationException: At refuses a placement whose spans do not cover the program's instances or whose rows or
+    // directory rows a span overruns, and Allocate refuses a span past its heap seat; each names a bound SegmentStartsOf or
+    // HeapVectorBoundOf failed to hold. Seats in different spans are disjoint by SdfProgramSegments (Seats.TakeAt).
+    private sealed class Seats {
+        // The row of each instruction, or null where rows are the indices.
+        private readonly int[]? m_rows;
+        // The span of each instance, or null where one span holds everything; -1 for a vacant instance.
+        private readonly int[]? m_spanOfInstance;
+        private readonly int[] m_heapCursor;
+        private readonly int[] m_heapEnd;
+
+        private Seats(Layout layout, int[]? rows, int[]? spanOfInstance, int[] directoryRows, int[] heapCursor, int[] heapEnd) {
+            Layout = layout;
+            m_rows = rows;
+            m_spanOfInstance = spanOfInstance;
+            DirectoryRows = directoryRows;
+            m_heapCursor = heapCursor;
+            m_heapEnd = heapEnd;
+        }
+
+        public Layout Layout { get; }
+        // The row of each directory segment.
+        public int[] DirectoryRows { get; }
+        // The row of each instruction, or null where rows are the indices.
+        public int[]? Rows => m_rows;
+        public int Row(int instruction) => ((m_rows is null) ? instruction : m_rows[instruction]);
+        // The row one past an instruction range's last, the range lying in one span.
+        public int EndRow(int first, int end) => ((end > first) ? (Row(instruction: first) + (end - first)) : Row(instruction: first));
+        public int SpanOfInstance(int instance) => ((m_spanOfInstance is null) ? 0 : m_spanOfInstance[instance]);
+        // The span that owns an instruction of a program whose owners are known.
+        public int SpanOfInstruction(int[] owners, int instruction) => ((owners[instruction] < 0) ? 0 : SpanOfInstance(instance: owners[instruction]));
+
+        // The next vectors of a span's heap seat.
+        public int Allocate(int span, int vectors) {
+            var start = m_heapCursor[span];
+            var end = checked((start + vectors));
+
+            if (end > m_heapEnd[span]) {
+                throw new InvalidOperationException(message: $"Segment {span} packs past the heap vectors its seat holds (vector {end} past {m_heapEnd[span]}): the bound HeapVectorBoundOf states for its instructions did not hold.");
+            }
+            m_heapCursor[span] = end;
+            return start;
+        }
+
+        // The seats of a program packed at its own counts: one span, rows and directory rows the indices themselves, and
+        // a heap of exactly the vectors its records take.
+        public static Seats Own(int instructions, int instances, List<BoundRecord> segments, int worldSegments, int heapVectors) {
+            var directory = new int[segments.Count];
+
+            for (var index = 0; (index < directory.Length); index++) { directory[index] = index; }
+            var layout = new Layout(
+                DirectoryRows: segments.Count,
+                HeapVectors: heapVectors,
+                InstanceRoom: instances,
+                Instances: instances,
+                Rows: instructions,
+                WorldSegments: worldSegments
+            );
+
+            return new Seats(directoryRows: directory, heapCursor: [layout.HeapOffset], heapEnd: [layout.MaterialOffset], layout: layout, rows: null, spanOfInstance: null);
+        }
+        // The seats a placement gives a program none of whose instructions is the world's.
+        public static Seats At(SdfProgramPlacement placement, SdfInstanceRange[] instances, int instructions, List<BoundRecord> segments) {
+            if ((instances.Length > placement.Instances) || (instructions > placement.Rows)) {
+                throw new InvalidOperationException(message: $"A placement of {placement.Instances} instance row(s) and {placement.Rows} instruction row(s) cannot seat {instances.Length} instance(s) and {instructions} instruction(s).");
+            }
+            var spans = placement.Spans;
+            var spanOfInstance = new int[instances.Length];
+            var first = new int[spans.Length];
+
+            Array.Fill(array: spanOfInstance, value: -1);
+            Array.Fill(array: first, value: -1);
+            for (var span = 0; (span < spans.Length); span++) {
+                var seat = spans[span];
+
+                if ((seat.InstanceBase + seat.InstanceCount) > instances.Length) {
+                    throw new InvalidOperationException(message: $"Segment {span}'s instances [{seat.InstanceBase}, {seat.InstanceBase + seat.InstanceCount}) lie past the program's {instances.Length}.");
+                }
+                for (var instance = seat.InstanceBase; (instance < (seat.InstanceBase + seat.InstanceCount)); instance++) {
+                    spanOfInstance[instance] = span;
+                    if ((instances[instance].End > instances[instance].First) && (first[span] < 0)) { first[span] = instances[instance].First; }
+                }
+            }
+            var rows = new int[instructions];
+
+            for (var instance = 0; (instance < instances.Length); instance++) {
+                var range = instances[instance];
+
+                if (range.End <= range.First) { continue; }
+                var span = spanOfInstance[instance];
+
+                if (span < 0) { throw new InvalidOperationException(message: $"Instance {instance} holds instructions but no segment seats it."); }
+                var seat = spans[span];
+
+                if ((range.End - first[span]) > seat.Rows) {
+                    throw new InvalidOperationException(message: $"Segment {span} links more instructions than the {seat.Rows} rows its seat holds.");
+                }
+                for (var instruction = range.First; (instruction < range.End); instruction++) { rows[instruction] = (seat.RowBase + (instruction - first[span])); }
+            }
+            var directory = new int[segments.Count];
+            var taken = new int[spans.Length];
+
+            for (var index = 0; (index < segments.Count); index++) {
+                var span = spanOfInstance[segments[index].InstanceIndex];
+                var seat = spans[span];
+
+                if (taken[span] >= seat.DirectoryRows) {
+                    throw new InvalidOperationException(message: $"Segment {span} packs more directory segments than the {seat.DirectoryRows} its seat holds: the bound SegmentStartsOf states for its instructions did not hold.");
+                }
+                directory[index] = (seat.DirectoryBase + taken[span]++);
+            }
+            var layout = new Layout(
+                DirectoryRows: placement.DirectoryRows,
+                HeapVectors: placement.HeapVectors,
+                InstanceRoom: placement.Instances,
+                Instances: instances.Length,
+                Rows: placement.Rows,
+                WorldSegments: 0
+            );
+            var heapCursor = new int[spans.Length];
+            var heapEnd = new int[spans.Length];
+
+            for (var span = 0; (span < spans.Length); span++) {
+                heapCursor[span] = (layout.HeapOffset + spans[span].HeapBase);
+                heapEnd[span] = (heapCursor[span] + spans[span].HeapVectors);
+            }
+            return new Seats(directoryRows: directory, heapCursor: heapCursor, heapEnd: heapEnd, layout: layout, rows: rows, spanOfInstance: spanOfInstance);
+        }
     }
 }

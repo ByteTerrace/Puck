@@ -10,7 +10,14 @@ public sealed partial class SdfProgramBuilder {
     private int m_materialBase;
     private int m_instanceBase;
 
+    // The seats a composition's segments were linked at (SdfProgramSegments.Composition.Link), which the program packs
+    // their words at; null for a builder that links no composition, which packs at the program's own counts.
+    private SdfProgramPlacement? m_placement;
+
     private int MaterialEnd => (m_materialBase + m_materials.Count);
+
+    // Names the seats the segments linked so far stand at, for the program Build makes.
+    internal void Place(SdfProgramPlacement? placement) => m_placement = placement;
 
     /// <summary>A retained segment of a program: everything one emission declared (instructions, instances, materials,
     /// screens, side tables), at the material ids and instance ordinals it was emitted at
@@ -203,6 +210,7 @@ public sealed partial class SdfProgramBuilder {
         }
         var offset = m_instructions.Count;
 
+        m_placement = null;
         while ((segment.Instances.Length > 0) && (m_instances.Count < segment.InstanceBase)) {
             m_instances.Add(item: new SdfInstanceRange(First: offset, End: offset, IsDynamic: false, Center: Vector3.Zero, Radius: 0f, Slot: 0, Active: false));
         }
