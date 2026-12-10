@@ -59,7 +59,7 @@ render {
         name: "key",
         direction: [-0.45, 0.8, 0.4],
         color: "#FFF4E2",
-        illuminance: 22000lx,
+        illuminance: 7000lx,
         shadow: always,
         angularRadius: 0.05
       )
@@ -67,7 +67,7 @@ render {
         name: "fill",
         direction: [0.6, 0.3, 0.7],
         color: "#C8D4FF",
-        illuminance: 5000lx,
+        illuminance: 1600lx,
         shadow: never,
         angularRadius: 0.1
       )

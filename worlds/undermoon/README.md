@@ -10,6 +10,14 @@ earns a new way to move, and a picture built in layers of depth. Metroid Prime a
 mood. The benchmark is for how the game moves and how much there is to look at, never for its look, names or assets:
 everything here is Puck's own.
 
+**Its roots (owner).** Undermoon is an independent game. Its avatar is a pilot in a power suit, alike enough to the
+gallery's to sell a crossover between the two, and "Moth" is the name of that suit's design and nothing more: no
+insect is the subject of this world's art. The root its direction is seeded from is a hybrid: Metroid Prime, FireFall,
+Dragon Ball Z, Anthem, Earthsiege, Power Stone and Command & Conquer: Tiberian Sun. That is armour and machines at
+a person's scale and above it, flight on thrust and energy, power that is seen when it is used, and a strange land
+with something growing in it that should not be. They are roots for what kind of thing belongs here, never a source
+of looks, names or assets.
+
 | File | What it holds |
 |---|---|
 | [undermoon.puck](undermoon.puck) | The world: its seat, its camera and where the zone, the rules and the scenery are expanded |
@@ -30,9 +38,10 @@ stratified cliffs under two moons, one pale and one dark. Undermoon is a slot th
 stone, far from the valley's lamps, and at its foot an instrument an earlier people built to follow the moons. Nobody
 is there now.
 
-**The mantle.** The one thing the player earns here is a wing-mantle: worn, a press in the air opens it and the body
-glides. It is equipment, so earning it changes what the Moth wears, and the place is laid out so that two things
-first seen from the wrong side (a gap of open air, and a shaft where the air rises) become ways through.
+**The pack.** The one thing the player earns here is the suit's back item, a jet pack: worn, a press in the air
+lights it and the body glides on its thrust. It is equipment, so earning it changes what the pilot's suit wears, and
+the place is laid out so that two things first seen from the wrong side (a gap of open air, and a shaft where the
+air rises) become ways through.
 
 ## Look intent
 
@@ -133,11 +142,11 @@ shaft rides the rising air to the rim.
 
 ## What is open
 
-- **The Moth's wings and glide are not judged in a World yet.** She plays the place in her own body
-  ([moth/](moth/moth.puck)), pale against the stone in a hood with a moth's antennae, a lamp at her hip. The
-  wing-mantle ([moth/pieces.puck](moth/pieces.puck)) folds down her back as a short mantle and opens as a moth's
-  forewing over hindwing raised behind her, and her glide lays her body forward into the air; both are seen so far
-  only in still previews, without their paints or the motion between.
+- **The avatar is being rebuilt to the roots above.** What plays today is the gallery's unsuited pilot dressed as an
+  insect (a hood with antennae, wings that open on the glide, a wing-mantle on a stand), which misread "Moth". She is
+  to be a pilot in a power suit of the standard's ([../standard/equipment/power-suit/](../standard/equipment/power-suit/sets.puck))
+  in this world's colours, who finds the suit's jet pack and glides on it; the `mantle` names in the rules and the
+  zone follow.
 - **A look critic failed the first milestone** on five things: footing that read as plaster plinths, a pastel dusk
   for a night, foreground shapes that read as holes, a Moth with nothing of a moth about her, and too little that is
   strange. The footing now wears a worn lip and drifted dust, the night is dark with stars, the foreground is spires,
