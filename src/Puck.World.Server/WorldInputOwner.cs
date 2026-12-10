@@ -418,6 +418,8 @@ public sealed partial class WorldInputOwner {
     /// <param name="captureIntervals">The earlier intervals an event may still claim.</param>
     /// <param name="reason">The named refusal, on failure.</param>
     /// <param name="facing">Each crossing's authority orientation.</param>
+    /// <param name="presses">The batch's presses at the times this door admitted them, when this returns
+    /// <see langword="true"/>: the only press times a body's input fold reads (<see cref="WorldAcceptedInput.Fold"/>).</param>
     /// <param name="retime">Whether an event whose claimed capture time cannot be honoured is moved to
     /// <paramref name="admission"/>, at or after the last event admitted, instead of refusing the batch. A batch from
     /// another process claims times its sender could only estimate, so its authority decides them; a batch stamped in
@@ -430,14 +432,80 @@ public sealed partial class WorldInputOwner {
     /// An activation at or above <see cref="ScriptActivationBase"/> is refused here, the one place a producer's
     /// activations enter.</remarks>
     public bool TryAdmit(in WorldInputBatch batch, WorldInputInterval admission, ReadOnlySpan<WorldInputInterval> captureIntervals, out string reason,
-        ReadOnlySpan<int> facing = default, bool retime = false) {
+        out WorldAdmittedPresses presses, ReadOnlySpan<int> facing = default, bool retime = false) {
+        presses = default;
         foreach (var contribution in batch.Contributions.Span) {
             if (contribution.Activation >= ScriptActivationBase) { reason = "input.activation: a producer's activation lies in the script stream's range"; return false; }
         }
         foreach (var input in batch.Events.Span) {
             if (input.Activation >= ScriptActivationBase) { reason = "input.activation: a producer's activation lies in the script stream's range"; return false; }
         }
-        return TryAdmitCore(batch: in batch, admission: admission, captureIntervals: captureIntervals, reason: out reason, facing: facing, retime: retime, script: false);
+        var admitted = TryAdmitCore(batch: in batch, admission: admission, captureIntervals: captureIntervals, reason: out reason, facing: facing, retime: retime, script: false, presses: out var image);
+
+        if (admitted) { presses = new WorldAdmittedPresses(image: in image, mapping: batch.Mapping, tick: admission.Tick); }
+        return admitted;
+    }
+    /// <summary>Returns the presses a batch from another process carries as an authority's door admits them on an
+    /// interval, for a client predicting its own body (<c>WorldSeatPrediction</c>), which holds no owner: each claim the
+    /// door honours (<see cref="Honours"/>) at its claim, and every other at the interval, no earlier than the batch's
+    /// last event before it, as <see cref="TryAdmit"/>'s retime moves it; under the catalog's judgement.</summary>
+    /// <param name="batch">The batch as its seat sent it.</param>
+    /// <param name="catalog">The input catalog of the authority's document.</param>
+    /// <param name="admission">The interval the authority admits it in.</param>
+    /// <returns>The admitted presses.</returns>
+    /// <remarks>Where it stops: the client holds no history, so it judges each batch as if its stream had admitted
+    /// nothing before it, and places no press behind a later record the authority's history holds (an owner's own
+    /// press). Either case differs only for a claim out of order with an earlier batch or a press under a held script
+    /// press, and shows as a correction at the next delivery.</remarks>
+    public static WorldAdmittedPresses PredictRemote(in WorldInputBatch batch, WorldInputCatalog catalog, WorldInputInterval admission) {
+        ArgumentNullException.ThrowIfNull(argument: catalog);
+        if (batch.Mapping >= catalog.Mappings.Length) { return default; }
+
+        var mapping = catalog.Mappings[batch.Mapping];
+        var image = default(WorldPressImage);
+        var first = true;
+        var lastCapture = default(WorldInputInterval);
+        var lastOffset = FixedQ4816.Zero;
+
+        foreach (var claimed in batch.Events.Span) {
+            // The interval a claim names, as an authority stepping at one rate holds it.
+            var behind = (admission.Tick - claimed.CaptureTick);
+            var found = ((claimed.CaptureTick <= admission.Tick) && (behind < WorldInputHistory.MaxRetainedIntervals) &&
+                ((((UInt128)behind) * admission.EngineDuration) <= admission.EngineStart));
+            var capture = (found ? new WorldInputInterval(claimed.CaptureTick, (admission.EngineStart - (behind * admission.EngineDuration)), admission.EngineDuration) : admission);
+            var offset = claimed.Offset;
+
+            if (!Honours(admission: admission, capture: in capture, first: first, found: found, lastCapture: in lastCapture, lastOffset: lastOffset, lateness: catalog.Lateness, offset: offset)) {
+                capture = admission;
+                offset = Retimed(admission: admission, first: first, lastCapture: in lastCapture, lastOffset: lastOffset);
+            }
+            first = false;
+            lastCapture = capture;
+            lastOffset = offset;
+            if ((claimed.Kind != WorldInputEventKind.Press) || (mapping.Address(logicalId: claimed.Channel) is not (>= 0 and var address))) { continue; }
+            NoteJudged(admission: admission, capture: capture, judgement: catalog.Judgement, ordinal: address, offset: offset, presses: ref image);
+        }
+        return new WorldAdmittedPresses(image: in image, mapping: batch.Mapping, tick: admission.Tick);
+    }
+    // Whether the door honours an event's claimed capture: an interval it holds, at or before the admitting one, the
+    // offset inside it, in order after the stream's last event, and no older than the lateness horizon allows. A remote
+    // claim that fails it is retimed (Retimed); TryAdmitCore and PredictRemote read this one rule.
+    private static bool Honours(bool found, in WorldInputInterval capture, FixedQ4816 offset, WorldInputInterval admission, bool first, in WorldInputInterval lastCapture,
+        FixedQ4816 lastOffset, FixedQ4816 lateness) => (found && (capture.Tick <= admission.Tick) && capture.Contains(offset: offset) &&
+            (first || (capture.EngineStart > lastCapture.EngineStart) || ((capture.EngineStart == lastCapture.EngineStart) && (offset >= lastOffset))) &&
+            ((capture.Tick == admission.Tick) || ((admission.Time(default) - capture.Time(offset)) <= lateness)));
+    // The offset a retimed event takes in the admitting interval: no earlier than the stream's last event when that one
+    // stands in the same interval, else the interval's start.
+    private static FixedQ4816 Retimed(WorldInputInterval admission, bool first, in WorldInputInterval lastCapture, FixedQ4816 lastOffset) =>
+        ((!first && (lastCapture.EngineStart == admission.EngineStart)) ? lastOffset : default);
+    // Notes a press at the time the world judges it (WorldInputHistory.Judgement): the time admitted for it, or the
+    // admitting interval's start.
+    private static void NoteJudged(WorldInputInterval admission, WorldInputInterval capture, FixedQ4816 offset, WorldInputJudgement judgement, int ordinal, ref WorldPressImage presses) {
+        if (judgement == WorldInputJudgement.Capture) {
+            presses.Note(offset: FixedQ4816.Max(x: offset, y: FixedQ4816.Zero), ordinal: ordinal, tick: capture.Tick);
+        } else {
+            presses.Note(offset: FixedQ4816.Zero, ordinal: ordinal, tick: admission.Tick);
+        }
     }
     /// <summary>Admits the owner's script stream for one interval from its own presses (<see cref="Press"/>), then counts
     /// their time down by the interval. A press with time left holds its level; one whose time is out releases. On a
@@ -457,7 +525,7 @@ public sealed partial class WorldInputOwner {
         if (!barrier) {
             var batch = PublishScript(admission: admission);
 
-            admitted = TryAdmitCore(batch: in batch, admission: admission, captureIntervals: [], reason: out reason, facing: facing, retime: false, script: true);
+            admitted = TryAdmitCore(batch: in batch, admission: admission, captureIntervals: [], reason: out reason, facing: facing, retime: false, script: true, presses: out _);
         }
         var counted = false;
 
@@ -509,8 +577,9 @@ public sealed partial class WorldInputOwner {
     }
 
     private bool TryAdmitCore(in WorldInputBatch batch, WorldInputInterval admission, ReadOnlySpan<WorldInputInterval> captureIntervals, out string reason,
-        ReadOnlySpan<int> facing, bool retime, bool script) {
+        ReadOnlySpan<int> facing, bool retime, bool script, out WorldPressImage presses) {
         reason = string.Empty;
+        presses = default;
         ref var stream = ref (script ? ref m_script : ref m_profile);
         // The other stream's image, which this batch cannot change: what its events compose with.
         var other = (script ? m_profile.Image : m_script.Image);
@@ -633,17 +702,13 @@ public sealed partial class WorldInputOwner {
                     if (interval.Tick == input.CaptureTick) { capture = interval; found = true; break; }
                 }
             }
-            if (retime && !(
-                found && (capture.Tick <= admission.Tick) && capture.Contains(offset: input.Offset) &&
-                ((sequence == 0) || (capture.EngineStart > lastCapture.EngineStart) || ((capture.EngineStart == lastCapture.EngineStart) && (input.Offset >= lastOffset))) &&
-                ((capture.Tick == admission.Tick) || ((admission.Time(default) - capture.Time(input.Offset)) <= m_lateness))
-            )) {
+            if (retime && !Honours(admission: admission, capture: in capture, first: (sequence == 0), found: found, lastCapture: in lastCapture, lastOffset: lastOffset, lateness: m_lateness, offset: input.Offset)) {
                 // The claim is late, ahead or out of order, so the event happened when it was admitted: in this
                 // interval, no earlier than the last event, which keeps the checks below true by construction.
                 capture = admission;
                 input = input with {
                     CaptureTick = admission.Tick,
-                    Offset = (((sequence != 0) && (lastCapture.EngineStart == admission.EngineStart)) ? lastOffset : default),
+                    Offset = Retimed(admission: admission, first: (sequence == 0), lastCapture: in lastCapture, lastOffset: lastOffset),
                 };
                 found = true;
                 retimed = true;
@@ -699,6 +764,7 @@ public sealed partial class WorldInputOwner {
                     break;
             }
             if (!recorded) {
+                if (input.Kind == WorldInputEventKind.Press) { NoteJudged(admission: admission, capture: capture, judgement: m_catalog.Judgement, ordinal: address, offset: input.Offset, presses: ref presses); }
                 sequence = input.Sequence;
                 lastCapture = capture;
                 lastOffset = input.Offset;
@@ -738,6 +804,7 @@ public sealed partial class WorldInputOwner {
                 }
             }
             if (input.Kind == WorldInputEventKind.Press) {
+                NoteJudged(admission: admission, capture: capture, judgement: m_catalog.Judgement, ordinal: address, offset: placedOffset, presses: ref presses);
                 HoldScratch[address] = new(input.Channel, id, record, false);
                 holdsWritten |= (UInt128.One << address);
             } else if (input.Kind == WorldInputEventKind.Release) {

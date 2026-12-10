@@ -15,7 +15,7 @@ public sealed class InputPatternTests {
             FixedQ4816.Zero, (((uint)index) + 1), 0)).ToArray();
 
         Assert.True(condition: owner.TryAdmit(new(owner.Revision, owner.Epoch, owner.Mapping.Id, tick, default, default, events),
-            new(tick, ((tick - 1) * 1680), 1680), [], out var reason), userMessage: reason);
+            new(tick, ((tick - 1) * 1680), 1680), [], out var reason, out _), userMessage: reason);
     }
     private static WorldInputPattern Pair(string name = "pair", string? group = null, bool simultaneous = false) => new(name,
         [new("text", WorldInputEventKind.Text, 'h', SimultaneousGroup: (simultaneous ? "pair" : null)),
