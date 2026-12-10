@@ -335,38 +335,31 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   times by tick 11,700 of `tide.match 7 normal normal`. Each costs the frame
   thread 50 to 95 ms on the Steam Machine (quiet lease, 1920×1080, windowed
   Vulkan, the authority in process). Windows with a fight in them read a
-  99th percentile of 25 to 84 ms, a worst frame of 80 to 95 ms and 3 to 19
-  missed refreshes in 600 frames; windows without one read 24 to 26 ms and
-  at most one. The parts of one change, each the same whatever the change
-  touched:
-  - 32 to 48 ms waiting to enter the bake's gate in
-    `SdfMeshPathBake.ExchangeAhead` (`[sdf.pack] long begin`, its
-    `exchange` step, on 40 of 41 changes; the `pump` part of
-    `host.frames`). A sampled profile shows the thread blocked on the
-    gate's lock, not working. Which thread holds the gate is unread: the
-    demand measure the restart posts and the loads it starts are the
-    candidates.
-  - 14 to 30 ms staging every instance row, in each of two frames
-    (`[sdf.pack] long meshes` with 22,000 then 11,000 records changed).
-    The count is the same whether 1 or 307 of some 550 groups kept their
-    binding: `SdfMeshDresser.DressHeld` makes every row a candidate when
-    the program is another one (`programChanged`).
-  - 8 ms dressing every group (`Restart` marks them all,
-    `SdfMeshPathBake.TouchAll`), 10 to 23 ms in `Restart` itself (its plan
-    3 to 17), and 5 to 22 ms emitting the program on the frame thread
+  99th percentile of 25 to 51 ms, a worst frame of 54 to 71 ms and 2 to 7
+  missed refreshes in 600 frames; windows without one read 24 to 26 ms.
+  The parts of one change, each the same whatever the change touched:
+  - 16 ms on average (33 at most) staging every instance row, in each of
+    two frames (`[sdf.pack] long meshes` with 22,000 then 11,000 records
+    changed). The rows do change: a row's identity is its instance's
+    index in the program (`SdfMeshRows.Owner`) and its frame slot, both
+    positional, and the pool emits its rigid templates, which the scatter
+    copies' rows name, after its articulated bodies
+    (`WorldCreationInstances.DynamicSlotCount`), so one form coming or
+    going moves every template's instance and slot.
+  - 19 ms dressing (`[sdf.dress] long`), of which `Restart` is 10 to 38
+    (its plan 3 to 17) and the walk of every group 8
+    (`SdfMeshPathBake.TouchAll`).
+  - 14 ms on average emitting the program on the frame thread
     (`SdfCompositionFrameSource.PrepareCapture`). Ambertide's program is
     4.3 million words for 690 instances.
   - A collection of 9 to 14 ms over 10 to 13 MB allocated in the frame.
-  So the cost follows the program being another object, not which groups
-  moved, and keeping bindings in place (a freed pool entry keeping its
-  slots, a finished group rebound rather than adopted) would spare the
-  adoption alone, which is 4 to 19 ms. Two directions stay open. Fewer
-  changes: a selector cannot keep the look it replaces resident
-  (`WorldRowSelector.Resident` names looks resident beside each other, not
-  "the look this body wore", so Ambertide's `resident ["tide-none"]` keeps
-  nothing). Cheaper changes: each reader above takes the difference
-  between two programs instead of the whole of the new one. The gate wait
-  is the largest part and belongs to neither; find its holder first.
+  Two directions stay open. Fewer changes: a selector cannot keep the look
+  it replaces resident (`WorldRowSelector.Resident` names looks resident
+  beside each other, not "the look this body wore", so Ambertide's
+  `resident ["tide-none"]` keeps nothing). Cheaper changes: the rigid
+  templates take their instances and slots before the articulated bodies,
+  so a body's change moves only the bodies after it, and the emit and the
+  plan take the difference between two programs.
 - **A walker beside relieved rock.** A body apart from every piece of a
   field collider is proved clear without a solve (`FixedFieldPartition`), and
   Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a

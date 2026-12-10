@@ -298,6 +298,36 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             ).ToArray()
         );
     }
+    // A delta built after another leads from the program before both: its runs for that program name every word the
+    // latest program differs in from it, so tables that never uploaded the program between still upload by the runs
+    // alone. It leads from no program outside its chain.
+    [Fact]
+    public void ADeltaBuiltAfterAnotherLeadsFromTheProgramBeforeBoth() {
+        using var rig = new Rig(slots: 40);
+
+        rig.Warm();
+
+        var between = Program(albedo: new Vector3(x: 0.9f, y: 0.1f, z: 0.2f), radius: 2f);
+        var latest = Program(albedo: new Vector3(x: 0.25f, y: 0.5f, z: 0.75f));
+        var first = SdfProgramDelta.Between(from: rig.LiveProgram, to: between);
+        var delta = SdfProgramDelta.Between(after: first, from: between, to: latest);
+
+        Assert.False(condition: delta.LeadsFrom(program: rig.LiveProgram));
+        Assert.True(condition: delta.TryRunsFrom(program: rig.LiveProgram, runs: out var runs));
+        Assert.False(condition: delta.TryRunsFrom(program: Program(albedo: Vector3.One, radius: 5f), runs: out _));
+        Assert.False(condition: SdfProgramDelta.Between(from: between, to: latest).TryRunsFrom(program: rig.LiveProgram, runs: out _));
+
+        var held = rig.LiveProgram.CopyWords();
+        var next = latest.CopyWords();
+        var differing = 0;
+
+        for (var word = 0; (word < next.Length); word++) {
+            if ((word < held.Length) && (held[word] == next[word])) { continue; }
+            differing++;
+            Assert.True(condition: runs!.Contains(value: word), userMessage: $"word {word} differs and no run names it");
+        }
+        Assert.True(condition: (differing > 0));
+    }
     // A program uploaded with the words it differs in from the program it was built after writes only those words when
     // that program is the live one, and compares itself with the live program when it is not: either way the device
     // holds the new program word for word.

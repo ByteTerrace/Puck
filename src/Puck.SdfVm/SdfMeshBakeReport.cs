@@ -686,10 +686,45 @@ internal static class SdfMeshBakeReport {
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
         // The build, machine and foreign load over the bake's own seconds, whose quiet stamp heads the seconds: a bake has
         // nothing that settles, so a window no quiet reservation covered, or load past its limit, is what makes them no verdict.
-        var provenance = Puck.Hosting.ReadingProvenance.Since(from: (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency))), settled: Puck.Hosting.SettledEnds.NotApplicable, timing: true);
+        var from = (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency)));
+        var job = $"[sdf.mesh-bake] job residency-id={residencyId} kind=surface columns=triangles,crossings-estimate-ms,contour-estimate-ms {accounts.SurfaceFields()}";
+        var head = $"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[";
+        var rest = (($"] seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + " provenance=[");
 
-        Say(output: output, line: $"[sdf.mesh-bake] job residency-id={residencyId} kind=surface columns=triangles,crossings-estimate-ms,contour-estimate-ms {accounts.SurfaceFields()}");
-        Say(output: output, line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[{provenance.Quiet!.Stamp}] seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + $" provenance=[{provenance}]"));
+        // The caller holds its bake's gate and may be the frame thread, and the stamp reads the lease directory and the
+        // process's ancestry from the file system: everything the lines say of the bake is read above, and the stamp is
+        // read and the lines written on the report's own thread.
+        Post(write: () => {
+            var provenance = Puck.Hosting.ReadingProvenance.Since(from: from, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: true);
+
+            output.WriteLine(value: job);
+            output.WriteLine(value: $"{head}{provenance.Quiet!.Stamp}{rest}{provenance}]");
+        });
+    }
+
+    private static readonly Lock PostGate = new();
+    private static System.Threading.Tasks.Task Posted = System.Threading.Tasks.Task.CompletedTask;
+
+    // Writes a report off the calling thread, in the order posted.
+    private static void Post(Action write) {
+        lock (PostGate) {
+            Posted = Posted.ContinueWith(continuationAction: static (_, state) => {
+                try {
+                    ((Action)state!)();
+                } catch (Exception exception) {
+                    Output?.WriteLine(value: $"[sdf.mesh-bake] report failed: {exception.GetType().Name}: {exception.Message}");
+                }
+            }, state: write, scheduler: System.Threading.Tasks.TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Waits until every report posted so far is written: a reader of the bake's lines that has seen the bake
+    /// finish calls it before it reads them.</summary>
+    public static void Flush() {
+        System.Threading.Tasks.Task posted;
+
+        lock (PostGate) { posted = Posted; }
+        posted.Wait();
     }
     /// <summary>Writes the line for one answered GPU job of a bake: the GPU time the background work charged it before it
     /// ran (its estimate, <see cref="SdfGpuWorkReadback"/>), the time its timestamps measured, whether the estimate came
