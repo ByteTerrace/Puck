@@ -4,8 +4,8 @@ namespace Puck.Physics;
 
 /// <summary>What a field collider's solid is within a world box, as its <see cref="FixedFieldPartition"/> proves it.</summary>
 public enum FixedFieldRegion {
-    /// <summary>Nothing narrower is proved: the box meets a carve, or more than one piece, or a piece whose analytic
-    /// collider is not its exact surface. A query reads the composed field.</summary>
+    /// <summary>Nothing narrower is proved: the box meets more than one piece, or a piece whose analytic collider is not
+    /// its exact surface, or one piece and a carve. A query reads the composed field.</summary>
     Field = 0,
     /// <summary>The solid within the box is exactly one piece's, whose analytic collider is that piece's surface.</summary>
     Base = 1,
@@ -62,25 +62,32 @@ public readonly record struct FixedFieldReach(FixedAabb Box, FixedColliderFrame 
         (Box.Intersects(other: in region) &&
         (!Frame.IsOriented || !Frame.Separates(bodyExtent: region.Extent, offset: (region.Center - Box.Center), skin: FixedQ4816.Zero)));
 }
-/// <summary>One hard-union piece of a composed field: its reach, and the analytic collider that is exactly its surface,
-/// when it has one.</summary>
-/// <param name="Reach">Where the piece's own field can read at or below zero.</param>
+/// <summary>One operand of a composed field that can add solid to it: its reach, and the analytic collider that is
+/// exactly its surface, when it has one.</summary>
+/// <param name="Reach">Where the composed field can read at or below zero on the piece's account: every point the
+/// piece's own field reads at most the composed field's growth (how far its blends and relief read below the lesser
+/// of their operands).</param>
 /// <param name="Exact">The piece's analytic collider when that collider's surface is the piece's own surface in the
 /// field, margin included; <see langword="null"/> when its collider only bounds it (an oriented-box stand-in, a dilated
-/// chamfered cylinder).</param>
+/// chamfered cylinder) or the composed field has growth, so no piece's surface is the field's.</param>
 public readonly record struct FixedFieldPiece(FixedFieldReach Reach, FixedStaticCollider? Exact);
-/// <summary>The structure of a composed field that lets a query confined to a box read an analytic collider in its place:
-/// its hard-union pieces and its carves' reaches.</summary>
+/// <summary>The structure of a composed field that lets a query confined to a box skip the field solve: the pieces that
+/// can add solid, and the carves' reaches an exact answer must miss.</summary>
 /// <remarks>
-/// <para>The invariant: within a world box that meets no carve's reach and exactly one piece's reach, the composed
-/// field's solid is that piece's solid. It holds when every piece joins by hard union, every carve is a hard
-/// subtraction, and each reach encloses every point where its operand's own field reads at or below zero (with padding
-/// past rounding). A hard union's sign follows its operands' signs alone, and a hard subtraction <c>max(a, −s)</c> keeps
-/// the sign of <c>a</c> wherever <c>s</c> reads above zero, whatever <c>a</c>'s value, so in such a box the walk's sign
-/// is the one piece's sign at every point. A box meeting no piece's reach holds none of the solid.</para>
+/// <para>The empty invariant: a world box that meets no piece's reach holds none of the solid. It holds for any blends
+/// and any relief when the pieces are every operand but the carves (a subtraction or an intersection, which reads no
+/// lower than what it carves) and each reach encloses every point where its piece's own field reads at most the composed
+/// field's growth, since the field reads at or below zero only where the lesser of its operands reads at most that
+/// growth.</para>
+/// <para>The exact invariant: within a world box that meets exactly one piece's reach and no carve's, the composed
+/// field's solid is that piece's solid. It holds when the field has no growth, every piece joins by hard union, every
+/// carve is a hard subtraction, and each carve's reach encloses every point where its operand's own field reads at or
+/// below zero (with padding past rounding). A hard union's sign follows its operands' signs alone, and a hard
+/// subtraction <c>max(a, −s)</c> keeps the sign of <c>a</c> wherever <c>s</c> reads above zero, whatever <c>a</c>'s
+/// value, so in such a box the walk's sign is the one piece's sign at every point. A partition of a field that does not
+/// meet these gives no piece an exact collider and so never answers one.</para>
 /// <para>This type trusts its pieces: the one compiler that builds a partition from a creation's blends
-/// (<c>WorldColliderSet</c>'s field collider) is what establishes the invariant, and it builds none for any other
-/// blend or for relief.</para>
+/// (<c>WorldColliderSet</c>'s field collider) is what establishes both invariants.</para>
 /// <para>Reaches and colliders are in world space at the field collider's pose when it was compiled, as
 /// <see cref="FixedColliderField.Bases"/> are; a field collider that carries a partition is never moved.</para>
 /// </remarks>
@@ -93,8 +100,8 @@ public sealed class FixedFieldPartition {
             piece.Exact?.Placed(origin, rotation, scale))), m_carves.Select(reach => reach.Placed(origin, rotation, scale)));
 
     /// <summary>Initializes a new instance of the <see cref="FixedFieldPartition"/> class.</summary>
-    /// <param name="pieces">The hard-union pieces.</param>
-    /// <param name="carves">The reaches of the hard subtractions' operands.</param>
+    /// <param name="pieces">The operands that can add solid.</param>
+    /// <param name="carves">The reaches of the hard subtractions' operands, read only before an exact answer.</param>
     /// <exception cref="ArgumentNullException"><paramref name="pieces"/> or <paramref name="carves"/> is
     /// <see langword="null"/>.</exception>
     public FixedFieldPartition(IEnumerable<FixedFieldPiece> pieces, IEnumerable<FixedFieldReach> carves) {
@@ -122,12 +129,6 @@ public sealed class FixedFieldPartition {
     public FixedFieldRegion Narrow(in FixedAabb region, out FixedStaticCollider collider) {
         collider = default;
 
-        foreach (ref readonly var carve in m_carves.AsSpan()) {
-            if (carve.Meets(region: in region)) {
-                return FixedFieldRegion.Field;
-            }
-        }
-
         var met = -1;
 
         for (var index = 0; (index < m_pieces.Length); index++) {
@@ -145,6 +146,12 @@ public sealed class FixedFieldPartition {
         }
         if (m_pieces[met].Exact is not { } exact) {
             return FixedFieldRegion.Field;
+        }
+
+        foreach (ref readonly var carve in m_carves.AsSpan()) {
+            if (carve.Meets(region: in region)) {
+                return FixedFieldRegion.Field;
+            }
         }
 
         collider = exact;

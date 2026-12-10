@@ -12,9 +12,9 @@ namespace Puck.World.Server;
 // noise facet relieves them) collides as the surface its bake draws: one field collider per stamped copy, whose field
 // is the creation's own fixed-point program (its contact shapes, their blends and any relief over their union, in one
 // scope), read by the evaluator the field provider uses. A collider follows the drawn solid
-// (docs/decisions/engine-design.md); its primitives' analytic colliders stand as the diagnostic's witnesses, and an
-// unrelieved creation's exact union pieces answer for the field wherever its partition proves no carve reaches
-// (FixedFieldPartition).
+// (docs/decisions/engine-design.md); its primitives' analytic colliders stand as the diagnostic's witnesses. Its
+// partition (FixedFieldPartition) proves a query apart from every shape that can add solid clear without a field
+// solve, and an unrelieved creation of hard blends also answers by its exact union pieces wherever no carve reaches.
 public sealed partial class WorldColliderSet {
     // The gradient taps' half-span: the field's default, or a sixteenth of the relief's finest wavelength when that is
     // shorter, and never under a 1024th of a metre.
@@ -29,11 +29,14 @@ public sealed partial class WorldColliderSet {
     // holds its relieved surface: the union of each copy's reach (CopyReach) under the margin plus `growth`, the most the
     // composed field reads below its shapes' union through its blends and relief.
     //
-    // With `partitioned`, also the copy's FixedFieldPartition, whose invariant (FixedFieldPartition's remarks) rests on
-    // what this walk establishes: every copy joins by hard union (a piece) or hard subtraction (a carve), any other blend
-    // leaving the creation without a partition; each copy's reach under its margin (CopyReach) holds every point its own
-    // margined field reads at or below zero; and a piece's exact collider is the copy's own contact surface
-    // (ExactCollider). The caller asks for none over relief, which displaces the union everywhere.
+    // With `partitioned`, also the copy's FixedFieldPartition, whose two invariants (FixedFieldPartition's remarks) rest
+    // on what this walk establishes. The pieces are every copy whose blend can add solid (any but a carve,
+    // SdfBoundAlgebra.Carves), each with its reach under the margin plus `growth`: where the composed field reads at or
+    // below zero, the lesser of its operands reads at most `growth` (SdfBoundAlgebra.Growth summed down the stream, and
+    // the relief's amplitude), a carve never reads below what it carves, so some piece's own margined field reads at
+    // most `growth` there, which is inside that reach (CopyReach). The exact answer holds only without growth and with
+    // every copy joined by hard union (a piece whose exact collider is its own contact surface, ExactCollider) or hard
+    // subtraction (a carve); any other creation keeps its pieces' reaches alone.
     private static List<FixedStaticCollider> PrimitiveColliders(CreationDocument document, in FixedCreationStampTransform transform, FixedQ4816 margin,
         FixedQ4816 growth, bool partitioned, out bool unbounded, out FixedAabb bounds, out FixedFieldPartition? partition, bool omitFieldBackedJitter = false) {
         var colliders = new List<FixedStaticCollider>();
@@ -42,6 +45,7 @@ public sealed partial class WorldColliderSet {
         var reach = (growth + margin);
         var pieces = (partitioned ? new List<FixedFieldPiece>() : null);
         var carves = new List<FixedFieldReach>();
+        var hard = (growth == FixedQ4816.Zero);
 
         CreationStampEmitter.VisitFixedPrimitiveCopies(
             document: document,
@@ -52,21 +56,15 @@ public sealed partial class WorldColliderSet {
                 colliders.Add(item: witness);
 
                 if (pieces is not null) {
-                    var copyReach = CopyReach(copy: in copy, dilation: margin);
+                    var blend = CreationStampEmitter.ContactBlend(document: document, shape: copy.Shape);
 
-                    switch (CreationStampEmitter.ContactBlend(document: document, shape: copy.Shape)) {
-                        case SdfBlendOp.Union: {
-                                pieces.Add(item: new FixedFieldPiece(Exact: ExactCollider(collider: in witness, copy: in copy, margin: margin), Reach: copyReach));
-                                break;
-                            }
-                        case SdfBlendOp.Subtraction: {
-                                carves.Add(item: copyReach);
-                                break;
-                            }
-                        default: {
-                                pieces = null;
-                                break;
-                            }
+                    hard &= (blend is SdfBlendOp.Union or SdfBlendOp.Subtraction);
+
+                    if (blend == SdfBlendOp.Subtraction) {
+                        carves.Add(item: CopyReach(copy: in copy, dilation: margin));
+                    } else if (!SdfBoundAlgebra.Carves(blend: blend)) {
+                        pieces.Add(item: new FixedFieldPiece(Exact: (hard ? ExactCollider(collider: in witness, copy: in copy, margin: margin) : null),
+                            Reach: CopyReach(copy: in copy, dilation: reach)));
                     }
                 }
 
@@ -82,7 +80,11 @@ public sealed partial class WorldColliderSet {
 
         unbounded = plane;
         bounds = box;
-        partition = ((pieces is null) ? null : new FixedFieldPartition(carves: carves, pieces: pieces));
+        partition = ((pieces is null)
+            ? null
+            : (hard
+                ? new FixedFieldPartition(carves: carves, pieces: pieces)
+                : new FixedFieldPartition(carves: [], pieces: pieces.Select(selector: static piece => (piece with { Exact = null })))));
         return colliders;
     }
     // Where a copy's own contact field, read `dilation` metres lower (its margin's Dilate, or that and the composed field's
@@ -251,7 +253,7 @@ public sealed partial class WorldColliderSet {
         }
 
         var primitives = PrimitiveColliders(bounds: out var box, document: document, growth: growth, margin: fixedMargin, omitFieldBackedJitter: hasFieldJitter,
-            partition: out var partition, partitioned: (partitioned && !relieved && !hasFieldJitter), transform: transform, unbounded: out var unbounded);
+            partition: out var partition, partitioned: (partitioned && !hasFieldJitter), transform: transform, unbounded: out var unbounded);
 
         if (hasFieldJitter) {
             CreationStampEmitter.GetFieldBackedJitterBounds(document: document, margin: margin, transform: transform, unbounded: out var jitterUnbounded, worldBounds: out var jitterBox);
