@@ -31,6 +31,12 @@ public enum WorldCellWriteVerdict {
 public sealed partial class WorldServer {
     private bool[] m_publicationRows = [];
     private bool[] m_snapshotRows = [];
+    // Whether the next tick snapshot owes every document row whole. Set wherever the arena's layout moves
+    // (AdoptLayout): a reader then rebuilds its rows from the delivered document, which holds declarations and seeds,
+    // never the values the arena carried across, so a cell no later write moves would read its declaration until it
+    // moved. Cleared only by the snapshot that carries the rows, never by a tick boundary, so a layout adopted outside a
+    // tick reaches the next snapshot whenever it is built.
+    private bool m_wholeCellsOwed;
 
     internal void EnterArenaTick() {
         Array.Clear(array: m_snapshotRows);
@@ -40,6 +46,15 @@ public sealed partial class WorldServer {
     internal void LeaveArenaTick() { }
     // Explicit export/edit boundary. The installed definition retains declarations and seeds.
     internal WorldDefinition MaterializeArena() => WorldStateReader.Export(m_document.Definition, m_arena);
+    // Whether the snapshot being built carries every document row whole: a primer always does, and a tick's snapshot
+    // does once after the layout moved, taking the debt so the snapshots after it carry the rows their ticks moved.
+    internal bool TakeWholeCells(bool primer) {
+        if (primer) { return true; }
+        var owed = m_wholeCellsOwed;
+
+        m_wholeCellsOwed = false;
+        return owed;
+    }
     internal int PublishedCellCount(bool full) {
         var count = 0;
 
@@ -310,6 +325,7 @@ public sealed partial class WorldServer {
         m_documentRowCount = m_arenaCatalog.Lane(lane: StateLane.Document).Count;
         m_publicationRows = new bool[m_arena.Layout.RowCount];
         m_snapshotRows = new bool[m_documentRowCount];
+        m_wholeCellsOwed = true;
         m_publishedVersions = new ulong[m_arena.Layout.RowCount];
         MarkPublished();
         m_arena.CopyChangedRows(m_publicationRows, clear: true);
