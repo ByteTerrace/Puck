@@ -707,72 +707,69 @@ template chessJudge(settleTicks, digital = false) {
       }
     }
 
-    rule "tabletop-check-white" {
-      local kingMask = lowestSetBit(board(mask, chessBoard[$member], 6, 6))
-      local kingSquare = kingMask == 0 ? -1 : trailingZeroCount(kingMask)
-      local nearFiles = boardShift(kingMask, chessBoard0, E) | boardShift(kingMask, chessBoard0, W)
-      local farFiles = (boardShift(nearFiles, chessBoard0, E) | boardShift(nearFiles, chessBoard0, W)) & ~(kingMask)
-      local kingBand = kingMask | nearFiles
-      local closeHit = (
-        boardShift(nearFiles, chessBoard0, S) & board(mask, chessBoard[$member], -1, -1) |
-          (kingBand | boardShift(kingBand, chessBoard0, S) | boardShift(kingBand, chessBoard0, N)) &
-            board(mask, chessBoard[$member], -6, -6) !=
-        0
-      )
-      local knightHit = (
-        (
-          boardShift(boardShift(nearFiles, chessBoard0, S), chessBoard0, S) |
-          boardShift(boardShift(nearFiles, chessBoard0, N), chessBoard0, N) |
-          boardShift(farFiles, chessBoard0, S) |
-          boardShift(farFiles, chessBoard0, N)
-        ) &
-          board(mask, chessBoard[$member], -2, -2) !=
-        0
-      )
-      local slideHit = (
-        (kingMask != 0) &
-        (
-          board(attacks, chessBoard[$member], -5, -4, "N,S,E,W")[kingSquare] |
-          board(attacks, chessBoard[$member], -3, -3, "NE,SE,SW,NW")[kingSquare] |
-          board(attacks, chessBoard[$member], -5, -5, "NE,SE,SW,NW")[kingSquare]
+    // Whether each side's king stands in check: the side's king code and its enemy's codes (pawn, king, knight, the rook
+    // and queen as one span, bishop, queen), an enemy pawn attacking from the rank ahead of the king.
+    for check in [
+      {
+        name: "white"
+        side: 0
+        ahead: "S"
+        king: 6
+        pawn: -1
+        enemyKing: -6
+        knight: -2
+        rookLow: -5
+        rookHigh: -4
+        bishop: -3
+        queen: -5
+      }
+      {
+        name: "black"
+        side: 1
+        ahead: "N"
+        king: -6
+        pawn: 1
+        enemyKing: 6
+        knight: 2
+        rookLow: 4
+        rookHigh: 5
+        bishop: 3
+        queen: 5
+      }
+    ] {
+      rule $"tabletop-check-{check.name}" {
+        local kingMask = lowestSetBit(board(mask, chessBoard[$member], check.king, check.king))
+        local kingSquare = kingMask == 0 ? -1 : trailingZeroCount(kingMask)
+        local nearFiles = boardShift(kingMask, chessBoard0, E) | boardShift(kingMask, chessBoard0, W)
+        local farFiles = (boardShift(nearFiles, chessBoard0, E) | boardShift(nearFiles, chessBoard0, W)) & ~(kingMask)
+        local kingBand = kingMask | nearFiles
+        local closeHit = (
+          boardShift(nearFiles, chessBoard0, check.ahead) & board(mask, chessBoard[$member], check.pawn, check.pawn) |
+            (kingBand | boardShift(kingBand, chessBoard0, S) | boardShift(kingBand, chessBoard0, N)) &
+              board(mask, chessBoard[$member], check.enemyKing, check.enemyKing) !=
+          0
         )
-      )
-      forEach: gameStationOf
-      chessInCheckOf[$member][0] = closeHit | knightHit | slideHit
-    }
-
-    rule "tabletop-check-black" {
-      local kingMask = lowestSetBit(board(mask, chessBoard[$member], -6, -6))
-      local kingSquare = kingMask == 0 ? -1 : trailingZeroCount(kingMask)
-      local nearFiles = boardShift(kingMask, chessBoard0, E) | boardShift(kingMask, chessBoard0, W)
-      local farFiles = (boardShift(nearFiles, chessBoard0, E) | boardShift(nearFiles, chessBoard0, W)) & ~(kingMask)
-      local kingBand = kingMask | nearFiles
-      local closeHit = (
-        boardShift(nearFiles, chessBoard0, N) & board(mask, chessBoard[$member], 1, 1) |
-          (kingBand | boardShift(kingBand, chessBoard0, S) | boardShift(kingBand, chessBoard0, N)) &
-            board(mask, chessBoard[$member], 6, 6) !=
-        0
-      )
-      local knightHit = (
-        (
-          boardShift(boardShift(nearFiles, chessBoard0, S), chessBoard0, S) |
-          boardShift(boardShift(nearFiles, chessBoard0, N), chessBoard0, N) |
-          boardShift(farFiles, chessBoard0, S) |
-          boardShift(farFiles, chessBoard0, N)
-        ) &
-          board(mask, chessBoard[$member], 2, 2) !=
-        0
-      )
-      local slideHit = (
-        (kingMask != 0) &
-        (
-          board(attacks, chessBoard[$member], 4, 5, "N,S,E,W")[kingSquare] |
-          board(attacks, chessBoard[$member], 3, 3, "NE,SE,SW,NW")[kingSquare] |
-          board(attacks, chessBoard[$member], 5, 5, "NE,SE,SW,NW")[kingSquare]
+        local knightHit = (
+          (
+            boardShift(boardShift(nearFiles, chessBoard0, S), chessBoard0, S) |
+            boardShift(boardShift(nearFiles, chessBoard0, N), chessBoard0, N) |
+            boardShift(farFiles, chessBoard0, S) |
+            boardShift(farFiles, chessBoard0, N)
+          ) &
+            board(mask, chessBoard[$member], check.knight, check.knight) !=
+          0
         )
-      )
-      forEach: gameStationOf
-      chessInCheckOf[$member][1] = closeHit | knightHit | slideHit
+        local slideHit = (
+          (kingMask != 0) &
+          (
+            board(attacks, chessBoard[$member], check.rookLow, check.rookHigh, "N,S,E,W")[kingSquare] |
+            board(attacks, chessBoard[$member], check.bishop, check.bishop, "NE,SE,SW,NW")[kingSquare] |
+            board(attacks, chessBoard[$member], check.queen, check.queen, "NE,SE,SW,NW")[kingSquare]
+          )
+        )
+        forEach: gameStationOf
+        chessInCheckOf[$member][check.side] = closeHit | knightHit | slideHit
+      }
     }
 
     rule "tabletop-game-start-check" {
