@@ -67,7 +67,7 @@ let undermoonMothBody = playerForm(
       rise: undermoonGravity.rise,
       when: [compareState(state: mantle, comparison: Equal, value: 1)]
     )
-    mantleAction(height: 1.5, depth: 0.4, seconds: undermoonMantleSeconds)
+    mantleAction(height: 1.5, depth: 0.4, seconds: undermoonMantleSeconds, ground: [])
     wingMantleRegister
   ]
 )

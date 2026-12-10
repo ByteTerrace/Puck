@@ -1111,8 +1111,6 @@ in its README. What it leaves open in the engine:
   documented in.
 - The standard has no prompt that says what the context button does where a
   body stands in a reach.
-- The side-on controls bind no `run`, so `mantleAction`'s ground case, which
-  reads it, never fires in a side-on seat.
 
 Its camera is a perspective one, since a side-on view's depth
 layers move against each other only under perspective; an authored
