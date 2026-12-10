@@ -21,7 +21,7 @@
 // (`checkersStationSquares<i>`) the men are posed on, so the board, its grid and its men turn with the table. A square
 // is the rules' own (row * 8 + column): row 0 nearest the near chair and column 0 at its right. Each dark square is a
 // fill and a ring, whose ink is the square's own: the bare glass at rest, lit for each chair's cursor, a selected man and
-// the last move's two squares. A score line runs along each chair's edge.
+// the last move's two squares. A score line lies inboard of each seated player's console (gameStationPlaceLine).
 //
 // A pick on one of the chair's own men on its turn selects it, and a pick on a square then moves it there (a step or a
 // jump, the door judging); a pick on the selected man again, or on another of its own, changes the selection. While a
@@ -45,8 +45,8 @@ let checkersStationSkin = 0.0005
 let checkersStationLift = (gameStationSurface + 0.0007)
 let checkersStationTop = (checkersStationLift + checkersStationSkin)
 // The score lines' strips, between the board and each edge of the board area.
-let checkersStationNearScore = { x0: -0.6, x1: 0.6, z0: -0.595, z1: -0.565 }
-let checkersStationFarScore = { x0: -0.6, x1: 0.6, z0: 0.645, z1: 0.675 }
+let checkersStationNearScore = gameStationNearLine
+let checkersStationFarScore = gameStationFarLine
 // A man is a disc `checkersStationManRadius` across and `checkersStationManHeight` tall; a crown stands on its man.
 let checkersStationManRadius = 0.052
 let checkersStationManHeight = 0.019
@@ -62,7 +62,6 @@ let checkersStationLook = {
   rival: gameStationLook.rival
   picked: gameStationLook.picked
   last: gameStationLook.last
-  score: gameStationLook.status
   men [
     { body: "#EFE3C8", rim: "#C9B79A", groove: "#B39B78" }
     { body: "#C24A3A", rim: "#8E2F24", groove: "#7A271E" }
@@ -125,7 +124,7 @@ template checkersStationPrototype(station, index, look = checkersStationLook) {
                 ],
                 gameStationHalfOf(checkersStationNearScore),
                 checkersStationScore(index),
-                look.score,
+                gameStationLineInk(index, gameStationPlaces[0]),
                 0.026
               )
             ]
@@ -140,7 +139,7 @@ template checkersStationPrototype(station, index, look = checkersStationLook) {
                 ],
                 gameStationHalfOf(checkersStationFarScore),
                 checkersStationScore(index),
-                look.score,
+                gameStationLineInk(index, gameStationPlaces[2]),
                 0.026,
                 "center",
                 displayReadingFar
@@ -160,7 +159,10 @@ template checkersStationPrototype(station, index, look = checkersStationLook) {
           scale [(4 * checkersStationSquare), checkersStationSkin, (checkersStationSquare / 2)]
         }
       }
-      for (strip, s) in [checkersStationNearScore, checkersStationFarScore] {
+      for (strip, s) in [
+        gameStationLineSpan(checkersStationNearScore, checkersStationZ0)
+        gameStationLineSpan(checkersStationFarScore, (checkersStationZ0 + (8 * checkersStationSquare)))
+      ] {
         shape Box $"score-{s}" {
           material: 8 + s
           position [gameStationMid(strip)[0], checkersStationLift, gameStationMid(strip)[1]]
@@ -418,7 +420,7 @@ template checkersStationRules(game) {
     checkersAsk[$member] += 1
   }
 
-  for chair in gameStationChairs {
+  for chair in gameStationDuel {
     let side = (chair.name == "near") ? 1 : 2
 
     // A step moves the chair's cursor a square in its own frame; the step's grid is the board's own.

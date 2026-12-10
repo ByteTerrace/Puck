@@ -7,28 +7,32 @@
 // placement, whose creation's floor lies `gameStationFloor` under it, so a station placed at a floor's height minus that
 // stands on the floor, `parent` (none when absent) is the placement its placement rides, and `yaw` (degrees, 0 when
 // absent) turns the whole station about its placement: its table, glass and lettering, its chairs, its pick grid and
-// every board and body its games stand on it. Everything below is written in the station's own frame: its near chair is
-// at its -Z edge facing +Z, so +Z runs away from that player and +X to their left, and its far chair at its +Z edge
-// faces back across the glass; at a yaw of 180 the near chair stands at the world's +Z side. A catalog is a list of
-// `{ id, title, blurb, emblem }`, one row a game: `title` names it on the glass, `blurb` says in a line what it is, and
-// `emblem` is the prototype of the hologram that stands for it (each game's station module hands one over with its
-// prototypes); a game's place in the list is its index.
+// every board and body its games stand on it. Everything below is written in the station's own frame: its near place is
+// at its -Z edge facing +Z, so +Z runs away from that player and +X to their left; the left place is at +X, the far
+// place at +Z and the right place at -X, each facing the middle; at a yaw of 180 the near place stands at the world's
+// +Z side. A catalog is a list of `{ id, title, description, emblem }`, one row a game: `title` names it on the glass,
+// `description` says in a sentence or two what it is, a line feed where its two lines break, and `emblem` is the
+// prototype of the hologram that stands for it (each game's station module hands one over with its prototypes); a game's
+// place in the list is its index.
 //
-// A station has two modes. Choosing (the station shows no game, `gameStationGame` -1), it is a holotable: a projector
-// ring glows at the middle of the glass with a pip around it for each game, a beam rises from it, and over the beam the
-// game being browsed turns as a hologram under a SELECT GAME sign; along each chair's edge lie three buttons, ‹ at the
-// player's left, PLAY <game> in the middle and › at their right, with the game's blurb above them. ‹ and › browse,
-// and so do a swipe across the glass, a tap on a pip and the left and right keys; PLAY, a tap on the ring or the pick
-// key plays the game browsed. Playing, the glass is the game's: the board area between the edges is drawn by the game,
-// and along each chair's edge GAMES at the player's left goes back to choosing, NEW GAME at their right starts the game
-// afresh, and the status line between them says what the game says. Every station boots choosing unless its world names
-// a game to start on.
+// The table seats a player at each of its four edges, and each seated player has a console of their own along their edge,
+// framed in their place's colour and read from their chair; an empty place shows none. A station has two modes.
+// Choosing (the station shows no game, `gameStationGame` -1), it is a holotable: a projector ring glows at the middle of
+// the glass with a pip around it for each game, a beam rises from it, and over the beam the game being browsed turns as a
+// hologram. Each seated player's console holds ‹ at their left, PLAY <game> in the middle and › at their right; the
+// browsed game's description lies just inboard of it, and a SELECT A GAME plate hangs beyond the hologram leaning back to
+// face their chair. ‹ and › browse, and so do a swipe across the glass, a tap on a pip and the left and right keys; PLAY,
+// a tap on the ring or the pick key plays the game browsed. Playing, the board area inside the consoles is the game's,
+// and each seated player's console holds GAMES at their left, which goes back to choosing, NEW GAME at their right,
+// which starts the game afresh, and between them the game's title over the status line the game writes. Every station
+// boots choosing unless its world names a game to start on.
 //
 // The glass takes a finger as it takes a mouse: a touch, a pen and the mouse (through the pick button and the pointer)
-// all press, slide and lift on it the same way. A button acts when a press lifts on the button it went down on; on the
-// board area a press picks the cell it went down on, and a lift a few cells away picks where it lifted, so a game is
-// played by tapping and by dragging alike. Each press belongs to the chair whose player made it, a local seat or a
-// player from another machine alike, and a finger counts only once its player sits at the table.
+// all press, slide and lift on it the same way. A button acts when a press lifts on the button it went down on, and only
+// a player's own console answers them; on the board area a press picks the cell it went down on, and a lift a few cells
+// away picks where it lifted, so a game is played by tapping and by dragging alike. Each press belongs to the place whose
+// player made it, a local seat or a player from another machine alike, and a finger counts only once its player sits at
+// the table.
 //
 // Every station of a world plays one set of rules (`gameStationRules`): each rule sweeps the stations
 // (`forEach: gameStationOf`, `$member` a station's place in the list), and each station's state is a cell under its
@@ -38,7 +42,7 @@
 //
 //   import "../standard/game-station"
 //   let stations = [{ id: "station", at [0, -0.5, 0] }]
-//   let catalog = [{ id: "chess", title: "CHESS", blurb: "...", emblem: "chessEmblem" }]
+//   let catalog = [{ id: "chess", title: "CHESS", description: "...", emblem: "chessEmblem" }]
 //   prototypes { gameStationPrototype(station: stations[0], index: 0, catalog: catalog, boardPanels: [])  gameStationPrototypes() }
 //   placements { gameStationPlacement(station: stations[0], index: 0, catalog: catalog) }
 //   state { world { gameStationState(stations: stations, catalog: catalog) } }
@@ -54,42 +58,43 @@
 //   gameStationMenuAsk   the mailbox `station.games` writes to: 1 goes back to choosing
 //   gameStationCells     the station's pick grid, a member a station over its own topology of the same name
 //
-// Each chair's, a member a station keyed `near` and `far`:
+// Each place's, a member a station keyed `near`, `left`, `far` and `right`:
 //
-//   gameStationChairOf    1 while a player holds the chair, 0 while it stands empty
-//   gameStationDownOf     the chair's buttons held this tick, one bit each (gameStationBits)
+//   gameStationChairOf    1 while a player holds the place's chair, 0 while it stands empty
+//   gameStationConsoleOf  the console the place shows: 0 none, 1 the chooser's, 2 the game's
+//   gameStationDownOf     the place's buttons held this tick, one bit each (gameStationBits)
 //   gameStationEdgesOf    the buttons pressed this tick, one bit each: a pick on the board area, a step, NEW GAME
-//   gameStationPointerOf  the pick cell the chair's player points at, -1 off the glass
+//   gameStationPointerOf  the pick cell the place's player points at, -1 off the glass
 //
-// A game's rules read a chair's presses as `(gameStationEdgesOf[$member].near & gameStationBits.pick) != 0` and so on,
+// A game's rules read a place's presses as `(gameStationEdgesOf[$member].near & gameStationBits.pick) != 0` and so on,
 // its pointer as `gameStationPointerOf[$member].near`, a cell of the station's pick grid (`gameStationCellX`,
-// `gameStationCellZ`), and either chair's NEW GAME as `gameStationFresh($member)`.
+// `gameStationCellZ`), and any place's NEW GAME as `gameStationFresh($member)`.
 import "architecture"
 import "displays"
 import "contexts/tabletop"
 
 // The station's frame, in metres from its placement: the floor, the glass's height (0.95 m over the floor, a standing
-// player's hip) and the table's half extents.
+// player's hip) and the table's half extents, room for a player at each of its four edges.
 let gameStationFloor = 0.5
 let gameStationSurface = 1.45
-let gameStationHalf = [0.94, 0.88]
+let gameStationHalf = [1.08, 1.08]
 
-// The glass: its extent across (x) and away (z), and the board area between the chairs' edges, the glass's whole width,
-// which every game centres on.
-let gameStationGlass = { x0: -0.86, x1: 0.86, z0: -0.8, z1: 0.8 }
-let gameStationBoard = { x0: -0.84, x1: 0.84, z0: -0.6, z1: 0.68 }
-// The board area's middle, which a game's layout centres on, and where the chooser's projector stands.
-let gameStationBoardMid = [
-  ((gameStationBoard.x0 + gameStationBoard.x1) / 2),
-  ((gameStationBoard.z0 + gameStationBoard.z1) / 2)
-]
+// The glass, a square `gameStationReach` either side of the middle, and along each edge a band `gameStationBand` deep
+// where that edge's player's console lies; the board area inside the four bands is what every game draws on and centres
+// on, its middle the glass's, where the chooser's projector stands.
+let gameStationReach = 1.0
+let gameStationBand = 0.17
+let gameStationInner = (gameStationReach - gameStationBand)
+let gameStationGlass = { x0: (0 - gameStationReach), x1: gameStationReach, z0: (0 - gameStationReach), z1: gameStationReach }
+let gameStationBoard = { x0: (0 - gameStationInner), x1: gameStationInner, z0: (0 - gameStationInner), z1: gameStationInner }
+let gameStationBoardMid = [0, 0]
 
-// The pick grid: 2.7 cm cells over the whole glass (a topology holds at most 4096 cells) from its near right corner,
+// The pick grid: 3.125 cm cells over the whole glass (a topology holds at most 4096 cells) from its near right corner,
 // its columns running +X (column 0 at the near player's right) and its rows +Z (row 0 nearest the near chair). A
 // cell's centre in the station's frame is `gameStationCellX` across and `gameStationCellZ` away.
-let gameStationCell = 0.027
 let gameStationColumns = 64
-let gameStationRows = 60
+let gameStationRows = 64
+let gameStationCell = ((2 * gameStationReach) / gameStationColumns)
 function gameStationColumn(cell) = (cell % gameStationColumns)
 function gameStationRow(cell) = ((cell - (cell % gameStationColumns)) / gameStationColumns)
 function gameStationCellX(cell) = (gameStationGlass.x0 + (gameStationCell * (gameStationColumn(cell) + 0.5)))
@@ -102,35 +107,43 @@ function gameStationCellZ(cell) = (gameStationGlass.z0 + (gameStationCell * (gam
 let displayReading = [0, 0.7071068, 0.7071068, 0]
 let displayReadingFar = compose(rotate([0, 1, 0], 180), displayReading)
 
-// The chairs: the near one at the -Z edge (board side 0) and the far one at +Z (side 2). Whoever holds a chair plays
-// from it, a local seat or a seat playing from another machine alike (`chairPast`, contexts/tabletop.puck). Each chair's
-// edge strip runs from `z0` to `z1` across the glass, its buttons and lettering read from the chair (`reading`, at `em`),
-// and `facing` is 1 where the player's left is +X (the near chair) and -1 where it is -X. The near strip is the deeper,
-// since the board area leans toward the far edge. `gameStationSeats` is the local seat count a room of stations stands
-// when its world passes none.
-let gameStationChairs = [
-  { name: "near", side: 0, z0: -0.785, z1: -0.615, facing: 1, em: 0.052, reading: displayReading }
-  { name: "far", side: 2, z0: 0.695, z1: 0.785, facing: -1, em: 0.044, reading: displayReadingFar }
+// The places: one at each edge of the glass, each a chair (board side `side`, contexts/tabletop.puck) and the console
+// along its edge. `near` is at the -Z edge facing +Z, `left` at the +X edge (the near player's left), `far` at +Z and
+// `right` at -X, so a place's index is its side. Each faces the middle, turned `yaw` degrees from the near place, and
+// reads its console from there (`gameStationPlaceReading`); `ink` is its colour, which marks its console. Whoever holds
+// a place's chair plays from it, a local seat or a seat playing from another machine alike (`chairPast`). A two-player
+// game seats the two places facing each other across the board (`gameStationDuel`); a game for four seats all four.
+// `gameStationSeats` is the local seat count a room of stations stands when its world passes none.
+let gameStationPlaces = [
+  { name: "near", side: 0, yaw: 0, ink: "#5ED8EC" }
+  { name: "left", side: 1, yaw: -90, ink: "#FFC46A" }
+  { name: "far", side: 2, yaw: 180, ink: "#F5A4CB" }
+  { name: "right", side: 3, yaw: 90, ink: "#9CE6A4" }
 ]
+let gameStationDuel = [gameStationPlaces[0], gameStationPlaces[2]]
 let gameStationSeats = 4
+// The rotation that turns the near place's frame into a place's, about the glass's middle.
+function gameStationPlaceTurn(place) = rotate([0, 1, 0], place.yaw)
+// The rotation that lays a paint on the glass read from a place, in the glass's own frame.
+function gameStationPlaceReading(place) = compose(gameStationPlaceTurn(place), displayReading)
+// The point of the glass `a` toward a place's player's left of the line from them to the middle and `d` out from the
+// middle toward them, in the station's frame at `height` over its placement.
+function gameStationPlacePoint(place, a, d, height = gameStationSurface) = rotatePoint(
+  gameStationPlaceTurn(place),
+  [a, height, (0 - d)]
+)
 
-// Each strip's three slots, in metres toward its player's left from the glass's middle line: their left (GAMES, or ‹)
+// Each console's three slots, in metres toward its player's left from the line to the middle: their left (GAMES, or ‹)
 // from `gameStationSlotOuter` to `gameStationSlotEdge`, the middle (the status line, or PLAY) within
 // `gameStationSlotInner` of the line, and their right (NEW GAME, or ›) mirroring their left. The gaps between them
-// belong to no button.
-let gameStationSlotOuter = 0.56
-let gameStationSlotInner = 0.52
-let gameStationSlotEdge = 0.84
+// belong to no button, and neither do the glass's corners, where two bands meet.
+let gameStationSlotOuter = 0.53
+let gameStationSlotInner = 0.48
+let gameStationSlotEdge = 0.81
 function gameStationSlotA0(slot) = ((slot == 0) ? gameStationSlotOuter : ((slot == 1) ? (0 - gameStationSlotInner) :
   (0 - gameStationSlotEdge)))
 function gameStationSlotA1(slot) = ((slot == 0) ? gameStationSlotEdge : ((slot == 1) ? gameStationSlotInner : (0 -
   gameStationSlotOuter)))
-function gameStationSlotRect(chair, slot) = {
-  x0: ((chair.facing > 0) ? gameStationSlotA0(slot) : (0 - gameStationSlotA1(slot)))
-  x1: ((chair.facing > 0) ? gameStationSlotA1(slot) : (0 - gameStationSlotA0(slot)))
-  z0: chair.z0
-  z1: chair.z1
-}
 
 // The chooser's projector at the board area's middle: a ring the hologram rises from, `gameStationPadRadius` across, with
 // a pip for each game on a ring `gameStationPipRadius` out, the first nearest the near chair and the rest running round
@@ -147,28 +160,29 @@ function gameStationPipAt(pip, count) = [
 // authored upright, its foot at its origin, to fit a box 0.26 m across, 0.28 m tall and as deep. The seated players look
 // down on it steeply, so an emblem reads best as a thing seen from above: a solid figure standing upright, or a flat
 // arrangement (cards, a grid) laid back `gameStationHoloLie` degrees about its middle (`gameStationHoloMiddle`), nearly
-// flat, turning like a plate. The SELECT GAME sign hangs `gameStationSignLift` over the glass above it, read from both
-// chairs.
+// flat, turning like a plate. Each seated player's prompt hangs over it (`gameStationPromptLift`).
 let gameStationHoloLift = 0.12
 let gameStationHoloScale = 1.5
 let gameStationHoloRate = 0.07
 let gameStationHoloLie = 65
 let gameStationHoloMiddle = [0, 0.14, 0]
-let gameStationSignLift = 0.72
 
-// What a press lands on (`gameStationTargetAt`): nothing (the keys, with no pointer on the glass), the board area, a
-// strip's slot (1 to 3 on the near strip, 5 to 7 on the far, so a lift knows the strip as well as the slot), and while
-// choosing the projector's ring and each pip from `pip`. A press's slot, whichever strip, is its target less one, modulo
-// four.
-let gameStationTargets = { none: -1, board: 0, strips: 7, pad: 8, pip: 10 }
-// The strip a point `z` away lies on: the near chair's side (0), the far chair's (2), or the board area (-1).
-function gameStationStripAt(z) = ((z < gameStationBoard.z0) ? 0 : ((z > gameStationBoard.z1) ? 2 : -1))
-// The slot a point `a` toward its strip's player's left lies in, or -1 in a gap.
+// What a press lands on (`gameStationTargetAt`): nothing (the keys, with no pointer on the glass, or a corner), the
+// board area, a console's slot (1 + slot + 4 * side, 1 to 15, so a lift knows the place as well as the slot), and while
+// choosing the projector's ring and each pip from `pip`. A console target's slot is its target less one, modulo four,
+// and its place's side the rest over four.
+let gameStationTargets = { none: -1, board: 0, consoles: 15, pad: 16, pip: 17 }
+// The place whose band a point `x` across and `z` away lies in (its side), -1 in the board area and -2 in a corner.
+function gameStationBandAt(x, z) = ((absolute(x) <= gameStationInner) ? ((z < (0 - gameStationInner)) ? 0 : ((z >
+  gameStationInner) ? 2 : -1)) : ((absolute(z) <= gameStationInner) ? ((x > gameStationInner) ? 1 : 3) : -2))
+// How far a point `x` across and `z` away lies toward the left of the player on side `side`.
+function gameStationAlong(side, x, z) = ((side == 0) ? x : ((side == 1) ? z : ((side == 2) ? (0 - x) : (0 - z))))
+// The slot a point `a` toward its console's player's left lies in, or -1 in a gap.
 function gameStationSlotAt(a) = ((a >= gameStationSlotOuter) ? 0 : ((a <= (0 - gameStationSlotOuter)) ? 2 : ((absolute(
   a
 ) <= gameStationSlotInner) ? 1 : -1)))
 // The squared distance from a point `x` across and `z` away to the point `(cx, cz)` of the glass.
-function gameStationReach(x, z, cx, cz) = (((x - cx) * (x - cx)) + ((z - cz) * (z - cz)))
+function gameStationDistance(x, z, cx, cz) = (((x - cx) * (x - cx)) + ((z - cz) * (z - cz)))
 // The projector's middle, across and away.
 let gameStationMidX = gameStationBoardMid[0]
 let gameStationMidZ = gameStationBoardMid[1]
@@ -181,22 +195,22 @@ function gameStationPips(count) = map(
     code: (gameStationTargets.pip + pip)
   }
 )
-// What a press on the cell whose centre is `x` across and `z` away lands on (`cell` -1 for none), while the station is
-// `choosing` or playing; `pip` is the target of the pip it lands on, or the board area's.
-function gameStationTargetAt(cell, x, z, choosing, pip) = ((cell < 0) ? gameStationTargets.none : ((gameStationStripAt(
-  z
-) >= 0) ? ((gameStationSlotAt(((gameStationStripAt(z) == 0) ? 1 : -1) * x) < 0) ? gameStationTargets.none : ((1 +
-  gameStationSlotAt(((gameStationStripAt(z) == 0) ? 1 : -1) * x)) +
-  (2 * gameStationStripAt(z)))) : (choosing ? ((gameStationReach(x, z, gameStationMidX, gameStationMidZ) <
-  (gameStationPadRadius * gameStationPadRadius)) ? gameStationTargets.pad : pip) : gameStationTargets.board)))
+// What a press on the cell whose centre is `x` across and `z` away lands on (`cell` -1 for none), `band` the place whose
+// band the cell lies in (gameStationBandAt), while the station is `choosing` or playing; `slot` is the slot it lands on
+// in that band and `pip` the target of the pip it lands on, or the board area's.
+function gameStationTargetAt(cell, x, z, band, slot, choosing, pip) = ((cell < 0) ? gameStationTargets.none : ((band >=
+  0) ? ((slot < 0) ? gameStationTargets.none : ((1 + slot) + (4 * band))) : ((band < -1) ? gameStationTargets.none :
+  (choosing ? ((gameStationDistance(x, z, gameStationMidX, gameStationMidZ) < (gameStationPadRadius *
+    gameStationPadRadius)) ? gameStationTargets.pad : pip) : gameStationTargets.board))))
 // How far a press slid between two cells, in whole cells: along the larger of its two axes, and across toward the right
-// of the chair on side `side` (negative toward its left).
+// of the player on side `side` (negative toward their left).
 function gameStationSlid(from, to) = maximum(
   absolute(gameStationColumn(to) - gameStationColumn(from)),
   absolute(gameStationRow(to) - gameStationRow(from))
 )
-function gameStationRightward(from, to, side) = (((side == 0) ? -1 : 1) *
-  (gameStationColumn(to) - gameStationColumn(from)))
+function gameStationRightward(from, to, side) = ((side == 0) ? (gameStationColumn(from) - gameStationColumn(to)) :
+  ((side == 1) ? (gameStationRow(from) - gameStationRow(to)) : ((side == 2) ? (gameStationColumn(to) -
+    gameStationColumn(from)) : (gameStationRow(to) - gameStationRow(from)))))
 // A swipe browses once it slides `gameStationSwipe` cells across; a drag on the board area picks where it lifts once it
 // slides `gameStationDrag` cells, so a finger's wobble on a tap picks nothing twice.
 let gameStationSwipe = 4
@@ -208,29 +222,33 @@ let gameStationCancelled = -3
 // A chair's buttons, one bit each, and NEW GAME (`action`), which a lift on the button makes in place of a pick and the
 // game shown answers by starting afresh.
 let gameStationBits = { pick: 1, cancel: 2, ahead: 4, behind: 8, right: 16, left: 32, action: 128 }
-// Either chair of the station keyed `station` (a sweep's `$member` or `$each`) asked for a new game this tick.
-function gameStationFresh(station) = (((gameStationEdgesOf[station].near | gameStationEdgesOf[station].far) &
-  gameStationBits.action) !=
-  0)
+// A player at any place of the station keyed `station` (a sweep's `$member` or `$each`) asked for a new game this tick.
+function gameStationFresh(station) = ((((gameStationEdgesOf[station].near | gameStationEdgesOf[station].left) |
+  (gameStationEdgesOf[station].far | gameStationEdgesOf[station].right)) & gameStationBits.action) != 0)
 
 // The station's look, in the display stations' family (architecture.puck): the console's glass and its interface's
 // colours, the plinth's cream, ochre, teal, brass and glowing ring for the table. `light` and `dark` are a board's two
 // square inks, `last`, `picked`, `cursor` and `rival` the rings a board's rules light (the far chair's cursor in
-// `rival`), and `off` the bare glass. `back` and `forth` are the buttons at a player's left and right, `play` the
-// chooser's PLAY, `label` the ink on them, `pipLit` and `pipDim` the browsed game's pip and the others'.
+// `rival`), and `off` the bare glass. A place's console is a `panel` framed in its place's ink, with `well`s the buttons
+// sit in: `back` and `forth` are the buttons at a player's left and right, `play` the chooser's PLAY, `label` the ink on
+// them, `status` the status line's and `quiet` the dimmer readouts'; `pipLit` and `pipDim` are the browsed game's pip
+// and the others', and `description` the ink of the browsed game's description.
 let gameStationLook = {
   glass: consoleGlass
   table: plinthPalette
+  panel: "#0A2229"
+  well: consoleLook.terminal
   back: consoleLook.teal
   forth: consoleLook.cream
   play: consoleLook.lit
   label: consoleLook.ink
   status: consoleLook.lit
+  quiet: consoleLook.quiet
   title: consoleLook.frame
   pipLit: consoleLook.lit
   pipDim: "#2C5A63"
   ring: "#8FE3F2"
-  blurb: consoleLook.quiet
+  description: "#A9D8DC"
   light: consoleLook.cream
   dark: "#2C5A63"
   last: consoleLook.terracotta
@@ -370,16 +388,18 @@ function gameStationWorld(station, x, z) = gameStationPoint(station, [x, gameSta
 function gameStationMid(rect) = [((rect.x0 + rect.x1) / 2), ((rect.z0 + rect.z1) / 2)]
 function gameStationHalfOf(rect) = [((rect.x1 - rect.x0) / 2), ((rect.z1 - rect.z0) / 2)]
 
-// A chair's place on the floor, in the world: `gameStationChairOut` m out from the station's centre at its edge, inside the
-// engage radius; and the yaw a body sitting in it faces, across the glass. The table's own chairs (`gameStationPlacement`)
-// hold the sitting body at the same place, `gameStationChairSetback` beyond the glass's edge.
-let gameStationChairOut = 1.5
-let gameStationChairSetback = (gameStationChairOut - gameStationGlass.z1)
-function gameStationChairAt(station, chair) = gameStationPoint(
+// A place's chair on the floor, in the world, for the place named `name`: `gameStationChairOut` m out from the station's
+// centre at its edge, inside the engage radius; and the yaw a body sitting in it faces, across the glass. The table's
+// own chairs (`gameStationPlacement`) hold the sitting body at the same place, `gameStationChairSetback` beyond the
+// glass's edge.
+let gameStationChairOut = 1.7
+let gameStationChairSetback = (gameStationChairOut - gameStationReach)
+function gameStationPlaceNamed(name) = filter(gameStationPlaces, place => (place.name == name))[0]
+function gameStationChairAt(station, name) = gameStationPoint(
   station,
-  [0, gameStationFloor, ((chair == "far") ? gameStationChairOut : -gameStationChairOut)]
+  gameStationPlacePoint(gameStationPlaceNamed(name), 0, gameStationChairOut, gameStationFloor)
 )
-function gameStationChairYaw(station, chair) = (gameStationYaw(station) + ((chair == "far") ? 0 : 180))
+function gameStationChairYaw(station, name) = ((gameStationYaw(station) + gameStationPlaceNamed(name).yaw) + 180)
 // The subjects a world's visitors need Control over to sit at `stations` (`visitorAdmissionRow`'s `controls`).
 function gameStationControls(stations) = map(stations, station => $"placement:{station.id}-table")
 
@@ -432,45 +452,193 @@ function gameStationText(station, rect, template, ink, em, align = "center", rea
   align,
   gameStationReading(station, reading)
 )
-// A slot's button inset a centimetre from its rectangle, so neighbouring buttons stand apart.
-function gameStationButton(rect) = {
-  x0: (rect.x0 + 0.01)
-  x1: (rect.x1 - 0.01)
-  z0: (rect.z0 + 0.008)
-  z1: (rect.z1 - 0.008)
+// The paints of a place's frame: a rectangle `{ a0, a1, d0, d1 }`, `a` toward the place's player's left and `d` out from
+// the middle toward them, filled, outlined or lettered on the glass at `lift` over it and read from the place.
+function gameStationPlaceAt(station, place, rect, lift) = gameStationPoint(
+  station,
+  gameStationPlacePoint(place, ((rect.a0 + rect.a1) / 2), ((rect.d0 + rect.d1) / 2), (gameStationSurface + lift))
+)
+function gameStationPlaceHalf(rect) = [((rect.a1 - rect.a0) / 2), ((rect.d1 - rect.d0) / 2)]
+function gameStationPlaceFill(station, place, rect, color, round, lift) = displayFill(
+  gameStationPlaceAt(station, place, rect, lift),
+  gameStationPlaceHalf(rect),
+  color,
+  round,
+  gameStationReading(station, gameStationPlaceReading(place))
+)
+function gameStationPlaceRing(station, place, rect, color, stroke, round, lift) = displayRing(
+  gameStationPlaceAt(station, place, rect, lift),
+  gameStationPlaceHalf(rect),
+  color,
+  stroke,
+  round,
+  gameStationReading(station, gameStationPlaceReading(place))
+)
+function gameStationPlaceText(station, place, rect, template, ink, em, lift, align = "center", block = false) = faceText(
+  gameStationPlaceAt(station, place, rect, lift),
+  gameStationReading(station, gameStationPlaceReading(place)),
+  gameStationPlaceHalf(rect),
+  template,
+  ink,
+  em,
+  align,
+  false,
+  false,
+  1.25,
+  0.03,
+  (block ? null : "capMiddle")
+)
+
+// A game's line for a place, such as its score: lettering on the board area just inboard of the place's console, read
+// from the place, in `ink` at an em of `em`.
+let gameStationLineRect = { a0: -0.6, a1: 0.6, d0: (gameStationInner - 0.046), d1: (gameStationInner - 0.014) }
+function gameStationPlaceLine(station, place, template, ink, em = 0.024) = gameStationPlaceText(
+  station,
+  place,
+  gameStationLineRect,
+  template,
+  ink,
+  em,
+  0
+)
+// The ink that shows a place's line only while a player sits at the place (gameStationLineInkOf), for a game whose own
+// creation is worn only while it is shown.
+function gameStationLineInk(index, place) = $"state.gameStationLineInkOf{index}.{place.name}"
+// The near and the far place's lines as rectangles of the station's frame, for a game that draws them on a creation of its
+// own.
+let gameStationNearLine = {
+  x0: gameStationLineRect.a0
+  x1: gameStationLineRect.a1
+  z0: (0 - gameStationLineRect.d1)
+  z1: (0 - gameStationLineRect.d0)
+}
+let gameStationFarLine = {
+  x0: gameStationLineRect.a0
+  x1: gameStationLineRect.a1
+  z0: gameStationLineRect.d0
+  z1: gameStationLineRect.d1
+}
+// The skin a game's own creation carries such a line on: the line's rectangle stretched to the board's edge at `z`, one
+// sheet with the board's skins, since a thin strip standing apart from them can be lost from the creation's bake.
+function gameStationLineSpan(line, z) = {
+  x0: line.x0
+  x1: line.x1
+  z0: minimum(line.z0, z)
+  z1: maximum(line.z1, z)
 }
 
-// A chair's strip while a game is shown: GAMES at the player's left, NEW GAME at their right, each a filled button with its
-// lettering, and the status line between them. A station's cells are read at its place in the world's list, `index`.
-function gameStationStripPaints(station, index, chair, look) = [
-  gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 0)), look.back, 0.012)
-  gameStationText(station, gameStationSlotRect(chair, 0), "GAMES", look.label, chair.em * 0.82, "center", chair.reading)
-  gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 2)), look.forth, 0.012)
-  gameStationText(
-    station,
-    gameStationSlotRect(chair, 2),
-    "NEW GAME",
-    look.label,
-    chair.em * 0.82,
-    "center",
-    chair.reading
+// A place's console, in the band along its edge: a dark panel framed in the place's ink with a bracket at each corner,
+// the button at its player's left (slot 0) and at their right (slot 2) each a lit well, and the middle (slot 1) between
+// them. `gameStationConsoleRect` is the panel and `gameStationSlotWell` a slot's well, in the place's frame.
+let gameStationConsoleRect = {
+  a0: (0 - (gameStationInner - 0.012))
+  a1: (gameStationInner - 0.012)
+  d0: (gameStationInner + 0.01)
+  d1: (gameStationReach - 0.024)
+}
+function gameStationSlotWell(slot) = {
+  a0: (gameStationSlotA0(slot) + 0.012)
+  a1: (gameStationSlotA1(slot) - 0.012)
+  d0: (gameStationInner + 0.03)
+  d1: (gameStationReach - 0.044)
+}
+// The frame: the panel, its outline and an L at each corner, each arm `gameStationBracket` long and `gameStationRule`
+// thick.
+let gameStationBracket = 0.07
+let gameStationRule = 0.007
+function gameStationConsoleFrame(station, place, look, lift) = concat(
+  [
+    gameStationPlaceFill(station, place, gameStationConsoleRect, look.panel, 0.02, lift)
+    gameStationPlaceRing(station, place, gameStationConsoleRect, place.ink, 0.0018, 0.25, lift)
+  ],
+  flatMap(
+    [[-1, -1], [-1, 1], [1, -1], [1, 1]],
+    corner => [
+      gameStationPlaceFill(
+        station,
+        place,
+        {
+          a0: ((corner[0] < 0) ? gameStationConsoleRect.a0 : (gameStationConsoleRect.a1 - gameStationBracket))
+          a1: ((corner[0] < 0) ? (gameStationConsoleRect.a0 + gameStationBracket) : gameStationConsoleRect.a1)
+          d0: ((corner[1] < 0) ? gameStationConsoleRect.d0 : (gameStationConsoleRect.d1 - gameStationRule))
+          d1: ((corner[1] < 0) ? (gameStationConsoleRect.d0 + gameStationRule) : gameStationConsoleRect.d1)
+        },
+        place.ink,
+        0,
+        lift
+      )
+      gameStationPlaceFill(
+        station,
+        place,
+        {
+          a0: ((corner[0] < 0) ? gameStationConsoleRect.a0 : (gameStationConsoleRect.a1 - gameStationRule))
+          a1: ((corner[0] < 0) ? (gameStationConsoleRect.a0 + gameStationRule) : gameStationConsoleRect.a1)
+          d0: ((corner[1] < 0) ? gameStationConsoleRect.d0 : (gameStationConsoleRect.d1 - (gameStationBracket * 0.6)))
+          d1: ((corner[1] < 0) ? (gameStationConsoleRect.d0 + (gameStationBracket * 0.6)) : gameStationConsoleRect.d1)
+        },
+        place.ink,
+        0,
+        lift
+      )
+    ]
   )
-  gameStationText(
-    station,
-    gameStationSlotRect(chair, 1),
-    $"{{state.gameStationStatus.{index}}}",
-    look.status,
-    chair.em,
-    "center",
-    chair.reading
-  )
+)
+// A button in a slot's well: the well filled in `ink`, its rim in the place's ink.
+function gameStationConsoleButton(station, place, slot, ink, lift) = [
+  gameStationPlaceFill(station, place, gameStationSlotWell(slot), ink, 0.016, lift)
+  gameStationPlaceRing(station, place, gameStationSlotWell(slot), place.ink, 0.0012, 0.3, lift)
 ]
+// The middle of the console: a header line along its inner half (toward the glass's middle) and a main line along its
+// outer half, nearer the player.
+let gameStationConsoleHeader = {
+  a0: (0 - gameStationSlotInner)
+  a1: gameStationSlotInner
+  d0: (gameStationInner + 0.02)
+  d1: (gameStationInner + 0.056)
+}
+let gameStationConsoleMain = {
+  a0: (0 - gameStationSlotInner)
+  a1: gameStationSlotInner
+  d0: (gameStationInner + 0.058)
+  d1: (gameStationReach - 0.036)
+}
+
+// A place's console while a game is shown: GAMES at the player's left, NEW GAME at their right, the game's title as the
+// header and the status line under it, lit. A station's cells are read at its place in the world's list, `index`.
+function gameStationPlayConsole(station, index, place, look, lift) = concat(
+  gameStationConsoleFrame(station, place, look, lift),
+  gameStationConsoleButton(station, place, 0, look.back, lift),
+  gameStationConsoleButton(station, place, 2, look.forth, lift),
+  [
+    gameStationPlaceText(station, place, gameStationSlotWell(0), "GAMES", look.label, 0.04, lift)
+    gameStationPlaceText(station, place, gameStationSlotWell(2), "NEW GAME", look.label, 0.04, lift)
+    gameStationPlaceText(
+      station,
+      place,
+      gameStationConsoleHeader,
+      $"{{state.gameStationTitle.{index}}}",
+      place.ink,
+      0.026,
+      lift
+    )
+    gameStationPlaceText(
+      station,
+      place,
+      gameStationConsoleMain,
+      $"{{state.gameStationStatus.{index}}}",
+      look.status,
+      0.046,
+      lift
+    )
+  ]
+)
 
 // The table: a thick cream cap bevelled at its rim with the glass set in it, a glowing line in the shadow under the
-// cap's lip, an ochre apron with a teal seam, a brass rail along each chair's edge where a hand rests, and a cream column
-// on a teal foot, as the display plinth is built. `panels` are the glass's panels, each `{ x0, x1, z0, z1 }` in the
-// station's frame, each wearing its own palette slot from `base + 6` (the plinth's six slots come first), so each
-// carries its own paints. A creation is authored in the station's own frame, so a panel stands where its extent says.
+// cap's lip, an ochre apron with a teal seam, a brass rail along each edge where a hand rests, and a cream column on a
+// teal foot, as the display plinth is built. The glass's four edge bands, where the consoles lie, wear the bare glass of
+// palette slot `base + 6` (the plinth's six slots come first), and `panels` are the board area's panels, each
+// `{ x0, x1, z0, z1 }` in the station's frame, each wearing its own slot from `base + 7`, so each carries its own paints.
+// A creation is authored in the station's own frame, so a panel stands where its extent says.
 template gameStationTable(panels, base = 0) {
   let capTop = (gameStationSurface - 0.004)
   let capHalf = 0.03
@@ -484,9 +652,21 @@ template gameStationTable(panels, base = 0) {
     scale [gameStationHalf[0], capHalf, gameStationHalf[1]]
     chamfer: 0.022
   }
+  for (band, k) in [
+    { x0: gameStationGlass.x0, x1: gameStationGlass.x1, z0: gameStationGlass.z0, z1: gameStationBoard.z0 }
+    { x0: gameStationGlass.x0, x1: gameStationGlass.x1, z0: gameStationBoard.z1, z1: gameStationGlass.z1 }
+    { x0: gameStationBoard.x1, x1: gameStationGlass.x1, z0: gameStationBoard.z0, z1: gameStationBoard.z1 }
+    { x0: gameStationGlass.x0, x1: gameStationBoard.x0, z0: gameStationBoard.z0, z1: gameStationBoard.z1 }
+  ] {
+    shape Box $"band-{k}" {
+      material: (base + 6)
+      position [((band.x0 + band.x1) / 2), (gameStationSurface - 0.006), ((band.z0 + band.z1) / 2)]
+      scale [((band.x1 - band.x0) / 2), 0.006, ((band.z1 - band.z0) / 2)]
+    }
+  }
   for (panel, i) in panels {
     shape Box $"glass-{i}" {
-      material: (base + 6 + i)
+      material: (base + 7 + i)
       position [((panel.x0 + panel.x1) / 2), (gameStationSurface - 0.006), ((panel.z0 + panel.z1) / 2)]
       scale [((panel.x1 - panel.x0) / 2), 0.006, ((panel.z1 - panel.z0) / 2)]
     }
@@ -515,6 +695,12 @@ template gameStationTable(panels, base = 0) {
       scale [(gameStationHalf[0] - 0.12), 0.01, 0.01]
       rounding: 0.008
     }
+    shape Box $"rail-side-{k}" {
+      material: (base + plinthBrass)
+      position [(edge * (gameStationHalf[0] + 0.008)), (capTop - capHalf), 0]
+      scale [0.01, 0.01, (gameStationHalf[1] - 0.12)]
+      rounding: 0.008
+    }
   }
   shape Box "column" {
     material: (base + plinthCream)
@@ -536,30 +722,12 @@ template gameStationTable(panels, base = 0) {
   }
 }
 
-// The glass's panels: the near strip, the far strip, then the board area split along +Z so no panel carries more paints
-// than a palette slot draws. `boardPanels` lists that split, each `{ z0, z1, paints }` from the board area's near edge to
-// its far edge, across the glass's whole width.
-function gameStationPanels(station, index, look, boardPanels) = concat(
-  [
-    {
-      x0: gameStationGlass.x0
-      x1: gameStationGlass.x1
-      z0: gameStationGlass.z0
-      z1: gameStationBoard.z0
-      paints: gameStationStripPaints(station, index, gameStationChairs[0], look)
-    }
-    {
-      x0: gameStationGlass.x0
-      x1: gameStationGlass.x1
-      z0: gameStationBoard.z1
-      z1: gameStationGlass.z1
-      paints: gameStationStripPaints(station, index, gameStationChairs[1], look)
-    }
-  ],
-  map(
-    boardPanels,
-    panel => { x0: gameStationGlass.x0, x1: gameStationGlass.x1, z0: panel.z0, z1: panel.z1, paints: panel.paints }
-  )
+// The board area's panels: the board area split along +Z so no panel carries more paints than a palette slot draws.
+// `boardPanels` lists that split, each `{ z0, z1, paints }` from the board area's near edge to its far edge, across
+// the board area's whole width.
+function gameStationPanels(boardPanels) = map(
+  boardPanels,
+  panel => { x0: gameStationBoard.x0, x1: gameStationBoard.x1, z0: panel.z0, z1: panel.z1, paints: panel.paints }
 )
 
 // The board area's panels for every game a station shows: the board area split along +Z at `edges` (its near edge
@@ -575,49 +743,87 @@ function gameStationBoardPanels(edges, paints) = map(
   }
 )
 
-// The chooser's lettering and buttons on a chair's strip: ‹ and › at the player's left and right, PLAY and the browsed
-// game's title on the middle button.
-function gameStationChooserStrip(station, index, chair, look, lift) = concat(
+// A place's console while the station is choosing: ‹ at the player's left and › at their right, and between them PLAY
+// and the browsed game's title on a lit button.
+function gameStationChooseConsole(station, index, place, look, lift) = concat(
+  gameStationConsoleFrame(station, place, look, lift),
+  gameStationConsoleButton(station, place, 0, look.back, lift),
+  gameStationConsoleButton(station, place, 2, look.back, lift),
+  gameStationConsoleButton(station, place, 1, look.play, lift),
   [
-    gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 0)), look.back, 0.012, lift)
-    gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 1)), look.play, 0.012, lift)
-    gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 2)), look.back, 0.012, lift)
-    gameStationText(
+    gameStationPlaceText(
       station,
-      gameStationSlotRect(chair, 1),
+      place,
+      gameStationSlotWell(1),
       $"PLAY  {{state.gameStationTitle.{index}}}",
       look.label,
-      chair.em,
-      "center",
-      chair.reading,
+      0.052,
       lift
     )
   ],
-  gameStationChevron(station, gameStationSlotRect(chair, 0), chair, 1, look.label, lift),
-  gameStationChevron(station, gameStationSlotRect(chair, 2), chair, -1, look.label, lift)
+  gameStationChevron(station, place, gameStationSlotWell(0), 1, look.label, lift),
+  gameStationChevron(station, place, gameStationSlotWell(2), -1, look.label, lift)
 )
+// The browsed game's description, laid on the glass between a place's console and the projector and read from the place,
+// over a line in the place's ink along the console.
+let gameStationDescriptionRect = {
+  a0: (0 - (gameStationSlotEdge - 0.08))
+  a1: (gameStationSlotEdge - 0.08)
+  d0: (gameStationInner - 0.17)
+  d1: (gameStationInner - 0.02)
+}
+function gameStationDescriptionPaints(station, index, place, look, lift) = [
+  gameStationPlaceText(
+    station,
+    place,
+    gameStationDescriptionRect,
+    $"{{state.gameStationDescription.{index}}}",
+    look.description,
+    0.032,
+    lift,
+    "center",
+    true
+  )
+  gameStationPlaceFill(
+    station,
+    place,
+    {
+      a0: gameStationDescriptionRect.a0
+      a1: gameStationDescriptionRect.a1
+      d0: (gameStationInner - 0.012)
+      d1: (gameStationInner - 0.009)
+    },
+    place.ink,
+    0,
+    lift
+  )
+]
 
 let gameStationChevronReach = [0.3, 0.62]
 let gameStationChevronStroke = 0.16
-// A chevron on a chair's button `rect`, read from the chair: ‹ where `pointing` is 1 and › where it is -1. Its two arms
-// run from its point, `gameStationChevronReach[0]` of its size toward the side it points, to its open ends that far the
-// other way and `gameStationChevronReach[1]` up and down; each arm is a bar `gameStationChevronStroke` of its size either
-// side of that line, with round ends. Painted on the strip's glass like the lettering beside it, it stays as crisp as
-// the lettering however far its reader sits.
-function gameStationChevron(station, rect, chair, pointing, ink, lift) = map(
+// A chevron on a button `rect` of a place's frame, read from the place: ‹ where `pointing` is 1 and › where it is -1.
+// Its two arms run from its point, `gameStationChevronReach[0]` of its size toward the side it points, to its open ends
+// that far the other way and `gameStationChevronReach[1]` up and down; each arm is a bar `gameStationChevronStroke` of
+// its size either side of that line, with round ends. Painted on the glass like the lettering beside it, it stays as
+// crisp as the lettering however far its reader sits.
+function gameStationChevron(station, place, rect, pointing, ink, lift) = map(
   [1, -1],
-  arm => gameStationChevronArm(station, rect, chair, pointing, arm, ink, lift)
+  arm => gameStationChevronArm(station, place, rect, pointing, arm, ink, lift)
 )
 // One arm of a chevron: the upper where `arm` is 1 and the lower where it is -1.
-function gameStationChevronArm(station, rect, chair, pointing, arm, ink, lift) = {
+function gameStationChevronArm(station, place, rect, pointing, arm, ink, lift) = {
   type: "Box"
   position: gameStationPoint(
     station,
-    ([gameStationMid(rect)[0], (gameStationSurface + lift), gameStationMid(rect)[1]] +
-      rotatePoint(chair.reading, [0, ((arm * gameStationChevronReach[1] * gameStationChevronSize(rect)) / 2), 0]))
+    gameStationPlacePoint(
+      place,
+      ((rect.a0 + rect.a1) / 2),
+      (((rect.d0 + rect.d1) / 2) - ((arm * gameStationChevronReach[1] * gameStationChevronSize(rect)) / 2)),
+      (gameStationSurface + lift)
+    )
   )
   rotation: compose(
-    gameStationReading(station, chair.reading),
+    gameStationReading(station, gameStationPlaceReading(place)),
     rotate([0, 0, 1], ((arm * pointing) * (arcTangent2(gameStationChevronReach[1], (2 * gameStationChevronReach[0])) * 1rad)))
   )
   scale [
@@ -629,10 +835,10 @@ function gameStationChevronArm(station, rect, chair, pointing, arm, ink, lift) =
   rounding: (gameStationChevronSize(rect) * gameStationChevronStroke)
   color: ink
 }
-// A chevron's size on the button `rect`: 0.55 of the button's half depth.
-function gameStationChevronSize(rect) = (gameStationHalfOf(rect)[1] * 0.55)
-// The chooser's board area: the projector's ring and its glowing core, a pip for each game in its ink (the browsed game's
-// lit), and the browsed game's blurb by each chair, read from it.
+// A chevron's size on the button `rect`: 0.75 of the button's half depth.
+function gameStationChevronSize(rect) = (gameStationPlaceHalf(rect)[1] * 0.75)
+// The chooser's board area: the projector's ring and its glowing core, and a pip for each game in its ink (the browsed
+// game's lit).
 function gameStationChooserBoard(station, index, count, look, lift) = concat(
   [
     displayRing(
@@ -658,26 +864,6 @@ function gameStationChooserBoard(station, index, count, look, lift) = concat(
       0.03,
       gameStationReading(station)
     )
-    gameStationText(
-      station,
-      { x0: -0.7, x1: 0.7, z0: (gameStationBoard.z0 + 0.02), z1: (gameStationBoard.z0 + 0.09) },
-      $"{{state.gameStationBlurb.{index}}}",
-      look.blurb,
-      0.034,
-      "center",
-      displayReading,
-      lift
-    )
-    gameStationText(
-      station,
-      { x0: -0.7, x1: 0.7, z0: (gameStationBoard.z1 - 0.08), z1: (gameStationBoard.z1 - 0.02) },
-      $"{{state.gameStationBlurb.{index}}}",
-      look.blurb,
-      0.03,
-      "center",
-      displayReadingFar,
-      lift
-    )
   ],
   map(
     range(0, count),
@@ -694,10 +880,12 @@ function gameStationChooserBoard(station, index, count, look, lift) = concat(
   )
 )
 
-// The station's prototypes, `<id>-table`, the table with its glass, and `<id>-chooser`, what the glass shows while the
-// station is choosing. `boardPanels` is the board area's split and the paints each panel carries (the games' boards); a
-// station with none draws a bare board area. Their paints read the world's rows at the station's place in the list,
-// `index`. Every world standing stations also expands `gameStationPrototypes` once.
+// The station's prototypes: `<id>-table`, the table with its glass; `<id>-chooser`, what the board area shows while the
+// station is choosing; and for each place `<id>-console-<place>-choose` and `<id>-console-<place>-play`, the console a
+// seated player has while the station is choosing and while it shows a game. `boardPanels` is the board area's split and
+// the paints each panel carries (the games' boards); a station with none draws a bare board area. Their paints read the
+// world's rows at the station's place in the list, `index`. Every world standing stations also expands
+// `gameStationPrototypes` once.
 template gameStationPrototype(
   station,
   index,
@@ -707,9 +895,6 @@ template gameStationPrototype(
   holo = gameStationHoloLook
 ) {
   let panels = gameStationPanels(
-    station,
-    index,
-    look,
     ((length(boardPanels) == 0) ? [{ z0: gameStationBoard.z0, z1: gameStationBoard.z1, paints [] }] : boardPanels)
   )
   prototype $"{station.id}-table" {
@@ -717,75 +902,41 @@ template gameStationPrototype(
     document {
       name: $"{station.id}-table"
       schema: "puck.creation.v2"
-      palette: concat(look.table, map(panels, panel => (look.glass with { paints: panel.paints })))
+      palette: concat(look.table, [look.glass], map(panels, panel => (look.glass with { paints: panel.paints })))
       gameStationTable(panels: panels)
     }
   }
   gameStationChooser(station: station, index: index, count: length(catalog), look: look, holo: holo)
+  for place in gameStationPlaces {
+    gameStationConsole(station: station, index: index, place: place, look: look, holo: holo)
+  }
 }
 
-// What the glass shows while the station is choosing, `<id>-chooser`, in the station's frame: a skin a millimetre over the
-// whole glass, its strips and board area each a panel of paints, the beam rising from the projector's ring to the
-// hologram, and the SELECT GAME sign hanging over it, a dark pane read from either chair with a bright rim.
+// The skins a station's overlays lie on, a hair over the glass so each shows its paints over the glass under it: the
+// chooser's over the board area at `gameStationSkinLift`, and a console's and a description's over that at
+// `gameStationConsoleLift`, each `gameStationSkin` thick under its top.
+let gameStationSkin = 0.0005
+let gameStationSkinLift = 0.0013
+let gameStationConsoleLift = 0.0021
+
+// What the board area shows while the station is choosing, `<id>-chooser`, in the station's frame: a skin over the
+// board area carrying the projector's paints, and the beam rising from the projector's ring to the hologram.
 template gameStationChooser(station, index, count, look, holo) {
-  let lift = 0.0013
-  let skin = 0.0005
+  let lift = gameStationSkinLift
   let beam = gameStationHoloLift - 0.01
-  let sign = [0.27, 0.05]
   prototype $"{station.id}-chooser" {
     localMaterials: true
     document {
       name: $"{station.id}-chooser"
       schema: "puck.creation.v2"
       palette [
-        (look.glass with { paints: gameStationChooserStrip(station, index, gameStationChairs[0], look, lift) })
-        (look.glass with { paints: gameStationChooserStrip(station, index, gameStationChairs[1], look, lift) })
         (look.glass with { paints: gameStationChooserBoard(station, index, count, look, lift) })
         holo.beam
-        (holo.sign with {
-          paints [
-            faceText(
-              [gameStationBoardMid[0], (gameStationSurface + gameStationSignLift), (gameStationBoardMid[1] - 0.006)],
-              rotate([0, 1, 0], 180),
-              sign,
-              "SELECT GAME",
-              holo.letters,
-              0.06,
-              "center",
-              false,
-              false,
-              1,
-              0.002,
-              "capMiddle"
-            )
-            faceText(
-              [gameStationBoardMid[0], (gameStationSurface + gameStationSignLift), (gameStationBoardMid[1] + 0.006)],
-              [0, 0, 0, 1],
-              sign,
-              "SELECT GAME",
-              holo.letters,
-              0.06,
-              "center",
-              false,
-              false,
-              1,
-              0.002,
-              "capMiddle"
-            )
-          ]
-        })
-        holo.edge
       ]
-      for (part, i) in [
-        { z0: gameStationGlass.z0, z1: gameStationBoard.z0 }
-        { z0: gameStationBoard.z1, z1: gameStationGlass.z1 }
-        { z0: gameStationBoard.z0, z1: gameStationBoard.z1 }
-      ] {
-        shape Box $"skin-{i}" {
-          material: i
-          position [0, (gameStationSurface + (lift - skin)), ((part.z0 + part.z1) / 2)]
-          scale [(gameStationGlass.x1 - 0.002), skin, ((part.z1 - part.z0) / 2)]
-        }
+      shape Box "skin" {
+        material: 0
+        position [gameStationBoardMid[0], (gameStationSurface + (lift - gameStationSkin)), gameStationBoardMid[1]]
+        scale [(gameStationInner - 0.001), gameStationSkin, (gameStationInner - 0.001)]
       }
       // The beam: six rays of light from the ring's core up to the hologram's foot, spreading as they rise.
       for k in range(0, 6) {
@@ -793,7 +944,7 @@ template gameStationChooser(station, index, count, look, holo) {
         let rise = [((0.12 - 0.025) * cosine(turn)), beam, ((0.12 - 0.025) * sine(turn))]
         let reach = squareRoot(((rise[0] * rise[0]) + (rise[1] * rise[1])) + (rise[2] * rise[2]))
         shape Box $"ray-{k}" {
-          material: 3
+          material: 1
           position [
             (gameStationBoardMid[0] + (((0.12 + 0.025) / 2) * cosine(turn))),
             (gameStationSurface + lift + (beam / 2)),
@@ -803,17 +954,106 @@ template gameStationChooser(station, index, count, look, holo) {
           scale [0.0018, (reach / 2), 0.0018]
         }
       }
-      shape Box "sign" {
-        material: 4
-        position [gameStationBoardMid[0], (gameStationSurface + gameStationSignLift), gameStationBoardMid[1]]
-        scale [sign[0], sign[1], 0.006]
-        rounding: 0.004
-      }
-      shape Box "sign-rim" {
-        material: 5
-        position [gameStationBoardMid[0], (gameStationSurface + gameStationSignLift), gameStationBoardMid[1]]
-        scale [(sign[0] + 0.006), (sign[1] + 0.006), 0.004]
-        rounding: 0.0035
+    }
+  }
+}
+
+// The prompt a seated player reads while the station is choosing: a holographic plate, a dark pane under bright
+// lettering with a glowing rim, hanging `gameStationPromptLift` over the glass beyond the hologram from the player
+// (`gameStationPromptOut` past the middle), so the hologram stands clear under it. It leans back to face the seated
+// player's eye square on, an eye `gameStationEyeOut` out from the middle and `gameStationEyeHeight` over the glass (the
+// tabletop camera's, contexts/tabletop.puck), so it reads undistorted from the chair; a player standing at the table
+// sees it tilted toward the chair it serves. The four places' plates stand on a square round the hologram, each half as
+// wide as its distance from the middle less its depth, so two players' plates never meet.
+let gameStationPromptOut = 0.28
+let gameStationPromptLift = 0.72
+let gameStationPromptHalf = [0.2, 0.046]
+let gameStationPromptDepth = 0.006
+let gameStationEyeOut = 1.32
+let gameStationEyeHeight = 2.51
+let gameStationPromptLean = (arcTangent2(
+  (gameStationEyeHeight - gameStationPromptLift),
+  (gameStationEyeOut + gameStationPromptOut)
+) * 1rad)
+function gameStationPromptTurn(place) = compose(gameStationPlaceTurn(place), rotate([1, 0, 0], gameStationPromptLean))
+
+// A place's two consoles, `<id>-console-<place>-choose` and `<id>-console-<place>-play`, each a skin over the place's
+// band carrying its paints; while choosing, a second skin over the glass inboard of the band carries the browsed game's
+// description, and the prompt hangs over the hologram facing the place's chair.
+template gameStationConsole(station, index, place, look, holo) {
+  let lift = gameStationConsoleLift
+  let band = gameStationPlacePoint(place, 0, ((gameStationInner + gameStationReach) / 2), (gameStationSurface + (lift -
+    gameStationSkin)))
+  let words0 = (gameStationDescriptionRect.d0 - 0.005)
+  let words1 = (gameStationInner - 0.001)
+  let words = gameStationPlacePoint(place, 0, ((words0 + words1) / 2), (gameStationSurface + (lift - gameStationSkin)))
+  let prompt = gameStationPlacePoint(place, 0, (0 - gameStationPromptOut), (gameStationSurface + gameStationPromptLift))
+  let face = gameStationPlacePoint(
+    place,
+    0,
+    ((0 - gameStationPromptOut) + (gameStationPromptDepth * cosine(gameStationPromptLean / 1rad))),
+    ((gameStationSurface + gameStationPromptLift) + (gameStationPromptDepth * sine(gameStationPromptLean / 1rad)))
+  )
+  for mode in ["choose", "play"] {
+    prototype $"{station.id}-console-{place.name}-{mode}" {
+      localMaterials: true
+      document {
+        name: $"{station.id}-console-{place.name}-{mode}"
+        schema: "puck.creation.v2"
+        palette [
+          (look.glass with {
+            paints: ((mode == "choose") ? gameStationChooseConsole(station, index, place, look, lift) :
+              gameStationPlayConsole(station, index, place, look, lift))
+          })
+          (look.glass with { paints: gameStationDescriptionPaints(station, index, place, look, lift) })
+          (holo.sign with {
+            paints [
+              faceText(
+                face,
+                compose(gameStationPromptTurn(place), rotate([0, 1, 0], 180)),
+                [(gameStationPromptHalf[0] - 0.012), (gameStationPromptHalf[1] - 0.01)],
+                "SELECT A GAME",
+                holo.letters,
+                0.05,
+                "center",
+                false,
+                false,
+                1,
+                0.002,
+                "capMiddle"
+              )
+            ]
+          })
+          holo.edge
+        ]
+        shape Box "band" {
+          material: 0
+          position: band
+          rotation: gameStationPlaceTurn(place)
+          scale [(gameStationInner - 0.002), gameStationSkin, ((gameStationBand / 2) - 0.001)]
+        }
+        if mode == "choose" {
+          shape Box "description" {
+            material: 1
+            position: words
+            rotation: gameStationPlaceTurn(place)
+            scale [(gameStationInner - 0.002), gameStationSkin, ((words1 - words0) / 2)]
+          }
+          shape Box "prompt" {
+            material: 2
+            position: prompt
+            rotation: gameStationPromptTurn(place)
+            scale [gameStationPromptHalf[0], gameStationPromptHalf[1], gameStationPromptDepth]
+            rounding: 0.004
+          }
+          shape Box "prompt-rim" {
+            material: 3
+            position: prompt
+            rotation: gameStationPromptTurn(place)
+            scale [(gameStationPromptHalf[0] + 0.006), (gameStationPromptHalf[1] + 0.006), (gameStationPromptDepth - 0.002)]
+            rounding: 0.0035
+          }
+        }
       }
     }
   }
@@ -826,10 +1066,11 @@ template gameStationPrototypes() {
 }
 
 // The station's placements: the table, solid, carrying its pick grid (its member of `gameStationCells`, at its place in
-// the list, `index`) as a board two chairs sit at; the chooser over its glass, worn while the station is choosing; and
-// the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is choosing
-// (`gameStationHolo`). The context button within 2.5 m of the table's centre sits the seat down in the chair at the edge
-// it faces most squarely, and the camera looks down on the glass from there; the pointer picks 2 cm over the glass.
+// the list, `index`) as a board a chair at each place sits at; the chooser over its glass, worn while the station is
+// choosing; the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is
+// choosing (`gameStationHolo`); and each place's console, worn while a player sits there (`gameStationConsoleOf`). The
+// context button within 2.5 m of the table's centre sits the seat down in the free chair at the edge it faces most
+// squarely, and the camera looks down on the glass from there; the pointer picks 2 cm over the glass.
 template gameStationPlacement(station, index, catalog) {
   placement $"{station.id}-table" {
     prototype: $"{station.id}-table"
@@ -840,10 +1081,7 @@ template gameStationPlacement(station, index, catalog) {
       engage: tabletopEngagement(
         pitch: 62,
         margin: 0.12,
-        seats: [
-          { yawDegrees: 180, setback: gameStationChairSetback }
-          { yawDegrees: 0, setback: gameStationChairSetback }
-        ]
+        seats: map(gameStationPlaces, place => { yawDegrees: (place.yaw + 180), setback: gameStationChairSetback })
       )
     }
     if not isAbsent(station.parent) {
@@ -890,6 +1128,23 @@ template gameStationPlacement(station, index, catalog) {
       }
     )
   }
+  for place in gameStationPlaces {
+    placement $"{station.id}-console-{place.name}" {
+      prototype: "gameStationNothing"
+      if not isAbsent(station.parent) {
+        parent: station.parent
+      }
+      position: station.at
+      yawDegrees: gameStationYaw(station)
+      respond: map(
+        ["choose", "play"],
+        (mode, row) => {
+          when: state(state: $"gameStationConsoleOf{index}", key: place.name, comparison: Equal, value: (row + 1))
+          prototypeId: $"{station.id}-console-{place.name}-{mode}"
+        }
+      )
+    }
+  }
 }
 
 // The stations' state, inside the world's `state.world` block: what their paints, the console and their rules read,
@@ -913,7 +1168,7 @@ template gameStationState(stations, catalog, start = -1, look = gameStationLook)
   table gameStationHolo capacity(count) = map(range(0, count), s => (start < 0) ? browse : -1)
   table gameStationStatus capacity(count) = map(range(0, count), s => (start < 0) ? "" : catalog[start].title)
   table gameStationTitle capacity(count) = map(range(0, count), s => catalog[browse].title)
-  table gameStationBlurb capacity(count) = map(range(0, count), s => catalog[browse].blurb)
+  table gameStationDescription capacity(count) = map(range(0, count), s => catalog[browse].description)
   table gameStationPickOf[count] capacity(games) {
     for game in catalog {
       [game.id] = 0
@@ -927,31 +1182,44 @@ template gameStationState(stations, catalog, start = -1, look = gameStationLook)
   table gameStationInks {
     lit = look.pipLit
     dim = look.pipDim
+    line = look.status
+    off = look.off
+  }
+  // Each place's line ink (gameStationPlaceLine): lit while the place's chair is held, the bare glass's while it stands
+  // empty, so a game's line for a place shows only to a player there.
+  table gameStationLineInkOf[count] capacity(4) {
+    for place in gameStationPlaces {
+      [place.name] = look.off
+    }
   }
   table gameStationTitles capacity(auto) = map(catalog, game => game.title)
-  table gameStationBlurbs capacity(auto) = map(catalog, game => game.blurb)
+  table gameStationDescriptions capacity(auto) = map(catalog, game => game.description)
   // The hologram's clock, seconds (fixed point, so the turn is smooth) advancing on their own, which its turn reads.
   slot gameStationClock = 0.0 advance(perSecond: 1)
 
-  // Each station's chairs, keyed `near` and `far`: whether each is held, its buttons and pointer, and its press: the
-  // cell it went down on (`gameStationPressOf`, -1 for the keys, gameStationNoCell while none is held) and what made it
+  // Each station's places, keyed by name: whether each chair is held, which console it shows (`gameStationConsoleOf`:
+  // 0 none, its chair standing empty; 1 the chooser's; 2 the game's), its buttons and pointer, and its press: the cell
+  // it went down on (`gameStationPressOf`, -1 for the keys, gameStationNoCell while none is held) and what made it
   // (`gameStationPressByOf`: 0 nothing, 1 the pick button, from 2 a finger or a pen), with the cell a press went down on
   // or lifted on this tick (gameStationNoCell for none, gameStationCancelled for a press cancelled), which the press rule
   // takes and clears in the same tick.
-  for row in ["gameStationChairOf", "gameStationDownOf", "gameStationEdgesOf", "gameStationPressByOf"] {
-    table $"{row}"[count] capacity(2) {
-      near = 0
-      far = 0
+  for row in ["gameStationChairOf", "gameStationConsoleOf", "gameStationDownOf", "gameStationEdgesOf", "gameStationPressByOf"] {
+    table $"{row}"[count] capacity(4) {
+      for place in gameStationPlaces {
+        [place.name] = 0
+      }
     }
   }
-  table gameStationPointerOf[count] capacity(2) {
-    near = -1
-    far = -1
+  table gameStationPointerOf[count] capacity(4) {
+    for place in gameStationPlaces {
+      [place.name] = -1
+    }
   }
   for row in ["gameStationPressOf", "gameStationDownAtOf", "gameStationUpAtOf"] {
-    table $"{row}"[count] capacity(2) {
-      near = gameStationNoCell
-      far = gameStationNoCell
+    table $"{row}"[count] capacity(4) {
+      for place in gameStationPlaces {
+        [place.name] = gameStationNoCell
+      }
     }
   }
   slot gameStationShown[count] = start
@@ -978,35 +1246,59 @@ template gameStationRules(stations, catalog) {
   let pips = gameStationPips(games)
 
   rule "game-station-chairs" {
-    local near = chairHeld(gameStationCells[$member], 0)
-    local far = chairHeld(gameStationCells[$member], 2)
-    when gameStationChairOf[$member].near != near or gameStationChairOf[$member].far != far
+    when any(gameStationPlaces, place => gameStationChairOf[$member][place.name] != chairHeld(
+      gameStationCells[$member],
+      place.side
+    ))
     mode: Level
     forEach: gameStationOf
-    gameStationChairOf[$member].near = near
-    gameStationChairOf[$member].far = far
+    for place in gameStationPlaces {
+      gameStationChairOf[$member][place.name] = chairHeld(gameStationCells[$member], place.side)
+    }
+  }
+  // Each place shows a console while its chair is held: the chooser's while the station is choosing, the game's while it
+  // shows one; and its line ink is lit while its chair is held.
+  rule "game-station-consoles" {
+    local mode = (gameStationGame[$member] < 0) ? 1 : 2
+    when any(gameStationPlaces, place => gameStationConsoleOf[$member][place.name] != (gameStationChairOf[$member][place.name] *
+      mode))
+    mode: Level
+    forEach: gameStationOf
+    for place in gameStationPlaces {
+      gameStationConsoleOf[$member][place.name] = gameStationChairOf[$member][place.name] * mode
+      if gameStationChairOf[$member][place.name] == 1 {
+        setState(state: gameStationLineInkOf[$member], key: place.name, fromState: gameStationInks, fromKey: line)
+      } else {
+        setState(state: gameStationLineInkOf[$member], key: place.name, fromState: gameStationInks, fromKey: off)
+      }
+    }
   }
 
-  // A chair's buttons and pointer, read through whoever holds it: the buttons pressed this tick but the pick, which a
-  // game takes from the press rule, and the cell pointed at. The pick button going down posts a press at the pointed
-  // cell (-1 with no pointer on the glass, the keys), and coming up lifts the press it made.
-  for chair in gameStationChairs {
+  // A chair's pointer and buttons, read through whoever holds it: the cell pointed at, which can move every tick and so
+  // is copied alone; then the buttons pressed this tick but the pick, which a game takes from the press rule. The pick
+  // button going down posts a press at the pointed cell (-1 with no pointer on the glass, the keys), and coming up lifts
+  // the press it made.
+  for chair in gameStationPlaces {
+    rule $"game-station-pointer-{chair.name}" {
+      local pointed = chairPointer(gameStationCells[$member], chair.side)
+      when gameStationPointerOf[$member][chair.name] != pointed
+      mode: Level
+      forEach: gameStationOf
+      gameStationPointerOf[$member][chair.name] = pointed
+    }
     rule $"game-station-{chair.name}" {
       local seat = gameStationChairOf[$member][chair.name]
-      local pointed = chairPointer(gameStationCells[$member], chair.side)
+      local pointed = gameStationPointerOf[$member][chair.name]
       local now = gameStationWord(gameStationCells[$member], chair.side)
       local rose = now & ~(gameStationDownOf[$member][chair.name])
       local fell = gameStationDownOf[$member][chair.name] & ~now
       local edges = rose & ~(gameStationBits.pick)
-      when ((seat or gameStationDownOf[$member][chair.name] or gameStationPointerOf[$member][chair.name] != -1) and
-        (gameStationDownOf[$member][chair.name] != now or
-          gameStationEdgesOf[$member][chair.name] != edges or
-          gameStationPointerOf[$member][chair.name] != pointed))
+      when ((seat or gameStationDownOf[$member][chair.name]) and
+        (gameStationDownOf[$member][chair.name] != now or gameStationEdgesOf[$member][chair.name] != edges))
       mode: Level
       forEach: gameStationOf
       gameStationDownOf[$member][chair.name] = now
       gameStationEdgesOf[$member][chair.name] = edges
-      gameStationPointerOf[$member][chair.name] = pointed
       if (rose & gameStationBits.pick) != 0 and gameStationPressByOf[$member][chair.name] == 0 {
         gameStationPressByOf[$member][chair.name] = 1
         gameStationDownAtOf[$member][chair.name] = pointed
@@ -1027,9 +1319,9 @@ template gameStationRules(stations, catalog) {
       local phase = contact(each, phase)
       local by = 2 + (16 * contact(each, device)) + contact(each, id)
       local cell = contact(each, cell)
-      when contact(each, device) != 1 and (side == 0 or side == 2) and phase != 2
+      when contact(each, device) != 1 and side >= 0 and phase != 2
       mode: Level
-      for chair in gameStationChairs {
+      for chair in gameStationPlaces {
         if side == chair.side and phase == 1 and $"gameStationPressByOf{index}"[chair.name] == 0 {
           $"gameStationPressByOf{index}"[chair.name] = by
           $"gameStationDownAtOf{index}"[chair.name] = cell
@@ -1043,10 +1335,10 @@ template gameStationRules(stations, catalog) {
 
   // A chair's press, whatever made it. Going down on the board area while a game is shown, or with the keys, it is the
   // game's pick there (or at the game's cursor); with the keys while choosing it plays the game browsed. Lifting, a
-  // press that slid across the glass while choosing browses, one lifted on the button it went down on presses that button,
-  // and one dragged over the board area while a game is shown picks again where it lifted. A cancelled press does
-  // nothing.
-  for chair in gameStationChairs {
+  // press that slid across the glass while choosing browses, one lifted on a button of the player's own console that it
+  // went down on presses that button, and one dragged over the board area while a game is shown picks again where it
+  // lifted. A cancelled press does nothing, and neither does one on another place's console.
+  for chair in gameStationPlaces {
     rule $"game-station-press-{chair.name}" {
       local down = gameStationDownAtOf[$member][chair.name]
       local up = gameStationUpAtOf[$member][chair.name]
@@ -1056,22 +1348,40 @@ template gameStationRules(stations, catalog) {
       local fz = gameStationCellZ(from)
       local ux = gameStationCellX(up)
       local uz = gameStationCellZ(up)
+      local fband = gameStationBandAt(fx, fz)
+      local uband = gameStationBandAt(ux, uz)
       local fpip = first(
         pips,
-        p => (gameStationReach(fx, fz, p.x, p.z) < (gameStationPipReach * gameStationPipReach)),
+        p => (gameStationDistance(fx, fz, p.x, p.z) < (gameStationPipReach * gameStationPipReach)),
         p => p.code,
         gameStationTargets.board
       )
       local upip = first(
         pips,
-        p => (gameStationReach(ux, uz, p.x, p.z) < (gameStationPipReach * gameStationPipReach)),
+        p => (gameStationDistance(ux, uz, p.x, p.z) < (gameStationPipReach * gameStationPipReach)),
         p => p.code,
         gameStationTargets.board
       )
-      local at = gameStationTargetAt(from, fx, fz, choosing, fpip)
-      local lifted = gameStationTargetAt(up, ux, uz, choosing, upip)
+      local at = gameStationTargetAt(
+        from,
+        fx,
+        fz,
+        fband,
+        gameStationSlotAt(gameStationAlong(fband, fx, fz)),
+        choosing,
+        fpip
+      )
+      local lifted = gameStationTargetAt(
+        up,
+        ux,
+        uz,
+        uband,
+        gameStationSlotAt(gameStationAlong(uband, ux, uz)),
+        choosing,
+        upip
+      )
       local slot = (at - 1) % 4
-      local button = up >= 0 and lifted == at and at >= 1 and at <= gameStationTargets.strips
+      local button = up >= 0 and lifted == at and fband == chair.side and at >= 1 and at <= gameStationTargets.consoles
       local swipe = (
         up >= 0 and
         from >= 0 and
@@ -1131,11 +1441,11 @@ template gameStationRules(stations, catalog) {
     // While choosing, a chair's left and right keys browse, toward the player's left and right.
     rule $"game-station-browse-{chair.name}" {
       local edges = gameStationEdgesOf[$member][chair.name]
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when gameStationGame[$member] < 0 and right
+      local stepped = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      when gameStationGame[$member] < 0 and stepped
       mode: Level
       forEach: gameStationOf
-      gameStationBrowse[$member] = (gameStationBrowse[$member] + games + right) % games
+      gameStationBrowse[$member] = (gameStationBrowse[$member] + games + stepped) % games
     }
   }
 
@@ -1158,7 +1468,7 @@ template gameStationRules(stations, catalog) {
     gameStationMenuAsk[$member] = 0
   }
 
-  // The chooser follows the game browsed: its title, its blurb and its pip lit, written once each time it changes.
+  // The chooser follows the game browsed: its title, its description and its pip lit, written once each time it changes.
   rule "game-station-browsed" {
     when gameStationBrowsed[$member] != gameStationBrowse[$member]
     mode: Level
@@ -1171,7 +1481,12 @@ template gameStationRules(stations, catalog) {
       }
     }
     setState(state: gameStationTitle, key: $member, fromState: gameStationTitles, fromKey: gameStationBrowse[$member])
-    setState(state: gameStationBlurb, key: $member, fromState: gameStationBlurbs, fromKey: gameStationBrowse[$member])
+    setState(
+      state: gameStationDescription,
+      key: $member,
+      fromState: gameStationDescriptions,
+      fromKey: gameStationBrowse[$member]
+    )
     gameStationBrowsed[$member] = gameStationBrowse[$member]
   }
   // The hologram shows the game browsed while the station is choosing, and nothing while a game is shown.

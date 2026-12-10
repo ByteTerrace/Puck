@@ -26,7 +26,7 @@
 // dealt face up from a rack every reader reads (`eightsShown<s>Of`, `eightsShownFace<s>Of`). The discard pile lies face
 // up in the middle, the station's own card bodies posed one on another, its top card last; the stock lies beside it as
 // one back, a body of its own, since the body of a card shows its face to everyone; the cursor's outline marks the stock.
-// A score line along each chair's edge reads every seat's match score.
+// A score line inboard of each seated player's console reads every seat's match score.
 //
 // Playing: the pointer over the chair's rack puts the cursor on the card under it, and over the stock on the stock; left
 // and right step along the hand as the player sees it, ahead moves to the stock and behind back to the hand. The pick
@@ -48,11 +48,12 @@ let eightsChairs = [{ name: "near", side: 0, seat: 1, flip: 1 }, { name: "far", 
 // Each seat's rack in the station's frame: its middle on the glass, its yaw and the way toward its seat. The rack lies
 // flat, pitched -90 so the deck's face (its author frame's +Z) looks up, and its yaw points each card's top away from
 // the seat, so the seat reads its cards upright, and runs its places from the seat's left.
+let eightsRackOut = (gameStationInner - 0.19)
 let eightsRacks = [
-  { seat: 1, x: 0, z: -0.45, yaw: 180, seatward [0, 0, -1] }
-  { seat: 2, x: 0.76, z: gameStationBoardMid[1], yaw: 90, seatward [1, 0, 0] }
-  { seat: 3, x: 0, z: 0.54, yaw: 0, seatward [0, 0, 1] }
-  { seat: 4, x: -0.76, z: gameStationBoardMid[1], yaw: 270, seatward [-1, 0, 0] }
+  { seat: 1, x: 0, z: (0 - eightsRackOut), yaw: 180, seatward [0, 0, -1] }
+  { seat: 2, x: eightsRackOut, z: gameStationBoardMid[1], yaw: 90, seatward [1, 0, 0] }
+  { seat: 3, x: 0, z: eightsRackOut, yaw: 0, seatward [0, 0, 1] }
+  { seat: 4, x: (0 - eightsRackOut), z: gameStationBoardMid[1], yaw: 270, seatward [-1, 0, 0] }
 ]
 
 // A rack's cards: the deck's creation at `eightsRackScale`, lying on the glass, at places `eightsPlaceStep` apart, each
@@ -343,7 +344,11 @@ template crazyEightsStationState(stations, look = gameStationLook) {
     hand = 0
     match = 0
   }
-  table eightsLit capacity(count) = map(range(0, count), s => 0)
+  table eightsLitOf[count] capacity(2) {
+    for place in gameStationDuel {
+      [place.name] = 0
+    }
+  }
   table eightsStatus capacity(count) = map(range(0, count), s => -1)
   table eightsStatusShown capacity(count) = map(range(0, count), s => -1)
   table eightsLines: Text capacity(length(eightsLineTexts)) {
@@ -351,8 +356,10 @@ template crazyEightsStationState(stations, look = gameStationLook) {
       $"{code}" = eightsLineTexts[code]
     }
   }
-  table eightsInkOf[count] capacity(1) {
-    score = look.off
+  table eightsInkOf[count] capacity(2) {
+    for place in gameStationDuel {
+      [place.name] = look.off
+    }
   }
   table eightsInks: Text capacity(2) {
     lit = look.status
@@ -373,24 +380,10 @@ template crazyEightsStationState(stations, look = gameStationLook) {
 // The score lines on station `index`'s glass, one along each chair's edge between its rack and the glass's edge, read
 // from that chair, lit while the station shows Crazy Eights. Each lies inside one band of the board area's panels
 // (gameStationBoardPanels).
-function crazyEightsStationPaints(station, index) = [
-  gameStationText(
-    station,
-    { x0: -0.62, x1: 0.62, z0: -0.599, z1: -0.571 },
-    eightsScoreLine(index),
-    $"state.eightsInkOf{index}.score",
-    0.024
-  )
-  gameStationText(
-    station,
-    { x0: -0.62, x1: 0.62, z0: 0.651, z1: 0.679 },
-    eightsScoreLine(index),
-    $"state.eightsInkOf{index}.score",
-    0.024,
-    "center",
-    displayReadingFar
-  )
-]
+function crazyEightsStationPaints(station, index) = map(
+  gameStationDuel,
+  place => gameStationPlaceLine(station, place, eightsScoreLine(index), $"state.eightsInkOf{index}.{place.name}")
+)
 function eightsScoreLine(index) = join(
   map(range(1, 5), s => $"{eightsSeatNames[s - 1]}  {{state.crazyEightsScore{s}.{index}}}"),
   "      "
@@ -566,7 +559,6 @@ template crazyEightsStationRules(game) {
         if rack >= 0 {
           $"eightsRack{s}Of"[$member][rack] = true
         }
-        $"eightsLaid{s}Of"[$member][$each] = rack
       }
       if wasShown != shown {
         if wasShown >= 0 {
@@ -578,8 +570,9 @@ template crazyEightsStationRules(game) {
         if shown >= 0 {
           $"eightsShown{s}Of"[$member][shown] = true
         }
-        $"eightsLaidShown{s}Of"[$member][$each] = shown
       }
+      $"eightsLaid{s}Of"[$member][$each] = rack
+      $"eightsLaidShown{s}Of"[$member][$each] = shown
     }
 
     if s == 1 or s == 3 {
@@ -624,7 +617,7 @@ template crazyEightsStationRules(game) {
     rule $"eights-face-clear-{s}" {
       local p = eightsPlaceOf[$member][$each]
       local was = $"eightsFaced{s}Of"[$member][$each]
-      when was >= 0 and p >= eightsCountOf[$member][s - 1]
+      when $"eightsFaced{s}Of"[$member][$each] >= 0 and p >= eightsCountOf[$member][s - 1]
       mode: Level
       forEach: eightsPlaceOf
       remove $"eightsFace{s}Of"[$member][was]
@@ -862,17 +855,20 @@ template crazyEightsStationRules(game) {
   }
 
   // ---- The status line and the score lines -----------------------------------------------------------------------
-  rule "eights-ink" {
-    local lit = crazyEightsTable[$member] == 1
-    when eightsLit[$member] != lit
-    mode: Level
-    forEach: gameStationOf
-    if lit {
-      setState(state: eightsInkOf[$member], key: score, fromState: eightsInks, fromKey: lit)
-    } else {
-      setState(state: eightsInkOf[$member], key: score, fromState: eightsInks, fromKey: off)
+  // Each seated place's score line is lit while the station shows Crazy Eights.
+  for place in gameStationDuel {
+    rule $"eights-ink-{place.name}" {
+      local lit = crazyEightsTable[$member] == 1 and gameStationChairOf[$member][place.name] == 1
+      when eightsLitOf[$member][place.name] != lit
+      mode: Level
+      forEach: gameStationOf
+      if lit {
+        setState(state: eightsInkOf[$member], key: place.name, fromState: eightsInks, fromKey: lit)
+      } else {
+        setState(state: eightsInkOf[$member], key: place.name, fromState: eightsInks, fromKey: off)
+      }
+      eightsLitOf[$member][place.name] = lit
     }
-    eightsLit[$member] = lit
   }
 
   // The status line's code while the station shows Crazy Eights (-1 otherwise), and the line written once each time it

@@ -6,11 +6,11 @@ the display stations' family whose top is one glass display that swaps games
 through its chooser, as a display station's turntable swaps shapes. Its table has
 a cream cap bevelled at the rim, the console glass set in it, a glowing line
 under the cap's lip, an ochre apron with a teal seam, a brass rail along each
-chair's edge, and a cream column on a teal foot. The glass stands 0.95 m over
-the floor and is 1.72 m across by 1.6 m deep. A station placed with a `yaw`
-turns as one: its table and glass, its chooser and hologram, its chairs, its
-pick grid and boards (which turn with the placement that anchors them), and the
-pieces and cards its games stand on it.
+edge, and a cream column on a teal foot. The glass stands 0.95 m over the floor
+and is 2 m square, room for a player at each of its four edges. A station placed
+with a `yaw` turns as one: its table and glass, its chooser, consoles and
+hologram, its chairs, its pick grid and boards (which turn with the placement
+that anchors them), and the pieces and cards its games stand on it.
 
 ## The owner's rulings
 
@@ -20,8 +20,22 @@ pieces and cards its games stand on it.
   games or playing at one station never touches another. The gallery is planned
   to hold twelve, as it holds twelve display stations.
 - **Choosing a game is a holotable, simple and intuitive above all.** The game
-  being browsed turns as a hologram above the table under a SELECT GAME sign, and
-  each chair has three large buttons: ‹, PLAY and ›.
+  being browsed turns as a hologram above the table, and each seated player has
+  three large buttons: ‹, PLAY and ›.
+- **Four players may stand at a table, and each has their own section of the
+  interface:** a console along their edge, clean and digital in the hologram's
+  and the display stations' futuristic family rather than a text overlay. The
+  controls appear only where someone sits: a player alone sees them on their own
+  side and nowhere else.
+- **The prompt faces the player.** SELECT A GAME hangs over the hologram on a
+  plate that leans to face the seated player square on, since a plate standing
+  upright looks tilted from the chair.
+- **Each game's description reads like a game description in the wild**, a
+  sentence or two a player would recognise from a box or a store page.
+- **Open hands are for learning; hidden hands are the competitive game.** Seeing
+  the computer's hands helps someone learning Crazy Eights, so the table keeps
+  that as a choice, and the competitive game deals every hand but your own face
+  down.
 - **Touch is first class at the game tables**, as at the display stations: a
   finger plays every game and works every button, the same way a mouse does.
 - **The board is a holodeck.** When a game that uses tokens is shown, the board
@@ -76,7 +90,7 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   piles' outlines.
 - **Every station's state**, a cell under its place or its member of a family of
   rows: the rows its paints and the console read (`gameStationGame`, -1 while
-  choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationBlurb`,
+  choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationDescription`,
   `gameStationStatus`, `gameStationPickOf<i>`, `gameStationPipInkOf<i>`, the
   chess board's `chessStationBoardInkOf<i>` and `chessStationRingInkOf<i>`), its
   chairs (`gameStationChairOf<i>`, the presses beside it, and each chair's press
@@ -156,16 +170,24 @@ Worlds that stand stations:
 
 ## The glass
 
-A station boots choosing. The chooser is a creation of its own a millimetre
-over the whole glass, worn while the station shows no game:
+A station boots choosing, its glass bare but for the projector:
 
 - in the middle of the glass, a projector's ring with a pip around it for each
   game (the browsed game's amber), and rays rising from it to the hologram: the
-  browsed game's emblem, turning slowly so each chair sees it face on in turn,
-  under a SELECT GAME sign that reads from both chairs;
-- along each chair's edge, read from that chair, ‹ at the player's left, PLAY
-  and the browsed game's title in the middle, and › at their right, with the
-  game's one-line blurb between the buttons and the ring.
+  browsed game's emblem, turning slowly so each player sees it face on in turn.
+  This is the chooser, a creation of its own a hair over the board area, worn
+  while the station shows no game.
+
+Each seated player's place shows a console of their own, a creation the place's
+placement wears while its chair is held (`gameStationConsoleOf`): a dark panel
+along the player's edge, framed in the place's colour (cyan near, amber left,
+pink far, green right) with an L at each corner, read from their chair. While
+choosing it holds ‹ at the player's left, PLAY and the browsed game's title on
+a lit button in the middle, and › at their right; the browsed game's
+description lies on the glass just inboard of it, over a line in the place's
+colour, and a SELECT A GAME plate hangs over the hologram beyond it, leaning
+back to face the player's eye square on. The four places' plates stand on a
+square round the hologram, so two players' plates never meet.
 
 Each game's station module hands over its emblem with its prototypes: chess a
 rook, Klondike a cascade of cards, FreeCell four free cells over a card, Sudoku a
@@ -174,11 +196,13 @@ grid with X and O, and checkers a corner of the board with a man and a king on
 it. A standing figure turns upright; a flat arrangement lies
 nearly flat, so the seated players, who look down on it steeply, read its face.
 
-While a game is shown, each chair's edge holds GAMES at the player's left, NEW
-GAME at their right and the status line between them, lettered in amber; the
-board area between the edges, the glass's whole width, is the game's. Every
-button and line is a text paint, each line of capitals centred on its box by the
-text's `anchor` (`capMiddle`), never by hand offsets.
+While a game is shown, each seated player's console holds GAMES at their left,
+NEW GAME at their right, and between them the game's title over its status line,
+lettered in amber; the board area inside the consoles, 1.66 m square, is the
+game's, and a game's line for a place (its score) lies just inboard of that
+place's console, lit only while someone sits there. Every button and line is a
+text paint, each line of capitals centred on its box by the text's `anchor`
+(`capMiddle`), never by hand offsets.
 
 - **Chess** draws 15 cm squares centred on the board area, and while chess is
   shown its pieces stand on them as rigid bodies at 1.5 times the standard
@@ -206,13 +230,14 @@ text's `anchor` (`capMiddle`), never by hand offsets.
   reader not holding the seat is dealt a back at each place. The card under a
   chair's cursor rises and slides toward its seat. The stock lies face down
   and the discard pile face up in the middle, the station's own card bodies, and
-  a score line runs along each chair's edge
+  each seated player's score line lies inboard of their console
   ([`../standard/games/cards/crazy-eights-station.puck`](../standard/games/cards/crazy-eights-station.puck)).
 - **Tic-tac-toe** draws its board of three 30 cm cells a side centred on the
   board area, a creation of its own the station wears while it shows the game
   ([`../standard/games/tictactoe/station.puck`](../standard/games/tictactoe/station.puck)).
   The near chair plays X and the far chair O; a seated chair's cursor lights its
-  cell, a won line lights amber, and a score line runs along each chair's edge.
+  cell, a won line lights amber, and each seated player's score line lies inboard
+  of their console.
 - **Checkers** draws 15 cm squares centred on the board area, a creation of its
   own the station wears while it shows the game, and while checkers is shown its
   men stand on the dark squares as bodies the rules pose
@@ -220,13 +245,15 @@ text's `anchor` (`capMiddle`), never by hand offsets.
   cream at the near chair, red at the far. A king is two men stacked, its crown a
   second disc ringed in amber. Each dark square's ring lights for a chair's
   cursor (cyan near, pink far), a selected man (amber) and the last move's two
-  squares (terracotta), and a score line runs along each chair's edge.
+  squares (terracotta), and each seated player's score line lies inboard of their
+  console.
 
 ## Playing at a station
 
 Walk up to a station and press the context button (E, or the pad's RB) within
-2.5 m of its centre: the seat sits down in the chair at the edge it faces most
-squarely and the camera eases to the glass from there. The same button stands
+2.5 m of its centre: the seat sits down in the free chair at the edge it faces
+most squarely, one at each of the table's four edges, and the camera eases to the
+glass from there. The same button stands
 it up. A player joined to the station's world from another machine sits and
 plays the same way: the station reads each chair through whoever holds it
 (`chairPast`, `chairHeld` and `chairPointer` in
@@ -243,14 +270,16 @@ A button acts when a press lifts on the button it went down on, so a finger slid
 off a button presses nothing. On the board a press picks where it went down, and
 a drag picks again where it lifts, so a piece or a card is moved by tapping it
 and then its destination, or by dragging it there. A finger counts once its
-player sits at the table, and belongs to that player's chair.
+player sits at the table, and belongs to that player's place; only a player's own
+console answers their buttons.
 
 While choosing, ‹ and › browse, and so do a swipe across the glass (toward your
 left for the next game), a tap on a pip and the left and right keys; PLAY, a tap
-on the ring and Space, Enter or South play the game browsed. Either chair
+on the ring and Space, Enter or South play the game browsed. Any seated player
 chooses. While a game is shown, GAMES goes back to choosing and NEW GAME starts
 the game shown afresh (chess sets every piece back, patience deals again), from
-either chair. In chess, on your
+any seated player's console. A two-player game seats the near and far places; a
+player at the left or right place watches it and works its console. In chess, on your
 side's turn with the board at rest, a pick on your piece lifts its body, which
 hovers over your cursor; a pick on another square sets it down there. The
 game's own apply path relocates the move (a captured piece's body is released,
@@ -333,15 +362,17 @@ the same sheet live, and `--spent` what it spent):
 
 | | Sheet (work units a tick, at rest plus one change) |
 |---|---|
-| One station (game-station-root, the board games lab) | 3,532,825 |
-| Twelve stations playing themselves (the stress lab) | 29,196,916 |
-| The debug world with its twelve stations | 31,564,497 |
-| The gallery booted alone with twelve stations | 31,269,891 |
+| One station (game-station-root, the board games lab) | 3,569,227 |
+| Twelve stations playing themselves (the stress lab) | 25,495,407 |
+| The debug world with its twelve stations | 27,862,988 |
+| The gallery booted alone with twelve stations | 27,568,382 |
 
-Crazy Eights' lay and count lines (`eights-lay-<seat>`, `crazy-eights-count-<seat>`) are the largest share: their
-Level gates are priced as firing for every station's every card. Checkers' computer weighs one direction a tick
-(`checkers-computer-weigh-<side>`) so that a change at all twelve stations stays under that dearest line: weighing all
-four at once priced at 22 ms a tick on the RTX 2060, past the rules' whole budget.
+Crazy Eights' lay lines (`eights-lay-<seat>`) are the largest share: one change opens every station's every card.
+A hand's count (`crazy-eights-count-<seat>`) is an Edge rule, adding each card's value once as the hand ends, so it is
+not judged every tick. Checkers' computer weighs one direction a tick (`checkers-computer-weigh-<side>`) so that a
+change at all twelve stations stays under that dearest line: weighing all four at once priced at 22 ms a tick on the
+RTX 2060, past the rules' whole budget. A chair's pointer can move every tick, so each place copies it alone
+(`game-station-pointer-<place>`, one cell); its buttons' rule reads the copy and so is judged only when they change.
 
 The tick admits the rules a quarter of its period on the slowest device the world authors (`WorldRuleTimePricing`;
 `world.budget.rules` prints each device's time). Every station plays one set of rules, so a station past the first adds what every
@@ -390,8 +421,9 @@ going back to the games putting the cards away; the game's own rules are
 [`crazy-eights-tests.puck`](../debug/crazy-eights-tests.puck)'s.
 [`game-station-chooser-tests.puck`](../debug/game-station-chooser-tests.puck)
 holds the chooser and touch: every way to browse and play, GAMES, a finger slid
-off a button, a finger from a player standing at the table, the far chair's own
-strip, the pointer and the keys, and a finger playing tic-tac-toe.
+off a button, a finger from a player standing at the table, the far and left
+places' own consoles, a finger on another place's console pressing nothing, the
+pointer and the keys, and a finger playing tic-tac-toe.
 [`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck) holds
 tic-tac-toe at the glass, and
 [`tictactoe-tests.puck`](../debug/tictactoe-tests.puck) and

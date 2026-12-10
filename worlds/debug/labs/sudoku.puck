@@ -29,7 +29,12 @@ metadata {
 
 let sudokuLabStations = [{ id: "station", at [0, -0.5, 0] }]
 let sudokuLabCatalog = [
-  { id: "sudoku", title: "SUDOKU", blurb: "EVERY DIGIT ONCE IN EACH ROW, COLUMN AND BOX", emblem: "sudokuEmblem" }
+  {
+    id: "sudoku"
+    title: "SUDOKU"
+    description: "Fill the grid so that every row, every column and every box\nholds each digit from 1 to 9 exactly once."
+    emblem: "sudokuEmblem"
+  }
 ]
 
 // The 4x4 answer, a puzzle with two answers, and the given that makes it one.

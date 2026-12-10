@@ -35,21 +35,51 @@ import "../standard/games/tictactoe/station"
 import "../standard/games/checkers/station"
 
 // The catalog, in the order the chooser browses it: chess, the two patience games, Sudoku, Crazy Eights, tic-tac-toe and
-// checkers, each a game of its own as the shape catalog lists each exhibit as its own row, with the line the chooser
-// shows under it and the hologram it turns.
+// checkers, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
+// chooser shows each seated player, broken where its two lines read best, and the hologram it turns.
 let gameStationCatalog = [
-  { id: "chess", title: "CHESS", blurb: "TWO PLAYERS, OR TAKE ON THE COMPUTER", emblem: "chessEmblem" }
-  { id: "klondike", title: "KLONDIKE", blurb: "BUILD EVERY SUIT FROM ACE TO KING", emblem: "klondikeEmblem" }
-  { id: "freecell", title: "FREECELL", blurb: "SOLITAIRE WITH FOUR FREE CELLS", emblem: "freecellEmblem" }
-  { id: "sudoku", title: "SUDOKU", blurb: "EVERY DIGIT ONCE IN EACH ROW, COLUMN AND BOX", emblem: "sudokuEmblem" }
+  {
+    id: "chess"
+    title: "CHESS"
+    description: "The classic game of strategy. Outthink your opponent\nand checkmate their king, against a friend or the computer."
+    emblem: "chessEmblem"
+  }
+  {
+    id: "klondike"
+    title: "KLONDIKE"
+    description: "The classic solitaire. Build each suit from ace to king\non the foundations, turning cards up from the stock as you go."
+    emblem: "klondikeEmblem"
+  }
+  {
+    id: "freecell"
+    title: "FREECELL"
+    description: "Every card is dealt face up, with four free cells to hold cards\nalong the way. Plan ahead and almost any deal can be won."
+    emblem: "freecellEmblem"
+  }
+  {
+    id: "sudoku"
+    title: "SUDOKU"
+    description: "Fill the grid so that every row, every column and every box\nholds each digit from 1 to 9 exactly once."
+    emblem: "sudokuEmblem"
+  }
   {
     id: "crazy-eights"
     title: "CRAZY EIGHTS"
-    blurb: "MATCH THE SUIT OR THE RANK - EIGHTS ARE WILD"
+    description: "Match the top card by suit or rank and be the first to empty\nyour hand. Eights are wild: play one to call the next suit."
     emblem: "crazyEightsEmblem"
   }
-  { id: "tictactoe", title: "TIC-TAC-TOE", blurb: "THREE IN A ROW WINS", emblem: "tictactoeEmblem" }
-  { id: "checkers", title: "CHECKERS", blurb: "JUMP TO CAPTURE - A JUMP MUST BE TAKEN", emblem: "checkersEmblem" }
+  {
+    id: "tictactoe"
+    title: "TIC-TAC-TOE"
+    description: "Take turns marking the grid. The first to line up three\nin a row, across, down or corner to corner, wins."
+    emblem: "tictactoeEmblem"
+  }
+  {
+    id: "checkers"
+    title: "CHECKERS"
+    description: "Move diagonally and jump your opponent's pieces to capture them.\nReach the far side to crown a king."
+    emblem: "checkersEmblem"
+  }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4

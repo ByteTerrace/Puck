@@ -1,9 +1,10 @@
 // The game station's chooser and its touch (../standard/game-station.puck), on a station of its own (game-stations.puck's
 // gameStationRoom): `puck test worlds/debug/game-station-chooser-tests.puck --reproduce`. The station boots choosing, its
 // hologram showing the catalog's first game. A finger is laid on the glass as a world ray straight down (`source.contact`,
-// a touch unless named), the glass at y = 0.95 with the station's frame on the world's: the near strip's buttons at
-// z = -0.7 (‹ and GAMES at x = 0.7, PLAY at 0, › and NEW GAME at -0.7), the far strip's at z = 0.74 (mirrored), the
-// projector's ring at (0, 0.04) and pip i of the seven at x = -0.225 sin(360 i / 7), z = 0.04 - 0.225 cos(360 i / 7).
+// a touch unless named), the glass at y = 0.95 with the station's frame on the world's: the near console's buttons at
+// z = -0.91 (‹ and GAMES at x = 0.67, PLAY at 0, › and NEW GAME at -0.67), the far console's at z = 0.91 (mirrored), the
+// left place's at x = 0.91 (its ‹ at z = 0.67, its › at -0.67), the projector's ring at (0, 0) and pip i of the seven at
+// x = -0.225 sin(360 i / 7), z = -0.225 cos(360 i / 7).
 
 schema: "puck.world.definition.v1"
 documentId: "game-station-chooser-tests"
@@ -30,9 +31,9 @@ test "a finger on › browses to the next game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 down -0.67 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 up -0.67 3 -0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -50,9 +51,9 @@ test "a finger on ‹ wraps to the last game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down 0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 down 0.67 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 1 up 0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 up 0.67 3 -0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -66,11 +67,11 @@ test "a finger slid off a button presses nothing" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 down -0.67 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 1 move -0.3 3 -0.7 0 -1 0
+    seat1: source.contact 1 move -0.3 3 -0.91 0 -1 0
     ticks 1
-    seat1: source.contact 1 up -0.3 3 -0.7 0 -1 0
+    seat1: source.contact 1 up -0.3 3 -0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -101,9 +102,9 @@ test "a tap on a pip browses to its game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.0976 3 0.2427 0 -1 0
+    seat1: source.contact 1 down -0.0976 3 0.2027 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.0976 3 0.2427 0 -1 0
+    seat1: source.contact 1 up -0.0976 3 0.2027 0 -1 0
     ticks 3
   }
   expect {
@@ -117,13 +118,13 @@ test "PLAY plays the game browsed" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 down -0.67 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 up -0.67 3 -0.91 0 -1 0
     ticks 3
-    seat1: source.contact 2 down 0 3 -0.7 0 -1 0
+    seat1: source.contact 2 down 0 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 2 up 0 3 -0.7 0 -1 0
+    seat1: source.contact 2 up 0 3 -0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -142,9 +143,9 @@ test "GAMES goes back to choosing" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 3 down 0.7 3 -0.7 0 -1 0
+    seat1: source.contact 3 down 0.67 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 3 up 0.7 3 -0.7 0 -1 0
+    seat1: source.contact 3 up 0.67 3 -0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -159,9 +160,9 @@ test "a tap on the ring plays" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down 0 3 0.04 0 -1 0
+    seat1: source.contact 1 down 0 3 0 0 -1 0
     ticks 2
-    seat1: source.contact 1 up 0 3 0.04 0 -1 0
+    seat1: source.contact 1 up 0 3 0 0 -1 0
     ticks 3
   }
   expect {
@@ -175,11 +176,11 @@ test "the pick button and the pointer press the same buttons" {
     seat1: body.press interact
     ticks 5
     seat1: source.pointer.direction 0 -1 0
-    seat1: source.pointer.origin -0.7 3 -0.7
+    seat1: source.pointer.origin -0.67 3 -0.91
     ticks 3
     seat1: body.press confirm
     ticks 20
-    seat1: source.pointer.origin 0 3 -0.7
+    seat1: source.pointer.origin 0 3 -0.91
     ticks 3
     seat1: body.press confirm
     ticks 20
@@ -196,7 +197,7 @@ test "the pointer browses with › and then PLAY" {
     seat1: body.press interact
     ticks 5
     seat1: source.pointer.direction 0 -1 0
-    seat1: source.pointer.origin -0.7 3 -0.7
+    seat1: source.pointer.origin -0.67 3 -0.91
     ticks 4
     seat1: body.press confirm
     ticks 8
@@ -206,7 +207,7 @@ test "the pointer browses with › and then PLAY" {
     ticks 8
     seat1: body.press confirm
     ticks 8
-    seat1: source.pointer.origin 0 3 -0.7
+    seat1: source.pointer.origin 0 3 -0.91
     ticks 4
     seat1: body.press confirm
     ticks 10
@@ -235,9 +236,9 @@ test "the keys browse and play" {
 // A finger counts only once its player sits at the table.
 test "a finger from a player standing at the table presses nothing" {
   when {
-    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 down -0.67 3 -0.91 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.7 3 -0.7 0 -1 0
+    seat1: source.contact 1 up -0.67 3 -0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -246,15 +247,15 @@ test "a finger from a player standing at the table presses nothing" {
   }
 }
 
-// The far chair's player has a strip of their own, read from their side: their › lies at +X.
-test "the far chair's player browses from their own strip" {
+// The far place's player has a console of their own, read from their side: their › lies at +X.
+test "the far place's player browses from their own console" {
   when {
     ticks 3
     seat2: body.press interact 1 0.2 1
     ticks 10
-    seat2: source.contact 1 down 0.7 3 0.74 0 -1 0
+    seat2: source.contact 1 down 0.67 3 0.91 0 -1 0
     ticks 2
-    seat2: source.contact 1 up 0.7 3 0.74 0 -1 0
+    seat2: source.contact 1 up 0.67 3 0.91 0 -1 0
     ticks 3
   }
   expect {
@@ -272,9 +273,9 @@ test "a finger plays tic-tac-toe" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down 0 3 0.04 0 -1 0
+    seat1: source.contact 1 down 0 3 0 0 -1 0
     ticks 2
-    seat1: source.contact 1 up 0 3 0.04 0 -1 0
+    seat1: source.contact 1 up 0 3 0 0 -1 0
     ticks 3
   }
   expect {
@@ -296,14 +297,51 @@ test "NEW GAME from the far chair starts tic-tac-toe afresh" {
     ticks 3
     seat2: body.press interact 1 0.2 1
     ticks 10
-    seat2: source.contact 1 down 0.7 3 0.74 0 -1 0
+    seat2: source.contact 1 down 0.67 3 0.91 0 -1 0
     ticks 2
-    seat2: source.contact 1 up 0.7 3 0.74 0 -1 0
+    seat2: source.contact 1 up 0.67 3 0.91 0 -1 0
     ticks 3
   }
   expect {
     tictactoeGames[0] == 1
     tictactoeMoves[0] == 0
     sum(tictactoeBoardOf0) == 0
+  }
+}
+
+// A player at the side of the table has a console of their own along that edge: the left place's › lies toward -Z.
+test "the left place's player browses from their own console" {
+  when {
+    ticks 3
+    seat2: body.pose 1.7 0 0 90 0 0 1
+    ticks 3
+    seat2: body.press interact 1 0.2 1
+    ticks 10
+    seat2: source.contact 1 down 0.91 3 -0.67 0 -1 0
+    ticks 2
+    seat2: source.contact 1 up 0.91 3 -0.67 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationChairOf0.left == 1
+    gameStationConsoleOf0.left == 1
+    gameStationConsoleOf0.far == 0
+    gameStationBrowse[0] == 1
+  }
+}
+
+// Each player presses only their own console: the near player's finger on the far console presses nothing.
+test "a finger on another place's console presses nothing" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down 0.67 3 0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0.67 3 0.91 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 0
+    gameStationConsoleOf0.near == 1
   }
 }

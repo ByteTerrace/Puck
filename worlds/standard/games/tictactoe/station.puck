@@ -15,7 +15,8 @@
 // station shows tic-tac-toe and swaps for a blank one otherwise. Its cells run row by row from the near chair's top left
 // (rules.puck's keys): each is two paints, its fill and its mark, reading a member of a family a station keyed by cell,
 // which the rules rewrite only when what it shows changes. A seated chair's cursor lights its cell (the far chair's in the
-// rival's colour), and a won line lights in the winner's colour. A score line runs along each chair's edge.
+// rival's colour), and a won line lights in the winner's colour. A score line lies inboard of each seated player's
+// console (gameStationPlaceLine).
 //
 // A pick on a cell claims it on the chair's turn, and with no pointer on the board claims the cursor's cell; the keys
 // step the cursor. Once the game is decided a pick starts the next, and NEW GAME starts one at any time; the mark that
@@ -36,8 +37,8 @@ let tictactoeStationSkin = 0.0005
 let tictactoeStationLift = (gameStationSurface + 0.0007)
 let tictactoeStationTop = (tictactoeStationLift + tictactoeStationSkin)
 // The score lines' strips, between the board and each edge of the board area.
-let tictactoeStationNearScore = { x0: -0.6, x1: 0.6, z0: -0.585, z1: -0.535 }
-let tictactoeStationFarScore = { x0: -0.6, x1: 0.6, z0: 0.6, z1: 0.65 }
+let tictactoeStationNearScore = gameStationNearLine
+let tictactoeStationFarScore = gameStationFarLine
 
 // A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them.
 function tictactoeStationCellAt(k) = [
@@ -46,7 +47,7 @@ function tictactoeStationCellAt(k) = [
 ]
 
 // The board's look, in the station's family (gameStationLook): a cell's fill at rest, under each chair's cursor and on a
-// won line; each mark's ink; the score lines; the grid.
+// won line; each mark's ink; the grid.
 let tictactoeStationLook = {
   glass: gameStationLook.glass
   cell: "#123A40"
@@ -55,7 +56,6 @@ let tictactoeStationLook = {
   won: "#8A6A1E"
   x: gameStationLook.cursor
   o: gameStationLook.rival
-  score: gameStationLook.status
   lines: gameStationLook.title
 }
 // The fill codes the rules write, which key `tictactoeStationInks`.
@@ -116,7 +116,7 @@ template tictactoeStationPrototype(station, index, look = tictactoeStationLook) 
                 ],
                 gameStationHalfOf(tictactoeStationNearScore),
                 tictactoeStationScore(index),
-                look.score,
+                gameStationLineInk(index, gameStationPlaces[0]),
                 0.03
               )
             ]
@@ -131,7 +131,7 @@ template tictactoeStationPrototype(station, index, look = tictactoeStationLook) 
                 ],
                 gameStationHalfOf(tictactoeStationFarScore),
                 tictactoeStationScore(index),
-                look.score,
+                gameStationLineInk(index, gameStationPlaces[2]),
                 0.03,
                 "center",
                 displayReadingFar
@@ -148,7 +148,10 @@ template tictactoeStationPrototype(station, index, look = tictactoeStationLook) 
           scale [wide, tictactoeStationSkin, (tictactoeStationCell / 2)]
         }
       }
-      for (strip, s) in [tictactoeStationNearScore, tictactoeStationFarScore] {
+      for (strip, s) in [
+        gameStationLineSpan(tictactoeStationNearScore, tictactoeStationBoard.z0)
+        gameStationLineSpan(tictactoeStationFarScore, tictactoeStationBoard.z1)
+      ] {
         shape Box $"score-{s}" {
           material: 3 + s
           position [gameStationMid(strip)[0], tictactoeStationLift, gameStationMid(strip)[1]]
@@ -284,7 +287,7 @@ template tictactoeStationRules(game) {
     tictactoeAsk[$member] += 1
   }
 
-  for chair in gameStationChairs {
+  for chair in gameStationDuel {
     let mark = (chair.name == "near") ? 1 : 2
 
     // A step moves the chair's cursor a cell in its own frame. The step's grid counts from the near chair's right and

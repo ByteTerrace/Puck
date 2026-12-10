@@ -1616,6 +1616,17 @@ the build, since its decision 2 is a trust boundary.
   split-screen viewers ([worlds](../architecture/worlds.md#observation-and-display)):
   each viewport needs its own screen destination, with the memo's decision 3
   seat mask as input. This is the work's home until the panes packet takes it.
+- [high] The authority's own process presents its full state to every local
+  seat: the deal's per-reader disclosure (`WorldPlacementDeal`, through
+  `WorldStateDisclosure.Disclose`) reaches the wire and a seat's console but no
+  local view, so at the game station every Crazy Eights hand, the computers'
+  and a remote player's alike, draws face up on the hosting machine
+  (`worlds/standard/games/cards/crazy-eights-station.puck`'s hidden racks). Each
+  local view needs the disclosure its seat reads, as a remote seat already gets;
+  the same view-scoped reading would let a holographic prompt show only to the
+  player it serves (the game station's SELECT A GAME plates, which the other
+  seated players now see edge-on). The draw-audience tags
+  (`SdfMeshAudience`) already separate what one residency shows each view.
 - The fixed CPU cost per view is [the CPU frame](#the-cpu-frame)'s.
 
 ### The debug world at MMO scale
@@ -3210,6 +3221,14 @@ caldera water's first proof, then the per-milestone review across every place.
   tiers (`sdfGlyph`: a tier whose cell cannot hold a glyph's strokes leaves it
   out): a plaque read from far off now shows its face blank until its finer
   tier lands, where it showed dark bars.
+- [medium] A wrapped text paint (`wrap: true`) draws the first fifteen or so
+  glyphs of its first line slanted, as if italic, and the rest upright, whatever
+  the words: a game station's description wrapped over two lines showed it on
+  "The classic game", "The classic solitaire." and "Fill the grid so". The
+  station now breaks its descriptions with a line feed instead.
+- [low] A text paint's glyphs carry faint dotted vertical hairlines at the right
+  edge of some letters (S, E, L and T of the game station's SELECT A GAME plate,
+  close up from the chair).
 The bar and its judging are in
 [the art README](../game/art/README.md#the-visual-bar).
 
@@ -4472,6 +4491,13 @@ The edit loop:
   the chess board's squares (`chessStationBoardInkOf0`, the bare glass's ink in
   state) drew lit under tic-tac-toe; a fresh boot drew them bare. Seed a rebaked
   paint from the mirror's current cell, not the document's initial value.
+- [medium] A reload that changes a prototype a placement wears through
+  `respond` leaves the placement showing the old prototype until its condition
+  switches it away and back: a game station's console
+  (`<id>-console-<place>-choose`, worn while `gameStationConsoleOf` reads 1)
+  kept its old prompt plate after `worlds/standard/game-station.puck` moved it,
+  and showed the new one only once its player stood up and sat down again.
+  Re-stamp a responded placement whose current prototype changed.
 - [medium] `puck decompile` writes a palette's `shade` as its table key
   (`shade: "program/<hash>"`, PUCK126), and `world.save` prints rows through
   the same `WorldDecompiler`; [iteration](iteration.md)'s step 8 fixes it.
@@ -5281,6 +5307,18 @@ bodies, judges the game from where they settle and releases them when the game
 changes or ends ([decision](../decisions/play.md)); rules, physical reading,
 geometry, the holodeck pool and the station shell are each usable alone.
 
+- [high] Crazy Eights for four players: the table now seats a player at each
+  edge (`gameStationPlaces`), but Crazy Eights seats only the near and far
+  places (`eightsChairs`, SOUTH and NORTH), so a player at the left or right
+  place watches while the computer plays WEST and EAST. Seat the left place as
+  WEST and the right as EAST, each with its cursor, its raised rack and its
+  score line, the computer playing any seat whose chair stands empty.
+- [high] Open and hidden hands (the owner's ruling, game-station.md): seeing the
+  computer's hands helps a player learning, and the competitive game deals
+  every hand but your own face down. Make it a table choice on each seated
+  player's console: open hands deal the computer seats' cards face up for every
+  reader; hidden hands deal them as backs, for a local view as for a remote one,
+  which needs [the per-seat local disclosure](#a-multi-seat-client).
 - [high] Physical cards on the holodeck: the 52 cards are a pool
   (`cardStationPool`, the station's deck patience and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
   graph. Make them rigid card bodies that stack, are picked up, flipped, set

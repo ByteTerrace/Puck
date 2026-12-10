@@ -506,6 +506,7 @@ template crazyEightsGame(players = 4) {
   for s in range(1, players + 1) {
     rule $"crazy-eights-count-{s}" {
       forEach: $"crazyEightsHand{s}Of"
+      mode: Edge
       when (crazyEightsTable[$member] == 1 and
         crazyEightsStage[$member] == 4 and
         crazyEightsCounted[$member] == 0 and

@@ -354,7 +354,7 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     sudokuStationAsk(action: sudokuActions.deal)
   }
 
-  for chair in gameStationChairs {
+  for chair in gameStationDuel {
     // A step moves the chair's cursor a cell in its own frame. The step's grid counts from the near chair's right and
     // nearest row (contexts/tabletop.puck's), the board's cells from its top left, so a cell `k` is the step's `80 - k`.
     rule $"sudoku-station-step-{chair.name}" {

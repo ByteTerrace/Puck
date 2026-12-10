@@ -465,9 +465,10 @@ prototype per hold. The debug world's gallery climbs one with `climbAction` (`..
 `game-station.puck` is a station whose table's top is one glass display that plays a catalog of games, one at a time, as
 a display station shows a catalog of shapes: the table in the display stations' family, its glass panels, the chooser
 (a holotable: the browsed game's emblem turning as a hologram over a projector ring, each catalog row naming its
-`emblem` prototype and `blurb`, with ‹, PLAY and › along each chair's edge), GAMES and NEW GAME along each chair's
-edge while a game is shown, the `station.game` and `station.games` mailboxes, the status line for each chair, the
-board engage with two chairs and the pick grid, each chair's presses packed into one cell, every press taken alike
+`emblem` prototype and `description`), a console for each of the table's four places worn only while a player sits
+there (‹, PLAY and › with the description and a SELECT A GAME plate facing the chair while choosing, GAMES, NEW GAME,
+the game's title and its status line while a game is shown), the `station.game` and `station.games` mailboxes, the
+board engage with four chairs and the pick grid, each place's presses packed into one cell, every press taken alike
 from the pick button at the pointer and from a finger or pen on the glass (the tabletop's own contact sweep,
 `contact(each, cell)` and `contact(each, side)`), the hologram's pieces (`gameStationHoloCard`, `gameStationHoloBar`,
 `gameStationHoloRing`, `gameStationHoloPip`) a game's emblem is drawn with, glass paints (`displayFill`, `displayRing`, `displayText`,

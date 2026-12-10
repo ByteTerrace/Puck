@@ -28,12 +28,12 @@ schedule {
     { tick: 5, principal: "seat1", command: "body.press interact" }
     { tick: 5, principal: "seat2", command: "body.press interact 1 0.2 1" }
     { tick: 10, principal: "seat1", command: "source.pointer.direction 0 -1 0" }
-    { tick: 10, principal: "seat1", command: "source.pointer.origin -0.7 3 -0.7" }
+    { tick: 10, principal: "seat1", command: "source.pointer.origin -0.67 3 -0.91" }
     { tick: 12, principal: "seat1", command: "body.press confirm" }
     { tick: 15, principal: "seat1", command: "body.press confirm" }
     { tick: 18, principal: "seat1", command: "body.press confirm" }
     { tick: 21, principal: "seat1", command: "body.press confirm" }
-    { tick: 23, principal: "seat1", command: "source.pointer.origin 0 3 -0.7" }
+    { tick: 23, principal: "seat1", command: "source.pointer.origin 0 3 -0.91" }
     { tick: 25, principal: "seat1", command: "body.press confirm" }
     { tick: 34, principal: "seat1", command: "source.pointer.origin 0 3 0.3" }
     { tick: 120, principal: "seat2", command: "world.state crazyEightsHand1Of0" }

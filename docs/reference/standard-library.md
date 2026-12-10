@@ -527,18 +527,21 @@ Values: `freeCameraBodies`.
 | `gameStationRow(cell)` |  |
 | `gameStationCellX(cell)` |  |
 | `gameStationCellZ(cell)` |  |
+| `gameStationPlaceTurn(place)` | The rotation that turns the near place's frame into a place's, about the glass's middle. |
+| `gameStationPlaceReading(place)` | The rotation that lays a paint on the glass read from a place, in the glass's own frame. |
+| `gameStationPlacePoint(place, a, d, height = gameStationSurface)` | The point of the glass 'a' toward a place's player's left of the line from them to the middle and 'd' out from the middle toward them, in the station's frame at 'height' over its placement. |
 | `gameStationSlotA0(slot)` |  |
 | `gameStationSlotA1(slot)` |  |
-| `gameStationSlotRect(chair, slot)` |  |
 | `gameStationPipAt(pip, count)` |  |
-| `gameStationStripAt(z)` | The strip a point 'z' away lies on: the near chair's side (0), the far chair's (2), or the board area (-1). |
-| `gameStationSlotAt(a)` | The slot a point 'a' toward its strip's player's left lies in, or -1 in a gap. |
-| `gameStationReach(x, z, cx, cz)` | The squared distance from a point 'x' across and 'z' away to the point '(cx, cz)' of the glass. |
+| `gameStationBandAt(x, z)` | The place whose band a point 'x' across and 'z' away lies in (its side), -1 in the board area and -2 in a corner. |
+| `gameStationAlong(side, x, z)` | How far a point 'x' across and 'z' away lies toward the left of the player on side 'side'. |
+| `gameStationSlotAt(a)` | The slot a point 'a' toward its console's player's left lies in, or -1 in a gap. |
+| `gameStationDistance(x, z, cx, cz)` | The squared distance from a point 'x' across and 'z' away to the point '(cx, cz)' of the glass. |
 | `gameStationPips(count)` | The pips a station's rules hit-test for 'count' games, each '{ x, z, code }': its centre on the glass and its target. |
-| `gameStationTargetAt(cell, x, z, choosing, pip)` | What a press on the cell whose centre is 'x' across and 'z' away lands on ('cell' -1 for none), while the station is 'choosing' or playing; 'pip' is the target of the pip it lands on, or the board area's. |
-| `gameStationSlid(from, to)` | How far a press slid between two cells, in whole cells: along the larger of its two axes, and across toward the right of the chair on side 'side' (negative toward its left). |
+| `gameStationTargetAt(cell, x, z, band, slot, choosing, pip)` | What a press on the cell whose centre is 'x' across and 'z' away lands on ('cell' -1 for none), 'band' the place whose band the cell lies in (gameStationBandAt), while the station is 'choosing' or playing; 'slot' is the slot it lands on in that band and 'pip' the target of the pip it lands on, or the board area's. |
+| `gameStationSlid(from, to)` | How far a press slid between two cells, in whole cells: along the larger of its two axes, and across toward the right of the player on side 'side' (negative toward their left). |
 | `gameStationRightward(from, to, side)` |  |
-| `gameStationFresh(station)` | Either chair of the station keyed 'station' (a sweep's '$member' or '$each') asked for a new game this tick. |
+| `gameStationFresh(station)` | A player at any place of the station keyed 'station' (a sweep's '$member' or '$each') asked for a new game this tick. |
 | `gameStationHoloAt(p, lean)` | A point and a rotation of an emblem drawn upright, laid back 'lean' degrees about the emblem's middle. |
 | `gameStationHoloTurn(q, lean)` |  |
 | `gameStationHoloCard(name, at, q = [0, 0, 0, 1], half = [0.06, 0.085], lean = gameStationHoloLie)` | The pieces an emblem is drawn with, each at 'at' and turned by 'q' in the emblem's upright frame (+Y up, its face toward -Z), then laid back 'lean' degrees (gameStationHoloLie unless given, as a flat emblem lies; 0 stands it): a card, a slab of the hologram's glass 'half' across and up with a bright rim; a bar, a box of 'half' extents; a ring 'radius' across, its stroke 'width' of its radius; and a diamond pip 'size' across. |
@@ -551,8 +554,9 @@ Values: `freeCameraBodies`.
 | `gameStationWorld(station, x, z)` | A point of the station's frame on its glass, in the world: 'x' across and 'z' away. |
 | `gameStationMid(rect)` |  |
 | `gameStationHalfOf(rect)` |  |
-| `gameStationChairAt(station, chair)` |  |
-| `gameStationChairYaw(station, chair)` |  |
+| `gameStationPlaceNamed(name)` |  |
+| `gameStationChairAt(station, name)` |  |
+| `gameStationChairYaw(station, name)` |  |
 | `gameStationControls(stations)` | The subjects a world's visitors need Control over to sit at 'stations' ('visitorAdmissionRow''s 'controls'). |
 | `gameStationReading(station, reading = displayReading)` |  |
 | `displayFill(at, half, color, round = 0, rotation = displayReading)` | A filled rectangle on a level glass, centred at the world point 'at', 'half' its half extents across and away, laid by 'rotation' (a glass's reading). |
@@ -560,27 +564,40 @@ Values: `freeCameraBodies`.
 | `displayText(at, half, template, ink, em, align = "center", rotation = displayReading)` | Lettering on a level glass, read from its -Z edge (or 'rotation''s): 'half' is the box it fits, across and away, and a line of capitals stands centred on the box's middle. |
 | `gameStationFill(station, rect, color, round = 0, lift = 0)` | A rectangle of the station's frame filled on its glass at 'lift' over it, and lettering on one, read from the near chair or 'reading''s. |
 | `gameStationText(station, rect, template, ink, em, align = "center", reading = displayReading, lift = 0)` |  |
-| `gameStationButton(rect)` | A slot's button inset a centimetre from its rectangle, so neighbouring buttons stand apart. |
-| `gameStationStripPaints(station, index, chair, look)` | A chair's strip while a game is shown: GAMES at the player's left, NEW GAME at their right, each a filled button with its lettering, and the status line between them. |
-| `gameStationTable(panels, base = 0)` | The table: a thick cream cap bevelled at its rim with the glass set in it, a glowing line in the shadow under the cap's lip, an ochre apron with a teal seam, a brass rail along each chair's edge where a hand rests, and a cream column on a teal foot, as the display plinth is built. |
-| `gameStationPanels(station, index, look, boardPanels)` | The glass's panels: the near strip, the far strip, then the board area split along +Z so no panel carries more paints than a palette slot draws. |
+| `gameStationPlaceAt(station, place, rect, lift)` | The paints of a place's frame: a rectangle '{ a0, a1, d0, d1 }', 'a' toward the place's player's left and 'd' out from the middle toward them, filled, outlined or lettered on the glass at 'lift' over it and read from the place. |
+| `gameStationPlaceHalf(rect)` |  |
+| `gameStationPlaceFill(station, place, rect, color, round, lift)` |  |
+| `gameStationPlaceRing(station, place, rect, color, stroke, round, lift)` |  |
+| `gameStationPlaceText(station, place, rect, template, ink, em, lift, align = "center", block = false)` |  |
+| `gameStationPlaceLine(station, place, template, ink, em = 0.024)` |  |
+| `gameStationLineInk(index, place)` | The ink that shows a place's line only while a player sits at the place (gameStationLineInkOf), for a game whose own creation is worn only while it is shown. |
+| `gameStationLineSpan(line, z)` | The skin a game's own creation carries such a line on: the line's rectangle stretched to the board's edge at 'z', one sheet with the board's skins, since a thin strip standing apart from them can be lost from the creation's bake. |
+| `gameStationSlotWell(slot)` |  |
+| `gameStationConsoleFrame(station, place, look, lift)` |  |
+| `gameStationConsoleButton(station, place, slot, ink, lift)` | A button in a slot's well: the well filled in 'ink', its rim in the place's ink. |
+| `gameStationPlayConsole(station, index, place, look, lift)` | A place's console while a game is shown: GAMES at the player's left, NEW GAME at their right, the game's title as the header and the status line under it, lit. |
+| `gameStationTable(panels, base = 0)` | The table: a thick cream cap bevelled at its rim with the glass set in it, a glowing line in the shadow under the cap's lip, an ochre apron with a teal seam, a brass rail along each edge where a hand rests, and a cream column on a teal foot, as the display plinth is built. |
+| `gameStationPanels(boardPanels)` | The board area's panels: the board area split along +Z so no panel carries more paints than a palette slot draws. |
 | `gameStationBoardPanels(edges, paints)` | The board area's panels for every game a station shows: the board area split along +Z at 'edges' (its near edge first, its far edge last), each band a panel across the glass's whole width holding the paints whose centre lies in it. |
-| `gameStationChooserStrip(station, index, chair, look, lift)` | The chooser's lettering and buttons on a chair's strip: ‹ and › at the player's left and right, PLAY and the browsed game's title on the middle button. |
-| `gameStationChevron(station, rect, chair, pointing, ink, lift)` | A chevron on a chair's button 'rect', read from the chair: ‹ where 'pointing' is 1 and › where it is -1. |
-| `gameStationChevronArm(station, rect, chair, pointing, arm, ink, lift)` | One arm of a chevron: the upper where 'arm' is 1 and the lower where it is -1. |
-| `gameStationChevronSize(rect)` | A chevron's size on the button 'rect': 0.55 of the button's half depth. |
-| `gameStationChooserBoard(station, index, count, look, lift)` | The chooser's board area: the projector's ring and its glowing core, a pip for each game in its ink (the browsed game's lit), and the browsed game's blurb by each chair, read from it. |
-| `gameStationPrototype(station, index, catalog, boardPanels = [], look = gameStationLook, holo = gameStationHoloLook)` | The station's prototypes, '<id>-table', the table with its glass, and '<id>-chooser', what the glass shows while the station is choosing. |
-| `gameStationChooser(station, index, count, look, holo)` | What the glass shows while the station is choosing, '<id>-chooser', in the station's frame: a skin a millimetre over the whole glass, its strips and board area each a panel of paints, the beam rising from the projector's ring to the hologram, and the SELECT GAME sign hanging over it, a dark pane read from either chair with a bright rim. |
+| `gameStationChooseConsole(station, index, place, look, lift)` | A place's console while the station is choosing: ‹ at the player's left and › at their right, and between them PLAY and the browsed game's title on a lit button. |
+| `gameStationDescriptionPaints(station, index, place, look, lift)` |  |
+| `gameStationChevron(station, place, rect, pointing, ink, lift)` | A chevron on a button 'rect' of a place's frame, read from the place: ‹ where 'pointing' is 1 and › where it is -1. |
+| `gameStationChevronArm(station, place, rect, pointing, arm, ink, lift)` | One arm of a chevron: the upper where 'arm' is 1 and the lower where it is -1. |
+| `gameStationChevronSize(rect)` | A chevron's size on the button 'rect': 0.75 of the button's half depth. |
+| `gameStationChooserBoard(station, index, count, look, lift)` | The chooser's board area: the projector's ring and its glowing core, and a pip for each game in its ink (the browsed game's lit). |
+| `gameStationPrototype(station, index, catalog, boardPanels = [], look = gameStationLook, holo = gameStationHoloLook)` | The station's prototypes: '<id>-table', the table with its glass; '<id>-chooser', what the board area shows while the station is choosing; and for each place '<id>-console-<place>-choose' and '<id>-console-<place>-play', the console a seated player has while the station is choosing and while it shows a game. |
+| `gameStationChooser(station, index, count, look, holo)` | What the board area shows while the station is choosing, '<id>-chooser', in the station's frame: a skin over the board area carrying the projector's paints, and the beam rising from the projector's ring to the hologram. |
+| `gameStationPromptTurn(place)` |  |
+| `gameStationConsole(station, index, place, look, holo)` | A place's two consoles, '<id>-console-<place>-choose' and '<id>-console-<place>-play', each a skin over the place's band carrying its paints; while choosing, a second skin over the glass inboard of the band carries the browsed game's description, and the prompt hangs over the hologram facing the place's chair. |
 | `gameStationPrototypes()` | What every world standing stations expands once in its prototypes: the creation a chooser or a hologram wears while it shows nothing. |
-| `gameStationPlacement(station, index, catalog)` | The station's placements: the table, solid, carrying its pick grid (its member of 'gameStationCells', at its place in the list, 'index') as a board two chairs sit at; the chooser over its glass, worn while the station is choosing; and the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is choosing ('gameStationHolo'). |
+| `gameStationPlacement(station, index, catalog)` | The station's placements: the table, solid, carrying its pick grid (its member of 'gameStationCells', at its place in the list, 'index') as a board a chair at each place sits at; the chooser over its glass, worn while the station is choosing; the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is choosing ('gameStationHolo'); and each place's console, worn while a player sits there ('gameStationConsoleOf'). |
 | `gameStationState(stations, catalog, start = -1, look = gameStationLook)` | The stations' state, inside the world's 'state.world' block: what their paints, the console and their rules read, every row a cell a station or a family a member a station, each at the station's place in 'stations'. |
 | `gameStationWord(cells, side)` | The buttons the holder of the chair on side 'side' of the board 'cells' holds past half way this tick, one bit each; none while the chair stands empty. |
 | `gameStationRules(stations, catalog)` | The stations' rules, one set for every station at the world's top level, in the order a tick runs them: whether each chair is held; each chair's buttons and pointer, whose pick button posts the press it makes; each station's touches, which post a finger's or a pen's press to the chair of the player who made it; each chair's press, which acts on what it went down and lifted on; the keys that browse; the mailboxes; and what follows the station's game and browsing. |
 | `gameStationTokenBlank(id)` | A creation that shows nothing: a millimetre box under its origin, inside the table's cap, for a placement a game needs (a board's anchor) but draws none. |
 | `gameStationCommands(stations, catalog)` | 'station.game <station> <game>' plays a game on a station, as PLAY does, and 'station.games <station>' goes back to choosing, as GAMES does: the station is its place in the world's list, 0 for the first, as every station command names it. |
 
-Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationCell`, `gameStationColumns`, `gameStationRows`, `displayReading`, `displayReadingFar`, `gameStationChairs`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationSignLift`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationChevronReach`, `gameStationChevronStroke`.
+Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationReach`, `gameStationBand`, `gameStationInner`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationColumns`, `gameStationRows`, `gameStationCell`, `displayReading`, `displayReadingFar`, `gameStationPlaces`, `gameStationDuel`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationLineRect`, `gameStationNearLine`, `gameStationFarLine`, `gameStationConsoleRect`, `gameStationBracket`, `gameStationRule`, `gameStationConsoleHeader`, `gameStationConsoleMain`, `gameStationDescriptionRect`, `gameStationChevronReach`, `gameStationChevronStroke`, `gameStationSkin`, `gameStationSkinLift`, `gameStationConsoleLift`, `gameStationPromptOut`, `gameStationPromptLift`, `gameStationPromptHalf`, `gameStationPromptDepth`, `gameStationEyeOut`, `gameStationEyeHeight`, `gameStationPromptLean`.
 
 ## games/cards/crazy-eights-station.puck
 
@@ -603,7 +620,7 @@ Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStatio
 | `crazyEightsStationCommands(stations)` | The console's commands over every station's game: a seat's play, suit, draw and pass, the next hand and a new match. |
 | `crazyEightsStationRules(game)` | The stations' own Crazy Eights rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
 
-Values: `eightsSeatNames`, `eightsSuitNames`, `eightsChairs`, `eightsRacks`, `eightsRackScale`, `eightsRackHalfTall`, `eightsRackRise`, `eightsLayer`, `eightsPlaces`, `eightsPlaceStep`, `eightsRackHalf`, `eightsLiftRise`, `eightsLiftToward`, `eightsKeys`, `eightsReach`, `eightsDiscardAt`, `eightsStockAt`, `eightsStockSlot`, `eightsMarkSlot`, `eightsAwaySlot`, `eightsLineTexts`, `eightsHoloRows`.
+Values: `eightsSeatNames`, `eightsSuitNames`, `eightsChairs`, `eightsRackOut`, `eightsRacks`, `eightsRackScale`, `eightsRackHalfTall`, `eightsRackRise`, `eightsLayer`, `eightsPlaces`, `eightsPlaceStep`, `eightsRackHalf`, `eightsLiftRise`, `eightsLiftToward`, `eightsKeys`, `eightsReach`, `eightsDiscardAt`, `eightsStockAt`, `eightsStockSlot`, `eightsMarkSlot`, `eightsAwaySlot`, `eightsLineTexts`, `eightsHoloRows`.
 
 ## games/cards/crazy-eights.puck
 
