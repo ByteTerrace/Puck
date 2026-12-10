@@ -203,13 +203,15 @@ template tideUnitRig() {
 // the turf while the game's `tidePicked[body]` row reads 1. Every unit's drivers carry `tideUnitPickedDriver`, so a
 // world that wears these looks declares that row with the other four.
 let tideUnitPickedDriver = { name: "picked", signal: "state.tidePicked.$body", cadence: pi / 2, when ["always"] }
-template tideUnitPickRing(radius) {
+// `rest` is how far under the body it rests and `rise` how far it climbs: a walker's from under the ground to over the
+// turf, a flier's from under the sea's bed to just beneath it in the air.
+template tideUnitPickRing(radius, rest = 0.9, rise = 1.26) {
   shape Torus "pick-ring" {
     material: tideUnitCoral
-    position [0, -0.9, 0]
+    position [0, 0 - rest, 0]
     scale [radius, 0.04, radius]
     slides [
-      { driver: "picked", axis [0, 1, 0], amplitude: 1.26, wave: "sine" }
+      { driver: "picked", axis [0, 1, 0], amplitude: rise, wave: "sine" }
     ]
   }
 }
@@ -1809,7 +1811,8 @@ template tideUnitKiteFan(key, s, spin) {
 }
 
 template tideUnitKiteShapes() {
-  tideUnitPickRing(1.1)
+  // A slide moves a shape four metres at most, which is what lies between the sand under a kite and its belly.
+  tideUnitPickRing(1.1, rest: 4.4, rise: 4)
   // ---- The pod and wing ----
   shape Superellipsoid "pod" {
     material: tideUnitCream

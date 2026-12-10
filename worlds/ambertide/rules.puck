@@ -2099,7 +2099,7 @@ template tidePlay() {
     panels [
       {
         id: "tide-status"
-        rect { x: 0.012, y: 0.02, width: 0.27, height: 0.19 }
+        rect { x: 0.012, y: 0.02, width: 0.29, height: 0.235 }
         layer: Over
         style: Panel
         elements [
@@ -2107,42 +2107,42 @@ template tidePlay() {
             id: "court"
             kind: Text
             style: Primary
-            rect { x: 0.04, y: 0.05, width: 0.92, height: 0.12 }
+            rect { x: 0.04, y: 0.045, width: 0.92, height: 0.097 }
             template: $"{tideCourtNames[1]}    amber {{state.tideStock.1}}"
           }
           {
             id: "tide"
             kind: Text
             style: Accent
-            rect { x: 0.04, y: 0.21, width: 0.92, height: 0.12 }
+            rect { x: 0.04, y: 0.2, width: 0.92, height: 0.097 }
             template: "{state.tideCall}    {state.tideCountdown} s"
           }
           {
             id: "picked"
             kind: Text
             style: Primary
-            rect { x: 0.04, y: 0.37, width: 0.92, height: 0.12 }
+            rect { x: 0.04, y: 0.355, width: 0.92, height: 0.097 }
             template: "Picked {state.tidePicks}"
           }
           {
             id: "works"
             kind: Text
             style: Dim
-            rect { x: 0.04, y: 0.53, width: 0.92, height: 0.12 }
+            rect { x: 0.04, y: 0.51, width: 0.92, height: 0.097 }
             template: "Z gleaner {state.tideQueue1.11}   X lancer {state.tideQueue1.12}   C bulwark {state.tideQueue1.13}"
           }
           {
             id: "wings"
             kind: Text
             style: Dim
-            rect { x: 0.04, y: 0.69, width: 0.92, height: 0.12 }
+            rect { x: 0.04, y: 0.665, width: 0.92, height: 0.097 }
             template: "F kite {state.tideQueue1.14}"
           }
           {
             id: "sites"
             kind: Text
             style: Dim
-            rect { x: 0.04, y: 0.85, width: 0.92, height: 0.12 }
+            rect { x: 0.04, y: 0.82, width: 0.92, height: 0.097 }
             template: "V sentinel 120   B mill 150   then pick a clear site"
           }
         ]
