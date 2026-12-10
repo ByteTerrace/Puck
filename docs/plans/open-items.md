@@ -344,42 +344,34 @@ Ambertide's engine hand-backs, each met while building it:
 - **A change of the program stalls the frame.** A structure that rises or
   falls in Ambertide switches its body's look (`tideDownRig`'s selector,
   `worlds/ambertide/rules.puck`), the stamp pool admits or releases that
-  look's form (`WorldCreationInstances.ReconcileBodies`), every instance
-  after it moves, and the composition builds its program again: 76
-  times by tick 11,700 of `tide.match 7 normal normal`. Each costs the frame
-  thread 50 to 95 ms on the Steam Machine (quiet lease, 1920×1080, windowed
-  Vulkan, the authority in process). Windows with a fight in them read a
-  99th percentile of 25 to 51 ms, a worst frame of 54 to 71 ms and 2 to 7
-  missed refreshes in 600 frames; windows without one read 24 to 26 ms.
-  The parts of one change, each the same whatever the change touched:
-  - 16 ms on average (33 at most) staging every instance row, in each of
-    two frames (`[sdf.pack] long meshes` with 22,000 then 11,000 records
-    changed). The rows do change: a row's identity is its instance's
-    index in the program (`SdfMeshRows.Owner`) and its frame slot, both
-    positional, and the pool emits its rigid templates, which the scatter
-    copies' rows name, after its articulated bodies, so one form coming or
-    going moves every template's instance.
-  - 19 ms dressing (`[sdf.dress] long`), of which `Restart` is 10 to 38
-    (its plan 3 to 17) and the walk of every group 8
-    (`SdfMeshPathBake.TouchAll`).
-  - 14 ms on average emitting the program on the frame thread
-    (`SdfCompositionFrameSource.PrepareCapture`). Ambertide's program is
-    4.3 million words for 690 instances.
-  - A collection of 9 to 14 ms over 10 to 13 MB allocated in the frame.
-  Two directions stay open. Fewer changes: a selector cannot keep the look
-  it replaces resident (`WorldRowSelector.Resident` names looks resident
-  beside each other, not "the look this body wore", so Ambertide's
-  `resident ["tide-none"]` keeps nothing). Cheaper changes: the emit and
-  the plan take the difference between two programs. Slots stand: each
-  registration keeps a seat in the pool's articulated region and each
-  rigid asset one in the catalogue's (`WorldCreationInstances.SeatPool`,
-  `WorldRigidAssets.SeatAssets`), and the regions' capacities grow only
-  geometrically, so a form coming or going moves no other slot and lays
-  out nothing again unless a region grows. Instance indices still move, so
-  the step left is emitting each registration once and keeping it, and it
-  is done when `[sdf.pack] long meshes` reports only the changed body's
-  rows in place of 22,000, with the gallery's bodies still drawn
-  (`world.patrol`).
+  look's form (`WorldCreationInstances.ReconcileBodies`), and the
+  composition builds its program again: 76 times by tick 11,700 of
+  `tide.match 7 normal normal`. A change emits the changed form's segment
+  alone, moves no other instance, material or slot, and has the bake place
+  only the groups it reaches ([the
+  decision](../decisions/rendering.md#a-program-is-composed-from-segments-that-keep-their-seats)).
+  Ambertide has not been read since that was built. Its reading from when
+  each change emitted the whole program, on the Steam Machine (quiet lease,
+  1920×1080, windowed Vulkan, the authority in process), is the one to
+  beat: windows with a fight in them read a 99th percentile of 25 to 51 ms,
+  a worst frame of 54 to 71 ms and 2 to 7 missed refreshes in 600 frames,
+  and windows without one read 24 to 26 ms. It is done when the windows
+  with a fight read as the windows without one, `[sdf.pack] long meshes`
+  reports only the changed body's rows, and the gallery's bodies are still
+  drawn (`world.patrol`). What a change still costs whatever it touched is
+  listed under [other frame-time
+  findings](#other-frame-time-findings). Two parts are Ambertide's own to read:
+  - A collection of 9 to 14 ms over 10 to 13 MB allocated in the frame
+    that carried a change, in the same reading.
+  - Fewer changes: a selector cannot keep the look it replaces resident
+    (`WorldRowSelector.Resident` names looks resident beside each other,
+    not "the look this body wore", so Ambertide's `resident ["tide-none"]`
+    keeps nothing).
+  `worlds/ambertide/rules.puck` does not compile at present: every
+  `tideByLevel(tidePilot[f], l => l.<field>)` refuses with PUCK002 ("A
+  ObjectExpressionNode is not an operand expression", first at
+  `rules.puck(3223,29)`), since the member read is not folded through the
+  conditional of object literals it lands on. The reading waits on that.
   To read it again: boot `worlds/ambertide/ambertide.puck` windowed on
   Vulkan at 1920×1080 for measurement and paused, `world.wait bakes`,
   `tide.match 7 normal normal`, `world.rate resume`, then `world.wait until`
@@ -2122,16 +2114,64 @@ The frame thread's CPU work, largest first:
 - [medium] `PackagesBeginFrame` carries milliseconds of host work
   (`SdfWorldResidency.Capture`, the pack, `StageChangedDraws`): attribute at
   the slow stops, then make each part proportional to change.
-- [medium] A program change emits the whole program on the frame thread
-  (`SdfCompositionFrameSource.CaptureFrame` runs `EmitProgram`): emit on the
-  pool from the delivered definition, then per changed row. A body's form
-  switch (a look switch, or an attachment swap that changes the field)
-  composes it twice: once to admit the new form, and again to release the old
-  one when the new one's meshes land (`WorldCreationInstances.ReconcileBodies`
-  bumping `EmissionRevision`); keeping the old form dormant instead fills the
-  program's word capacity, since a power-suit form is about a quarter of a
-  million words. A colour-only swap already restyles the worn form in place
-  (`Restyles`, `WorldPrototype.FieldKey`) and composes an appearance alone.
+- [medium] A change of the program (a body's form switch, an attachment swap)
+  emits the changed segment alone and has the bake place only the groups it
+  reaches ([the
+  decision](../decisions/rendering.md#a-program-is-composed-from-segments-that-keep-their-seats)).
+  What a change still costs whatever it touched, each read over the switch
+  with `puck bench frames worlds/debug/labs/moth.puck --plan
+  worlds/debug/labs/moth.sweep.json --window` or the attachment lab's plan:
+  - The packed stream shifts. Its tables are laid out from their counts, so
+    a segment that changes size moves the words after it and the upload
+    copies what moved (`SdfProgramDelta.TryRunsFrom`,
+    `SdfWorldResidency.UploadProgram`). Each segment wants its own addressed
+    words.
+  - A slot region that grows emits more than the change. The rigid
+    templates' slots and the screens' follow the pool's articulated region
+    (`WorldCreationInstances.EmitSegments`' `rigidSlot`,
+    `WorldSceneEmitter.EmitSegments`' `screenSlot`), and an emitter whose
+    slot base moved emits every segment again
+    (`SdfCompositionFrameSource.EmitSegments`). Three costs follow. The
+    frames show the last complete frame until the build lands
+    (`SdfCompositionFrameSource.LayoutWaiting`), since the held program
+    reads the old slots. The build plans against the table as the old
+    layout packed it (`StartBuild`'s copy for `SdfMeshPathBake.PlanAhead`),
+    so the frame that adopts it plans every group that reads a moved slot
+    again (`PosesHeld`): one `[sdf.bake] long adoption of changes` of 12 to
+    15 ms over 127 groups at the Moth lab's first switch (RTX 2060, D3D12,
+    no verdict). And the rigid copies' root rows, which follow the program's
+    slots in the table, all move. The capacities are geometric, so it is
+    once per doubling. The fix is one seat space for the composition's
+    slots, which registrations, rigid assets, screens and copy roots hold
+    seats in as segments hold ordinals, so growth moves nothing and no
+    frame waits.
+  - The scene's screens and static placements are one segment
+    (`WorldSceneEmitter.EmitSegments`' `SceneSegment`): a placement's
+    response, a seat's route or the continuum's presentation emits every
+    static placement. A segment per group of placements makes it
+    proportional.
+  - An emitter that names no segment is one segment, emitted whenever its
+    revision moves (`ISdfSceneEmitter.EmitSegments`' default). The seam
+    border (`WorldAdjacencySceneEmitter`) is the one a large world reaches.
+  - A new form's segment is emitted on the frame thread
+    (`SdfCompositionFrameSource.PrepareCapture`); a power-suit form is about
+    a quarter of a million words. Emitting it on the build's worker needs a
+    registration's emission to read nothing the frame thread writes.
+  - An adoption still walks every group for the bake's accounts and the
+    dresser's visit (`SdfMeshPathBake.BeginAccounts`, `SdfMeshPathBake.TouchAll`),
+    and a kept group's GPU batch in flight is dispatched again
+    (`SdfMeshPathBake.CanResume`).
+  - A dynamic group whose material ids moved apart keeps its mesh by a copy
+    made on the frame thread (`SdfMeshPathBake.Renumbers` with
+    `SdfMeshLibrary.TryTake` in `Place`). Seats make it rare; it takes the
+    worker path a renumbering take from the library does (`TakeOnWorker`).
+  - Seats fragment under first-fit: the Moth lab reads two free runs after
+    six switches between three suits. `SdfProgramSegments` bounds the holes
+    by settling the topmost segment; no long run has confirmed the bound
+    with many forms of different sizes.
+  - The pick map names only palette-slot materials
+    (`WorldPickMapBuilder.Materials`), so `world.view.pick` on a derived
+    material answers `materialName=none`.
 - [low] `SdfWorldResidency.EnsureTables` builds on the frame thread
   (unmeasured); `WorldViewGraphHost.CompleteFootprints` and screen binding
   (`WorldScreenDecals.Resolve`, `WorldScreenBinder.TryRippleOf`) run every

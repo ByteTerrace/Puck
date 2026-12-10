@@ -147,6 +147,20 @@ pack (`SdfWorldTables.TryReserveProgram`), and until it stands the frames go on
 carrying the held program with live poses. A refused growth is the reader's
 refusal, never a stall.
 
+**The bake follows the change set.** The mesh bake keeps every group the change
+set does not reach as it stands, and plans and places only the rest
+(`SdfMeshPathBake.Restart`). A placed group takes what the library holds of its
+geometry, or for a dynamic group of its form, without a copy. A mesh's triangles
+carry material ids, so a mesh held under ids that all moved alike (a form
+admitted again at another seat) is drawn at that offset
+(`SdfMeshLibrary.TryTakeCarried`). Only a mesh held under ids that moved apart is
+renumbered by a copy, and never under the gate the frame takes: the build's
+thread makes it ahead of the frame, or a pool worker after it
+(`SdfMeshPathBake.TakeFor`). A geometry's key is hashed in two levels, the
+instruction stream once and each tier's tail over that digest, so asking which
+rung of a group's ladder a store holds reads no instruction
+(`SdfMeshGeometryBuilder.FormAt`).
+
 The packed stream itself still shifts: its tables are laid out from their
 counts, so a segment that changes size moves the words after it, and the upload
 copies what moved. Giving each segment its own addressed words is [open
