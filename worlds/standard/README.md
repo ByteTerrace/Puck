@@ -109,7 +109,7 @@ its palette slots, and the screen brings its geometry, cover, glass, the arm's r
 [companion-roster.puck](companion-roster.puck) is the companions a character keeps, one active at a time:
 `companionRoster(kinds, granted)` keeps them on body registers saved as the character's facts and records, and dresses a
 companion (`companion(roster: true)`) as the active kind. The debug world set's Moth wears all three
-(`../debug/avatars/moth/moth.puck`), and its lab is `../debug/labs/menu.puck`.
+(`../gallery/avatars/moth/moth.puck`), and its lab is `../debug/labs/menu.puck`.
 
 [lockon.puck](lockon.puck) is lock-on targeting: `lockOn(targets)` declares what
 can be targeted (the `lockable` row), the lock and cycle keys, the rules that pick
@@ -268,7 +268,7 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).
 
-The Moth is the debug world's avatar ([`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with three
+The Moth is the gallery's avatar ([`../gallery/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with three
 power suits worn from the equipment kit below; the plain walker (`walker.puck`) is a one-form avatar on the same module.
 
 ## Equipment
@@ -330,7 +330,7 @@ composes, and it depends on nothing outside this package: its controls author th
 resting page (the `on-foot` overlay) every refinement builds on. `walker.puck` is the plain avatar: a capsule that
 walks, runs, jumps and falls, seated through the player module (`player(...)`, one form, no suits). It imports the
 standard and refines it, so a world imports it in the standard's place; an author's own avatar replaces it with a
-contract of its own (the debug world's Moth, [`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)).
+contract of its own (the gallery's Moth, [`../gallery/avatars/moth/`](../gallery/avatars/moth/contract.puck)).
 `collision-policy.puck` holds how bodies meet the world (`bodyCollision`) and the contact and overlap policies a world
 sets beside it; the walker and the debug set both take it rather than writing the block out.
 
@@ -474,7 +474,7 @@ motes settling on (`formDissolve`, `formMaterialize`, paired by `formMotes`), an
 together part by part, each moving part launched off to tumble and bounce off the world's real surfaces or flown in from
 a scattered start to lock into place (`formShed`, `formAssemble`, paired by `formPieces`). Every value is an argument or
 a member an author overrides; the engine plays them (`WorldFormEffects`). The Moth's suits and body
-(`../debug/avatars/moth/moth.puck`) and the holodeck are the worked examples. `formParting` is a net's parting (a net
+(`../gallery/avatars/moth/moth.puck`) and the holodeck are the worked examples. `formParting` is a net's parting (a net
 facet's `opening.effect`): a ring of light that grows out from the opening as the ropes splay, with a few motes rising off
 the strands it crosses, which the engine sweeps over the net's displaced strands.
 

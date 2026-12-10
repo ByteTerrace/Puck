@@ -299,7 +299,8 @@ illustrative. Code, documents and tests name each piece for what it is and does:
 | the action read | the `glance` read: moving, the arm part way up |
 
 The Moth wears it on her left forearm by default, and a player can move it to
-the right (her anatomy keeps its own names, such as `mothWristMount`). Its look
+the right (the power suit's mount is the standard's `suitWristMount`, and her unsuited form keeps her own,
+`mothBodyWristMount`). Its look
 is minimalist and suits the mecha-cartoon style, yet distinctive and full of
 character, as the Pip-Boy is without its clutter. Opening it raises the arm and
 the camera focuses in slightly, tastefully and smoothly animated, in the two

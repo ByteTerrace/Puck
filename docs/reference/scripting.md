@@ -448,19 +448,20 @@ faulting the instance.
 A resolved name lands on its row's document-order ordinal in the world's `channels` section,
 counting from `0`. A row that claims a `ChannelRole` also resolves that role to its ordinal, which
 is how the motion model finds the channel it reads (`RoleChannelOrdinals`); a row that claims no
-role is a composition channel, and a kit's own `Actions` binding decides what it does. The moth
-avatar (`worlds/gallery/avatars/moth/suits.puck`) declares:
+role is a composition channel, and a kit's own `Actions` binding decides what it does. The
+standard's inputs (`worlds/standard/inputs.puck`), which every world seating the standard player
+imports, declare these channels among others, each at its own row's ordinal:
 
-| Ordinal | Channel | Shape | What the host does with `A` |
-|---|---|---|---|
-| `0` | `forward` | `Bipolar` | Drives the `MoveAdvance` role, in the body's heading frame. |
-| `1` | `strafe` | `Bipolar` | Drives the `MoveStrafe` role, in the body's heading frame. |
-| `2` | `turn` | `Bipolar` | Drives the `Turn` role, with no host-side sign flip: the channel's convention is the wire convention. |
-| `3` | `faceX` | `Bipolar` | Drives the `FaceX` role. |
-| `4` | `faceZ` | `Bipolar` | Drives the `FaceZ` role. |
-| `5` | `faceY` | `Bipolar` | Drives the `FaceY` role. |
-| `6` | `jump` | `Binary` | A composition channel the seat's kit binds; pressed when `A == One` this tick. |
-| `7` | `rise` | `Bipolar` | Drives the `MoveUp` role. |
+| Channel | Shape | What the host does with `A` |
+|---|---|---|
+| `forward` | `Bipolar` | Drives the `MoveAdvance` role, in the body's heading frame. |
+| `strafe` | `Bipolar` | Drives the `MoveStrafe` role, in the body's heading frame. |
+| `turn` | `Bipolar` | Drives the `Turn` role, with no host-side sign flip: the channel's convention is the wire convention. |
+| `faceX` | `Bipolar` | Drives the `FaceX` role. |
+| `faceZ` | `Bipolar` | Drives the `FaceZ` role. |
+| `faceY` | `Bipolar` | Drives the `FaceY` role. |
+| `jump` | `Binary` | A composition channel the seat's kit binds; pressed when `A == One` this tick. |
+| `rise` | `Bipolar` | Drives the `MoveUp` role. |
 
 A different world document declares a different table—same resolver class, a different
 `WorldChannelTable` constructor argument.

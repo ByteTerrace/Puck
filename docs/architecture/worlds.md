@@ -209,8 +209,7 @@ the package `worlds/debug/`:
 worlds/debug/
   manifest.json
   debug.puck  garden.puck  quality.puck  skies.puck  shapes.puck  ...
-  avatars/moth/suits.puck
-  fonts/  tunes/  cartridges/<target>/  pipelines/
+  labs/  learning/  tunes/  patches/  cartridges/<target>/
 ```
 
 The manifest (`puck.asset-package.v1`) holds exactly four strings:
