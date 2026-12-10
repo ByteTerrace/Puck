@@ -163,6 +163,9 @@ The `selector` (a `ZoneSelector`) chooses the tokens:
 
 - `count` moves 1 to 4,096 tokens in one transfer, each selected afresh from
   what remains. `Key` and `Slice` move one selection, so their count is 1.
+- A literal `key` must name a token when the source's token domain is full (its
+  seeded cells fill its capacity, so it never gains a key): the world refuses
+  to compile otherwise, since the transfer could only be refused when it runs.
 - `insertFirst: true` puts the tokens at the head of the destination instead of
   the tail. A slice keeps its order either way.
 - A transfer onto its own pile is a reorder: the token moves to the chosen end
