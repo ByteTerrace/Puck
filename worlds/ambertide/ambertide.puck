@@ -7,7 +7,7 @@ schema: "puck.world.definition.v1"
 documentId: "ambertide"
 
 import "set" defaults
-import "../standard/skin"
+import "skin"
 import "../standard/gravity"
 import "../standard/bounds"
 import "../standard/kits"
