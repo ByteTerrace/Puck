@@ -208,7 +208,7 @@ let dz = (z - land.at[1]) in
   power(absolute(((dx * sine(turn * 1rad)) + (dz * cosine(turn * 1rad))) / land.half[1]), 8))
 function shoreOutcrop(land, k, i) = let seed = (k * 64) + i in
 let t = ((i + (0.7 * shoreUnit(seed, 1))) * 2 * pi / shoreOutcropsEach) in
-let p = shoreEdgePoint(land, t) in
+let p = shoreOutlinePoint(land, ((i + (0.7 * shoreUnit(seed, 1))) / shoreOutcropsEach)) in
 let tall = shoreUnit(seed, 2) in
 let height = (0.9 + (1.5 * tall * tall)) in
 {
@@ -230,18 +230,42 @@ let shoreOutcrops = filter(
   ),
   rock => not (shoreNearRamp(rock.at) or shoreInsideAnother(rock))
 )
-// The colonnade: every scarp is faced with standing columns, a metre and a half across and shoulder to shoulder round
-// the headland's outline, each seeded by its place. Most stop a little short of the cap, so the rim steps down to it
-// like organ pipes; a few stand over it as a parapet. Each runs from under the pan to its own top.
-let shoreColumnsEach = 56
+// The colonnade: every scarp is faced with standing columns, a metre and a half across and shoulder to shoulder, each
+// seeded by its place. The first row leans on the scarp just outside the headland's outline: most stop a little short
+// of the cap, so the rim steps down like organ pipes, and a few stand over it as a parapet. A second, lower row stands
+// at every other place out at the scarp's foot. Each runs from under the pan to its own top.
+let shoreColumnsEach = 68
 let shoreColumnRoot = 1.6
-function shoreColumn(land, k, i) = let seed = (k * 977) + i in
-let t = ((i + (0.5 * shoreUnit(seed, 11))) * 2 * pi / shoreColumnsEach) in
-let p = shoreEdgePoint(land, t) in
-let radius = (0.72 + (0.5 * shoreUnit(seed, 12))) in
-let top = (land.top + (1.5 * shoreUnit(seed, 13) * shoreUnit(seed, 14)) - 0.5) in
+// The point a share `s` (0 to 1) of the way round a headland's outline, by distance: the same share of the way round
+// the box of its half-extents, drawn in onto the outline along the line from its middle. Equal steps of `s` stand
+// equally far apart, where equal steps of the outline's own angle crowd into its corners.
+function shoreOutlinePoint(land, s) = let a = land.half[0] in
+let b = land.half[1] in
+let d = (s * 4 * (a + b)) in
+let x = (d < (2 * a)) ? (d - a) : ((d < ((2 * a) + (2 * b))) ? a : ((d < ((4 * a) + (2 * b))) ? (a -
+  (d - (2 * a) - (2 * b))) : (0 - a))) in
+let z = (d < (2 * a)) ? (0 - b) : ((d < ((2 * a) + (2 * b))) ? (d - (2 * a) - b) : ((d < ((4 * a) + (2 * b))) ? b : (b -
+  (d - (4 * a) - (2 * b))))) in
+let norm = power((power(absolute(x / a), 8) + power(absolute(z / b), 8)), 0.125) in
+[
+  (land.at[0] + ((x / norm) * land.cos) + ((z / norm) * land.sin)),
+  (land.at[1] - ((x / norm) * land.sin) + ((z / norm) * land.cos))
+]
+function shoreColumn(land, k, i, row) = let seed = (k * 977) + i + (row * 4001) in
+let edge = shoreOutlinePoint(land, ((i + (0.5 * shoreUnit(seed, 11))) / shoreColumnsEach)) in
+let radius = (0.6 + (0.4 * shoreUnit(seed, 12))) in
+// Out from the outline along the line from the headland's middle: the first row leans on the scarp, the second stands
+// at its foot.
+let reach = hypotenuse((edge[0] - land.at[0]), (edge[1] - land.at[1])) in
+let out = ((0.8 + (1.5 * row)) * radius) in
+let p = [
+  (edge[0] + ((edge[0] - land.at[0]) / reach * out)),
+  (edge[1] + ((edge[1] - land.at[1]) / reach * out))
+] in
+let top = (row == 0) ? (land.top + (1.5 * shoreUnit(seed, 13) * shoreUnit(seed, 14)) - 0.6) : (0.7 +
+  ((land.top - 1.2) * shoreUnit(seed, 13))) in
 {
-  label: $"{land.label}-column-{i}"
+  label: $"{land.label}-column-{row}-{i}"
   land: land.label
   group: (k + 1)
   at: p
@@ -252,7 +276,11 @@ let top = (land.top + (1.5 * shoreUnit(seed, 13) * shoreUnit(seed, 14)) - 0.5) i
 let shoreColumns = filter(
   flatMap(
     range(0, length(shoreHeadlands)),
-    k => map(range(0, shoreColumnsEach), i => shoreColumn(shoreHeadlands[k], k, i))
+    k => concat(
+      map(range(0, shoreColumnsEach), i => shoreColumn(shoreHeadlands[k], k, i, 0)),
+      // Every other place carries a second, lower column out at the scarp's foot.
+      map(filter(range(0, shoreColumnsEach), i => floorModulo(i, 2) == 1), i => shoreColumn(shoreHeadlands[k], k, i, 1))
+    )
   ),
   rock => not (shoreNearRamp(rock.at) or shoreInsideAnother(rock))
 )
