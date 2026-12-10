@@ -1,235 +1,182 @@
-// Klondike patience, as rules over piles of cards. A module library over the deck (deck.puck), needing nothing else: a
-// world plays it as cells alone, lays it out with the deck's faces (faces.puck), or plays it beside FreeCell on one table
-// (solitaire.puck) on a game station's glass (station.puck). A world playing it alone expands
+// Klondike, as rules over piles of cards. A module library over the card tables (table.puck), needing nothing else: a
+// world plays it as cells alone, lays it out with the deck's faces (faces.puck), or shows it on a game station's glass
+// (klondike-station.puck). A world playing it alone expands
 //
 //   import "../standard/games/cards/klondike"
 //   state { world { cardDeckState()  klondikeState(count: n) } }
 //   cardPatterns()
 //   klondikeGame()
 //
-// One set of rules plays every table at once, as FreeCell's does: each rule sweeps the tables (`forEach: klondikeTable`,
-// keyed 0, 1, ... by table), a table playing while its cell is 1 and keeping its piles while it is 0 (a collection
-// switching games writes it), every table's state is a cell under its key (`klondikeRequest[$each]`) and every table's
-// piles are the members of pile families (`klondikePile2Of[$each]`), so a change at one table wakes and costs that
-// table's binding alone. The console and the seated player play a table through its mailbox: a request names an
-// `action` (1 deal, 2 move a run from pile `from` to pile `to` led by card `card`, 3 draw from the stock or turn the
-// waste over) and bumps `request`; the door answers `applied`, `result` (1 played, -1 refused) and the rest of the cells
-// below, and the cards follow.
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: klondikeTable`, keyed 0, 1, ... by
+// table), a table playing while its cell is 1 and keeping its piles while it is 0 (a station showing another game writes
+// it), every table's state is a cell under its key (`klondikeStage[$each]`) and every table's piles are the members of
+// pile families (`klondikePile2Of[$each]`), so a change at one table wakes and costs that table's binding alone.
+//
+// A table is the card tables' (table.puck): the shared fields (`klondikeStage`, `klondikeHandNo`, the deal and match
+// requests `klondikeAsk` and `klondikeMatchAsk`, `klondikeWinners`), the one seat's player (`klondikeSeat1Of`), score
+// (`klondikeScore1`) and inbox. The next deal is asked for by bumping `klondikeAsk` (answered in `klondikeAnswered`, with
+// `klondikeAskResult` 1 dealt or -1 refused) at any stage but a deal under way; `klondikeOption` (1 or 3, the draw count)
+// takes effect at the next deal. The seat plays through its sealed inbox (`klondikeAct1Of`): `card`, `from` and `to`
+// together move the run led by `card` from pile `from` to pile `to`, and `draw` draws from the stock or turns the waste
+// over; the rules answer in `result` (1 played, -1 refused) and count the answer in `taken`.
+//
+// `klondikeStage`: 0 waiting for the first deal, 1 gathering the cards, 2 dealing the tableau, 3 playing, 4 won.
 //
 // Piles: 0 stock, 1 waste, 2 to 8 the face-up part of the seven tableau columns, 10 to 13 the foundations (suits 0
-// spades, 1 hearts, 2 clubs, 3 diamonds), and 16 to 22 the face-down part of columns 2 to 8 (column z's at z + 14).
-// Cards are keyed 0 to 51 by suit * 13 + rank - 1. A card's face follows its pile: the stock and the face-down piles
-// hold their cards face down and every other pile face up, so a column turns its next card over by moving it from its
-// face-down pile to its face-up one. A deal gathers every card, shuffles the stock with the seeded stream and deals the
-// tableau face down. `option` (1 or 3, the draw count) takes effect at the next deal.
-import "deck"
+// spades, 1 hearts, 2 clubs, 3 diamonds), and 16 to 22 the face-down part of columns 2 to 8 (column z's at z + 14). Cards
+// are keyed 0 to 51 by suit * 13 + rank - 1. A card lies face down exactly when it is in the stock or a face-down pile,
+// so a column turns its next card over by moving it from its face-down pile to its face-up one. A deal gathers every
+// card, shuffles the stock with the seeded stream and deals the tableau face down, the seven columns a row at a time.
+import "table"
 
-// Each table's mailbox and door, one row a field keyed by table, with the value a table starts at.
-let kdFields = [
-  { name: "Request", value: 0 }
-  { name: "Applied", value: 0 }
-  { name: "Action", value: 0 }
-  { name: "From", value: -1 }
-  { name: "To", value: -1 }
-  { name: "Card", value: -1 }
+// The game's names to the card tables: its rows' prefix and its rules'.
+let klondikeNames = { rows: "klondike", rules: "klondike" }
+
+// The stages a game's own rules add to the card tables' (0 waiting, 1 gathering, 2 dealing).
+let klondikePlaying = 3
+let klondikeWon = 4
+
+// Each table's own fields, beside the card tables' shared ones, with the value a table starts at: the draw count asked
+// for and the one the deal in play uses, the moves and passes over the stock made, and the working rows of a move being
+// judged.
+let klondikeFields = [
   { name: "Option", value: 1 }
   { name: "ActiveOption", value: 1 }
-  { name: "Stage", value: 0 }
-  { name: "Busy", value: 0 }
-  { name: "Status", value: 0 }
-  { name: "Result", value: 0 }
   { name: "Moves", value: 0 }
-  { name: "Score", value: 0 }
   { name: "Passes", value: 0 }
   { name: "SourceOk", value: 0 }
   { name: "TargetOk", value: 0 }
   { name: "RunLength", value: 0 }
-  { name: "Deals", value: 0 }
-  { name: "DealStep", value: 0 }
-  { name: "GatherStep", value: 0 }
-  { name: "DrawLeft", value: 0 }
   { name: "MoveReady", value: 0 }
 ]
 
-// The tableau columns' piles, the foundations, and the zone a column's face-down pile takes.
-let kdColumns = [2, 3, 4, 5, 6, 7, 8]
-let kdFoundations = [10, 11, 12, 13]
-let kdDown = 14
+// The tableau columns' zones and the foundations'.
+let klondikeColumns = [2, 3, 4, 5, 6, 7, 8]
+let klondikeFoundations = [10, 11, 12, 13]
 
-// The deal: card k of the tableau's 28 goes face down to column kdDealTo[k], a row at a time across the columns that
-// still want one (column z takes z - 1).
-let kdDealTo = flatMap(range(0, 7), row => range(row + 2, 9))
+// The deal: card k of the tableau's 28 goes face down to column klondikeDealTo[k] (counted from 0), a row at a time across
+// the columns that still want one (column c takes c + 1), and a last entry no card takes.
+let klondikeDealOrder = concat(flatMap(range(0, 7), row => range(row, 7)), [-1])
 
 // Every pile a rule chooses by number, the zone table each rule below reads: "" at a number no pile takes.
-let kdZones = concat(
+let klondikeZones = concat(
   "klondikeStockOf",
   "klondikeWasteOf",
-  map(kdColumns, z => $"klondikePile{z}Of"),
+  map(klondikeColumns, z => $"klondikePile{z}Of"),
   "",
-  map(kdFoundations, z => $"klondikePile{z}Of"),
+  map(klondikeFoundations, z => $"klondikePile{z}Of"),
   "",
   "",
-  map(kdColumns, z => $"klondikeDown{z}Of")
+  map(klondikeColumns, z => $"klondikeDown{z}Of")
 )
 
-// The piles a deal gathers from, in the order it empties them, the foundations, and the columns' face-down piles.
-let kdGather = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22]
-let kdGatherLast = (length(kdGather) - 1)
-let kdDowns = map(kdColumns, z => z + kdDown)
+// The piles a deal gathers from: the waste, the columns, the foundations, and the columns' face-down piles.
+let klondikeGathered = concat(
+  ["klondikeWasteOf"],
+  map(klondikeColumns, z => $"klondikePile{z}Of"),
+  map(klondikeFoundations, z => $"klondikePile{z}Of"),
+  map(klondikeColumns, z => $"klondikeDown{z}Of")
+)
 
 // The zone table of the piles in `keep` alone: a transfer or a match between piles a table picks live is priced by the
 // dearest pile the table holds, so each rule names only the piles it can choose.
-function kdZonesOf(keep) = map(range(0, length(kdZones)), z => contains(keep, z) ? kdZones[z] : "")
+function klondikeZonesOf(keep) = map(range(0, length(klondikeZones)), z => contains(keep, z) ? klondikeZones[z] : "")
 
-// Whether table `$each` is playing, holds a request its door has not answered, and stands between deals and moves: the
-// gate every request's first rule opens on.
-function klondikeIdle() = (klondikeTable[$each] == 1 and
-  klondikeRequest[$each] != klondikeApplied[$each] and
-  klondikeStage[$each] == 0 and
-  klondikeBusy[$each] == 0)
+// Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won.
+function klondikeBetween(t) = klondikeStage[t] == 0 or klondikeStage[t] == klondikePlaying or klondikeStage[t] == klondikeWon
 
-// Whether table `$each` is idle, its game is on, and its request asks for the action `kind` (1 deal, 2 move, 3 draw).
-function klondikeAsked(kind) = klondikeIdle() and klondikeStatus[$each] == 1 and klondikeAction[$each] == kind
+// Whether table `$each` is playing a deal and its seat's inbox holds a move: a card, the pile it leaves and the pile it
+// goes to.
+function klondikeMoving() = (klondikeTable[$each] == 1 and
+  klondikeStage[$each] == klondikePlaying and
+  klondikeAct1Of[$each].card >= 0 and
+  klondikeAct1Of[$each].from >= 0 and
+  klondikeAct1Of[$each].to >= 0)
+
+// Whether table `$each` is playing a deal and its seat's inbox holds a draw.
+function klondikeDrawing() = (klondikeTable[$each] == 1 and
+  klondikeStage[$each] == klondikePlaying and
+  klondikeAct1Of[$each].draw >= 0)
 
 // Klondike's state for `count` tables, inside the world's `state.world` block beside the deck's (cardDeckState): the
-// tables, each playing from the start unless `playing` is 0; each table's mailbox as one row a field; and each table's
-// piles as pile families.
-template klondikeState(count, playing = 1) {
-  table klondikeTable capacity(count) = map(range(0, count), i => playing)
-  table klondikeDealTo capacity(28) = kdDealTo
+// card tables' rows for one seat with the game's own, and each table's piles as pile families over the shared `cardDeck`.
+// `players` names each table's player by principal ("" for none), a table past its end seating no one.
+template klondikeState(count, players = [], playing = 1) {
+  cardTableState(
+    game: klondikeNames,
+    count: count,
+    seats: 1,
+    fields: klondikeFields,
+    inbox: ["card", "from", "to", "draw"],
+    stock: "public",
+    hand: 0,
+    players: players,
+    computer: false,
+    playing: playing
+  )
+  table klondikeDealTo capacity(length(klondikeDealOrder)) = klondikeDealOrder
 
-  for field in kdFields {
-    table $"klondike{field.name}" capacity(count) = map(range(0, count), i => field.value)
-  }
-
-  pile klondikeStockOf[count] of cardDeck capacity(52) = map(range(0, 52), k => $"{k}")
   pile klondikeWasteOf[count] of cardDeck capacity(24)
-  for z in concat(kdColumns, kdFoundations) {
+  for z in concat(klondikeColumns, klondikeFoundations) {
     pile $"klondikePile{z}Of"[count] of cardDeck capacity(13)
   }
   // Column z's face-down part holds the z - 1 cards the deal leaves it.
-  for z in kdColumns {
+  for z in klondikeColumns {
     pile $"klondikeDown{z}Of"[count] of cardDeck capacity(z - 1)
   }
+}
 
-  // Whether each card lies face down (1), a cell a card in each table's member: the stock and the face-down piles hold
-  // theirs face down and every other pile face up. The rules that turn a card over write it, as they move the card: a
-  // gather and a recycle put it in the stock, a draw and a reveal take it out.
-  table klondikeFaceDownOf[count] capacity(52) = map(range(0, 52), k => 1)
-
-  slot klondikeStream: Int draw(generator: { source: StreamDraw }, timing: Event)
+// What a new deal resets: the draw count in play, the moves and passes made, and the score.
+rule template klondikeDealReset(t, seats) {
+  klondikeActiveOption[t] = (klondikeOption[t] == 3) ? 3 : 1
+  klondikeMoves[t] = 0
+  klondikePasses[t] = 0
+  klondikeScore1[t] = 0
 }
 
 // A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over.
 template klondikeReveal(z) {
   rule $"klondike-reveal-{z}" {
     forEach: klondikeTable
-    zones: kdZonesOf([z, z + kdDown])
     when (klondikeTable[$each] == 1 and
-      klondikeStatus[$each] == 1 and
-      klondikeStage[$each] == 0 and
-      count($zones[z]) == 0 and
-      count($zones[z + kdDown]) > 0)
-    transaction {
-      klondikeFaceDownOf[$each][zone($zones[z + kdDown], last)] = 0
-      transform transfer(from: $zones[z + kdDown], to: $zones[z], selector: Last)
-      klondikeBusy[$each] = 1
-    }
+      klondikeStage[$each] == klondikePlaying and
+      count($"klondikePile{z}Of"[$each]) == 0 and
+      count($"klondikeDown{z}Of"[$each]) > 0)
+    transform transfer(from: $"klondikeDown{z}Of"[$each], to: $"klondikePile{z}Of"[$each], selector: Last)
   }
 }
 
-// The game's rules, once in the world whatever the number of tables. The patterns they match (a pile's length from a
-// card on, and a run down in alternating colours) are the deck's, which the world expands once (cardPatterns).
+// The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what
+// the rules before it wrote this tick. The patterns they match (a pile's length from a card on, and a run down in
+// alternating colours) are the deck's, which the world expands once (cardPatterns).
 template klondikeGame() {
+  cardTableAsk(
+    game: klondikeNames,
+    seats: 1,
+    between: klondikeBetween,
+    over: (t) => klondikeStage[t] == klondikeWon,
+    onDeal: klondikeDealReset
+  )
 
-  rule "klondike-new-deal" {
+  // A deal gathers the cards a few a tick from each pile back into the stock, shuffles it, and deals the tableau's 28
+  // cards face down, a row at a time.
+  cardTableGather(game: klondikeNames, sources: map(klondikeGathered, pile => { pile: pile, also: [] }))
+  cardTableShuffle(game: klondikeNames, seats: 1, hands: false)
+  cardTableDeal(
+    game: klondikeNames,
+    destinations: map(klondikeColumns, z => [$"klondikeDown{z}Of"]),
+    total: (t) => 28,
+    to: (t, dealt) => klondikeDealTo[dealt]
+  )
+  rule "klondike-dealt" {
     forEach: klondikeTable
-    when klondikeIdle() and klondikeAction[$each] == 1 and (klondikeOption[$each] == 1 or klondikeOption[$each] == 3)
-    klondikeActiveOption[$each] = klondikeOption[$each]
-    klondikeStage[$each] = 1
-    klondikeStatus[$each] = 0
-    klondikeResult[$each] = 0
-    klondikeBusy[$each] = 1
-  }
-
-  // A deal gathers the cards a card a tick, pile by pile in kdGather's order: `GatherStep` counts those piles (its zone
-  // table lists them in that order) and moves on when the pile it names is empty.
-  rule "klondike-gather" {
-    forEach: klondikeTable
-    zones: map(kdGather, z => kdZones[z])
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 1 and count($zones[klondikeGatherStep[$each]]) > 0
-    klondikeFaceDownOf[$each][zone($zones[klondikeGatherStep[$each]], first)] = 1
-    draw $zones[klondikeGatherStep[$each]] to klondikeStockOf[$each]
-  }
-
-  rule "klondike-gather-advance" {
-    forEach: klondikeTable
-    zones: map(kdGather, z => kdZones[z])
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 1 and klondikeGatherStep[$each] < kdGatherLast and count(
-        $zones[klondikeGatherStep[$each]]
-      ) == 0
-    klondikeGatherStep[$each] = klondikeGatherStep[$each] + 1
-  }
-
-  rule "klondike-gather-reset" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeGatherStep[$each]
-    klondikeGatherStep[$each] = 0
-  }
-
-  rule "klondike-shuffle" {
-    forEach: klondikeTable
-    when (klondikeTable[$each] == 1 and
-      klondikeStage[$each] == 1 and
-      klondikeGatherStep[$each] == kdGatherLast and
-      count(klondikeStockOf[$each]) == 52)
-    transaction {
-      shuffle klondikeStockOf[$each] with klondikeStream
-      klondikeStage[$each] = 3
-    }
-  }
-
-  // The deal: the tableau's 28 cards, a card a tick, face down.
-  rule "klondike-deal" {
-    forEach: klondikeTable
-    zones: kdZonesOf(kdDowns)
-    local to = klondikeDealTo[klondikeDealStep[$each]] + kdDown
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 3
-    draw klondikeStockOf[$each] to $zones[to]
-  }
-
-  rule "klondike-deal-finish" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 3 and klondikeDealStep[$each] == 27
-    transaction {
-      klondikeStage[$each] = 0
-      klondikeStatus[$each] = 1
-      klondikeMoves[$each] = 0
-      klondikeScore[$each] = 0
-      klondikePasses[$each] = 0
-      klondikeDeals[$each] = klondikeDeals[$each] + 1
-      klondikeResult[$each] = 1
-      klondikeApplied[$each] = klondikeRequest[$each]
-    }
-  }
-
-  // After the deal rules and their finish: a rule sees the cells the rules before it wrote this tick, so the step moves on
-  // only once the card it names has been dealt, and stands at 0 between deals.
-  rule "klondike-deal-advance" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 3
-    klondikeDealStep[$each] = klondikeDealStep[$each] + 1
-  }
-
-  rule "klondike-deal-reset" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeDealStep[$each]
-    klondikeDealStep[$each] = 0
+    when klondikeTable[$each] == 1 and klondikeStage[$each] == 2 and klondikeDealt[$each] == 28
+    klondikeStage[$each] = klondikePlaying
   }
 
   rule "klondike-prepare-move" {
     forEach: klondikeTable
-    when klondikeAsked(2)
+    when klondikeMoving()
     klondikeSourceOk[$each] = 0
     klondikeTargetOk[$each] = 0
     klondikeRunLength[$each] = 0
@@ -239,35 +186,36 @@ template klondikeGame() {
   // and a foundation give up only their last card.
   rule "klondike-source" {
     forEach: klondikeTable
-    when (klondikeAsked(2) and
-      klondikeFrom[$each] >= 2 and
-      klondikeFrom[$each] <= 8 and
-      $zones[klondikeFrom[$each]][klondikeCard[$each]] == 1)
-    zones: kdZonesOf(kdColumns)
-    klondikeSourceOk[$each] = match(cardRun, $zones[klondikeFrom[$each]])[klondikeCard[$each]]
-    klondikeRunLength[$each] = match(cardLength, $zones[klondikeFrom[$each]], prefix)[klondikeCard[$each]]
+    local source = klondikeAct1Of[$each].from
+    local card = klondikeAct1Of[$each].card
+    when klondikeMoving() and source >= 2 and source <= 8 and $zones[source][card] == 1
+    zones: klondikeZonesOf(klondikeColumns)
+    klondikeSourceOk[$each] = match(cardRun, $zones[source])[card]
+    klondikeRunLength[$each] = match(cardLength, $zones[source], prefix)[card]
   }
 
   rule "klondike-source-last" {
     forEach: klondikeTable
-    when (klondikeAsked(2) and
-      (klondikeFrom[$each] == 1 or (klondikeFrom[$each] >= 10 and klondikeFrom[$each] <= 13)) and
-      count($zones[klondikeFrom[$each]]) > 0)
-    zones: kdZonesOf(concat([1], kdFoundations))
-    klondikeSourceOk[$each] = match(cardLength, $zones[klondikeFrom[$each]], prefix)[klondikeCard[$each]] == 1
+    local source = klondikeAct1Of[$each].from
+    local card = klondikeAct1Of[$each].card
+    when klondikeMoving() and (source == 1 or (source >= 10 and source <= 13)) and count($zones[source]) > 0
+    zones: klondikeZonesOf(concat([1], klondikeFoundations))
+    klondikeSourceOk[$each] = match(cardLength, $zones[source], prefix)[card] == 1
     klondikeRunLength[$each] = 1
   }
 
   // A column takes a run on the card one rank above its leading card in the other colour, or a king's run when empty.
   rule "klondike-target" {
     forEach: klondikeTable
-    when klondikeAsked(2) and klondikeSourceOk[$each] == 1 and klondikeTo[$each] >= 2 and klondikeTo[$each] <= 8
-    zones: kdZonesOf(kdColumns)
+    local target = klondikeAct1Of[$each].to
+    local card = klondikeAct1Of[$each].card
+    when klondikeMoving() and klondikeSourceOk[$each] == 1 and target >= 2 and target <= 8
+    zones: klondikeZonesOf(klondikeColumns)
     klondikeTargetOk[$each] = (
-      count($zones[klondikeTo[$each]]) == 0 ? (cardRank[klondikeCard[$each]] == 13) :
+      count($zones[target]) == 0 ? (cardRank[card] == 13) :
       (
-        (cardRank[zone($zones[klondikeTo[$each]], last)] == cardRank[klondikeCard[$each]] + 1) *
-        (cardSuit[zone($zones[klondikeTo[$each]], last)] % 2 != cardSuit[klondikeCard[$each]] % 2)
+        (cardRank[zone($zones[target], last)] == cardRank[card] + 1) *
+        (cardSuit[zone($zones[target], last)] % 2 != cardSuit[card] % 2)
       )
     )
   }
@@ -275,25 +223,27 @@ template klondikeGame() {
   // A foundation takes the next rank of its own suit, one card at a time.
   rule "klondike-target-foundation" {
     forEach: klondikeTable
-    when klondikeAsked(2) and klondikeSourceOk[$each] == 1 and klondikeTo[$each] >= 10 and klondikeTo[$each] <= 13
-    zones: kdZonesOf(kdFoundations)
+    local target = klondikeAct1Of[$each].to
+    local card = klondikeAct1Of[$each].card
+    when klondikeMoving() and klondikeSourceOk[$each] == 1 and target >= 10 and target <= 13
+    zones: klondikeZonesOf(klondikeFoundations)
     klondikeTargetOk[$each] = (
       (klondikeRunLength[$each] == 1) *
-      (cardSuit[klondikeCard[$each]] == klondikeTo[$each] - 10) *
-      (cardRank[klondikeCard[$each]] == count($zones[klondikeTo[$each]]) + 1)
+      (cardSuit[card] == target - 10) *
+      (cardRank[card] == count($zones[target]) + 1)
     )
   }
 
-  // A move is ready when the door is idle on a move request whose run and landing the rules above accepted, between two
+  // A move is ready when the seat's inbox holds a move whose run and landing the rules above accepted, between two
   // different piles.
   rule "klondike-move-ready" {
     forEach: klondikeTable
     mode: Level
     klondikeMoveReady[$each] = (
-      klondikeAsked(2) and
+      klondikeMoving() and
       klondikeSourceOk[$each] == 1 and
       klondikeTargetOk[$each] == 1 and
-      klondikeFrom[$each] != klondikeTo[$each]
+      klondikeAct1Of[$each].from != klondikeAct1Of[$each].to
     )
   }
 
@@ -301,106 +251,98 @@ template klondikeGame() {
   // score rises 10 for a card to a foundation, falls 15 for one taken from it and rises 5 for one from the waste.
   rule "klondike-move" {
     forEach: klondikeTable
-    zones: kdZonesOf(concat([1], kdColumns, kdFoundations))
-    when klondikeMoveReady[$each] == 1 and klondikeRequest[$each] != klondikeApplied[$each]
+    local source = klondikeAct1Of[$each].from
+    local target = klondikeAct1Of[$each].to
+    zones: klondikeZonesOf(concat([1], klondikeColumns, klondikeFoundations))
+    when klondikeMoveReady[$each] == 1 and klondikeMoving()
+    transaction {
+      transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: klondikeAct1Of[$each].card)
+      klondikeMoves[$each] += 1
+      klondikeScore1[$each] = maximum(
+        0,
+        klondikeScore1[$each] + (source >= 10 ? -15 : (target >= 10 ? 10 : (source == 1 ? 5 : 0)))
+      )
+      klondikeAct1Of[$each].card = -1
+      klondikeAct1Of[$each].from = -1
+      klondikeAct1Of[$each].to = -1
+      klondikeAct1Of[$each].result = 1
+      klondikeAct1Of[$each].taken += 1
+    }
+  }
+
+  // A move the rules above did not take is refused.
+  rule "klondike-move-refused" {
+    forEach: klondikeTable
+    when klondikeMoving()
+    klondikeAct1Of[$each].card = -1
+    klondikeAct1Of[$each].from = -1
+    klondikeAct1Of[$each].to = -1
+    klondikeAct1Of[$each].result = -1
+    klondikeAct1Of[$each].taken += 1
+  }
+
+  // A draw turns up as many cards from the stock onto the waste as the deal's draw count allows.
+  rule "klondike-draw" {
+    forEach: klondikeTable
+    when klondikeDrawing() and count(klondikeStockOf[$each]) > 0
+    for i in range(0, 3) {
+      if i < klondikeActiveOption[$each] and count(klondikeStockOf[$each]) > 0 {
+        klondikeWasteOf[$each][zone(klondikeStockOf[$each], first)] = true
+        remove klondikeStockOf[$each][zone(klondikeStockOf[$each], first)]
+      }
+    }
+    klondikeMoves[$each] += 1
+    klondikeAct1Of[$each].draw = -1
+    klondikeAct1Of[$each].result = 1
+    klondikeAct1Of[$each].taken += 1
+  }
+
+  // A draw on a spent stock turns the waste over into it, in the order it was drawn.
+  rule "klondike-recycle" {
+    forEach: klondikeTable
+    when klondikeDrawing() and count(klondikeStockOf[$each]) == 0 and count(klondikeWasteOf[$each]) > 0
     transaction {
       transform transfer(
-        from: $zones[klondikeFrom[$each]],
-        to: $zones[klondikeTo[$each]],
+        from: klondikeWasteOf[$each],
+        to: klondikeStockOf[$each],
         selector: Slice,
-        key: klondikeCard[$each]
+        key: zone(klondikeWasteOf[$each], first)
       )
-      klondikeMoves[$each] = klondikeMoves[$each] + 1
-      klondikeBusy[$each] = 1
-      klondikeScore[$each] = maximum(
-        0,
-        klondikeScore[$each] +
-          (klondikeFrom[$each] >= 10 ? -15 : (klondikeTo[$each] >= 10 ? 10 : (klondikeFrom[$each] == 1 ? 5 : 0)))
-      )
-      klondikeResult[$each] = 1
-      klondikeApplied[$each] = klondikeRequest[$each]
+      klondikePasses[$each] += 1
+      klondikeMoves[$each] += 1
+      klondikeAct1Of[$each].draw = -1
+      klondikeAct1Of[$each].result = 1
+      klondikeAct1Of[$each].taken += 1
     }
   }
 
-  rule "klondike-draw-start" {
+  // A draw with nothing to draw or turn over is refused.
+  rule "klondike-draw-refused" {
     forEach: klondikeTable
-    when klondikeAsked(3) and count(klondikeStockOf[$each]) > 0
-    transaction {
-      klondikeStage[$each] = 4
-      klondikeDrawLeft[$each] = minimum(klondikeActiveOption[$each], count(klondikeStockOf[$each]))
-      klondikeBusy[$each] = 1
-    }
+    when klondikeDrawing()
+    klondikeAct1Of[$each].draw = -1
+    klondikeAct1Of[$each].result = -1
+    klondikeAct1Of[$each].taken += 1
   }
 
-  rule "klondike-draw-card" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 4 and klondikeDrawLeft[$each] > 0
-    transaction {
-      klondikeFaceDownOf[$each][zone(klondikeStockOf[$each], first)] = 0
-      draw klondikeStockOf[$each] to klondikeWasteOf[$each]
-      klondikeDrawLeft[$each] = klondikeDrawLeft[$each] - 1
-    }
-  }
-
-  rule "klondike-draw-finish" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 4 and klondikeDrawLeft[$each] == 0
-    transaction {
-      klondikeStage[$each] = 0
-      klondikeMoves[$each] = klondikeMoves[$each] + 1
-      klondikeResult[$each] = 1
-      klondikeApplied[$each] = klondikeRequest[$each]
-    }
-  }
-
-  rule "klondike-recycle-start" {
-    forEach: klondikeTable
-    when klondikeAsked(3) and count(klondikeStockOf[$each]) == 0 and count(klondikeWasteOf[$each]) > 0
-    klondikeStage[$each] = 2
-    klondikePasses[$each] = klondikePasses[$each] + 1
-  }
-
-  // The waste turns over a card a tick, face down.
-  rule "klondike-recycle-card" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 2 and count(klondikeWasteOf[$each]) > 0
-    klondikeFaceDownOf[$each][zone(klondikeWasteOf[$each], first)] = 1
-    draw klondikeWasteOf[$each] to klondikeStockOf[$each]
-  }
-
-  rule "klondike-recycle-finish" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 2 and count(klondikeWasteOf[$each]) == 0
-    transaction {
-      klondikeStage[$each] = 0
-      klondikeMoves[$each] = klondikeMoves[$each] + 1
-      klondikeResult[$each] = 1
-      klondikeApplied[$each] = klondikeRequest[$each]
-    }
-  }
-
-  rule "klondike-reject" {
-    forEach: klondikeTable
-    when klondikeIdle()
-    transaction {
-      klondikeResult[$each] = -1
-      klondikeApplied[$each] = klondikeRequest[$each]
-    }
-  }
-
-  rule "klondike-maintenance-start" {
-    forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeBusy[$each] == 1
-    klondikeBusy[$each] = 0
-  }
-
-  for z in kdColumns {
+  for z in klondikeColumns {
     klondikeReveal(z: z)
   }
 
   rule "klondike-win" {
     forEach: klondikeTable
-    when klondikeTable[$each] == 1 and klondikeStatus[$each] == 1 and klondikeBusy[$each] == 0
-    klondikeStatus[$each] = (sum(kdFoundations, z => count($"klondikePile{z}Of"[$each])) == 52 ? 2 : 1)
+    when (klondikeTable[$each] == 1 and
+      klondikeStage[$each] == klondikePlaying and
+      sum(klondikeFoundations, z => count($"klondikePile{z}Of"[$each])) == 52)
+    klondikeStage[$each] = klondikeWon
+    klondikeWinners[$each] = 1
   }
+
+  // A request the stage does not take is answered and refused rather than left waiting.
+  cardSeatStale(
+    game: klondikeNames,
+    seats: 1,
+    fields: ["card", "from", "to", "draw"],
+    open: (t) => klondikeStage[t] == klondikePlaying
+  )
 }

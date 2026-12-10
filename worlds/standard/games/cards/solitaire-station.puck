@@ -1,0 +1,632 @@
+// A solitaire game on a game station's glass (../../game-station.puck): what every solitaire game's station shares, so a
+// game's own station module (klondike-station.puck, freecell-station.puck) holds only its layout and its commands. A
+// module library over what every card game's station shares (card-station.puck), driven by a game's layout (`layout`, a
+// record described below): the piles laid out on the glass centred on the station's board area, the station's deck posed
+// into them, a cursor and a lifted run, and the near chair's play. A world expands, for each game it shows,
+//
+//   import "../standard/games/cards/klondike-station"
+//   klondikeStationSet(stations)                         // each station's outlines and markers, once a world
+//   state { klondikeSlotsGraph()  world { klondikeStationState(stations) } }
+//   klondikeGame()
+//   klondikeStationRules(row: 1)                         // after the stations' own rules; `row` is the catalog row
+//   commands: klondikeCommands(stations)
+//
+// and, once, the card stations' own (cardStationDeck, cardStationState, cardStationRules, card-station.puck) and
+// `solitaireStationPrototypes()`. Station `index` (its place in the world's list) plays table `index` of the game.
+//
+// The rules are the truth: the station's piles (`klondikePile2Of<index>`: each its member of a family the one set of the
+// game's rules sweeps) decide what a deal, a move and a draw do, and the game's table follows the station (1 while it shows
+// the game, which pauses the game otherwise and keeps its piles). The glass follows the piles: whenever they change (a
+// deal under way, or the seat's inbox answered), every card is read for its pile and its depth in its column, one pile a
+// tick, and while the game is shown a card whose slot or face moved is posed at that slot of the game's slots graph,
+// read in the frame of the placement that put its body down, lying flat on the glass, face up or face down. A card lies
+// face down exactly where the game says: in the stock or a pile's face-down part. The cards are the station's deck, a
+// holodeck pool standing while the station shows a card game, so a station showing chess holds no card; a card is a body
+// of the `cardSlab` kit, posed exactly, so a move is judged by the game over its piles.
+//
+// Seat 1 sits at the near place, and the layout is laid for it: the top row runs along the far side from that player's
+// left and the columns fan toward the player. The pointer puts the cursor on a card (inside a fan by where it points; the
+// keys stand on a column's last card), the pick lifts the run from there and plays it on another pile, and on a pile the
+// layout draws from asks the game to draw. The menu's NEW GAME starts a new match, as a pick on a solved game deals
+// again. A game with one seat takes no part from the far chair.
+//
+// A game's layout (`layout`):
+//
+// - `game`: the game's names, `{ rows, rules }` (table.puck), whose table is the card tables': the stages 1 gathering and
+//   2 dealing, `playing` and `won`, and the seat's inbox `<rows>Act1Of` with fields `card`, `from` and `to` (a pick on
+//   one pile and then another asks the game to move the run from the card `card` of pile `from` to pile `to`) and, where
+//   the layout draws, `draw`;
+// - `title`: the status line while the game is played;
+// - `columns` and `pitch`: how many columns stand across the board area and how far apart;
+// - `top` and `tableau`: the zone each column of the top row and of the tableau holds, -1 for a gap in the top row;
+// - `piles`: each zone's pile (solitairePile): the zone number the game's requests use, the pile family, the pile family
+//   holding its face-down part under it, the cards it holds at most (the layers its slots stand at), whether the glass
+//   reads its cards (a stock does not: its cards lie at layers of their own) and the zone whose place it shares;
+// - `stock`: the zone whose layers the stock's cards (`<rows>StockOf`) lie at;
+// - `lifts` and `draws`: the zones a pick lifts a run from, and the zones a pick draws from;
+// - `start`: the zone the cursor starts at, and `playing` and `won` the stages a game is played and solved at.
+import "card-station"
+
+// A column fans its cards this far toward the player, card after card.
+let solitaireFan = 0.044
+// The layout in the station's frame: the board area's centre across, the top row's centre line and the first tableau
+// card's centre.
+let solitaireCentreX = gameStationBoardMid[0]
+let solitaireTopRowZ = ((gameStationBoard.z1 - cardStationHalfTall) - 0.012)
+let solitaireTableauZ = ((solitaireTopRowZ - (2 * cardStationHalfTall)) - 0.03)
+
+// The cursor's and the held run's outlines rest this far above the card they mark.
+let solitaireCursorRise = 0.004
+let solitaireHeldRise = 0.008
+
+// A pile of a layout: zone `zone`, the pile family `pile` (a deal's cards in it), the pile family `under` holding the
+// face-down part of the same column ("" for none), at most `cap` cards, read by the glass unless `read` is false, and
+// standing at the place of zone `over` when that is not -1.
+function solitairePile(zone, pile, cap, under = "", read = true, over = -1) = {
+  zone: zone
+  pile: pile
+  under: under
+  cap: cap
+  read: read
+  over: over
+}
+
+// The layout's piles by zone: the zones there are (one more than the highest), the pile of a zone (a record with an empty
+// pile and no cards for a zone no pile takes), the cards a zone's slots number and where they start.
+function solitaireZones(layout) = 1 + maximum(layout.piles, p => p.zone)
+function solitairePileAt(layout, z) = reduce(
+  layout.piles,
+  solitairePile(zone: -1, pile: "", cap: 0, read: false),
+  (found, p) => (p.zone == z) ? p : found
+)
+function solitaireCaps(layout) = map(range(0, solitaireZones(layout)), z => solitairePileAt(layout, z).cap)
+function solitaireBases(layout) = scan(solitaireCaps(layout))
+// The slots of the layout: one slot per card each pile holds at most, then the away slot inside the cap.
+function solitaireSlots(layout) = solitaireBases(layout)[solitaireZones(layout)]
+
+// Where a zone stands: the zone whose column it takes, whether that is in the top row, the column's place across (0 at the
+// player's left) and the way across to its centre.
+function solitaireHome(layout, z) = let over = solitairePileAt(layout, z).over in (over >= 0) ? over : z
+function solitaireOnTop(layout, z) = contains(layout.top, solitaireHome(layout, z))
+function solitaireColumnOf(layout, z) = let home = solitaireHome(layout, z) in
+  contains(layout.top, home) ? indexOf(layout.top, home) : indexOf(layout.tableau, home)
+function solitaireColumnX(layout, z) = (
+  solitaireCentreX + (((layout.columns - 1) / 2) - solitaireColumnOf(layout, z)) * layout.pitch
+)
+// The glass's z of the card `j` places into a zone: along the top row's line, or fanned down the tableau.
+function solitaireRowZ(layout, z, j) = solitaireOnTop(layout, z) ? solitaireTopRowZ : (solitaireTableauZ - solitaireFan * j)
+
+// The piles the glass reads, a pile a tick: each read pile with the face-down part under it read first, as a pile of its
+// own, and the face-up part read after it, its cards standing past the face-down ones.
+function solitaireReads(layout) = flatMap(
+  filter(layout.piles, p => p.read),
+  p => (p.under != "") ?
+    [{ zone: p.zone, pile: p.under, under: "", down: 1 }, { zone: p.zone, pile: p.pile, under: p.under, down: 0 }] :
+    [{ zone: p.zone, pile: p.pile, under: "", down: 0 }]
+)
+// The ticks the glass keeps reading after the last change: a pass over the piles and three more.
+function solitaireWindow(layout) = length(solitaireReads(layout)) + 3
+
+// The names of a game's station's markers (the cursor's and the lifted run's outlines) in the holodeck's rows.
+function solitaireMarkerRows(layout) = {
+  live: $"{layout.game.rows}MarkerLive"
+  at: $"{layout.game.rows}MarkerAt"
+  shown: $"{layout.game.rows}MarkerShown"
+  since: $"{layout.game.rows}MarkerSince"
+}
+function solitaireMarkers(layout, station) = [
+  {
+    id: $"{station.id}-{layout.game.rules}-cursor"
+    prototype: "cardStationCursor"
+    look: "cardStationCursor"
+    at: cardStationHome(station)
+    yaw: gameStationYaw(station)
+  }
+  {
+    id: $"{station.id}-{layout.game.rules}-held"
+    prototype: "cardStationHeld"
+    look: "cardStationHeld"
+    at: cardStationHome(station)
+    yaw: gameStationYaw(station)
+  }
+]
+
+// A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not.
+template solitaireSpot(name, depth) {
+  prototype name {
+    document {
+      name: name
+      palette [{ color: "#1F4A50", roughness: 0.3, specular: 0.2, emissive: 120 }]
+      schema: "puck.creation.v2"
+      shape Box "spot" {
+        material: 0
+        position [0, depth, 0]
+        scale [(cardStationHalfWide + 0.003), 0.0004, (cardStationHalfTall + 0.003)]
+      }
+    }
+  }
+}
+
+// The outlines every solitaire game's piles share, inside a `prototypes` block.
+template solitaireStationPrototypes() {
+  solitaireSpot(name: "solitaireSpot", depth: 0)
+  solitaireSpot(name: "solitaireSpotHidden", depth: -0.01)
+}
+
+// What the world holds for a game's station at each of `stations`, at its top level where its body order wants the
+// markers: the outline of every pile (shown while the game is) and the markers' pool, which stands while the game is shown.
+template solitaireStationSet(layout, stations) {
+  let markerRows = solitaireMarkerRows(layout)
+  let tableRow = $"{layout.game.rows}Table"
+  placements {
+    for (station, index) in stations {
+      holodeckPool(
+        bodies: solitaireMarkers(layout, station),
+        kit: "cardSlab",
+        pool: $"{index}",
+        parent: (station.parent ?? null),
+        rows: markerRows
+      )
+      for pile in filter(layout.piles, p => p.over < 0 and p.zone >= 0) {
+        placement $"{station.id}-{layout.game.rules}-spot-{pile.zone}" {
+          prototype: "solitaireSpotHidden"
+          if not isAbsent(station.parent) {
+            parent: station.parent
+          }
+          position: gameStationWorld(
+            station,
+            solitaireColumnX(layout, pile.zone),
+            solitaireOnTop(layout, pile.zone) ? solitaireTopRowZ : solitaireTableauZ
+          )
+          yawDegrees: gameStationYaw(station)
+          respond [
+            {
+              when: state(state: tableRow, key: $"{index}", comparison: Equal, value: 1)
+              prototypeId: "solitaireSpot"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
+
+// Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's `state`
+// block: one graph a game, since a pose reads it in the posed body's own placement's frame (poseCell's `frame:
+// `placement:$each``). The graph is only a table of centres, with no adjacency: a layer for each card a zone holds, each a
+// card's thickness above the one under it, then the away slot under the glass where the cards wait while another game is
+// shown.
+template solitaireSlotsGraph(layout) {
+  let slotsName = $"{layout.game.rows}Slots"
+  lattices [
+    graph(
+      name: slotsName,
+      origin: [0, 0, 0],
+      cellSize: 0.05,
+      cells: concat(
+        flatMap(
+          range(0, solitaireZones(layout)),
+          z => map(
+            range(0, solitairePileAt(layout, z).cap),
+            j => {
+              id: $"z{z}-{j}",
+              centre: cardStationLocal(solitaireColumnX(layout, z), solitaireRowZ(layout, z, j)) +
+                [0, cardStationSurface + cardStationLayer * j, 0]
+            }
+          )
+        ),
+        [{ id: "away", centre: cardStationLocal(0, 0) + [0, -0.03, 0] }]
+      ),
+      directions: [{ name: "none", opposite: "none" }],
+      edges: []
+    )
+  ]
+}
+
+// Each station's glass and near chair, one row a field keyed by the station's place in the list, with the value a
+// station starts at (`start` the zone the cursor starts at, in the column `startCol` of the band `startBand`: 0 the top
+// row, 1 the tableau). The glass follows the piles for `SyncLeft` more ticks after the last change, reading one pile a
+// tick (`SyncScan`); `SyncSeen` counts the seat's answers the glass has followed and `Shown` is the table's value it last
+// followed. The near chair's cursor stands on a column (`SeatCol`), a band (`SeatBand`), a pile (`SeatZone`) and a depth
+// in it (`SeatDepth`, as near `SeatWant` as the pile allows), over a card (`SeatCard`); a lifted run is the pile, depth
+// and card it was lifted from (`SeatHeld*`, zone -1 for none); `SeatPointer` is the last pointed pick cell.
+function solitaireStationFields(layout) = [
+  { name: "Shown", value: 0 }
+  { name: "SyncLeft", value: 0 }
+  { name: "SyncScan", value: 0 }
+  { name: "SyncSeen", value: 0 }
+  { name: "SeatCol", value: solitaireColumnOf(layout, layout.start) }
+  { name: "SeatBand", value: solitaireOnTop(layout, layout.start) ? 0 : 1 }
+  { name: "SeatZone", value: layout.start }
+  { name: "SeatDepth", value: 0 }
+  { name: "SeatWant", value: 99 }
+  { name: "SeatCard", value: -1 }
+  { name: "SeatHeldZone", value: -1 }
+  { name: "SeatHeldDepth", value: 0 }
+  { name: "SeatHeldCard", value: -1 }
+  { name: "SeatPointer", value: -1 }
+]
+
+// The layout's state, once a world inside its `state.world` block: the tables every station's rules read (each zone's
+// first slot, the deepest slot its cursor reaches, whether it has a face-down part and what a pick on it does: 0 nothing,
+// 1 lift a run, 2 draw; the zone each column of the top row and the tableau holds), the status lines, each station's
+// fields, and each station's member of the families: its markers' bodies (the poses sweep them and name each body by its
+// key), the slot each card lies in as the glass last read it (twice the slot, and one more when the card lies face down)
+// and the card each slot holds. The cards' own rows are the station's deck's (cardStationState).
+template solitaireStationState(layout, stations) {
+  let count = length(stations)
+  let zones = solitaireZones(layout)
+  let rows = layout.game.rows
+  let away = solitaireSlots(layout)
+  let markerRows = solitaireMarkerRows(layout)
+
+  table $"{rows}StationSlotBase" capacity(zones) = slice(solitaireBases(layout), 0, zones)
+  table $"{rows}StationTopSlot" capacity(zones) = map(solitaireCaps(layout), cap => maximum(cap - 1, 0))
+  table $"{rows}StationUnder" capacity(zones) = map(range(0, zones), z => (solitairePileAt(layout, z).under != "") ? 1 : 0)
+  table $"{rows}StationPick" capacity(zones) = map(
+    range(0, zones),
+    z => contains(layout.draws, z) ? 2 : (contains(layout.lifts, z) ? 1 : 0)
+  )
+  table $"{rows}StationTopZone" capacity(layout.columns) = layout.top
+  table $"{rows}StationTableauZone" capacity(layout.columns) = layout.tableau
+
+  for field in solitaireStationFields(layout) {
+    table $"{rows}Station{field.name}" capacity(count) = map(range(0, count), i => field.value)
+  }
+
+  table $"{rows}MarkerOf"[count] as s capacity(2) {
+    $"{stations[s].id}-{layout.game.rules}-cursor" = 0
+    $"{stations[s].id}-{layout.game.rules}-held" = 1
+  }
+  table $"{rows}StationSlotOf"[count] capacity(52) bounds(0..(2 * away + 1)) = map(range(0, 52), k => 2 * away)
+  table $"{rows}StationCardAtOf"[count] capacity(away + 1) = map(range(0, away + 1), slot => -1)
+
+  cardStationStatusState(game: layout.game, count: count, lines: [layout.title, "DEALING", "SOLVED  -  TAP NEW GAME"])
+  holodeckState(
+    bodies: flatMap(stations, station => solitaireMarkers(layout, station)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: markerRows
+  )
+}
+
+// Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile `under` it in the
+// same column (a face-down part, "" for none). A card's depth in its pile is its position there, one lookup in the
+// arena's position view of the pile. The slot a card reads at is twice the layout's slot, and one more for a face-down
+// card (`down`). Each read sweeps the pile's family, a station's cards each a binding, and writes the card's slot and the
+// slot's card.
+template solitaireRead(game, turn, base, pile, under, down) {
+  let slotOf = $"{game.rows}StationSlotOf"
+  let cardAt = $"{game.rows}StationCardAtOf"
+  let shown = $"{game.rows}Table"
+  let left = $"{game.rows}StationSyncLeft"
+  let scan = $"{game.rows}StationSyncScan"
+  if under == "" {
+    rule $"{game.rules}-glass-read-{turn}" {
+      local slot = base + reduce(position, pile[$member])[$each]
+      when shown[$member] == 1 and left[$member] > 0 and scan[$member] == turn
+      mode: Level
+      forEach: pile
+      slotOf[$member][$each] = slot * 2 + down
+      cardAt[$member][slot] = cardDeck[$each]
+    }
+  } else {
+    rule $"{game.rules}-glass-read-{turn}" {
+      local slot = base + count(under[$member]) + reduce(position, pile[$member])[$each]
+      when shown[$member] == 1 and left[$member] > 0 and scan[$member] == turn
+      mode: Level
+      forEach: pile
+      slotOf[$member][$each] = slot * 2 + down
+      cardAt[$member][slot] = cardDeck[$each]
+    }
+  }
+}
+
+// The glass of a game's station and the near chair's play, one set of rules for every station at the world's top level,
+// after the game's own (`row` the game's row in the stations' catalog): a rule about a station sweeps the game's tables
+// (`forEach: <rows>Table`, `$each` the station's place in the list) and a rule about a station's cards or markers sweeps
+// a family (`$member` the station's place, `$each` the card or marker), so a change at one station wakes and costs that
+// station's bindings alone.
+template solitaireStationRules(layout, row) {
+  let game = layout.game
+  let rows = game.rows
+  let shown = $"{rows}Table"
+  let stage = $"{rows}Stage"
+  let stock = $"{rows}StockOf"
+  let slotOf = $"{rows}StationSlotOf"
+  let cardAt = $"{rows}StationCardAtOf"
+  let slotBase = $"{rows}StationSlotBase"
+  let topSlot = $"{rows}StationTopSlot"
+  let hasUnder = $"{rows}StationUnder"
+  let pickOf = $"{rows}StationPick"
+  let topZone = $"{rows}StationTopZone"
+  let tableauZone = $"{rows}StationTableauZone"
+  let seen = $"{rows}StationShown"
+  let left = $"{rows}StationSyncLeft"
+  let scan = $"{rows}StationSyncScan"
+  let synced = $"{rows}StationSyncSeen"
+  let seatCol = $"{rows}StationSeatCol"
+  let seatBand = $"{rows}StationSeatBand"
+  let seatZone = $"{rows}StationSeatZone"
+  let seatDepth = $"{rows}StationSeatDepth"
+  let seatWant = $"{rows}StationSeatWant"
+  let seatCard = $"{rows}StationSeatCard"
+  let heldZone = $"{rows}StationSeatHeldZone"
+  let heldDepth = $"{rows}StationSeatHeldDepth"
+  let heldCard = $"{rows}StationSeatHeldCard"
+  let seatPointer = $"{rows}StationSeatPointer"
+  let markerLive = $"{rows}MarkerLive"
+  let markerAt = $"{rows}MarkerAt"
+  let markerShown = $"{rows}MarkerShown"
+  let markerSince = $"{rows}MarkerSince"
+  let markerOf = $"{rows}MarkerOf"
+  let pick = gameStationBits.pick
+  let zoneCount = solitaireZones(layout)
+  let away = solitaireSlots(layout)
+  let window = solitaireWindow(layout)
+  let reads = solitaireReads(layout)
+  let readCount = length(reads)
+  let playing = layout.playing
+  let won = layout.won
+  let columns = layout.columns
+  let pitch = layout.pitch
+  let wide = columns / 2
+  let stockBase = solitaireBases(layout)[layout.stock]
+  let stockLayers = solitairePileAt(layout, layout.stock).cap
+  let pileNames = concat(
+    map(range(0, zoneCount), z => solitairePileAt(layout, z).pile),
+    map(range(0, zoneCount), z => solitairePileAt(layout, z).under)
+  )
+  let startBand = solitaireOnTop(layout, layout.start) ? 0 : 1
+  let startCol = solitaireColumnOf(layout, layout.start)
+
+  cardStationTable(game: game, row: row)
+  cardStationChairs(game: game, seats: 1, computers: false)
+  cardStationNewMatch(game: game)
+
+  // ---- The cards follow the piles ----------------------------------------------------------------------------------
+  // A game switched to is read afresh, and the cursor starts on the layout's first pile with nothing lifted.
+  rule $"{game.rules}-glass-switch" {
+    when seen[$each] != shown[$each]
+    mode: Level
+    forEach: $"{rows}Table"
+    seen[$each] = shown[$each]
+    left[$each] = window
+    seatCol[$each] = startCol
+    seatBand[$each] = startBand
+    seatZone[$each] = layout.start
+    seatWant[$each] = 99
+    heldZone[$each] = -1
+  }
+
+  // Any change in the game (a deal in progress, or an answered request) keeps the glass reading for a pass over the
+  // piles and three ticks more.
+  rule $"{game.rules}-glass-arm" {
+    when (shown[$each] == 1 and
+      (stage[$each] == 1 or stage[$each] == 2 or $"{rows}Act1Of"[$each].taken != synced[$each]))
+    mode: Level
+    forEach: $"{rows}Table"
+    left[$each] = window
+    synced[$each] = $"{rows}Act1Of"[$each].taken
+  }
+  rule $"{game.rules}-glass-run" {
+    when left[$each] > 0 and stage[$each] != 1 and stage[$each] != 2
+    mode: Level
+    forEach: $"{rows}Table"
+    left[$each] -= 1
+  }
+
+  // The reading visits one pile a tick at each station: its rules are alternatives on the station's `SyncScan`.
+  rule $"{game.rules}-glass-scan" {
+    when left[$each] > 0 and shown[$each] == 1
+    mode: Level
+    forEach: $"{rows}Table"
+    scan[$each] = (scan[$each] + 1) % readCount
+  }
+  for (read, turn) in reads {
+    solitaireRead(
+      game: game,
+      turn: turn,
+      base: solitaireBases(layout)[read.zone],
+      pile: read.pile,
+      under: read.under,
+      down: read.down
+    )
+  }
+
+  // Then, while the game is shown, each of the station's cards (card-station.puck) lies at its slot, face up or face
+  // down: posed once it stands, and again whenever the slot or face it should show is not the one it was last posed at.
+  rule $"{game.rules}-pose" {
+    local card = cardStationCardOf[$member][$each]
+    local stocked = (stock[$member][card] ?? 0) == 1
+    local key = stocked ? ((stockBase + card % stockLayers) * 2 + 1) : slotOf[$member][card]
+    local posed = cardStationMark($member, key)
+    when shown[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
+    mode: Level
+    forEach: cardStationCardOf
+    if (key & 1) == 1 {
+      poseCell(
+        key: `placement:$each`,
+        topology: $"{rows}Slots",
+        expression: key >> 1,
+        offset: [0, 0, 0],
+        pitchDegrees: cardStationFaceDown,
+        frame: `placement:$each`
+      )
+    } else {
+      poseCell(
+        key: `placement:$each`,
+        topology: $"{rows}Slots",
+        expression: key >> 1,
+        offset: [0, 0, 0],
+        pitchDegrees: cardStationFaceUp,
+        frame: `placement:$each`
+      )
+    }
+    holodeckAt[$each] = posed
+  }
+
+  // ---- The cursor ------------------------------------------------------------------------------------------------
+  // The cursor's depth stays inside its pile (the face-down part under it counted), and the card under the cursor is the
+  // one whose slot is the cursor's.
+  rule $"{game.rules}-depth" {
+    local zone = seatZone[$each]
+    local under = (hasUnder[zone] == 1) ? count($zones[zone + zoneCount]) : 0
+    local top = maximum(0, minimum(count($zones[zone]) + under - 1, topSlot[zone]))
+    when shown[$each] == 1 and seatDepth[$each] != clamp(seatWant[$each], 0, top)
+    zones: pileNames
+    mode: Level
+    forEach: $"{rows}Table"
+    seatDepth[$each] = clamp(seatWant[$each], 0, top)
+  }
+  rule $"{game.rules}-card" {
+    local slot = slotBase[seatZone[$each]] + seatDepth[$each]
+    local card = cardAt[$each][slot]
+    local here = (shown[$each] == 1) and (card >= 0) and ((slotOf[$each][card] >> 1) == slot)
+    local now = here ? card : -1
+    when seatCard[$each] != now
+    mode: Level
+    forEach: $"{rows}Table"
+    seatCard[$each] = now
+  }
+
+  // The markers stand while the station shows the game: the cursor's outline over the card it stands on while someone
+  // sits in the near chair, and the held marker over the lifted run; each rests inside the cap otherwise.
+  rule $"{game.rules}-markers-shown" {
+    local standing = shown[$member] == 1
+    when markerShown[$member] != standing
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: standing, shownRow: markerShown, since: markerSince)
+  }
+  rule $"{game.rules}-markers" {
+    local seated = gameStationChairOf[$member].near == 1
+    local held = heldZone[$member] >= 0
+    local slot = (
+      (markerOf[$member][$each] == 0) ? (seated ? (slotBase[seatZone[$member]] + seatDepth[$member]) : away) :
+      (held ? (slotBase[heldZone[$member]] + heldDepth[$member]) : away)
+    )
+    local posed = holodeckMark($member, slot, markerSince)
+    when shown[$member] == 1 and markerAt[$each] != posed and holodeckStands(
+        $member,
+        markerLive,
+        markerAt,
+        markerShown,
+        markerSince
+      )
+    mode: Level
+    forEach: markerOf
+    if markerOf[$member][$each] == 0 {
+      poseCell(
+        key: `placement:$each`,
+        topology: $"{rows}Slots",
+        expression: slot,
+        offset: [0, solitaireCursorRise, 0],
+        frame: `placement:$each`
+      )
+    } else {
+      poseCell(
+        key: `placement:$each`,
+        topology: $"{rows}Slots",
+        expression: slot,
+        offset: [0, solitaireHeldRise, 0],
+        frame: `placement:$each`
+      )
+    }
+    markerAt[$each] = posed
+  }
+
+  // ---- Playing at the glass ----------------------------------------------------------------------------------------
+  // The pointer puts the cursor on a pile whenever it moves onto another pick cell of the board area: the column under it
+  // across, the top row or the tableau by how far away it points, and a column's depth by how far down its fan.
+  rule $"{game.rules}-point" {
+    local pointed = gameStationPointerOf[$each].near
+    local x = gameStationCellX(pointed)
+    local z = gameStationCellZ(pointed)
+    local col = toInt((solitaireCentreX + wide * pitch - x) / pitch + 1) - 1
+    local top = z >= (solitaireTopRowZ - cardStationHalfTall - 0.01)
+    local fanned = toInt(maximum((solitaireTableauZ + cardStationHalfTall - z) / solitaireFan, 0))
+    local zone = top ? topZone[col] : tableauZone[col]
+    local onBoard = (pointed >= 0) and (z >= gameStationBoard.z0) and (z <= gameStationBoard.z1)
+    when shown[$each] == 1 and pointed != seatPointer[$each]
+    mode: Level
+    forEach: $"{rows}Table"
+    if onBoard and col >= 0 and col < columns and zone >= 0 {
+      seatZone[$each] = zone
+      seatCol[$each] = col
+      seatBand[$each] = top ? 0 : 1
+      seatWant[$each] = top ? 99 : fanned
+    }
+    seatPointer[$each] = pointed
+  }
+
+  // A step moves the cursor one pile across, or between the top row and the tableau, onto a pile's last card. Ahead is
+  // toward the top row and right is the next pile to the player's right; a gap in the top row is stepped over.
+  rule $"{game.rules}-step" {
+    local edges = gameStationEdgesOf[$each].near
+    local across = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+    local toward = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+    local moved = clamp(seatCol[$each] + across, 0, columns - 1)
+    local bandNow = (toward > 0) ? 0 : ((toward < 0) ? 1 : seatBand[$each])
+    local colNow = (bandNow == 0 and topZone[moved] < 0) ? (moved + ((across > 0) ? 1 : -1)) : moved
+    when shown[$each] == 1 and (across or toward)
+    mode: Level
+    forEach: $"{rows}Table"
+    seatCol[$each] = colNow
+    seatBand[$each] = bandNow
+    seatZone[$each] = (bandNow == 0) ? topZone[colNow] : tableauZone[colNow]
+    seatWant[$each] = 99
+  }
+
+  // A pick with the game on: between deals it asks for the next, and while it is played a pile the layout draws from
+  // asks the game to draw, a face-up card is lifted where the layout lifts from, and a lifted run is played on another
+  // pile (the game refuses an illegal move and says so in `result`) or put back on its own. The game answers a request
+  // by the start of the next tick, so the inbox is empty whenever a pick comes.
+  rule $"{game.rules}-pick" {
+    local edges = gameStationEdgesOf[$each].near
+    local card = seatCard[$each]
+    local zone = seatZone[$each]
+    local held = heldZone[$each]
+    local mode = pickOf[zone]
+    local lifts = card >= 0 and mode == 1 and (slotOf[$each][card] & 1) == 0
+    when shown[$each] == 1 and (edges & pick) != 0
+    mode: Level
+    forEach: $"{rows}Table"
+    if stage[$each] == 0 or stage[$each] == won {
+      $"{rows}Ask"[$each] += 1
+      heldZone[$each] = -1
+    } else if stage[$each] == playing {
+      if held < 0 and mode == 2 {
+        $"{rows}Act1Of"[$each].draw = 1
+      } else if held < 0 and lifts {
+        heldZone[$each] = zone
+        heldDepth[$each] = seatDepth[$each]
+        heldCard[$each] = card
+      } else if held == zone {
+        heldZone[$each] = -1
+      } else if held >= 0 {
+        $"{rows}Act1Of"[$each].card = heldCard[$each]
+        $"{rows}Act1Of"[$each].from = held
+        $"{rows}Act1Of"[$each].to = zone
+        heldZone[$each] = -1
+      }
+    }
+  }
+
+  // Putting the run back: the cancel button, standing up, or the game no longer in play.
+  rule $"{game.rules}-cancel" {
+    when heldZone[$each] >= 0 and ((gameStationEdgesOf[$each].near & gameStationBits.cancel) != 0 or
+        gameStationChairOf[$each].near == 0 or
+        shown[$each] == 0 or
+        stage[$each] != playing)
+    mode: Level
+    forEach: $"{rows}Table"
+    heldZone[$each] = -1
+  }
+
+  // ---- The status line -------------------------------------------------------------------------------------------
+  // The line while the game is shown: its title, a deal under way, or a solved game.
+  cardStationStatus(
+    game: game,
+    code: (t) => ($"{rows}Stage"[t] == 1 or $"{rows}Stage"[t] == 2) ? 1 : (($"{rows}Stage"[t] == won) ? 2 : 0)
+  )
+}

@@ -1,0 +1,115 @@
+// FreeCell on a game station's glass (../../game-station.puck): the standard's game (freecell.puck) laid out by the
+// solitaire station (solitaire-station.puck) from FreeCell's layout, played from the station's near chair. A module
+// library: what the world holds per station and the one set of rules every station plays:
+//
+//   import "../standard/games/cards/freecell-station"
+//   freecellStationSet(stations)                       // each station's outlines and markers, once a world
+//   state { freecellSlotsGraph()  world { freecellStationState(stations) } }
+//   cardPatterns()  freecellGame()
+//   freecellStationRules(row: 2)                       // after the stations' own rules; `row` is the catalog row
+//   commands: freecellCommands(stations)
+//
+// with the card stations' (card-station.puck) and `solitaireStationPrototypes()`. Station `index` (its place in the world's
+// list) plays table `index` of the game.
+//
+// The layout: the top row runs along the far side from the player's left: the four free cells and the four foundations;
+// the eight tableau columns fan toward the player. A pick on a free cell or a column lifts the run from there; a foundation
+// gives up no card. The status line says FreeCell is on, a deal is under way, or the game is solved.
+import "freecell"
+import "solitaire-station"
+
+// FreeCell's layout (solitaire-station.puck): the four free cells, the four foundations and the eight columns, zone numbers
+// as freecell.puck's requests name them, and the deck's cards, which lie at 24 layers over the first cell during a deal.
+let freecellLayout = {
+  game: freecellNames
+  title: "FREECELL"
+  columns: 8
+  pitch: 0.195
+  top: range(0, 8)
+  tableau: range(8, 16)
+  piles: concat(
+    map(range(0, 4), z => solitairePile(zone: z, pile: $"freecellPile{z}Of", cap: 1)),
+    map(range(4, 8), z => solitairePile(zone: z, pile: $"freecellPile{z}Of", cap: 13)),
+    map(range(8, 16), z => solitairePile(zone: z, pile: $"freecellPile{z}Of", cap: 19)),
+    [solitairePile(zone: 16, pile: "freecellStockOf", cap: 24, read: false, over: 0)]
+  )
+  stock: 16
+  lifts: concat(range(0, 4), range(8, 16))
+  draws: []
+  start: 8
+  playing: freecellPlaying
+  won: freecellWon
+}
+
+// The hologram the station's chooser turns for FreeCell (`freecellEmblem`, game-station.puck's): its four free cells in a
+// row over a card showing a pip.
+template freecellStationEmblem() {
+  prototype "freecellEmblem" {
+    document {
+      name: "freecellEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 4) {
+        gameStationHoloCard(name: $"cell-{k}", at: [(0.07 * (k - 1.5)), 0.225, 0], half: [0.029, 0.042])
+      }
+      gameStationHoloCard(name: "card", at: [0, 0.09, 0], half: [0.055, 0.075])
+      gameStationHoloPip(name: "pip", at: [0, 0.09, 0], size: 0.04)
+    }
+  }
+}
+
+// What the world holds for every station, at its top level where its body order wants the markers: the emblem its
+// chooser turns, each station's outlines and its markers' pool.
+template freecellStationSet(stations) {
+  prototypes {
+    freecellStationEmblem()
+  }
+  solitaireStationSet(layout: freecellLayout, stations: stations)
+}
+
+// Every slot a card can lie in at a station, inside the world's `state` block.
+template freecellSlotsGraph() {
+  solitaireSlotsGraph(layout: freecellLayout)
+}
+
+// The stations' state, inside the world's `state.world` block beside the card stations': the game at one table a
+// station, none playing until its station shows it, and the glass's rows.
+template freecellStationState(stations) {
+  freecellState(count: length(stations), playing: 0)
+  solitaireStationState(layout: freecellLayout, stations: stations)
+}
+
+// The stations' own FreeCell rules, one set for every station at the world's top level after the game's. `row` is
+// FreeCell's row in the stations' catalog.
+template freecellStationRules(row) {
+  solitaireStationRules(layout: freecellLayout, row: row)
+}
+
+// The console's commands over every station's game: a deal and a move.
+function freecellCommands(stations) = [
+  {
+    name: "freecell.deal"
+    help: "Deals a new game of FreeCell at a game station: its number, 0 for the world's first."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set freecellAsk {station} 1 add"
+    ]
+  }
+  {
+    name: "freecell.move"
+    help: "Moves the run led by a card (0 to 51, suit * 13 + rank - 1) from one pile to another at a game station's FreeCell (its number, 0 for the world's first): piles 0 to 3 free cells, 4 to 7 foundations (suits spades, hearts, clubs, diamonds), 8 to 15 columns."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+      { name: "card", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set freecellAct1Of{station} card {card}"
+      "world.state.cell.set freecellAct1Of{station} from {from}"
+      "world.state.cell.set freecellAct1Of{station} to {to}"
+    ]
+  }
+]

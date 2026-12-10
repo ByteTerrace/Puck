@@ -309,22 +309,24 @@ a file of its rules (`<game>.puck`) and one of its station (`<game>-station.puck
 | [`table.puck`](games/cards/table.puck) | What every card game's tables share, named by a game's `{ rows, rules }` record: the tables and their shared fields (`cardTableState`), each table's deck and its stock (public, sealed, or sealed beside a count every reader sees), each seat's player, score, hand and sealed inbox; the new deal and new match (`cardTableAsk`), gathering, shuffling and dealing (`cardTableGather`, `cardTableShuffle`, `cardTableDeal`), the pace clock, hand sorting, stale-request refusals and the computer's play (`cardSeatComputer`). A game adds its own effects to a shared rule through hooks, rule templates passed by name. |
 | [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant, the faces by card number (`cardFaces`) and a deal's variants showing them (`cardFaceVariants`). No game needs it. |
 | [`card-station.puck`](games/cards/card-station.puck) | What every card game's station shares: the station's deck, 52 card bodies a game poses while the station shows it; a game's table following the station and its first deal (`cardStationTable`); each chair playing the seat at its side, the computer every empty one (`cardStationChairs`); racks, a seat's cards in a row along its edge dealt face up to the seat's player and as backs to everyone else, the cursor's card raised (`cardRack*`, `cardStationHands`); the cursor, pointer, keys and pick (`cardStationPlay`); and the status and score lines. |
-| [`klondike.puck`](games/cards/klondike.puck) | Klondike over the deck: its tables (`klondikeTable`, each playing while 1), each table's mailbox and piles, and its rules. |
-| [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the deck, shaped as Klondike is (`freecellTable`). |
-| [`solitaire.puck`](games/cards/solitaire.puck) | Both games on one set of tables, each table showing one (`solitaireTable`), with the console's commands. |
-| [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the station's deck posed into it, and the near chair's play. It brings the collection. |
+| [`klondike.puck`](games/cards/klondike.puck) | Klondike over the card tables: one seat, its piles, its draw count and its rules, played through the seat's inbox (`klondikeAct1Of`). |
+| [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the card tables, shaped as Klondike is (`freecellTable`, `freecellAct1Of`). |
+| [`solitaire-station.puck`](games/cards/solitaire-station.puck) | What every solitaire game's station shares, driven by the game's layout data: the piles on the glass, the station's deck posed into them, the cursor, the pointer and keys, lifting and playing a run, and the status line. A third solitaire game is its layout and its rules alone. |
+| [`klondike-station.puck`](games/cards/klondike-station.puck) | Klondike on the game station: its layout, its emblem and its console commands (`klondike.deal`, `klondike.draw`, `klondike.move`). |
+| [`freecell-station.puck`](games/cards/freecell-station.puck) | FreeCell on the game station: its layout, its emblem and its console commands (`freecell.deal`, `freecell.move`). |
 | [`crazy-eights.puck`](games/cards/crazy-eights.puck) | Crazy Eights over the card tables: each seat's hidden hand read by whoever sits there and kept in suit and rank order, the stock counted by every reader, eights naming a suit, the rules (`crazyEightsGame`), and the computer's play (`crazyEightsComputer`, optional). |
 | [`crazy-eights-station.puck`](games/cards/crazy-eights-station.puck) | Crazy Eights on the game station over the card station: every chair playing its seat and the computer the empty ones, each hand in its rack, the hands shown in a rack every reader reads once counted, the discard pile the station's deck, the stock and its cursor, the status and score lines. |
 | [`hearts.puck`](games/cards/hearts.puck) | Hearts for four seats over the card tables: each seat's hidden hand and the cards it picks to pass, the trick and the tricks taken, the rules (`heartsGame`), and the computer's play at the seats it plays (`heartsComputer`, optional). |
 | [`hearts-station.puck`](games/cards/hearts-station.puck) | Hearts on the game station over the card station: every chair playing its seat and the computer the empty ones, each hand in its rack, the picked cards in a pass rack of their own, the trick face up in front of the seat that played each card, each seat's tricks taken stacked face down at its corner, the status and score lines. |
 
 A world playing one game imports that game alone and expands the deck's state and patterns beside the game's
-([`../debug/patience-alone-tests.puck`](../debug/patience-alone-tests.puck) plays both patience games that way, each on
-tables of its own, and [`../debug/hearts-tests.puck`](../debug/hearts-tests.puck) plays Hearts); one showing cards with
-no game imports `faces`; the game station's patience imports `station`. A new card game builds on `table.puck` as
-these do: the shared tables, seats, requests and deal, with only its rules of play its own, and its station on
-`card-station.puck`. Every table holds its own deck (`cardTableDecks`), since a card is hidden wherever any pile
-holding it is hidden, and a game that hides cards proves what each reader learns with a disclosure fixture
+([`../debug/solitaire-rules-tests.puck`](../debug/solitaire-rules-tests.puck) plays both solitaire games that way, each
+on tables of its own, and [`../debug/hearts-tests.puck`](../debug/hearts-tests.puck) plays Hearts); one showing cards
+with no game imports `faces`; a game station's Klondike imports `klondike-station`. A new card game builds on
+`table.puck` as these do: the shared tables, seats, requests and deal, with only its rules of play its own, and its
+station on `card-station.puck`. A game that hides cards gives each table its own deck (`cardTableDecks`), as Hearts and
+Crazy Eights do, since a card is hidden wherever any pile holding it is hidden (a game that hides none shares
+`cardDeck`, as the solitaires do), and proves what each reader learns with a disclosure fixture
 ([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck),
 [`../debug/crazy-eights-disclosure.puck`](../debug/crazy-eights-disclosure.puck) at a station).
 
@@ -502,8 +504,9 @@ over `architecture.puck`'s `faceFill` and `faceText`, which the gallery's consol
 of a world plays one set of rules (`gameStationRules`, each rule sweeping the stations), and its state is a cell
 under its place in the world's list or its member of a family of rows; the board area's panels are cut into bands every
 game's paints share (`gameStationBoardPanels`). A game draws itself on a station from its own state:
-`games/chess/station.puck`, `games/cards/station.puck`, `games/cards/crazy-eights-station.puck`,
-`games/cards/hearts-station.puck`, `games/sudoku/station.puck`, `games/tic-tac-toe/station.puck` and `games/checkers/station.puck`, each also handing over
+`games/chess/station.puck`, `games/cards/klondike-station.puck`, `games/cards/freecell-station.puck`,
+`games/cards/crazy-eights-station.puck`, `games/cards/hearts-station.puck`, `games/sudoku/station.puck`,
+`games/tic-tac-toe/station.puck` and `games/checkers/station.puck`, each also handing over
 its game's emblem with its prototypes. `holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,

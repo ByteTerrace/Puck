@@ -13,7 +13,7 @@
 //   3 and on the game's own), the deal and match requests and their answers, the hand's number, the dealer, the cards
 //   dealt, whose turn it is, the match's winners (a bit a seat, seat s at bit s - 1) and a clock the game's pace reads;
 // - holds a deck of its own (`<game>CardsOf<t>`, deck.puck's cardTableDecks), so a card one table hides hides nothing at
-//   another, and a stock every card is gathered into, shuffled in and dealt from (`<game>StockOf`): public, sealed (read
+//   another (a table that hides nothing shares `cardDeck`), and a stock every card is gathered into, shuffled in and dealt from (`<game>StockOf`): public, sealed (read
 //   by the world alone), or counted (sealed, beside `<game>StockShownOf`, the same cards showing every reader how many);
 // - seats `seats` players, seat s with its player's principal (`<game>Seat<s>Of`, written by whatever seats a player
 //   there, or "" for no one), its score and its own fields, the computer's flag and working rows (read by the world
@@ -54,9 +54,10 @@ let cardTableFields = [
   { name: "Clock", value: 0 }
 ]
 
-// The rows every seat keeps keyed by table: its match score, and how many cards its hand held when it was last sorted
-// (-1 for not yet this deal).
-let cardSeatFields = ["Score", "Sorted"]
+// The rows every seat keeps keyed by table: its match score, and, for a game with hands, how many cards its hand held
+// when it was last sorted (-1 for not yet this deal).
+let cardSeatFields = ["Score"]
+let cardHandFields = ["Sorted"]
 
 // The principal seat s's player at table t starts as: the table's entry in `players`, or no one past its end.
 function cardSeatPlayer(players, t, s) = (length(players) > t) ? players[t][s - 1] : ""
@@ -69,8 +70,13 @@ rule template cardTableUnchanged(t, seats) {}
 // (`fields`, each `{ name, value }`); the pace (`pace`, the ticks a computer or a finished trick waits), whether each hand
 // deals itself (`auto`) and the score that ends a match (`target`); each table's deck and stock (`stock`: "public",
 // "sealed" or "counted"); and each seat's player (`players`, each table's principals, "" for none), rows (`seatFields`
-// beside the shared ones), computer (`computers`, the seats it plays at every table), hand of up to `hand` cards (none
-// when 0) and inbox (`inbox`, its fields beside `result`, none when empty).
+// beside the shared ones), computer (`computers`, the seats it plays at every table, and the rows it works in, none when
+// `computer` is false), hand of up to `hand` cards (none when 0, which leaves out the rows that sort one) and inbox
+// (`inbox`, its fields beside `result`, none when empty).
+//
+// A table with a public stock and no hands hides nothing, so its cards are the world's one `cardDeck` (a pattern or a
+// transfer over its piles reads the deck's rows) and its inboxes are public rows, which a transfer reads to move a run;
+// any other table holds a deck of its own and sealed inboxes.
 template cardTableState(
   game,
   count,
@@ -81,6 +87,7 @@ template cardTableState(
   stock = "public",
   hand = 52,
   players = [],
+  computer = true,
   computers = [],
   playing = 1,
   pace = 30,
@@ -95,14 +102,19 @@ template cardTableState(
   table $"{game.rows}Auto" capacity(count) = map(range(0, count), t => auto)
   table $"{game.rows}Target" capacity(count) = map(range(0, count), t => target)
 
-  cardTableDecks(name: $"{game.rows}CardsOf", count: count)
-  if stock == "public" {
-    pile $"{game.rows}StockOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) = map(range(0, 52), k => $"{k}")
+  let hides = stock != "public" or hand > 0
+  if not hides {
+    pile $"{game.rows}StockOf"[count] of cardDeck capacity(52) = map(range(0, 52), k => $"{k}")
   } else {
-    pile $"{game.rows}StockOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) visibility(readers: []) = map(
-      range(0, 52),
-      k => $"{k}"
-    )
+    cardTableDecks(name: $"{game.rows}CardsOf", count: count)
+    if stock == "public" {
+      pile $"{game.rows}StockOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) = map(range(0, 52), k => $"{k}")
+    } else {
+      pile $"{game.rows}StockOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) visibility(readers: []) = map(
+        range(0, 52),
+        k => $"{k}"
+      )
+    }
   }
   if stock == "counted" {
     pile $"{game.rows}StockShownOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) visibility(hidden: Count) = map(
@@ -110,18 +122,24 @@ template cardTableState(
       k => $"{k}"
     )
   }
-  slot $"{game.rows}Stream": Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
+  if stock == "public" {
+    slot $"{game.rows}Stream": Int draw(generator: { source: StreamDraw }, timing: Event)
+  } else {
+    slot $"{game.rows}Stream": Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
+  }
 
   for s in range(1, seats + 1) {
     table $"{game.rows}Seat{s}Of"[count] as t: Text capacity(1) {
       principal = cardSeatPlayer(players, t, s)
     }
-    for field in concat(cardSeatFields, seatFields) {
+    for field in concat(cardSeatFields, (hand > 0) ? cardHandFields : [], seatFields) {
       table $"{game.rows}{field}{s}" capacity(count) = map(range(0, count), t => (field == "Sorted") ? -1 : 0)
     }
-    table $"{game.rows}Computer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
-    table $"{game.rows}Best{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => 0)
-    table $"{game.rows}Choice{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => -1)
+    if computer {
+      table $"{game.rows}Computer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
+      table $"{game.rows}Best{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => 0)
+      table $"{game.rows}Choice{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => -1)
+    }
     if hand > 0 {
       pile $"{game.rows}Held{s}Of"[count] as t of $"{game.rows}CardsOf{t}" capacity(hand) visibility(
         readersFrom: $"{game.rows}Seat{s}Of{t}"
@@ -131,13 +149,22 @@ template cardTableState(
       )
     }
     if length(inbox) > 0 {
-      sealedInboxes(
-        name: $"{game.rows}Act{s}Of",
-        count: count,
-        audience: $"{game.rows}Seat{s}Of",
-        fields: concat(inbox, ["result"]),
-        empty: -1
-      )
+      if hides {
+        sealedInboxes(
+          name: $"{game.rows}Act{s}Of",
+          count: count,
+          audience: $"{game.rows}Seat{s}Of",
+          fields: concat(inbox, ["result"]),
+          empty: -1
+        )
+      } else {
+        table $"{game.rows}Act{s}Of"[count] as t: Int capacity(length(inbox) + 2) {
+          for field in concat(inbox, ["result"]) {
+            $"{field}" = -1
+          }
+          taken = 0
+        }
+      }
     }
   }
 }
@@ -223,8 +250,9 @@ template cardTableGather(game, sources, stock = "public", perTick = 4) {
 }
 
 // Every card gathered: the stock is shuffled with the table's seeded stream and the deal opens (stage 2), the next
-// hand's number counted, nothing dealt yet, no seat's turn and every hand unsorted; `onShuffle` adds the game's own.
-template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged) {
+// hand's number counted, nothing dealt yet, no seat's turn and, for a game with hands (`hands`), every hand unsorted;
+// `onShuffle` adds the game's own.
+template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = true) {
   rule $"{game.rules}-shuffle" {
     forEach: $"{game.rows}Table"
     when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{game.rows}StockOf"[$each]) == 52
@@ -234,8 +262,10 @@ template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged) {
       $"{game.rows}Dealt"[$each] = 0
       $"{game.rows}HandNo"[$each] += 1
       $"{game.rows}Turn"[$each] = 0
-      for s in range(1, seats + 1) {
-        $"{game.rows}Sorted{s}"[$each] = -1
+      if hands {
+        for s in range(1, seats + 1) {
+          $"{game.rows}Sorted{s}"[$each] = -1
+        }
       }
       onShuffle(t: $each, seats: seats)
     }
