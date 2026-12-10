@@ -11,67 +11,57 @@ import "frame"
 
 // Paints contributed by Head C (#02 brow vents, cheek vents, ear groove & bold back dome meridians).
 function headCPaints(colors) = suitNoPaints with {
-  lavender [
+  lavender: concat(
     // Bold symmetric #02 inner & outer rear dome meridian seams + horizontal crown seam
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [-0.056, 0.045, -0.015]
-      rotation: rotate([0, 0, 1], 8)
-      scale [0.0046, 0.22, 0.22]
-      color: "#2B1438"
-    }
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [0.056, 0.045, -0.015]
-      rotation: rotate([0, 0, 1], -8)
-      scale [0.0046, 0.22, 0.22]
-      color: "#2B1438"
-    }
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [-0.118, 0.045, -0.105]
-      rotation: rotate([0, 0, 1], 18)
-      scale [0.0046, 0.21, 0.11]
-      color: "#2B1438"
-    }
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [0.118, 0.045, -0.105]
-      rotation: rotate([0, 0, 1], -18)
-      scale [0.0046, 0.21, 0.11]
-      color: "#2B1438"
-    }
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [0, -0.058, -0.105]
-      rotation: rotate([1, 0, 0], -4)
-      scale [0.22, 0.0046, 0.15]
-      color: "#2B1438"
-    }
-    // Smooth occipital cream lower rim band & bold upper seam across rear dome (#02)
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [0, -0.098, -0.116]
-      scale [0.22, 0.022, 0.105]
-      color: colors.ivory
-    }
-    {
-      parent: "helmetShell"
-      type: "Box"
-      position [0, -0.076, -0.116]
-      scale [0.22, 0.0046, 0.105]
-      color: "#2B1438"
-    }
-  ]
-  plainIvory: concat(
+    mirroredRows(
+      [
+        {
+          parent: "helmetShell"
+          type: "Box"
+          position [-0.056, 0.045, -0.015]
+          rotation: rotate([0, 0, 1], 8)
+          scale [0.0046, 0.22, 0.22]
+          color: "#2B1438"
+        }
+        {
+          parent: "helmetShell"
+          type: "Box"
+          position [-0.118, 0.045, -0.105]
+          rotation: rotate([0, 0, 1], 18)
+          scale [0.0046, 0.21, 0.11]
+          color: "#2B1438"
+        }
+      ]
+    ),
     [
-      // Crisp #02 center horizontal brow vent slot + flanking dashes
+      {
+        parent: "helmetShell"
+        type: "Box"
+        position [0, -0.058, -0.105]
+        rotation: rotate([1, 0, 0], -4)
+        scale [0.22, 0.0046, 0.15]
+        color: "#2B1438"
+      }
+      // Smooth occipital cream lower rim band & bold upper seam across rear dome (#02)
+      {
+        parent: "helmetShell"
+        type: "Box"
+        position [0, -0.098, -0.116]
+        scale [0.22, 0.022, 0.105]
+        color: colors.ivory
+      }
+      {
+        parent: "helmetShell"
+        type: "Box"
+        position [0, -0.076, -0.116]
+        scale [0.22, 0.0046, 0.105]
+        color: "#2B1438"
+      }
+    ]
+  )
+  plainIvory: concat(
+    // Crisp #02 center horizontal brow vent slot + flanking dashes
+    [
       {
         parent: "helmetBrowShell"
         type: "Prism"
@@ -81,42 +71,29 @@ function headCPaints(colors) = suitNoPaints with {
         profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
         color: suitVentSlot
       }
-      {
-        parent: "helmetBrowShell"
-        type: "Prism"
-        position [-0.058, 0.082, 0.172]
-        rotation: compose(rotate([0, 1, 0], -18), rotate([1, 0, 0], -18))
-        scale [0.012, 0.004, 0.045]
-        profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
-        color: suitVentSlot
-      }
-      {
-        parent: "helmetBrowShell"
-        type: "Prism"
-        position [0.058, 0.082, 0.172]
-        rotation: compose(rotate([0, 1, 0], 18), rotate([1, 0, 0], -18))
-        scale [0.012, 0.004, 0.045]
-        profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
-        color: suitVentSlot
-      }
-      // Stepped brow bevel seams separating center bridge from temples (#02)
-      {
-        parent: "helmetBrowShell"
-        type: "Box"
-        position [-0.084, 0.082, 0.165]
-        rotation: rotate([0, 0, 1], -12)
-        scale [0.0024, 0.052, 0.052]
-        color: colors.ivorySeam
-      }
-      {
-        parent: "helmetBrowShell"
-        type: "Box"
-        position [0.084, 0.082, 0.165]
-        rotation: rotate([0, 0, 1], 12)
-        scale [0.0024, 0.052, 0.052]
-        color: colors.ivorySeam
-      }
     ],
+    mirroredRows(
+      [
+        {
+          parent: "helmetBrowShell"
+          type: "Prism"
+          position [-0.058, 0.082, 0.172]
+          rotation: compose(rotate([0, 1, 0], -18), rotate([1, 0, 0], -18))
+          scale [0.012, 0.004, 0.045]
+          profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
+          color: suitVentSlot
+        }
+        // Stepped brow bevel seams separating center bridge from temples (#02)
+        {
+          parent: "helmetBrowShell"
+          type: "Box"
+          position [-0.084, 0.082, 0.165]
+          rotation: rotate([0, 0, 1], -12)
+          scale [0.0024, 0.052, 0.052]
+          color: colors.ivorySeam
+        }
+      ]
+    ),
     flatMap(
       ["left", "right"],
       side => [

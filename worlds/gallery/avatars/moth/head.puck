@@ -11,6 +11,7 @@
 // pupil, catchlight and hair. A creation also places the head's paints in its own palette (the mouth on "face" and the
 // closed lids' lash lines, `mothBlinkPaints`, on its skin; the upper lids and lashes on "eye-left" and "eye-right",
 // `mothLidPaints`), scaled by the same `s`, and its blink frame from mothBlinkPose.
+import "../../../standard/mirror"
 
 let mothHeadPivot = [0, 1.745, -0.2]
 let mothHeadSoftness = 2.1
@@ -62,56 +63,35 @@ function mothBlinkFrame(at, s) = {
 // The paints on an eye white where each eye's upper lid and lash meet it, in the eye's own frame and scaled by `s`:
 // their curves are half a millimetre wider than the tubes, so the white under a tube's edge reads as the tube rather
 // than two meshes trading pixels. The eyes are `eye-left` and `eye-right` (`mothEye`).
-function mothLidPaints(s) = [
-  {
-    parent: "eye-left"
-    type: "Sweep"
-    curve {
-      a: [-0.047, 0, 0.027] * s
-      b: [0, 0.066, 0.052] * s
-      c: [0.047, 0.004, 0.027] * s
-      radiusStart: 0.0045 * s
-      radiusEnd: 0.0045 * s
+function mothLidPaints(s) = flatMap(
+  [["left", 0], ["right", 1]],
+  eye => [
+    {
+      parent: $"eye-{eye[0]}"
+      type: "Sweep"
+      curve {
+        a: mirrorX(eye[1], [-0.047, 0, 0.027]) * s
+        b: mirrorX(eye[1], [0, 0.066, 0.052]) * s
+        c: mirrorX(eye[1], [0.047, 0.004, 0.027]) * s
+        radiusStart: 0.0045 * s
+        radiusEnd: 0.0045 * s
+      }
+      color: "#171210"
     }
-    color: "#171210"
-  }
-  {
-    parent: "eye-left"
-    type: "Sweep"
-    curve {
-      a: [0.04, 0.017, 0.03] * s
-      b: [0.05, 0.023, 0.023] * s
-      c: [0.059, 0.023, 0.016] * s
-      radiusStart: 0.0035 * s
-      radiusEnd: 0.0035 * s
+    {
+      parent: $"eye-{eye[0]}"
+      type: "Sweep"
+      curve {
+        a: mirrorX(eye[1], [0.04, 0.017, 0.03]) * s
+        b: mirrorX(eye[1], [0.05, 0.023, 0.023]) * s
+        c: mirrorX(eye[1], [0.059, 0.023, 0.016]) * s
+        radiusStart: 0.0035 * s
+        radiusEnd: 0.0035 * s
+      }
+      color: "#171210"
     }
-    color: "#171210"
-  }
-  {
-    parent: "eye-right"
-    type: "Sweep"
-    curve {
-      a: [0.047, 0, 0.027] * s
-      b: [0, 0.066, 0.052] * s
-      c: [-0.047, 0.004, 0.027] * s
-      radiusStart: 0.0045 * s
-      radiusEnd: 0.0045 * s
-    }
-    color: "#171210"
-  }
-  {
-    parent: "eye-right"
-    type: "Sweep"
-    curve {
-      a: [-0.04, 0.017, 0.03] * s
-      b: [-0.05, 0.023, 0.023] * s
-      c: [-0.059, 0.023, 0.016] * s
-      radiusStart: 0.0035 * s
-      radiusEnd: 0.0035 * s
-    }
-    color: "#171210"
-  }
-]
+  ]
+)
 
 // One lock of hair: a tapering sweep from its root on the crown or temple, laid over the scalp and face and smoothly
 // joined to the scalp's group, so the hair reads as one swept mass. `a` is the root in the head's unscaled frame, `b` and

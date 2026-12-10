@@ -854,6 +854,11 @@ Values: `menuGlass`, `menuLook`, `menuPages`.
 | `mirrorX(second, p)` | A point reflected across the plane X = 0. |
 | `mirrorRotation(second, q)` | A rotation quaternion (x, y, z, w) conjugated by that reflection. |
 | `mirrorTurnRotation(second, q)` | A reflected rotation that also turns half way about Y: the quaternion's components cycle two places. |
+| `mirrorX2(second, p)` | A profile's point '[x, y]' reflected across x = 0. |
+| `mirrorContour(second, contour)` | A path profile's contour reflected across x = 0: its start and every point of its segments (the end, the curve's controls and an arc's centre). |
+| `symmetricOutline(rightHalf)` | A symmetric outline from its right half: '[x, y]' pairs from the top down on the side x >= 0, preceded by their reflections in reverse order, so a clockwise half gives a clockwise whole (a lathed limb's or a bell's Convex profile). |
+| `mirrorRow(second, row)` | A placed row (a paint or a shape row: its 'position', any 'rotation', and the rest) reflected across X = 0: its position mirrored and its rotation conjugated, everything else kept. |
+| `mirroredRows(rows)` | Each row of 'rows' followed by its reflection, for features written on one side of a part that stands on both. |
 
 ## motion-watch.puck
 

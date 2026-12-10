@@ -139,7 +139,7 @@ template suitTorsoFrame() {
     profile {
       kind: "Convex"
       cornerRadius: 0.15
-      vertices: latheProfile(
+      vertices: symmetricOutline(
         [
           [0.92, 1]
           [1, 0.44]
@@ -206,7 +206,7 @@ template suitTorsoFrame() {
   }
 }
 
-let gauntletLathe = latheProfile(
+let gauntletLathe = symmetricOutline(
   [
     [0.7, 1]
     [0.86, 0.48]
@@ -588,7 +588,7 @@ let suitBootPlan = [
 ]
 
 // Sweeping bell greave profile.
-let suitGreaveLathe = latheProfile(
+let suitGreaveLathe = symmetricOutline(
   [
     [0.44, 1]
     [0.6, 0.62]
