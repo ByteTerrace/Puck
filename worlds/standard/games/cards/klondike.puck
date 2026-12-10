@@ -83,7 +83,9 @@ let klondikeGathered = concat(
 function klondikeZonesOf(keep) = map(range(0, length(klondikeZones)), z => contains(keep, z) ? klondikeZones[z] : "")
 
 // Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won.
-function klondikeBetween(t) = klondikeStage[t] == 0 or klondikeStage[t] == klondikePlaying or klondikeStage[t] == klondikeWon
+function klondikeBetween(t) = klondikeStage[t] == 0 or
+  klondikeStage[t] == klondikePlaying or
+  klondikeStage[t] == klondikeWon
 
 // Whether table `$each` is playing a deal and its seat's inbox holds a move: a card, the pile it leaves and the pile it
 // goes to.
@@ -154,18 +156,18 @@ template klondikeGame() {
     game: klondikeNames,
     seats: 1,
     between: klondikeBetween,
-    over: (t) => klondikeStage[t] == klondikeWon,
+    over: t => klondikeStage[t] == klondikeWon,
     onDeal: klondikeDealReset
   )
 
   // A deal gathers the cards a few a tick from each pile back into the stock, shuffles it, and deals the tableau's 28
   // cards face down, a row at a time.
-  cardTableGather(game: klondikeNames, sources: map(klondikeGathered, pile => { pile: pile, also: [] }))
+  cardTableGather(game: klondikeNames, sources: map(klondikeGathered, pile => { pile: pile, also [] }))
   cardTableShuffle(game: klondikeNames, seats: 1, hands: false)
   cardTableDeal(
     game: klondikeNames,
     destinations: map(klondikeColumns, z => [$"klondikeDown{z}Of"]),
-    total: (t) => 28,
+    total: t => 28,
     to: (t, dealt) => klondikeDealTo[dealt]
   )
   rule "klondike-dealt" {
@@ -228,9 +230,7 @@ template klondikeGame() {
     when klondikeMoving() and klondikeSourceOk[$each] == 1 and target >= 10 and target <= 13
     zones: klondikeZonesOf(klondikeFoundations)
     klondikeTargetOk[$each] = (
-      (klondikeRunLength[$each] == 1) *
-      (cardSuit[card] == target - 10) *
-      (cardRank[card] == count($zones[target]) + 1)
+      (klondikeRunLength[$each] == 1) * (cardSuit[card] == target - 10) * (cardRank[card] == count($zones[target]) + 1)
     )
   }
 
@@ -331,9 +331,10 @@ template klondikeGame() {
 
   rule "klondike-win" {
     forEach: klondikeTable
-    when (klondikeTable[$each] == 1 and
-      klondikeStage[$each] == klondikePlaying and
-      sum(klondikeFoundations, z => count($"klondikePile{z}Of"[$each])) == 52)
+    when klondikeTable[$each] == 1 and klondikeStage[$each] == klondikePlaying and sum(
+        klondikeFoundations,
+        z -> count($"klondikePile{z}Of"[$each])
+      ) == 52
     klondikeStage[$each] = klondikeWon
     klondikeWinners[$each] = 1
   }
@@ -343,6 +344,6 @@ template klondikeGame() {
     game: klondikeNames,
     seats: 1,
     fields: ["card", "from", "to", "draw"],
-    open: (t) => klondikeStage[t] == klondikePlaying
+    open: t => klondikeStage[t] == klondikePlaying
   )
 }

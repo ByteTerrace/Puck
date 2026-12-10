@@ -55,7 +55,9 @@ let freecellFields = [
 ]
 
 // Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won.
-function freecellBetween(t) = freecellStage[t] == 0 or freecellStage[t] == freecellPlaying or freecellStage[t] == freecellWon
+function freecellBetween(t) = freecellStage[t] == 0 or
+  freecellStage[t] == freecellPlaying or
+  freecellStage[t] == freecellWon
 
 // Whether table `$each` is playing a deal and its seat's inbox holds a move: a card, the pile it leaves and the pile it
 // goes to.
@@ -103,18 +105,18 @@ template freecellGame() {
     game: freecellNames,
     seats: 1,
     between: freecellBetween,
-    over: (t) => freecellStage[t] == freecellWon,
+    over: t => freecellStage[t] == freecellWon,
     onDeal: freecellDealReset
   )
 
   // A deal gathers the cards a few a tick from each pile back into the stock, shuffles it, and deals the 52 cards across
   // the eight columns (card k goes to column k % 8).
-  cardTableGather(game: freecellNames, sources: map(freecellZones, pile => { pile: pile, also: [] }))
+  cardTableGather(game: freecellNames, sources: map(freecellZones, pile => { pile: pile, also [] }))
   cardTableShuffle(game: freecellNames, seats: 1, hands: false)
   cardTableDeal(
     game: freecellNames,
     destinations: map(range(8, 16), k => [$"freecellPile{k}Of"]),
-    total: (t) => 52,
+    total: t => 52,
     to: (t, dealt) => dealt % 8
   )
   rule "freecell-dealt" {
@@ -250,9 +252,10 @@ template freecellGame() {
 
   rule "freecell-win" {
     forEach: freecellTable
-    when (freecellTable[$each] == 1 and
-      freecellStage[$each] == freecellPlaying and
-      sum(range(4, 8), k => count($"freecellPile{k}Of"[$each])) == 52)
+    when freecellTable[$each] == 1 and freecellStage[$each] == freecellPlaying and sum(
+        range(4, 8),
+        k -> count($"freecellPile{k}Of"[$each])
+      ) == 52
     freecellStage[$each] = freecellWon
     freecellWinners[$each] = 1
   }
@@ -262,6 +265,6 @@ template freecellGame() {
     game: freecellNames,
     seats: 1,
     fields: ["card", "from", "to"],
-    open: (t) => freecellStage[t] == freecellPlaying
+    open: t => freecellStage[t] == freecellPlaying
   )
 }
