@@ -38,6 +38,7 @@ import "../../standard/flashlight"
 import "../../standard/lockon"
 import "../../standard/marks"
 import "../../standard/quests"
+import "../../standard/route-steps"
 import "../../standard/seat-programs"
 import "../../standard/worn-screen"
 import "lab-kit"
@@ -493,10 +494,7 @@ placements {
 
 // ---- The route ----
 
-function weave(pace) = map(
-  companionLabWeave,
-  point => { $type: "go", point: point, pace: pace, direct: true, within: 0.4 }
-)
+function weave(pace) = map(companionLabWeave, point => goTo(point, pace, 0.4, true))
 
 routes [
   {
@@ -506,166 +504,129 @@ routes [
       {
         name: "it follows through the turns"
         steps: concat(
-          [{ $type: "pose", spawn: hero }, { $type: "rest", seconds: 2 }],
+          [spawnAt("hero"), stand(2)],
           weave(""),
           // Back down the middle, clear of the posts, to run the weave again.
-          [{ $type: "go", point: companionLabHero, pace: "boost", direct: true, within: 0.4 }],
+          [goTo(companionLabHero, "boost", 0.4, true)],
           weave("boost")
         )
       }
       {
         name: "it follows up the stair, across the deck and off its edge"
         steps [
-          { $type: "go", point [0, 0, (companionLabStairFoot + 0.5)], pace: "", direct: true, within: 0.4 }
-          {
-            $type: "go"
-            point [0, companionLabDeckHeight, (companionLabDeckFrom - 1)]
-            pace: ""
-            direct: true
-            within: 0.4
-          }
-          {
-            $type: "go"
-            point [0, companionLabDeckHeight, (companionLabDeckTo + 0.6)]
-            pace: "boost"
-            direct: true
-            within: 0.4
-          }
-          { $type: "go", point [0, 0, (companionLabDeckTo - 2)], pace: "", direct: true, within: 0.4 }
+          goTo([0, 0, (companionLabStairFoot + 0.5)], "", 0.4, true)
+          goTo([0, companionLabDeckHeight, (companionLabDeckFrom - 1)], "", 0.4, true)
+          goTo([0, companionLabDeckHeight, (companionLabDeckTo + 0.6)], "boost", 0.4, true)
+          goTo([0, 0, (companionLabDeckTo - 2)], "", 0.4, true)
         ]
       }
       {
         name: "it follows two hops and a run up onto the ledge"
         steps [
-          { $type: "go", point: companionLabHop, pace: "", direct: true, within: 0.3 }
-          { $type: "rest", seconds: 1 }
-          { $type: "line", text: "body.press jump 1 0.25" }
-          { $type: "rest", seconds: 1.5 }
-          { $type: "line", text: "body.press jump 1 0.25" }
-          { $type: "rest", seconds: 1.5 }
-          {
-            $type: "go"
-            point [0, companionLabLedge.height, (companionLabLedge.z - 1)]
-            pace: "boost"
-            direct: true
-            within: 0.4
-          }
-          { $type: "go", point [0, 0, (companionLabTower.z + 6.5)], pace: "", direct: true, within: 0.4 }
+          goTo(companionLabHop, "", 0.3, true)
+          stand(1)
+          tap("jump", 0.25)
+          stand(1.5)
+          tap("jump", 0.25)
+          stand(1.5)
+          goTo([0, companionLabLedge.height, (companionLabLedge.z - 1)], "boost", 0.4, true)
+          goTo([0, 0, (companionLabTower.z + 6.5)], "", 0.4, true)
         ]
       }
       {
         name: "it follows a jetpack climb onto the tower and back down"
         steps [
-          { $type: "line", text: "body.press flight" }
-          { $type: "rest", seconds: 1 }
-          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 6.5)], pace: "", within: 2.5 }
-          { $type: "fly", point [0, (companionLabTower.deck + 3), companionLabTower.z], pace: "", within: 2.5 }
-          { $type: "fly", point [0, companionLabTower.deck, companionLabTower.z], pace: "", lands: true }
-          { $type: "line", text: "body.press flight" }
-          { $type: "rest", seconds: 3 }
-          { $type: "line", text: "body.press flight" }
-          { $type: "rest", seconds: 1 }
-          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 7)], pace: "", within: 2.5 }
-          { $type: "fly", point [0, 0, (companionLabTower.z + 7)], pace: "", lands: true }
-          { $type: "line", text: "body.press flight" }
-          { $type: "rest", seconds: 1 }
+          consoleLine("body.press flight")
+          stand(1)
+          fly([0, (companionLabTower.deck + 3), (companionLabTower.z + 6.5)], "", 2.5)
+          fly([0, (companionLabTower.deck + 3), companionLabTower.z], "", 2.5)
+          fly([0, companionLabTower.deck, companionLabTower.z], "", lands: true)
+          consoleLine("body.press flight")
+          stand(3)
+          consoleLine("body.press flight")
+          stand(1)
+          fly([0, (companionLabTower.deck + 3), (companionLabTower.z + 7)], "", 2.5)
+          fly([0, 0, (companionLabTower.z + 7)], "", lands: true)
+          consoleLine("body.press flight")
+          stand(1)
         ]
       }
       {
         name: "it idles by her while she stands at the bell"
-        steps [
-          { $type: "pose", spawn: bell }
-          { $type: "rest", seconds: 10, lookAt [companionLabBell[0], 1.6, companionLabBell[2]] }
-        ]
+        steps [spawnAt("bell"), stand(10, lookAt: [companionLabBell[0], 1.6, companionLabBell[2]])]
       }
       {
         name: "it notices the lantern, the sign and the exhibit"
         steps [
-          { $type: "go", point [-5, 0, (companionLabLantern[2] + 0.5)], pace: "", direct: true, within: 0.4 }
-          { $type: "rest", seconds: 4 }
-          { $type: "go", point [-5, 0, companionLabSign[2]], pace: "", direct: true, within: 0.4 }
-          { $type: "rest", seconds: 4 }
-          { $type: "go", point [-5, 0, companionLabExhibit[2]], pace: "", direct: true, within: 0.4 }
-          { $type: "rest", seconds: 4 }
+          goTo([-5, 0, (companionLabLantern[2] + 0.5)], "", 0.4, true)
+          stand(4)
+          goTo([-5, 0, companionLabSign[2]], "", 0.4, true)
+          stand(4)
+          goTo([-5, 0, companionLabExhibit[2]], "", 0.4, true)
+          stand(4)
         ]
       }
       {
         name: "it evades two swings"
-        steps [
-          { $type: "line", text: "lab.swing" }
-          { $type: "rest", seconds: 2.5 }
-          { $type: "line", text: "lab.swing" }
-          { $type: "rest", seconds: 2.5 }
-        ]
+        steps [consoleLine("lab.swing"), stand(2.5), consoleLine("lab.swing"), stand(2.5)]
       }
       {
         name: "it hovers, pulses and leads where it is guided"
         steps [
-          { $type: "pose", spawn: guides }
-          { $type: "line", text: $"companion.guide 0 {companionLabHover[0]} 0.9 {companionLabHover[2]} 1" }
-          { $type: "rest", seconds: 4 }
-          { $type: "line", text: $"companion.guide 0 {companionLabPulse[0]} 0.9 {companionLabPulse[2]} 2" }
-          { $type: "rest", seconds: 4 }
-          { $type: "line", text: $"companion.guide 0 {companionLabLead[0]} 2 {companionLabLead[2]} 3" }
-          { $type: "rest", seconds: 1 }
-          {
-            $type: "go"
-            point [(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)]
-            pace: ""
-            direct: true
-            within: 0.5
-          }
-          { $type: "line", text: "companion.guide.clear 0" }
-          { $type: "rest", seconds: 2 }
+          spawnAt("guides")
+          consoleLine($"companion.guide 0 {companionLabHover[0]} 0.9 {companionLabHover[2]} 1")
+          stand(4)
+          consoleLine($"companion.guide 0 {companionLabPulse[0]} 0.9 {companionLabPulse[2]} 2")
+          stand(4)
+          consoleLine($"companion.guide 0 {companionLabLead[0]} 2 {companionLabLead[2]} 3")
+          stand(1)
+          goTo([(companionLabLead[0] - 2), 0, (companionLabLead[2] + 3)], "", 0.5, true)
+          consoleLine("companion.guide.clear 0")
+          stand(2)
         ]
       }
       {
         name: "it flies to the seat she locks onto, then to her ping"
         steps [
           { $type: "pose", point: companionLabLockMark, yawDegrees: 0 }
-          { $type: "rest", seconds: 1 }
-          { $type: "line", text: "body.press lock" }
-          { $type: "rest", seconds: 4 }
-          { $type: "line", text: "body.press lock" }
-          { $type: "rest", seconds: 2 }
-          { $type: "line", text: "body.press ping" }
-          { $type: "rest", seconds: 4 }
+          stand(1)
+          consoleLine("body.press lock")
+          stand(4)
+          consoleLine("body.press lock")
+          stand(2)
+          consoleLine("body.press ping")
+          stand(4)
         ]
       }
       {
         name: "her menu swaps her companion to Tangerine and back"
         steps [
-          { $type: "line", text: "body.press menu" }
-          { $type: "rest", seconds: 2 }
-          { $type: "line", text: "body.press menuStep -1 0.2" }
-          { $type: "rest", seconds: 0.5 }
-          { $type: "line", text: "body.press confirm" }
-          { $type: "rest", seconds: 2 }
-          { $type: "line", text: "body.press menuStep 1 0.2" }
-          { $type: "rest", seconds: 0.5 }
-          { $type: "line", text: "body.press confirm" }
-          { $type: "rest", seconds: 2 }
-          { $type: "line", text: "body.press menu" }
-          { $type: "rest", seconds: 1 }
+          consoleLine("body.press menu")
+          stand(2)
+          consoleLine("body.press menuStep -1 0.2")
+          stand(0.5)
+          consoleLine("body.press confirm")
+          stand(2)
+          consoleLine("body.press menuStep 1 0.2")
+          stand(0.5)
+          consoleLine("body.press confirm")
+          stand(2)
+          consoleLine("body.press menu")
+          stand(1)
         ]
       }
       {
         name: "at night its torch lights her way through the turns"
         steps: concat(
           [
-            { $type: "pose", spawn: hero }
-            { $type: "line", text: "lab.sky.night" }
-            { $type: "line", text: "companion.torch 0 1" }
-            { $type: "line", text: "companion.torch 1 1" }
-            { $type: "rest", seconds: 2 }
+            spawnAt("hero")
+            consoleLine("lab.sky.night")
+            consoleLine("companion.torch 0 1")
+            consoleLine("companion.torch 1 1")
+            stand(2)
           ],
           weave(""),
-          [
-            { $type: "rest", seconds: 2 }
-            { $type: "line", text: "companion.torch 0 0" }
-            { $type: "line", text: "companion.torch 1 0" }
-            { $type: "line", text: "lab.sky.day" }
-          ]
+          [stand(2), consoleLine("companion.torch 0 0"), consoleLine("companion.torch 1 0"), consoleLine("lab.sky.day")]
         )
       }
       {
@@ -673,18 +634,18 @@ routes [
         timeoutSeconds: 240
         steps: concat(
           [
-            { $type: "pose", spawn: hero }
-            { $type: "line", text: "view.override camera companion-chase" }
-            { $type: "line", text: "lab.flight" }
-            { $type: "line", text: "body.press flight" }
-            { $type: "rest", seconds: 1 }
+            spawnAt("hero")
+            consoleLine("view.override camera companion-chase")
+            consoleLine("lab.flight")
+            consoleLine("body.press flight")
+            stand(1)
           ],
-          map(companionLabFlight, point => { $type: "fly", point: point, pace: "", within: 3 }),
+          map(companionLabFlight, point => fly(point, "", 3)),
           [
-            { $type: "fly", point: companionLabHero, pace: "", lands: true }
-            { $type: "line", text: "body.press flight" }
-            { $type: "line", text: "view.override camera auto" }
-            { $type: "rest", seconds: 2 }
+            fly(companionLabHero, "", lands: true)
+            consoleLine("body.press flight")
+            consoleLine("view.override camera auto")
+            stand(2)
           ]
         )
       }

@@ -27,6 +27,7 @@ import "../../gallery/building/look"
 import "../../gallery/building/climbing-routes"
 import "../../standard/architecture"
 import "../../standard/benchmark"
+import "../../standard/route-steps"
 import "../../standard/climbing"
 import "../../standard/place"
 import "lab-kit"
@@ -297,19 +298,15 @@ routes [
     chapters [
       {
         name: "the floor onto the pad"
-        steps [
-          { $type: "pose", point: climbLabWallBefore, yawDegrees: 180 }
-          { $type: "rest", seconds: 1 }
-          { $type: "go", point: climbLabWallStart, pace: "walk", direct: true, within: 0.3 }
-        ]
+        steps [poseAt(climbLabWallBefore, 180), stand(1), goTo(climbLabWallStart, "walk", 0.3, true)]
       }
       {
         name: "the face to the ledge"
-        steps [{ $type: "cross", headingDegrees: 180, until: "place-climb-wall-top", pace: "walk", metres: 3 }]
+        steps [crossing(180, "walk", 3, until: "place-climb-wall-top")]
       }
       {
         name: "the ledge onto the landing"
-        steps [{ $type: "go", point: climbLabWallLanding, pace: "walk", direct: true, within: 0.4 }]
+        steps [goTo(climbLabWallLanding, "walk", 0.4, true)]
       }
     ]
   }
@@ -319,12 +316,7 @@ routes [
     chapters [
       {
         name: "through the rope net"
-        steps [
-          { $type: "pose", point: climbLabNetSlipBefore, yawDegrees: 180 }
-          { $type: "rest", seconds: 1.5 }
-          { $type: "cross", headingDegrees: 180, pace: "walk", metres: 3 }
-          { $type: "rest", seconds: 1 }
-        ]
+        steps [poseAt(climbLabNetSlipBefore, 180), stand(1.5), crossing(180, "walk", 3), stand(1)]
       }
     ]
   }
@@ -335,13 +327,13 @@ routes [
       {
         name: "the rope net"
         steps [
-          { $type: "pose", point: climbLabNetBefore, yawDegrees: 180 }
-          { $type: "rest", seconds: 1 }
-          { $type: "cross", headingDegrees: 180, until: "place-climb-net-high", pace: "walk", metres: 3 }
-          { $type: "rest", seconds: 1.5 }
-          { $type: "press", action: "interact", seconds: 0.3 }
-          { $type: "go", point: climbLabNetBefore, pace: "run", direct: true, within: 0.4 }
-          { $type: "rest", seconds: 2 }
+          poseAt(climbLabNetBefore, 180)
+          stand(1)
+          crossing(180, "walk", 3, until: "place-climb-net-high")
+          stand(1.5)
+          press("interact", 0.3)
+          goTo(climbLabNetBefore, "run", 0.4, true)
+          stand(2)
         ]
       }
     ]

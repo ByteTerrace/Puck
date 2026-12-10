@@ -23,6 +23,7 @@ import "lab-standard"
 import "../../standard/bounds"
 import "../../standard/benchmark"
 import "../../standard/lens"
+import "../../standard/route-steps"
 import "lab-kit"
 
 metadata {
@@ -217,14 +218,7 @@ placements {
 
 // The run: the lens on before the first wall, then through every doorway, a step deeper at each of the first three
 // rooms, and back again stepping out, at a run, so the cut is judged while the body runs, turns at each door and steps.
-function lensDoor(w, side) = {
-  $type: "go"
-  point [w.door, 0, (w.z + (side * 1.4))]
-  pace: "run"
-  direct: true
-  within: 0.6
-}
-function lensPress(channel) = { $type: "line", text: $"body.press {channel} 1 0.1" }
+function lensDoor(w, side) = goTo([w.door, 0, (w.z + (side * 1.4))], "run", 0.6, true)
 let lensWallsBack = reverse(lensWalls)
 let lensRunRoute = {
   name: "lens-run"
@@ -232,38 +226,25 @@ let lensRunRoute = {
   chapters [
     {
       name: "the lens on before the first wall"
-      steps [
-        { $type: "pose", spawn: hero }
-        { $type: "rest", seconds: 2 }
-        lensPress("lens")
-        { $type: "rest", seconds: 1.5 }
-      ]
+      steps [spawnAt("hero"), stand(2), tap("lens"), stand(1.5)]
     }
     {
       name: "through the rooms, a wall deeper at each of the first three"
       steps: flatMap(
         range(0, length(lensWalls)),
-        i => concat([lensDoor(lensWalls[i], 1), lensDoor(lensWalls[i], -1)], ((i < 3) ? [lensPress("lensIn")] : []))
+        i => concat([lensDoor(lensWalls[i], 1), lensDoor(lensWalls[i], -1)], ((i < 3) ? [tap("lensIn")] : []))
       )
     }
     {
       name: "back through the rooms, a wall shallower at each of the last three"
       steps: flatMap(
         range(0, length(lensWallsBack)),
-        j => concat(
-          [lensDoor(lensWallsBack[j], -1), lensDoor(lensWallsBack[j], 1)],
-          ((j < 3) ? [lensPress("lensOut")] : [])
-        )
+        j => concat([lensDoor(lensWallsBack[j], -1), lensDoor(lensWallsBack[j], 1)], ((j < 3) ? [tap("lensOut")] : []))
       )
     }
     {
       name: "the lens off where the run began"
-      steps [
-        { $type: "go", point [0, 0, 6], pace: "run", direct: true, within: 0.6 }
-        { $type: "rest", seconds: 1 }
-        lensPress("lens")
-        { $type: "rest", seconds: 2 }
-      ]
+      steps [goTo([0, 0, 6], "run", 0.6, true), stand(1), tap("lens"), stand(2)]
     }
   ]
 }

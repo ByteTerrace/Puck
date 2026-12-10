@@ -1187,10 +1187,16 @@ Values: `travelCurves`.
 
 | Declaration | What it does |
 |---|---|
-| `stand(seconds)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): stand still, stand turned onto a heading, travel to a point at a pace, and press an action. |
+| `spawnAt(spawn)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): pose at a spawn point or at a point turned 'yaw' degrees, stand still (looking at a point, or turned onto a heading), travel to a point at a pace, fly to one, press an action, and run a console line, such as a tap of a channel. |
+| `poseAt(point, yaw)` |  |
+| `stand(seconds, lookAt = null)` |  |
 | `face(heading, seconds)` |  |
 | `goTo(point, pace, within = 0.5, direct = false)` |  |
+| `crossing(heading, pace, metres, until = null)` | A crossing of 'metres' on the compass 'heading' at 'pace' (over a face or through a net), done early on entering the placement 'until' names. |
+| `fly(point, pace, within = null, lands = false)` | A flight to 'point' at 'pace', done within 'within' metres of it, or once the body lands ('lands'). |
 | `press(action, seconds)` |  |
+| `consoleLine(text)` |  |
+| `tap(channel, seconds = 0.1)` | A console press of 'channel' at full strength for 'seconds', as a pad's button press is. |
 
 ## scatter.puck
 

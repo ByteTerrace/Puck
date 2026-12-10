@@ -28,6 +28,7 @@ import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"
 import "../../standard/benchmark"
+import "../../standard/route-steps"
 import "../../standard/camera"
 import "../../standard/companion"
 import "../../standard/worn-screen"
@@ -233,50 +234,42 @@ routes [
       {
         name: "the rear view rides her shoulder"
         steps [
-          { $type: "pose", point [0, 0, 4], yawDegrees: 180 }
-          { $type: "line", text: "view.override camera rear-view" }
-          { $type: "rest", seconds: 1 }
-          { $type: "go", point [0, 0, -2], pace: "walk", direct: true, within: 0.2 }
-          { $type: "go", point [2, 0, -2], pace: "run", direct: true, within: 0.2 }
-          { $type: "rest", seconds: 1 }
+          poseAt([0, 0, 4], 180)
+          consoleLine("view.override camera rear-view")
+          stand(1)
+          goTo([0, 0, -2], "walk", 0.2, true)
+          goTo([2, 0, -2], "run", 0.2, true)
+          stand(1)
         ]
       }
       {
         name: "the operator follows and frames her"
         steps [
-          { $type: "line", text: "view.override camera operator" }
-          { $type: "rest", seconds: 2 }
-          { $type: "go", point [-2, 0, 3], pace: "run", direct: true, within: 0.2 }
-          { $type: "go", point [2, 0, 4], pace: "walk", direct: true, within: 0.2 }
-          { $type: "rest", seconds: 2 }
+          consoleLine("view.override camera operator")
+          stand(2)
+          goTo([-2, 0, 3], "run", 0.2, true)
+          goTo([2, 0, 4], "walk", 0.2, true)
+          stand(2)
         ]
       }
       {
         name: "the lift camera rides the shifting platform"
-        steps [
-          { $type: "line", text: "view.override camera lift-camera" }
-          { $type: "go", point [3.5, 0, -1], pace: "walk", direct: true, within: 0.2 }
-          { $type: "rest", seconds: 5 }
-        ]
+        steps [consoleLine("view.override camera lift-camera"), goTo([3.5, 0, -1], "walk", 0.2, true), stand(5)]
       }
       {
         name: "the crane camera sweeps round on the turning arm"
-        steps [
-          { $type: "line", text: "view.override camera crane-camera" }
-          { $type: "go", point [-3.5, 0, -1], pace: "walk", direct: true, within: 0.2 }
-          { $type: "rest", seconds: 6 }
-        ]
+        steps [consoleLine("view.override camera crane-camera"), goTo([-3.5, 0, -1], "walk", 0.2, true), stand(6)]
       }
       {
         name: "the wrist shows the rear view"
         steps [
-          { $type: "line", text: "view.override camera auto" }
-          { $type: "line", text: "body.press menu" }
-          { $type: "rest", seconds: 3 }
-          { $type: "go", point [0, 0, 2], pace: "walk", direct: true, within: 0.2 }
-          { $type: "rest", seconds: 2 }
-          { $type: "line", text: "body.press menu" }
-          { $type: "rest", seconds: 1 }
+          consoleLine("view.override camera auto")
+          consoleLine("body.press menu")
+          stand(3)
+          goTo([0, 0, 2], "walk", 0.2, true)
+          stand(2)
+          consoleLine("body.press menu")
+          stand(1)
         ]
       }
     ]

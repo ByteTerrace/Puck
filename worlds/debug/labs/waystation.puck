@@ -18,6 +18,7 @@ import "../../standard/terrain"
 import "../../standard/styles"
 import "../../standard/rainfall"
 import "../../standard/benchmark"
+import "../../standard/route-steps"
 import "lab-kit"
 
 // The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
@@ -687,37 +688,28 @@ routes [
     chapters [
       {
         name: "across the cobbles in the downpour"
-        steps [
-          { $type: "pose", spawn: hero }
-          { $type: "rest", seconds: 2 }
-          { $type: "go", point [-2, 0, 5], pace: "walk", direct: true, within: 0.5 }
-          { $type: "go", point [-9.6, 0, 2.6], pace: "run", direct: true, within: 0.6 }
-        ]
+        steps [spawnAt("hero"), stand(2), goTo([-2, 0, 5], "walk", 0.5, true), goTo([-9.6, 0, 2.6], "run", 0.6, true)]
       }
       {
         name: "under the porch's glass"
-        steps [
-          { $type: "go", point [-9.2, 0, -1.1], pace: "walk", direct: true, within: 0.5 }
-          { $type: "go", point [-5, 0, -1.1], pace: "walk", direct: true, within: 0.5 }
-          { $type: "rest", seconds: 3 }
-        ]
+        steps [goTo([-9.2, 0, -1.1], "walk", 0.5, true), goTo([-5, 0, -1.1], "walk", 0.5, true), stand(3)]
       }
       {
         name: "out past the eaves to the trough"
         steps [
-          { $type: "go", point [-0.6, 0, -1.1], pace: "walk", direct: true, within: 0.5 }
-          { $type: "go", point [3, 0, 1], pace: "run", direct: true, within: 0.6 }
-          { $type: "go", point [9, 0, -4], pace: "run", direct: true, within: 0.6 }
-          { $type: "rest", seconds: 1 }
+          goTo([-0.6, 0, -1.1], "walk", 0.5, true)
+          goTo([3, 0, 1], "run", 0.6, true)
+          goTo([9, 0, -4], "run", 0.6, true)
+          stand(1)
         ]
       }
       {
         name: "back to the lantern as the rain stops and returns"
         steps [
-          { $type: "line", text: "rainfall.set 0" }
-          { $type: "go", point [2, 0, 7.5], pace: "walk", direct: true, within: 0.6 }
-          { $type: "line", text: "rainfall.set 1" }
-          { $type: "rest", seconds: 3 }
+          consoleLine("rainfall.set 0")
+          goTo([2, 0, 7.5], "walk", 0.6, true)
+          consoleLine("rainfall.set 1")
+          stand(3)
         ]
       }
     ]

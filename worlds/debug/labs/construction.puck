@@ -26,6 +26,7 @@ import "lab-standard"
 import "../../standard/benchmark"
 import "../../standard/construction"
 import "../../standard/contexts/construction"
+import "../../standard/route-steps"
 import "../../standard/visitors"
 import "lab-kit"
 import "../../standard/inter"
@@ -224,10 +225,8 @@ placements {
 
 // The routes. A brush is aimed at the wall's face at the passage's height, from the side the body stands on; a module
 // at the middle of the cell it goes in.
-function constructionLine(text) = { $type: "line", text: text }
-function constructionPress(channel) = { $type: "line", text: $"body.press {channel} 1 0.1" }
 function wallAt(face) = $"at {wallPosition[0]} {wallAim} {face}"
-function wallWalk(z) = { $type: "go", point [wallPosition[0], 0, z], pace: "walk", direct: true, within: 0.4 }
+function wallWalk(z) = goTo([wallPosition[0], 0, z], "walk", 0.4, true)
 // A route that digs the doorway from one face, walks through, fills it behind, opens it again and walks back.
 function digRoute(name, spawn, near, far, nearStand, farStand) = {
   name: name
@@ -235,42 +234,26 @@ function digRoute(name, spawn, near, far, nearStand, farStand) = {
   chapters [
     {
       name: "the digging tool, facing the wall"
-      steps [
-        { $type: "pose", spawn: spawn }
-        { $type: "rest", seconds: 2 }
-        constructionPress("construct")
-        constructionPress("construct")
-        { $type: "rest", seconds: 1 }
-      ]
+      steps [spawnAt(spawn), stand(2), tap("construct"), tap("construct"), stand(1)]
     }
     {
       name: "a doorway cut and walked through"
-      steps [
-        constructionLine($"build.cut passage {wallAt(near)}")
-        { $type: "rest", seconds: 1.5 }
-        wallWalk(farStand)
-        { $type: "rest", seconds: 1 }
-      ]
+      steps [consoleLine($"build.cut passage {wallAt(near)}"), stand(1.5), wallWalk(farStand), stand(1)]
     }
     {
       name: "the doorway filled behind, opened again, and walked back"
       steps [
-        constructionLine($"build.fill passage {wallAt(far)}")
-        { $type: "rest", seconds: 1.5 }
-        constructionLine("world.undo")
-        { $type: "rest", seconds: 1.5 }
+        consoleLine($"build.fill passage {wallAt(far)}")
+        stand(1.5)
+        consoleLine("world.undo")
+        stand(1.5)
         wallWalk(nearStand)
-        { $type: "rest", seconds: 1 }
+        stand(1)
       ]
     }
     {
       name: "the wall whole again, the tool put away"
-      steps [
-        constructionLine("world.undo")
-        { $type: "rest", seconds: 1.5 }
-        constructionPress("construct")
-        { $type: "rest", seconds: 1 }
-      ]
+      steps [consoleLine("world.undo"), stand(1.5), tap("construct"), stand(1)]
     }
   ]
 }
@@ -300,42 +283,37 @@ routes [
     chapters [
       {
         name: "the placing tool, before the plate"
-        steps [
-          { $type: "pose", spawn: plate }
-          { $type: "rest", seconds: 2 }
-          constructionPress("construct")
-          { $type: "rest", seconds: 1 }
-        ]
+        steps [spawnAt("plate"), stand(2), tap("construct"), stand(1)]
       }
       {
         name: "a tile, a post on it and a panel beside it"
         steps [
-          constructionLine("build.module block-tile")
-          constructionLine($"build.place {plateCell(4, 1)}")
-          { $type: "rest", seconds: 1 }
-          constructionLine("build.module block-post")
-          constructionLine($"build.place at {(platePosition[0] - 2.5 + 4)} 0.3 {(platePosition[2] - 1.5 + 1)}")
-          { $type: "rest", seconds: 1 }
-          constructionLine("build.module block-panel")
-          constructionLine("build.turn 1")
-          constructionLine($"build.place {plateCell(5, 1)}")
-          { $type: "rest", seconds: 1 }
+          consoleLine("build.module block-tile")
+          consoleLine($"build.place {plateCell(4, 1)}")
+          stand(1)
+          consoleLine("build.module block-post")
+          consoleLine($"build.place at {(platePosition[0] - 2.5 + 4)} 0.3 {(platePosition[2] - 1.5 + 1)}")
+          stand(1)
+          consoleLine("build.module block-panel")
+          consoleLine("build.turn 1")
+          consoleLine($"build.place {plateCell(5, 1)}")
+          stand(1)
         ]
       }
       {
         name: "the panel undone and redone, then every module taken back"
         steps [
-          constructionLine("world.undo")
-          { $type: "rest", seconds: 1 }
-          constructionLine("world.redo")
-          { $type: "rest", seconds: 1 }
-          constructionLine("world.undo")
-          constructionLine("world.undo")
-          constructionLine("world.undo")
-          { $type: "rest", seconds: 1 }
-          constructionPress("construct")
-          constructionPress("construct")
-          { $type: "rest", seconds: 1 }
+          consoleLine("world.undo")
+          stand(1)
+          consoleLine("world.redo")
+          stand(1)
+          consoleLine("world.undo")
+          consoleLine("world.undo")
+          consoleLine("world.undo")
+          stand(1)
+          tap("construct")
+          tap("construct")
+          stand(1)
         ]
       }
     ]

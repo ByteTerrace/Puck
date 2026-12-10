@@ -1,8 +1,28 @@
-// A route's steps in short (`routes` rows; the seat program that plays them is benchmark.puck's `walker`): stand still,
-// stand turned onto a heading, travel to a point at a pace, and press an action.
-function stand(seconds) = { $type: "rest", seconds: seconds }
+// A route's steps in short (`routes` rows; the seat program that plays them is benchmark.puck's `walker`): pose at a
+// spawn point or at a point turned `yaw` degrees, stand still (looking at a point, or turned onto a heading), travel to
+// a point at a pace, fly to one, press an action, and run a console line, such as a tap of a channel.
+function spawnAt(spawn) = { $type: "pose", spawn: spawn }
+function poseAt(point, yaw) = { $type: "pose", point: point, yawDegrees: yaw }
+function stand(seconds, lookAt = null) = ({ $type: "rest", seconds: seconds } with ((lookAt == null) ? {} : {
+  lookAt: lookAt
+}))
 function face(heading, seconds) = { $type: "rest", seconds: seconds, faceDegrees: heading }
 function goTo(point, pace, within = 0.5, direct = false) = {
   $type: "go", point: point, pace: pace, within: within, direct: direct
 }
+// A crossing of `metres` on the compass `heading` at `pace` (over a face or through a net), done early on entering the
+// placement `until` names.
+function crossing(heading, pace, metres, until = null) = ({
+  $type: "cross"
+  headingDegrees: heading
+  pace: pace
+  metres: metres
+} with ((until == null) ? {} : { until: until }))
+// A flight to `point` at `pace`, done within `within` metres of it, or once the body lands (`lands`).
+function fly(point, pace, within = null, lands = false) = ({ $type: "fly", point: point, pace: pace } with (lands ? {
+  lands: true
+} : { within: within }))
 function press(action, seconds) = { $type: "press", action: action, seconds: seconds }
+function consoleLine(text) = { $type: "line", text: text }
+// A console press of `channel` at full strength for `seconds`, as a pad's button press is.
+function tap(channel, seconds = 0.1) = consoleLine($"body.press {channel} 1 {seconds}")
