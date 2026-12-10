@@ -96,6 +96,7 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `boundsHalf(box)` |  |
 | `boundsCut(box, hole)` | The plan of a box '{ id, x0, x1, z0, z1 }' with an opening '{ x0, x1, z0, z1 }' cut through it, as the boxes left round the opening: the full-width strips south and north of it and the pieces west and east of it between them, each keeping the box's other members and its id with a side's suffix. |
 | `boundsCutAll(boxes, holes)` |  |
+| `floorSlab(id, halfX, halfZ, at = [0, 0, 0], thickness = 0.2, material = { color: "#ADA69F", roughness: 0.85 }, shape = null)` | A floor on its own: the solid placement 'id' at 'at', whose creation (the prototype 'id') is one slab 'halfX' by 'halfZ' metres either way and 'thickness' deep, its top at the placement's height, in 'material'. |
 | `boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0)` | One box given its bounds in the creation's frame, which are world bounds for a creation standing at the origin with no yaw. |
 | `wallClear(a0, openings)` | One storey of wall from 'a0' to 'a1' along its run and 'y0' to 'y1' up it, as the pieces left round its openings, each '{ name, a0, a1, y0, y1 }': each opening '{ a0, a1, y0, y1 }' spans 'a0 .. |
 | `wallRun(name, from, to, y0, y1)` |  |
@@ -612,6 +613,7 @@ Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStatio
 
 | Declaration | What it does |
 |---|---|
+| `uniformGravity(acceleration = 18)` | A world's 'gravity' section for level ground: every body falls straight down at 'acceleration' metres a second squared, with no attracting body and no areas ('gravity: uniformGravity()'). |
 | `ballPull(placement, reach, pull, radius, blend = 0, priority = 1)` | The pull of a ball: toward 'placement', 'pull' metres a second squared at 'radius' from it, falling with the square of the distance beyond that and in proportion to it inside, out to 'reach'. |
 | `shapePull(placement, reach, pull, blend = 0, priority = 1)` | The pull of a shape: toward the nearest solid surface within 'reach' of 'placement', so a body walks on a ring, a cube or a strip as it does on a ball. |
 | `axisPull(placement, halfExtents, pull, axis = [0, 1, 0], blend = 0, priority = 1)` | The pull of a log or the hold of a pipe: toward the line through 'placement' along 'axis', or away from it when 'pull' is negative, inside a box of 'halfExtents'. |
@@ -698,6 +700,8 @@ Values: `interAscii`, `interFormulas`.
 | `pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002)` | A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays. |
 | `stillLook(name, source, scale = 1)` | A look that plays no motion: 'source' (a creation) shown at 'scale', under 'name'. |
 | `stillLooks(names, scale = 1)` | The still looks of creations, one row per prototype name: each creation itself at 'scale', under its own name, as a piece, a token or a cursor wears it. |
+| `markerBody(name, color = "#5B7DB1")` | A placeholder body for a world whose characters have no model yet: the prototype 'name', a 'color' capsule 2.2 m tall, and its still look under the same name. |
+| `pointInhabit(kit, look, source, count = 1)` | A placement's 'inhabit' for bodies standing at its point: 'count' bodies under 'kit', wearing 'look', moved by 'source', filled outward from the placement's position a millimetre apart. |
 | `rigidPiece(id, prototype, kit, at, look = prototype, yaw = 0, parent = null)` | One piece standing in the world, inside a 'placements' block: a placement 'id' of 'prototype' inhabited by a single body under 'kit' (a 'pieceKit'), wearing 'look', spawning at 'at' turned 'yaw' degrees, in 'parent''s frame when one is named. |
 | `heldKit(name)` | A cursor: volumeless and overlapping, so it touches no piece, and posed by the rules every tick. |
 

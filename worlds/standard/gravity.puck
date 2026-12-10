@@ -22,6 +22,17 @@
 let monopoleTree = { openingAngle: 0.5, leafCapacity: 8, maximumDepth: 32 }
 let multipoleTree = { openingAngle: 0.4, leafCapacity: 16, maximumDepth: 32 }
 
+// A world's `gravity` section for level ground: every body falls straight down at `acceleration` metres a second
+// squared, with no attracting body and no areas (`gravity: uniformGravity()`).
+function uniformGravity(acceleration = 18) = {
+  attractors []
+  gravitationalConstant: 0
+  isActive: true
+  softeningLength: 0.5
+  solver: Pairwise
+  uniform [0, -acceleration, 0]
+}
+
 // The pull of a ball: toward `placement`, `pull` metres a second squared at `radius` from it, falling with the square
 // of the distance beyond that and in proportion to it inside, out to `reach`. Over the last `blend` metres before the
 // reach the pull fades into whatever lies under it, so a body arriving turns over that depth and never in one tick.

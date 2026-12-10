@@ -12,6 +12,7 @@ import "../standard/quality"
 import "../standard/styles"
 import "../standard/tones"
 import "../standard/kits"
+import "../standard/gravity"
 import "../standard/collision-policy"
 import "../standard/stars"
 import "../standard/skies"
@@ -27,14 +28,7 @@ bodies {
 }
 
 collision: bodyCollision with { bodyContacts: rigidSettling, events: overlapSensing }
-gravity {
-  attractors []
-  gravitationalConstant: 0
-  isActive: true
-  softeningLength: 0.5
-  solver: Pairwise
-  uniform [0, -18, 0]
-}
+gravity: uniformGravity()
 
 host {
   backend: auto

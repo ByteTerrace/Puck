@@ -9,36 +9,18 @@
 schema: "puck.world.definition.v1"
 documentId: "possession-tests"
 
+import "walker-pad"
 import "../standard/place"
 import "../standard/walker"
 import "../standard/kits"
+import "../standard/bounds"
 import "../standard/domains"
 import "../standard/vehicle"
 import "../standard/citizen"
 
 // Capacity five: the seat at 0, then the inhabitants from the top down in placement order, so the citizen is body 4
 // and the vehicle body 3.
-bodies {
-  capacity: 5
-  localSeats: 1
-  networkPlayers: 0
-  reconnectGraceSeconds: 0
-  seatSpawns [start]
-  sleepAfterSeconds: 0s
-}
-
-spawnPoints [
-  { id: "start", position [0, 0, 30], yawDegrees: 0 }
-]
-
-gravity {
-  attractors []
-  gravitationalConstant: 0
-  isActive: true
-  softeningLength: 0.5
-  solver: Pairwise
-  uniform [0, -18, 0]
-}
+walkerPad(capacity: 5, start: [0, 0, 30])
 
 // The seat may drive both inhabitants, so a route to either possesses it.
 grants [
@@ -92,27 +74,9 @@ let possessionPeople = [
 let possessionPhases = [{ from: 0, to: 12, anchor: "home" }, { from: 12, to: 24, anchor: "work" }]
 citizenSchedule(people: possessionPeople, clock: day, phases: possessionPhases, groups: 1)
 
-prototypes {
-  prototype "floor" {
-    document {
-      name: "floor"
-      schema: "puck.creation.v2"
-      palette [{ color: "#ADA69F", roughness: 0.85 }]
-      shape Box {
-        material: 0
-        position [0, -0.2, 0]
-        scale [50, 0.2, 50]
-      }
-    }
-  }
-}
+floorSlab("floor", 50, 50)
 
 placements {
-  placement "floor" {
-    prototype: "floor"
-    position [0, 0, 0]
-    solid
-  }
   placement "crossing" {
     prototype: "place"
     position [6, 1.5, -8]
@@ -131,39 +95,13 @@ placements {
   placement "citizen" {
     prototype: "citizen-0-0"
     position [20, 0, 20]
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "citizen"
-      look: "citizen-0-0"
-      source: producer(name: "citizenErrand")
-    }
+    inhabit: pointInhabit(kit: "citizen", look: "citizen-0-0", source: producer(name: "citizenErrand"))
   }
   // On the south straight, heading +X toward the crossing.
   placement "vehicle" {
     prototype: "vehicle-0"
     position [-2, 0, -8]
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "vehicle"
-      look: "vehicle-0"
-      source: producer(name: "loopRoute")
-    }
+    inhabit: pointInhabit(kit: "vehicle", look: "vehicle-0", source: producer(name: "loopRoute"))
   }
 }
 

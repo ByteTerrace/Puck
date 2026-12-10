@@ -11,6 +11,8 @@ documentId: "minimal"
 
 import "../standard/walker"
 import "../standard/benchmark"
+import "../standard/gravity"
+import "../standard/bounds"
 
 metadata {
   title: "Minimal"
@@ -46,39 +48,9 @@ spawnPoints [
   { id: "start", position [0, 0, 0], yawDegrees: 0 }
 ]
 
-gravity {
-  attractors []
-  gravitationalConstant: 0
-  isActive: true
-  softeningLength: 0.5
-  solver: Pairwise
-  uniform [0, -18, 0]
-}
+gravity: uniformGravity()
 
-placements {
-  placement "floor" {
-    prototype: "floor"
-    position [0, 0, 0]
-    solid
-  }
-}
-
-prototypes {
-  prototype "floor" {
-    document {
-      name: "floor"
-      schema: "puck.creation.v2"
-      palette [
-        { color: "#ADA69F", emissive: 0, specular: 0.02, roughness: 0.85 }
-      ]
-      shape Box {
-        material: 0
-        position [0, -0.2, 0]
-        scale [18, 0.2, 18]
-      }
-    }
-  }
-}
+floorSlab("floor", 18, 18, material: { color: "#ADA69F", emissive: 0, specular: 0.02, roughness: 0.85 })
 
 // A benchmark route an author copies: one chapter the standard's `walker` seat program plays through seat 1's own
 // controls, across the floor at a walk and back at a run. Each step steers directly to its point, so the route needs no

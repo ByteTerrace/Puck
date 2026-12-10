@@ -2,6 +2,7 @@
 // module library: it hands its importers lets, functions and templates and emits no document. A lab links to no other
 // world, unless crossing is its subject (the avatar lab's two worlds, the session cut lab's screen onto a second): it
 // boots alone.
+import "../../standard/bounds"
 
 // The colour the labs' portal frames wear: a dark teal, apart from the painting wing's gilt, black and brass, with posts
 // and lintel `labFramePost` thick.
@@ -44,27 +45,14 @@ let decimalPlaces = map(range(0, 10), p => reduce(range(0, p), 1, (power, i) => 
 // A studio floor: a slab `halfX` by `halfZ` metres either way with its top at y 0, a warm neutral grey that judges
 // light and colour without tinting them.
 template labFloor(halfX, halfZ, color = "#A9A59D") {
-  prototypes {
-    prototype "lab-floor" {
-      document {
-        name: "lab-floor"
-        schema: "puck.creation.v2"
-        palette [{ color: color, roughness: 0.7, specular: 0.04 }]
-        shape Box "slab" {
-          material: 0
-          position [0, -0.25, 0]
-          scale [halfX, 0.25, halfZ]
-        }
-      }
-    }
-  }
-  placements {
-    placement "lab-floor" {
-      prototype: "lab-floor"
-      position [0, 0, 0]
-      solid
-    }
-  }
+  floorSlab(
+    "lab-floor",
+    halfX,
+    halfZ,
+    thickness: 0.25,
+    material: { color: color, roughness: 0.7, specular: 0.04 },
+    shape: "slab"
+  )
 }
 
 // The palette of every board and sign: dark posts, a cream face and ink.

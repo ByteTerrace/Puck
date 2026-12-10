@@ -25,6 +25,40 @@ function boundsCut(box, hole) = (((hole.x0 >= box.x1) or
 ))
 function boundsCutAll(boxes, holes) = reduce(holes, boxes, (kept, hole) => flatMap(kept, box => boundsCut(box, hole)))
 
+// A floor on its own: the solid placement `id` at `at`, whose creation (the prototype `id`) is one slab `halfX` by
+// `halfZ` metres either way and `thickness` deep, its top at the placement's height, in `material`. `shape` names the
+// slab's box (unnamed by default).
+template floorSlab(
+  id,
+  halfX,
+  halfZ,
+  at = [0, 0, 0],
+  thickness = 0.2,
+  material = { color: "#ADA69F", roughness: 0.85 },
+  shape = null
+) {
+  prototypes {
+    prototype $"{id}" {
+      document {
+        name: id
+        schema: "puck.creation.v2"
+        palette [material]
+        shapes [
+          ({ type: "Box", material: 0, position [0, -thickness, 0], scale [halfX, thickness, halfZ] } with ((shape ==
+            null) ? {} : { name: shape }))
+        ]
+      }
+    }
+  }
+  placements {
+    placement $"{id}" {
+      prototype: id
+      position: at
+      solid
+    }
+  }
+}
+
 // One box given its bounds in the creation's frame, which are world bounds for a creation standing at the origin with
 // no yaw. `bevel` chamfers its edges and `rounding` rounds them, for a thick shell's soft corners; give one at most (0
 // leaves the box's own fillet).

@@ -8,34 +8,16 @@
 schema: "puck.world.definition.v1"
 documentId: "roads-tests"
 
+import "walker-pad"
 import "../standard/walker"
 import "../standard/kits"
+import "../standard/bounds"
 import "../standard/domains"
 import "../standard/vehicle"
 
 // Capacity five: the seat at 0, then the inhabitants from the top down in placement order, so the walker is body 4,
 // the vehicle on the south straight body 3, the one on the north straight body 2 and the holder body 1.
-bodies {
-  capacity: 5
-  localSeats: 1
-  networkPlayers: 0
-  reconnectGraceSeconds: 0
-  seatSpawns [start]
-  sleepAfterSeconds: 0s
-}
-
-spawnPoints [
-  { id: "start", position [0, 0, 30], yawDegrees: 0 }
-]
-
-gravity {
-  attractors []
-  gravitationalConstant: 0
-  isActive: true
-  softeningLength: 0.5
-  solver: Pairwise
-  uniform [0, -18, 0]
-}
+walkerPad(capacity: 5, start: [0, 0, 30])
 
 // The loop's centreline: x -12 .. 12, z -8 .. 8, corners of radius 4. It drives along z -8 toward +X and along z 8
 // toward -X.
@@ -80,28 +62,19 @@ state {
   }
 }
 
+let roundsStops = [[20, 0, 20], [30, 0, 20], [30, 0, 30], [20, 0, 30]]
 rule "rounds-start" {
   when $tick >= 2
   mode: Edge
-  designate(key: 4, kind: Point, register: "route", position: [20, 0, 20])
+  designate(key: 4, kind: Point, register: "route", position: roundsStops[0])
 }
-rule "rounds-next-1" {
-  when stop == 0 and nav(body, 4, arrived) == 1
-  mode: Level
-  designate(key: 4, kind: Point, register: "route", position: [30, 0, 20])
-  stop = 1
-}
-rule "rounds-next-2" {
-  when stop == 1 and nav(body, 4, arrived) == 1
-  mode: Level
-  designate(key: 4, kind: Point, register: "route", position: [30, 0, 30])
-  stop = 2
-}
-rule "rounds-next-3" {
-  when stop == 2 and nav(body, 4, arrived) == 1
-  mode: Level
-  designate(key: 4, kind: Point, register: "route", position: [20, 0, 30])
-  stop = 3
+for next in [1, 2, 3] {
+  rule $"rounds-next-{next}" {
+    when stop == (next - 1) and nav(body, 4, arrived) == 1
+    mode: Level
+    designate(key: 4, kind: Point, register: "route", position: roundsStops[next])
+    stop = next
+  }
 }
 // The holder sets off along z 33 and has its route cleared a second later: it stops where it is.
 rule "holder-sets-off" {
@@ -117,128 +90,35 @@ rule "holder-cleared" {
 rule "rounds-next-0" {
   when stop == 3 and nav(body, 4, arrived) == 1
   mode: Level
-  designate(key: 4, kind: Point, register: "route", position: [20, 0, 20])
+  designate(key: 4, kind: Point, register: "route", position: roundsStops[0])
   stop = 0
 }
 
-looks [
-  {
-    name: "walker"
-    scale: 1
-    source: creation(prototypeId: walker)
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-    }
-  }
-]
-
-prototypes {
-  prototype "walker" {
-    document {
-      name: "walker"
-      schema: "puck.creation.v2"
-      palette [{ color: "#5B7DB1", roughness: 0.6 }]
-      shape Capsule "body" {
-        material: 0
-        position [0, 0.3, 0]
-        scale [0.3, 2.2, 0.3]
-      }
-    }
-  }
-  prototype "floor" {
-    document {
-      name: "floor"
-      schema: "puck.creation.v2"
-      palette [{ color: "#ADA69F", roughness: 0.85 }]
-      shape Box {
-        material: 0
-        position [0, -0.2, 0]
-        scale [50, 0.2, 50]
-      }
-    }
-  }
-}
+markerBody("walker")
+floorSlab("floor", 50, 50)
 
 placements {
-  placement "floor" {
-    prototype: "floor"
-    position [0, 0, 0]
-    solid
-  }
   placement "walker" {
     prototype: "walker"
     position [20, 0, 20]
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "walker"
-      look: "walker"
-      source: producer(name: "rounds")
-    }
+    inhabit: pointInhabit(kit: "walker", look: "walker", source: producer(name: "rounds"))
   }
   // On the south straight, heading +X.
   placement "vehicle-south" {
     prototype: "vehicle-0"
     position [-2, 0, -8]
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "vehicle"
-      look: "vehicle-0"
-      source: producer(name: "loopRoute")
-    }
+    inhabit: pointInhabit(kit: "vehicle", look: "vehicle-0", source: producer(name: "loopRoute"))
   }
   // On the north straight, heading -X: a straight at a heading of pi.
   placement "vehicle-north" {
     prototype: "vehicle-1"
     position [2, 0, 8]
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "vehicle"
-      look: "vehicle-1"
-      source: producer(name: "loopRoute")
-    }
+    inhabit: pointInhabit(kit: "vehicle", look: "vehicle-1", source: producer(name: "loopRoute"))
   }
   placement "holder" {
     prototype: "walker"
     position [18, 0, 33]
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "walker"
-      look: "walker"
-      source: producer(name: "rounds")
-    }
+    inhabit: pointInhabit(kit: "walker", look: "walker", source: producer(name: "rounds"))
   }
 }
 
