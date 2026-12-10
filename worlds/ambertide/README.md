@@ -101,7 +101,8 @@ give the seat's orders, and `help tide` lists them.
   the tallest stay islands until a king tide.
 - **Amber.** The ebb leaves amber in six fields the shore draws from its seed: one off each court's ramp, and two pairs
   on the pan between. A gleaner drives to its field (or the nearest amber), loads, and hauls it to its court's depot;
-  the works spends it. A gleaner that sees an armed foe near hauls home what it has.
+  the works spends it. A gleaner that sees an armed foe near hauls home what it has. A standing keep yields a piece
+  of amber a second besides, so a court that has lost every gleaner can make another.
 - **Supply.** Each unit standing counts against its court's supply; the cap is 8 and 6 more for each mill standing, up
   to the 20 units a court's pool holds. The works waits while supply is full, so a lost mill is a slower court.
 - **The works** makes what its line holds, in the order asked, up to five; it waits for the amber, and a unit rolls out
@@ -128,12 +129,12 @@ give the seat's orders, and `help tide` lists them.
   of one of its entities, and where it last saw each foe (an `observe` knowledge row). It plays an opening of six
   steps put in an order drawn from the seed (a gleaner, a mill, a sentinel, a lancer, a bulwark, a kite), then keeps
   its gleaners up to its level's count and sends them by a minimum-cost assignment to the amber fields it can reach on
-  foot at the present tide, two to a field at most, none where it sees a foe. It raises again any structure it loses
+  foot at the present tide, two to a field at most, fields on its own side of the pan first, none where it sees a foe. It raises again any structure it loses
   after its level's delay, a mill when supply runs short, and sentinels to three at the ramp nearer a foe it sees. It
   keeps its works busy with what counters what it has seen. When its headland is struck its soldiers at home advance
   on the place, and walk back once it has been quiet. Once the grace and its level's tides have passed, it pushes on
-  a slack or falling tide when it has the soldiers and the ground joins its rally to the target: the seat's gleaners
-  it has seen, else the depot, else the keep. It breaks off when the push has lost too much of its strength or the
+  a slack or falling tide when it has the soldiers (one fewer for each tide the match runs on, down to three) and its
+  court can walk from its rally ground to the target: the seat's gleaners it has seen, else the depot, else the keep. It breaks off when the push has lost too much of its strength or the
   turn is called. At high water it raids with its kites at the gleaners and depot it knows of, and they fly home when
   the water falls or one is badly hurt; between raids one kite scouts the amber fields and the seat's ramps.
 - **Levels** differ only in pace and waste (`tideLevels`): easy thinks every two seconds, keeps three gleaners, pushes
