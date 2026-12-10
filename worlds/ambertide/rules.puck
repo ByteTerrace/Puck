@@ -164,6 +164,8 @@ function tideSiteClear(n) = (tideGround[n] >= 160) and
   (tideBlock[n] == 0) and
   (tideBuilt[n] == 0) and
   (tideUnitAt[n] == 0)
+// How many ticks a fallen unit's wreck is left to fly apart before its body is put away.
+let tideWreckTicks = 40
 // The shots: how many bodies fly them, and how many ticks one flies before it is put away.
 let tideShots = 10
 let tideShotTicks = 11
@@ -176,7 +178,7 @@ function tideFree(court, code) = reduce(
     i => tideMembers(court, code)[length(tideMembers(court, code)) - 1 - i]
   ),
   0,
-  (found, e) => (tideAlive[e] == 0) ? e : found
+  (found, e) => ((tideAlive[e] == 0) and (tideGoneAt[e] == 0)) ? e : found
 )
 // How many of a court's entities of a kind stand.
 function tideStanding(court, code) = reduce(tideMembers(court, code), 0, (n, e) => n + tideAlive[e])
@@ -416,6 +418,9 @@ template tideState(player = 1) {
   // A gleaner's work: what it carries, and its job (0 none, 1 after amber, 3 hauling home).
   tideEntityRow("tideCarry", 0, 16, tideEach(0))
   tideEntityRow("tideJob", 0, 9, tideEach(0))
+  // A fallen unit's wreck: the cell it fell on, and the tick its body is put away at (0 for none).
+  tideEntityRow("tideFell", 0, tideCells - 1, tideEach(0))
+  tideEntityRow("tideGoneAt", 0, 1000000000, tideEach(0))
   // The tick a unit standing in the sea is next hurt at.
   tideEntityRow("tideSoak", 0, 1000000000, tideEach(0))
   // A works' work: the kind it is making (0 for none) and the tick it is made at. Each court's orders to its works,
@@ -1363,7 +1368,12 @@ template tideRules(player = 1) {
         $"tideFoeOf{f}"[$each] = 0
       }
       if tideIsUnit(kind.code) {
+        // A unit is left where it fell as its wreck, which its look flies apart, and is put away once that has played.
         tideUnitAt[at] = 0
+        tideFell[$each] = at
+        tideGoneAt[$each] = $tick + tideWreckTicks
+        setBodyState(key: $each, state: "tideUnitWrecked", expression: 1)
+        designate(key: $each, kind: Clear, register: "order")
       }
       if not tideIsUnit(kind.code) {
         for dz in range(0, kind.deep) {
@@ -1371,10 +1381,18 @@ template tideRules(player = 1) {
             tideBuilt[at + dz * tideSize + dx] = 0
           }
         }
+        poseCell(key: `each`, topology: tideGrid, expression: at, offset: [0, shoreReserve + 0.6, 0])
       }
       tideAt[$each] = -1
-      poseCell(key: `each`, topology: tideGrid, expression: at, offset: [0, shoreReserve + 0.6, 0])
     }
+  }
+  rule "tide-gone" {
+    forEach: $bodies
+    when tideGoneAt[$each] > 0 and $tick >= tideGoneAt[$each]
+    maxFirings: 4
+    tideGoneAt[$each] = 0
+    setBodyState(key: $each, state: "tideUnitWrecked", expression: 0)
+    poseCell(key: `each`, topology: tideGrid, expression: tideFell[$each], offset: [0, shoreReserve + 0.6, 0])
   }
   // A court whose keep has fallen has lost.
   for f in tideCourts {
@@ -1488,7 +1506,7 @@ template tideKits() {
 // The bodies: one placement an entity, authored from the last entity to the first so the population gives each its own
 // number as its body's index, each standing in the reserve under the shore until the rules stand it on a cell. A
 // structure faces the view. `looks` names the look each kind wears.
-template tidePlacements(looks, player = 1) {
+template tidePlacements(player = 1) {
   // The board the pointer picks cells on: a level plane midway between the flats and the headlands' tops, so a pick is
   // out by well under a cell on either.
   placement "tide-board" {
@@ -1553,15 +1571,17 @@ template tidePlacements(looks, player = 1) {
   for n in range(0, tideEntities) {
     let e = tideEntities - n
     let kind = tideOf(e)
+    // The second court's units wear its own livery.
+    let look = (tideIsUnit(kind.code) and tideCourtOf(e) == 2) ? $"tide-foe-{kind.name}" : $"tide-{kind.name}"
     placement $"tide-entity-{e}" {
-      prototype: looks[kind.name]
+      prototype: look
       position [(floorModulo(e, 10) - 5) * 3, shoreReserve + 0.1, (floorDivide(e, 10) - 3) * 3]
       yawDegrees: tideIsUnit(kind.code) ? 0 : 180
       inhabit: tideIsUnit(kind.code) ? pointInhabit(
         kit: $"tide-{kind.name}",
-        look: looks[kind.name],
+        look: look,
         source: producer(name: "tideMarch")
-      ) : pointInhabit(kit: "tide-structure", look: looks[kind.name], source: "Idle")
+      ) : pointInhabit(kit: "tide-structure", look: look, source: "Idle")
     }
   }
   // The ring under each of the seat's units while it is picked: it rides the unit's body.
