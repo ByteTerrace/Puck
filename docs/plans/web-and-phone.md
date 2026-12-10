@@ -12,9 +12,9 @@ website's game pages grow into a full Puck companion app. The rulings behind thi
   A table world can instead be joined from a station, a browser and a phone, and it is the unit a station watches.
 - **The phone draws its own presentation of the same table.** Each game gets a phone presentation authored in `.puck`
   beside its station presentation, reading the same rules' cells and wearing the same look.
-- **One client serves the web and the phone.** The engine in WebAssembly runs a table's authority and lays its
-  presentation's UI tree out, and the page draws it with Canvas 2D and native HTML controls
-  ([decision](../decisions/ui.md#drawing-screens-and-mods)).
+- **One client serves the web and the phone.** The engine in WebAssembly lays a table's presentation out, and the page
+  draws it with Canvas 2D and native HTML controls ([decision](../decisions/ui.md#drawing-screens-and-mods)). A solo
+  table's authority runs in the tab; a table with others runs on a hosted authority the client connects to.
 - **Crazy Eights is the first game.** Its hidden hands, four seats and computer players test bodiless seats, the
   disclosure per player and mixed clients at once. Klondike and the other games follow.
 - **One decision is the owner's:** which phone sets the bar for frame time and latency ([Open decisions](#open-decisions)).
@@ -25,8 +25,9 @@ website's game pages grow into a full Puck companion app. The rulings behind thi
   card games under `worlds/standard/games/cards/`) play as cells, and its `station.puck` is one presentation of them.
 - **A table world's authority runs in a browser tab.** `Puck.World.Browser`'s table host (`BrowserTable`, the `Table*`
   exports) runs the server's own `WorldServer` over a table world, read as one player through disclosure and written
-  through the server's submission door, and the portal plays it (`portal/src/tables/tableSession.ts`). The official
-  build publishes the website's table (`worlds/official/tables/crazy-eights.puck`) beside the official world.
+  through the server's submission door. The portal has an adapter that loads, opens and steps one
+  (`portal/src/tables/tableSession.ts`) and no page that uses it yet. The official build publishes the website's table
+  (`worlds/official/tables/crazy-eights.puck`) beside the official world.
 - **Hidden hands are kept per player, not per chair.** The card games share one table library
   (`worlds/standard/games/cards/table.puck`), which keys each hand's reader by a principal written into the seat's row
   (`<game>Seat<s>Of`'s `principal`) by whatever seats a player there, a chair or an admission. The disclosure door
@@ -63,11 +64,46 @@ authored, with this as its default.
 
 ### A game's phone presentation
 
-Each game gets a phone presentation beside its station presentation, authored in `.puck` in the standard: a UI tree
-laid out portrait-first, designed as if the phone were the player's only view, bound to the table's rows as that player
-reads them and dispatching the seat's inbox writes. It wears the station's look by reference, and a card face or a
-chess piece reaches it as an image derived from its creation, a cache the official build publishes and the browser
-derives again on a miss ([decision](../decisions/play.md#tabletop)).
+Each game gets a phone presentation beside its station presentation, authored in `.puck` in the standard and designed
+as if the phone were the player's only view. Its contract is [the tabletop decision](../decisions/play.md#tabletop)'s,
+and how a browser draws and activates it is [the UI decision](../decisions/ui.md#drawing-screens-and-mods)'s.
+
+### The UI tree's table slice (step 2a)
+
+The slice is the first part of [the UI decisions](../decisions/ui.md)' one tree, sized to a card table's phone
+presentation and built where the desktop later shares it.
+
+- **Where.** The authored tree is a world document section, `interface` (`WorldInterface` in `Puck.World.Schema`): a
+  list of surfaces, each a root node. Its runtime is a new engine-services project, `Puck.World.Interface`: it instances
+  a surface for one admitted seat, reads the rows its nodes bind as that seat may read them, lays the tree out for a
+  viewport, and activates a node as that seat. The browser engine and the desktop both reference it;
+  `Puck.World.Browser` only marshals it.
+- **The seat.** A surface's reader and actor are the host's seat session, never a principal a call supplies: the table
+  host opens a table for one seat, and its reads and writes are that seat's. The runtime reads rows only through the
+  disclosure door (`WorldStateDisclosure.Compose`), in one type nothing else constructs, so a node cannot bind a cell its
+  reader may not read. A back the reader is shown takes its place in its pile as its identity, never a card's key.
+- **Activation.** A tap, a key, a native control and a headless verb all name a node to the runtime, which checks the
+  node still stands, is enabled and is the seat's, fills its write from the reader's view, and submits it through the
+  authority's door as the seat; the authority records the accepted write at its tick. No host submits a button's write
+  itself.
+- **Nodes.** `column`, `row` and `stack` lay children out; `collection` repeats its one child over the cells of a row as
+  the reader reads them, binding `$key`, `$value`, `$index`, `$count` and `$hidden` (a back the reader may not read);
+  `text` draws a template whose `{state.<row>.<key>}` and `{$…}` placeholders the bindings fill; `image` names a
+  creation from a table indexed by a bound value (the deck's faces by card); `box` fills, rounds and outlines, the
+  station's paints in the tree's terms; `button` holds a child tree and the cell write it dispatches, row, key and value
+  each a template. A node shows while its `when` holds, in the placements' `state(...)` condition vocabulary.
+- **Layout.** Logical units scaled per surface, each child sized `fixed`, `fit` or `fill` (with a weight), with padding,
+  gap (negative to overlap a fanned hand), alignment and clipping; text measured with `Puck.Text` in the standard's
+  font.
+- **Output.** A laid-out frame for the host: each visible node's id, rectangle, clip and paint commands (a box, a run
+  of glyphs each placed by `Puck.Text`, an image), its role, label, enabled state and focus order, and the buttons' hit
+  regions. The host draws the paint, projects the semantics by the same ids, and sends activations back.
+- **Neutral defaults.** A node with no style draws only its children, text takes the engine's neutral theme, and a world
+  with no `interface` section has none.
+- **Not in the slice.** Expressions beyond templates and conditions, scrolling, text fields and pad focus navigation:
+  the UI plan's steps 3 and 4 add them.
+- **The invariant.** A surface reads only what its reader's disclosure admits, through the one door the runtime reads
+  rows by, and changes the table only by a write the authority judges.
 
 ### One client for the web and the phone
 
@@ -106,9 +142,9 @@ a player's play and the app reads it, and the app grants what a world then redee
 |---|---|---|
 | 1. A card table is a world | Seats filled by principals with no body, the authored table policy with its private default, and the design for carrying a table between authorities, over the table world that stands today (seat 1 fixed as `seat1`) | `puck_world_start` boots the table world; two admitted players and two computers play a hand, each player reading only their own hand (`world.state crazyEightsHand1Of0` read as each recipient); `puck test --reproduce` |
 | 2a. The UI tree's table slice | The tree's first slice in shared C#: a per-seat root with safe area and scale, row, column and stack layout with clips, a keyed collection over a row the player reads, state-bound text and images, buttons dispatching cell writes with release cancellation, hit-testing, roles and labels; authored in `.puck`; laid out headless and exported to the browser | A tree authored in a test world lays out and answers taps headless (`world.ui`), the same in the desktop engine and in the browser engine |
-| 2b. The web host | The portal's `/play/<table>` page: Canvas 2D drawing of the laid-out tree at the device's pixel ratio in the standard's font, the nodes' roles, labels and focus projected into native HTML controls, input forwarded to the tree | A tree from 2a drawn and played by touch and by keyboard on a phone browser; a screen reader names each control |
-| 2c. Creation images | The CPU bake and rasteriser behind `puck mesh preview` moved to a shared home and cleaned of their diagnostic captions and lighting; images keyed by creation, palette, view, resolution and deriving code, published by the official build and derived by the browser engine on a miss, counted | The deck's 52 faces and back published as images by a local official build; a cleared cache derives one face in the browser; the two agree byte for byte |
-| 2d. Crazy Eights on a phone | Crazy Eights' phone presentation module beside its station module: the hand in thumb reach, the stock and discard above it, the other seats' counts and scores, a suit picker when the rules ask, legal cards from `crazyEightsMayPlay` | A phone browser on the website plays a hand against three computers, their hands hidden; the same input replayed in `Puck.World` reaches the same state hash |
+| 2b. The web host | The portal's `/play/<table>` page, on World Studio's worker-backed `WorldEngine` facade extended with batched tree output and activations: Canvas 2D drawing of the laid-out tree at the device's pixel ratio, each glyph where `Puck.Text` placed it, the same nodes projected into native HTML controls by id | A tree from 2a drawn and played by touch, by keyboard and through a screen reader on a phone browser, focus moving in step on canvas and in HTML and each activation applied once |
+| 2c. Creation images | The shared bake and rasteriser behind `puck mesh preview` given a product of their own: an authored view and lighting with a neutral default, no diagnostic captions, cached as a derived product (`DerivedBytes`, `CodeIdentity`) keyed by creation, palette, view, resolution and deriving code, published by the official build under its validation and derived by the browser engine on a miss, counted | The deck's 52 faces and back published as images by a local official build; a cleared cache derives one face in the browser; the two agree (whether to the byte is unverified for the float path, and the check reports which) |
+| 2d. Crazy Eights on a phone | Crazy Eights' phone presentation module beside its station module: the hand in thumb reach, the stock and discard above it, the other seats' counts and scores, a suit picker when the rules ask, legal cards from `crazyEightsMayPlay` through the rules; the table's tape (its instance identity, its private draw inputs and each accepted write at its tick) | A phone browser on the website plays a hand against three computers, their hands hidden; its tape replayed in `Puck.World` reaches the same state hash; two readers and a seat change each see only their own view. On the reference phone, warm and cold, solo and hosted: the cold time to a playable hand, touch-to-feedback apart from the authority's acknowledgement, and the cost of deriving a missing image |
 | 3. Network play from the browser | The browser transport; guest principals minted on a first visit and linkable to an account later | Two phone browsers and a `Puck.World` client play at one hosted table, each reading only its own hand |
 | 4. Stations sit at table worlds | The station's chairs fill a table world's seats, and the station's own Crazy Eights rows retire | An engine player at gallery station a1 and a phone player play one hand together |
 | 5. Stations watch live tables | The directory of watchable tables; an idle station following one | A game played on a phone shows at an idle gallery station with its hands as backs, and leaves it when its table turns private |
@@ -117,9 +153,10 @@ a player's play and the app reads it, and the app grants what a world then redee
 
 Step 1 depends on the bodiless seat the finder foundation names ([play](play.md#dormant-packages-after-fundamentals)).
 Step 2a builds the first slice of the UI plan's tree ([the UI plan](ui.md), steps 3 and 4), which the desktop then
-draws with its own renderer; 2b to 2d build on it, and the two presentation research records are
-[the code reading](web-and-phone/research-presentation-code.md) and
-[the second family's](web-and-phone/research-presentation-codex.md). Step 6 opens with a research round on Android
+draws with its own renderer; 2b to 2d build on it. The presentation research is
+[the code reading](web-and-phone/research-presentation-code.md),
+[the second family's](web-and-phone/research-presentation-codex.md) and its review's findings, routed into the steps
+above. Step 6 opens with a research round on Android
 packaging and shipped companion apps, which no round has covered. Step 3 builds the guest identity, which no plan
 designs yet: a guest key minted in the browser and vouched for by a guest sign-in provider
 ([the transport and identity research](web-and-phone/research-transport-and-identity.md#identity)). Step 5 depends on

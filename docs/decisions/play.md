@@ -808,23 +808,28 @@ default; the engine decides none of them.
 **A game's phone presentation is a module beside its station.** Both clients
 play one game and draw it differently, so each game carries a second
 presentation module beside its station module: a UI tree
-([the UI decisions](ui.md#one-tree-as-presentation)) laid out portrait-first,
-bound to the table's rows as its player reads them, whose controls dispatch the
-seat's own inbox writes for the authority to judge. A presentation that shows
-which moves are legal reads the predicate the game's rules already hold
-(`crazyEightsMayPlay`) rather than working legality out itself. It shares the
-standard's look by reference (the station's palette and inks, the deck's faces,
-the chess set) and authors its own geometry. A creation reaches it as an image
-derived from the creation, a cache keyed by the creation, its palette, the view,
-the resolution and the deriving code, published with the official build and
-derived again on a miss; meshes follow when a presentation needs moving
-viewpoints or bodies, and no presentation evaluates a signed-distance program
-per pixel in a browser. Weighed and refused: a hand-written page per game, which
-would put a game's layout and look where no author can reach them and grow a
-second interface system. Two researchers from different model families reached
-this independently
+([the UI decisions](ui.md#one-tree-as-presentation)) laid out portrait-first.
+Its root belongs to one admitted seat: it reads the table only as that seat's
+disclosure admits, so every paint, label, node id and image it produces comes
+from that view, and a back it is shown carries a presentation identity (its
+place in its pile) that names no card. Its controls act as that seat and no
+other, through the one command path every activation takes. A presentation that
+shows which moves are legal reads the predicate the game's rules already hold
+(`crazyEightsMayPlay`) through the rules, rather than working legality out
+itself. It shares the standard's look by reference (the station's palette and
+inks, the deck's faces, the chess set) and authors its own geometry. A creation
+reaches it as an image, a product of the shared bake drawn from an authored view
+under authored lighting with a neutral default: a derived product
+([decision](engine-design.md#a-derived-product-is-a-cache-never-the-truth))
+keyed by the creation, its palette, the view, the resolution and the deriving
+code, which the official build publishes and a browser derives again on a miss,
+the published copy holding no authority over the result. Meshes follow when a
+presentation needs moving viewpoints or bodies, and no presentation evaluates a
+signed-distance program per pixel in a browser. Weighed and refused: a
+hand-written page per game, which would put a game's layout and look where no
+author can reach them and grow a second interface system
 ([the code reading](../plans/web-and-phone/research-presentation-code.md),
-[the second family](../plans/web-and-phone/research-presentation-codex.md)).
+[the second family's](../plans/web-and-phone/research-presentation-codex.md)).
 
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of
