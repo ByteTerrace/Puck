@@ -375,6 +375,13 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   (`StateArena.RecomputeMembership`).
 - **`ProjectionLawTests.AShippedSourceProjects("hearthlight/hearthlight.puck")`**
   fails (`rules[12]/locals[1]/expression/instructions[0]/name: kinds differ`).
+- **`LspAttributionAndAuthoringTests.CompletionOffersAuthorLetsTemplatesAndImportAliases`**
+  fails on Linux, alone as in the suite: completion in a document at
+  `file:///probe.puck` that imports a module answers `textDocument/completion
+  failed: The value cannot be an empty string or composed entirely of
+  whitespace. (Parameter 'directory')`, and its diagnosis logs the same. A
+  document at the root of the file system reaches a `directory` argument
+  empty; the throwing site is unread.
 
 **The official world.** `worlds/official` stands alone on the gallery's set
 and composes the gallery package's modules by import
