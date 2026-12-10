@@ -2699,7 +2699,8 @@ Known failures the labs show on settled scenes, each judged in its lab:
   shadow reads on the floor, probably swamped by its ceiling bounce; small
   bright smudges at wall-to-wall corners.
 - **Screen spill** (`debug.go light-night`): the test-pattern screen and cyan
-  panel cast almost no coloured light around them.
+  panel cast almost no coloured light around them, since a display's light
+  never enters the volume ([illumination](illumination.md)'s step 1).
 - **Metal reflection banding** (`labs/shapes.puck`, `gallery.show
   shape-sphere`, camera at (0,1.5,2.6) looking at (0,1,0.3)): the copper
   sphere's underside shows dark bands; next suspect the step-budget fade
@@ -2774,15 +2775,8 @@ The volume's cost and convergence:
 - [medium] A camera sample is traced and relit on the frame thread under the
   volume's gate (`SdfMeshIrradiance.CameraRadiance`), outside the budget: move
   it into the worker's batches (`camera-relights`).
-- [medium] GPU probe work duplicates memory and copies: a CPU copy of the
-  feedback region as large as the volume (`trace-feedback-shadow-bytes`);
-  `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
-  only each row's light list and moved flag; a relight that traces nothing
-  stages and publishes its record's surface map though it only copies it from
-  the published record (`sdf-probe-cache`), which a publish step of the lit
-  words alone would halve; with ray queries the device holds both the
-  acceleration structures and the software walk's scene (about a gigabyte):
-  keep one, after a device law judges their hits against each other.
+- [medium] GPU probe work duplicates memory and copies:
+  [probe lighting](probe-lighting.md#other-open-work) holds it.
 - [medium] `SdfMeshIrradianceScene.GpuArena` never lowers its word count, so
   Vulkan keeps its high-water mark; reclaim it safely, and unify the arena
   with `SdfMeshRegionArena`'s keyed placement over shared free ranges.
@@ -2809,20 +2803,8 @@ What the light gets wrong:
   seconds (`sdfMeshAnswers`): find which restaged volume state answers with an
   empty cube.
 - [high] Emissive faces light the world only where a probe's fixed rays meet
-  them: the hall's 0.4 m ceiling strips (`hallStrips`) leave rows of blotches.
-  Integrate an emitter over its solid angle: static emissive faces as area
-  sources in the relight's local part and, near field, in the views pass. A
-  design lane with review; it owns interior blotches and the stair stains
-  `world.probe` names an emitter for. `lightsAs: Face`
-  (`SdfProgramBuilder.EmitterFace`) can already light a near field.
-- [high] Emitter faces cover a static box's front face only. Owed: a tube form
-  for a sweep's core (the flaw's neon, `worlds/gallery/building/flaw.puck`), a
-  face on a stamp riding a slot (`PoolShapeFrame.EmitterFace`), a glyph-decal
-  screen's light, the trace's reading of paints at the hit, and a lane-driven
-  emissive's reduction re-running as lanes move. Neither a screen nor an
-  emitter face enters the relight (`SdfMeshIrradiance.Lighting.Capture`), so
-  their light bounces nowhere: trace a bound screen's light in the relight's
-  local part at its reduced mean, as a rectangle of its face's area.
+  them, and emitter faces cover a static box's front face only:
+  [illumination](illumination.md)'s step 6 holds both.
 - [high] The wrapped side's self-shadow term has failed three reviews, each in
   a new topology case. [Transmission](transmission.md) replaces it, closing:
   the exit layer doubling cascade draws, the grazing slope clearance
@@ -2863,9 +2845,9 @@ What the light gets wrong:
 - [medium] A Vulkan stairwell tread shows a dark bow-tie patch absent in its
   baseline: isolate geometry and the moving bake from probe interpolation; the
   moving-bake cap counter also rises.
-- [medium] The level table is engine data (`SdfMeshIrradiance.LevelsOf`) a
-  world cannot choose beside `render.indirect`'s tier; re-check the far-wall
-  stops (`finding-teal-roof`, `gallery-entrance`, `devices`, `desktop`,
+- [medium] Most of the level table is engine data
+  (`SdfMeshIrradiance.LevelsOf`; [illumination](illumination.md)'s step 6
+  makes it authored); re-check the far-wall stops (`finding-teal-roof`, `gallery-entrance`, `devices`, `desktop`,
   `rate-range`, `camera-course`, `stage`, `jump`, `flight`, `noclip`, the
   garden return portal).
 - [high] Attribute visible shadow samples to their casters and refine probe
@@ -2883,11 +2865,8 @@ What the light gets wrong:
   shares.
 - [low · unconfirmed] `render.indirect.bounces` is an on/off switch, so
   bounce-lit interiors may read brighter than intended.
-- Indoors a cel style tints bounced light as its shadow band, and
-  `world.debug-view shadow` paints unqueried pixels white.
-- The day cycle's hold is `world.row.set state day advance …`, which no
-  authored command may run: a rule effect writing a row's advance rate would
-  make it a `commands` row or a binding.
+- `world.debug-view shadow` paints unqueried pixels white. (A cel style's
+  band under indirect light is [illumination](illumination.md#cel-shading)'s.)
 
 Artefacts still to isolate:
 
