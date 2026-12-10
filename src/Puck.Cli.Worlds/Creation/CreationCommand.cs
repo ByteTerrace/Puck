@@ -8,7 +8,8 @@ using Puck.World.Server;
 namespace Puck.Cli.Creation;
 
 /// <summary>
-/// <c>puck creation</c> — the offline reads of a creation: <c>stats --world &lt;path&gt; [--prototype &lt;id&gt;]</c> reports a creation's shape budget and feature
+/// <c>puck creation</c> — the offline reads of a creation: <c>stats --world &lt;path&gt; [--prototype &lt;id&gt;
+/// [--choose &lt;register&gt;=&lt;value&gt;...]]</c> reports a creation's shape budget and feature
 /// usage, a PUCK122 warning line for each blend joining shapes that move independently
 /// (<see cref="CreationMotion.MovingBlends"/>), field-scope clamps and segments, then constructs the world's deterministic contact field, and <c>shape --world
 /// &lt;path&gt; --prototype &lt;id&gt; [--shape &lt;name&gt;...]</c> reads each shape's law (<see cref="CreationShapeLaws"/>),
@@ -27,12 +28,14 @@ public static partial class CreationCommand {
     private static Command StatsCommand() {
         var worldOption = new Option<string>(name: "--world") { Description = "The world document to inspect.", Required = true };
         var prototypeOption = new Option<string?>(name: "--prototype") { Description = "Limit to one prototype id (default: every prototype carrying a creation document)." };
+        var chooseOption = CliAttachmentChoices.Option();
         var command = new Command(
-            description: "Reports a creation's expanded field work and encoded bytes, counts by primitive/blend, which shapes use domain/onion/twist/bend/rounding, palette slot usage, and global/shared field clamps and segments for static and pooled rest geometry. Constructs the whole world's deterministic contact field, including solid placements, even when a prototype filter is supplied.",
+            description: "Reports a creation's expanded field work and encoded bytes, counts by primitive/blend, which shapes use domain/onion/twist/bend/rounding, palette slot usage, and global/shared field clamps and segments for static and pooled rest geometry. Constructs the whole world's deterministic contact field, including solid placements, even when a prototype filter is supplied. With --choose and --prototype, reports the creation composed with the attachments its look's choices pick.",
             name: "stats"
-        ) { worldOption, prototypeOption };
+        ) { worldOption, prototypeOption, chooseOption };
 
         command.SetAction(action: parseResult => RunStats(
+            choose: (parseResult.GetValue(option: chooseOption) ?? []),
             prototypeId: parseResult.GetValue(option: prototypeOption),
             worldPath: parseResult.GetValue(option: worldOption)!
         ));
@@ -93,7 +96,17 @@ public static partial class CreationCommand {
 
         return 0;
     }
-    private static int RunStats(string worldPath, string? prototypeId) {
+    private static int RunStats(string worldPath, string? prototypeId, string[] choose) {
+        if (!CliAttachmentChoices.TryRead(choose: out var held, error: out var chooseError, values: choose)) {
+            Console.Error.WriteLine(value: $"creation stats: {chooseError}.");
+
+            return 2;
+        }
+        if ((held.Count > 0) && (prototypeId is null)) {
+            Console.Error.WriteLine(value: "creation stats: --choose composes one prototype; name it with --prototype.");
+
+            return 2;
+        }
         if (!CliWorldDocuments.TryLoad(definition: out var loaded, fullPath: out var fullPath, path: worldPath, verb: "creation stats")) {
             return CliExit.Refused;
         }
@@ -115,6 +128,16 @@ public static partial class CreationCommand {
                 : $"creation stats: '{fullPath}' names no prototype '{prototypeId}' with a creation document."));
 
             return 2;
+        }
+        if (held.Count > 0) {
+            if (CliAttachmentChoices.Compose(choose: held, definition: definition, error: out var composeError, prototype: prototypes[0]) is not { } composed) {
+                Console.Error.WriteLine(value: $"creation stats: {composeError}.");
+
+                return 2;
+            }
+
+            Console.Out.WriteLine(value: $"[{prototypes[0].Id}] composed as {composed.Hash} from {string.Join(separator: " + ", values: (composed.ComposedFrom ?? [composed]).Select(selector: static row => row.Id.Value))}");
+            prototypes = [composed];
         }
 
         foreach (var prototype in prototypes) {

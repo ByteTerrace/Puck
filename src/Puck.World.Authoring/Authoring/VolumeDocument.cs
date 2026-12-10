@@ -10,7 +10,8 @@ namespace Puck.World.Authoring;
 /// <summary>One local-density emission ramp stop.</summary>
 public sealed record VolumeDensityStopDocument(float Density, string Color);
 /// <summary>A bounded participating medium carried beside a creation's shapes. Its parent names a shape frame,
-/// or null for the creation root. Ramp is evaluated against local density before ray integration.
+/// or null for the creation root; Position and Rotation are in that frame, about the parent shape's rest position and
+/// turned by its rest rotation, so a parented volume is authored relative to its shape. Ramp is evaluated against local density before ray integration.
 /// Disabled volumes are omitted by static and animated emission. Cloud volumes use Width as noise-cell size;
 /// Coverage and Softness control their density threshold and transition width. The scene lights the medium: Scatter, in
 /// [0, 1], is its albedo, the share of its extinction that scatters the light about it toward the eye (absent,

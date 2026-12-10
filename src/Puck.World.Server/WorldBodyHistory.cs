@@ -12,6 +12,7 @@ internal sealed class WorldBodyImage(ReadOnlyMemory<EntitySnapshot> entries) {
         var owned = source.ToArray();
         for (var i = 0; i < owned.Length; i++) {
             if (!owned[i].State.IsEmpty) { owned[i] = owned[i] with { State = owned[i].State.ToArray() }; }
+            if (!owned[i].Wears.IsEmpty) { owned[i] = owned[i] with { Wears = owned[i].Wears.ToArray() }; }
         }
         return new(owned);
     }
@@ -25,7 +26,7 @@ internal sealed class WorldBodyImage(ReadOnlyMemory<EntitySnapshot> entries) {
             while (old < before.Length && before[old].Index < entry.Index) { removed.Add(before[old++].Index); }
             if (old < before.Length && before[old].Index == entry.Index) {
                 ref readonly var held = ref before[old++];
-                if ((held with { State = entry.State }) == entry && held.State.Span.SequenceEqual(entry.State.Span)) { continue; }
+                if (((held with { State = entry.State, Wears = entry.Wears }) == entry) && held.State.Span.SequenceEqual(entry.State.Span) && held.Wears.Span.SequenceEqual(entry.Wears.Span)) { continue; }
             }
             WorldFederationCodec.WriteEntity(writer, entry);
             count++;

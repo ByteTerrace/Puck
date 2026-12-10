@@ -1,5 +1,5 @@
-// The Moth, the first avatar: her body (body.puck), her head (head.puck), the suits she owns (suits.puck) and how all of
-// them move. The standard player module reads her through her contract (contract.puck); this document is what the
+// The Moth, the first avatar: her body (body.puck), her head (head.puck), the power suits she owns (suits.puck, which
+// wears the standard's power suit) and how all of them move. The standard player module reads her through her contract (contract.puck); this document is what the
 // contract names: the look rows each form wears, the gait curves and followers her rig reads, and the rules that ease
 // her actions' hooks into the poses her rig plays (the jetpack's flight pose and burn, the heel jets' boost, the dash,
 // the mantle) and close her eyes now and then. It authors no kit, camera, seat, light, air or floor: the player module
@@ -7,12 +7,16 @@
 //
 // `moth.style` swaps her look live for playtesting: each painted slot (the plates, the undersuit, her skin, hair and
 // fittings) shades plain or with the standard's cel look by the mothStyle row, which changes only those materials'
-// style rows and programs and bakes nothing. She boots Cel, the debug world's treatment.
+// style rows and programs and bakes nothing. She boots Cel, the debug world's treatment. Her `suitColourway` register
+// recolours whichever suit she wears at runtime (colourways.puck): `body.register suitColourway 2` puts her in bone and
+// teal, and 0 back in the colourway each suit was built in; it too bakes nothing.
 import "../../../standard/inputs"
 import "../../../standard/rig"
+import "../../../standard/equipment/power-suit/chassis" { powerSuitCurves }
 import "../../../standard/form-transition"
 import "body"
 import "suits"
+import "colourways" { mothColourwayChoice }
 import "../../../standard/menu"
 import "../../../standard/companion-roster"
 import "../../companion-roster"
@@ -31,7 +35,7 @@ exports {
 
 // Her menu, shown on a screen worn on her forearm (../../../standard/menu.puck, ../../../standard/worn-screen.puck),
 // and the companions she keeps in the roster (../../companion-roster.puck): every character of the set starts with
-// Mintstitch and Tangerine. The screen mounts on both suits' forearms (contract.puck's `mothWristMount`) and, slimmer,
+// Mintstitch and Tangerine. The screen mounts on both suits' forearms (the standard power suit's `suitWristMount`) and, slimmer,
 // on her own body's (`mothBodyWristMount`).
 menuPlay(kinds: rosterKinds)
 companionRoster(kinds: rosterKinds, granted: [1, 2])
@@ -41,8 +45,8 @@ rosterCreatures()
 interText(ranges: interAscii)
 
 // Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage (armourDamage,
-// 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their parts name
-// (suits/chassis.puck's `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
+// 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their items name
+// (the standard power suit's chassis.puck `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
 // the gauntlets, the pelvic plates and the ankle collars, then the pack and the thigh and knee plates, and the hood last,
 // with no limb going with them. Her own body keeps lane 0 at 0. Lane 1 is the jets: dark out of flight mode, a pilot
 // flame at a fifth when flight mode is on, full burn as she flies. Lane 2 is flight mode itself, the heel and nozzle
@@ -72,6 +76,7 @@ looks [
     scale: 1
     source: creation(prototypeId: moth)
     transition: formPieces()
+    attachments [mothColourwayChoice("moth")]
   }
   {
     motion {
@@ -85,6 +90,7 @@ looks [
     name: "moth-scout"
     scale: 1
     source: creation(prototypeId: `moth-scout`)
+    attachments [mothColourwayChoice("moth-scout")]
     transition {
       arrive: formMaterialize()
       leave: formDissolve()
@@ -112,6 +118,7 @@ looks [
     scale: 1
     source: creation(prototypeId: `moth-bell`)
     transition: formPieces()
+    attachments [mothColourwayChoice("moth-bell")]
   }
   {
     motion {
@@ -135,179 +142,10 @@ looks [
 // The rig's followers (her suits' drivers read them): the flight pose and wing deploy, the turn her hips trail, the
 // lean her planar acceleration builds, her pace, her vertical speed for the air pose and the landing give, the heel
 // jets' flame, and the mantle's reach and pull.
-// The moth's gait as curves of her pace in metres per second (X), each knot's tangent and curvature those of the
-// function it samples. moth-stride is radians of stride per metre, π(1.25 + 0.5v)/v: her step rate rises linearly
-// from 1.5 steps a second at 0.5 m/s to 3.75 at 5 m/s while her stride opens from 0.7 m to 2.7 m. moth-gait scales
-// every stride swing from half at a walk to whole at a run, and moth-run fades in what only a run has: the bob, the
-// forward lean and the bent elbows.
-curves [
-  {
-    name: "moth-stride"
-    knots [
-      {
-        position [0.5, 0, 9.42478]
-        tangentYaw: -1.50722
-        curvature: 0.016113
-      }
-      {
-        position [0.75, 0, 6.80678]
-        tangentYaw: -1.428525
-        curvature: 0.053072
-      }
-      {
-        position [1, 0, 5.49779]
-        tangentYaw: -1.321448
-        curvature: 0.118027
-      }
-      {
-        position [1.5, 0, 4.18879]
-        tangentYaw: -1.050498
-        curvature: 0.285923
-      }
-      {
-        position [2, 0, 3.53429]
-        tangentYaw: -0.776188
-        curvature: 0.356734
-      }
-      {
-        position [2.5, 0, 3.14159]
-        tangentYaw: -0.560982
-        curvature: 0.305147
-      }
-      {
-        position [3, 0, 2.87979]
-        tangentYaw: -0.41143
-        curvature: 0.223972
-      }
-      {
-        position [4, 0, 2.55254]
-        tangentYaw: -0.240679
-        curvature: 0.11241
-      }
-      {
-        position [5, 0, 2.35619]
-        tangentYaw: -0.155806
-        curvature: 0.060576
-      }
-    ]
-  }
-  {
-    name: "moth-gait"
-    knots [
-      {
-        position [1, 0, 0.5]
-        tangentYaw: 0
-        curvature: 0.244898
-      }
-      {
-        position [1.875, 0, 0.57812]
-        tangentYaw: 0.159352
-        curvature: 0.117854
-      }
-      {
-        position [2.75, 0, 0.75]
-        tangentYaw: 0.211093
-        curvature: 0
-      }
-      {
-        position [3.625, 0, 0.92188]
-        tangentYaw: 0.159352
-        curvature: -0.117854
-      }
-      {
-        position [4.5, 0, 1]
-        tangentYaw: 0
-        curvature: -0.244898
-      }
-    ]
-  }
-  {
-    name: "moth-run"
-    knots [
-      {
-        position [1.5, 0, 0]
-        tangentYaw: 0
-        curvature: 0.666667
-      }
-      {
-        position [2.25, 0, 0.15625]
-        tangentYaw: 0.358771
-        curvature: 0.27363
-      }
-      {
-        position [3, 0, 0.5]
-        tangentYaw: 0.463648
-        curvature: 0
-      }
-      {
-        position [3.75, 0, 0.84375]
-        tangentYaw: 0.358771
-        curvature: -0.27363
-      }
-      {
-        position [4.5, 0, 1]
-        tangentYaw: 0
-        curvature: -0.666667
-      }
-    ]
-  }
-]
-
-// Her mantle, keyed over the move: each curve is one joint's share of its pose against the move's progress, eased in
-// and out of every key (the standard rig's `easedCurve`), and her rigs play them on the `mantle` move layer, which reads
-// the share of her `mantling` timer gone as one turn and takes her joints from every other layer while it runs. A
-// climb's own mantle, longer than hers, holds the pose at its start until the last of it. The move rises
-// straight up beside the face before it carries her in over the top (WorldBody's MantleMove), with her feet on that
-// path, so her hips drop toward her tucked feet (`mantle-fold` on the pelvis's slide) and keep her shoulders low over
-// the lip. Her arms snap up for the catch (0.08) as her chest arches back and her head looks up at the lip; her hands
-// plant on the top (the rigs' mantle hand effectors, weighted by `mantle-plant`) and her elbows bend as she pulls; her
-// chest drives over her hands and her knees tuck up under her (0.6), her feet clearing the lip; her hands push until her
-// chest is over them and let go (0.8); her leading leg reaches over the top and her trailing leg pushes off (0.92), and
-// every joint is back in her run's pose at the landing (1), so she steps out running.
-// Her stride's blend between forward, back and sidestepping cycles, and moth-sidestep, the factor her stride's
-// radians per metre take from her travel's angle: 1.3 − 0.3 cos 2θ, so a sidestep is 1.6 times quicker and shorter
-// than a stride forward or back at the same speed.
-curves: concat(
-  travelCurves,
-  [
-    sampledCurve(
-      "moth-sidestep",
-      0 - pi,
-      pi,
-      17,
-      x => 1.3 - (0.3 * cosine(2 * x)),
-      x => 0.6 * sine(2 * x),
-      x => 1.2 * cosine(2 * x)
-    )
-  ]
-)
-
-function mantleCurve(name, keys) = easedCurve(name, keys)
-curves [
-  // The upper arms' swing forward and up (1), which the hand effectors take over while the hands are planted.
-  mantleCurve("mantle-reach", [[0, 0], [0.08, 1], [0.3, 0.6], [0.6, 0.2], [0.8, 0.05], [0.9, -0.05], [1, 0]])
-  // The elbows' bend.
-  mantleCurve("mantle-elbow", [[0, 0], [0.08, 0.1], [0.22, 1], [0.45, 0.2], [0.8, 0.1], [1, 0]])
-  // The chest's lean over her hands (1), arched back at the catch (negative).
-  mantleCurve("mantle-chest", [[0, 0], [0.08, -0.3], [0.3, 0.4], [0.55, 1], [0.8, 0.5], [1, 0]])
-  // The head's look up at the lip (1) and down over the top (negative).
-  mantleCurve("mantle-look", [[0, 0], [0.08, 1], [0.4, 0.5], [0.65, -0.4], [0.9, -0.1], [1, 0]])
-  // The knees' tuck: the leading leg's hip lifts and reaches over the top, the trailing leg's pushes back off it.
-  mantleCurve("mantle-tuck-lead", [[0, 0], [0.1, 0.15], [0.4, 0.85], [0.6, 1], [0.8, 0.75], [0.92, 0.45], [1, 0]])
-  mantleCurve("mantle-tuck-trail", [[0, 0], [0.1, 0.15], [0.4, 0.85], [0.6, 1], [0.8, 0.4], [0.92, -0.15], [1, 0]])
-  // The knees' fold, and the hips' drop toward the tucked feet.
-  mantleCurve("mantle-fold", [[0, 0], [0.1, 0.2], [0.4, 0.9], [0.6, 1], [0.8, 0.5], [0.92, 0.15], [1, 0]])
-  // How firmly her hands hold the top: on at the catch, held through the push, let go once her chest is over them. A
-  // weight read at the driver's phase, so its X is the phase itself (2π a move).
-  easedCurve("mantle-plant", [[0, 0], [0.02, 0], [0.16, 1], [0.7, 1], [0.84, 0], [1, 0]], span: 2 * pi)
-  // Her turn-around, keyed over the move (contract.puck's `mothTurnSeconds`; the skid is its first 0.43, the spin the
-  // rest). She plants and leans back against the skid (negative), sinks into her knees and throws her arms out for
-  // balance; as she spins the lean swings forward into the push away (positive) and everything settles back into her
-  // run by the end. The spin itself is her heading's, which the simulation turns.
-  easedCurve("turn-brace", [[0, 0], [0.15, -1], [0.4, -0.7], [0.65, 0.4], [0.85, 0.6], [1, 0]])
-  easedCurve("turn-crouch", [[0, 0], [0.2, 1], [0.5, 0.9], [0.8, 0.3], [1, 0]])
-  easedCurve("turn-arms", [[0, 0], [0.2, 1], [0.6, 0.8], [1, 0]])
-]
+// The curves her rigs read, all the standard's (../../../standard/rig.puck): the travel directions her stride blends
+// between, the gait's swing, run and sidestep weights, the mantle's and the turn-around's keys, and the power suit's
+// stride (chassis.puck's `powerSuitCurves`). Her own body's stride is body.puck's.
+curves: concat(travelCurves, gaitCurves, mantleCurves, turnAroundCurves, powerSuitCurves)
 
 dynamics [
   {
@@ -441,6 +279,12 @@ rule "blink-open" {
 state {
   enums [
     { name: "MothStyle", members ["Plain", "Cel"] }
+  ]
+
+  // The colourway she wears her suit in (colourways.puck): 0 the one each suit was built in, 1 lavender and ivory, 2 bone
+  // and teal. Each suit look's colourway choice reads it, so a write recolours her suit at runtime and bakes nothing.
+  body [
+    { name: "suitColourway", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1, 2] } }
   ]
 
   world {

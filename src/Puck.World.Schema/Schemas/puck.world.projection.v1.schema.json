@@ -6171,6 +6171,64 @@
             },
             "additionalProperties": false,
             "title": "WorldFormTransition"
+          },
+          "attachments": {
+            "description": "Gets the look\u0027s attachment choices (see WorldLookAttachment), read in order, or null, the default, for none: a body wearing the look wears its creation composed with the attachment each choice\u0027s register picks, at runtime, and wears the creation alone where no choice picks one. Only a look whose source names a creation literally carries them.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "One attachment choice of a creation look: each body\u0027s own value of a state.body counter picks the attachment the case for that value names, which the body wears composed onto the look\u0027s creation (CreationAttachments). A register holding a value no case names attaches nothing for the choice. The register is body state, so the choice is the body\u0027s and goes where the body goes, as a row selector\u0027s does (WorldRowSelector); a change composes the new creation off the frame and the body draws its current one until the new one\u0027s meshes land.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "name": {
+                  "description": "The choice\u0027s name, unique within its look.",
+                  "type": "string"
+                },
+                "bodyState": {
+                  "description": "The state.body counter whose value picks the case.",
+                  "type": "string"
+                },
+                "cases": {
+                  "description": "The value-to-attachment mapping, each value at most once. Cases of one choice are exclusive, so their attachments may share shape, driver and frame names with one another.",
+                  "type": "array",
+                  "items": {
+                    "description": "One case of a WorldLookAttachment: the attachment a body\u0027s register value picks.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "value": {
+                        "description": "The register value, a whole number; a counter holding a fraction matches no case.",
+                        "type": "integer"
+                      },
+                      "prototypeId": {
+                        "description": "The attachment row (AttachesTo naming the look\u0027s creation) the value picks.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "prototypeId"
+                    ],
+                    "additionalProperties": false,
+                    "title": "WorldLookAttachmentCase"
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "bodyState",
+                "cases"
+              ],
+              "additionalProperties": false,
+              "title": "WorldLookAttachment"
+            }
           }
         },
         "required": [
@@ -7107,6 +7165,14 @@
                       ],
                       "default": null
                     },
+                    "open": {
+                      "description": "Whether a creation attached to this one may define the slot outright (Define): the values here draw while no attachment does. Null or false keeps the slot the creation\u0027s own, so an attachment can add paints to it but never replace it.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ],
+                      "default": null
+                    },
                     "paints": {
                       "description": "Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field\u0027s material sits in a cached state row).",
                       "type": [
@@ -7152,7 +7218,7 @@
                             "default": null
                           },
                           "parent": {
-                            "description": "The shape whose frame carries the paint, in that shape\u0027s local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.",
+                            "description": "The shape whose frame carries the paint, in that shape\u0027s local frame as a shape-riding volume is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static placement draws no parented paint.",
                             "type": [
                               "string",
                               "null"

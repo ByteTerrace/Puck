@@ -23,6 +23,11 @@ public enum CreationRigWriters : byte {
     /// <summary>The shape is a separable piece (<see cref="ShapeDocument.Piece"/>): it writes no motion of its own and
     /// follows its parent exactly, but owns a slot, so a form transition can move it apart from the bone it rides.</summary>
     Piece = 32,
+    /// <summary>The shape is an attachment's (<see cref="CreationAttachments"/>) and hangs from no shape of its own
+    /// attachment: it writes no motion of its own and follows its parent (a base's bone, or the root) exactly, but owns a
+    /// slot, so what the attachment adds bakes on slots of its own and every group of the base bakes alike whatever is
+    /// attached.</summary>
+    Attached = 64,
 }
 /// <summary>Which motion a <see cref="CreationRigTerm"/> plays.</summary>
 public enum CreationRigTermKind : byte {
@@ -330,7 +335,8 @@ public sealed class CreationRig {
     }
 
     /// <summary>Gets the creation as every renderer, collider and anchor reads it: the compiled document with every
-    /// shape's swings and slides and the creation's clips removed, because the rig plays them.</summary>
+    /// shape's swings and slides and the creation's clips removed, because the rig plays them, and every named colour
+    /// its palette writes resolved (<see cref="CreationColors.Resolve"/>).</summary>
     public CreationDocument Document { get; }
     /// <summary>Gets the creation's drivers, in declaration order.</summary>
     public IReadOnlyList<CreationRigDriver> Drivers { get; }
@@ -511,6 +517,9 @@ public sealed class CreationRig {
             throw new ArgumentException(message: "This document is a rig's lowered document and carries no motion; read the rig it came from (CreationRig.Document's owner, such as WorldPrototype.Rig).", paramName: nameof(document));
         }
 
+        // The engine reads literal colours: a palette colour naming one of the creation's colours takes it here.
+        document = CreationColors.Resolve(document: document);
+
         var shapes = (document.Shapes ?? []);
         var parents = new int[shapes.Count];
 
@@ -643,6 +652,7 @@ public sealed class CreationRig {
             if (terms.Count > termStarts[index]) { writers[index] |= CreationRigWriters.Term; }
             if (FramesMove(document: document, shape: shape)) { writers[index] |= CreationRigWriters.Frame; }
             if (shape.Piece is not null) { writers[index] |= CreationRigWriters.Piece; }
+            if (AttachedRoot(document: document, index: index, parents: parents)) { writers[index] |= CreationRigWriters.Attached; }
         }
         termStarts[shapes.Count] = terms.Count;
 
@@ -789,6 +799,18 @@ public sealed class CreationRig {
         wave: null
     );
     // Each shape's owner: the nearest of the shape and its parents with a writer.
+    // Whether a shape is an attachment's and hangs from nothing its own attachment holds (CreationRigWriters.Attached).
+    private static bool AttachedRoot(CreationDocument document, int[] parents, int index) {
+        if (document.AttachmentStarts is not { Count: > 0 } starts) { return false; }
+
+        var start = -1;
+
+        foreach (var candidate in starts) {
+            if (candidate <= index) { start = candidate; }
+        }
+
+        return ((start >= 0) && (parents[index] < start));
+    }
     private int[] ResolveOwners() {
         var owners = new int[ShapeCount];
 

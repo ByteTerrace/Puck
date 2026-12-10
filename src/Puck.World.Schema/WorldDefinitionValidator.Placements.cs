@@ -705,6 +705,11 @@ public static partial class WorldDefinitionValidator {
                         if (paint?.Text is not null) { _ = textPaints.Add(item: paint); }
                     }
                 }
+                foreach (var entry in (creation?.Document?.PaletteAttach ?? [])) {
+                    foreach (var paint in (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? []))) {
+                        if (paint?.Text is not null) { _ = textPaints.Add(item: paint); }
+                    }
+                }
             }
             if (textPaints.Count > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
                 errors.Add(item: $"prototypes author {textPaints.Count} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
@@ -727,6 +732,34 @@ public static partial class WorldDefinitionValidator {
         }
     }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
+    // A slot's text paints: each draws through this world's fonts and reads this world's state.
+    private static void ValidateTextPaints(WorldDefinition definition, IReadOnlyList<Puck.World.Authoring.PalettePaintDocument>? paints, string path, bool hasTextCatalog, HashSet<string> fontNames, List<string> errors) {
+        for (var paint = 0; (paint < (paints?.Count ?? 0)); paint++) {
+            if (paints![paint]?.Text is not { } paintText) {
+                continue;
+            }
+
+            var textPath = $"{path}.paints[{paint}].text";
+
+            if (!hasTextCatalog) {
+                errors.Add(item: $"{textPath} requires the world to declare a text font catalog.");
+            } else if ((paintText.Font is { } paintFont) && !fontNames.Contains(item: paintFont)) {
+                errors.Add(item: $"{textPath} font '{paintFont}' names no text.fonts row.");
+            }
+            if (paintText.Template is { } template) {
+                _ = TryValidateTextTemplate(definition: definition, errors: errors, line: template, literalRunes: out _, path: $"{textPath}.template");
+            }
+            if (paintText.Scroll is { } scroll) {
+                if (!paintText.Math) {
+                    errors.Add(item: $"{textPath}.scroll scrolls only a math text (math: true).");
+                }
+                _ = TryValidateTextTemplate(definition: definition, errors: errors, line: scroll, literalRunes: out _, path: $"{textPath}.scroll");
+            }
+            if (paintText.Pitch && !paintText.Math) {
+                errors.Add(item: $"{textPath}.pitch sets only a math text's lines (math: true).");
+            }
+        }
+    }
 
     /// <summary>Returns the validation path to the creation document at a prototype index.</summary>
     /// <param name="index">The index in the world's prototype array.</param>
@@ -772,7 +805,12 @@ public static partial class WorldDefinitionValidator {
         WorldDig.Validate(creation: creation, errors: errors, path: path);
 
         {
-            var violations = Puck.World.Authoring.CreationCanonicalizer.Validate(document: creation.Document);
+            // An attachment is judged composed onto its base, which must be a creation of its own.
+            if (!TryAttachmentBase(definition: definition, creation: creation, errors: errors, path: path, basis: out var basis)) {
+                return;
+            }
+
+            var violations = Puck.World.Authoring.CreationCanonicalizer.Validate(document: creation.Document, onto: basis?.Document);
 
             if (violations.Count > 0) {
                 foreach (var violation in violations) {
@@ -805,12 +843,19 @@ public static partial class WorldDefinitionValidator {
 
             var palette = (creation.Document.Palette ?? []);
 
+            // A slot naming one of the creation's colours takes that colour, which the canonicalizer finds declared; the
+            // colour itself binds against this world as a slot's own does.
             for (var slot = 0; (slot < palette.Count); slot++) {
-                if (!IsColor(
+                if (!CreationColors.IsReference(value: palette[slot].Color) && !IsColor(
                     definition: definition,
                     value: palette[slot].Color
                 )) {
                     errors.Add(item: $"{documentPath}.palette[{slot}].color {WorldColor.Grammar}.");
+                }
+            }
+            for (var named = 0; (named < (creation.Document.Colors?.Count ?? 0)); named++) {
+                if ((creation.Document.Colors![named] is { } color) && !IsColor(definition: definition, value: color.Color)) {
+                    errors.Add(item: $"{documentPath}.colors[{named}].color {WorldColor.Grammar}.");
                 }
             }
 
@@ -840,33 +885,19 @@ public static partial class WorldDefinitionValidator {
 
             // A text paint draws through this world's fonts and reads this world's state.
             for (var slot = 0; (slot < palette.Count); slot++) {
-                var paints = (palette[slot].Paints ?? []);
+                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]");
+            }
+            // An attachment's palette entries bind and paint against this world as the base's own entries do.
+            for (var entry = 0; (entry < (creation.Document.PaletteAttach?.Count ?? 0)); entry++) {
+                if (creation.Document.PaletteAttach![entry] is not { } attach) { continue; }
 
-                for (var paint = 0; (paint < paints.Count); paint++) {
-                    if (paints[paint]?.Text is not { } paintText) {
-                        continue;
-                    }
+                var entryPath = $"{documentPath}.paletteAttach[{entry}]";
 
-                    var textPath = $"{documentPath}.palette[{slot}].paints[{paint}].text";
-
-                    if (!hasTextCatalog) {
-                        errors.Add(item: $"{textPath} requires the world to declare a text font catalog.");
-                    } else if ((paintText.Font is { } paintFont) && !fontNames.Contains(item: paintFont)) {
-                        errors.Add(item: $"{textPath} font '{paintFont}' names no text.fonts row.");
-                    }
-                    if (paintText.Template is { } template) {
-                        _ = TryValidateTextTemplate(definition: definition, errors: errors, line: template, literalRunes: out _, path: $"{textPath}.template");
-                    }
-                    if (paintText.Scroll is { } scroll) {
-                        if (!paintText.Math) {
-                            errors.Add(item: $"{textPath}.scroll scrolls only a math text (math: true).");
-                        }
-                        _ = TryValidateTextTemplate(definition: definition, errors: errors, line: scroll, literalRunes: out _, path: $"{textPath}.scroll");
-                    }
-                    if (paintText.Pitch && !paintText.Math) {
-                        errors.Add(item: $"{textPath}.pitch sets only a math text's lines (math: true).");
-                    }
+                if ((attach.Define is { } define) && !CreationColors.IsReference(value: define.Color) && !IsColor(definition: definition, value: define.Color)) {
+                    errors.Add(item: $"{entryPath}.define.color {WorldColor.Grammar}.");
                 }
+                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Define?.Paints, path: $"{entryPath}.define");
+                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Paints, path: entryPath);
             }
 
             // Derived-camera names are `creation:{placementId}:{feed}` (Arc 7), so two eyes sharing a feed name would
@@ -1514,6 +1545,7 @@ public static partial class WorldDefinitionValidator {
                         if ((resolvedCreation is { Document.Noise: not null }) && (look.Motion.PartDynamics is { Count: > 0 })) {
                             errors.Add(item: $"{path}.motion.partDynamics cannot move parts of a creation carrying noise relief — its composed field must ride one root.");
                         }
+                        RefuseAttachmentRow(definition: definition, errors: errors, id: creation.PrototypeId.Value, path: $"{path}.source.prototypeId");
                     }
 
                     break;
@@ -1557,6 +1589,13 @@ public static partial class WorldDefinitionValidator {
             }
 
             ValidateFormTransition(transition: look.Transition, looks: looks, path: $"{path}.transition", errors: errors);
+            if (look.Attachments is not null) {
+                if (invisible) {
+                    errors.Add(item: $"{path}.attachments cannot be set on an empty look — there is no creation to attach to.");
+                } else {
+                    ValidateLookAttachments(basis: resolvedCreation, definition: definition, errors: errors, look: look, path: path);
+                }
+            }
 
             if (look.Motion.Lanes is { Count: > 4 }) {
                 errors.Add(item: $"looks row '{look.Name}' carries more than four render lanes.");
@@ -1590,10 +1629,7 @@ public static partial class WorldDefinitionValidator {
                 }
             }
             if (look.Motion.Poses is { } poses) {
-                var poseFrames = ((!invisible && (look.Source is WorldLookSource.Creation poseCreation))
-                    ? WorldDefinitionRows.FindCreation(creations: creations, id: poseCreation.PrototypeId)?.Document.Frames
-                    : null
-                );
+                var poseFrames = (invisible ? null : LookFrames(definition: definition, look: look));
 
                 if (invisible) {
                     errors.Add(item: $"{path}.motion.poses cannot be set on an empty look — there is no timeline to select from.");
@@ -1621,10 +1657,7 @@ public static partial class WorldDefinitionValidator {
             }
 
             if (look.Motion.Cues is { } cues) {
-                var frames = ((!invisible && (look.Source is WorldLookSource.Creation cueCreation))
-                    ? WorldDefinitionRows.FindCreation(creations: creations, id: cueCreation.PrototypeId)?.Document.Frames
-                    : null
-                );
+                var frames = (invisible ? null : LookFrames(definition: definition, look: look));
 
                 if (invisible) {
                     errors.Add(item: $"{path}.motion.cues cannot be set on an empty look — there is no timeline to cue.");
@@ -1838,6 +1871,10 @@ public static partial class WorldDefinitionValidator {
                 rowNoun: "creation",
                 errors: errors
             );
+            RefuseAttachmentRow(definition: definition, errors: errors, id: placement.PrototypeId, path: $"{path}.prototypeId");
+            for (var response = 0; (response < (placement.Respond?.Count ?? 0)); response++) {
+                RefuseAttachmentRow(definition: definition, errors: errors, id: placement.Respond![response]?.PrototypeId, path: $"{path}.respond[{response}].prototypeId");
+            }
 
             if (placement.Position is null) {
                 errors.Add(item: $"{path}.position is required.");

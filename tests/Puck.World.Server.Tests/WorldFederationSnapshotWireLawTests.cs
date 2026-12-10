@@ -16,7 +16,7 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         Translation: new Vector3(x: 4f, y: -5f, z: 6f)
     );
 
-    private static EntitySnapshot Entity(int index, EntityContinuity continuity, ReadOnlyMemory<long> state = default) => new(
+    private static EntitySnapshot Entity(int index, EntityContinuity continuity, ReadOnlyMemory<long> state = default, ReadOnlyMemory<short> wears = default) => new(
         Active: true,
         BodyColor: Vector3.One,
         Continuity: continuity,
@@ -29,7 +29,8 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         Orientation: Quaternion.Identity,
         PlacementId: "placed/one",
         Position: new Vector3(x: index, y: 1f, z: 2f),
-        State: state
+        State: state,
+        Wears: wears
     );
     private static WorldSnapshot Snapshot(EntitySnapshot[] entries) => new(
         Authority: "wire",
@@ -40,8 +41,8 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
     );
 
     /// <summary>Every continuity kind that may hold a carried motion decodes to the entity that was encoded, and the
-    /// fields after the continuity head (generation, placement id, state) decode to theirs, so no kind shifts the
-    /// record.</summary>
+    /// fields after the continuity head (generation, placement id, state, attachment cases) decode to theirs, so no kind
+    /// shifts the record.</summary>
     [Theory]
     [InlineData(EntityContinuityKind.Continuous, false)]
     [InlineData(EntityContinuityKind.Continuous, true)]
@@ -57,7 +58,8 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
             Seconds: ((kind == EntityContinuityKind.Correction) ? 0.5f : 0f)
         );
         long[] state = [3L, -4L];
-        var snapshot = Snapshot(entries: [Entity(index: 0, continuity: continuity), Entity(index: 1, continuity: continuity, state: state)]);
+        short[] wears = [1, -1, 300];
+        var snapshot = Snapshot(entries: [Entity(index: 0, continuity: continuity), Entity(index: 1, continuity: continuity, state: state, wears: wears)]);
 
         Assert.True(
             condition: WorldFederationCodec.TryDecodeSnapshot(body: WorldFederationCodec.EncodeSnapshot(snapshot: in snapshot), failure: out var failure, snapshot: out var decoded),
@@ -70,9 +72,18 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
             var actual = decoded.Entries.Span[index];
 
             Assert.Equal(expected: expected.Continuity, actual: actual.Continuity);
-            Assert.Equal(expected: (expected with { State = default }), actual: (actual with { State = default }));
+            Assert.Equal(expected: (expected with { State = default, Wears = default }), actual: (actual with { State = default, Wears = default }));
             Assert.Equal(expected: expected.State.ToArray(), actual: actual.State.ToArray());
+            Assert.Equal(expected: expected.Wears.ToArray(), actual: actual.Wears.ToArray());
         }
+    }
+    /// <summary>An attachment case below -1 names no case and is refused as malformed.</summary>
+    [Fact]
+    public void AnAttachmentCaseBelowNoneIsRefused() {
+        var snapshot = Snapshot(entries: [Entity(index: 0, continuity: EntityContinuity.Teleport, wears: new short[] { -2 })]);
+
+        Assert.False(condition: WorldFederationCodec.TryDecodeSnapshot(body: WorldFederationCodec.EncodeSnapshot(snapshot: in snapshot), failure: out var failure, snapshot: out _));
+        output.WriteLine(message: failure.ToString());
     }
     /// <summary>A carry kind that arrives without its motion is refused as malformed rather than decoded into an entity
     /// a consumer cannot apply.</summary>

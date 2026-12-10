@@ -1,15 +1,23 @@
-// Suit C Chest & Arms component (upper body 08): rounded deltoid-hugging 3-tier pauldrons with 4
-// equator-aligned symmetric brass buttons + gold panel seams, the beveled ivory chest yoke over
-// a lavender sternum shield, a back carapace, and a clean 22mm-proud bite-free outer gauntlet
-// shield with 4 flush fitted dome pins over a smooth 3D beveled wrist cuff. The torso and the arms'
-// bones are the frame's (frame.puck); every plate here is a piece. ID range: 700..899 (plus wornScreen 2000..2099).
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "chassis"
-import "frame"
+// The tiered pauldrons: a chest item of the swept-wing set. Rounded deltoid-hugging three-tier pauldrons with four
+// equator-aligned symmetric brass buttons and gold panel seams, the bevelled ivory chest yoke over a lavender sternum
+// shield, a back carapace, and a clean 22 mm-proud outer gauntlet shield with four flush fitted dome pins over a smooth
+// bevelled wrist cuff. The torso and the arms' bones are the chassis's (chassis-shapes.puck); every plate here is a
+// piece. Its shape ids are in 700..899, its bake groups grpChestArmor, grpChestShield, grpPauldron and grpGauntlet.
+// Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+import "../../chassis-shapes"
 
-// Paints contributed by Chest C (#08 chest bevels/rivets, clavicle seams, sternum bevel, golden pauldron panel traces).
-function chestCPaints(colors) = suitNoPaints with {
+// The tiered pauldrons as an equipment item: the slot they fill, the template that emits their shapes, the paints they
+// add in a colourway and the volumes they fire.
+let tieredPauldrons = { slot: "chest", shapes: tieredPauldronsShapes, paints: tieredPauldronsPaints, volumes [] }
+
+let grpChestShield = 15 // sculpted lavender sternum shield riding torso
+
+// The paints the tiered pauldrons add, by palette role: chest bevels and rivets, clavicle seams, the sternum bevel and
+// the golden pauldron panel traces.
+function tieredPauldronsPaints(colourway) = suitNoPaints with {
   chest: concat(
     mirroredRows(
       [
@@ -19,21 +27,21 @@ function chestCPaints(colors) = suitNoPaints with {
           position [-0.128, 0.01, 0.14]
           rotation: rotate([0, 0, 1], 24)
           scale [0.0034, 0.1, 0.12]
-          color: colors.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: "chestYoke"
           type: "Sphere"
           position [-0.104, 0.042, 0.155]
           scale [0.0055, 0.0055, 0.04]
-          color: colors.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: "chestYoke"
           type: "Sphere"
           position [-0.114, -0.042, 0.155]
           scale [0.0055, 0.0055, 0.04]
-          color: colors.ivorySeam
+          color: colourway.secondarySeam
         }
       ]
     ),
@@ -46,7 +54,7 @@ function chestCPaints(colors) = suitNoPaints with {
           position [0, -0.064, -0.024]
           rotation: rotate([1, 0, 0], 90)
           scale [0.0058, 0.028, 0.0058]
-          color: colors.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: $"clavicleBridge-{side}"
@@ -54,19 +62,19 @@ function chestCPaints(colors) = suitNoPaints with {
           position [0, 0.064, -0.024]
           rotation: rotate([1, 0, 0], 90)
           scale [0.0058, 0.028, 0.0058]
-          color: colors.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: $"clavicleBridge-{side}"
           type: "Box"
           position [0, 0, -0.024]
           scale [0.052, 0.0024, 0.028]
-          color: colors.ivorySeam
+          color: colourway.secondarySeam
         }
       ]
     )
   )
-  lavender [
+  primary [
     {
       parent: "chestShield"
       type: "Prism"
@@ -78,43 +86,43 @@ function chestCPaints(colors) = suitNoPaints with {
         cornerRadius: 0.14
       }
       stroke: 0.0032
-      color: colors.lavenderSeam
+      color: colourway.primarySeam
     }
   ]
-  pauldronLeft: chestCPauldronPaints(colors, "left", 0)
-  pauldronRight: chestCPauldronPaints(colors, "right", 1)
+  pauldronLeft: tieredPauldronsCapPaints(colourway, "left", 0)
+  pauldronRight: tieredPauldronsCapPaints(colourway, "right", 1)
 }
 
 // A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers.
-function chestCPauldronPaints(colors, side, second) = [
+function tieredPauldronsCapPaints(colourway, side, second) = [
   {
     parent: $"pauldronCap-{side}"
     type: "Box"
     position: mirrorX(second, [0.02, 0, 0])
     scale [0.115, 0.0028, 0.115]
-    color: colors.lavenderSeam
+    color: colourway.primarySeam
   }
   {
     parent: $"pauldronMid-{side}"
     type: "Box"
     position: mirrorX(second, [0.02, 0, 0])
     scale [0.12, 0.0032, 0.12]
-    color: colors.brass
+    color: colourway.brass
   }
   {
     parent: $"pauldronLow-{side}"
     type: "Box"
     position: mirrorX(second, [0.02, 0, 0])
     scale [0.115, 0.0032, 0.115]
-    color: colors.brass
+    color: colourway.brass
   }
 ]
 
-template chestCShapes() {
-  suitTorsoFrame()
+template tieredPauldronsShapes() {
+  suitTorso()
 
   for (side, isRight) in ["left", "right"] {
-    suitArmFrame(side: side, isRight: isRight)
+    suitArm(side: side, isRight: isRight)
   }
 
   shape Prism "collarFrontTab" {
@@ -122,7 +130,7 @@ template chestCShapes() {
     position [0, 1.495, -0.136]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 12))
     scale [0.056, 0.018, 0.026]
-    material: matLavender
+    material: matPrimary
     group: grpTorso
     parent: "torso"
     profile {
@@ -133,7 +141,7 @@ template chestCShapes() {
     rounding: 0.006
   }
 
-  // ---- Group: grpChestArmor (beveled Convex #08 chest yoke + smooth U-neck cut + SmoothUnion clavicle straps) ----
+  // ---- Group: grpChestArmor (beveled Convex chest yoke + smooth U-neck cut + SmoothUnion clavicle straps) ----
   shape Prism "chestYoke" {
     id: 710
     position [0, 1.43, -0.094]
@@ -199,14 +207,14 @@ template chestCShapes() {
     }
   }
 
-  // ---- Group: grpChestShield (flush +10 deg inward-tapered #08 sternum shield + compact ~3 cm black midriff) ----
+  // ---- Group: grpChestShield (flush +10 deg inward-tapered sternum shield + compact ~3 cm black midriff) ----
   // It rides the yoke off and parts from it, and comes off alone at the step before.
   shape Prism "chestShield" {
     id: 712
     position [0, 1.294, -0.082]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
     scale [0.126, 0.1, 0.072]
-    material: matLavender
+    material: matPrimary
     group: grpChestShield
     parent: "chestYoke"
     piece {
@@ -233,7 +241,7 @@ template chestCShapes() {
     id: 713
     position [0, 1.298, -0.008]
     scale [0.176, 0.19, 0.168]
-    material: matLavender
+    material: matPrimary
     blend: "CubicSmoothIntersection"
     smooth: 0.014
     group: grpChestShield
@@ -247,7 +255,7 @@ template chestCShapes() {
   for (side, isRight) in ["left", "right"] {
     let base = 750 + isRight * 75
 
-    // ---- Group: grpPauldron (rounded deltoid-hugging #08 domes + equator-centered symmetric brass pins!) ----
+    // ---- Group: grpPauldron (rounded deltoid-hugging domes + equator-centered symmetric brass pins!) ----
     // The cap carries the two tiers under it, the hollow, the cut and the pins; they come off with it.
     shape Superellipsoid $"pauldronCap-{side}" {
       id: base + 10
@@ -341,7 +349,7 @@ template chestCShapes() {
         mirrorRotation(isRight, rotate([0, 1, 0], 78))
       )
       scale [0.06, 0.07, 0.032]
-      material: matLavender
+      material: matPrimary
       group: grpGauntlet(isRight)
       parent: $"bracer-{side}"
       profile {

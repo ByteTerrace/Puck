@@ -13,8 +13,9 @@ owner's open look call (no ruling is recorded), taken in the Moth's pair
 session.
 
 Her head is the suited Moth's own: the [`head.puck`](head.puck) library's
-`mothHead` template at the same 0.68 scale (about 0.26 m crown to chin), placed
-so her eyes sit 1.527 m up, the suited eye line less sheet 05's 0.208 m
+`mothHead` template at `pilotHeadScale` (body.puck; a little smaller than the
+suit's `mothSuitHeadScale` in [suits.puck](suits.puck), about 0.26 m crown to
+chin), placed at `pilotHeadAt` so her eyes sit 1.527 m up, the suited eye line less sheet 05's 0.208 m
 footbed. Its mouth and lid paints and its blink frame (`mothBlinkPose`) are
 placed at her head the same way. A thick braid roots under the lock beside her
 right cheek as one smooth tapering root, then plaits as three twisted strands
@@ -108,10 +109,11 @@ The look's first holding frame wins, so she does not blink while she holds it.
 She rides the suited Moth's drivers, followers and foot effectors
 ([moth.md](moth.md#geometry-and-motion)) at her own joints: hips at 0.86 m,
 knees at 0.475 m, ankles at 0.085 m, shoulders at 1.355 m and elbows at
-1.068 m. Her stride reads her own `pilot-stride` curve, π(1.5 + 0.6v)/v
-radians per metre: 1.8 steps a second at 0.5 m/s rising to 4.5 at 5 m/s, the
-suited rate scaled by the suit's 1.03 m hip over her 0.85 m one. The gait
-weights (`moth-gait`, `moth-run`) and dynamics rows are the suited Moth's. The
+1.068 m. Her stride reads her own `pilot-stride` curve (the standard rig's
+`strideCurve`), π(1.5 + 0.6v)/v radians per metre: 1.8 steps a second at
+0.5 m/s rising to 4.5 at 5 m/s, the power suit's rate scaled by its 1.03 m hip
+over her 0.85 m one. The gait weights (`gait-swing`, `gait-run`) are the
+standard rig's `gaitCurves`, and the dynamics rows are the suited Moth's. The
 pelvis carries the body; the torso, collar and head undo part of its turn, the
 thighs stride in the plane of travel, and each boot is a foot effector's tip
 with its origin on the sole's top, so the effector's standoff is 0.025 m. In

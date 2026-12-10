@@ -154,7 +154,7 @@ public sealed class WorldCreationOccluders {
         m_bodies.Clear();
         scope.Source.CopyActiveBodies(bodies: m_bodies);
         foreach (var body in m_bodies) {
-            if (!WorldBodyStampCensus.TryResolveCreation(creation: out var creation, definition: definition, index: body, scale: out var scale, source: scope.Source)
+            if (!WorldBodyStampCensus.TryResolveCreation(creation: out var creation, definition: definition, index: body, scale: out var scale, source: scope.Source, stamps: scope.Stamps)
                 || (BodyLocalOf(collider: scope.Source.Collider(index: body), prototype: creation) is not { } local)
                 || !WorldAnchorPoses.TryEntity(body: body, pose: out var pose, scope: in scope)) {
                 continue;

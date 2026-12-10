@@ -439,6 +439,28 @@ public sealed class WorldPresentationManifest {
                     : WorldStateConversion.Number)
             );
         }
+        // A slot's paints: each one's colour and, for a text paint, its text and the cells its lines read.
+        private void AddPaints(IReadOnlyList<PalettePaintDocument>? paints) {
+            foreach (var paint in (paints ?? [])) {
+                if (paint is null) {
+                    continue;
+                }
+
+                AddColor(token: paint.Color);
+                if (paint.Text is not { } paintText) {
+                    continue;
+                }
+                AddText(paint: paint);
+                foreach (var line in new[] { paintText.Template, paintText.Scroll }) {
+                    foreach (var (_, placeholder) in WorldScreenText.Placeholders(line: line)) {
+                        Add(
+                            binding: placeholder,
+                            conversion: WorldStateConversion.Number
+                        );
+                    }
+                }
+            }
+        }
         private void AddText(PalettePaintDocument paint) {
             if (m_recording.Count > 0) {
                 m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Text, Binding: default, Conversion: default, Owner: null, Paint: paint));
@@ -670,27 +692,20 @@ public sealed class WorldPresentationManifest {
                             conversion: WorldStateConversion.Number
                         );
                     }
-                    foreach (var paint in (entry.Paints ?? [])) {
-                        if (paint is null) {
-                            continue;
-                        }
-
-                        AddColor(token: paint.Color);
-                        if (paint.Text is not { } paintText) {
-                            continue;
-                        }
-                        AddText(paint: paint);
-                        foreach (var line in new[] { paintText.Template, paintText.Scroll }) {
-                            foreach (var (_, placeholder) in WorldScreenText.Placeholders(line: line)) {
-                                Add(
-                                    binding: placeholder,
-                                    conversion: WorldStateConversion.Number
-                                );
-                            }
-                        }
-                    }
+                    AddPaints(paints: entry.Paints);
 
                     return true;
+                case PaletteAttachDocument attach:
+                    // An attachment's paints draw on its base's slot as the slot's own do; the walk continues into
+                    // the entry it defines.
+                    AddPaints(paints: attach.Paints);
+
+                    return true;
+                case CreationColorDocument named:
+                    // A named colour bound to state reads as the palette fields naming it do.
+                    AddColor(token: named.Color);
+
+                    return false;
                 case PaletteRadialStopDocument stop:
                     AddColor(token: stop.Color);
 

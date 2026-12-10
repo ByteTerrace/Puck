@@ -40,6 +40,20 @@ captured PNG returns from `FrameCaptureRequest.Completion`.
 - **The seat:** tune `worlds/standard/camera.puck` `chaseCamera` and per-mode values in an owner feel sitting; build touch-triggered win slice, navigation/equip facets, compile/install-time lowering of local `body:n` to `WorldEntityAddress`, and re-verify entity-addressable combat rules and elemental interactions. *Check:* the feel sitting, carried by the landing commit message; `puck sweep` signals for the camera template and the win slice; the content proofs from the debug world itself.
 - **Composed play:** add checkmate/stalemate verdicts to `worlds/standard/games/chess/rules.puck` and prefix its row names so two chess instances (tabletop + text), two solitaire tables, and two-participant poker run concurrently in one world. *Check:* the debug world boots through `puck_world_start` with the shared chess package and the parlor package; their `*-tests.puck` scenarios reproduce; the three compositions run in one world, read through `puck_exec`.
 - **Readable interaction:** see [below](#readable-interaction).
+- **Power-suit equipment as runtime attachments** ([the rulings](../decisions/play.md#power-suits-and-equipment)):
+  colourways already switch at runtime (`powerSuitColourway`); the items do not yet. The blocker is structural: an item
+  today emits whole body parts with the bones they swing on (`heelThrustersShapes` emits the pelvis root and the legs, a
+  chest item the torso and arms), and an attachment may hang only from its base, never from another choice's shapes. The
+  work: split `worlds/standard/equipment/power-suit/` into a base that holds the chassis skeleton every suit shares (the
+  bones with their swings, drivers, IK effectors, worn screens and the wearer's head) and items that hold armour alone,
+  parented to those bones; give the heel jets to the legs item outright (their plumes ride its heel lenses and fire on
+  lane 3, which only flight lights, so a suit without a back item, granting no flight, never fires them), retiring
+  `hasHeelJets`; make each look one power-suit look with a choice per equipment slot read from one register per slot
+  (derived from `equipmentSlots`) plus the colourway choice, so a set becomes the register values a suit swap writes; make
+  `wearsJetpack` read the back slot's register; and play a look's `Detach`/`Attach` effects on the pieces an attachment
+  swap takes off and puts on, so an item swap sheds and fits plates as a form change does. *Check:* the Moth lab's three
+  suits read as before from every side (the worn screen, `moth.style`, the suit swap, damage steps), each slot swaps alone
+  at runtime baking only that item's groups, and flight follows the back item.
 - **Audio remainder (`Puck.Audio`):** add a text-to-syllable-count producer for `VoiceBabbler.ComputeTriggerTicks`; place babble at live body positions; prove region-conditioned `music.transition` locally and over `--connect`; promote sole-coverage `experimental/scripts` checks (`mux-check.cs`, `audio-device.cs`, `audio-mix.cs`) into law tests or `puck` verbs. *Check:* the audio guide's and reference's recipes run against the real executable, and `experimental/scripts` holds no sole coverage.
 
 ## Readable interaction

@@ -58,6 +58,9 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         public readonly float[] Heading = new float[length];
         public readonly byte[] Kit = new byte[length];
         public readonly ushort[] Look = new ushort[length];
+        // The attachment cases each slot's look composes it with, as delivered (EntitySnapshot.Wears): each array
+        // replaced when a case moves and never written in place, so a reader on another thread reads one delivery's.
+        public readonly short[]?[] Wears = new short[]?[length];
         // One more than the index of the body ridden, so a slot never delivered reads as riding nothing.
         public readonly int[] Rides = new int[length];
 
@@ -72,6 +75,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             Heading.CopyTo(array: grown.Heading, index: 0);
             Kit.CopyTo(array: grown.Kit, index: 0);
             Look.CopyTo(array: grown.Look, index: 0);
+            Wears.CopyTo(array: grown.Wears, index: 0);
             Rides.CopyTo(array: grown.Rides, index: 0);
 
             return grown;
@@ -779,7 +783,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 Color: entry.Color,
                 Look: WorldDefinitionRows.ResolveLook(index: entry.Look, rows: Definition.Looks),
                 Collider: (entry.Kit < Colliders.Length) ? Colliders[entry.Kit] : null,
-                Contact: (entry.Kit < Contacts.Length) ? Contacts[entry.Kit] : WorldBodyContactMode.Overlap
+                Contact: (entry.Kit < Contacts.Length) ? Contacts[entry.Kit] : WorldBodyContactMode.Overlap,
+                Wears: entry.Wears
             );
         }
         // Reads one slot into bodies and notes it in changed when it differs from the base's, reporting whether its
@@ -897,10 +902,11 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         public ImmutableArray<int> Changed { get; init; }
     }
 
-    /// <summary>One slot from a retained body image, with its look and collider resolved against the delivered document.</summary>
+    /// <summary>One slot from a retained body image, with its look and collider resolved against the delivered document,
+    /// and the attachment cases its look composes it with as delivered (<see cref="EntitySnapshot.Wears"/>).</summary>
     public readonly record struct Body(bool Active, WorldEntityAddress Address, int PoseEpoch, string? PlacementId,
         Vector3 PreviousPosition, Quaternion PreviousOrientation, Vector3 CurrentPosition, Quaternion CurrentOrientation,
-        Vector3 Color, WorldLook Look, FixedWorldCollider? Collider, WorldBodyContactMode Contact);
+        Vector3 Color, WorldLook Look, FixedWorldCollider? Collider, WorldBodyContactMode Contact, ReadOnlyMemory<short> Wears = default);
 
     // Publishes the entity table, inputs and arrival history as one complete image (see m_images). Called by a writer
     // holding m_snapshotWriteGate once its writes are done.
@@ -962,7 +968,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         PlacementId: m_poses.PlacementId(index: index),
         PoseEpoch: m_poses.PoseEpoch(index: index),
         PreviousOrientation: m_poses.PreviousOrientation(index: index),
-        PreviousPosition: m_poses.PreviousPosition(index: index)
+        PreviousPosition: m_poses.PreviousPosition(index: index),
+        Wears: extras.Wears[index]
     );
     // Grows the pose table and the extras to hold a slot before a writer touches it, and returns the extras the writer
     // writes. Under m_snapshotWriteGate; the index is a body index (WorldBodiesLimits.IsBodyIndex).
@@ -1000,7 +1007,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         ushort Look,
         byte Kit,
         float Heading,
-        BodyFacts Facts
+        BodyFacts Facts,
+        short[]? Wears
     );
     private sealed class SnapshotImage(long arrivalTimestamp) {
         public ImageEntry[] Entries = [];
@@ -1357,10 +1365,16 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                     (extras.Heading[index] != entry.Heading) ||
                     !string.Equals(a: m_poses.PlacementId(index: index), b: entry.PlacementId, comparisonType: StringComparison.Ordinal)
                 );
+                var woreOther = !entry.Wears.Span.SequenceEqual(other: extras.Wears[index]);
 
+                moved |= woreOther;
                 extras.BodyColor[index] = entry.BodyColor;
                 extras.Kit[index] = entry.Kit;
                 extras.Look[index] = entry.Look;
+                if (woreOther) {
+                    Volatile.Write(location: ref extras.Wears[index], value: entry.Wears.ToArray());
+                    _ = Interlocked.Increment(location: ref m_wearsRevision);
+                }
                 Volatile.Write(
                     location: ref extras.Generation[index],
                     value: entry.Generation
@@ -1757,6 +1771,18 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         rows: Definition.Looks,
         index: ArrayCapacity.ElementOr(array: Volatile.Read(location: ref m_extras).Look, index: index)
     );
+    /// <summary>The attachment cases the entity's look composes it with, as its latest entry delivered them
+    /// (<see cref="EntitySnapshot.Wears"/>).</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    /// <returns>The cases; empty for a slot never delivered or a look with no choices.</returns>
+    public ReadOnlySpan<short> Wears(int index) {
+        var wears = Volatile.Read(location: ref m_extras).Wears;
+
+        return ((((uint)index) < ((uint)wears.Length)) ? (Volatile.Read(location: ref wears[index]) ?? []) : []);
+    }
+    /// <summary>Gets one more each time an entity's delivered <see cref="Wears"/> moved.</summary>
+    public int WearsRevision => Volatile.Read(location: ref m_wearsRevision);
+    private int m_wearsRevision;
     /// <summary>The entity's previous-tick render attitude (one interpolation endpoint).</summary>
     /// <param name="index">The 0-based entity index.</param>
     public Quaternion PreviousOrientation(int index) => m_poses.PreviousOrientation(index: index);
@@ -1829,9 +1855,14 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             extras.BodyColor[index] = route.BodyColor;
             extras.Kit[index] = route.Kit;
             extras.Look[index] = route.Look;
-            // A route describes no action state, so a new occupant of the slot reads none until its first snapshot
-            // entry, and a reader takes its own default (a body's scale reads one) in place of a stale or zero value.
+            // A route describes no action state and no attachment cases, so a new occupant of the slot reads none until its
+            // first snapshot entry, and a reader takes its own default (a body's scale reads one, its look's creation is
+            // worn alone) in place of a stale or zero value.
             if (extras.Generation[index] != route.Entity.Generation) {
+                if (extras.Wears[index] is { Length: > 0 }) {
+                    Volatile.Write(location: ref extras.Wears[index], value: []);
+                    _ = Interlocked.Increment(location: ref m_wearsRevision);
+                }
                 lock (m_followGate) {
                     m_stateView.ForgetBodyState(body: index);
 

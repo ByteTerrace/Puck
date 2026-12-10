@@ -577,6 +577,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // authority where the recorded one did not.
         public int SelectedKit { get; set; } = -1;
         public int SelectedLook { get; set; } = -1;
+        // The attachment cases this body's look composes it with, one a choice of the look, read from its registers
+        // where its selections are (SelectBody) and carried out on the snapshot; empty for a look with no choices.
+        public short[] Wears { get; set; } = [];
 
         // Empties the slot: no body, no occupant, no park, no placement and no selection. A remote human's admission
         // (grant templates, revoked keys, identity and trust) is cleared with it when clearAdmission says so; a local
@@ -591,6 +594,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
             ParkedGrants = [];
             SelectedKit = -1;
             SelectedLook = -1;
+            Wears = [];
             // The generation, turn and tier outlive the occupant.
             Admission = (clearAdmission
                 ? (Admission with { AuthorityTransferred = false, ArrivalPlaced = false, PlacementId = null, RemoteHuman = false, IdentityDomain = string.Empty, IdentitySubject = string.Empty, Trust = null })

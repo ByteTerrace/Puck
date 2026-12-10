@@ -42,7 +42,14 @@ namespace Puck.World;
 /// <see langword="null"/> for none: what makes the creation a building module or a grid.</param>
 /// <param name="Dig">Whether and how the creation is cut into and filled in play (<see cref="WorldPrototypeDig"/>), or
 /// <see langword="null"/>, the default, for a creation that takes no stroke.</param>
-public sealed record WorldPrototype(
+/// <param name="AttachesTo">The prototype this row is an attachment of, or <see langword="null"/>, the default, for a
+/// creation of its own. An attachment's document rides its base's shapes: its shapes may parent to the base's by name and
+/// name the base's drivers, and it changes the base's palette slots only through
+/// <see cref="CreationDocument.PaletteAttach"/> (<see cref="CreationAttachments"/>). It is validated composed onto its
+/// base, never placed or worn on its own, and worn only through a look's attachment choice
+/// (<see cref="WorldLook.Attachments"/>). Its <see cref="Hash"/> is its own document's, so one attachment shares its
+/// identity across every composition that carries it.</param>
+public sealed partial record WorldPrototype(
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Declares)] DocumentIdentifier Id,
     CreationDocument Document,
     [property: DocumentText("a content digest")]
@@ -52,12 +59,15 @@ public sealed record WorldPrototype(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeOcclusion? Occlusion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LocalMaterials = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSocket>? Sockets = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeDig? Dig = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeDig? Dig = null,
+    [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AttachesTo = null
 ) {
     internal const string DocumentMember = "document";
 
-    // Both caches derive from Document alone. A `with` copies them, so Document's init clears them; a `with` that
-    // keeps Document keeps caches that still hold.
+    // Every cache derives from Document alone (a composed row's identity and inputs name what its Document was composed
+    // from). A `with` copies them, so Document's init clears them; a `with` that keeps Document keeps caches that still
+    // hold.
     private CreationRig? m_rig;
     private string? m_canonicalHash;
 
@@ -71,6 +81,9 @@ public sealed record WorldPrototype(
             field = value;
             m_rig = null;
             m_canonicalHash = null;
+            m_composedKey = null;
+            m_composedFrom = null;
+            m_fieldKey = null;
         }
     } = Document;
     /// <summary>Gets the creation's rig (<see cref="CreationRig"/>), compiled once from <see cref="Document"/> normalized
@@ -100,11 +113,17 @@ public sealed record WorldPrototype(
     // against its cells). The same bytes in another world, or a later run of one, name other values, and a shared rig
     // would hand them, through Rig.Document, holders that read the first owner's arena and keep that owner's server
     // reachable through their clock.
+    // A composed row's rig is shared under its composed identity, derived from its inputs' hashes, so the composite is
+    // never serialized to name it.
     private CreationRig SharedRig() {
         string key;
 
-        if (!ShadeReference.HoldsEvery(palette: Document.Palette) || WorldStateDocumentValues.HasReference(graph: Document)) { return Compile(document: Document); }
-        try { key = CanonicalHash; } catch (Puck.Assets.Documents.DocumentValidationException) { return Compile(document: Document); }
+        if (!Shares(row: this)) { return Compile(document: Document); }
+        if (m_composedKey is { } composed) {
+            key = composed;
+        } else {
+            try { key = CanonicalHash; } catch (Puck.Assets.Documents.DocumentValidationException) { return Compile(document: Document); }
+        }
         return SharedRigs.GetValue(derive: static document => Compile(document: document), key: key, state: Document);
     }
 
@@ -118,13 +137,16 @@ public sealed record WorldPrototype(
     /// <see cref="Puck.World.Authoring.CreationCanonicalizer"/> on first read and cached on this instance: the hash
     /// is a function of <see cref="Document"/> alone, so an edit, which builds a new row or document, reads a fresh
     /// one. The validator compares <see cref="HashRaw"/> against it.</summary>
+    /// <remarks>An attachment row (<see cref="AttachesTo"/>) hashes its own document, judged alone only on what it can be
+    /// judged on alone (<see cref="CreationCanonicalizer.CanonicalizeAttachment"/>); the validator judges it composed
+    /// onto its base. A composed row (<see cref="ComposedFrom"/>) answers its composed identity, never serializing the
+    /// composite.</remarks>
     /// <exception cref="Puck.Assets.Documents.DocumentValidationException"><see cref="Document"/> fails the
     /// canonicalizer's validation.</exception>
     [JsonIgnore]
-    public string CanonicalHash => (m_canonicalHash ??= Puck.World.Authoring.CreationCanonicalizer.Canonicalize(
-        document: Document,
-        source: Id
-    ).Hash);
+    public string CanonicalHash => (m_canonicalHash ??= (m_composedKey ?? ((AttachesTo is null)
+        ? CreationCanonicalizer.Canonicalize(document: Document, source: Id).Hash
+        : CreationCanonicalizer.CanonicalizeAttachment(document: Document, source: Id).Hash)));
     /// <summary>Gets the SHA-256 hex64 of <see cref="Document"/>'s canonical bytes — <see cref="HashRaw"/> when
     /// authored, else <see cref="CanonicalHash"/>, so an absent hash is trivially self-consistent with no validator
     /// special case.</summary>

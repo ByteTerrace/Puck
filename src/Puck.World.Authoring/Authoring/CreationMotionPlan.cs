@@ -4,6 +4,19 @@ namespace Puck.World.Authoring;
 
 /// <summary>Maps shapes to the root or to the nearest independently moving part.</summary>
 public sealed class CreationMotionPlan {
+    private static readonly Puck.Abstractions.CodeDerivedTable<CreationRig, CreationMotionPlan> Planned = new();
+
+    /// <summary>Returns the plan of a rig, made once per rig instance: every registration a rig plays shares it, so a
+    /// registration made on the frame thread plans nothing a worker already planned.</summary>
+    /// <param name="rig">The rig the creation is played by, as the constructor takes it.</param>
+    /// <returns>The plan.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="rig"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The creation carries noise relief and a shape moves on its own.</exception>
+    public static CreationMotionPlan Of(CreationRig rig) {
+        ArgumentNullException.ThrowIfNull(argument: rig);
+
+        return Planned.GetValue(key: rig, derive: static rig => new CreationMotionPlan(rig: rig));
+    }
     /// <summary>Initializes a new instance of the <see cref="CreationMotionPlan"/> class: a slot for the root and one for
     /// each shape with a writer of its own (<see cref="CreationRig.Owner"/>), and the render document with every seam the
     /// bake may not skin partitioned by owner.</summary>

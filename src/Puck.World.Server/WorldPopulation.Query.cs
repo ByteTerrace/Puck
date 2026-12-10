@@ -701,6 +701,13 @@ public sealed partial class WorldPopulation {
         ? (ushort)m_entries[index].SelectedLook
         : m_entries[index].LookIndex
     );
+    /// <summary>Reads the attachment cases a body's look composes it with, carried out on the snapshot beside
+    /// <see cref="LookIndex"/>: one case index per choice of the look, -1 for none, as its registers picked them when its
+    /// selections last resynced (<see cref="SyncBodyCells"/>).</summary>
+    /// <param name="index">The 0-based population index.</param>
+    /// <returns>The cases, an array the population replaces whenever a case moves and never writes in place; empty for a
+    /// look with no choices or an inactive slot.</returns>
+    public ReadOnlyMemory<short> Wears(int index) => m_entries[index].Wears;
     /// <summary>Reads the name of the look row a body wears: the row <see cref="LookIndex"/> resolves.</summary>
     /// <param name="index">The 0-based population index.</param>
     /// <returns>The look's name.</returns>

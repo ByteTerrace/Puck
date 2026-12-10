@@ -1621,6 +1621,17 @@ export type CreationClipTurnDocument = {
   angle: number;
 };
 
+export type CreationColorDocument = {
+  /**
+   * The name a colour field writes as @<name>: letters, digits, - and _.
+   */
+  name: string;
+  /**
+   * The colour: #RRGGBB or a state.<row>[.<key>] binding.
+   */
+  color: string;
+};
+
 export type CreationContact = "Drawn" | "Shapes";
 
 export type CreationDocument = {
@@ -1696,6 +1707,14 @@ export type CreationDocument = {
    * The point, in the creation's own units, SizeBy scales about (null = the origin): a creation sized by state keeps this point where it stands, so an exhibit resting on a stand can grow and shrink about its own centre. A literal point; drawn and contact alike.
    */
   sizeAbout?: DocumentVector3;
+  /**
+   * What this creation does to the palette slots of the creation it attaches to (null = nothing): each entry defines a slot its base leaves open or adds paints to one (see PaletteAttachDocument). Only an attachment carries it (CreationAttachments); an attachment carries no palette of its own, since its shapes name its base's slots.
+   */
+  paletteAttach?: (PaletteAttachDocument | null)[] | null;
+  /**
+   * The creation's named colours (null = none), each a name and a colour (see CreationColorDocument). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or paint tone written @<name> takes the named colour when the creation is normalized (CreationColors). An attachment's colours replace its base's colours of the same names, so an attachment that carries only colours recolours every surface and paint naming them.
+   */
+  colors?: (CreationColorDocument | null)[] | null;
   [k: string]: unknown;
 };
 
@@ -2828,6 +2847,24 @@ export type OwnershipSubject = {
 
 export type OwnershipSubjectKind = "Group";
 
+export type PaletteAttachDocument = {
+  /**
+   * The base's palette slot, zero-based.
+   */
+  slot: number;
+  /**
+   * The entry the slot takes while the attachment is attached, in place of the base's own; only a slot the base marks open (Open) takes one. Null leaves the slot's values to the base.
+   */
+  define?: PaletteEntryDocument | null;
+  /**
+   * The paints drawn over the slot's own: after the base's paints, or the defining entry's, and after those every earlier attachment adds, in choice order. Null or empty adds none.
+   */
+  paints?: (PalettePaintDocument | null)[] | null;
+};
+
+/**
+ * One palette entry on the wire (mirrors SdfMaterial with document-doctrine nullability).
+ */
 export type PaletteEntryDocument = {
   /**
    * The base color as #RRGGBB (see HexColor).
@@ -2917,6 +2954,10 @@ export type PaletteEntryDocument = {
    * The share, in [0, 1], of the viewing eye's adaptation the slot's emission follows as it is seen (null = 0, a lamp's emission): one shows the colour at display white under every exposure, as a display's face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).
    */
   emissiveAdaptation?: number | null;
+  /**
+   * Whether a creation attached to this one may define the slot outright (Define): the values here draw while no attachment does. Null or false keeps the slot the creation's own, so an attachment can add paints to it but never replace it.
+   */
+  open?: boolean | null;
   /**
    * Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field's material sits in a cached state row).
    */
@@ -3012,6 +3053,10 @@ export type PaletteEntryDocumentVariant2 = {
    * The share, in [0, 1], of the viewing eye's adaptation the slot's emission follows as it is seen (null = 0, a lamp's emission): one shows the colour at display white under every exposure, as a display's face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).
    */
   emissiveAdaptation?: number | null;
+  /**
+   * Whether a creation attached to this one may define the slot outright (Define): the values here draw while no attachment does. Null or false keeps the slot the creation's own, so an attachment can add paints to it but never replace it.
+   */
+  open?: boolean | null;
   /**
    * Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field's material sits in a cached state row).
    */
@@ -3150,6 +3195,9 @@ export type PaletteGlassDocument = {
   castsColor?: number | null;
 };
 
+/**
+ * A paint plane in the winning dynamic frame, or world space when no slot owns the hit.
+ */
 export type PaletteInsetDocument = {
   origin: DocumentVector3;
   rotation: DocumentQuaternion;
@@ -3166,6 +3214,9 @@ export type PaletteInsetDocumentVariant2 = {
   paint: PaletteRadialPaintDocumentVariant2;
 };
 
+/**
+ * A paint over the palette slot's surface: a primitive of the shape vocabulary, placed like a shape, whose inside (or, with a Stroke, the band within that distance of its surface) takes Color. It never changes the field or the bake; the views pass draws it crisp at the pixel. A plane stroked at a half-width paints a stripe, an extruded ellipse prism stroked paints a ring projected along its axis, and a thin sweep paints a curved line where it crosses the surface.
+ */
 export type PalettePaintDocument = {
   /**
    * The primitive, read as a shape's type: every primitive but a path profile.
@@ -3192,7 +3243,7 @@ export type PalettePaintDocument = {
    */
   stroke?: number | null;
   /**
-   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.
+   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static placement draws no parented paint.
    */
   parent?: string | null;
   /**
@@ -3263,7 +3314,7 @@ export type PalettePaintDocumentVariant2 = {
    */
   stroke?: number | null;
   /**
-   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.
+   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static placement draws no parented paint.
    */
   parent?: string | null;
   /**
@@ -3388,6 +3439,9 @@ export type PalettePaintTextDocument = {
   pitch?: boolean;
 };
 
+/**
+ * One to four radial paint stops with optional angular modulation.
+ */
 export type PaletteRadialPaintDocument = {
   softness?: number;
   modulationAmplitude?: number;
@@ -3410,16 +3464,25 @@ export type PaletteRadialPaintDocumentVariant2 = {
   stops: PaletteRadialStopDocument[];
 };
 
+/**
+ * One ascending radial ramp stop.
+ */
 export type PaletteRadialStopDocument = {
   radius: number;
   color: string;
 };
 
+/**
+ * One ascending coverage threshold and the surface it reveals.
+ */
 export type PaletteRevealDocument = {
   threshold: number;
   surface: PaletteSurfaceDocumentNonNullable;
 };
 
+/**
+ * One look a PaletteStyleSelectDocument chooses: the slot's shade style and its shade program while the case is selected. A case that leaves either out shades the slot without it: no style of its own (the world's default style) and no program of its own (the world's render.shade).
+ */
 export type PaletteStyleCaseDocument = {
   /**
    * The case's style (ShadeStyleDocument), or null for none.
@@ -3431,6 +3494,9 @@ export type PaletteStyleCaseDocument = {
   shade?: ShadeReference;
 };
 
+/**
+ * A palette slot's look chosen live by a state cell (StyleSelect): the cell's whole-number value, an enum member's ordinal or an integer, names the case the slot shades with, so a command that writes the cell swaps the slot's look as a binding layout or a camera case is swapped. A value with no case shades the slot with its own Styled and Shade. Every case's program is declared by the document, so it is compiled and specialized before a swap; a swap changes only the material's style rows and program reference, never its geometry, so it bakes nothing. Presentation only.
+ */
 export type PaletteStyleSelectDocument = {
   /**
    * The state.<row>[.<key>] binding naming the cell.
@@ -3471,6 +3537,9 @@ export type PaletteSurfaceDocumentNonNullable = {
   metal: number;
 };
 
+/**
+ * Generic weathering coverage and explicitly authored reveal/deposit surfaces. The pattern's character is authored here too: octaves (1 or 2) sets how many lattice octaves the mask sums, octaveRatio the second octave's frequency multiple, octaveGain its weight relative to the first (the sum is normalised, so the mask keeps one octave's spread), and turn a rotation of the lattice off the pattern axes. A weathering that says none of them reads one unturned octave.
+ */
 export type PaletteWeatheringDocument = {
   edge?: number;
   lines?: number;
@@ -11439,6 +11508,36 @@ export type WorldLook = {
    * Gets how a body's form changes on screen as it starts or stops wearing the look (see WorldFormTransition), or null, the default, for an instant switch.
    */
   transition?: WorldFormTransition | null;
+  /**
+   * Gets the look's attachment choices (see WorldLookAttachment), read in order, or null, the default, for none: a body wearing the look wears its creation composed with the attachment each choice's register picks, at runtime, and wears the creation alone where no choice picks one. Only a look whose source names a creation literally carries them.
+   */
+  attachments?: (WorldLookAttachment | null)[] | null;
+};
+
+export type WorldLookAttachment = {
+  /**
+   * The choice's name, unique within its look.
+   */
+  name: string;
+  /**
+   * The state.body counter whose value picks the case.
+   */
+  bodyState: string;
+  /**
+   * The value-to-attachment mapping, each value at most once. Cases of one choice are exclusive, so their attachments may share shape, driver and frame names with one another.
+   */
+  cases: (WorldLookAttachmentCase | null)[];
+};
+
+export type WorldLookAttachmentCase = {
+  /**
+   * The register value, a whole number; a counter holding a fraction matches no case.
+   */
+  value: number;
+  /**
+   * The attachment row (AttachesTo naming the look's creation) the value picks.
+   */
+  prototypeId: string;
 };
 
 export type WorldLookCue = {
@@ -13777,6 +13876,10 @@ export type WorldPrototype = {
    * Whether and how the creation is cut into and filled in play (WorldPrototypeDig), or null, the default, for a creation that takes no stroke.
    */
   dig?: WorldPrototypeDig | null;
+  /**
+   * The prototype this row is an attachment of, or null, the default, for a creation of its own. An attachment's document rides its base's shapes: its shapes may parent to the base's by name and name the base's drivers, and it changes the base's palette slots only through PaletteAttach (CreationAttachments). It is validated composed onto its base, never placed or worn on its own, and worn only through a look's attachment choice (Attachments). Its Hash is its own document's, so one attachment shares its identity across every composition that carries it.
+   */
+  attachesTo?: string | null;
   /**
    * Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author's own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.
    */

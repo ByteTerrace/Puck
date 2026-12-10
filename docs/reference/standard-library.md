@@ -422,6 +422,160 @@ Values: `standardWalker`, `townAreaTypes`.
 
 Values: `toggleSources`, `buildSeats`, `buildEditsPerTick`, `mono`.
 
+## equipment/power-suit/chassis-shapes.puck
+
+| Declaration | What it does |
+|---|---|
+| `suitHood(wearerHead)` | The head's bone is a small knot hidden in the wearer's head; the hood is a piece riding it, its cuts in its own group, so the hood can leave without the face. |
+| `suitEarMounts()` | The hood's ear mount: the ivory plate on each side of the helmet, a piece of the hood. |
+| `suitTorso()` |  |
+| `suitBracer(side, isRight, material)` | The gauntlet on one forearm in the suit's 'material': the bracer (a piece, off at the third step of damage), the rim at its wrist and the cut that opens its mouth, all riding the bracer. |
+| `suitBackPlates()` | The back carapace: an ivory yoke across the shoulder blades and a lower plate, one piece, in a group of its own. |
+| `suitArm(side, isRight)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. |
+| `suitPelvis()` |  |
+| `suitPelvisPlates(beltMaterial, claspMaterial)` | The pelvis's plates: the lavender V in front and the shell behind, and the belt with its clasp. |
+| `suitLeg(side, isRight, backArch, bootMaterial, soleMaterial)` | One leg's bones and the plates every suit wears on it: the charcoal thigh and knee, the knee guard, the greave (the shin's own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the boot on its sole. |
+
+Values: `gauntletLathe`, `suitBootPlan`, `suitGreaveLathe`.
+
+## equipment/power-suit/chassis.puck
+
+| Declaration | What it does |
+|---|---|
+| `suitThighAt(y)` |  |
+| `grpUpperArm(isRight)` |  |
+| `grpForearm(isRight)` |  |
+| `grpThigh(isRight)` |  |
+| `grpGreave(isRight)` |  |
+| `grpBoot(isRight)` |  |
+| `grpPauldron(isRight)` |  |
+| `grpGauntlet(isRight)` |  |
+| `grpThighArmor(isRight)` |  |
+| `grpGreaveCollar(isRight)` |  |
+| `grpThighVent(isRight)` |  |
+| `suitStyles(state)` |  |
+| `suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = [])` | Smooth soft satin-matte ceramic finish, with no plastic gloss and no edge weathering noise. |
+| `mergeSuitPaints(items)` | The paints of a list of items, joined role by role in the list's order. |
+| `suitPrimarySlot(styles, colourway, paints)` | The primary and secondary plate slots: the satin ceramic finish of the colourway's two plate colours, carrying the paints of a role. |
+| `suitSecondarySlot(styles, colourway, paints)` |  |
+| `buildSuitPalette(colourway, wearer, p)` | The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots ('wearer.palette', one surface for each of its roles) and the paints 'p' the equipment items add, by role ('mergeSuitPaints'). |
+| `suitUpperArmSwings(side, isRight)` |  |
+| `suitForearmSwings(side, isRight)` |  |
+| `suitThighSwings(isRight)` | The thigh sweeps along the wearer's travel: forward, back, or out and in for a sidestep. |
+| `suitShinSwings(isRight)` |  |
+| `suitBootSwings(isRight)` |  |
+| `suitPodSwings(isRight)` |  |
+| `suitDrivers(moves)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over). |
+| `suitEffectors(footLift)` | The IK effectors. |
+| `suitHeelExhaust(side, seed)` | A heel thruster's exhaust, fired by the boot's heel lens ('heelLight-<side>', lit by lane 3) straight back along the lens's axis. |
+
+Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterGlow`, `matThrusterCyan`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitCelStyle`, `suitCelLook`, `suitLightSlot`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`, `suitExhaustRamp`.
+
+## equipment/power-suit/colourways.puck
+
+| Declaration | What it does |
+|---|---|
+| `suitColours(colourway)` | A colourway as a creation's named colours, one a role. |
+
+Values: `suitColourRoles`, `suitColourRefs`, `lavenderIvoryColourway`, `boneTealColourway`.
+
+## equipment/power-suit/items/back/bell.puck
+
+| Declaration | What it does |
+|---|---|
+| `bellPaints(colourway)` | The paints the bell adds, by palette role: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark rivet in each outer plate, in the collar's frame, on the ivory. |
+| `bellShapes()` |  |
+
+Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
+
+## equipment/power-suit/items/back/swept-wings.puck
+
+| Declaration | What it does |
+|---|---|
+| `grpPod(isRight)` |  |
+| `grpNozzle(isRight)` |  |
+| `sweptWingsPodAt(isRight)` |  |
+| `sweptWingsPodTurn(isRight)` |  |
+| `sweptWingsWingPaints(side, isRight, colourway)` | The paints one wing adds (a pod role): the mid-wing chevron, the bevelled hatch and stud trace and the cyan wingtip slit in the purple. |
+| `sweptWingsPaints(colourway)` |  |
+| `sweptWingsPodExhaust(side, isRight, seed)` |  |
+| `sweptWingsShapes()` |  |
+
+Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfWidth`, `chevronNx`, `chevronNy`, `sweptWingsExhaust`.
+
+## equipment/power-suit/items/chest/stepped-plates.puck
+
+| Declaration | What it does |
+|---|---|
+| `steppedPlatesPaints(colourway)` | The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right). |
+| `steppedPlatesShapes()` |  |
+
+Values: `steppedPlates`, `grpAbPlates`.
+
+## equipment/power-suit/items/chest/tiered-pauldrons.puck
+
+| Declaration | What it does |
+|---|---|
+| `tieredPauldronsPaints(colourway)` | The paints the tiered pauldrons add, by palette role: chest bevels and rivets, clavicle seams, the sternum bevel and the golden pauldron panel traces. |
+| `tieredPauldronsCapPaints(colourway, side, second)` | A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers. |
+| `tieredPauldronsShapes()` |  |
+
+Values: `tieredPauldrons`, `grpChestShield`.
+
+## equipment/power-suit/items/head/round-helmet.puck
+
+| Declaration | What it does |
+|---|---|
+| `roundHelmetPaints(colourway)` | The paints the round helmet adds, by palette role: the crown's vent slit and the helmet's two seams, in the hood's frame (local +Z is the front). |
+| `roundHelmetCheekAt(isRight)` |  |
+| `roundHelmetCheekTurn(isRight)` |  |
+| `roundHelmetShapes(wearerHead)` | Emits the round helmet: the chassis's hood, carrying the wearer's head ('wearerHead', its template; see 'suitHood'), and ear mounts, a lavender cup and cap on each mount, and the cheek guards. |
+
+Values: `roundHelmet`.
+
+## equipment/power-suit/items/head/swept-visor.puck
+
+| Declaration | What it does |
+|---|---|
+| `sweptVisorPaints(colourway)` | The paints the swept visor adds, by palette role: the brow's vents, the cheek vents, the ear grooves and the bold meridian seams across the back of the dome. |
+| `sweptVisorShapes(wearerHead)` | Emits the swept visor: the chassis's hood and ear mounts (the hood carries the wearer's head, 'wearerHead', its template; see 'suitHood'), the ear bezels and caps, and the brow and cheek guards. |
+
+Values: `sweptVisor`, `grpHelmetBrow`.
+
+## equipment/power-suit/items/legs/heel-thrusters.puck
+
+| Declaration | What it does |
+|---|---|
+| `heelThrustersPaints(colourway)` | The paints the heel thrusters add, by palette role: the purple toe ridge, the medial and outer calf inlays, the top-rim knee corner tabs, the stepped ankle collar crease and the thigh seams. |
+| `heelThrustersShapes(hasHeelJets = true)` |  |
+
+Values: `heelThrusters`, `thighLathe`, `heelThrustersNozzleTurn`, `heelThrustersPlumes`.
+
+## equipment/power-suit/items/legs/round-nozzles.puck
+
+| Declaration | What it does |
+|---|---|
+| `roundNozzlesPaints(colourway)` | The paints the round nozzles add, by palette role: each greave's oval ivory panel in its lavender border, on the outer face (the shin's local +X on the left, mirrored on the right). |
+| `roundNozzlesShapes(hasHeelJets = true)` |  |
+
+Values: `roundNozzles`, `roundNozzlesPlumes`.
+
+## equipment/power-suit/power-suit.puck
+
+| Declaration | What it does |
+|---|---|
+| `powerSuit(id, set, colourway, wearer)` | One creation prototype named 'id', wearing 'set' in 'colourway' over 'wearer' (chassis.puck's header holds the wearer's members). |
+| `powerSuitColourway(id, suit, colourway)` | One attachment prototype named 'id': 'colourway' worn over the suit 'suit' (a 'powerSuit' id) at runtime. |
+| `suitColourwayChoice(bodyState, cases)` | A suit look's colourway choice: the register 'bodyState' names picks one of 'cases' ('{ value, prototypeId }', each a 'powerSuitColourway' of the look's suit); a value no case names wears the colourway the suit was built in. |
+
+## equipment/power-suit/sets.puck
+
+Values: `sweptWingSet`, `bellSet`.
+
+## equipment/slots.puck
+
+Values: `equipmentSlots`.
+
 ## flashlight.puck
 
 | Declaration | What it does |
@@ -1529,12 +1683,14 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `sampledCurve(name, from, to, count, f, slope, bend)` | A world 'curves' row sampling the function 'f' at 'count' evenly spaced X from 'from' to 'to': each knot carries the function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots follows the function closely. |
 | `sampledKnot(x, f, slope, bend)` |  |
 | `travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1)` | The four directions a walker's stride blends between, as curves of a 'travelDirection' driver read at cadence 1: its phase is the travel's angle from the body's facing, positive to the body's left. |
+| `strideCurve(name, base, growth)` |  |
+| `rampCurve(name, from, to, low, high)` | A world 'curves' row easing from 'low' at X 'from' to 'high' at X 'to' along the smoothstep cubic, flat at both ends and held beyond them: a weight that fades a motion in over a range of pace. |
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
 | `poseIn(at, turn, position, rotation = [0, 0, 0, 1])` | A pose written in the creation's frame, re-expressed in the local frame of a shape standing at 'at' turned by 'turn': the frame a paint, a volume or a riding text run parented to that shape is authored in. |
 | `turnByCosine(axis, c, sense)` | A turn about the unit 'axis' by the angle whose cosine is 'c', the angle's sine taking the sign 'sense'. |
 
-Values: `travelCurves`.
+Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAroundCurves`.
 
 ## route-steps.puck
 

@@ -946,7 +946,6 @@ public sealed partial class WorldDocument {
         var consumeContinuity = carrier.ConsumesContinuity;
         var entries = carrier.Entries;
         var state = carrier.State;
-
         for (var index = first; (index < end); index++) {
             if (SnapshotBody(index: index, population: population) is not { } body) {
                 continue;
@@ -983,7 +982,10 @@ public sealed partial class WorldDocument {
                     length: stateSlots.Count,
                     start: stateStart
                 ),
-                Mount: (body.MountedOn ?? -1)
+                Mount: (body.MountedOn ?? -1),
+                // The cases the body's look composes it with, as its selections resolved them: an array the
+                // population replaces whenever a case moves and never writes in place, so the entry lends it.
+                Wears: population.Wears(index: index)
             );
         }
 

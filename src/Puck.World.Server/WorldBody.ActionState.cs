@@ -259,6 +259,8 @@ public sealed partial class WorldBody {
             rows[FindActionState(name: value.Name)] = new(Present: true, Timer: value.TimerTicks, Value: value.Value, Writer: writer);
         }
         m_durableInput.Write = new(Rows: ImmutableArray.Create(items: rows), Tick: tick);
+        // Staged input is applied by the body's step, which a resting body would sleep through.
+        WakeIfResting();
 
         reason = string.Empty;
         return true;

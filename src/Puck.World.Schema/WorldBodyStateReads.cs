@@ -4,18 +4,22 @@ using Puck.Physics.Motion;
 
 namespace Puck.World;
 
-/// <summary>The counter registers one document's kit and look selectors and its <c>bodies.scale</c> name, each resolved
-/// once to its slot in the register file, or -1 when nothing names one or it is not a declared counter (the only kind
-/// any of them admits).</summary>
+/// <summary>The counter registers one document's kit and look selectors, its looks' attachment choices and its
+/// <c>bodies.scale</c> name, each resolved once to its slot in the register file, or -1 when nothing names one or it is
+/// not a declared counter (the only kind any of them admits).</summary>
 /// <param name="KitSelect">The kit assignment's selectors' registers, one a selector in its assignment's order.</param>
 /// <param name="LookSelect">The look assignment's selectors' registers, one a selector in its assignment's order.</param>
-/// <param name="LocalTimeRate">The counter supplying local engine ticks per authority tick.</param>
 /// <param name="Scale">The register <c>bodies.scale</c> names.</param>
-public sealed record BodyRegisterPlan(int[] KitSelect, int[] LookSelect, int Scale, int LocalTimeRate = -1) {
-    /// <summary>Gets every register the plan watches: the scale and each selector's, -1 entries included.</summary>
-    public int[] Watched { get; } = [Scale, .. KitSelect, .. LookSelect];
-    /// <summary>Gets whether either assignment carries a selector.</summary>
-    public bool Selecting => ((KitSelect.Length > 0) || (LookSelect.Length > 0));
+/// <param name="LocalTimeRate">The counter supplying local engine ticks per authority tick.</param>
+/// <param name="Wear">Every register a look's attachment choice reads (<see cref="WorldLookAttachmentPlan.RegisterSlots"/>),
+/// each once.</param>
+public sealed record BodyRegisterPlan(int[] KitSelect, int[] LookSelect, int Scale, int LocalTimeRate = -1, int[]? Wear = null) {
+    /// <summary>Gets every register the plan watches: the scale, each selector's and each attachment choice's, -1
+    /// entries included.</summary>
+    public int[] Watched { get; } = [Scale, .. KitSelect, .. LookSelect, .. (Wear ?? [])];
+    /// <summary>Gets whether either assignment carries a selector or a look carries an attachment choice: whether a
+    /// register can move what a body wears.</summary>
+    public bool Selecting => ((KitSelect.Length > 0) || (LookSelect.Length > 0) || (Wear is { Length: > 0 }));
 }
 /// <summary>The one definition of what reading a body's named action-state slot answers, shared by a world rule's
 /// <see cref="WorldRuleFacts.BodyStatePrefix"/> read and a look's render lane: which slot a name resolves to, and the
@@ -60,10 +64,24 @@ public static class WorldBodyStateReads {
                 KitSelect: SelectorSlots(definition: document, selectors: document.Assignment.Selectors),
                 LookSelect: SelectorSlots(definition: document, selectors: document.LookAssignment.Selectors),
                 LocalTimeRate: CounterSlot(definition: document, name: document.Population.LocalTimeRate),
-                Scale: CounterSlot(definition: document, name: document.Population.Scale)
+                Scale: CounterSlot(definition: document, name: document.Population.Scale),
+                Wear: WearSlots(definition: document)
             ),
             definition: definition
         );
+    }
+    // Every register a look's attachment choice reads, each once, in look and choice order.
+    private static int[] WearSlots(WorldDefinition definition) {
+        var slots = new List<int>();
+
+        for (var look = 0; (look < definition.Looks.Count); look++) {
+            if (WorldLookAttachments.PlanAt(definition: definition, lookIndex: look) is not { } plan) { continue; }
+            foreach (var slot in plan.RegisterSlots) {
+                if ((slot >= 0) && !slots.Contains(item: slot)) { slots.Add(item: slot); }
+            }
+        }
+
+        return [.. slots];
     }
     private static int[] SelectorSlots(WorldDefinition definition, IReadOnlyList<WorldRowSelector> selectors) {
         var slots = new int[selectors.Count];

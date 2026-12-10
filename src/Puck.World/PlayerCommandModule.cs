@@ -100,6 +100,8 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     private readonly IWorldConsoleAuthority m_authority = authority;
     private readonly PlayerRoster m_roster = roster;
     private WorldPopulation Population => m_server.Population;
+    // The body argument's prefix naming a placement's inhabitant instead of an index.
+    private const string PlacementTokenPrefix = "placement:";
     private readonly WorldClient m_client = client;
     private readonly WorldScreenBinder m_screens = screens;
     private readonly IServerLink m_link = link;
@@ -401,10 +403,17 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     }
     // Parses the body index an instance-targeted body verb names at args[tokenIndex] (body 0 when the token is absent):
     // the same 0-based index the boot forms take, a seat (0..3) or any simulated entry of that instance's own
-    // population, so every body of an instance the caller may observe is addressable exactly as the boot world's are.
+    // population, or placement:<id> its inhabitant, so every body of an instance the caller may observe is addressable
+    // exactly as the boot world's are.
     private static bool TryParseInstanceBody(WorldInstance instance, in WireArgs args, int tokenIndex, int count, string verb, out int index, out string? error) {
         var last = (instance.Server.Population.Capacity - 1);
 
+        if ((count > tokenIndex) && args[tokenIndex].StartsWith(value: PlacementTokenPrefix, comparisonType: StringComparison.Ordinal)) {
+            var placementId = args[tokenIndex][PlacementTokenPrefix.Length..].ToString();
+
+            error = (instance.Server.Population.TryInhabitantBody(placementId: placementId, index: out index) ? null : $"[{verb}: no body inhabits placement '{placementId}' in '{instance.Name}']");
+            return (error is null);
+        }
         if (!WorldArgs.TryParseIndex(args: in args, at: tokenIndex, count: count, fallback: 0, max: last, min: 0, value: out index)) {
             error = $"[{verb}: body index in '{instance.Name}' must be an integer 0..{last}]";
             return false;
@@ -458,12 +467,21 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
         return (Player: player, Index: index, Error: null);
     }
     // Resolve the target body from an optional trailing index at args[requiredCount] (default body 0): 0..3 are
-    // the local roster seats (gated on roster membership), 4..4095 the simulated entries. Returns an error (naming
-    // world.players for a seat, world.population for an entry) when the index is malformed or names an inactive
-    // one. This is the loopback's fast path with sharper wording; off the loopback the server's own
-    // QueryAnswer.Refused verdict carries the same miss, rendered as IsError either way. A verb that reads a trailing
-    // option token off the end (body.engage's capture:on|off) passes the positional count left before it.
+    // the local roster seats (gated on roster membership), 4..4095 the simulated entries, and placement:<id> the body
+    // inhabiting that placement. Returns an error (naming world.players for a seat, world.population for an entry)
+    // when the index is malformed or names an inactive one. This is the loopback's fast path with sharper wording; off
+    // the loopback the server's own QueryAnswer.Refused verdict carries the same miss, rendered as IsError either way.
+    // A verb that reads a trailing option token off the end (body.engage's capture:on|off) passes the positional count
+    // left before it.
     private (WorldBody? Player, int Index, string? Error) ResolveTarget(in WireArgs args, int requiredCount, string verb, int? count = null) {
+        if (((count ?? args.Count) > requiredCount) && args[requiredCount].StartsWith(value: PlacementTokenPrefix, comparisonType: StringComparison.Ordinal)) {
+            var placementId = args[requiredCount][PlacementTokenPrefix.Length..].ToString();
+
+            return ((Population.TryInhabitantBody(placementId: placementId, index: out var inhabitant) && (Population.EntryBody(index: inhabitant) is { } body))
+                ? (Player: body, Index: inhabitant, Error: null)
+                : (Player: null, Index: 0, Error: $"[{verb}: no body inhabits placement '{placementId}' — see world.population]")
+            );
+        }
         if (!WorldArgs.TryParseIndex(
             args: in args,
             at: requiredCount,

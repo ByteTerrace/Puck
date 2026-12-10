@@ -69,10 +69,11 @@ public static class MeshCommand {
         var eyeOption = new Option<string?>(name: "--eye") { Description = "Plan every group at the tier one eye here demands, x,y,z in world units (the coarsest tier whose cell stays under half a display pixel at the group's box), as a residency's bake plans it; in place of --tier." };
         var viewHeightOption = CliOptions.Count(defaultValue: 1080, description: "The display lines of the view at --eye, with a 60-degree vertical field.", minimum: 1, name: "--view-height");
         var waitOption = HeavyLease.WaitOption();
+        var chooseOption = CliAttachmentChoices.Option();
         var command = new Command(
             description: "Measures each baked mesh a World stored for a world against the field it was baked from: off-surface error at vertices, centroids and edge midpoints, face and shading normal error against the field gradient, smooth vertices' shading normals against the gradient at the vertex (rough), folds, flips, slivers, open edges and uncovered surface, then each group's worst defect clusters with their rest-pose positions and the shapes nearest them. Reads the store, or with --cpu bakes offline; never writes the store.",
             name: "audit"
-        ) { worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption, waitOption };
+        ) { worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption, waitOption, chooseOption };
 
         command.SetAction(action: parseResult => Run(request: new AuditRequest(
             Backend: parseResult.GetValue(option: backendOption)!,
@@ -89,6 +90,7 @@ public static class MeshCommand {
             Images: parseResult.GetValue(option: imagesOption),
             Level: parseResult.GetValue(option: levelOption),
             Prototypes: (parseResult.GetValue(option: prototypeOption) ?? []),
+            Choose: (parseResult.GetValue(option: chooseOption) ?? []),
             Tier: parseResult.GetValue(option: tierOption),
             Top: parseResult.GetValue(option: topOption),
             ViewHeight: parseResult.GetValue(option: viewHeightOption),
@@ -173,7 +175,12 @@ public static class MeshCommand {
         if (!request.Cpu && !TryIdentity(build: request.Build, buildDirectory: buildDirectory, extension: extension, identity: out identity, named: request.Identity, verb: Verb)) { return 2; }
 
         // Named prototypes are composed alone, so the rest of the world is never emitted or planned.
-        var scene = RestScene.Compose(definition: definition, prototypes: request.Prototypes, sourcePath: fullPath);
+        // Held registers pick each body's attachments, so a look with attachment choices stands as their composition.
+        if (!CliAttachmentChoices.TryRead(choose: out var choose, error: out var chooseError, values: request.Choose)) {
+            Console.Error.WriteLine(value: $"{Verb}: {chooseError}.");
+            return 2;
+        }
+        var scene = RestScene.Compose(choose: choose, definition: definition, prototypes: request.Prototypes, sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
@@ -728,7 +735,7 @@ public static class MeshCommand {
         return group => SdfMeshTier.Of(pixel: demand.PixelAt(group: group, transforms: scene.Transforms));
     }
     // What the verb was asked: the world, which groups, which store and identity, which tier, and what to report.
-    private sealed record AuditRequest(string World, IReadOnlyList<string> Prototypes, string? Group, string? CacheRoot, string? Build, string? Identity, string Backend, int Top, int Worst, string? Images, bool History, bool Cpu, int Level, bool FieldLevels, bool LocalAim, string? Pose, int Tier, string? Eye, int ViewHeight, int Wait);
+    private sealed record AuditRequest(string World, IReadOnlyList<string> Prototypes, IReadOnlyList<string> Choose, string? Group, string? CacheRoot, string? Build, string? Identity, string Backend, int Top, int Worst, string? Images, bool History, bool Cpu, int Level, bool FieldLevels, bool LocalAim, string? Pose, int Tier, string? Eye, int ViewHeight, int Wait);
 
     /// <summary>Returns the peak class of a mesh verb's work over its selected groups, the estimate its heavy hold
     /// (<see cref="WorldAdmission.HoldHeavy"/>) is admitted by: one creation group is the bounded focused check

@@ -121,8 +121,11 @@ public sealed class RestScene {
     /// the whole world. A named set is composed alone: a body for each look that wears one of them or keeps one resident
     /// beside it, and the placements that show one of them with the placements they hang from (<see cref="Only"/>); the
     /// rest of the world is never emitted, so its groups are never planned.</param>
+    /// <param name="choose">The whole values each body's registers hold, by register name, in place of their initial
+    /// values, or <see langword="null"/> for none: what a look's attachment choices read, so a body wears the composition
+    /// they pick (<see cref="WorldLook.Attachments"/>).</param>
     /// <returns>The scene.</returns>
-    public static RestScene Compose(WorldDefinition definition, string sourcePath, IReadOnlyCollection<string>? prototypes = null) {
+    public static RestScene Compose(WorldDefinition definition, string sourcePath, IReadOnlyCollection<string>? prototypes = null, IReadOnlyDictionary<string, long>? choose = null) {
         if (prototypes is { Count: > 0 }) { definition = Only(definition: definition, prototypes: prototypes); }
 
         var routes = new WorldSeatAuthorityRouter();
@@ -154,6 +157,11 @@ public sealed class RestScene {
 
         for (var slot = 0; (slot < file.Length); slot++) {
             state[slot] = WorldBodyStateReads.Presented(kind: file[slot].Kind, raw: WorldActionStateLane.InitialRaw(definition: in file[slot]));
+        }
+        foreach (var (register, value) in (choose ?? new Dictionary<string, long>())) {
+            if (WorldBodyStateReads.TryResolveSlot(definition: definition, kind: out _, name: register, slot: out var slot) && (slot < state.Length)) {
+                state[slot] = Puck.Maths.FixedQ4816.FromInteger(value: value).Value;
+            }
         }
         // A look a stood body keeps resident beside the one it wears is planned and baked on that body, as in a World, so
         // it is not stood again: each creation's groups are planned once.
@@ -191,12 +199,17 @@ public sealed class RestScene {
                 Look: ((ushort)look),
                 Orientation: Quaternion.Identity,
                 Position: new Vector3(x: (entries.Count * BodySpacing), y: 0f, z: 0f),
-                State: state
+                State: state,
+                Wears: Wears(definition: client.Definition, lookIndex: look, state: state)
             ));
         }
 
         client.DeliverSnapshot(snapshot: new WorldSnapshot(Authority: "rest", Entries: entries.ToArray(), Revision: 1, StepTicks: 1UL, Tick: 1UL), stream: WorldStreamStamp.Unspanned);
         client.UpdateRenderPoses(alpha: 1f);
+
+        // A World composes a body's attachments on a worker and draws it once they land; offline, each stood body's
+        // composition is made here first, and held through the frames, so the census finds it composed.
+        var composed = Compositions(definition: client.Definition, entries: entries);
         ISdfPickMap? picks = null;
         SdfFrame? captured = null;
 
@@ -215,8 +228,13 @@ public sealed class RestScene {
             var look = looks[entry.Look];
             var prototype = ((WorldLookSource.Creation)look.Source).PrototypeId.Value;
 
-            if (definition.Creations.FirstOrDefault(predicate: creation => string.Equals(a: creation.Id, b: prototype, comparisonType: StringComparison.Ordinal)) is not { } creation) { continue; }
-            bodies.Add(item: new RestBody(BodyIndex: entry.Index, Creation: creation, Origin: entry.Position, RootSlot: root, Scale: look.Scale, SlotCount: slots) { ShapeSlots = new CreationMotionPlan(rig: creation.Rig.Follow(partDynamics: look.Motion.PartDynamics)).ShapeSlots });
+            // A body wears what the pool registered for it: a composition where the look's attachment choices pick one.
+            var creation = (pool.TryBodyCreation(bodyIndex: entry.Index, creation: out var worn)
+                ? worn
+                : definition.Creations.FirstOrDefault(predicate: row => string.Equals(a: row.Id, b: prototype, comparisonType: StringComparison.Ordinal)));
+
+            if (creation is null) { continue; }
+            bodies.Add(item: new RestBody(BodyIndex: entry.Index, Creation: creation, Origin: entry.Position, RootSlot: root, Scale: look.Scale, SlotCount: slots) { ShapeSlots = CreationMotionPlan.Of(rig: creation.Rig.Follow(partDynamics: look.Motion.PartDynamics)).ShapeSlots });
         }
 
         var registrations = new List<WorldCreationInstances.RegistrationSlots>(capacity: pool.RegistrationCount);
@@ -225,7 +243,35 @@ public sealed class RestScene {
             if (pool.TryRegistrationSlots(index: index, registration: out var registration)) { registrations.Add(item: registration); }
         }
 
+        GC.KeepAlive(obj: composed);
+
         return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations) { GlyphAtlas = text.Catalog?.ImageData };
+    }
+    // The cases a stood body's look picks from the register file the rest scene births every body with, as an authority
+    // delivers them.
+    private static ReadOnlyMemory<short> Wears(WorldDefinition definition, int lookIndex, long[] state) {
+        if (WorldLookAttachments.PlanAt(definition: definition, lookIndex: lookIndex) is not { } plan) { return ReadOnlyMemory<short>.Empty; }
+
+        var wears = new short[plan.Choices.Count];
+
+        plan.Wear(registers: new WorldLookAttachmentPlan.PresentedRegisters(File: state, Plan: plan, Start: 0), wears: wears);
+
+        return wears;
+    }
+    // The composition each stood body's delivered cases pick, made now and returned so the caller holds it while the
+    // census reads it (WorldLookAttachmentPlan holds its compositions weakly).
+    private static List<WorldPrototype> Compositions(WorldDefinition definition, List<EntitySnapshot> entries) {
+        var composed = new List<WorldPrototype>();
+
+        foreach (var entry in entries) {
+            if (WorldLookAttachments.PlanAt(definition: definition, lookIndex: entry.Look) is not { } plan) { continue; }
+
+            var cases = new int[plan.Choices.Count];
+
+            if (plan.Read(cases: cases, wears: entry.Wears.Span)) { composed.Add(item: plan.Compose(cases: cases)); }
+        }
+
+        return composed;
     }
     /// <summary>Returns a world with only the placements that can show one of a set of prototypes (as authored, by a
     /// response, or as a scatter variant) and the placements they hang from (<see cref="WorldPlacement.Parent"/>,

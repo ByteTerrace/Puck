@@ -1326,7 +1326,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             definition: (ReferenceEquals(objA: source, objB: m_client) ? m_client.Definition : source.Definition),
             index: body,
             scale: out var scale,
-            source: source
+            source: source,
+            stamps: (ReferenceEquals(objA: source, objB: m_client) ? m_animator : null)
         )) {
             return ReadOnlyMemory<Vector4>.Empty;
         }

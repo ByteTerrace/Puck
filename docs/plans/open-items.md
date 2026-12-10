@@ -1067,7 +1067,7 @@ engine piece is proven in the lab first.
     host. The Moth cannot travel as a module yet: her suits' and body's
     drivers read world rows her own rules write per body
     (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn
-    screen's raise) and dynamics and curve rows (`gait-pace`, `moth-stride`)
+    screen's raise) and dynamics and curve rows (`gait-pace`, `power-suit-stride`)
     that no module carries. Fix it in the module: per-body presentation state
     moves to body registers the module carries, the rows her rig reads travel
     with it under its hash, and her pose easing becomes presentation programs
@@ -1954,18 +1954,20 @@ The frame thread's CPU work, largest first:
   the slow stops, then make each part proportional to change.
 - [medium] A program change emits the whole program on the frame thread
   (`SdfCompositionFrameSource.CaptureFrame` runs `EmitProgram`): emit on the
-  pool from the delivered definition, then per changed row.
+  pool from the delivered definition, then per changed row. A body's form
+  switch (a look switch, or an attachment swap that changes the field)
+  composes it twice: once to admit the new form, and again to release the old
+  one when the new one's meshes land (`WorldCreationInstances.ReconcileBodies`
+  bumping `EmissionRevision`); keeping the old form dormant instead fills the
+  program's word capacity, since a power-suit form is about a quarter of a
+  million words. A colour-only swap already restyles the worn form in place
+  (`Restyles`, `WorldPrototype.FieldKey`) and composes an appearance alone.
 - [low] `SdfWorldResidency.EnsureTables` builds on the frame thread
   (unmeasured); `WorldViewGraphHost.CompleteFootprints` and screen binding
   (`WorldScreenDecals.Resolve`, `WorldScreenBinder.TryRippleOf`) run every
   frame per screen; per-frame walks over every copy in `SdfMeshPathBake`,
   `SdfMeshDresser`, `Dress`'s `MeshAssetSlots` scan and `ComposeSlotClips`
   (unmeasured).
-- [medium · unconfirmed] `WorldBodyStampCensus.TryTakeMove` answers a move
-  once but `WorldSceneEmitter` asks twice a frame (`PrepareFrame`, then
-  `WriteRevision`), so the revision may never move for a body whose scale
-  moved. Read both on an easing scale; have one caller take the move and the
-  other read its result.
 
 The authority's per-tick costs that do not yet follow what changed:
 

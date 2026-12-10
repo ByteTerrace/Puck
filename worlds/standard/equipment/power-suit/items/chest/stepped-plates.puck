@@ -1,20 +1,26 @@
-// Suit B Chest & Arms component (suit-b.png): a broad ivory plate over the pectorals with a lavender band along its foot and
-// three ivory plates stepping down over the waist, each proud of the one below; a lavender dome over a rounded ivory rim on
-// each shoulder with a cyan light under it; and a lavender gauntlet under an ivory outer panel carrying two vent slots.
-// The torso and the arms' bones are the frame's (frame.puck); every plate here is a piece. ID range: 1700..1899.
-// Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "chassis"
-import "frame"
+// The stepped plates: a chest item of the bell set. A broad ivory plate over the pectorals with a lavender band along its
+// foot and three ivory plates stepping down over the waist, each proud of the one below; a lavender dome over a rounded
+// ivory rim on each shoulder with a cyan light under it; and a lavender gauntlet under an ivory outer panel carrying two
+// vent slots. The torso and the arms' bones are the chassis's (chassis-shapes.puck); every plate here is a piece. Its
+// shape ids are in 1700..1899, its bake groups grpChestArmor, grpAbPlates and grpPauldron. Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+import "../../chassis-shapes"
 
-// Paints contributed by Chest B: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots
-// on the face turned outward (the bracer's local +X on the left, mirrored on the right).
-function chestBPaints(colors) = suitNoPaints with {
+// The stepped plates as an equipment item: the slot they fill, the template that emits their shapes, the paints they add
+// in a colourway and the volumes they fire.
+let steppedPlates = { slot: "chest", shapes: steppedPlatesShapes, paints: steppedPlatesPaints, volumes [] }
+
+let grpAbPlates = 19 // the stepped waist plates, each a piece, so no cut shares their group
+
+// The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel
+// with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right).
+function steppedPlatesPaints(colourway) = suitNoPaints with {
   chest [
-    { parent: "chestPlate", type: "Box", position [0, -0.088, 0], scale [0.08, 0.014, 0.2], color: colors.lavender }
+    { parent: "chestPlate", type: "Box", position [0, -0.088, 0], scale [0.08, 0.014, 0.2], color: colourway.primary }
   ]
-  lavender: flatMap(
+  primary: flatMap(
     [["left", 0], ["right", 1]],
     s => [
       {
@@ -22,7 +28,7 @@ function chestBPaints(colors) = suitNoPaints with {
         type: "Box"
         position: mirrorX(s[1], [0.05, 0, 0])
         scale [0.03, 0.07, 0.1]
-        color: colors.ivory
+        color: colourway.secondary
       }
       {
         parent: $"bracer-{s[0]}"
@@ -43,11 +49,11 @@ function chestBPaints(colors) = suitNoPaints with {
   lights: true
 }
 
-template chestBShapes() {
-  suitTorsoFrame()
+template steppedPlatesShapes() {
+  suitTorso()
 
   for (side, isRight) in ["left", "right"] {
-    suitArmFrame(side: side, isRight: isRight)
+    suitArm(side: side, isRight: isRight)
   }
 
   // ---- The chest plate, its neck cut and the three waist plates riding it ----
@@ -107,7 +113,7 @@ template chestBShapes() {
       position [0, ab.y, ab.z]
       rotation: suitHalfTurn
       scale: ab.half
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpAbPlates
       parent: "chestPlate"
       piece {
@@ -152,7 +158,7 @@ template chestBShapes() {
       position: mirrorX(isRight, [-0.266, 1.446, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -18)))
       scale [0.116, 0.05, 0.12]
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpPauldron(isRight)
       parent: $"pauldronDome-{side}"
       exponent: 3
@@ -169,6 +175,6 @@ template chestBShapes() {
       parent: $"pauldronDome-{side}"
     }
 
-    suitBracer(side: side, isRight: isRight, material: matLavender)
+    suitBracer(side: side, isRight: isRight, material: matPrimary)
   }
 }

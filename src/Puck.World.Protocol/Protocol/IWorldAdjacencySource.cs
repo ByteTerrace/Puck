@@ -156,6 +156,10 @@ public interface IWorldAdjacencyNeighbour {
     Quaternion CurrentOrientation(int index);
     Vector3 BodyColor(int index);
     WorldLook Look(int index);
+    /// <summary>The attachment cases the delivered entity's look composes it with (<see cref="EntitySnapshot.Wears"/>):
+    /// one case index per choice of the look, -1 for none; empty for a look with no choices, or from a neighbour that
+    /// delivers none, whose bodies wear their look's creation alone.</summary>
+    ReadOnlySpan<short> Wears(int index) => default;
     /// <summary>The authored collider currently worn by the delivered entity, or null for a volumeless kit.</summary>
     FixedWorldCollider? Collider(int index);
     /// <summary>The authored dynamic-body contact mode worn by the delivered entity.</summary>

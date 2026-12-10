@@ -52,6 +52,9 @@ namespace Puck.World.Authoring;
 /// it is seen (null = 0, a lamp's emission): one shows the colour at display white under every exposure, as a display's
 /// face reads the same by day and by night. The light the slot casts follows the same share (see
 /// <see cref="SdfMaterial.EmissiveAdaptation"/>).</param>
+/// <param name="Open">Whether a creation attached to this one may define the slot outright
+/// (<see cref="PaletteAttachDocument.Define"/>): the values here draw while no attachment does. Null or false keeps the
+/// slot the creation's own, so an attachment can add paints to it but never replace it.</param>
 public sealed record PaletteEntryDocument(
     [property: DocumentText("a color literal")] string Color,
     [property: DocumentUnit("nit")] float? Emissive,
@@ -78,7 +81,8 @@ public sealed record PaletteEntryDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteFlowDocument? Flow = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeReference? Shade = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CastsShadow = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? EmissiveAdaptation = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? EmissiveAdaptation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Open = null
 ) {
     /// <summary>Gets up to <see cref="CreationDocument.MaxPalettePaints"/> paints, each drawn over the one before; null or
     /// empty paints none. The list is owned (a lattice field's material sits in a cached state row).</summary>
@@ -789,6 +793,15 @@ public sealed record CreationFlowBendDocument(int Slot, float Height, float Dist
 /// <param name="SizeAbout">The point, in the creation's own units, <paramref name="SizeBy"/> scales about (null = the
 /// origin): a creation sized by state keeps this point where it stands, so an exhibit resting on a stand can grow and
 /// shrink about its own centre. A literal point; drawn and contact alike.</param>
+/// <param name="PaletteAttach">What this creation does to the palette slots of the creation it attaches to (null =
+/// nothing): each entry defines a slot its base leaves open or adds paints to one (see
+/// <see cref="PaletteAttachDocument"/>). Only an attachment carries it (<see cref="CreationAttachments"/>); an
+/// attachment carries no palette of its own, since its shapes name its base's slots.</param>
+/// <param name="Colors">The creation's named colours (null = none), each a name and a colour (see
+/// <see cref="CreationColorDocument"/>). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or
+/// paint tone written <c>@&lt;name&gt;</c> takes the named colour when the creation is normalized
+/// (<see cref="CreationColors"/>). An attachment's colours replace its base's colours of the same names, so an
+/// attachment that carries only colours recolours every surface and paint naming them.</param>
 public sealed record CreationDocument(
     string? Schema,
     DocumentIdentifier? Name,
@@ -813,7 +826,9 @@ public sealed record CreationDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SizeBy = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationClipDocument>? Clips = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CreationContact? Contact = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? SizeAbout = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? SizeAbout = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PaletteAttachDocument>? PaletteAttach = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationColorDocument>? Colors = null
 ) {
     /// <summary>Returns the creation-space point <see cref="SizeBy"/> scales about: <see cref="SizeAbout"/>'s literal
     /// point, or the origin when it names none.</summary>
@@ -835,6 +850,13 @@ public sealed record CreationDocument(
     /// accessor is required: System.Text.Json appends to it during deserialization.</summary>
     [System.Text.Json.Serialization.JsonExtensionData]
     public IDictionary<string, JsonElement>? Extensions { get; set; }
+
+    /// <summary>Gets, for a composed creation (<see cref="CreationAttachments.Compose"/>), the index in
+    /// <see cref="Shapes"/> where each attachment's shapes begin, in order; <see langword="null"/> for any other
+    /// creation. An attachment's shape that hangs from nothing of its own attachment owns a slot
+    /// (<see cref="CreationRigWriters.Attached"/>). Only the composer sets it, and it never crosses the wire.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<int>? AttachmentStarts { get; internal init; }
 
     /// <summary>Gets whether this is a rig's lowered document (<see cref="CreationRig.Document"/>): its shapes' swings
     /// and slides and its clips are removed because the rig plays them, so <see cref="CreationRig.Compile"/> refuses it. Only a rig

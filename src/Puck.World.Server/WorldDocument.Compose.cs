@@ -588,14 +588,24 @@ public sealed partial class WorldDocument {
                         return false;
                     }
 
+                    // An attachment is canonicalized composed onto its base, which must already stand in the document.
+                    var onto = ((creation.AttachesTo is { } basis) ? WorldDefinitionRows.FindCreation(creations: current.Creations, id: basis)?.Document : null);
+
+                    if ((creation.AttachesTo is not null) && (onto is null)) {
+                        candidate = current;
+                        reason = $"creation '{creation.Id}' attaches to '{creation.AttachesTo}', which the world does not declare";
+
+                        return false;
+                    }
                     if (!TryCanonicalizeDocument(
                         document: creation.Document,
                         id: creation.Id,
                         hash: creation.HashRaw,
                         kind: "creation",
-                        canonicalize: static (document, source) => Puck.World.Authoring.CreationCanonicalizer.Canonicalize(
+                        canonicalize: (document, source) => Puck.World.Authoring.CreationCanonicalizer.Canonicalize(
                             document: document,
-                            source: source
+                            source: source,
+                            onto: onto
                         ),
                         canonicalDocument: out var canonicalDocument,
                         reason: out reason

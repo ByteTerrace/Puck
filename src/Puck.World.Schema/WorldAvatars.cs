@@ -176,6 +176,18 @@ public static class WorldAvatarModule {
             if ((look.Source is WorldLookSource.Creation source) && !TryGather(creations: creations, definition: definition, id: source.PrototypeId.Value, reason: out reason)) {
                 return false;
             }
+            // A look's attachment choices carry each attachment row and the register each choice reads.
+            foreach (var choice in (look.Attachments ?? [])) {
+                foreach (var attachment in choice.Cases) {
+                    if (!TryGather(creations: creations, definition: definition, id: attachment.PrototypeId, reason: out reason)) {
+                        return false;
+                    }
+                }
+                if (!registers.Any(predicate: slot => string.Equals(a: slot.Name, b: choice.BodyState, comparisonType: StringComparison.Ordinal)) &&
+                    (definition.BodyState.FirstOrDefault(predicate: slot => string.Equals(a: slot.Name, b: choice.BodyState, comparisonType: StringComparison.Ordinal)) is { } chosen)) {
+                    registers.Add(item: chosen);
+                }
+            }
         }
         foreach (var register in (export.Registers ?? [])) {
             if (definition.BodyState.FirstOrDefault(predicate: slot => string.Equals(a: slot.Name, b: register, comparisonType: StringComparison.Ordinal)) is not { } slot) {
@@ -183,8 +195,7 @@ public static class WorldAvatarModule {
 
                 return false;
             }
-
-            registers.Add(item: slot);
+            if (!registers.Contains(item: slot)) { registers.Add(item: slot); }
         }
 
         var kitNames = kits.Select(selector: static kit => kit.Name).ToHashSet(comparer: StringComparer.Ordinal);
@@ -385,7 +396,10 @@ public static class WorldAvatarInstall {
         var worn = module.Kits.Select(selector: static kit => (kit.Collider as WorldCollider.FromCreation)?.PrototypeId).OfType<string>().ToHashSet(comparer: StringComparer.Ordinal);
         var creations = current.Creations.Concat(second: module.Creations
             .Where(predicate: creation => (accepting || worn.Contains(item: creation.Id.Value)))
-            .Select(selector: creation => (creation with { Id = Name(key: key, row: creation.Id.Value) })));
+            .Select(selector: creation => (creation with {
+                Id = Name(key: key, row: creation.Id.Value),
+                AttachesTo = ((creation.AttachesTo is { } basis) ? Name(key: key, row: basis) : null),
+            })));
         var lookNames = module.Looks.Select(selector: static look => look.Name.Value).ToHashSet(comparer: StringComparer.Ordinal);
         var looks = (accepting
             ? current.Looks.Concat(second: module.Looks.Select(selector: look => Renamed(key: key, look: look, looks: lookNames)))
@@ -451,6 +465,9 @@ public static class WorldAvatarInstall {
         Transition = ((look.Transition is { Switches: { } switches } transition)
             ? (transition with { Switches = [.. switches.Select(selector: change => (looks.Contains(item: change.Look) ? (change with { Look = Name(key: key, row: change.Look) }) : change))] })
             : look.Transition),
+        Attachments = ((look.Attachments is { } choices)
+            ? [.. choices.Select(selector: choice => (choice with { Cases = [.. choice.Cases.Select(selector: attachment => (attachment with { PrototypeId = Name(key: key, row: attachment.PrototypeId) }))] }))]
+            : null),
     });
     // The module's registers beside the world's: one the world declares alike is shared, so a register the body carries
     // across a crossing selects alike on both sides; one it declares otherwise fails the policy.

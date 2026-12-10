@@ -41,7 +41,9 @@ public sealed partial class WorldRenderSettings {
 
         fallback ??= CompileShade(definition.Render.Shade);
 
-        return definition.Creations.SelectMany(selector: static prototype => (prototype.Document.Palette ?? []))
+        // An attachment's definitions are slots a composed creation shades with, so their programs are declared too.
+        return definition.Creations.SelectMany(selector: static prototype => (prototype.Document.Palette ?? []).AsEnumerable()
+                .Concat(second: (prototype.Document.PaletteAttach ?? []).Select(selector: static entry => entry.Define).OfType<Puck.World.Authoring.PaletteEntryDocument>()))
             .Concat(second: definition.FieldRegions.SelectMany(selector: static region => region.Fields)
                 .Where(predicate: static field => (field.Material is not null)).Select(selector: static field => field.Material!))
             .SelectMany(selector: static material => ((material.StyleSelect?.Cases is { } cases)

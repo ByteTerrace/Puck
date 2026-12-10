@@ -32,6 +32,10 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 - Contact and render paths admit different details. Check the contact result for sweeps, trims, relief or a render-only fold before using a visual boundary for gameplay.
 - Inspect each stamp's scopes and work. Moving a shape between detail tiers does not by itself reduce the admitted program size.
 
+## Attachments
+
+A look builds a body's creation at runtime from a base and the attachment rows (`attachesTo`) its `attachments` choices pick from body registers. `CreationAttachments.Compose` is the one composer, `CreationCanonicalizer.Validate(document, onto)` judges an attachment composed onto its base, `WorldDefinitionValidator.ValidateLookAttachments` proves every combination, `WorldPrototype.Compose` caches a composition by its inputs' hashes. The authority resolves each body's cases in `WorldPopulation.WearBody` beside its look selection and delivers them as `EntitySnapshot.Wears`; `WorldBodyStampCensus` (and the seam border, `WorldAdjacencySceneEmitter`) read them through `IWorldStampSource.Wears`, compose on a worker through `WorldLookCompositions` and hand the result to the form path. An attachment carries only shapes, drivers, volumes, frames and `paletteAttach`; it defines only slots its base marks `open`. Inspect one composition with `puck creation stats --prototype <base> --choose <register>=<value>`. [Attachments](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
+
 ## Volumes
 
 A creation's `volumes` are up to `SdfProgramBuilder.MaxVolumes` bounded media: emissive `flow` media and `cloud` density volumes, lit by the scene. They are presentation only, with no field and no collider. `VolumeDocument` holds each field's meaning and default, and `CreationCanonicalizer.ValidateVolumes` refuses by name every value outside the table below, so a shipped creation never reaches the shader with a value it would clamp silently.
@@ -41,7 +45,7 @@ A creation's `volumes` are up to `SdfProgramBuilder.MaxVolumes` bounded media: e
 | `kind` | `"flow"` or `"cloud"` | required |
 | `position`, `rotation`, `halfExtent` | finite; `halfExtent` positive on every axis | required |
 | `ramp` | 1 to 4 `{ density, color }` stops, density strictly increasing in [0, 1], color `#RRGGBB` | required |
-| `parent` | the `name` of a shape in the same creation; the volume rides that shape's live frame | the creation root |
+| `parent` | the `name` of a shape in the same creation; the volume rides that shape's live frame, and its `position` and `rotation` are in that shape's frame (about its rest position) | the creation root |
 | `axis` | > 0; flow only | 2 × `halfExtent.y` |
 | `width` | > 0; a flow's radius at the mouth, a cloud's noise-cell size | `halfExtent.x` |
 | `spread` | ≥ 0; flow only: the far end's radius as a share of `width` (0 tapers to a point, 1 a straight column, above 1 a widening cone) | 0 |

@@ -323,6 +323,80 @@ of these automatically.
 > never triggers—it's a safety net for the case where it isn't, not a new
 > step you have to think about on the happy path.
 
+## Attachments compose a creation at runtime
+
+A look can build the creation a body wears from a base creation and
+attachments, choosing each attachment per body from one of the body's own
+registers. The same mechanism serves equipment worn over a body, a character's
+face and hair, a vehicle's swappable parts and a creature's variants; the engine
+names none of them, and the standard builds each from the pieces below.
+
+An attachment is a prototype row whose `attachesTo` names its base. Its document
+rides the base's shapes, in the same sense as a placement's `attach` rides a body:
+
+- It carries shapes, drivers, volumes and frames, appended after the base's. Its
+  shapes may name the base's shapes as `parent` and the base's drivers in their
+  swings, and its volumes and paints may hang from either.
+- It carries no `palette`. Its shapes name the base's slots, and its
+  `paletteAttach` entries change them: `{ slot, paints [ … ] }` draws its paints
+  over the slot's own, and `{ slot, define { … } }` replaces the slot's values
+  while it is attached. Only a slot the base marks `open: true` may be defined;
+  the base's own values draw while nothing defines it.
+- Its `colors` replace the base's named colours of the same names. A creation
+  declares named colours as `colors [ { name, color } ]`, and any colour field
+  of its palette (a slot's colour, fill and bleed, glass scatter, flow and
+  weathering surfaces, inset stops, and each paint's colour and tone) written
+  `@<name>` takes the named colour (`CreationColors`). A colour-only attachment,
+  which carries colours and no shapes, therefore recolours every slot and paint
+  that names them: a colourway is one choice of such attachments. A colour an
+  attachment redefines must be one its base declares, and two choices never
+  redefine the same colour.
+- It is never placed or worn on its own, and it is validated composed onto its
+  base, so a parent or driver living in the base resolves. Its hash is its own
+  document's, so one attachment has one identity in every composition.
+
+A creation look lists its choices under `attachments`:
+`{ name, bodyState, cases [ { value, prototypeId } ] }`. The choices compose in
+order. A body whose register holds a case's value wears that case's attachment;
+a value no case names attaches nothing for that choice. The value rule is a row
+selector's: a whole number matches, a fraction never does
+(`WorldRegisterCases.Find`).
+
+The compiler proves every register value composes, so no runtime write can be
+refused. Each case composes onto the base alone. Choice names are unique, and
+each register is a declared `state.body` counter. What different choices
+attach, and the base, never share a shape name, shape id, bake group, driver
+name or frame name, and no two choices define one slot. The cases of one choice
+are exclusive, so they may share names. The worst combination stays within a
+slot's paints (`CreationDocument.MaxPalettePaints`) and a creation's volumes;
+an attachment adds no palette slots, so the palette's size is the base's.
+
+The authority resolves the cases where it resolves the body's look, from the
+registers its look's choices read, and delivers them on the body's snapshot
+entry beside the look (`EntitySnapshot.Wears`). Every observer the body is
+disclosed to draws the same appearance without reading the body's registers:
+the local scene, a session screen, a remote seat, and a border seen across a
+seam, which draws the composition at rest on the body's root.
+
+A body draws its composition through the same form path a look switch uses. A
+delivered change composes the new creation on a worker
+(`WorldLookCompositions`), the body keeps drawing the creation it wears until
+the new one's meshes land, and a composition is a cache keyed by the base's
+hash and each attachment's hash in order. A composition that draws the field
+the body already wears, because what changed is attachments that only colour
+it (`WorldPrototype.FieldKey`), is no new form: the worn form restyles in
+place, so a colourway switch rebuilds the program's appearance alone and bakes
+nothing. Every
+attachment shape that hangs from a base shape or the root owns a slot that
+follows its parent exactly (`CreationRigWriters.Attached`). An attachment's
+groups therefore bake once and are shared by every composition and every body
+that carries them, and the base's groups bake alike whatever is attached.
+
+`world.looks` prints each look's choices. `puck creation stats --choose
+<register>=<value>` and `puck mesh audit --choose …` inspect one composition.
+The [attachment lab](../../../../worlds/debug/labs/attachments.puck) dresses a
+figure from the console.
+
 ## Live counts define the layout
 
 An emitter does not declare a worst case. Each frame the composition host calls

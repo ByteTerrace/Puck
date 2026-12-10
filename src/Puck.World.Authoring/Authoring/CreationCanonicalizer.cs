@@ -1946,14 +1946,42 @@ public static partial class CreationCanonicalizer {
     /// pinned (the world placement row's inline-canonical hash).</summary>
     /// <param name="document">The document to canonicalize.</param>
     /// <param name="source">An optional source label (a file path or save handle) for a validation-failure message.</param>
+    /// <param name="onto">The base <paramref name="document"/> attaches to, which it is validated composed onto
+    /// (<see cref="Validate"/>), or <see langword="null"/> for a creation that
+    /// attaches to none. Its canonical bytes and hash are its own either way: the base only judges it.</param>
     /// <returns>The validated, normalized document plus its canonical bytes and hash.</returns>
     /// <exception cref="DocumentValidationException">The document declares an absent/foreign schema, or fails a
-    /// structural invariant.</exception>
-    public static CanonicalDocument<CreationDocument> Canonicalize(CreationDocument document, string? source = null) {
-        ValidateOrThrow(
-            document: document,
+    /// structural invariant, alone or composed onto <paramref name="onto"/>.</exception>
+    public static CanonicalDocument<CreationDocument> Canonicalize(CreationDocument document, string? source = null, CreationDocument? onto = null) {
+        DocumentCanonicalizer.ThrowIfInvalid(
+            errors: Validate(document: document, onto: onto),
             source: source
         );
+
+        return DocumentCanonicalizer.Canonicalize(document: Normalize(document: document), options: CreationJsonContext.Document.Options);
+    }
+    /// <summary>Canonicalizes an attachment's document without its base: checks only what the attachment can be judged
+    /// on alone (its schema and that it carries only attachment members, <see cref="CreationAttachments.ValidateForm"/>),
+    /// then normalizes and hashes it as <see cref="Canonicalize"/> does, giving the same bytes and hash. What reaches
+    /// into the base (a parent, a driver, a palette slot) is judged composed onto it, by
+    /// <see cref="Validate"/>, which a caller that holds the base runs.</summary>
+    /// <param name="document">The attachment's document.</param>
+    /// <param name="source">An optional source label for a validation-failure message.</param>
+    /// <returns>The normalized document plus its canonical bytes and hash.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="document"/> is <see langword="null"/>.</exception>
+    /// <exception cref="DocumentValidationException">The document declares an absent or foreign schema, or carries a
+    /// member only a base carries.</exception>
+    public static CanonicalDocument<CreationDocument> CanonicalizeAttachment(CreationDocument document, string? source = null) {
+        ArgumentNullException.ThrowIfNull(argument: document);
+
+        var errors = new List<DocumentValidationError>();
+
+        if (DocumentCanonicalizer.SchemaViolationMessage(declared: document.Schema, recognized: CreationDocument.CurrentSchema) is { } schemaViolation) {
+            errors.Add(item: new(Message: schemaViolation, Path: "schema"));
+        } else {
+            CreationAttachments.ValidateForm(document: document, errors: errors);
+        }
+        DocumentCanonicalizer.ThrowIfInvalid(errors: errors, source: source);
 
         return DocumentCanonicalizer.Canonicalize(document: Normalize(document: document), options: CreationJsonContext.Document.Options);
     }
@@ -2670,7 +2698,7 @@ public static partial class CreationCanonicalizer {
     /// palette overflowing its 16 slots, an orphaned frame transform, a feed-name collision) are.</summary>
     /// <param name="document">The document to validate, as deserialized — not yet normalized.</param>
     /// <returns>Every violation found; empty when the document is a valid <c>puck.creation.v2</c> value.</returns>
-    public static IReadOnlyList<DocumentValidationError> Validate(CreationDocument document) {
+    private static IReadOnlyList<DocumentValidationError> ValidateAlone(CreationDocument document) {
         ArgumentNullException.ThrowIfNull(document);
 
         if (string.Equals(a: document.Schema, b: CreationDocument.RetiredSchema, comparisonType: StringComparison.Ordinal)) {
@@ -2910,11 +2938,20 @@ public static partial class CreationCanonicalizer {
             lookup: lookup
         );
 
+        // The palette is judged with its named colours resolved, as the engine reads it; a name it does not declare is
+        // refused by name.
+        CreationColors.Validate(document: document, errors: errors);
         ValidatePalette(
-            palette: (document.Palette ?? []),
+            palette: (CreationColors.Resolve(document: document).Palette ?? []),
             shapes: (document.Shapes ?? []),
             errors: errors
         );
+        if (document.PaletteAttach is not null) {
+            errors.Add(item: new(
+                Message: "sets the palette slots of the creation this one attaches to; only an attachment, validated composed onto its base, carries it.",
+                Path: "paletteAttach"
+            ));
+        }
         ValidateFrames(
             document: document,
             errors: errors,

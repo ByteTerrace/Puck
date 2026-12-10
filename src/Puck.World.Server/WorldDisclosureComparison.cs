@@ -184,7 +184,7 @@ public static class WorldDisclosureComparison {
 
         text.Append(provider: invariant, handler: $"tick={snapshot.Tick} revision={snapshot.Revision} step={snapshot.StepTicks} engineTick={snapshot.EngineTick} authority={snapshot.Authority} full={snapshot.FieldsFull}");
         foreach (var entry in snapshot.Entries.Span) {
-            text.Append(provider: invariant, handler: $" | body {entry.Index}.{entry.Generation} active={entry.Active} at=({entry.Position.X:R},{entry.Position.Y:R},{entry.Position.Z:R}) q=({entry.Orientation.X:R},{entry.Orientation.Y:R},{entry.Orientation.Z:R},{entry.Orientation.W:R}) heading={entry.Heading:R} color=({entry.BodyColor.X:R},{entry.BodyColor.Y:R},{entry.BodyColor.Z:R}) kit={entry.Kit} look={entry.Look} facts={entry.Facts} continuity={entry.Continuity} placement={entry.PlacementId} state=[{string.Join(separator: ",", values: entry.State.ToArray())}]");
+            text.Append(provider: invariant, handler: $" | body {entry.Index}.{entry.Generation} active={entry.Active} at=({entry.Position.X:R},{entry.Position.Y:R},{entry.Position.Z:R}) q=({entry.Orientation.X:R},{entry.Orientation.Y:R},{entry.Orientation.Z:R},{entry.Orientation.W:R}) heading={entry.Heading:R} color=({entry.BodyColor.X:R},{entry.BodyColor.Y:R},{entry.BodyColor.Z:R}) kit={entry.Kit} look={entry.Look} facts={entry.Facts} continuity={entry.Continuity} placement={entry.PlacementId} state=[{string.Join(separator: ",", values: entry.State.ToArray())}] wears=[{string.Join(separator: ",", values: entry.Wears.ToArray())}]");
         }
         foreach (var cell in snapshot.FieldCells.Span) {
             var value = cell.Image.Value;

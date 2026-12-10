@@ -76,6 +76,15 @@ public interface IWorldStampSource : IWorldCarriers {
     /// <param name="index">The 0-based entity index.</param>
     /// <returns>The resolved look.</returns>
     WorldLook Look(int index);
+    /// <summary>Gets the attachment cases an entity's look composes it with, as the authority delivered them
+    /// (<c>EntitySnapshot.Wears</c>): one case index per choice of the look, -1 for none.</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    /// <returns>The cases; empty for a look with no choices, or from a source that delivers none, whose bodies wear their
+    /// look's creation alone.</returns>
+    ReadOnlySpan<short> Wears(int index) => default;
+    /// <summary>Gets one more each time an entity's delivered <see cref="Wears"/> moved, so a reader that composed what
+    /// they picked asks again only once it moves; zero for a source that delivers none.</summary>
+    int WearsRevision => 0;
     /// <summary>Gets an entity's presented orientation.</summary>
     /// <param name="index">The 0-based entity index.</param>
     /// <returns>The orientation.</returns>

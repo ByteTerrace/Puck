@@ -424,7 +424,8 @@ public sealed class WorldPatternLawTests {
             actualString: flagReason,
             expectedSubstring: "attribute keys"
         );
-        // An attribute keyed over another token domain never sorts silently as zeroes.
+        // A sort reads an attribute keyed over another token domain by each token's key, a token it does not carry sorting
+        // as zero; a pattern's attribute must be keyed over the zone's own domain.
         var foreign = unsorted with {
             StateRaw = unsorted.StateRaw! with {
                 World = [.. unsorted.State,
@@ -449,7 +450,7 @@ public sealed class WorldPatternLawTests {
             },
         };
 
-        Assert.False(condition: WorldArenaTransforms.TryApply(
+        Assert.True(condition: WorldArenaTransforms.TryApply(
             foreign,
             new StateTransform.Sort(
                 "hand",
@@ -460,27 +461,7 @@ public sealed class WorldPatternLawTests {
             "test",
             out _,
             out var domainReason
-        ));
-        Assert.Contains(
-            actualString: domainReason,
-            expectedSubstring: "token domain"
-        );
-        Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(
-            definition: foreign with {
-                Rules = [new WorldRule(
-                    Name(value: "bad"),
-                    [new ActionEffect.TransformState(Transform: new StateTransform.Sort(
-                            "hand",
-                            By: [new("score")]
-                        ))]
-                )],
-            },
-            reason: out var compileReason
-        ));
-        Assert.Contains(
-            actualString: compileReason,
-            expectedSubstring: "token domain"
-        );
+        ), userMessage: domainReason);
         var foreignPattern = new PatternRow(
             Name(value: "far"),
             CellKind.Int,

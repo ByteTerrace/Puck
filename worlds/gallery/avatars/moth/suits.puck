@@ -1,102 +1,103 @@
-// The Moth's modular suits: assembled from swappable component libraries under suits/
-// (head, chest, legs, jetpack) riding one canonical chassis (suits/chassis.puck) and the body
-// every suit wears (suits/frame.puck). A part is named by its suit's letter: C is the mech suit
-// (swept moth-wing pods), B the bell suit (one central bell pack). Adding Suit A or D components
-// plugs directly into suitPrototype by component id while sharing the exact same rig, bake
-// groups, 32-slot palette map, IK effectors, worn screens, and the armour pieces every part
-// declares, which a form change sheds layer by layer and a body's armour damage takes off one by one.
+// The Moth's power suits: the standard's power suit (../../../standard/equipment/power-suit/) worn over her. The chassis,
+// the equipment items and their sets, the colourways and the assembler are the standard's; this file is what is hers: her
+// head and its blink, her skin, hair and eye surfaces, and the moves her rig plays. It builds her three suits from it:
+// `moth` (the swept-wing set in its default colourway), `moth-scout` (the same set in the bone and teal colourway, with no
+// back item) and `moth-bell` (the bell set).
 //
 // A document of prototypes and nothing else: no kit, rule, light, air or floor.
-import "../../../standard/occlusion"
+import "../../../standard/styles"
+import "../../../standard/equipment/power-suit/chassis" { suitStyles }
+import "../../../standard/equipment/power-suit/colourways"
+import "../../../standard/equipment/power-suit/power-suit"
+import "../../../standard/equipment/power-suit/sets"
+import "colourways" { mothColourways, mothSuitIds, mothSuitColourwayId }
+import "../../companion-roster"
 import "head"
-import "suits/chassis"
-import "suits/head-c"
-import "suits/chest-c"
-import "suits/legs-c"
-import "suits/jetpack-c"
-import "suits/head-b"
-import "suits/chest-b"
-import "suits/legs-b"
-import "suits/jetpack-b"
+import "contract"
 
-// What an importer binds: the creations its looks wear.
+// What an importer binds: the creations its looks wear, and each colourway worn over them.
 exports {
-  reads [moth, $"moth-scout", $"moth-bell"]
+  reads: concat(
+    [moth, $"moth-scout", $"moth-bell"],
+    flatMap(mothSuitIds, suit => map(mothColourways, worn => mothSuitColourwayId(suit, worn)))
+  )
 }
 
-// Modular suit assembler: composes any head, chest, legs, and jetpack component into one prototype.
-template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", legs = "C", jetpack = "C") {
-  let hasJetpack = jetpack != "none"
-  let headP = (head == "B") ? headBPaints(colors) : headCPaints(colors)
-  let chestP = (chest == "B") ? chestBPaints(colors) : chestCPaints(colors)
-  let legsP = (legs == "B") ? legsBPaints(colors) : legsCPaints(colors)
-  let jetpackP = hasJetpack ? ((jetpack == "B") ? jetpackBPaints(colors) : jetpackCPaints(colors)) : suitNoPaints
-  let packExhaust = hasJetpack ? ((jetpack == "B") ? jetpackBExhaust : jetpackCExhaust) : []
-  let heelPlumes = hasJetpack ? ((legs == "B") ? legsBHeelPlumes : legsCHeelPlumes) : []
+// Where her face stands in a power suit, and its scale: the head's pivot lands at `mothSuitHeadAt`, scaled by
+// `mothSuitHeadScale` (head.puck's `mothHead`; her pilot's own scale is body.puck's `pilotHeadScale`).
+let mothSuitHeadScale = 0.74
+let mothSuitHeadAt = [0, 1.715, -0.172]
 
-  prototypes {
-    prototype $"{id}" {
-      occlusion: bodyOcclusion
-      document {
-        schema: "puck.creation.v2"
-        name: $"{id}"
-        behavior {
-          restRate: 10
-        }
-        frames [mothBlinkFrame(suitHeadAt, suitHeadScale)]
-        palette: buildSuitPalette(colors, suitHeadScale, mergeSuitPaints(headP, chestP, legsP, jetpackP))
+// Her head, as the power suit's hood carries it: the hood's bone and the palette slots its wearer's roles stand at.
+template mothSuitHead(parentName, slots) {
+  mothHead(
+    mothSuitHeadScale,
+    mothSuitHeadAt,
+    parentName,
+    slots.skin,
+    slots.lip,
+    slots.eyeWhite,
+    slots.iris,
+    slots.pupil,
+    slots.catchlight,
+    slots.hair
+  )
+}
 
-        // Topological emission order:
-        // 1. Pelvis root + Legs
-        if legs == "B" {
-          legsBShapes(hasHeelJets: hasJetpack)
-        } else {
-          legsCShapes(hasHeelJets: hasJetpack)
-        }
-        // 2. Torso + Chest + Arms (parented to pelvis)
-        if chest == "B" {
-          chestBShapes()
-        } else {
-          chestCShapes()
-        }
-        // 3. Head + Helmet (parented to torso)
-        if head == "B" {
-          headBShapes()
-        } else {
-          headCShapes()
-        }
-        // 4. Jetpack (parented to torso; omitted for unmounted / scout forms)
-        if hasJetpack {
-          if jetpack == "B" {
-            jetpackBShapes()
-          } else {
-            jetpackCShapes()
-          }
-        }
+// Her palette's live look switch: plain, or the cel look, by the mothStyle row (moth.puck's `moth.style`).
+let mothStyleState = "state.mothStyle"
+let mothSuitStyles = suitStyles(mothStyleState)
 
-        drivers: suitDrivers
-        volumes: concat(packExhaust, heelPlumes)
-        suitEffectors()
-      }
-    }
+// Her skin: a warm brown with a softer cel look than the plates', and her mouth and lash lines painted on it.
+function mothSuitSkin(styles) = {
+  color: "#A45E37"
+  styleSelect: styles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
+  roughness: 0.62
+  specular: 0.04
+  emissive: 0
+  coat: 0
+  wrap: 0.22
+  fill: "#663621"
+  paints: mothSkinPaints(mothSuitHeadScale)
+}
+
+// The wearer the power suit takes: her head, her blink, the surfaces of her skin, hair and eyes on the suit's palette, the
+// kinds her worn screen lists and the moves her rig plays.
+let mothWearer = {
+  head: mothSuitHead
+  frames [mothBlinkFrame(mothSuitHeadAt, mothSuitHeadScale)]
+  styleState: mothStyleState
+  screenKinds: rosterKinds
+  moves {
+    mantleSeconds: mothMantleSeconds
+    turnSeconds: mothTurnSeconds
+    footLift: maximum(map(mothAvatar.suits, s => s.stepHeight))
+  }
+  palette {
+    skin: mothSuitSkin(mothSuitStyles)
+    hair: mothHairSurface with { styleSelect: mothSuitStyles }
+    eyeWhite: mothEyeWhiteSurface with { paints: mothLidPaints(mothSuitHeadScale) }
+    lip { color: "#754137", styleSelect: mothSuitStyles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
+    iris { color: "#89481D", styleSelect: mothSuitStyles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
+    pupil { color: "#110D13", styleSelect: mothSuitStyles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
+    catchlight { color: "#FFF8EF", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
   }
 }
 
-// Primary mech suit: Canonical V4 Suit C (head C, chest C, legs C, swept moth-wing jetpack C).
-suitPrototype(id: "moth", colors: suitColorsDefault, head: "C", chest: "C", legs: "C", jetpack: "C")
+// Her mech suit: the swept-wing set in the default colourway.
+powerSuit(id: "moth", set: sweptWingSet, colourway: lavenderIvoryColourway, wearer: mothWearer)
 
-// Scout form: bone & teal modular colorway with jetpack unmounted (shows clean back armor & tests formPieces transitions).
-let scoutColors = {
-  ivory: "#E6DFCF"
-  ivorySeam: "#ABA392"
-  lavender: "#2E7A80"
-  lavenderSeam: "#1E555A"
-  accent: "#D9A438"
-  accentSeam: "#946D20"
-  brass: "#D9A438"
+// Her scout suit: the same set in bone and teal, with the back item left off (it shows the clean back plates and tests the
+// form transitions).
+powerSuit(id: "moth-scout", set: sweptWingSet with { back: null }, colourway: boneTealColourway, wearer: mothWearer)
+
+// Her bell suit: the bell set, a round helmet with ear cups and lit cheek guards, stepped chest plates, lavender thigh
+// plates and round heel nozzles under one central bell pack.
+powerSuit(id: "moth-bell", set: bellSet, colourway: lavenderIvoryColourway, wearer: mothWearer)
+
+// Each colourway she wears any suit in at runtime (colourways.puck), over each suit.
+for suit in mothSuitIds {
+  for worn in mothColourways {
+    powerSuitColourway(id: mothSuitColourwayId(suit, worn), suit: suit, colourway: worn.colourway)
+  }
 }
-suitPrototype(id: "moth-scout", colors: scoutColors, head: "C", chest: "C", legs: "C", jetpack: "none")
-
-// The bell suit: Suit B throughout (round helmet with ear cups and lit cheek guards, stepped chest plates, lavender thigh
-// plates, round heel nozzles) under its one central bell jetpack.
-suitPrototype(id: "moth-bell", colors: suitColorsDefault, head: "B", chest: "B", legs: "B", jetpack: "B")

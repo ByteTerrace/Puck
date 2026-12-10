@@ -1,17 +1,22 @@
-// Suit B Pelvis & Legs component (suit-b.png): a gunmetal belt over the lavender pelvic plates, a lavender plate over the
-// front and outer side of each thigh with an ivory plate above the knee and a cyan running light on its outer edge, the
-// frame's greaves with an oval ivory panel painted on each outer face, lavender boots on ivory soles, and a round chrome
-// heel nozzle low on the back of each heel, facing straight back, in a rounded lavender heel block. The pelvis, thighs, knees,
-// greaves, ankle collars and boots are the frame's (frame.puck); the plates here are pieces. ID range: 1500..1699.
-// Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "chassis"
-import "frame"
+// The round nozzles: a legs item of the bell set. A gunmetal belt over the lavender pelvic plates, a lavender plate over
+// the front and outer side of each thigh with an ivory plate above the knee and a cyan running light on its outer edge,
+// the chassis's greaves with an oval ivory panel painted on each outer face, lavender boots on ivory soles, and a round
+// chrome heel nozzle low on the back of each heel, facing straight back, in a rounded lavender heel block, whose plumes
+// are `roundNozzlesPlumes`. The pelvis, thighs, knees, greaves, ankle collars and boots are the chassis's
+// (chassis-shapes.puck); the plates here are pieces. Its shape ids are in 1500..1699, its bake groups grpBoot,
+// grpThighArmor and grpThighVent. Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+import "../../chassis-shapes"
 
-// Paints contributed by Legs B: each greave's oval ivory panel in its lavender border, on the outer face (the shin's local +X
-// on the left, mirrored on the right).
-function legsBPaints(colors) = suitNoPaints with {
+// The round nozzles as an equipment item: the slot they fill, the template that emits their shapes, the paints they add
+// in a colourway and the volumes they fire (their plumes, lit only beside a back item).
+let roundNozzles = { slot: "legs", shapes: roundNozzlesShapes, paints: roundNozzlesPaints, volumes: roundNozzlesPlumes }
+
+// The paints the round nozzles add, by palette role: each greave's oval ivory panel in its lavender border, on the outer
+// face (the shin's local +X on the left, mirrored on the right).
+function roundNozzlesPaints(colourway) = suitNoPaints with {
   greave: flatMap(
     [["left", 0], ["right", 1]],
     s => [
@@ -21,7 +26,7 @@ function legsBPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [0.135, -0.04, 0])
         scale [0.09, 0.172, 0.112]
         exponent: 2
-        color: colors.lavenderSeam
+        color: colourway.primarySeam
       }
       {
         parent: $"shin-{s[0]}"
@@ -29,7 +34,7 @@ function legsBPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [0.135, -0.04, 0])
         scale [0.086, 0.166, 0.106]
         exponent: 2
-        color: colors.ivory
+        color: colourway.secondary
       }
     ]
   )
@@ -37,7 +42,7 @@ function legsBPaints(colors) = suitNoPaints with {
 }
 
 // The heel nozzle's plume, as wide as its bore, leaving the lens straight back.
-let legsBHeelPlumes = [
+let roundNozzlesPlumes = [
   suitHeelExhaust("left", 53) with {
     position [0, 0, -0.19]
     halfExtent [0.08, 0.18, 0.08]
@@ -54,19 +59,19 @@ let legsBHeelPlumes = [
   }
 ]
 
-template legsBShapes(hasHeelJets = true) {
-  suitPelvisFrame()
+template roundNozzlesShapes(hasHeelJets = true) {
+  suitPelvis()
   suitPelvisPlates(beltMaterial: matGunmetal, claspMaterial: matGunmetal)
 
   for (side, isRight) in ["left", "right"] {
     let base = 1550 + isRight * 75
 
-    suitLegFrame(
+    suitLeg(
       side: side,
       isRight: isRight,
       backArch: hasHeelJets,
-      bootMaterial: matLavender,
-      soleMaterial: matPlainIvory
+      bootMaterial: matPrimary,
+      soleMaterial: matPlainSecondary
     )
 
     // ---- The thigh plate: lavender over the thigh's front and outer side, set back from the stride's trailing sweep so the
@@ -76,7 +81,7 @@ template legsBShapes(hasHeelJets = true) {
       position: mirrorX(isRight, [(suitThighAt(0.91) - 0.011), 0.91, -0.01])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], (suitThighLean - 1.6))))
       scale [0.1, 0.16, 0.1]
-      material: matLavender
+      material: matPrimary
       group: grpThighArmor(isRight)
       parent: $"thigh-{side}"
       exponent: 3
@@ -92,7 +97,7 @@ template legsBShapes(hasHeelJets = true) {
       position: mirrorX(isRight, [(suitThighAt(0.775) - 0.014), 0.775, -0.078])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], (suitThighLean - 1.6))))
       scale [0.072, 0.07, 0.044]
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpThighVent(isRight)
       parent: $"thighPlate-{side}"
       exponent: 2.6
@@ -119,7 +124,7 @@ template legsBShapes(hasHeelJets = true) {
         id: base + 10
         position: mirrorX(isRight, [suitLegLine, 0.085, 0.05])
         scale [0.1, 0.065, 0.055]
-        material: matLavender
+        material: matPrimary
         group: grpBoot(isRight)
         parent: $"boot-{side}"
         exponent: 3

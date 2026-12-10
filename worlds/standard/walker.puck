@@ -3,7 +3,7 @@
 // reads, seated through the standard player module (player/player.puck), which reads it as one form with no suits. It
 // imports the standard and refines it, so a world imports it in the standard's place and declares its bodies and spawn
 // points (../minimal/minimal.puck); an author's own avatar replaces it with a contract of its own (the debug world's
-// Moth is ../debug/avatars/moth/):
+// Moth is ../gallery/avatars/moth/):
 //
 //   import "../standard/walker"
 //

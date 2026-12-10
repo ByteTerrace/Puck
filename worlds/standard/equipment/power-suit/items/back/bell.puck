@@ -1,25 +1,32 @@
-// Suit B Jetpack component (suit-b.png): one central bell. A lavender egg slung from a charcoal yoke over the shoulder blades,
-// an ivory collar bulging round its foot, a recessed steel bell nozzle in its base with a cyan glow, and a stack of three steel
-// fins in a cyan-lit vent low on each side. Every shape rides the shell's one slot, so the pack comes off and goes back on as
-// one rigid piece, and every cut is in the pack's group, on that slot. The shell's seams and the collar's are paint. The pack
-// sits behind the stride: its collar's front stands about 4 cm clear of the trailing thigh plate at its furthest swing, and
-// clear of the hands at the arms' furthest swing. ID range: 1900..1999. Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "chassis"
+// The bell: the back item of the bell set, a jetpack in one central bell. A lavender egg slung from a charcoal yoke over
+// the shoulder blades, an ivory collar bulging round its foot, a recessed steel bell nozzle in its base with a cyan glow,
+// and a stack of three steel fins in a cyan-lit vent low on each side. Every shape rides the shell's one slot, so the
+// pack comes off and goes back on as one rigid piece, and every cut is in the pack's group, on that slot. The shell's
+// seams and the collar's are paint. The pack sits behind the stride: its collar's front stands about 4 cm clear of the
+// trailing thigh plate at its furthest swing, and clear of the hands at the arms' furthest swing. Its shape ids are in
+// 1900..1999, its bake group grpBell; its exhaust is `bellExhaust`. Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+
+// The bell as an equipment item: the slot it fills, the template that emits its shapes, the paints it adds in a colourway
+// and the volumes it fires (its exhaust).
+let bell = { slot: "back", shapes: bellShapes, paints: bellPaints, volumes: bellExhaust }
+
+let grpBell = 74 // the central bell pack and every cut into it, riding the one pack shell
 
 let bellAt = [0, 1.14, 0.44]
 let bellPivot = [0, 1.5, 0.19]
 let bellNozzleAt = [0, 0.835, 0.46]
 
-// Paints contributed by Jetpack B: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark
-// rivet in each outer plate, in the collar's frame, on the ivory.
-function jetpackBPaints(colors) = suitNoPaints with {
+// The paints the bell adds, by palette role: the shell's seams, on its slot, and the collar's plate seams on its back half
+// and a dark rivet in each outer plate, in the collar's frame, on the ivory.
+function bellPaints(colourway) = suitNoPaints with {
   podLeft [
-    { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: colors.lavenderSeam }
-    { parent: "bellShell", type: "Box", position [0, 0.14, 0], scale [0.6, 0.0035, 0.6], color: colors.lavenderSeam }
+    { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: colourway.primarySeam }
+    { parent: "bellShell", type: "Box", position [0, 0.14, 0], scale [0.6, 0.0035, 0.6], color: colourway.primarySeam }
   ]
-  plainIvory: concat(
+  plainSecondary: concat(
     map(
       [-0.2, -0.1, 0, 0.1, 0.2],
       x => {
@@ -27,7 +34,7 @@ function jetpackBPaints(colors) = suitNoPaints with {
         type: "Box"
         position [x, 0, 0.2]
         scale [0.0035, 0.2, 0.2]
-        color: colors.lavenderSeam
+        color: colourway.primarySeam
       }
     ),
     map(
@@ -38,7 +45,7 @@ function jetpackBPaints(colors) = suitNoPaints with {
         position [x, 0, 0.2]
         rotation [suitDiagonal, 0, 0, suitDiagonal]
         scale [0.013, 0.2, 0.013]
-        color: colors.lavenderSeam
+        color: colourway.primarySeam
       }
     )
   )
@@ -47,7 +54,7 @@ function jetpackBPaints(colors) = suitNoPaints with {
 
 // The bell's exhaust leaves its nozzle as wide as the bore, under the jets' lane, leaning 20 degrees back from straight down so
 // a straight-legged hover keeps it behind the greaves. It is posed in the shell's frame.
-let jetpackBExhaust = [
+let bellExhaust = [
   {
     kind: "flow"
     parent: "bellShell"
@@ -72,7 +79,7 @@ let jetpackBExhaust = [
   }
 ]
 
-template jetpackBShapes() {
+template bellShapes() {
   // The shell: the egg itself, a piece that comes off whole. It sways back a little as flight mode deploys the pack and rolls
   // with a banking turn, about the yoke.
   shape Superellipsoid "bellShell" {
@@ -112,7 +119,7 @@ template jetpackBShapes() {
     id: 1902
     position [0, 0.95, 0.46]
     scale [0.26, 0.15, 0.2]
-    material: matPlainIvory
+    material: matPlainSecondary
     group: grpBell
     parent: "bellShell"
     exponent: 2.3

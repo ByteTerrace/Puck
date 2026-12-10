@@ -16,6 +16,9 @@ public enum SyntaxBinderKind {
     PoolBinding,
     /// <summary>A rule's <c>local</c>.</summary>
     RuleLocal,
+    /// <summary>A runtime input a shade template's body reads by its qualified name
+    /// (<see cref="Lowering.IDocumentVocabulary.ShadeInputs"/>).</summary>
+    ShadeInput,
 }
 /// <summary>One name a node binds for its children.</summary>
 /// <param name="Name">The bound name.</param>
@@ -78,9 +81,12 @@ public static class SyntaxScopes {
     /// <param name="child">The direct child of <paramref name="node"/> the names are read from, or
     /// <see langword="null"/> for a position in <paramref name="node"/> that stands in none of its children, which
     /// sees every name the node declares.</param>
-    /// <returns>The bound names; empty when <paramref name="node"/> binds none there.</returns>
+    /// <param name="vocabulary">The vocabulary the tree is read under, whose shade inputs a shade template's body binds
+    /// (<see cref="Lowering.IDocumentVocabulary.ShadeInputs"/>), or <see langword="null"/> for none.</param>
+    /// <returns>The bound names; empty when <paramref name="node"/> binds none there. A shade input's name is
+    /// qualified (<c>ink.under</c>): it binds that name and the names under it, never its head alone.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is <see langword="null"/>.</exception>
-    public static IReadOnlyList<SyntaxBinder> Binds(SyntaxNode node, SyntaxNode? child) {
+    public static IReadOnlyList<SyntaxBinder> Binds(SyntaxNode node, SyntaxNode? child, Lowering.IDocumentVocabulary? vocabulary) {
         ArgumentNullException.ThrowIfNull(argument: node);
         var bound = new List<SyntaxBinder>();
 
@@ -101,6 +107,9 @@ public static class SyntaxScopes {
             case TemplateNode template:
                 AddParameters(before: null, into: bound, parameters: template.Parameters);
                 AddLets(before: null, into: bound, statements: template.Body.Statements);
+                if (template.IsShade && (vocabulary is not null)) {
+                    foreach (var input in vocabulary.ShadeInputs) { bound.Add(item: new SyntaxBinder(Declaration: template, Kind: SyntaxBinderKind.ShadeInput, Name: input)); }
+                }
                 break;
             case BlockNode block:
                 AddLets(before: child, into: bound, statements: block.Statements);
@@ -146,12 +155,14 @@ public static class SyntaxScopes {
     /// <summary>Returns the binder <paramref name="name"/> resolves to at the innermost position of
     /// <paramref name="path"/>, walking outward.</summary>
     /// <param name="path">The nodes the position stands in, outermost first (<see cref="SyntaxWalk.PathAt"/>).</param>
-    /// <param name="name">The name read at the position.</param>
+    /// <param name="name">The name read at the position, qualified where it was written so.</param>
+    /// <param name="vocabulary">The vocabulary the tree is read under (see <see cref="Binds"/>), or
+    /// <see langword="null"/> for none.</param>
     /// <returns>The nearest binder of <paramref name="name"/>; <see langword="null"/> when no node on
     /// <paramref name="path"/> binds it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> or <paramref name="name"/> is
     /// <see langword="null"/>.</exception>
-    public static SyntaxBinder? Resolve(IReadOnlyList<SyntaxNode> path, string name) {
+    public static SyntaxBinder? Resolve(IReadOnlyList<SyntaxNode> path, string name, Lowering.IDocumentVocabulary? vocabulary) {
         ArgumentNullException.ThrowIfNull(argument: path);
         ArgumentNullException.ThrowIfNull(argument: name);
 
@@ -167,13 +178,27 @@ public static class SyntaxScopes {
         for (var index = (path.Count - 1); (index >= 0); --index) {
             // The last matching binder is the nearest declaration, which is the one a later `let` of the same name
             // leaves in force.
-            foreach (var binder in Binds(child: (((index + 1) < path.Count) ? path[(index + 1)] : null), node: path[index]).Reverse()) {
-                if (string.Equals(a: binder.Name, b: name, comparisonType: StringComparison.Ordinal)) {
+            foreach (var binder in Binds(child: (((index + 1) < path.Count) ? path[(index + 1)] : null), node: path[index], vocabulary: vocabulary).Reverse()) {
+                if (Covers(binder: binder.Name, name: name)) {
                     return binder;
                 }
             }
         }
 
         return null;
+    }
+    /// <summary>Returns whether a read of <paramref name="name"/> is a read of the bound <paramref name="binder"/>: the
+    /// same name, or a member under it (<c>ink.under.r</c> under <c>ink.under</c>).</summary>
+    /// <param name="binder">The bound name, qualified or not.</param>
+    /// <param name="name">The name read, qualified or not.</param>
+    /// <returns><see langword="true"/> when the read resolves to the binder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="binder"/> or <paramref name="name"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool Covers(string binder, string name) {
+        ArgumentNullException.ThrowIfNull(argument: binder);
+        ArgumentNullException.ThrowIfNull(argument: name);
+
+        return (name.StartsWith(value: binder, comparisonType: StringComparison.Ordinal) &&
+            ((name.Length == binder.Length) || (name[binder.Length] == QualifiedName.Separator)));
     }
 }

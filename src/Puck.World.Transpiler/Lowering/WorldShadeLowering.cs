@@ -433,7 +433,7 @@ internal sealed class WorldShadeLowering {
                 if (!bound.Contains(item: head)) { free.Add(item: name); free.Add(item: head); }
             }
             foreach (var child in node.Children()) {
-                var binders = SyntaxScopes.Binds(child: child, node: node);
+                var binders = SyntaxScopes.Binds(child: child, node: node, vocabulary: scope.Vocabulary);
                 var inner = ((binders.Count == 0) ? bound : new HashSet<string>(collection: bound, comparer: StringComparer.Ordinal));
 
                 foreach (var binder in binders) { inner.Add(item: binder.Name); }

@@ -14,6 +14,15 @@ namespace Puck.World.Transpiler.Lowering;
 /// <remarks>The description is a constructor argument rather than a static read so a law can hand one pass a
 /// description it invented and watch every reader of that pass follow it.</remarks>
 public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constructs = null) : IDocumentVocabulary, IDocumentKeptVocabulary {
+    // Every input a shade or spatial program reads by its qualified name, which a shade template's body binds.
+    private static readonly System.Collections.Frozen.FrozenSet<string> ShadeInputNames = System.Collections.Frozen.FrozenSet.ToFrozenSet(
+        comparer: StringComparer.Ordinal,
+        source: Puck.SignedDistance.SdfShadeOps.Inputs.Concat(second: Puck.SignedDistance.SdfShadeOps.SpatialInputs).Select(selector: static input => input.Name)
+    );
+
+    /// <inheritdoc/>
+    public IReadOnlySet<string> ShadeInputs => ShadeInputNames;
+
     /// <summary>Gets the annotation holding the full path of the directory the lowered document's relative file paths
     /// resolve against: an input a kept evaluation that read it proves again where it is served.</summary>
     public static DocumentAnnotation<string> DocumentDirectoryAnnotation { get; } = DocumentAnnotation<string>.Input(name: "DocumentDirectory", digest: DocumentCatalogDigests.Text);
