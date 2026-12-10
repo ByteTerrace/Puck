@@ -434,6 +434,27 @@ public class RuleCompileContext : IRuleCostContext {
 
         return false;
     }
+    /// <summary>Returns whether every token a zone over <paramref name="tokenDomain"/> can hold is a key a row keyed over
+    /// <paramref name="keyDomain"/>'s keys may hold: the two rows are one, or the token domain is full (its seeded cells
+    /// fill its capacity, so it gains no key) and each of its keys is one <paramref name="keyDomain"/> declares. A
+    /// table's own deck holding the shared deck's keys answers true, so a pattern over its piles reads the shared deck's
+    /// per-card rows by <c>$token</c>.</summary>
+    /// <param name="tokenDomain">The zone's token domain row.</param>
+    /// <param name="keyDomain">The row whose keys the read row is keyed over.</param>
+    /// <returns>Whether a token of the zone always addresses a cell of the read row.</returns>
+    public virtual bool TokensAreKeysOf(string tokenDomain, string keyDomain) {
+        if (tokenDomain == keyDomain) { return true; }
+        if ((FindRow(name: keyDomain) is not { } keyRow) ||
+            (StateRows.FindStateRow(StateCatalog.ExpandRows(section: Section), tokenDomain) is not { Cells: { } tokens } tokenRow) ||
+            (tokenRow.Capacity is not { } capacity) || (capacity != tokens.Count)) {
+            return false;
+        }
+        foreach (var token in tokens) {
+            if (!DeclaresCell(key: token.Key, row: keyRow)) { return false; }
+        }
+
+        return true;
+    }
     /// <summary>Creates a read of a declared row; a document context may select the facet that owns its cells.</summary>
     /// <param name="row">The declared row.</param>
     /// <param name="rowOrdinal">Its catalog ordinal.</param>
