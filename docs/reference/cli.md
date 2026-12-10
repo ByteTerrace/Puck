@@ -838,17 +838,17 @@ into a case-sensitive file system while a Windows checkout resolves them
 case-insensitively: two files whose document names differ only in case
 (`Foo.puck` and `foo.world.json`) are refused by name. Each entry's
 `name` is its path relative to the worlds directory with forward slashes
-(`games/klondike.puck`), beside the object's `path`, `hash`, `size`, and
+(`standard/games/cards/klondike.puck`), beside the object's `path`, `hash`, `size`, and
 `contentType` (`text/x-puck; charset=utf-8` for a `.puck` source,
 `application/json` otherwise).
 
 The `documents` list holds every document that workspace authors, anywhere
 under the worlds directory. A document is named by its document name, the
-spelling an `imports[].document` uses: `games/klondike`, `puck`,
+spelling an `imports[].document` uses: `games/shedding`, `puck`,
 `standard`, `shards/quilt-ne`. `sources` is the only list whose names are
 files. Each document carries its JSON (a source's compiled output, or a
 sourceless document's own bytes), and its `source` names the `sources` file
-that authors it: `games/klondike.puck`, or `shards/quilt-ne.world.json` for a
+that authors it: `games/shedding.puck`, or `shards/quilt-ne.world.json` for a
 document with no `.puck` source. A composition source that declares several
 worlds authors one document for each, named beside the source by its declared
 world name (`beacons/beacons.puck` authors `beacons/north` and

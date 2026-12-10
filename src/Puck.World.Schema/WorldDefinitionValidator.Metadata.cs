@@ -696,7 +696,7 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
     }
-    private static void ValidateDistribution(WorldDistribution distribution, string path, HashSet<string> spawnPointIds, bool allowDisc, bool allowPoints, bool allowLattice, bool allowZeroDisc, List<string> errors, bool allowNoise = false) {
+    private static void ValidateDistribution(WorldDistribution distribution, string path, HashSet<string> spawnPointIds, bool allowDisc, bool allowPoints, bool allowLattice, bool allowZeroDisc, List<string> errors, bool allowSampled = false) {
         if (
             (distribution is null) ||
             (distribution.Region is null)
@@ -778,7 +778,7 @@ public static partial class WorldDefinitionValidator {
                     WorldSequence.None
                 );
                 break;
-            case WorldDistributionRegion.Noise noise when allowNoise:
+            case WorldDistributionRegion.Noise noise when allowSampled:
                 ValidateSampledGrid(
                     cellSize: noise.CellSize,
                     depth: noise.Depth,
@@ -804,6 +804,21 @@ public static partial class WorldDefinitionValidator {
                     errors.Add(item: $"{path}.region.octaves must be in 1..4 (was {noise.Octaves}).");
                 }
 
+                ValidateSequence(
+                    sequence: distribution.Fill,
+                    path: $"{path}.fill",
+                    minIndex: 0,
+                    errors: errors,
+                    WorldSequence.None
+                );
+                break;
+            case WorldDistributionRegion.Hex hex when allowSampled:
+                if (!float.IsFinite(f: hex.CellSize) || (hex.CellSize <= 0f)) {
+                    errors.Add(item: $"{path}.region.cellSize must be finite and positive (was {hex.CellSize}).");
+                }
+                if ((hex.Radius < 0) || (hex.Radius > Puck.State.TopologyCompilation.MaxHexRadius)) {
+                    errors.Add(item: $"{path}.region.radius must be in 0..{Puck.State.TopologyCompilation.MaxHexRadius}, a hex board's range (was {hex.Radius}).");
+                }
                 ValidateSequence(
                     sequence: distribution.Fill,
                     path: $"{path}.fill",

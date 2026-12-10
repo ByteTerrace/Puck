@@ -82,6 +82,10 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path}.board.enforcement 'Return' requires both board.move and board.verdict.");
         }
 
+        if (!(double.IsFinite(d: board.Surface) && (board.Surface >= 0d))) {
+            errors.Add(item: $"{path}.board.surface must be a finite non-negative height, not {board.Surface.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
+        }
+
         if (board.Engage is { } engage) {
             ValidateTabletopEngage(
                 definition: definition,
@@ -92,7 +96,7 @@ public static partial class WorldDefinitionValidator {
         }
     }
     // The engage channel is consumed by the context-button probe exactly like a screen route's, so it is held to the
-    // same "names a declared channel" bar; the view and pointer numbers are refused where no camera or ray can use them.
+    // same "names a declared channel" bar; the view numbers are refused where no camera can use them.
     private static void ValidateTabletopEngage(WorldTabletopEngage engage, WorldDefinition definition, string path, List<string> errors) {
         ValidateRouteInteraction(engage.Interaction, engage.Distance, path,
             DeclaredNames(rows: definition.Channels, name: static channel => channel.Name), errors);
@@ -107,10 +111,6 @@ public static partial class WorldDefinitionValidator {
 
         if (!(double.IsFinite(d: engage.Margin) && (engage.Margin >= 0d))) {
             errors.Add(item: $"{path}.margin must be a finite non-negative distance, not {engage.Margin.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
-        }
-
-        if (!(double.IsFinite(d: engage.Surface) && (engage.Surface >= 0d))) {
-            errors.Add(item: $"{path}.surface must be a finite non-negative height, not {engage.Surface.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
         }
 
         if (engage.Seats is not { } seats) {

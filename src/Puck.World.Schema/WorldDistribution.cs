@@ -10,6 +10,7 @@ namespace Puck.World;
 [JsonDerivedType(typeof(WorldDistributionRegion.Points), typeDiscriminator: "points")]
 [JsonDerivedType(typeof(WorldDistributionRegion.Lattice), typeDiscriminator: "lattice")]
 [JsonDerivedType(typeof(WorldDistributionRegion.Noise), typeDiscriminator: "noise")]
+[JsonDerivedType(typeof(WorldDistributionRegion.Hex), typeDiscriminator: "hex")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldDistributionRegion {
     private WorldDistributionRegion() { }
@@ -41,6 +42,33 @@ public abstract record WorldDistributionRegion {
     /// <param name="Octaves">Octave count, 1..4.</param>
     /// <param name="Seed">The hash seed, folded with the world seed.</param>
     public sealed record Noise(float CellSize, int Width, int Depth, int Frequency, float Threshold, int Octaves, uint Seed = 0u) : WorldDistributionRegion;
+    /// <summary>A hexagonal disk of instances on the placement's local X/Z plane, one at the centre of every cell
+    /// within <paramref name="Radius"/> rings of the placement's origin, in <see cref="HexagonalIndex"/> order: instance
+    /// <c>i</c> stands where a <c>hex</c> topology of the same radius and cell size centres its cell <c>i</c>
+    /// (<see cref="HexagonalCoordinate.PlanarCentre"/>), so a deal over a board keyed by cell ordinal stands each
+    /// child on its own cell.</summary>
+    /// <param name="CellSize">The distance between neighbouring centres, in metres.</param>
+    /// <param name="Radius">The ring count around the centre cell.</param>
+    public sealed record Hex(float CellSize, int Radius) : WorldDistributionRegion {
+        /// <summary>Gets the number of instances the disk holds: <see cref="HexagonalIndex.DiskCount"/> of its radius.</summary>
+        public int Count => checked((int)HexagonalIndex.DiskCount(radius: Radius));
+
+        /// <summary>Returns the instances' placement-local offsets, in cell order, in fixed point.</summary>
+        /// <returns>The offsets, Y zero.</returns>
+        /// <exception cref="ArgumentOutOfRangeException"><see cref="Radius"/> is negative.</exception>
+        public FixedVector3[] FixedOffsets() {
+            var cellSize = FixedQ4816.FromDouble(value: CellSize);
+            var offsets = new FixedVector3[Count];
+
+            for (var cell = 0; (cell < offsets.Length); cell++) {
+                var (x, z) = new HexagonalIndex(value: cell).ToCoordinate().PlanarCentre(cellSize: cellSize);
+
+                offsets[cell] = new FixedVector3(X: x, Y: FixedQ4816.Zero, Z: z);
+            }
+
+            return offsets;
+        }
+    }
 }
 /// <summary>A spatial region composed with the deterministic sequence that fills it.</summary>
 /// <param name="Region">The region to fill.</param>

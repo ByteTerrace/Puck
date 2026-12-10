@@ -126,7 +126,7 @@ Rule operands accept these bounded channels:
 | `$board:fingerprint:<row>` | The 64-bit fingerprint of the whole board's values through the identity alone: the canonical fold's identity term, so a mirror image reads a different value. Go's ko check pushes it into a history ring to tell an exact position apart |
 | `$board:cellOf:<row>:<bodyRef>` | The Grid cell a body's resolved world position falls in, or -1 |
 | `$board:engaged:<row>:<player>` | 1 while the player sits at the tabletop whose board facet anchors the row's topology (its control applications name that placement), 0 otherwise; `board(engaged, <row>, <player>)`. `<player>` is a 1-based local seat or any body reference, `chair:<row>:<side>` naming whoever holds that chair, a local seat or a remote peer alike; a body no human occupies reads 0 |
-| `$board:pointer:<row>:<player>` | The cell the player's pointer ray (`PlayerIntent.SourceRay`) meets on the tabletop's playing surface, in fixed point, or -1 for no player, no ray or a miss; `board(pointer, <row>, <player>)` |
+| `$board:pointer:<row>:<player>` | The cell the player's pointer ray (`PlayerIntent.SourceRay`) meets on the board's playing surface (its board facet's `surface`), in fixed point, or -1 for no player, no ray or a miss; `board(pointer, <row>, <player>)`. The player need not sit at the board: an engagement is asked of `engaged` and `side` alone |
 | `$board:side:<row>:<player>` | The side of the board the player plays from: the chair it holds, else the edge of the authored chair nearest its body (`engage.seats`; every edge when absent): 0 its -Z edge, 1 +X, 2 +Z, 3 -X (`WorldTabletopFrame.SeatSide`), or -1 for no player; `board(side, <row>, <player>)`. The standard seat library's `seatStepCell` turns a player's ahead and right presses into a cell step by it |
 | `$board:offset:<row>:<dx>:<dz>` | The cell reached by an arbitrary (dx, dz) grid step from the key cell, or -1 |
 | `$board:component:<row>:<min>:<max>:<maxVisits>` | The size of the connected component (along the topology's directions) of cells whose value lies in min..max that contains the key cell; 0 when the key cell is outside the range, -2 when the budget of settled cells runs out |
@@ -419,8 +419,15 @@ the last `verdict` it saw per board binding to detect it, so the remembered
 value folds into the state hash and the checkpoint. `return` requires both
 `move` and `verdict` to be authored (validated).
 
+**Pointing at a board.** A board facet's `surface` is the height above its
+topology's origin of the plane a pointer ray picks a cell on. Any player's ray
+picks on it (`board(pointer, <row>, <player>)`), seated at the board or looking
+at it through a camera of its own, as an overhead seat does
+([`overhead.puck`](../../worlds/standard/overhead.puck)); a world with a board
+is a world whose seats send their pointer rays.
+
 **Sitting down at a tabletop.** A board facet's optional `engage` block
-(`WorldTabletopEngage`: `channel`, `radius`, `pitch`, `margin`, `surface`,
+(`WorldTabletopEngage`: `channel`, `radius`, `pitch`, `margin`,
 `seats`) makes the table engageable like a device. The seat's context button (`channel`,
 a declared channel, the debug world's `interact`) within `radius` of the
 board's centre composes a capturing `control placement:<id>` application, so the
@@ -435,8 +442,8 @@ at `pitch` degrees above the horizontal with `margin` metres around it, and the
 seat's binding context family `engagement` reads `tabletop`, so a world's
 context row can give it the table's controls. The game stays rules: they read
 the seat's channels and the three `$board:` seat operands above
-(`engaged`, `pointer`, `side`), the pointer meeting the plane `surface` metres
-above the topology origin, all in fixed point from the document, the seat's
+(`engaged`, `pointer`, `side`), the pointer meeting the board's `surface`
+plane, all in fixed point from the document, the seat's
 application set, its body and its ray (`WorldTabletopFrame`). A game station's
 holodeck chess is the worked game ([`game-station.md`](../../worlds/gallery/game-station.md)). The shipped
 `body.carry` facet (`WorldCarry`) is a
@@ -445,7 +452,7 @@ bridge from rigid bodies to this row is authored, not built
 in: a world rule reads each piece's `$board:cellOf:<occupancy row>:body:<n>`
 on `$physics:quiescent`'s rising edge (a settle, never every tick) and writes
 its code into the occupancy row at that resolved cell—see the
-chess library's [`chess.puck`](../../worlds/games/chess.puck) judge (`chessJudge`) for the worked pattern (retain the accepted
+chess library's [`rules.puck`](../../worlds/standard/games/chess/rules.puck) judge (`chessJudge`) for the worked pattern (retain the accepted
 board while clearing and deriving fresh occupancy, detect which single piece
 moved between two occupied board cells—a piece whose cell resolves to no
 cell, before or after (captured, lifted off, knocked clear), never itself
@@ -741,10 +748,20 @@ attached row.
 `Deal` (`WorldPlacementDeal`) makes the row a template whose instances are
 dealt from a keyed `state.world` row of any cell kind: one child placement per
 cell, named `<template>/<cellKey>`, parented to the template at an offset of
-the template's own `Distribution` region (Lattice or Noise—a Disc
+the template's own `Distribution` region (Lattice, Noise or Hex—a Disc
 or Points region is refused by name; the region must materialize at least the
 row's capacity, refused quoting both), carrying the template's prototype,
-`Solid`, `Grip`, `Region`, and `Emission`. `deal.variants` names a second keyed
+`Solid`, `Grip`, `Region`, and `Emission`. A `hex(cellSize, radius)` region
+(`WorldDistributionRegion.Hex`) lays its instances on a hex disk in
+`HexagonalIndex` order, instance `i` where a `hex` topology of the same radius
+and cell size centres cell `i` (both through `HexagonalCoordinate.PlanarCentre`).
+`deal.slots` (`WorldDealSlots`) says where a cell's child stands: `Free`, the
+default, takes the lowest free slot and keeps it while the cell stays; `Key`
+stands it at the slot its key names as a decimal ordinal, so a board keyed by
+cell ordinal over a hex region stands each child on its own cell whichever cells
+are present, a key past the region deals nothing (counted as overflow), and a
+reader shown fewer cells sees the rest at the same slots, with no placeholder
+back for a withheld cell. `Key` is refused beside `reflow`. `deal.variants` names a second keyed
 row read at the same key and maps its cell's text (an integer cell spelled as
 text) to the prototype the child shows; every map value must resolve to a
 declared, non-animated creation. The template renders nothing and collides
@@ -914,9 +931,7 @@ declarations, so a host binds an exported action by its alias-qualified name
 twice, refuses; a document loaded as a world with `exports` still on it refuses
 at validation, since nothing imported it. The record is stripped from the
 composed tree, so a live document never carries it; `world.imports` prints each
-layer's `exports[...]` as authored. Every shipped game module under
-`Assets/worlds/games/` authors its surface; `solitaire.puck` re-exports
-its three tables' control rows, which its own imports must export first.
+layer's `exports[...]` as authored.
 
 **The validator is the one thick gate.** `WorldDefinitionValidator.cs` runs
 over the entire composed candidate document—at boot, on every live mutation,

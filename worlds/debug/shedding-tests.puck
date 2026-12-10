@@ -10,7 +10,7 @@ schema: "puck.world.definition.v1"
 documentId: "shedding-tests"
 import "stage" defaults
 import "shedding"
-import "../standard/cards"
+import "../standard/games/cards/faces"
 
 bodies {
   localSeats: 4

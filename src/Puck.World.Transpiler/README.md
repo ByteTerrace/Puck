@@ -394,7 +394,10 @@ field's type does (`slot left: Element = Air`): the row is `Int`, carries `enum`
 `state.enums` through the same `MaterializeRuntimeEnum` a record field and an explicit `row { enum: Element }`
 use, and a world document carries every enum it declares there (`MaterializeDeclaredEnums`). A document
 lowers against the enums from its document imports (`WorldCompiler` reads them through the
-session's composition, and the compile tracks the files it reads). Each defining fragment supplies its
+session's composition, and the compile tracks the files it reads) and the enums its library imports hand it: a library's
+top-level `enum` is a declaration like its templates (`WorldSourceDeclaration`), which `ModuleResolver.CollectModules`
+brings in ahead of the importer's own statements, never renamed, so `RegisterDirectEnums` registers it and
+`MaterializeDeclaredEnums` carries it into the importer's `state.enums`. Each defining fragment supplies its
 runtime enums. A name no enum it can see declares stays on the row
 or field, and the validation of the composed world refuses one the composed section does not hold as PUCK119 at the
 line that names it (the engine words that refusal once, `WorldDefinitionValidator.UndeclaredRowEnum` and

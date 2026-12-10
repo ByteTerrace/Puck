@@ -220,13 +220,17 @@ public static partial class WorldDocumentEmitter {
             var crossesFold = false;
             Count(body, inFold: false);
             // A value read once outside any fold is written in place: one read costs no more than a slot filled by it. A
-            // binding of a literal or of another binding is the value it names, and so is a binding of a rule local
-            // outside any fold. Every other binding keeps its `let`, and where its value is one read the rule compiler
-            // places it, in place or in a slot, by the same price as a rule local holding that read
-            // (RuleCompiler.Placement.cs), so the two spellings compile alike. A read that crosses a fold is never
-            // written in place here, since a binder inside may hide its name.
+            // binding of a literal, of another binding or of a rule's binding token (`$each`, `$member`) is the value it
+            // names, and so is a binding of a rule local outside any fold. Every other binding keeps its `let`, and where
+            // its value is one read the rule compiler places it, in place or in a slot, by the same price as a rule local
+            // holding that read (RuleCompiler.Placement.cs), so the two spellings compile alike. A read that crosses a
+            // fold is never written in place here, since a binder inside may hide its name; no binder spells a binding
+            // token, so a token crosses a fold whole and a family member it selects stays a selection the rule compiler
+            // reads, inside a reduction's row as anywhere.
             if ((!crossesFold && ((reads <= 1) || ((Syntax.Ungrouped(node: value) is Syntax.SourceName { Quoted: false } local) && IsRuleLocal(name: local.Name, scope: scope)))) ||
-                value is Syntax.Literal or Syntax.BoundLetRead) {
+                value is Syntax.Literal or Syntax.BoundLetRead ||
+                ((Syntax.Ungrouped(node: value) is Syntax.SourceName { Quoted: false } token) && (token.Name != m_binder) &&
+                    (Puck.State.RuleBindingTokens.OfKeyToken(token.Name) != Puck.State.BoundKey.None))) {
                 return Replace(body);
             }
             return new Syntax.BoundLet(read, value, body);

@@ -234,11 +234,16 @@ picks the kernel from the form:
 | Form | Example | Kernel |
 |---|---|---|
 | Own values | `transform sort(row: scores, by: [{ row: scores, descending: true }])` | `SortKeyed`: the sole key is the target, which must be a keyed or ordered `Int` or `Fixed` row. |
-| Attributes | `transform sort(row: hand, by: [{ row: cardSuit } { row: cardRank, descending: true }])` | `SortZone`: the target is an ordered pile and every key is a distinct numeric row keyed over the pile's token domain. |
+| Attributes | `transform sort(row: hand, by: [{ row: cardSuit } { row: cardRank, descending: true }])` | `SortZone`: the target is an ordered pile and every key is a distinct numeric row keyed over a token domain. |
 
-In the attribute form, the first key decides and later keys break ties. A token
-that an attribute row doesn't carry sorts as zero under that key. An own-value
-key must stand alone. Both forms sort by each cell's live value at the firing's
+In the attribute form, the first key decides and later keys break ties. Each
+token's value is read from an attribute row by the token's key, so an attribute
+keyed over another domain whose keys name the pile's tokens sorts it as one over
+its own domain does: one deck's `cardSuit` orders the piles of every table's own
+deck. A token that an attribute row doesn't carry sorts as zero under that key.
+The attribute form's target may be a family member the binding selects
+(`sort(row: pass[$each], …)`), as a shuffle's may. An own-value key must stand
+alone, on a named row. Both forms sort by each cell's live value at the firing's
 tick, so a key cell that advances or cycles sorts by what a rule condition would
 read from it then, not by its stored base.
 

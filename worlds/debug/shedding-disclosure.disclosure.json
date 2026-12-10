@@ -21,19 +21,19 @@
       "steps": [
         {
           "at": 40,
-          "run": "world.row.set state sheddingHeld1 cells[key=2].key \"18\""
+          "run": "world.row.set state sheddingHeld1 cells[key=3].key \"21\""
         },
         {
           "at": 40,
-          "run": "world.row.set state sheddingHand1 cells[key=2].key \"18\""
+          "run": "world.row.set state sheddingHand1 cells[key=3].key \"21\""
         },
         {
           "at": 40,
-          "run": "world.row.set state sheddingSealed cells[key=18].key \"2\""
+          "run": "world.row.set state sheddingSealed cells[key=21].key \"3\""
         },
         {
           "at": 40,
-          "run": "world.row.set state sheddingDeck cells[key=18].key \"2\""
+          "run": "world.row.set state sheddingDeck cells[key=21].key \"3\""
         },
         {
           "at": 61,
@@ -46,11 +46,11 @@
       "steps": [
         {
           "at": 40,
-          "run": "world.state.cell.remove sheddingHeld1 2"
+          "run": "world.state.cell.remove sheddingHeld1 19"
         },
         {
           "at": 40,
-          "run": "world.state.cell.remove sheddingHand1 2"
+          "run": "world.state.cell.remove sheddingHand1 19"
         },
         {
           "at": 40,
@@ -70,19 +70,19 @@
         },
         {
           "at": 40,
-          "run": "world.state.cell.set sheddingHeld1 2 true"
+          "run": "world.state.cell.set sheddingHeld1 19 true"
         },
         {
           "at": 40,
-          "run": "world.state.cell.set sheddingHand1 2 true"
+          "run": "world.state.cell.set sheddingHand1 19 true"
         },
         {
           "at": 40,
-          "run": "world.row.set state sheddingHeld1 cells [{\"key\":\"2\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"20\",\"value\":true},{\"key\":\"4\",\"value\":true},{\"key\":\"5\",\"value\":true}]"
+          "run": "world.row.set state sheddingHeld1 cells [{\"key\":\"19\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"14\",\"value\":true},{\"key\":\"4\",\"value\":true},{\"key\":\"15\",\"value\":true}]"
         },
         {
           "at": 40,
-          "run": "world.row.set state sheddingHand1 cells [{\"key\":\"2\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"20\",\"value\":true},{\"key\":\"4\",\"value\":true},{\"key\":\"5\",\"value\":true}]"
+          "run": "world.row.set state sheddingHand1 cells [{\"key\":\"19\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"14\",\"value\":true},{\"key\":\"4\",\"value\":true},{\"key\":\"15\",\"value\":true}]"
         },
         {
           "at": 61,
@@ -95,19 +95,19 @@
       "steps": [
         {
           "at": 70,
-          "run": "world.row.set state sheddingHeld3 cells[key=19].key \"15\""
+          "run": "world.row.set state sheddingHeld3 cells[key=9].key \"5\""
         },
         {
           "at": 70,
-          "run": "world.row.set state sheddingHand3 cells[key=19].key \"15\""
+          "run": "world.row.set state sheddingHand3 cells[key=9].key \"5\""
         },
         {
           "at": 70,
-          "run": "world.row.set state sheddingSealed cells[key=15].key \"19\""
+          "run": "world.row.set state sheddingSealed cells[key=5].key \"9\""
         },
         {
           "at": 70,
-          "run": "world.row.set state sheddingDeck cells[key=15].key \"19\""
+          "run": "world.row.set state sheddingDeck cells[key=5].key \"9\""
         },
         {
           "at": 61,
@@ -182,10 +182,10 @@
       "sheddingHand9",
       "show",
       "play",
-      "2",
+      "3",
       "4",
-      "11",
-      "18",
+      "19",
+      "21",
       "23",
       "99",
       "true",

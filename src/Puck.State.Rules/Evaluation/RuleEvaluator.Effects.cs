@@ -1327,6 +1327,11 @@ public sealed partial class RuleEvaluator {
     private Step FireRemove(RemoveStateCellEffect effect, in EffectFiring firing, bool strict, out bool moved) {
         moved = false;
 
+        // A live row picks its row per firing, and one that selects none refuses as a write's does.
+        if (!TrySelectedRow(effect: effect, firing: in firing, live: effect.RowFrom, own: effect.RowOrdinal, rowOrdinal: out var rowOrdinal, step: out var selected)) {
+            return selected;
+        }
+
         var resolved = RuleReads.ResolveKey(
             keyFrom: effect.KeyFrom,
             literal: effect.Key,
@@ -1356,7 +1361,7 @@ public sealed partial class RuleEvaluator {
             !strict &&
             !m_host.Arena.TryCellSlot(
             key: key,
-            rowOrdinal: effect.RowOrdinal,
+            rowOrdinal: rowOrdinal,
             slot: out _
         )
         ) {
@@ -1369,7 +1374,7 @@ public sealed partial class RuleEvaluator {
             moved: out moved,
             mutation: Mutation.Remove(
                 key: key,
-                rowOrdinal: effect.RowOrdinal
+                rowOrdinal: rowOrdinal
             )
         );
     }

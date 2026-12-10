@@ -579,7 +579,7 @@ public static partial class WorldDocumentEmitter {
                 Refuse(message: "slot[$value] inside brackets is retired; use the slot name directly: row[slot].", span: operand.Span);
                 return Write(index.Target, DocumentValueForm.Expression, operand);
             }
-            if (index.Target is Syntax.SourceName { Quoted: false } name &&
+            if (index.Target is Syntax.SourceName name &&
                 GetOrCreateStateFamilies(scope: scope).TryGetValue(name.Name, out var family) &&
                 key is Syntax.Literal literal && decimal.IsInteger(literal.Value)) {
                 for (var at = 0; at < family.Indices.Count; at++) {

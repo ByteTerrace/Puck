@@ -767,7 +767,7 @@ camera-operator lab (`worlds/debug/labs/camera-operator.puck`) proves it.
 direction). The multi-game station (`worlds/standard/game-station.puck`) is
 where board and card games are played. When it shows a game that uses tokens,
 its board materializes that game's tokens as real bodies (the standard chess
-set, `worlds/standard/chess-pieces.puck`; the deck's cards): players pick them
+set, `worlds/standard/games/chess/pieces.puck`; the deck's cards): players pick them
 up, set them down and knock them over, and the game is judged from where they
 physically settle. When the game changes or ends the tokens dematerialize, so
 the board is dynamic and ephemeral but physical while it stands. The old
@@ -776,11 +776,13 @@ single-purpose game displays retire as the owner migrates them.
 
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of
-presentation (`worlds/games/chess.puck`, the patience family in
-`solitaire.puck`, `klondike.puck` and `freecell.puck`); the physical reading of
-a game (chess.puck's physical judge, which reads each piece's square where its
-body settled, and the station's play over the bodies,
-`worlds/games/chess-station.puck`); geometry (the chess set, the deck's faces,
+presentation (the standard's chess rules, `worlds/standard/games/chess/rules.puck`,
+the card games in `worlds/standard/games/cards/`: Klondike and FreeCell over one
+deck, the collection that switches a table between them, and Hearts with each
+seat's hand hidden from the others);
+the physical reading of a game (the chess rules' physical judge, which reads each
+piece's square where its body settled, and the station's play over the bodies,
+`worlds/standard/games/chess/station.puck`); geometry (the chess set, the deck's faces,
 the station's board paints and slot graph); the holodeck pool and its
 materialize and release lifecycle (`worlds/standard/holodeck.puck`); and the
 station shell (menu, chairs, glass). The holodeck knows no game, and a game's

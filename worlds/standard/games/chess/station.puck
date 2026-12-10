@@ -1,13 +1,14 @@
-// Chess on a game station (../standard/game-station.puck) as a holodeck: the board is drawn on the glass, and while the
-// station shows chess its pieces stand on the squares as real bodies of the standard's chess set
-// (../standard/chess-pieces.puck), materialized from the station's own chess game (chess.puck) by the station's
-// holodeck pool (../standard/holodeck.puck) and released when the station shows another game. A player lifts a piece,
-// sets it down on another square, or knocks pieces over; the game is judged from where they settle, by chess.puck's
-// physical judge, never by a second implementation. A module library: what the world holds per station (each station's
-// board placement and piece bodies, its board's paints) and the one set of rules every station plays, which sweep the
-// stations (`$member` a station's place in the world's list) as chess.puck's do:
+// Chess on a game station (../../game-station.puck) as a holodeck: the board is drawn on the glass, and while the
+// station shows chess its pieces stand on the squares as real bodies of the standard's chess set (pieces.puck),
+// materialized from the station's own chess game (rules.puck) by the station's holodeck pool (../../holodeck.puck) and
+// released when the station shows another game. A player lifts a piece, sets it down on another square, or knocks pieces
+// over; the game is judged from where they settle, by the rules' physical judge, never by a second implementation. A
+// module library: what the world holds per station (each station's board placement and piece bodies, its board's paints)
+// and the one set of rules every station plays, which sweep the stations (`$member` a station's place in the world's
+// list) as the rules sweep their games, station i playing game i. Importing it brings the rules, the pieces and the
+// vocabulary with it, whose templates the world expands beside the station's:
 //
-//   import "chess-station"
+//   import "../standard/games/chess/station"
 //   chessStationSet(stations: ss)                  // at the world's top level: the looks and the pieces' kit
 //   prototypes { gameStationPrototype(station: s, index: i, catalog: c, boardPanels: chessStationPanels(s, i))  chessStationPrototypes() }
 //   placements { chessStationBoard(station: s, index: i) }   // each station's
@@ -21,7 +22,7 @@
 //
 // The game's cells are the truth and the bodies follow them, so the order of the rules matters: the judge reads the
 // settled bodies into the cells, the play and the doors write the cells, and the holodeck runs after every writer of a
-// cell, standing each body where its cell says. ../../debug/game-stations.puck is the worked order.
+// cell, standing each body where its cell says. ../../../gallery/game-stations.puck is the worked order.
 //
 // The board is 15 cm squares centred on the board area, its columns running the station's +X and its rows its +Z from
 // the near chair (its board placement takes the station's yaw, so the board turns with the table), so
@@ -38,12 +39,12 @@
 // on the last rank is queened and its body comes back as a queen) and the settled board's judge decides. A pick on the
 // square it left, the cancel button or standing up puts it back. An arrangement judged illegal, a set-down or a knock
 // alike, is put back as the last legal one stood: the cells are restored and every body stands on its square again.
-// NEW GAME starts the game afresh (chess.puck's `chessFreshGame`).
-import "../standard/game-station"
-import "../standard/chess-pieces"
-import "../standard/holodeck"
-import "../standard/kits"
-import "chess"
+// NEW GAME starts the game afresh (the rules' `chessFreshGame`).
+import "../../game-station"
+import "../../holodeck"
+import "../../kits"
+import "pieces"
+import "rules"
 
 let chessStationSquare = 0.15
 // The pieces' look scale (the standard's set stands on a 10 cm square) and the board's near right corner.
@@ -92,11 +93,11 @@ let chessStationKinds = flatMap(
 // The slots a pawn starts in: the only pieces whose code, and so whose look, changes while their body stands.
 let chessStationPawnSlots = filter(range(0, 32), i => absolute(initialPieceCodes[i]) == 1)
 
-// The holodeck rows of the stations' pieces, apart from the patience cards' (patience-station.puck): each piece body's
+// The holodeck rows of the stations' pieces, apart from the patience cards' (../cards/station.puck): each piece body's
 // cells keyed by its placement, and each station's pool keyed by its place in the list.
 let chessHoloRows = { live: "chessLive", at: "chessAt", shown: "chessShown", since: "chessSince" }
 
-// A station's piece keys, in piece order: the names of its piece placements, which key its cells in chess.puck's rows.
+// A station's piece keys, in piece order: the names of its piece placements, which key its cells in rules.puck's rows.
 function chessStationKeys(station) = map(range(0, 32), i => $"{station.id}-piece{i}")
 
 // The holodeck's bodies for one station: piece `n` is `<station>-piece<n>`, spawning over its starting square in the
@@ -216,7 +217,7 @@ template chessStationDisplayState(stations, look = gameStationLook) {
   holodeckLookState(looks: chessStationPawnLooks(stations))
 }
 
-// Station `index`'s board: a placement at the station that anchors its chess board's grid (chess.puck's
+// Station `index`'s board: a placement at the station that anchors its chess board's grid (rules.puck's
 // `chessBoard<index>`, which a settled piece's square is read against and a pose stands a body on), and the holodeck's
 // 32 piece bodies, its pool keyed by the station's place.
 template chessStationBoard(station, index) {
@@ -316,7 +317,7 @@ template chessStationState(stations, autoplay = null) {
 }
 
 // The chairs' play and the game's upkeep, one set for every station after the judge and the doors and ahead of
-// chess.puck's put-down templates. Every rule here is live only (`search(ply) == 0`): the computer's search judges the
+// rules.puck's put-down templates. Every rule here is live only (`search(ply) == 0`): the computer's search judges the
 // game's own rules, never these. While another game is shown the chess game holds: the computer searches nothing, the
 // doors take nothing and the judge reads no body.
 //
@@ -416,7 +417,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
   }
 
   // The last legal arrangement, saved whole each time the turn passes and when a game starts: what an arrangement judged
-  // illegal is put back to (chess.puck's put-down revert reads `chessPutBeforeOf`, which a set-down also saves).
+  // illegal is put back to (rules.puck's put-down revert reads `chessPutBeforeOf`, which a set-down also saves).
   rule "chess-station-save" {
     when search(ply) == 0 and (chessTurn[$member] != chessStationSavedOf[$member].turn or
         chessGameStarted[$member] != chessStationSavedOf[$member].started)
@@ -484,7 +485,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
 
     // On its side's turn, a pick lifts a piece of that side off a board at rest, lifts another in its place, puts the
     // lifted piece back on its own square, or sets it down on the cursor's square: the game's apply path relocates the
-    // move (chess.puck's `chessAiOf` cells) and the settled board is judged against what the set-down saved
+    // move (rules.puck's `chessAiOf` cells) and the settled board is judged against what the set-down saved
     // (`chessPutDownOf`). The pick's edge holds for the one tick its press goes past half way, and a press needs a
     // release first, so the gate never holds two ticks running and a crossing is each pick.
     rule $"chess-station-pick-{chair.name}" {
@@ -539,7 +540,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
 }
 
 // The holodeck, one set for every station after every writer of a piece's cell (the judge, the doors, the put-down's
-// revert and the fresh game) and ahead of chess.puck's `chessPutSettled`. A station's pool stands while it shows chess,
+// revert and the fresh game) and ahead of rules.puck's `chessPutSettled`. A station's pool stands while it shows chess,
 // one write whatever the pieces; within it each piece's body stands while the piece is on the board wearing its code's
 // look, and a queened pawn's look is rewritten and its body asked for afresh. A standing body is posed over its square
 // whenever its cell is not the square it was last posed at in this showing; a lifted one hovers over its chair's cursor;

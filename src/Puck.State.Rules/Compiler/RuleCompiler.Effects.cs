@@ -562,14 +562,29 @@ public static partial class RuleCompiler {
             source: write.Source
         );
     }
+    // A remove addresses its row as a write does: a named row, or a member of a family or zone table selected per
+    // firing, whose first candidate answers the compile-time questions for every member.
     private static IRuleEffect ResolveRemoveStateCell(ActionEffect.RemoveStateCell effect, string ruleName, RuleCompileContext context) {
         var stateName = effect.State.Spelling;
-        var row = (context.FindRow(name: stateName)
-            ?? throw new RuleException(
-            detail: $"'removeStateCell' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
-            refusal: RuleRefusal.StateRowUnknown,
-            ruleName: ruleName
-        ));
+        StateRowDeclaration row;
+
+        if (TryResolveLiveRow(context: context, reference: effect.State, row: out var liveRow, ruleName: ruleName, where: "removeStateCell")) {
+            row = (context.FindRowAt(rowOrdinal: FirstCandidate(row: liveRow!))
+                ?? throw new RuleException(
+                    detail: $"'removeStateCell' selects a row live through '{effect.State}', which names no row at all",
+                    refusal: RuleRefusal.StateRowUnknown,
+                    ruleName: ruleName
+                ));
+            liveRow!.CollectFacts(into: context.Needs);
+        } else {
+            row = (context.FindRow(name: stateName)
+                ?? throw new RuleException(
+                detail: $"'removeStateCell' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
+                refusal: RuleRefusal.StateRowUnknown,
+                ruleName: ruleName
+            ));
+        }
+
         var destination = ResolveDestination(
             context: context,
             key: effect.Key,
@@ -582,10 +597,13 @@ public static partial class RuleCompiler {
             describe: $"removeStateCell {effect.State}.{destination.Spelling}",
             key: destination.Key,
             keyFrom: destination.KeyFrom,
-            rowOrdinal: ResolveRowOrdinal(
-                context: context,
-                name: stateName
-            )
+            rowFrom: liveRow,
+            rowOrdinal: ((liveRow is null)
+                ? ResolveRowOrdinal(
+                    context: context,
+                    name: stateName
+                )
+                : -1)
         );
     }
     private static IRuleEffect ResolveScheduleState(ActionEffect.ScheduleState effect, string ruleName, RuleCompileContext context) {

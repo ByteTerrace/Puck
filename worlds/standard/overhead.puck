@@ -1,0 +1,203 @@
+// The overhead seat, a library: a seat that plays as a camera over the ground, with no character of its own, as a
+// strategy game, a city builder or a map table plays. `overheadSeat(...)` authors the seat's body, camera and zoom, and
+// `overheadControls(...)` its controls; a world expands the first once and lists the second in `bindingOverlays` with
+// the buttons its own game adds:
+//
+//   import "../standard/overhead"
+//   overheadSeat(distance: 30, pitch: 0.95)
+//   bindingOverlays [overheadControls(actions: [{ channel: "confirm", id: "confirm", scale: 1, sources ["mouse.button1"] }])]
+//
+// The seat's body is its focus: a point that hovers where it is left and glides over the ground as the seat pushes it,
+// along the way the camera looks. It has no collider, so nothing stops it, and no weight. It wears a bead too small to
+// draw from its own camera's distance. The camera orbits the focus at `pitch` above the horizon from `distance` away,
+// turns about it as the seat looks, tilts between `minPitch` and `maxPitch`, and zooms between `nearest` and `farthest`
+// in steps of `zoomStep`. A narrow `fieldOfView` flattens the picture toward an isometric drawing.
+//
+// The seat's pointer stays free: the view is not a first-person eye, so a mouse casts its ray from the cursor, and a
+// world's rules read the cell it meets on a board (`board(pointer, <row>, <seat>)`). A seat with no mouse aims with the
+// view itself: `board(cellOf, <row>, body, <index>)` is the cell under the focus of the seat whose body that is.
+//
+// Angles are radians and distances metres. A world keeps the focus over its own ground with a rule of its own (a
+// `pose` back inside its bounds), since only the world knows them.
+
+import "kits"
+import "motion"
+import "camera"
+
+template overheadSeat(
+  rig = "overhead-camera",
+  kit = "overhead-focus",
+  look = "overhead-focus",
+  distance = 30,
+  nearest = 10,
+  farthest = 70,
+  zoomStep = 3,
+  pitch = 0.95,
+  minPitch = 0.5,
+  maxPitch = 1.45,
+  fieldOfView = 0.6,
+  panSpeed = 16,
+  runMultiplier = 2.5
+) {
+  walkMotion()
+
+  // How the seat's look turns the camera, and the ease its zoom and turns settle on.
+  seatDefaults {
+    rightStick {
+      deadzone: 0.12
+    }
+    seatCameraFeel {
+      invertPitch: false
+      invertYaw: false
+      pitchSensitivity: 0.001
+      stickLookRate: 2.2
+      yawSensitivity: 0.001
+    }
+  }
+
+  dynamics [
+    { name: $"{rig}-ease", f: 3, r: 0, zeta: 1 }
+  ]
+
+  defaultSeatKit: kit
+
+  // The first seat boots filled, so the world opens on its view.
+  bodies {
+    seatActivation [Eager]
+  }
+
+  kits [
+    {
+      name: kit
+      bodyMotionProgram: "walk"
+      mass: 0
+      motion {
+        upTurn: floatTurn
+        holds [
+          {
+            name: "hover"
+            bond: Free
+            hold: Lift
+            forward: Heading
+            lift: 1
+            speed: panSpeed
+            gravity: standardGravity
+            thrust: 1
+          }
+        ]
+        moveFrame: World
+        shaping [{ along { engage: 60, release: 80 }, turnScale: 1 }]
+        speed { value: panSpeed, held { channel: "run", multiplier: runMultiplier } }
+        stepHeight: 0
+        turn { falloff: 1, maxPitch: 1.5, pitchRate: 0, rate: 2.5 }
+      }
+    }
+  ]
+
+  prototypes {
+    prototype $"{look}" {
+      document {
+        name: "overhead focus"
+        schema: "puck.creation.v2"
+        palette [{ color: "#8FD9FF", roughness: 0.3, specular: 0.2 }]
+        shape Sphere "bead" {
+          material: 0
+          position [0, 0, 0]
+          scale [0.01, 0.01, 0.01]
+        }
+      }
+    }
+  }
+
+  looks [
+    {
+      name: look
+      scale: 1
+      source: creation(prototypeId: look)
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
+    }
+  ]
+
+  looks {
+    assignment {
+      rows [$"{look}"]
+      sequence {
+        name: "r1"
+        offset: 0
+        step: 0
+      }
+    }
+  }
+
+  views {
+    seatControl {
+      boom {
+        minimum: nearest
+        maximum: farthest
+        step: zoomStep
+      }
+      maxPitch: maxPitch
+      minPitch: minPitch
+      yawReference: World
+    }
+
+    seatRig {
+      name: rig
+      version: "puck.camera.program.v1"
+      operations [
+        orbit(distance: distance, pitch: pitch, pivotOffset: [0, 0, 0], yaw: 0)
+        lookAt(focusDistance: distance, subject: reference(), targetOffset: [0, 0, 0], worldAxes: true)
+        fieldOfView(fieldOfViewRadians: fieldOfView)
+        dynamics(row: $"{rig}-ease")
+      ]
+    }
+
+    layout "play" {
+      seatCount: 0
+      slots [
+        {
+          height: 1
+          width: 1
+          x: 0
+          y: 0
+        }
+      ]
+    }
+  }
+}
+
+// The overhead seat's controls, a binding overlay row: the resting page of the default group. The movement keys, the
+// d-pad and the left stick glide the focus the way the camera looks (Left Shift runs); the right stick, or a drag with
+// the middle mouse button, turns and tilts the camera about it; the wheel zooms. `actions` are the entries the world's
+// own game adds, which take the mouse's left and right buttons and the pad's face buttons.
+function overheadControls(actions = []) = {
+  id: "overhead"
+  document {
+    version: "puck.input.bindings.v1"
+    modifiers []
+    chords [
+      {
+        chord []
+        group: "play"
+        page {
+          id: "base"
+          label: "View"
+          entries: concat(
+            [
+              { channel: "forward", id: "forward", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
+              { channel: "forward", id: "back", scale: -1, sources ["keyboard.s", "gamepad.dpadDown"] }
+              { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
+              { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
+              { command: "player.move", id: "move", sources ["gamepad.leftStick"] }
+              { command: "player.look", id: "look", sources ["gamepad.rightStick"] }
+              { command: "player.orbit", id: "orbit", sources ["mouse.button3"] }
+              { command: "player.camera.boom", id: "zoom", sources ["mouse.wheel"] }
+              { channel: "run", id: "run", label: "Fast", scale: 1, sources ["keyboard.shiftLeft"] }
+            ],
+            actions
+          )
+        }
+      }
+    ]
+  }
+}

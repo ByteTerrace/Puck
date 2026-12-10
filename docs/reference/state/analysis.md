@@ -836,14 +836,14 @@ priced per binding, where a table of rows is judged in place every tick. A
 literal index is live in such a table (`$zones[2]` differs per binding), so a
 rule written once per column names its piles by number. In `.puck` a table
 may be any value known at compile time, such as a `let` or a function over the
-piles (`zones: kdZonesOf(kdColumns)`, worlds/games/klondike.puck), so a world
+piles (`zones: kdZonesOf(kdColumns)`, worlds/standard/games/cards/klondike.puck), so a world
 writes its piles once and each rule names only the piles it can choose.
 
 A rule may sweep a row family itself (`forEach: pile` over `pile pile[n]`):
 it binds every key of every member, members in family order and each member's
 keys in cell order, with the key bound to `$each` and the member's family index
 to `$member`, so a set of stations each holding a pile of cards is one rule over
-station and card (worlds/games/patience-station.puck). There the binding's own
+station and card (worlds/standard/games/cards/station.puck). There the binding's own
 member is the one `$member` names: `pile[$member]` and `$zones[i]` select the
 binding's station, a read `pile[$member][$each]` is a cell of it, and a cell
 `table[$member]` of a row keyed by station is reached as `RowReach.MemberKey`.

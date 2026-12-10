@@ -1969,7 +1969,7 @@ public static partial class WorldFactsVocabulary {
             var operand = new BoardSeatOperand(
                 body: body,
                 facet: facet,
-                placementId: world.Definition.Placements[world.TabletopOrdinal(channel: name, rowName: tokens[0], ruleName: ruleName)].Id,
+                placementId: world.Definition.Placements[world.TabletopOrdinal(channel: name, engageable: (facet != BoardSeatFacet.Pointer), rowName: tokens[0], ruleName: ruleName)].Id,
                 row: tokens[0]
             );
 

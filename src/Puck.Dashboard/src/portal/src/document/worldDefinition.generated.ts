@@ -8302,6 +8302,11 @@ export type WorldCurveRow = {
   alpha?: number | null;
 };
 
+/**
+ * Which slot of its template's region a dealt cell's child stands at.
+ */
+export type WorldDealSlots = "Free" | "Key";
+
 export type WorldDecision = {
   /**
    * One to 32 uniquely named options, in deterministic tie-break order.
@@ -8532,7 +8537,7 @@ export type WorldDistribution = {
 /**
  * A closed spatial region vocabulary consumed by WorldDistribution.
  */
-export type WorldDistributionRegion = WorldDistributionRegionDisc | WorldDistributionRegionPoints | WorldDistributionRegionLattice | WorldDistributionRegionNoise | null;
+export type WorldDistributionRegion = WorldDistributionRegionDisc | WorldDistributionRegionPoints | WorldDistributionRegionLattice | WorldDistributionRegionNoise | WorldDistributionRegionHex | null;
 
 /**
  * A planar disc centered on the consumer's origin.
@@ -8547,6 +8552,25 @@ export type WorldDistributionRegionDisc = {
    * The radial fill count, or null to use the consumer's requested count.
    */
   sampleCount?: number | null;
+};
+
+/**
+ * A hexagonal disk of instances on the placement's local X/Z plane, one at the centre of every cell within Radius rings of the placement's origin, in HexagonalIndex order: instance i stands where a hex topology of the same radius and cell size centres its cell i (PlanarCentre), so a deal over a board keyed by cell ordinal stands each child on its own cell.
+ */
+export type WorldDistributionRegionHex = {
+  $type?: "hex";
+  /**
+   * The distance between neighbouring centres, in metres.
+   */
+  cellSize: number;
+  /**
+   * The ring count around the centre cell.
+   */
+  radius: number;
+  /**
+   * Gets the number of instances the disk holds: DiskCount of its radius.
+   */
+  count?: number;
 };
 
 /**
@@ -12588,9 +12612,13 @@ export type WorldPlacementBoard = {
    */
   accept?: number;
   /**
-   * How a seat sits down at the table, or null for a table no seat engages: the context button that engages and leaves it, how near a seat must stand, the board view its camera eases to, and the surface the seat's pointer meets.
+   * How a seat sits down at the table, or null for a table no seat engages: the context button that engages and leaves it, how near a seat must stand and the board view its camera eases to.
    */
   engage?: WorldTabletopEngage | null;
+  /**
+   * The height above the topology's origin, in world units, of the plane a pointer ray meets when it picks a cell (board(pointer, …)): the playing surface, so a cell under the pointer is the cell the eye sees. Any player's ray picks on it, seated at the board or looking at it through a camera of its own. Non-negative.
+   */
+  surface?: number;
 };
 
 /**
@@ -12643,6 +12671,10 @@ export type WorldPlacementDeal = {
    * Optional bounded rearrangement policy. Requires instance-owned transforms and a footprint.
    */
   reflow?: WorldPlacementReflow | null;
+  /**
+   * Which slot a cell's child stands at: the lowest free one (Free, the default) or the one its key names (Key).
+   */
+  slots?: WorldDealSlots;
 };
 
 /**
@@ -18251,10 +18283,6 @@ export type WorldTabletopEngage = {
    * World units of room the board view leaves around the board's footprint. Non-negative.
    */
   margin?: number;
-  /**
-   * The height above the topology's origin, in world units, of the plane a pointer ray meets when it picks a cell: the playing surface, so a cell under the pointer is the cell the eye sees. Non-negative.
-   */
-  surface?: number;
   /**
    * The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands. Omission supplies no chairs.
    */

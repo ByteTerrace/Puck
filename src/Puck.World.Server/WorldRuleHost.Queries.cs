@@ -321,10 +321,11 @@ public sealed partial class WorldRuleHost {
 
         return Host.Body(index: bodyIndex)?.ChannelReadComposed.SourceRay;
     }
-    // $board:engaged|pointer|side: — one player at an engageable tabletop, the body its reference resolves to (a local
-    // seat, a chair's holder, any body) read through the identity occupying it: whether that identity's set names the
-    // tabletop's placement, the cell its pointer ray meets on the playing surface, or the side of the chair it holds or
-    // stands nearest. A reference that resolves no human-occupied body sits nowhere, points nowhere and has no side.
+    // $board:engaged|pointer|side: — one player at a board, the body its reference resolves to (a local seat, a chair's
+    // holder, any body) read through the identity occupying it: whether that identity's set names the tabletop's
+    // placement, the cell its pointer ray meets on the board's playing surface (seated at it or not), or the side of the
+    // chair it holds or stands nearest. A reference that resolves no human-occupied body sits nowhere, points nowhere
+    // and has no side.
     private long ReadBoardSeat(BoardSeatOperand operand) {
         var player = ResolveBodyRef(bodyRef: operand.Body);
 
@@ -336,10 +337,10 @@ public sealed partial class WorldRuleHost {
             case BoardSeatFacet.Engaged:
                 return (Host.Engagement.Applies(bodyIndex: player, target: GrantSubject.Placement(id: operand.PlacementId)) ? 1L : 0L);
             case BoardSeatFacet.Pointer:
-                return (((ReadPointerRay(bodyIndex: player) is { } ray) && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var pointerBoard, out var pointerTopology) && WorldTabletopFrame.TryPointerCell(
+                return (((ReadPointerRay(bodyIndex: player) is { } ray) && WorldTabletopFrame.TryFindBoard(Host.Definition, operand.PlacementId, out var pointerSurface, out var pointerTopology) && WorldTabletopFrame.TryPointerCell(
                     cell: out var cell,
                     ray: in ray,
-                    surface: FixedQ4816.FromDouble(pointerBoard.Surface),
+                    surface: FixedQ4816.FromDouble(pointerSurface),
                     topology: pointerTopology
                 ))
                     ? cell
@@ -350,7 +351,7 @@ public sealed partial class WorldRuleHost {
                     return held;
                 }
 
-                return ((Host.Body(index: player) is { } body && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var seatBoard, out var seatTopology))
+                return ((Host.Body(index: player) is { } body && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var seatBoard, out _, out var seatTopology))
                     ? WorldTabletopFrame.SeatSide(
                         engage: seatBoard,
                         position: body.FixedPosition,

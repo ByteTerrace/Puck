@@ -132,9 +132,12 @@ public sealed class RemoveStateCellEffect : RuleEffect, IStateAddressedEffect {
     /// <param name="key">The destination cell key, or the invalid default.</param>
     /// <param name="keyFrom">The live key indirection, or <see langword="null"/>.</param>
     /// <param name="describe">The authored spelling, for the rules read-back.</param>
-    public RemoveStateCellEffect(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, string describe) : base(describe: describe) {
+    /// <param name="rowFrom">The live row selection (a family member or a zone table's row chosen per firing), or
+    /// <see langword="null"/> when <paramref name="rowOrdinal"/> names the row.</param>
+    public RemoveStateCellEffect(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, string describe, LiveRow? rowFrom = null) : base(describe: describe) {
         Key = key;
         KeyFrom = keyFrom;
+        RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
     }
 
@@ -143,16 +146,33 @@ public sealed class RemoveStateCellEffect : RuleEffect, IStateAddressedEffect {
     /// <inheritdoc/>
     public CompiledCellRef? KeyFrom { get; }
     /// <inheritdoc/>
+    public LiveRow? RowFrom { get; }
+    /// <inheritdoc/>
     public int RowOrdinal { get; }
 
     /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => CompiledCellRef.CollectReference(
-        into: into,
-        reference: KeyFrom
-    );
+    public override void CollectReads(List<CellAccess> into) {
+        CompiledCellRef.CollectReference(
+            into: into,
+            reference: KeyFrom
+        );
+        RowFrom?.CollectIndexReads(into: into);
+    }
     /// <inheritdoc/>
-    public override void CollectWrites(List<CellAccess> into) =>
+    public override void CollectWrites(List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        if (RowFrom is { } live) {
+            live.CollectRows(
+                into: into,
+                isSet: true
+            );
+
+            return;
+        }
+
         CollectWriteAccess(effect: this, into: into);
+    }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => RuleWorkBudget.DoorUnits;
     /// <inheritdoc/>

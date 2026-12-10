@@ -1,17 +1,18 @@
 // A chess set in miniature: the six pieces of the Staunton pattern, each turned from a few primitives on a two-step
 // foot, sized to stand on a 10 cm square. A module library: it hands its importers the pieces' kinds and a template
-// that expands their prototypes, and emits no document. A game station's holodeck stands them on its board as rigid
-// bodies while it shows chess (../games/chess-station.puck).
+// that expands their prototypes, and emits no document. It needs nothing else, so a world may stand the set as
+// decoration, under its own game, or under the standard's rules (rules.puck); a game station's holodeck stands them on
+// its board as rigid bodies while it shows chess (station.puck).
 //
-//   import "../standard/chess-pieces"
+//   import "../standard/games/chess/pieces"
 //   prototypes { chessPiecePrototypes(prefix: "piece", sides [{ name: "white", body: {...}, trim: {...} }, ...]) }
 //
 // expands `piece-white-pawn` to `piece-black-king`. A side's `body` and `trim` are palette entries: the turned body, and
 // the foot's rim, the collars and the finials, which pick each piece out against a square of either colour. A piece
 // stands on its origin; the knight's muzzle points toward +X, so a player at the -Z side sees it in profile.
 
-// The kinds in the order of the chess vocabulary's piece codes (PieceKind 1 to 6, ../games/chess.puck): a piece of kind
-// k is code k + 1 for the side that plays up the board and -(k + 1) for the other.
+// The kinds in the order of the rules' piece codes (`chessPieceKind` 1 to 6, rules.puck): the piece at index k is code
+// k + 1 for the side that plays up the board and -(k + 1) for the other.
 let chessPieceKinds = ["pawn", "knight", "bishop", "rook", "queen", "king"]
 
 // The foot every piece stands on: a rim in the trim, and a step in the body over it.

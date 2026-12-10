@@ -3,8 +3,8 @@
 // knocks over, a card a rule poses), so the game is read from where it settles; when it is released it leaves the
 // population, and its slot is free for whatever the world admits next. A module library: it hands its importers the
 // pool's placements, state, looks and the rule pieces of its lifecycle, and emits no document. It knows no game: which
-// body stands for which token, where it stands and when it is wanted are the game's (../games/chess-station.puck's
-// chess, ../games/patience-station.puck's cards).
+// body stands for which token, where it stands and when it is wanted are the game's (games/chess/station.puck's
+// chess, games/cards/station.puck's cards).
 //
 // A pool is a list of bodies, each `{ id, prototype, look, at, yaw }`: `id` names its placement and keys its cells in the
 // pool's rows, `prototype` the creation its placement names, `look` the look it wears (the prototype's own look, or one

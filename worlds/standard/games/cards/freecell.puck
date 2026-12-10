@@ -1,17 +1,26 @@
-// FreeCell patience, as rules over piles of physical cards (solitaire.puck switches between the patience games and
-// patience-station.puck lays the cards out on a game station's glass). One set of rules plays every table at once: each
-// rule sweeps the tables (`forEach: solitaireTable`, keyed 0, 1, ... by table), every table's state is a cell under its
-// key (`freecellRequest[$each]`) and every table's piles are the members of pile families (`freecellPile8Of[$each]`), so a
-// change at one table wakes and costs that table's binding alone. The console and the seated player play a table through
-// its mailbox: a request names an `action` (1 deal, 2 move a run from pile `from` to pile `to` led by card `card`) and bumps
-// `request`; the door answers `applied`, `result` (1 played, -1 refused) and the rest of the cells below, and the cards
-// follow.
+// FreeCell patience, as rules over piles of cards. A module library over the deck (deck.puck), needing nothing else: a
+// world plays it as cells alone, lays it out with the deck's faces (faces.puck), or plays it beside Klondike on one table
+// (solitaire.puck) on a game station's glass (station.puck). A world playing it alone expands
+//
+//   import "../standard/games/cards/freecell"
+//   state { world { cardDeckState()  freecellState(count: n) } }
+//   cardPatterns()
+//   freecellGame()
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: freecellTable`, keyed 0, 1, ... by
+// table), a table playing while its cell is 1 and keeping its piles while it is 0 (a collection switching games writes
+// it), every table's state is a cell under its key (`freecellRequest[$each]`) and every table's piles are the members of
+// pile families (`freecellPile8Of[$each]`), so a change at one table wakes and costs that table's binding alone. The
+// console and the seated player play a table through its mailbox: a request names an `action` (1 deal, 2 move a run
+// from pile `from` to pile `to` led by card `card`) and bumps `request`; the door answers `applied`, `result` (1 played,
+// -1 refused) and the rest of the cells below, and the cards follow.
 //
 // Piles: 0 to 3 the four free cells, 4 to 7 the foundations (suits 0 spades, 1 hearts, 2 clubs, 3 diamonds) and 8 to 15
 // the eight columns. Cards are keyed 0 to 51 by suit * 13 + rank - 1 and every card is face up. A deal gathers every
 // card into the deck, shuffles it with the seeded stream and deals a card a tick across the columns. A run of cards
 // moves as the free cells and empty columns would let it be moved a card at a time: at most (empty cells + 1) times two
 // to the power of the empty columns, not counting a target column that is itself empty.
+import "deck"
 
 let fcPowers = [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
@@ -44,39 +53,42 @@ let fcFields = [
   { name: "MoveReady", value: 0 }
 ]
 
-function freecellIdle() = (solitaireTable[$each] == 2 and
+function freecellIdle() = (freecellTable[$each] == 1 and
   freecellRequest[$each] != freecellApplied[$each] and
   freecellStage[$each] == 0 and
   freecellBusy[$each] == 0)
 
 function freecellAsked(kind) = freecellIdle() and freecellStatus[$each] == 1 and freecellAction[$each] == kind
 
-// FreeCell's state for `count` tables, inside the world's `state.world` block (solitaireState(count) expands it): each
-// table's mailbox as one row a field, and each table's deck and sixteen piles as pile families.
-template freecellState(count) {
+// FreeCell's state for `count` tables, inside the world's `state.world` block beside the deck's (cardDeckState): the
+// tables, each playing from the start unless `playing` is 0; each table's mailbox as one row a field; and each table's
+// deck and sixteen piles as pile families.
+template freecellState(count, playing = 1) {
+  table freecellTable capacity(count) = map(range(0, count), i => playing)
   // The cards a move may carry for each count of empty columns: two to the power of that count.
-  table solitaireFreecellPower capacity(9) = fcPowers
+  table freecellPower capacity(9) = fcPowers
 
   for field in fcFields {
-    solitaireCells(name: $"freecell{field.name}", count: count, value: field.value)
+    table $"freecell{field.name}" capacity(count) = map(range(0, count), i => field.value)
   }
 
-  pile freecellDeckOf[count] of solitaireCards capacity(52) = map(range(0, 52), k => $"{k}")
+  pile freecellDeckOf[count] of cardDeck capacity(52) = map(range(0, 52), k => $"{k}")
 
   // A free cell holds one card, a foundation a suit's thirteen, and a column at most nineteen.
   for (zone, k) in fcZones {
-    pile $"{zone}"[count] of solitaireCards capacity((k < 4) ? 1 : ((k < 8) ? 13 : 19))
+    pile $"{zone}"[count] of cardDeck capacity((k < 4) ? 1 : ((k < 8) ? 13 : 19))
   }
 
-  slot solitaireFreecellStream: Int draw(generator: { source: StreamDraw }, timing: Event)
+  slot freecellStream: Int draw(generator: { source: StreamDraw }, timing: Event)
 }
 
 // The game's rules, once in the world whatever the number of tables. Whether a column's last card takes the moving card
-// reads that card itself (`zone(pile, last)`); the patterns they match are the collection's, solitaireGame's.
+// reads that card itself (`zone(pile, last)`); the patterns they match are the deck's, which the world expands once
+// (cardPatterns).
 template freecellGame() {
 
-  rule "solitaireFreecell-new-deal" {
-    forEach: solitaireTable
+  rule "freecell-new-deal" {
+    forEach: freecellTable
     when freecellIdle() and freecellAction[$each] == 1
     freecellStage[$each] = 1
     freecellStatus[$each] = 0
@@ -86,50 +98,50 @@ template freecellGame() {
 
   // A deal gathers the cards a card a tick, pile by pile from the first cell to the last column: `GatherStep` counts
   // those sixteen piles and moves on when the pile it names is empty.
-  rule "solitaireFreecell-gather" {
-    forEach: solitaireTable
+  rule "freecell-gather" {
+    forEach: freecellTable
     zones: fcZones
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 1 and count($zones[freecellGatherStep[$each]]) > 0
+    when freecellTable[$each] == 1 and freecellStage[$each] == 1 and count($zones[freecellGatherStep[$each]]) > 0
     draw $zones[freecellGatherStep[$each]] to freecellDeckOf[$each]
   }
 
-  rule "solitaireFreecell-gather-advance" {
-    forEach: solitaireTable
+  rule "freecell-gather-advance" {
+    forEach: freecellTable
     zones: fcZones
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 1 and freecellGatherStep[$each] < 15 and count(
+    when freecellTable[$each] == 1 and freecellStage[$each] == 1 and freecellGatherStep[$each] < 15 and count(
         $zones[freecellGatherStep[$each]]
       ) == 0
     freecellGatherStep[$each] = freecellGatherStep[$each] + 1
   }
 
-  rule "solitaireFreecell-gather-reset" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellGatherStep[$each]
+  rule "freecell-gather-reset" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStage[$each] == 0 and freecellGatherStep[$each]
     freecellGatherStep[$each] = 0
   }
 
-  rule "solitaireFreecell-shuffle" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 1 and freecellGatherStep[$each] == 15 and count(
+  rule "freecell-shuffle" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStage[$each] == 1 and freecellGatherStep[$each] == 15 and count(
         freecellDeckOf[$each]
       ) == 52
     transaction {
-      shuffle freecellDeckOf[$each] with solitaireFreecellStream
+      shuffle freecellDeckOf[$each] with freecellStream
       freecellStage[$each] = 3
     }
   }
 
   // The deal: 52 cards, a card a tick, across the eight columns (card k goes to column k % 8).
-  rule "solitaireFreecell-deal" {
-    forEach: solitaireTable
+  rule "freecell-deal" {
+    forEach: freecellTable
     zones: fcZonesOf(range(8, 16))
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 3
+    when freecellTable[$each] == 1 and freecellStage[$each] == 3
     draw freecellDeckOf[$each] to $zones[8 + freecellDealStep[$each] % 8]
   }
 
-  rule "solitaireFreecell-deal-finish" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 3 and freecellDealStep[$each] == 51
+  rule "freecell-deal-finish" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStage[$each] == 3 and freecellDealStep[$each] == 51
     transaction {
       freecellStage[$each] = 0
       freecellStatus[$each] = 1
@@ -142,28 +154,28 @@ template freecellGame() {
 
   // After the deal rules and their finish: a rule sees the cells the rules before it wrote this tick, so the step moves on
   // only once the card it names has been dealt, and stands at 0 between deals.
-  rule "solitaireFreecell-deal-advance" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 3
+  rule "freecell-deal-advance" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStage[$each] == 3
     freecellDealStep[$each] = freecellDealStep[$each] + 1
   }
 
-  rule "solitaireFreecell-deal-reset" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellDealStep[$each]
+  rule "freecell-deal-reset" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStage[$each] == 0 and freecellDealStep[$each]
     freecellDealStep[$each] = 0
   }
 
   // The empty cells and columns, read for the run a move may carry.
-  rule "solitaireFreecell-empties" {
-    forEach: solitaireTable
+  rule "freecell-empties" {
+    forEach: freecellTable
     mode: Level
     freecellEmptyCells[$each] = sum(range(0, 4), k => count($"freecellPile{k}Of"[$each]) == 0)
     freecellEmptyColumns[$each] = sum(range(8, 16), k => count($"freecellPile{k}Of"[$each]) == 0)
   }
 
-  rule "solitaireFreecell-prepare-move" {
-    forEach: solitaireTable
+  rule "freecell-prepare-move" {
+    forEach: freecellTable
     when freecellAsked(2)
     freecellSourceOk[$each] = 0
     freecellTargetOk[$each] = 0
@@ -172,16 +184,16 @@ template freecellGame() {
 
   // A run leaves a column when it is in sequence from its leading card to the column's end; a free cell gives up its one
   // card; a foundation gives up nothing.
-  rule "solitaireFreecell-source" {
-    forEach: solitaireTable
+  rule "freecell-source" {
+    forEach: freecellTable
     when freecellAsked(2) and $zones[freecellFrom[$each]][freecellCard[$each]] == 1
     zones: fcZonesOf(range(8, 16))
-    freecellSourceOk[$each] = match(solitaireRun, $zones[freecellFrom[$each]])[freecellCard[$each]]
-    freecellRunLength[$each] = match(solitaireLength, $zones[freecellFrom[$each]], prefix)[freecellCard[$each]]
+    freecellSourceOk[$each] = match(cardRun, $zones[freecellFrom[$each]])[freecellCard[$each]]
+    freecellRunLength[$each] = match(cardLength, $zones[freecellFrom[$each]], prefix)[freecellCard[$each]]
   }
 
-  rule "solitaireFreecell-source-cell" {
-    forEach: solitaireTable
+  rule "freecell-source-cell" {
+    forEach: freecellTable
     when freecellAsked(2) and $zones[freecellFrom[$each]][freecellCard[$each]] == 1
     zones: fcZonesOf(range(0, 4))
     freecellSourceOk[$each] = 1
@@ -190,51 +202,51 @@ template freecellGame() {
 
   // A column takes a run on an empty column or on the card one rank above its leading card in the other colour, when the
   // free cells and the other empty columns could carry it a card at a time and the column has room.
-  rule "solitaireFreecell-target-column" {
-    forEach: solitaireTable
+  rule "freecell-target-column" {
+    forEach: freecellTable
     when freecellAsked(2) and freecellSourceOk[$each] == 1
     zones: fcZonesOf(range(8, 16))
     freecellTargetOk[$each] = (
       (
         freecellRunLength[$each] <=
         (freecellEmptyCells[$each] + 1) *
-          solitaireFreecellPower[freecellEmptyColumns[$each] - (count($zones[freecellTo[$each]]) == 0)]
+          freecellPower[freecellEmptyColumns[$each] - (count($zones[freecellTo[$each]]) == 0)]
       ) *
       (count($zones[freecellTo[$each]]) + freecellRunLength[$each] <= 19) *
       (
         count($zones[freecellTo[$each]]) == 0 ? 1 :
         (
-          (solitaireRank[zone($zones[freecellTo[$each]], last)] == solitaireRank[freecellCard[$each]] + 1) *
-          (solitaireSuit[zone($zones[freecellTo[$each]], last)] % 2 != solitaireSuit[freecellCard[$each]] % 2)
+          (cardRank[zone($zones[freecellTo[$each]], last)] == cardRank[freecellCard[$each]] + 1) *
+          (cardSuit[zone($zones[freecellTo[$each]], last)] % 2 != cardSuit[freecellCard[$each]] % 2)
         )
       )
     )
   }
 
   // A free cell takes one card while it is empty.
-  rule "solitaireFreecell-target-cell" {
-    forEach: solitaireTable
+  rule "freecell-target-cell" {
+    forEach: freecellTable
     when freecellAsked(2) and freecellSourceOk[$each] == 1
     zones: fcZonesOf(range(0, 4))
     freecellTargetOk[$each] = (freecellRunLength[$each] == 1) * (count($zones[freecellTo[$each]]) == 0)
   }
 
   // A foundation takes the next rank of its own suit, one card at a time.
-  rule "solitaireFreecell-target-foundation" {
-    forEach: solitaireTable
+  rule "freecell-target-foundation" {
+    forEach: freecellTable
     when freecellAsked(2) and freecellSourceOk[$each] == 1
     zones: fcZonesOf(range(4, 8))
     freecellTargetOk[$each] = (
       (freecellRunLength[$each] == 1) *
-      (solitaireSuit[freecellCard[$each]] == freecellTo[$each] - 4) *
-      (solitaireRank[freecellCard[$each]] == count($zones[freecellTo[$each]]) + 1)
+      (cardSuit[freecellCard[$each]] == freecellTo[$each] - 4) *
+      (cardRank[freecellCard[$each]] == count($zones[freecellTo[$each]]) + 1)
     )
   }
 
   // A move is ready when the door is idle on a move request whose run and landing the rules above accepted, between two
   // different piles.
-  rule "solitaireFreecell-move-ready" {
-    forEach: solitaireTable
+  rule "freecell-move-ready" {
+    forEach: freecellTable
     mode: Level
     freecellMoveReady[$each] = (
       freecellAsked(2) and
@@ -245,8 +257,8 @@ template freecellGame() {
   }
 
   // The move: the run from its leading card goes from the source pile to the target pile, whichever two they are.
-  rule "solitaireFreecell-move" {
-    forEach: solitaireTable
+  rule "freecell-move" {
+    forEach: freecellTable
     zones: fcZones
     when freecellMoveReady[$each] == 1 and freecellRequest[$each] != freecellApplied[$each]
     transaction {
@@ -263,8 +275,8 @@ template freecellGame() {
     }
   }
 
-  rule "solitaireFreecell-reject" {
-    forEach: solitaireTable
+  rule "freecell-reject" {
+    forEach: freecellTable
     when freecellIdle()
     transaction {
       freecellResult[$each] = -1
@@ -272,15 +284,15 @@ template freecellGame() {
     }
   }
 
-  rule "solitaireFreecell-maintenance-start" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStage[$each] == 0 and freecellBusy[$each] == 1
+  rule "freecell-maintenance-start" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStage[$each] == 0 and freecellBusy[$each] == 1
     freecellBusy[$each] = 0
   }
 
-  rule "solitaireFreecell-win" {
-    forEach: solitaireTable
-    when solitaireTable[$each] == 2 and freecellStatus[$each] == 1 and freecellBusy[$each] == 0
+  rule "freecell-win" {
+    forEach: freecellTable
+    when freecellTable[$each] == 1 and freecellStatus[$each] == 1 and freecellBusy[$each] == 0
     freecellStatus[$each] = (sum(range(4, 8), k => count($"freecellPile{k}Of"[$each])) == 52 ? 2 : 1)
   }
 }

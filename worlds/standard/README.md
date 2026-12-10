@@ -270,6 +270,44 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 
 The Moth is the debug world's avatar ([`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with two suits;
 the plain walker (`walker.puck`) is a one-form avatar on the same module.
+
+## Games
+
+Each game in [`games/`](games/) is a folder of module libraries a world composes as it needs, each usable without the
+others. Chess ([`games/chess/`](games/chess/)) is four:
+
+| Library | What it hands a world |
+|---|---|
+| [`types.puck`](games/chess/types.puck) | The vocabulary: `PieceKind`, `MoveKind`, `TurnColor`, for the world's own rows and rules (`slot promoteTo: PieceKind = Queen`). |
+| [`rules.puck`](games/chess/rules.puck) | The rules: every game's state, the judge (drawn or physical), the move and put-down doors, the fresh-game door and the computer opponent. It imports the vocabulary, so the world has it too. |
+| [`pieces.puck`](games/chess/pieces.puck) | The Staunton set in miniature (`chessPiecePrototypes`), each side's body and trim the world's palette entries. |
+| [`station.puck`](games/chess/station.puck) | Chess on the game station: the board painted on the glass, the pieces stood by its holodeck, and the chairs' play. It imports the rules and the pieces, so a world importing it has both. |
+
+A world that only plays imports `rules` and judges a drawn board (`chessJudge(digital: true)`); one that only shows
+pieces imports `pieces`; one that stands its own pieces under the rules imports both. Each library's header shows the
+templates it expands and the order its rules run in.
+
+The card games ([`games/cards/`](games/cards/)) share one deck:
+
+| Library | What it hands a world |
+|---|---|
+| [`deck.puck`](games/cards/deck.puck) | The deck every card game shares: `Suit`, each card's rank, suit and suit filters (`cardDeckState`, once a world), `cardKey`, the patterns games match runs with (`cardPatterns`, once a world), and a deck a table for a game that hides cards (`cardTableDecks`). |
+| [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant. No game needs it. |
+| [`klondike.puck`](games/cards/klondike.puck) | Klondike over the deck: its tables (`klondikeTable`, each playing while 1), each table's mailbox and piles, and its rules. |
+| [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the deck, shaped as Klondike is (`freecellTable`). |
+| [`solitaire.puck`](games/cards/solitaire.puck) | Both games on one set of tables, each table showing one (`solitaireTable`), with the console's commands. |
+| [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the cards a holodeck pool, and the near chair's play. It brings the collection. |
+| [`hearts.puck`](games/cards/hearts.puck) | Hearts for four seats over the deck: its tables (`heartsTable`), each seat's hidden hand read by whoever sits there (`heartsSeat<s>Of`), each seat's sealed inbox, the rules (`heartsGame`), and the computer's play at the seats it plays (`heartsComputer`, optional). |
+
+A world playing one game imports that game alone and expands the deck's state and patterns beside the game's
+([`../debug/patience-alone-tests.puck`](../debug/patience-alone-tests.puck) plays both patience games that way, each on
+tables of its own, and [`../debug/hearts-tests.puck`](../debug/hearts-tests.puck) plays Hearts); one showing cards with
+no game imports `faces`; the game station's patience imports `station`. A new card game builds on `deck.puck` as these
+do: its own tables row, its own requests, and the deck's rows and patterns. A game that hides cards gives each table
+its own deck (`cardTableDecks`), as Hearts does, since a card is hidden wherever any pile holding it is hidden, and
+proves what each reader learns with a disclosure fixture
+([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck)).
+
 ## The documents
 
 Start from the worked example, [`../minimal/minimal.puck`](../minimal/minimal.puck): a world that imports the
@@ -415,9 +453,7 @@ over `architecture.puck`'s `faceFill` and `faceText`, which the gallery's consol
 `gameStationTokenBlank`, a creation that shows nothing for a placement a game needs but draws none. Every station
 of a world plays one set of rules (`gameStationRules`, each rule sweeping the stations), and its state is a cell
 under its place in the world's list or its member of a family of rows. A game draws itself on a station from its own
-state: `../games/chess-station.puck` and `../games/patience-station.puck`. `chess-pieces.puck` is a chess set in
-miniature, the six Staunton pieces turned from primitives (`chessPiecePrototypes`, in the order of the chess
-vocabulary's piece codes, `chessPieceKinds`). `holodeck.puck` is a pool of bodies a board materializes for the game it
+state: `games/chess/station.puck` and `games/cards/station.puck`. `holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,
 written through `holodeckSet`), and posed once it exists (`holodeckStands`, `holodeckMark`),

@@ -15,6 +15,19 @@
 // a value, when it arrived, what it was) stays in the rows the rules write, under the policy those rows declare. A
 // writer never writes a row it cannot read whole, so its write has no outcome that depends on a cell it may not read.
 
+// One seat's inbox at each of `count` tables, a family whose member `t` is the inbox at table t: its readers are whoever
+// the audience row `<audience><t>` names (a keyed Text row, as a chair writes the principal who holds it), so the seat's
+// player changes with who sits there. The fields are those of `sealedInbox`, and the rules collect them alike, the
+// member selected by the table (`<name>[$each].bid`).
+template sealedInboxes(name, count, audience, fields, empty = 0) {
+  table name[count] as t: Int capacity(length(fields) + 1) visibility(readersFrom: $"{audience}{t}") {
+    for field in fields {
+      $"{field}" = empty
+    }
+    taken = 0
+  }
+}
+
 template sealedInbox(name, seats, fields, empty = 0, texts = []) {
   for s in range(1, seats + 1) {
     table $"{name}{s}": Int capacity(length(fields) + 1) visibility(readers: [$"seat{s}"]) {

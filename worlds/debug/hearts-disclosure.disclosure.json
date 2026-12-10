@@ -1,0 +1,154 @@
+{
+  "schema": "puck.disclosure.fixture.v1",
+  "observer": "seat2",
+  "sessions": [
+    "replica",
+    "presentation",
+    "editor"
+  ],
+  "variants": [
+    {
+      "name": "dealt",
+      "steps": []
+    },
+    {
+      "name": "swapped",
+      "steps": [
+        {
+          "at": 30,
+          "run": "world.row.set state heartsHeld1Of0 cells[key=42].key \"36\""
+        },
+        {
+          "at": 30,
+          "run": "world.row.set state heartsHand1Of0 cells[key=42].key \"36\""
+        },
+        {
+          "at": 30,
+          "run": "world.row.set state heartsHeld3Of0 cells[key=36].key \"42\""
+        },
+        {
+          "at": 30,
+          "run": "world.row.set state heartsHand3Of0 cells[key=36].key \"42\""
+        }
+      ]
+    },
+    {
+      "name": "reordered",
+      "steps": [
+        {
+          "at": 30,
+          "run": "world.row.set state heartsHeld1Of0 cells [{\"key\":\"29\",\"value\":true},{\"key\":\"14\",\"value\":true},{\"key\":\"38\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"37\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"15\",\"value\":true},{\"key\":\"44\",\"value\":true},{\"key\":\"19\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"28\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"42\",\"value\":true}]"
+        },
+        {
+          "at": 30,
+          "run": "world.row.set state heartsHand1Of0 cells [{\"key\":\"29\",\"value\":true},{\"key\":\"14\",\"value\":true},{\"key\":\"38\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"37\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"15\",\"value\":true},{\"key\":\"44\",\"value\":true},{\"key\":\"19\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"28\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"42\",\"value\":true}]"
+        }
+      ]
+    },
+    {
+      "name": "late-swap",
+      "steps": [
+        {
+          "at": 70,
+          "run": "world.row.set state heartsHeld1Of0 cells[key=17].key \"1\""
+        },
+        {
+          "at": 70,
+          "run": "world.row.set state heartsHand1Of0 cells[key=17].key \"1\""
+        },
+        {
+          "at": 70,
+          "run": "world.row.set state heartsHeld3Of0 cells[key=1].key \"17\""
+        },
+        {
+          "at": 70,
+          "run": "world.row.set state heartsHand3Of0 cells[key=1].key \"17\""
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "at": 46,
+      "run": "world.state heartsHand1Of0"
+    },
+    {
+      "at": 46,
+      "run": "world.state heartsHand3Of0"
+    },
+    {
+      "at": 46,
+      "run": "world.state heartsHeld1Of0"
+    },
+    {
+      "at": 46,
+      "run": "world.state cardSuit 42"
+    },
+    {
+      "at": 46,
+      "run": "world.row state heartsHand1Of0"
+    },
+    {
+      "at": 46,
+      "run": "world.projection"
+    },
+    {
+      "at": 46,
+      "run": "world.identify"
+    },
+    {
+      "at": 50,
+      "run": "world.state.cell.set heartsAct2Of0 pass 49"
+    },
+    {
+      "at": 55,
+      "run": "world.state heartsAct2Of0"
+    },
+    {
+      "at": 55,
+      "run": "world.state heartsTray2Of0"
+    },
+    {
+      "at": 55,
+      "run": "world.state heartsHeld2Of0"
+    },
+    {
+      "at": 85,
+      "run": "world.state heartsHand1Of0"
+    },
+    {
+      "at": 85,
+      "run": "world.state heartsHand3Of0"
+    },
+    {
+      "at": 85,
+      "run": "world.state heartsPicked"
+    }
+  ],
+  "fuzz": {
+    "seed": 1,
+    "lines": 64,
+    "actions": 48,
+    "from": 56,
+    "until": 84,
+    "words": [
+      "heartsSealedOf0",
+      "heartsHeld1Of0",
+      "heartsHand1Of0",
+      "heartsHeld3Of0",
+      "heartsHand3Of0",
+      "heartsAct1Of0",
+      "heartsTray1Of0",
+      "cardSuit",
+      "pass",
+      "play",
+      "42",
+      "36",
+      "17",
+      "1",
+      "99",
+      "true",
+      "{state.heartsHand1Of0.0}"
+    ]
+  }
+}

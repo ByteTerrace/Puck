@@ -2152,6 +2152,12 @@ and D7's rebuild preservation, none of which exists yet.
 
 ## Open items
 
+- **Shedding's late swap reaches the presentation session:** `puck disclosure worlds/debug/shedding-disclosure.puck`
+  fails its `late-swap` pair (a key renamed in seat 3's hidden hand and the deck at tick 70): at tick 86, when seat 2
+  shows a card, `session:presentation` receives a body `deliver.snapshot` before its `deliver.state` in one world and
+  after it in the other. It reproduces at the integration tip with the same fixture, so it predates the card games'
+  move. Trace which hidden change orders the presentation stream's doors, and fix the stream so its order is a
+  function of the recipient's view alone.
 - **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
 - **Growth reservation leak:** a growth's price (`ArenaReservation.Price`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
 - **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).

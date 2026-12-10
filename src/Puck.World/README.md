@@ -1534,7 +1534,7 @@ identity data belongs to the garden rather than an imported game.
 
 Physical chess stands on the gallery's game station, whose holodeck stands the
 pieces as bodies while chess is shown
-([`chess-station.puck`](../../worlds/games/chess-station.puck); its
+([`station.puck`](../../worlds/standard/games/chess/station.puck); its
 [notes](../../worlds/gallery/game-station.md) cover play, its computer opponent,
 and its scenarios), near the board game room's prior-art Go and Reversi tables
 ([Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the

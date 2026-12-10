@@ -5036,7 +5036,7 @@ duplicate is fixed when found; this packet holds one only between waves. A
   interface results as leads. `Puck.Maths`' `Research` and `Oracle` stay.
 - The `.puck` sources under-use the language: `suits.puck` holds thousands of
   decimal literals and raw quaternions with pasted band groups (a uniform row
-  table waits on G13); `cards.puck` traces rank glyphs as polylines though the
+  table waits on G13); `games/cards/faces.puck` traces rank glyphs as polylines though the
   engine draws text (a look change the owner reviews); `controls.puck` spells
   the twelve pad sources twice; `*-tests.puck` repeat input lines where `for`
   and `repeat n` serve.
@@ -5237,7 +5237,11 @@ rule VM.
     `ArenaSearch.Chance.cs`; medium).
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
     owns the order): Spider (`games/spider.puck`; medium), then poker (lane 5's
-    seats), then Hearts (`experimental/worlds/parlor/hearts.puck`; large).
+    seats), then Hearts at the game station (`worlds/standard/games/cards/hearts.puck`
+    plays as cells, its computer included; the station needs a layout for four
+    hands and a trick, the near chair's seat written into `heartsSeat<s>Of`, and
+    the other three seats' players: the computer, or chairs a station does not
+    have yet; medium).
 13. **Combat yard** (`modules/arena.puck`, `games/arena.puck`): wire except one
     **gap**, a region-scoped pair primitive for body-pair spread
     (`heat-ignites`, `cold-spreads`), since a pair rule costs capacity squared;
@@ -5303,10 +5307,6 @@ geometry, the holodeck pool and the station shell are each usable alone.
   pricing a cascade as its dearest line; Go's per-stone sweeps (`go-sync-mark`,
   `go-sync-keep`, `go-read-stones`), floods and whole-board folds that the
   board's planes would answer in six words.
-- [low] A rule sweeping per-seat private piles is refused at compile
-  (`RuleCompiler.RequireTransformControlAudience` pairs every candidate with
-  every other read), so per-seat hidden hands as one rule over a family wait:
-  judge a member read by the binding's own key against its own members only.
 - [medium] A search judge pulling in a clock-reading rule restarts every tick
   (`lastRestart=clock`): `WorldSearch`'s `JudgeRules` should name the rule at
   compile time.
@@ -5325,7 +5325,8 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- Spider as the table's game switch (`solitaire.puck`): 104 cards need 52 more
+- Spider as the table's game switch (`worlds/standard/games/cards/solitaire.puck`), a third game over the deck's
+  library (`deck.puck`, two decks' cards): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, whose hidden hands read
   right only through per-seat sessions.

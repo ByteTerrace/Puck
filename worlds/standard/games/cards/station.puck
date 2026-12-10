@@ -1,10 +1,11 @@
-// Patience on a game station's glass (../standard/game-station.puck): Klondike (klondike.puck) and FreeCell
-// (freecell.puck), the collection solitaire.puck switches between, laid out centred on the station's board area with the
-// standard deck's faces (../standard/cards.puck) and played from the station's near chair. A module library: what the
+// Patience on a game station's glass (../../game-station.puck): Klondike (klondike.puck) and FreeCell (freecell.puck),
+// the collection solitaire.puck switches between, laid out centred on the station's board area with the deck's faces
+// (faces.puck) and played from the station's near chair. Importing it brings the collection, both games and the deck. A
+// module library: what the
 // world holds once or per station (the deck's faces, looks and kit; each station's card bodies, its cursor and held
 // outlines and its piles' outlines) and the one set of rules every station plays:
 //
-//   import "patience-station"
+//   import "../standard/games/cards/station"
 //   patienceDeck()                                     // the deck's faces, looks and kit, once a world
 //   patienceStationCards(station: s, index: i)         // one station's bodies, where the world's body order wants them
 //   prototypes { patienceStationPrototypes() }
@@ -19,7 +20,7 @@
 // otherwise, which pauses both and keeps their piles). The glass follows the piles: whenever they change
 // (`patienceSyncLeft`), every card is read for its pile and its depth in its column, and a card whose slot or face moved
 // is posed at that slot of the `patienceSlots` graph, read in the frame of the placement that put its body down, lying
-// flat on the glass, face up or face down. The cards are a holodeck's pool (../standard/holodeck.puck): a station's 52
+// flat on the glass, face up or face down. The cards are a holodeck's pool (../../holodeck.puck): a station's 52
 // card bodies stand while it shows a patience game and are released while it shows another, so a station showing chess
 // holds no card. A world whose body order cannot spare the deck's slots to a pool (the debug world, whose bodies below
 // the deck are numbered from it) passes `holodeck: false` to `patienceStationCards`, `patienceDisplayState` and
@@ -32,11 +33,11 @@
 // player. The pointer puts the cursor on a card (inside a fan by where it points; the keys stand on a column's last
 // card), the pick lifts the run from there and plays it on another pile, and on Klondike's stock draws. The menu's NEW
 // GAME deals the game shown again, as a pick on a won game does. Patience is one player's: the far chair takes no part.
-import "../standard/game-station"
-import "../standard/cards"
-import "../standard/kits"
-import "../standard/holodeck"
-import "klondike"
+import "../../game-station"
+import "../../holodeck"
+import "../../kits"
+import "faces"
+import "solitaire"
 
 // A card is the deck's 1.76 by 2.48 creation at `patienceCardScale`, and lies a layer above the one under it.
 let patienceCardScale = 0.092
@@ -370,7 +371,7 @@ template patienceDisplayState(stations, holodeck = true) {
   table patienceLines capacity(auto) = patienceLineTexts
 
   for field in patienceFields {
-    solitaireCells(name: $"patience{field.name}", count: count, value: field.value)
+    table $"patience{field.name}" capacity(count) = map(range(0, count), i => field.value)
   }
 
   // The families the layout's rules sweep and select by a station's place in the list: member `s` is station `s`'s row.
@@ -407,7 +408,7 @@ template patienceRead(game, turn, base, pile, under) {
       mode: Level
       forEach: pile
       patienceSlotOf[$member][$each] = slot
-      patienceCardAtOf[$member][slot] = solitaireCards[$each]
+      patienceCardAtOf[$member][slot] = cardDeck[$each]
     }
   } else {
     rule $"patience-read-{game}-{turn}" {
@@ -416,7 +417,7 @@ template patienceRead(game, turn, base, pile, under) {
       mode: Level
       forEach: pile
       patienceSlotOf[$member][$each] = slot
-      patienceCardAtOf[$member][slot] = solitaireCards[$each]
+      patienceCardAtOf[$member][slot] = cardDeck[$each]
     }
   }
 }

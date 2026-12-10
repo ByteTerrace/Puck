@@ -1,4 +1,4 @@
-// The Klondike scenarios (../games/klondike.puck, ../games/patience-station.puck) on a game station of its own
+// The Klondike scenarios (../standard/games/cards/klondike.puck and station.puck) on a game station of its own
 // (game-stations.puck's gameStationRoom), showing Klondike: `puck test worlds/debug/klondike-tests.puck --reproduce`.
 // The station deals by itself, from its own seeded stream, once Klondike is shown. Piles are 0 the stock, 1 the waste,
 // 2 to 8 the tableau's face-up parts (each column's face-down part its own pile) and 10 to 13 the foundations; the
@@ -10,7 +10,6 @@ documentId: "klondike-tests"
 
 import "stage" defaults
 import "../gallery/game-stations"
-import "../games/chess-types"
 
 gameStationRoom(stations: [rootStation])
 

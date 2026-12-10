@@ -137,7 +137,8 @@ public static partial class ExpressionSpelling {
         if (index.Target is SourceName { Quoted: false, Name: "$zones" }) {
             return ReadState(StateChannelRef.OfCall(new ChannelCall("zones", [new ChannelArgument.Zone(EmitProgram(ResolveSyntax(index.Index, binder)))])));
         }
-        if (index.Target is SourceIndex selection && selection.Target is SourceName { Quoted: false, Name: not "$zones" } family) {
+        // A family's member and then its cell: the family named bare, or quoted as a computed name lowers it.
+        if (index.Target is SourceIndex selection && selection.Target is SourceName family && family is not { Quoted: false, Name: "$zones" }) {
             if (ContainsLexicalSyntax(selection.Index)) {
                 var selected = EmitProgram(ResolveSyntax(selection.Index, binder));
                 return ReadState(StateChannelRef.OfCall(new ChannelCall("family", [new ChannelArgument.Word(family.Name),

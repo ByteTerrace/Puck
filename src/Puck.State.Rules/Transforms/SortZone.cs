@@ -3,8 +3,10 @@ namespace Puck.State.Rules;
 public static partial class ArenaTransforms {
     // Each attribute column of the key table is the zone's word read through that attribute row at the firing's
     // time, so a token sorts by the live value every other read of its cell answers, and a token the attribute row
-    // does not carry sorts as zero.
-    private static bool TrySortZone(in ArenaTransformContext context, ArenaTransform.SortZone sort, out bool moved, out EffectRefusal refusal) {
+    // does not carry sorts as zero. A live zone is the member the binding selects.
+    private static bool TrySortZone(in ArenaTransformContext context, ArenaTransform.SortZone sort, in ArenaTransformBinding binding, out bool moved, out EffectRefusal refusal) {
+        var rowOrdinal = binding.FromOr(own: sort.RowOrdinal);
+
         moved = false;
 
         var arena = context.Arena;
@@ -14,7 +16,7 @@ public static partial class ArenaTransforms {
             context: in context,
             layout: out var zone,
             refusal: out refusal,
-            rowOrdinal: sort.RowOrdinal,
+            rowOrdinal: rowOrdinal,
             verb: "sortZone"
         )) {
             return false;
@@ -31,7 +33,7 @@ public static partial class ArenaTransforms {
             );
         }
 
-        var count = arena.CellCount(rowOrdinal: sort.RowOrdinal);
+        var count = arena.CellCount(rowOrdinal: rowOrdinal);
 
         if (count < 2) {
             return Applied(refusal: out refusal);
@@ -46,17 +48,18 @@ public static partial class ArenaTransforms {
         for (var key = 0; (key < sort.By.Count); key++) {
             var attribute = sort.By[key];
 
+            // The word reads each token's value by its key, so an attribute keyed over another domain whose keys name the
+            // zone's tokens sorts it as one over its own does.
             if (
                 (((uint)attribute.RowOrdinal) >= ((uint)arena.Layout.RowCount)) ||
-                (arena.Layout[attribute.RowOrdinal] is not { Shape: RowShape.Keyed or RowShape.Ordered, Kind: CellKind.Int or CellKind.Fixed } by) ||
-                (by.DomainOrdinal != zone.DomainOrdinal)
+                (arena.Layout[attribute.RowOrdinal] is not { Shape: RowShape.Keyed or RowShape.Ordered, Kind: CellKind.Int or CellKind.Fixed })
             ) {
                 return Refuse(
                     code: TransformRefusal.SortZoneAttribute,
-                    reason: $"a sort attribute must be a numeric row keyed over the same token domain as zone '{RowName(
+                    reason: $"a sort attribute of zone '{RowName(
                         context: in context,
-                        rowOrdinal: sort.RowOrdinal
-                    )}'",
+                        rowOrdinal: rowOrdinal
+                    )}' must be a keyed numeric row",
                     refusal: out refusal
                 );
             }
@@ -64,7 +67,7 @@ public static partial class ArenaTransforms {
             descending[key] = attribute.Descending;
             _ = arena.ReadWord(
                 attributeOrdinal: attribute.RowOrdinal,
-                rowOrdinal: sort.RowOrdinal,
+                rowOrdinal: rowOrdinal,
                 time: context.Time,
                 word: keys.Slice(
                     length: count,
@@ -90,7 +93,7 @@ public static partial class ArenaTransforms {
             moved: out moved,
             order: order,
             refusal: out refusal,
-            rowOrdinal: sort.RowOrdinal
+            rowOrdinal: rowOrdinal
         );
     }
 }

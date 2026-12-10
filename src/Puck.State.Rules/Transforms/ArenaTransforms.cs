@@ -134,6 +134,7 @@ public static partial class ArenaTransforms {
             sort: sortKeyed
         ),
             ArenaTransform.SortZone sortZone => TrySortZone(
+            binding: in binding,
             context: in context,
             moved: out moved,
             refusal: out refusal,

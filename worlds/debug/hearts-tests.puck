@@ -1,0 +1,265 @@
+// Hearts played as cells alone from the standard's library (../standard/games/cards/hearts.puck), with no table to show
+// it: `puck test worlds/debug/hearts-tests.puck --reproduce`. Two tables, seat 1 of the first played by `seat1` and
+// every other seat by the computer; a test that wants the computer at seat 1 too says so. A position a rule is judged
+// in is set up directly: the cards a seat holds and the trick as it stands.
+
+schema: "puck.world.definition.v1"
+documentId: "hearts-tests"
+
+import "../standard/games/cards/hearts"
+
+state {
+  world {
+    cardDeckState()
+    heartsState(count: 2, seats: [["seat1", "", "", ""]], computers: [2, 3, 4], pace: 0)
+  }
+}
+heartsGame()
+heartsComputer()
+
+// The seat asks for hands and acts through its own inbox at the first table, as a player's seat would be granted to:
+// writing cells, and only in those rows.
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:heartsAct1Of0" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:heartsAsk" }
+]
+
+// The deal gives every seat thirteen cards; the computers pick their three to pass while the player's seat holds its
+// hand, and the other table stays as it stood.
+test "a deal gives each seat thirteen and the computers pick their passes" {
+  when {
+    seat1: world.state.cell.set heartsAsk 0 1
+    ticks 60
+  }
+  expect {
+    heartsStage[0] == 3
+    heartsPassBy[0] == 1
+    heartsPicked[0] == 9
+    count(heartsSealedOf0) == 0
+    count(heartsHeld1Of0) == 13
+    count(heartsHand1Of0) == 13
+    count(heartsHeld2Of0) == 10
+    count(heartsPass2Of0) == 3
+    count(heartsTray2Of0) == 3
+    heartsStage[1] == 0
+    count(heartsSealedOf1) == 52
+  }
+}
+
+// Four computers play a hand through: thirteen tricks, every card taken, and the 26 points scored, or 78 when a seat
+// took them all.
+test "four computers play a whole hand" {
+  given {
+    heartsComputer1[0] = 1
+    heartsAsk[0] = 1
+  }
+  when {
+    ticks 600
+  }
+  expect {
+    heartsStage[0] == 5
+    heartsTrickNo[0] == 13
+    (heartsTricks1[0] + heartsTricks2[0] + heartsTricks3[0] + heartsTricks4[0]) == 13
+    (count(heartsWon1Of0) + count(heartsWon2Of0) + count(heartsWon3Of0) + count(heartsWon4Of0)) == 52
+    (heartsRound1[0] + heartsRound2[0] + heartsRound3[0] + heartsRound4[0]) == 26
+    (heartsScore1[0] + heartsScore2[0] + heartsScore3[0] + heartsScore4[0]) == ((heartsMoon[0] == 0) ? 26 : 78)
+  }
+}
+
+// Dealing each hand by itself, a table of computers plays a match until a seat reaches 100.
+test "a table of computers plays a match to its end" {
+  given {
+    heartsComputer1[0] = 1
+    heartsAuto[0] = 1
+  }
+  when {
+    ticks 6000
+  }
+  expect {
+    heartsStage[0] == 6
+    maximum(maximum(heartsScore1[0], heartsScore2[0]), maximum(heartsScore3[0], heartsScore4[0])) >= 100
+    heartsWinners[0] > 0
+    heartsHandNo[0] > 1
+  }
+}
+
+// A seat holding the suit led must follow it: a heart on a spade lead is refused and moves nothing.
+test "a seat must follow the suit led" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 1
+    heartsTurn[0] = 1
+    heartsLeader[0] = 4
+    heartsInTrick[0] = 1
+    heartsLedSuit[0] = 0
+    heartsBestSeat[0] = 4
+    heartsBestRank[0] = 5
+    heartsHeld1Of0[1] = true
+    heartsHeld1Of0[14] = true
+  }
+  when {
+    seat1: world.state.cell.set heartsAct1Of0 play 14
+    ticks 2
+  }
+  expect {
+    heartsAct1Of0.result == -1
+    count(heartsTrickOf0) == 0
+    heartsTurn[0] == 1
+  }
+}
+
+// The spade it holds follows, and the trick moves on to the next seat.
+test "a seat follows the suit led" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 1
+    heartsTurn[0] = 1
+    heartsLeader[0] = 4
+    heartsInTrick[0] = 1
+    heartsLedSuit[0] = 0
+    heartsBestSeat[0] = 4
+    heartsBestRank[0] = 5
+    heartsHeld1Of0[1] = true
+    heartsHeld1Of0[14] = true
+  }
+  when {
+    seat1: world.state.cell.set heartsAct1Of0 play 1
+    ticks 2
+  }
+  expect {
+    heartsAct1Of0.result == 1
+    heartsTrickOf0[1] == 1
+    heartsInTrick[0] == 2
+    heartsBestSeat[0] == 4
+    count(heartsHeld1Of0) == 1
+  }
+}
+
+// Hearts may not be led before one has been played while the hand holds another suit.
+test "hearts are not led before they break" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 1
+    heartsTurn[0] = 1
+    heartsLeader[0] = 1
+    heartsHeld1Of0[1] = true
+    heartsHeld1Of0[14] = true
+  }
+  when {
+    seat1: world.state.cell.set heartsAct1Of0 play 14
+    ticks 2
+  }
+  expect {
+    heartsAct1Of0.result == -1
+    heartsBroken[0] == 0
+  }
+}
+
+// A hand of nothing but hearts leads one, and breaks them.
+test "a hand of only hearts leads one" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 1
+    heartsTurn[0] = 1
+    heartsLeader[0] = 1
+    heartsHeld1Of0[14] = true
+    heartsHeld1Of0[15] = true
+  }
+  when {
+    seat1: world.state.cell.set heartsAct1Of0 play 14
+    ticks 2
+  }
+  expect {
+    heartsAct1Of0.result == 1
+    heartsBroken[0] == 1
+    heartsLedSuit[0] == 1
+  }
+}
+
+// The hand's first trick opens with the two of clubs and nothing else.
+test "the first trick opens with the two of clubs" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 0
+    heartsTurn[0] = 1
+    heartsLeader[0] = 1
+    heartsHeld1Of0[27] = true
+    heartsHeld1Of0[28] = true
+  }
+  when {
+    seat1: world.state.cell.set heartsAct1Of0 play 28
+    ticks 2
+  }
+  expect {
+    heartsAct1Of0.result == -1
+    count(heartsTrickOf0) == 0
+  }
+}
+
+// A card picked to pass can be taken back while the picks are open.
+test "a pick is taken back" {
+  given {
+    heartsStage[0] = 3
+    heartsPassBy[0] = 1
+    heartsHeld1Of0[5] = true
+    heartsHand1Of0[5] = true
+  }
+  when {
+    seat1: world.state.cell.set heartsAct1Of0 pass 5
+    ticks 2
+    seat1: world.state.cell.set heartsAct1Of0 pass 5
+    ticks 2
+  }
+  expect {
+    heartsAct1Of0.result == 1
+    heartsAct1Of0.taken == 2
+    heartsHeld1Of0[5] == 1
+    count(heartsPass1Of0) == 0
+    count(heartsTray1Of0) == 0
+    heartsPicks1[0] == 0
+    heartsPicked[0] == 0
+  }
+}
+
+// A seat taking all 26 points gives 26 to every other seat instead.
+test "a seat taking every point shoots the moon" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 13
+    heartsRound1[0] = 26
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    heartsStage[0] == 5
+    heartsMoon[0] == 1
+    heartsScore1[0] == 0
+    heartsScore2[0] == 26
+    heartsScore3[0] == 26
+    heartsScore4[0] == 26
+  }
+}
+
+// The hand that takes a seat to the target ends the match, won by every seat tied lowest.
+test "the match ends at the target and the lowest scores win" {
+  given {
+    heartsStage[0] = 4
+    heartsTrickNo[0] = 13
+    heartsScore1[0] = 90
+    heartsRound1[0] = 13
+    heartsScore2[0] = 20
+    heartsScore3[0] = 40
+    heartsRound3[0] = 13
+    heartsScore4[0] = 20
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    heartsStage[0] == 6
+    heartsScore1[0] == 103
+    heartsWinners[0] == 10
+  }
+}

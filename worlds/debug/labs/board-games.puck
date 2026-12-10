@@ -34,7 +34,6 @@ import "../../standard/skies"
 import "../../standard/inputs"
 import "../../standard/visitors"
 import "../../gallery/game-stations"
-import "../../games/chess-types"
 import "lab-kit"
 
 metadata {

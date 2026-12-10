@@ -531,8 +531,8 @@ with the same tick.
 
 ### The chess opponent
 
-A game station's holodeck chess ([`worlds/games/chess-station.puck`](../../../worlds/games/chess-station.puck), over the rules library
-[`worlds/games/chess.puck`](../../../worlds/games/chess.puck),
+A game station's holodeck chess ([`worlds/standard/games/chess/station.puck`](../../../worlds/standard/games/chess/station.puck), over the rules library
+[`worlds/standard/games/chess/rules.puck`](../../../worlds/standard/games/chess/rules.puck),
 [notes](../../../worlds/gallery/game-station.md)) plays the side whose chair stands empty, Black against a person in the near chair. Its `aiSide` slot chooses the computer's side from the console:
 
 ```text

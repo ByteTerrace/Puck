@@ -431,10 +431,10 @@ template gameStationPlacement(station, index) {
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
+      surface: 0.02
       engage: tabletopEngagement(
         pitch: 62,
         margin: 0.12,
-        surface: 0.02,
         seats: [
           { yawDegrees: 180, setback: gameStationChairSetback }
           { yawDegrees: 0, setback: gameStationChairSetback }

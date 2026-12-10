@@ -30,73 +30,112 @@ public static class WorldTabletopFrame {
     private static readonly FixedQ4816 MaximumRayParameter = FixedQ4816.FromInteger(value: 4096L);
     private static readonly FixedQ4816 Half = FixedQ4816.FromDouble(value: 0.5);
     private static readonly Puck.Abstractions.CodeDerivedTable<CompiledTopology, Footprint> Footprints = new();
-    // Each definition's engageable boards by placement id: the placement, its authored engagement and its topology's
-    // anchor. A placement's frame can be bound to live state, so what depends on it (the scaled engagement and the
+    // Each definition's boards by placement id: the placement, its board facet and its topology's anchor. A placement's
+    // frame can be bound to live state, so what depends on it (the scaled engagement and playing surface and the
     // anchored topology) is held per board beside the frames it was found at, the same key
     // WorldTopologyCompilation.Find holds its anchored compile under, and found again when either moves.
     private static readonly WorldDocumentDerivedTable<Dictionary<string, Tabletop>> Tabletops = new();
 
-    private sealed class Tabletop(WorldPlacement placement, WorldTabletopEngage authored, WorldPlacement? anchor) {
+    private sealed class Tabletop(WorldPlacement placement, WorldPlacement? anchor) {
         public WorldPlacement Placement { get; } = placement;
-        public WorldTabletopEngage Authored { get; } = authored;
         public WorldPlacement? Anchor { get; } = (ReferenceEquals(objA: anchor, objB: placement) ? null : anchor);
         public Found? Last;
     }
-    private sealed record Found(CompiledPlacementFrame Frame, CompiledPlacementFrame AnchorFrame, WorldTabletopEngage Engage, CompiledTopology Topology);
+    private sealed record Found(CompiledPlacementFrame Frame, CompiledPlacementFrame AnchorFrame, WorldTabletopEngage? Engage, double Surface, CompiledTopology Topology);
 
     // A class, so the weak table can hold it against its topology.
     private sealed record Footprint(FixedAabb Box);
 
-    /// <summary>Finds the tabletop a placement carries: its board facet's engagement and its anchored topology.</summary>
+    /// <summary>Finds the tabletop a placement carries: its board facet's engagement, its playing surface and its
+    /// anchored topology.</summary>
     /// <param name="definition">The document.</param>
     /// <param name="placementId">The placement's id.</param>
     /// <param name="engage">The board's engagement, when found.</param>
+    /// <param name="surface">The board's playing surface, in world units above its topology's origin, when found.</param>
     /// <param name="topology">The board's anchored topology, when found.</param>
     /// <returns><see langword="true"/> when the placement exists, carries a board facet with an engagement, and its
     /// topology compiles.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
-    public static bool TryFind(WorldDefinition definition, string placementId, out WorldTabletopEngage engage, out CompiledTopology topology) {
+    public static bool TryFind(WorldDefinition definition, string placementId, out WorldTabletopEngage engage, out double surface, out CompiledTopology topology) {
+        if (TryResolve(definition: definition, found: out var found, placementId: placementId) && (found.Engage is { } engaged)) {
+            engage = engaged;
+            surface = found.Surface;
+            topology = found.Topology;
+
+            return true;
+        }
+
+        engage = null!;
+        surface = 0d;
+        topology = null!;
+
+        return false;
+    }
+    /// <summary>Finds the board a placement carries, whether or not a seat may sit at it: its playing surface and its
+    /// anchored topology, which a pointer ray picks a cell on (<see cref="TryPointerCell"/>).</summary>
+    /// <param name="definition">The document.</param>
+    /// <param name="placementId">The placement's id.</param>
+    /// <param name="surface">The board's playing surface, in world units above its topology's origin, when found.</param>
+    /// <param name="topology">The board's anchored topology, when found.</param>
+    /// <returns><see langword="true"/> when the placement exists, carries a board facet, and its topology compiles.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static bool TryFindBoard(WorldDefinition definition, string placementId, out double surface, out CompiledTopology topology) {
+        if (TryResolve(definition: definition, found: out var found, placementId: placementId)) {
+            surface = found.Surface;
+            topology = found.Topology;
+
+            return true;
+        }
+
+        surface = 0d;
+        topology = null!;
+
+        return false;
+    }
+    private static bool TryResolve(WorldDefinition definition, string placementId, out Found found) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         if (
             (placementId is not null) &&
-            Tabletops.GetValue(definition: definition, derive: static held => Engageable(definition: held)).TryGetValue(key: placementId, value: out var table)
+            Tabletops.GetValue(definition: definition, derive: static held => Boards(definition: held)).TryGetValue(key: placementId, value: out var table)
         ) {
             var frame = WorldDefinitionRows.ResolvedFrame(definition, table.Placement);
             var anchorFrame = ((table.Anchor is { } anchor) ? WorldDefinitionRows.ResolvedFrame(definition, anchor) : frame);
 
             if ((Volatile.Read(location: ref table.Last) is { } last) && (last.Frame == frame) && (last.AnchorFrame == anchorFrame)) {
-                engage = last.Engage;
-                topology = last.Topology;
+                found = last;
 
                 return true;
             }
             if (WorldTopologyCompilation.Find(definition: definition, name: table.Placement.Board!.Topology) is { } compiled) {
-                var found = table.Authored;
+                var board = table.Placement.Board;
                 var scale = frame.Scale;
 
-                engage = ((scale == 1f) ? found : found with { Radius = found.Radius * scale, Margin = found.Margin * scale, Surface = found.Surface * scale });
-                topology = compiled;
-                Volatile.Write(location: ref table.Last, value: new Found(AnchorFrame: anchorFrame, Engage: engage, Frame: frame, Topology: compiled));
+                found = new Found(
+                    AnchorFrame: anchorFrame,
+                    Engage: (((board.Engage is { } authored) && (scale != 1f)) ? authored with { Radius = authored.Radius * scale, Margin = authored.Margin * scale } : board.Engage),
+                    Frame: frame,
+                    Surface: (board.Surface * scale),
+                    Topology: compiled
+                );
+                Volatile.Write(location: ref table.Last, value: found);
 
                 return true;
             }
         }
 
-        engage = null!;
-        topology = null!;
+        found = null!;
 
         return false;
     }
-    // The placements carrying a board facet with an engagement, the first row of an id winning as FindPlacement finds it.
-    private static Dictionary<string, Tabletop> Engageable(WorldDefinition definition) {
+    // The placements carrying a board facet, the first row of an id winning as FindPlacement finds it.
+    private static Dictionary<string, Tabletop> Boards(WorldDefinition definition) {
         var tables = new Dictionary<string, Tabletop>(comparer: StringComparer.Ordinal);
 
         foreach (var placement in definition.Placements) {
-            if ((placement?.Id is { } id) && (placement.Board is { Engage: { } engage } board)) {
+            if ((placement?.Id is { } id) && (placement.Board is { } board)) {
                 _ = tables.TryAdd(key: id, value: new Tabletop(
                     anchor: WorldTopologyCompilation.FindAnchor(definition: definition, topologyName: board.Topology),
-                    authored: engage,
                     placement: placement
                 ));
             }
