@@ -762,6 +762,29 @@ eases a named camera's boom as it eases a seat's, so the shot trails a move;
 `ridingCamera` in `worlds/standard/camera.puck` authors the pattern, and the
 camera-operator lab (`worlds/debug/labs/camera-operator.puck`) proves it.
 
+**A shared screen frames a group by an exact fit, never by a mean.** Fighters on
+one screen are unplayable once one of them leaves it, and the mean distance of a
+group from its centroid says nothing about its outermost member: one body far
+from three clustered ones barely moves it. A group anchor therefore publishes
+each active member's bounding sphere (its collider's girth at its live scale
+standing on its position), and the `fitGroup` camera op asks the caller for the
+smallest distance along the view axis the program chose at which every sphere,
+widened by an authored margin, lies inside the frustum at the view's own aspect;
+past an authored farthest distance the lens opens instead, up to an authored
+widest. Both are closed form: a sphere lies inside a side of the frustum when its
+lateral offset plus its radius over the cosine of the side's half angle fits
+within the half angle's tangent times its depth, which is one bound on the
+distance per side per member, and sliding the aim point across the view to the
+group's middle moves two opposite sides' bounds by plus and minus the slide, so
+the best slide is half their difference. The frame opens at once and closes at an
+authored fraction of its size per second, so it neither leaves a member outside
+nor pumps; the distance is always solved against the slide the frame actually
+shows. The program keeps choosing the orientation, so a fixed heading keeps the
+screen's directions the same for every player. The frame is presentation only
+(`SdfCameraGroupFramer`, applied by `WorldNamedCameraFramer` from the one
+`WorldGroupAnchors` resolve of the frame); the standard's `groupCamera` authors it
+and the group-framing lab (`worlds/debug/labs/group-framing.puck`) proves it.
+
 ## Tabletop
 
 **The game station is the table, and its board is a holodeck** (the owner's

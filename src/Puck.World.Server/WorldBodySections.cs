@@ -84,6 +84,7 @@ public readonly partial record struct BodyPoseSection(
 /// <param name="GroundNormal">The unit normal of the walkable ground the body stood on when its last contact phase
 /// ended, or zero when it stood on none.</param>
 /// <param name="GroundLine">The line the body is drawn along over a run of steps.</param>
+/// <param name="Strike">The strike the body holds, with its clock and the bodies it has met.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionSection(
     [WireSent] FixedVector3 PlanarVelocity,
@@ -137,7 +138,8 @@ public readonly partial record struct BodyMotionSection(
     [WireSent] FixedVector3 TetherAnchorPointOrLocalOffset,
     [WireSent] BodyKinematicsWitness Kinematics,
     [WireSent] FixedVector3 GroundNormal,
-    [WireSent] BodyGroundLine GroundLine
+    [WireSent] BodyGroundLine GroundLine,
+    [WireSent] WorldBodyStrike Strike
 ) : IContinuationSection<BodyMotionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Motion;

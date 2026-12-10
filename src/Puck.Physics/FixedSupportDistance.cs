@@ -2,8 +2,9 @@ using Puck.Maths;
 
 namespace Puck.Physics;
 
-/// <summary>How far a body may descend along its up axis before one collider first comes within the contact skin of
-/// it: the support distance a ground snap lands by (<see cref="FixedStepUp.TrySnap{TStep}"/>), read from the collider's
+/// <summary>How far a body volume may travel in a straight line before one collider first comes within the contact skin
+/// of it: the support distance a ground snap lands by (<see cref="FixedStepUp.TrySnap{TStep}"/>, a descent along the
+/// body's up) and the first touch a strike meets a body by (<see cref="FixedStrikeContact"/>), read from the collider's
 /// own push query rather than searched for with whole sweeps.</summary>
 /// <remarks>
 /// <para><b>Convex colliders.</b> Every kind but <see cref="FixedStaticColliderKind.Field"/> is convex, as is every body
@@ -74,21 +75,43 @@ public static class FixedSupportDistance {
         }
     }
 
-    // Newton from below on the convex separation: see the type's remarks.
+    // A descent is a travel against the up axis.
     private static bool TryAdvance(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, FixedQ4816 skin, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
-        descent = FixedQ4816.Zero;
+        in FixedBodyColliderVolume volume, FixedQ4816 skin, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) =>
+        TryTravel(collider: in collider, direction: -up, distance: out descent, orientation: in orientation, position: position,
+            reach: reach, skin: skin, volume: in volume);
+    /// <summary>Finds the least travel along <paramref name="direction"/>, within <paramref name="reach"/>, at which a
+    /// body volume first comes within <paramref name="skin"/> of a convex collider: Newton from below on the convex
+    /// separation (the type's remarks), so the answer never passes the first touching travel.</summary>
+    /// <param name="collider">The collider, of any kind but <see cref="FixedStaticColliderKind.Field"/>.</param>
+    /// <param name="position">The body's position before the travel.</param>
+    /// <param name="orientation">The body's orientation, held through the travel.</param>
+    /// <param name="volume">The body-local volume.</param>
+    /// <param name="skin">The contact skin, in metres, at least zero.</param>
+    /// <param name="direction">The unit direction the volume travels along.</param>
+    /// <param name="reach">The greatest travel searched, in metres, at least zero.</param>
+    /// <param name="distance">The travel at which the volume first comes within the skin: zero when it already is, and
+    /// never past the touching travel.</param>
+    /// <returns><see langword="true"/> when the collider is met within the reach.</returns>
+    /// <remarks>A curved feature closes within <see cref="ConvexSteps"/> steps; a search that spends them all answers the
+    /// travel it reached, still short of the touch. Every step is one push query, counted by
+    /// <see cref="FixedStaticContactWork"/>.</remarks>
+    public static bool TryTravel(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
+        in FixedBodyColliderVolume volume, FixedQ4816 skin, FixedVector3 direction, FixedQ4816 reach, out FixedQ4816 distance) {
+        // The separation falls along the travel at the rate its normal meets the direction travelled against.
+        var up = -direction;
 
+        distance = FixedQ4816.Zero;
         for (var step = 0; (step < ConvexSteps); step++) {
-            var padded = ((skin + (reach - descent)) + PaddingSlack);
-            var pushes = collider.TryGetPush(orientation: in orientation, position: (position - (up * descent)), push: out var push,
+            var padded = ((skin + (reach - distance)) + PaddingSlack);
+            var pushes = collider.TryGetPush(orientation: in orientation, position: (position - (up * distance)), push: out var push,
                 skin: padded, uncertain: out _, volume: in volume);
 
             FixedStaticContactWork.Process.CountQuery(pushed: pushes);
             if (!pushes) {
                 return false;
             }
-            // The separation is the padded skin less the penetration; what lies over the skin is still to descend.
+            // The separation is the padded skin less the penetration; what lies over the skin is still to travel.
             var gap = ((padded - push.Penetration) - skin);
 
             if (gap <= FixedQ4816.Zero) {
@@ -101,8 +124,8 @@ public static class FixedSupportDistance {
             }
             var advance = (gap / rate);
 
-            descent += advance;
-            if (descent > reach) {
+            distance += advance;
+            if (distance > reach) {
                 return false;
             }
             if (advance <= Converged) {

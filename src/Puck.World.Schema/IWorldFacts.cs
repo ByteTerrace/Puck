@@ -117,6 +117,10 @@ public interface IWorldFacts : IFacet {
     /// <param name="operand">The operand.</param>
     /// <returns>The fact; absent when no contact event is bound.</returns>
     Fact Read(ContactOperand operand);
+    /// <summary>Returns one facet of the strike meeting a <c>strikes()</c> sweep bound to <c>$each</c>.</summary>
+    /// <param name="operand">The operand.</param>
+    /// <returns>The fact; absent when no meeting is bound.</returns>
+    Fact Read(StrikeOperand operand);
     /// <summary>Returns the body a tag-row walk chooses: the nearest tagged body, or a target query's pick.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>

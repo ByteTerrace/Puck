@@ -11,9 +11,9 @@ public interface IWorldCameraProgramRig : ISdfCameraRig {
     /// <summary>Gets or sets the live look sample folded into an interactive program's orbit, in radians. Inert on a
     /// program compiled non-interactive (a named camera renders its authored angles unchanged).</summary>
     SdfCameraLook Look { get; set; }
-    /// <summary>Gets or sets the group spread an authored <see cref="WorldCameraProgramOp.Offset.SpreadPullback"/>
-    /// widens by. Inert for a program authoring no pullback.</summary>
-    float Spread { get; set; }
+    /// <summary>Gets the group fit the last resolved program reported (<see cref="WorldCameraProgramOp.FitGroup"/>), or
+    /// <see langword="null"/> when it authors none. The caller applies it (<see cref="SdfCameraGroupFramer"/>).</summary>
+    SdfCameraGroupFit? Fit { get; }
     /// <summary>Gets or sets the reads a bound operand keyed <c>$body</c> (<see cref="StateBinding.BodyKey"/>) resolves
     /// through, bound to the body the program frames, such as a seat framing's own body; <see langword="null"/> reads
     /// every operand through the mirror alone, where such a key names no body and reads its fallback.</summary>
@@ -205,12 +205,11 @@ public static class WorldCameraRigCompiler {
         }
     }
 
-    // One per-frame scalar slot's source: the authored binding whose mirror slot it reads (null for none), or the
-    // group-spread widening an offset op's pullback applies. Exactly one arm is live per slot.
-    // A bound or keyed operand, read through the mirror each frame; an angle's keys turn along the shorter arc. Every
-    // operand the document binds or keys names its field (WorldValueFields) and site, and is mapped into the field's
-    // domain as it is read, so no value a row strays to or a key blends to reaches the evaluator outside it.
-    private readonly record struct ScalarSource(BindableScalar? Value, float Fallback, float SpreadPullback, bool IsAngle = false, WorldValueField? Field = null, WorldValueSite Site = default);
+    // One per-frame scalar slot's source: a bound or keyed operand, read through the mirror each frame; an angle's keys turn
+    // along the shorter arc. Every operand the document binds or keys names its field (WorldValueFields) and site, and is
+    // mapped into the field's domain as it is read, so no value a row strays to or a key blends to reaches the evaluator
+    // outside it.
+    private readonly record struct ScalarSource(BindableScalar Value, float Fallback, bool IsAngle = false, WorldValueField? Field = null, WorldValueSite Site = default);
     // One per-frame subject slot's source — an authored subject other than the program's own reference pose. A subject
     // naming a drawn thing carries the anchor it resolves through; a bound point names the scalar slots its three axes
     // read, which Refresh fills before it places the subject.
@@ -246,7 +245,6 @@ public static class WorldCameraRigCompiler {
                 Field: field,
                 IsAngle: true,
                 Site: site,
-                SpreadPullback: 0f,
                 Value: scalar
             ));
 
@@ -268,30 +266,11 @@ public static class WorldCameraRigCompiler {
                 Fallback: fallback,
                 Field: field,
                 Site: site,
-                SpreadPullback: 0f,
                 Value: scalar
             ));
 
             return SdfCameraScalar.FromSlot(
                 fallback: fallback,
-                slot: slot
-            );
-        }
-        private SdfCameraScalar SpreadScale(float pullback) {
-            if (pullback == 0f) {
-                return SdfCameraScalar.FromLiteral(value: 1f);
-            }
-
-            var slot = ScalarSources.Count;
-
-            ScalarSources.Add(item: new ScalarSource(
-                Fallback: 1f,
-                SpreadPullback: pullback,
-                Value: null
-            ));
-
-            return SdfCameraScalar.FromSlot(
-                fallback: 1f,
                 slot: slot
             );
         }
@@ -326,7 +305,6 @@ public static class WorldCameraRigCompiler {
                 Fallback: 0f,
                 Field: field,
                 Site: site,
-                SpreadPullback: 0f,
                 Value: scalar
             ));
 
@@ -361,10 +339,20 @@ public static class WorldCameraRigCompiler {
                         break;
                     case WorldCameraProgramOp.Offset offset:
                         operations.Add(item: new SdfCameraOp.Offset(
-                            Scale: SpreadScale(pullback: offset.SpreadPullback),
                             Value: offset.Value.Value,
                             WorldAxes: offset.WorldAxes
                         ));
+
+                        break;
+                    case WorldCameraProgramOp.FitGroup fitGroup:
+                        operations.Add(item: new SdfCameraOp.FitGroup(Value: new SdfCameraGroupFit(
+                            CloseRate: (fitGroup.CloseRate ?? 0f),
+                            Centre: fitGroup.Centre,
+                            Margin: fitGroup.Margin,
+                            MaximumDistance: (fitGroup.MaximumDistance ?? float.PositiveInfinity),
+                            MaximumFieldOfView: (fitGroup.MaximumFieldOfView ?? 0f),
+                            MinimumDistance: fitGroup.MinimumDistance
+                        )));
 
                         break;
                     case WorldCameraProgramOp.FirstPerson firstPerson:
@@ -635,7 +623,7 @@ public static class WorldCameraRigCompiler {
             get => m_rig.Look;
             set => m_rig.Look = value;
         }
-        public float Spread { get; set; }
+        public SdfCameraGroupFit? Fit => m_rig.Fit;
         public WorldStateLease? Reads { get; set; }
         public WorldAnchorResolver Anchors { get; set; }
         public SdfCameraClearance? Clearance => m_rig.Clearance;
@@ -663,22 +651,18 @@ public static class WorldCameraRigCompiler {
             for (var index = 0; (index < m_scalarSources.Count); index++) {
                 var source = m_scalarSources[index];
 
-                scalars[index] = ((source.Value is { } value)
-                    ? ((source.Field is { } field)
-                        ? m_domains.Resolve(
-                            fallback: source.Fallback,
-                            field: field,
-                            mirror: m_mirror,
-                            scalar: in value,
-                            site: source.Site,
-                            value: Read(source: in source, value: in value)
-                        )
-                        : Read(source: in source, value: in value))
-                    : (1f + (source.SpreadPullback * MathF.Max(
-                        x: Spread,
-                        y: 0f
-                    )))
-                );
+                var value = source.Value;
+
+                scalars[index] = ((source.Field is { } field)
+                    ? m_domains.Resolve(
+                        fallback: source.Fallback,
+                        field: field,
+                        mirror: m_mirror,
+                        scalar: in value,
+                        site: source.Site,
+                        value: Read(source: in source, value: in value)
+                    )
+                    : Read(source: in source, value: in value));
             }
 
             var subjects = m_rig.Subjects;

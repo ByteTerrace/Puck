@@ -603,6 +603,9 @@ public sealed partial class WorldBody {
                 );
                 MarkDurableDirty(slot: instruction.StateSlot);
                 break;
+            case BodyMotionOp.Strike:
+                StartStrike(strike: instruction.Strike!.Value);
+                break;
             case BodyMotionOp.Designate:
                 var subject = scratch.EffectTargets.Resolve(target: instruction.Target);
                 if (
@@ -669,6 +672,7 @@ public sealed partial class WorldBody {
         // velocity later in the program), so turn, planar shaping, and a medium's vertical lane cannot disagree on
         // which row governed the same tick.
         scratch.GoverningShapingRow = ResolveGoverningShapingRow(intent: in intent);
+        AdvanceStrike(stepTicks: stepTicks);
 
         for (var phase = 0; (phase < m_bodyMotionProgram.Phases.Length); phase++) {
             foreach (var op in m_bodyMotionProgram.Phases[phase]) {

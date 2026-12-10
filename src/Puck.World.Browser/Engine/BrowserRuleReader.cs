@@ -253,6 +253,11 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
         operand: nameof(ContactOperand),
         fact: Fact.Absent(kind: operand.ValueKind)
     );
+    // No bodies step here, so no strike meets one and no `strikes()` sweep binds a meeting.
+    Fact IWorldFacts.Read(StrikeOperand operand) => Record(
+        operand: nameof(StrikeOperand),
+        fact: Fact.Absent(kind: operand.ValueKind)
+    );
     Fact IWorldFacts.Read(IdentityRecordOperand operand) => Record(
         operand: nameof(IdentityRecordOperand),
         fact: Fact.Absent(kind: operand.ValueKind)

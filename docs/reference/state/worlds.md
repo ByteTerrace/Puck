@@ -202,7 +202,30 @@ Puck.World extends the rule compiler the way any host does (see
   application onto screen 0, captured or mirrored, and `0` otherwise or for no
   live body; a screen index the document declares no screen at is refused with
   `WorldRuleRefusal.EngagedMalformed`. The debug world's `brick-pick-up` rule
-  reads it to have the Moth pick up the brick she plays. Its key family answers `$pair:`. Its effect arms cover body motion and
+  reads it to have the Moth pick up the brick she plays.
+  `forEach: strikes()` sweeps the tick's strike meetings: a kit action's
+  `strike(name:, radius:, from:, to:, activeSeconds:, startupSeconds:, arc:,
+  yawDegrees:, curve:)` effect starts a strike the body holds (one at a time, a
+  new one replacing it), and the authority's strike stage, after the bodies'
+  step and before the rules, reports where each strike's sphere first meets
+  another body, rigid props included, each body once
+  ([strikes](../physics.md#strikes)). Every meeting of a tick is taken against
+  the poses before any rule writes, so two bodies striking each other in one
+  tick both report, and the sweep binds them in the order striker, strike name,
+  struck body. `strike(each, striker)` and `strike(each, struck)` read the two
+  bodies' indices, `strike(each, tick)` the tick, `strike(each, time)` the
+  fraction of it at the first touch, `strike(each, angle)` the signed degrees
+  from the struck body's facing to where it was met (0 from the front, positive
+  from its left, 180 from behind), `strike(each, speed)` the strike's speed
+  relative to the struck body in metres a second, and `strike(each, name, jab)`
+  `1` when the meeting's strike is named `jab` (a name no kit's action starts is
+  refused). Inside the sweep, `strike:striker` and `strike:struck` are body
+  references (`applyRigidImpulse(key: strike:struck, headingKey:
+  strike:striker, …)` throws a struck prop along the striker's facing), and an
+  effect's `key: strike(each, struck)` names the body as `bodyIndex` does (a
+  `planarImpulse` pushing the struck body). A misspelt read, reference or sweep
+  is refused with `WorldRuleRefusal.StrikeMalformed`; `worlds/debug/labs/strikes.puck`
+  proves each. Its key family answers `$pair:`. Its effect arms cover body motion and
   impulses (`setVerticalVelocity`, `scaleVerticalVelocity`, `planarImpulse`,
   `applyRigidImpulse`), `startTimer`, `designate`, `emitCue`,
   `pose` and `poseCell`, `paintField`, placement and HUD panel upserts and

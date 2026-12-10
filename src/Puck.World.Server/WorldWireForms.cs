@@ -16,6 +16,7 @@ using Puck.World.Server;
 [assembly: WireLeaf(typeof(IntentSource), typeof(WorldWireCodec), nameof(WorldWireCodec.WriteIntentSource), nameof(WorldWireCodec.ReadIntentSource), nameof(WorldWireCodec.IntentSourceSize), 1)]
 [assembly: WireLeaf(typeof(Principal), typeof(WorldAuthorityCheckpointCodec), nameof(WorldAuthorityCheckpointCodec.WriteCheckpointPrincipal), nameof(WorldAuthorityCheckpointCodec.ReadCheckpointPrincipal), nameof(WorldAuthorityCheckpointCodec.CheckpointPrincipalSize), 1)]
 [assembly: WireLeaf(typeof(WorldTimedBodyMove), typeof(WorldTimedBodyMove), nameof(WorldTimedBodyMove.Write), nameof(WorldTimedBodyMove.Read), nameof(WorldTimedBodyMove.Size), 1)]
+[assembly: WireLeaf(typeof(WorldBodyStrike), typeof(WorldBodyStrike), nameof(WorldBodyStrike.Write), nameof(WorldBodyStrike.Read), nameof(WorldBodyStrike.Size), 1)]
 [assembly: WireLeaf(typeof(WorldCapability), typeof(WorldGrantWire), nameof(WorldGrantWire.WriteCapability), nameof(WorldGrantWire.ReadCapability), nameof(WorldGrantWire.CapabilitySize), 1)]
 [assembly: WireLeaf(typeof(GrantSubject), typeof(WorldGrantWire), nameof(WorldGrantWire.WriteSubject), nameof(WorldGrantWire.ReadSubject), nameof(WorldGrantWire.SubjectSize), WorldGrantWire.SubjectMinimumBytes)]
 [assembly: WireLeaf(typeof(WorldIdentityProjection), typeof(WorldIdentityProjectionWire), nameof(WorldIdentityProjectionWire.Write), nameof(WorldIdentityProjectionWire.Read), nameof(WorldIdentityProjectionWire.Size), WorldIdentityProjectionWire.MinimumBytes)]

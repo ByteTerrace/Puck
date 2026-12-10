@@ -185,6 +185,16 @@ public static partial class BodyActionSpecFactory {
             Target: add.Target,
             StateName: add.State.Spelling
         ),
+            WorldEffect.Strike strike => new CompiledBodyInstruction(
+                Operation: BodyMotionOp.Strike,
+                Value: default,
+                Direction: default,
+                DurationTicks: 0UL,
+                StateSlot: -1,
+                Strike: (WorldBodyEffects.TryLowerStrike(effect: strike, reason: out var strikeReason, strike: out var lowered)
+                    ? lowered
+                    : throw new InvalidOperationException(message: $"Action '{actionName}': {strikeReason}."))
+            ),
             WorldEffect.StartTimer timer => new CompiledBodyInstruction(
             Operation: BodyMotionOp.StartTimer,
             Value: default,
