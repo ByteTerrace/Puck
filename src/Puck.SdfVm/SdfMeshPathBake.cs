@@ -592,8 +592,11 @@ public sealed partial class SdfMeshPathBake {
     // group by its first instance in the lines and listings that report it (NameOf); null for a host that names none.
     private ISdfPickMap? m_picks;
     // The field m_program derives, counted: it moves when the bake adopts a program that does not share the held one's
-    // field (SdfProgram.SharesField), and only then. A group's checkpoint keys name the field they were taken from by this
-    // count (CheckpointKeys.Field), never by the program, so keys held by many groups pin no program's tables.
+    // field (SdfProgram.SharesField), and only then. Each group records the count its instructions were last placed under
+    // (Group.FieldCount): a group a program's change set leaves untouched keeps its count, since its instructions stand at
+    // the same instance ordinals in the program adopted, and so do its checkpoint keys (CheckpointKeys.Field), its
+    // projected evaluator and the pool work queued for it. Keys name the field by this count, never by the program, so
+    // keys held by many groups pin no program's tables.
     private long m_field;
 
     // Under the gate: holds a program, moving the field count when its field is not the held one's. A program that
@@ -601,8 +604,14 @@ public sealed partial class SdfMeshPathBake {
     private void Adopt(SdfProgram program) {
         if (!program.SharesField(other: m_program)) { Volatile.Write(location: ref m_field, value: (m_field + 1L)); }
         if ((m_program is not null) && !ReferenceEquals(objA: program, objB: m_program) && m_finishedOnce) { Volatile.Write(location: ref m_awaiting, value: 1); }
-        Demand.Hide(instances: program.Instances);
+        Demand.Hide(cores: program.SolidCores);
         SdfProgram.Exchange(held: ref m_program, next: program);
+    }
+    // Records that a group's instructions stand where the held program puts them (Group.FieldCount): a group not yet placed
+    // takes the held field's count, and a group a restart keeps from the program before takes it again (`renew`). Under
+    // the gate.
+    private void PlaceField(Group group, bool renew = false) {
+        if (renew || (group.FieldCount < 0L)) { group.FieldCount = Volatile.Read(location: ref m_field); }
     }
     // Whether every group of a program has once been done (Prioritize), so a later program is an edit rather than the
     // boot's own; and whether the bake owes an author the bakes of the edit or reload since (Adopt) until they have landed.
@@ -615,19 +624,20 @@ public sealed partial class SdfMeshPathBake {
     /// holes until it lands, so the author and the player wait on it as on an edit; ordinary streaming in play is not
     /// awaited. Read from any thread.</summary>
     public bool Awaited => (((Volatile.Read(location: ref m_awaiting) != 0) || !Volatile.Read(location: ref m_finishedOnce)) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
-    // A claim on the program the bake meshes, for pool work that reads it outside the gate, while its field is still the
-    // one the work was queued for; null once the bake adopted another field or was retired. The caller releases it.
-    private SdfProgram? ClaimProgram(long field) {
+    // A claim on the program the bake meshes, for pool work of a group that reads it outside the gate, while the group's
+    // instructions still stand where they stood when the work was queued (Group.FieldCount); null once a program moved
+    // them or the bake was retired. The caller releases it.
+    private SdfProgram? ClaimProgram(Group group, long field) {
         using (EnterGate(site: BakeGate.Read)) {
-            return (((m_program is { } program) && (Volatile.Read(location: ref m_field) == field) && program.TryAcquire()) ? program : null);
+            return (((m_program is { } program) && (group.FieldCount == field) && program.TryAcquire()) ? program : null);
         }
     }
 
     // The baked sampled set the groups were planned at (SdfSampledSet.Baked): a frame carrying another resamples the groups
     // that read a moved field.
     private SdfSampledSet m_sampled = SdfSampledSet.Empty;
-    // The indices, ascending, of the groups whose geometry reads a frame input (SdfMeshInputs): a sampled field or an
-    // operand, the only groups a moved input can touch; and how many of them read an operand, which every frame visits.
+    // The indices of the groups whose geometry reads a frame input (SdfMeshInputs): a sampled field or an operand, the
+    // only groups a moved input can touch; and how many of them read an operand, which every frame visits.
     // Which groups read one is the program's (a group planned again at an index holds the same instances), so Restart, the
     // one writer of a program's group list, rebuilds it (ListReaders).
     private readonly List<int> m_inputReaders = [];
@@ -642,6 +652,11 @@ public sealed partial class SdfMeshPathBake {
     private long m_preparedFrames;
     private long m_restarts;
     private long m_restartGroups;
+    // The programs adopted for the changes their deltas named (Restart with a change set), the groups those adoptions
+    // planned and placed, and the groups they left standing untouched.
+    private long m_adoptions;
+    private long m_adoptPlaced;
+    private long m_adoptKept;
     private long m_resamples;
     private long m_resampleGroups;
     private long m_operandReplans;
@@ -1014,9 +1029,13 @@ public sealed partial class SdfMeshPathBake {
             if (!ReferenceEquals(objA: frame.Program, objB: m_program) && frame.Program.SharesField(other: m_program)) {
                 Adopt(program: frame.Program);
             }
+            // A new program whose delta names what it changes from the held one is adopted for those changes alone; a lost
+            // mesh, another plan distance or pending kernels restart every group.
             if (!ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision) || replanned || KernelIdentityPending) {
+                var whole = ((Library.LostRevision != m_lostRevision) || replanned || KernelIdentityPending);
+
                 m_lostRevision = Library.LostRevision;
-                Restart(frame: frame);
+                Restart(changes: (whole ? null : ChangesFrom(delta: frame.ProgramDelta, program: frame.Program)), frame: frame);
             } else if (!ReferenceEquals(objA: frame.Sampled.Baked, objB: m_sampled) || (m_operandReaders > 0)) {
                 Revisit(frame: frame);
             }
@@ -2038,39 +2057,71 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // The groups PlanAhead planned, for the program and far distance it planned them at.
-    private (SdfProgram Program, float FarDistance, DynamicTransform[] Transforms, List<Group> Groups)? m_prepared;
+    // The groups PlanAhead planned, for the program and far distance it planned them at: every group of the program, or,
+    // where `From` names the program the bake held, the groups the change set from it reaches (Reached).
+    private (SdfProgram Program, SdfProgram? From, float FarDistance, DynamicTransform[] Transforms, List<Group> Groups)? m_prepared;
 
     /// <summary>Plans a program's groups (<see cref="SdfMeshBakeGroup.Plan{T}"/>) as soon as a build finishes it, on the
     /// build's thread, at the dynamic transforms it was emitted under, and takes from the library the meshes it holds of
     /// their geometry, renumbering any whose materials moved, so the frame that first draws the program restarts the bake
     /// without planning it or renumbering its meshes. That restart plans again at its own transforms only the groups it
     /// cannot keep from the program before whose box or geometry read a transform (<see cref="SdfMeshBakeGroup.Refresh{T}"/>).
-    /// The plan holds for the first restart of that program at that far distance; any other restart plans whole.</summary>
+    /// Where <paramref name="delta"/> names what the program changes from the one the bake holds
+    /// (<see cref="SdfProgramDelta.TryChangesFrom"/>), only the groups those changes reach are planned, so a build costs
+    /// what it changed. The plan holds for the first restart of that program at that far distance from that held program;
+    /// any other restart plans for itself.</summary>
     /// <param name="program">The program the build finished.</param>
     /// <param name="transforms">The dynamic transforms the program was emitted under, which no other thread writes
     /// while this runs.</param>
     /// <param name="farDistance">The far distance of the frames the program was emitted for.</param>
+    /// <param name="delta">The delta from the program built before, or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> or <paramref name="transforms"/> is
     /// <see langword="null"/>.</exception>
-    public void PlanAhead(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, float farDistance) {
+    public void PlanAhead(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, float farDistance, SdfProgramDelta? delta = null) {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: transforms);
 
         var planned = Stopwatch.GetTimestamp();
         // What the groups the bake holds stand at, as values the frame's thread left them: a group whose shape none of
         // them draws arrives and plans its floor first, as the restart that adopts this plan decides from the same groups.
+        // A change set from the held program reads only the groups it reaches, and the instances their plan visits.
         HeldTiers held;
+        SdfProgram? from = null;
+        List<int>? instances = null;
+        var world = false;
 
-        using (EnterGate(site: BakeGate.Read)) { held = new HeldTiers(groups: m_groups); }
+        using (EnterGate(site: BakeGate.Read)) {
+            if (ChangesFrom(delta: delta, program: program) is { } changes) {
+                from = m_program;
+                var reached = Reached(changes: changes, from: from!, slots: out var slots, to: program);
 
-        var groups = SdfMeshBakeGroup.Plan(
-            create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-            farDistance: farDistance,
-            program: program,
-            tier: KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, copies: false, transforms: transforms), held: held),
-            transforms: transforms
-        );
+                instances = ChangedInstances(changes: changes, slots: slots, to: program);
+                world = changes.World;
+                held = new HeldTiers(groups: reached.Select(selector: index => m_groups[index]));
+            } else {
+                held = new HeldTiers(groups: m_groups);
+            }
+        }
+
+        var tier = KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, copies: false, transforms: transforms), held: held);
+        var groups = ((instances is null)
+            ? SdfMeshBakeGroup.Plan(
+                create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
+                farDistance: farDistance,
+                program: program,
+                tier: tier,
+                transforms: transforms
+            )
+            : SdfMeshBakeGroup.PlanInstances(
+                create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
+                farDistance: farDistance,
+                instances: instances,
+                program: program,
+                sampled: program.Sampled,
+                tier: tier,
+                transforms: transforms,
+                world: world
+            ));
 
         var identity = Identity.Value;
         var snapshot = new DynamicTransform[transforms.Count];
@@ -2084,7 +2135,7 @@ public sealed partial class SdfMeshPathBake {
         }
 
         using (EnterGate(site: BakeGate.Read)) {
-            m_prepared = (program, farDistance, snapshot, groups);
+            m_prepared = (program, from, farDistance, snapshot, groups);
             m_planMilliseconds = Stopwatch.GetElapsedTime(startingTimestamp: planned).TotalMilliseconds;
         }
     }
@@ -2116,6 +2167,7 @@ public sealed partial class SdfMeshPathBake {
         m_allResident = false;
         m_floorRevision++;
         group.Owner = this;
+        PlaceField(group: group);
         if (!ReferenceEquals(objA: displaced, objB: group)) {
             group.InheritLive(from: displaced);
             if (displaced.Successor is { } successor) {
@@ -2142,27 +2194,50 @@ public sealed partial class SdfMeshPathBake {
         m_doneThrough = Math.Min(val1: m_doneThrough, val2: index);
         m_stillThrough = Math.Min(val1: m_stillThrough, val2: index);
     }
-    // Starts the bake of a new program: one group per dynamic slot and per run of static instances baked together (one rigid
-    // copy), each starting at the coarse lattice over its bounding box. The meshes of the previous groups keep drawing until
-    // each new mesh lands. A frame of the same program whose frame inputs moved plans their readers again instead (Revisit).
-    private void Restart(SdfFrame frame) {
+    // Adopts a new program: one group per dynamic slot and per run of static instances baked together (one rigid copy),
+    // each starting at the coarse lattice over its bounding box, the meshes of the groups it replaces drawing until each
+    // new mesh lands. Given the change set that leads from the program the bake holds (ChangesFrom), it plans and places
+    // only the groups the change set reaches (Reached), in their places, and every other group stands as it is, with its
+    // bake, rungs, rank and draws, at no cost of its own; without one, every group is planned and placed: the whole
+    // restart is the change set that reaches every place. A frame of the same program whose frame inputs moved plans
+    // their readers again instead (Revisit).
+    //
+    // Invariant: a group the change set does not reach reads nothing that differs between the two programs. Its instances'
+    // instructions, materials, slots, bounds and step scales, and the instructions no instance owns, are the same at the
+    // same ordinals (SdfProgramChanges); its static run never crosses a segment, since bake unions are relocated per
+    // segment; its object key's head lies in its own segment (SdfMeshObjectKeys.HeadOf); and the sampled handles and glyph
+    // inputs it reads are the ones Localizes requires to stand. Enforced by SdfProgramChanges.Between, the one place a
+    // change set is made, and ChangesFrom, the one door by which one reaches the bake. Where it stops: a shape naming a
+    // material of another segment's seat, which nothing refuses, keeps the glass and shadow flags its plan read.
+    private void Restart(SdfFrame frame, SdfProgramChanges? changes) {
         var restarted = Stopwatch.GetTimestamp();
-        var previous = new Predecessors(groups: [.. m_groups]);
         var identity = Identity;
         m_planIdentity = identity;
         var program = frame.Program;
+        var from = m_program;
         var sampled = frame.Sampled.Baked;
-        var (plan, preparedTransforms) = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && (prepared.FarDistance == frame.PlanDistance))
+        // The places the program may change, ascending: every place, or those the change set reaches, and the slots whose
+        // groups it reaches.
+        List<int>? reached = null;
+        HashSet<int>? slots = null;
+
+        if (changes is not null) {
+            reached = Reached(changes: changes, from: from!, slots: out var reachedSlots, to: program);
+            slots = reachedSlots;
+        }
+
+        var previous = new Predecessors(groups: ((reached is null) ? [.. m_groups] : reached.ConvertAll(converter: index => m_groups[index])));
+        var (plan, preparedTransforms) = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && ReferenceEquals(objA: prepared.From, objB: ((reached is null) ? null : from)) && (prepared.FarDistance == frame.PlanDistance))
             ? (prepared.Groups, prepared.Transforms)
             : (null, null));
+        var planWhole = ((plan is null) && (reached is null));
+        // The first details the places' groups owed before they leave them: groups outside the places keep theirs.
+        var owedBefore = previous.All.Count(predicate: static old => old.FirstDetailOwed);
 
         m_allResident = false;
         Adopt(program: program);
-        m_sampled = sampled;
-        m_groups.Clear();
-        TouchAll();
-        m_doneThrough = 0;
-        m_stillThrough = 0;
+        // A restart that keeps the rest leaves the sampled set to Revisit, which plans its readers again (below).
+        if (reached is null) { m_sampled = sampled; }
         // A slice samples one program and set: a new one takes every lattice again.
         m_slice?.Reset();
         // Read before the rungs being filled stand down below: such a rung stands at its group's own tier.
@@ -2170,14 +2245,13 @@ public sealed partial class SdfMeshPathBake {
 
         // A successor waits on a group of the previous program; this program's plan is made at the frame's set already.
         foreach (var old in previous.All) {
-            old.Successor = null;
+            DropSuccessor(group: old);
             // A rung being filled that this program keeps is the tier its plan asks: it lands as any replacement does.
             old.Fill = false;
         }
-        m_successors = 0;
 
         // A new program takes the plan a build already made off the frame's thread (PlanAhead), with each group this restart
-        // cannot keep that read the transforms or a moved field planned again at the frame's; otherwise the whole plan.
+        // cannot keep that read the transforms or a moved field planned again at the frame's; otherwise its own plan.
         var tiers = KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, transforms: frame.DynamicTransforms), held: held);
 
         if (plan is not null) {
@@ -2197,20 +2271,49 @@ public sealed partial class SdfMeshPathBake {
                 tier: tiers,
                 transforms: frame.DynamicTransforms
             );
-            m_groups.Plan(groups: plan);
-        } else {
-            m_groups.Plan(groups: SdfMeshBakeGroup.Plan(
+        } else if (reached is null) {
+            plan = SdfMeshBakeGroup.Plan(
                 create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
                 farDistance: frame.PlanDistance,
                 program: program,
                 sampled: sampled,
                 tier: tiers,
                 transforms: frame.DynamicTransforms
-            ));
+            );
+        } else {
+            plan = SdfMeshBakeGroup.PlanInstances(
+                create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
+                farDistance: frame.PlanDistance,
+                instances: ChangedInstances(changes: changes!, slots: slots!, to: program),
+                program: program,
+                sampled: sampled,
+                tier: tiers,
+                transforms: frame.DynamicTransforms,
+                world: changes!.World
+            );
         }
         m_prepared = null;
-        m_restarts++;
-        m_restartGroups += m_groups.Count;
+
+        // The place each planned group takes, and the places a group the list moved now stands at.
+        int[] places;
+        List<int>? moved = null;
+
+        if (reached is null) {
+            m_groups.Clear();
+            TouchAll();
+            m_doneThrough = 0;
+            m_stillThrough = 0;
+            m_successors = 0;
+            m_groups.Plan(groups: plan);
+            places = [.. Enumerable.Range(start: 0, count: plan.Count)];
+            m_restarts++;
+            m_restartGroups += plan.Count;
+        } else {
+            places = Stage(moved: out moved, olds: previous.All, plan: plan, reached: reached);
+            m_adoptions++;
+            m_adoptPlaced += plan.Count;
+            m_adoptKept += (m_groups.Count - plan.Count);
+        }
         Span<long> marks = stackalloc long[(RestartSteps.Length + 1)];
 
         marks[0] = restarted;
@@ -2219,42 +2322,190 @@ public sealed partial class SdfMeshPathBake {
         // A program rebuilt with a group's instructions unchanged keeps that group, its bake and any lattice in flight; only
         // a group whose geometry moved bakes again (Place).
         var started = new PlaceCounts();
-        // The group of this bake baking each geometry, which every later group of that geometry waits on (Follow).
+        // The group of this bake baking each geometry, which every later group of that geometry waits on (Follow); a
+        // group of a geometry a group outside the places bakes joins that bake through the library (Start).
         var leaders = new Dictionary<SdfMeshGeometry, Group>();
         // Each planned group takes the place of what its part or shape held before (Predecessors), so instances or slots
         // that came or went before it change nothing it draws.
-        var shapes = new HashSet<UInt128>(capacity: m_groups.Count);
+        var shapes = new HashSet<UInt128>(capacity: plan.Count);
 
-        for (var index = 0; (index < m_groups.Count); index++) { _ = shapes.Add(item: m_groups[index].Shape); }
-        for (var index = 0; (index < m_groups.Count); index++) {
+        foreach (var group in plan) { _ = shapes.Add(item: group.Shape); }
+        foreach (var index in places) {
             _ = Place(group: m_groups[index], identity: identity.Value, index: index, leaders: leaders, old: previous.Of(group: m_groups[index], planned: shapes), started: ref started);
         }
         marks[2] = Stopwatch.GetTimestamp();
         // A previous group this program does not keep is retired: its queued work is dropped (TakeWork).
-        var planned = new HashSet<Group>(collection: m_groups, comparer: ReferenceEqualityComparer.Instance);
+        var placed = new HashSet<Group>(capacity: places.Length, comparer: ReferenceEqualityComparer.Instance);
+        List<Group>? retired = null;
 
+        foreach (var index in places) { _ = placed.Add(item: m_groups[index]); }
         foreach (var old in previous.All) {
-            if (!planned.Contains(item: old)) { m_retiredGroups.Add(item: old); old.Retired = true; }
+            if (placed.Contains(item: old)) { continue; }
+            m_retiredGroups.Add(item: old);
+            old.Retired = true;
+            (retired ??= []).Add(item: old);
         }
-        ForgetRungKeys(shapes: shapes);
-        ListReaders();
-        ListKeepers();
+        ForgetRungKeys(retired: ((reached is null) ? null : (retired ?? [])), shapes: shapes);
+        ListReaders(indices: ((reached is null) ? null : [.. places, .. (moved ?? [])]));
+        // The groups a restart keeps hold their floors; a group the change set leaves untouched stands in the list as it is.
+        if (reached is null) { ListKeepers(); }
         marks[3] = Stopwatch.GetTimestamp();
-        BeginOrphans(indices: null, started: ref started);
-        m_firstDetailsOwed = m_groups.Count(predicate: static group => group.FirstDetailOwed);
+        BeginOrphans(indices: ((reached is null) ? null : OrphanPlaces(places: places, retired: retired)), started: ref started);
+
+        var owedAfter = 0;
+
+        foreach (var index in places) { owedAfter += (m_groups[index].FirstDetailOwed ? 1 : 0); }
+        m_firstDetailsOwed = ((reached is null) ? owedAfter : Math.Max(val1: 0, val2: ((m_firstDetailsOwed - owedBefore) + owedAfter)));
         marks[4] = Stopwatch.GetTimestamp();
-        Prioritize(whole: true);
+        if (reached is null) {
+            Prioritize(whole: true);
+        } else {
+            // A restart ranks the groups it plans before its first take; the rest keep their ranks.
+            var measured = (Demand.Count > 0);
+
+            foreach (var index in places) { _ = Prioritized(group: m_groups[index], measured: measured); }
+        }
         marks[5] = Stopwatch.GetTimestamp();
-        BeginAccounts(cause: "program", fresh: true, instances: program.Instances.Count, restarted: restarted, started: started);
+        BeginAccounts(cause: "program", fresh: (reached is null), instances: program.Instances.Count, restarted: restarted, started: started);
+        // The groups the change set left untouched were planned at the sampled set the bake held: a frame carrying another
+        // plans the readers whose snapshots it moved again, as any frame of a held program does.
+        if ((reached is not null) && !ReferenceEquals(objA: sampled, objB: m_sampled)) { Revisit(frame: frame); }
         marks[6] = Stopwatch.GetTimestamp();
         m_restartMilliseconds = Stopwatch.GetElapsedTime(startingTimestamp: restarted).TotalMilliseconds;
-        Puck.Abstractions.LongSteps.Note(marks: marks, steps: RestartSteps, source: "Puck.SdfVm", tag: ((plan is null) ? "[sdf.bake] long restart planned whole" : "[sdf.bake] long restart"), countName: "groups", count: m_groups.Count);
+        Puck.Abstractions.LongSteps.Note(marks: marks, steps: RestartSteps, source: "Puck.SdfVm", tag: ((reached is not null) ? "[sdf.bake] long adoption of changes" : (planWhole ? "[sdf.bake] long restart planned whole" : "[sdf.bake] long restart")), countName: "groups", count: places.Length);
     }
 
     // The steps a long restart's diagnostic line names, in the order Restart runs them: planning the program's groups
-    // (the whole plan, or the groups a plan made ahead cannot keep), placing each over what its shape held, retiring and
-    // listing, starting the groups nothing leads, ranking them, and opening the accounts.
+    // (the whole plan, the groups a change set reaches, or the groups a plan made ahead cannot keep), placing each over what
+    // its shape held, retiring and listing, starting the groups nothing leads, ranking them, and opening the accounts.
     private static readonly string[] RestartSteps = ["plan", "place", "list", "orphans", "prioritize", "accounts"];
+
+    // The change set that leads from the program the bake holds to `program` (SdfProgramDelta.TryChangesFrom), when the
+    // two programs agree in what a group outside it reads (Localizes); null otherwise, which restarts every group. Under the
+    // gate.
+    private SdfProgramChanges? ChangesFrom(SdfProgramDelta? delta, SdfProgram program) =>
+        (((m_program is { } held) && !ReferenceEquals(objA: held, objB: program) && (delta is not null) && ReferenceEquals(objA: delta.To, objB: program) &&
+          delta.TryChangesFrom(changes: out var changes, program: held) && Localizes(from: held, to: program)) ? changes : null);
+    // Whether two programs agree in what a group reads of a program beside its own instances (SdfProgramChanges): the glyph
+    // atlas and stroke a glyph's geometry is keyed by, and the sampled field at every handle, which a sampled instruction's
+    // words and a displaced group's draw name.
+    private static bool Localizes(SdfProgram from, SdfProgram to) {
+        if ((from.GlyphAtlas != to.GlyphAtlas) || !from.GlyphStroke.Equals(obj: to.GlyphStroke) || (from.BakedSampledFields != to.BakedSampledFields) || (from.SampledFields.Count != to.SampledFields.Count)) { return false; }
+        for (var handle = 0; (handle < from.SampledFields.Count); handle++) {
+            if (!ReferenceEquals(objA: from.SampledFields[handle], objB: to.SampledFields[handle])) { return false; }
+        }
+        return true;
+    }
+    // The places, ascending, whose groups a change set reaches (Restart's invariant): each static group whose run begins at
+    // a changed ordinal (a run never crosses a segment, so it lies wholly inside the changes or wholly outside), each group
+    // of an instance baked separately at a changed ordinal, the group of each slot a changed dynamic instance rides in either
+    // program (those slots go in `slots`), and the world group where the instructions no instance owns may differ. It
+    // costs the changed ordinals and the groups reached, never the program. Under the gate.
+    private List<int> Reached(SdfProgramChanges changes, SdfProgram from, SdfProgram to, out HashSet<int> slots) {
+        var places = new HashSet<int>();
+
+        slots = [];
+        foreach (var (first, end) in changes.Instances) {
+            for (var ordinal = first; (ordinal < end); ordinal++) {
+                for (var index = m_groups.FirstOf(dynamic: false, key: ordinal); (index >= 0); index = m_groups.NextOf(index: index)) { _ = places.Add(item: index); }
+                ReachDynamic(ordinal: ordinal, places: places, program: from, slots: slots);
+                ReachDynamic(ordinal: ordinal, places: places, program: to, slots: slots);
+            }
+        }
+        foreach (var slot in slots) {
+            for (var index = m_groups.FirstOf(dynamic: true, key: slot); (index >= 0); index = m_groups.NextOf(index: index)) {
+                if (m_groups[index].Selector == slot) { _ = places.Add(item: index); }
+            }
+        }
+        if (changes.World) {
+            for (var index = m_groups.FirstOf(dynamic: false, key: -1); (index >= 0); index = m_groups.NextOf(index: index)) {
+                if (m_groups[index].IsWorld) { _ = places.Add(item: index); }
+            }
+        }
+        var sorted = new List<int>(collection: places);
+
+        sorted.Sort();
+        return sorted;
+    }
+    // Reaches the group a program's dynamic instance at a changed ordinal belongs to: its slot's, into `slots`, or its own
+    // where it bakes separately.
+    private void ReachDynamic(SdfProgram program, int ordinal, HashSet<int> places, HashSet<int> slots) {
+        if ((ordinal >= program.Instances.Count) || (program.Instances[ordinal] is not { IsDynamic: true } instance)) { return; }
+        if (!instance.BakesSeparately) {
+            _ = slots.Add(item: instance.Slot);
+            return;
+        }
+        for (var index = m_groups.FirstOf(dynamic: true, key: instance.Slot); (index >= 0); index = m_groups.NextOf(index: index)) {
+            if (m_groups[index].Selector == -(ordinal + 1)) { _ = places.Add(item: index); }
+        }
+    }
+    // The instances of `to` a plan of a change set visits, ascending, each group's whole: every ordinal of a changed range the
+    // program holds, and every instance outside the changes riding a slot whose group the changes reach (Reached), which is
+    // the same instance in both programs, so that slot's group is planned whole. Under the gate.
+    private List<int> ChangedInstances(SdfProgramChanges changes, HashSet<int> slots, SdfProgram to) {
+        var instances = new List<int>();
+
+        foreach (var (first, end) in changes.Instances) {
+            for (var ordinal = first; (ordinal < Math.Min(val1: end, val2: to.Instances.Count)); ordinal++) { instances.Add(item: ordinal); }
+        }
+        foreach (var slot in slots) {
+            for (var index = m_groups.FirstOf(dynamic: true, key: slot); (index >= 0); index = m_groups.NextOf(index: index)) {
+                if (m_groups[index].Selector != slot) { continue; }
+                foreach (var ordinal in m_groups[index].InstanceIndices) {
+                    if (!changes.TouchesInstances(end: (ordinal + 1), first: ordinal)) { instances.Add(item: ordinal); }
+                }
+            }
+        }
+        instances.Sort();
+        return instances;
+    }
+    // Takes the reached places' groups out of the list and leaves the plan's groups unlisted in their places, lowest first,
+    // as Clear and Plan leave a whole plan: a plan of fewer groups gives the highest places back, each filled by the list's
+    // last group (GroupList.RemoveAt), and one of more appends the rest. Returns the place of each planned group, in plan
+    // order, and the places a group moved into. Each group taken out leaves the frame's holes and is touched, so the
+    // dresser lets its rows go unless a place takes it back. Under the gate.
+    private int[] Stage(List<int> reached, List<Group> plan, List<Group> olds, out List<int> moved) {
+        moved = [];
+        for (var at = (reached.Count - 1); (at >= plan.Count); at--) {
+            var hole = reached[at];
+
+            if (m_groups.RemoveAt(index: hole) is not null) {
+                moved.Add(item: hole);
+                m_doneThrough = Math.Min(val1: m_doneThrough, val2: hole);
+                m_stillThrough = Math.Min(val1: m_stillThrough, val2: hole);
+            }
+        }
+        var places = new int[plan.Count];
+
+        for (var at = 0; (at < plan.Count); at++) {
+            if (at < reached.Count) {
+                places[at] = reached[at];
+                m_groups.Stage(index: reached[at], planned: plan[at]);
+            } else {
+                places[at] = m_groups.Count;
+                m_groups.Plan(groups: [plan[at]]);
+            }
+        }
+        m_doneThrough = Math.Min(val1: m_doneThrough, val2: m_groups.Count);
+        m_stillThrough = Math.Min(val1: m_stillThrough, val2: m_groups.Count);
+        foreach (var old in olds) {
+            CountHoles(group: old, listed: false);
+            Touch(group: old);
+        }
+        return places;
+    }
+    // The places a restart that keeps the rest starts orphans among: its own, and each follower of a group it retired.
+    private static List<int> OrphanPlaces(int[] places, List<Group>? retired) {
+        var orphans = new List<int>(collection: places);
+
+        foreach (var leader in (retired ?? [])) {
+            if (leader.Followers is not { } followers) { continue; }
+            for (var at = 0; (at < followers.Count); at++) {
+                if (followers[at] is { Listed: true } follower && ReferenceEquals(objA: follower.Leader, objB: leader)) { orphans.Add(item: follower.Index); }
+            }
+        }
+        return orphans;
+    }
     // Starts each successor whose group has landed in that group's place (Revisit): the landed mesh draws until the
     // successor's lands.
     private void Promote(SdfFrame frame) {
@@ -2352,7 +2603,10 @@ public sealed partial class SdfMeshPathBake {
             // A group kept mid-bake carries on under the new program: its checkpoints are keyed again under it, so the
             // stages and lattices still to come are kept where a later bake of this program looks. Its sealed geometry,
             // and so its mesh, is the same under either program, as the library's key says.
-            if (!old.Done && (old.Checkpoints is { Samples.Store: var store } keys) && (keys.Field != m_field)) { KeyCheckpoints(old, store); }
+            if (old.FieldCount != m_field) {
+                PlaceField(group: old, renew: true);
+                if (!old.Done && (old.Checkpoints is { Samples.Store: var store })) { KeyCheckpoints(old, store); }
+            }
             Replace(group: old, index: index);
             if (!old.Done && (old.Leader is null) && (old.Replaces is null)) { _ = leaders.TryAdd(key: old.Sealed, value: old); }
             return false;
@@ -2362,6 +2616,7 @@ public sealed partial class SdfMeshPathBake {
         // renumbered mesh, no landing.
         if ((old is not null) && Shifts(group: group, identity: identity, old: old) && old.TryShift(materials: group.MaterialOrder)) {
             old.AdoptSampled(planned: group);
+            PlaceField(group: old, renew: true);
             Replace(group: old, index: index);
             return true;
         }
@@ -2387,6 +2642,7 @@ public sealed partial class SdfMeshPathBake {
             old.Renumber(materials: group.MaterialOrder, mesh: renumber);
             old.AdoptSampled(planned: group);
             old.ResidentAt = 0;
+            PlaceField(group: old, renew: true);
             Replace(group: old, index: index);
             return true;
         }
@@ -3606,7 +3862,7 @@ public sealed partial class SdfMeshPathBake {
     // every shape that can win at a point of the box. Where it stops: the CPU field is the render reading of the group's
     // admitted-subtree projection used by the bounds, so a group whose GPU field the CPU cannot see samples every point.
     private (int Decided, int Walks) DecideMaterials(Group group, int points) {
-        if (!group.TryGetProjectedEvaluator(field: Volatile.Read(location: ref m_field), evaluator: out var evaluator) || (evaluator is null)) { return (0, 0); }
+        if (!group.TryGetProjectedEvaluator(field: group.FieldCount, evaluator: out var evaluator) || (evaluator is null)) { return (0, 0); }
 
         var cell = group.DiagnosticCell;
         var side = (MaterialBoxCells * VectorFunctions.MinComponent(value: cell));
@@ -4144,6 +4400,11 @@ public sealed partial class SdfMeshPathBake {
         }
         // The index the group stands at in its bake's group list (GroupList.Set), which breaks ties among equal ranks.
         public int Index { get; set; }
+        // The count of the field (m_field) the group's instructions were last placed under, -1 before it is placed
+        // (PlaceField): written on the frame's thread under the gate, read by the pool work queued for the group.
+        public long FieldCount { get => Volatile.Read(location: ref m_fieldCount); set => Volatile.Write(location: ref m_fieldCount, value: value); }
+
+        private long m_fieldCount = -1L;
 
         private bool m_contouring;
         private bool m_done;

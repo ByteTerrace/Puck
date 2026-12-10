@@ -760,21 +760,24 @@ public sealed class SdfMeshDemand {
     // The solid cores of the program the demand serves (Hide), each of which hides the boxes behind it from a framed point.
     private SdfSolidCore[] m_cores = [];
 
-    /// <summary>Takes the solid cores a program's instances carry (<see cref="SdfInstanceRange.Core"/>): from then on a
+    /// <summary>Takes the solid cores a program's instances carry (<see cref="SdfInstanceRange.Core"/>), as the program found
+    /// them where it was built, so taking a program costs its cores and never its instances: from then on a
     /// framed demand point refuses a box a core hides from it as it refuses a box past its frustum, so the box's tier is
     /// what no point demands, and its slack toward that point is how far the point may move with the box still
     /// hidden.</summary>
-    /// <param name="instances">The program's instances.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="instances"/> is <see langword="null"/>.</exception>
-    public void Hide(IReadOnlyList<SdfInstanceRange> instances) {
-        ArgumentNullException.ThrowIfNull(argument: instances);
+    /// <param name="cores">The program's distinct cores (<see cref="SdfProgram.SolidCores"/>).</param>
+    /// <exception cref="ArgumentNullException"><paramref name="cores"/> is <see langword="null"/>.</exception>
+    public void Hide(IReadOnlyList<SdfSolidCore> cores) {
+        ArgumentNullException.ThrowIfNull(argument: cores);
 
-        var cores = new List<SdfSolidCore>();
+        var held = Volatile.Read(location: ref m_cores);
 
-        foreach (var instance in instances) {
-            if ((instance.Core is { } core) && !cores.Contains(item: core)) { cores.Add(item: core); }
+        if (held.Length == cores.Count) {
+            var same = true;
+
+            for (var index = 0; (same && (index < held.Length)); index++) { same = (held[index] == cores[index]); }
+            if (same) { return; }
         }
-        if (System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: cores).SequenceEqual(other: Volatile.Read(location: ref m_cores))) { return; }
         Volatile.Write(location: ref m_cores, value: [.. cores]);
     }
     // Reads a box against every point into a read, a vector of points at a time.

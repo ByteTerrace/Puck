@@ -195,9 +195,17 @@ public sealed partial class SdfMeshPathBake {
     }
     private readonly Dictionary<UInt128, RungKeys> m_rungKeys = [];
 
-    // Forgets the rung keys of every shape a new program no longer plans.
-    private void ForgetRungKeys(HashSet<UInt128> shapes) {
+    // Forgets the rung keys of every shape a new program no longer plans: with `retired`, the groups a restart that keeps
+    // the rest retired, those of their shapes its plan holds none of (a group it left standing may still hold one, whose
+    // keys a retier plans again: the memo is a cache).
+    private void ForgetRungKeys(HashSet<UInt128> shapes, List<Group>? retired = null) {
         if (m_rungKeys.Count == 0) { return; }
+        if (retired is not null) {
+            foreach (var group in retired) {
+                if (!shapes.Contains(item: group.Shape)) { _ = m_rungKeys.Remove(key: group.Shape); }
+            }
+            return;
+        }
         foreach (var shape in m_rungKeys.Keys) {
             if (!shapes.Contains(item: shape)) { _ = m_rungKeys.Remove(key: shape); }
         }

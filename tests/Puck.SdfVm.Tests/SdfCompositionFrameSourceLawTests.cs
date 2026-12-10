@@ -196,7 +196,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
 
         public void Close() => m_open.Reset();
         public void Open() => m_open.Set();
-        public void Hold(SdfProgram program, IReadOnlyList<DynamicTransform> transforms) {
+        public void Hold(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, SdfProgramDelta? delta) {
             if (!m_open.Wait(timeout: TimeSpan.FromSeconds(value: 30))) {
                 TimedOut = true;
             }

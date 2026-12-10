@@ -15,6 +15,18 @@ public sealed partial class SdfProgram {
     // reach a later soft blend or field edit, including one that consumes the candidate's enclosing scope.
     private static bool[] FindMagnitudeReaders(Span<SdfInstruction> instructions) {
         var readers = new bool[instructions.Length];
+
+        _ = WalkMagnitudeReaders(instructions: instructions, readers: readers);
+        return readers;
+    }
+    // Whether a balanced run of instructions reads the magnitude of what stands before it at its outermost depth: a soft
+    // blend or a field edit there, or a soft pop of a scope. Where it does, every hard shape before the run in a program
+    // reads magnitude too, so it takes no step scale (FindMagnitudeReaders): a segment that does decides the shape step
+    // scales of every segment linked before it (SdfProgramChanges.Between).
+    internal static bool ReadsOuterMagnitude(ReadOnlySpan<SdfInstruction> instructions) => WalkMagnitudeReaders(instructions: instructions, readers: []);
+    // The one walk both read: marks each shape whose magnitude a later instruction reads into `readers` (none when it is
+    // empty) and returns whether the outermost depth reads magnitude from the run's start.
+    private static bool WalkMagnitudeReaders(ReadOnlySpan<SdfInstruction> instructions, Span<bool> readers) {
         Span<bool> readsMagnitude = stackalloc bool[SdfProgramBuilder.MaxFieldScopeDepth + 1];
         var depth = 0;
         readsMagnitude[0] = false;
@@ -32,7 +44,7 @@ public sealed partial class SdfProgram {
                 if (action == SdfCompositionLipschitzAction.PopField) {
                     readsMagnitude[depth + 1] = readsMagnitude[depth];
                     depth++;
-                } else {
+                } else if (!readers.IsEmpty) {
                     readers[index] = readsMagnitude[depth];
                 }
             } else if ((SdfOpRoles.Of(op: instruction.Op) == SdfOpRole.Field) &&
@@ -41,6 +53,6 @@ public sealed partial class SdfProgram {
             }
         }
 
-        return readers;
+        return readsMagnitude[0];
     }
 }

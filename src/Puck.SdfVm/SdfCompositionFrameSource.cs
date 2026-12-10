@@ -154,7 +154,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private SdfProgramDelta? m_programDelta;
     // What a background build hands the program it finished (ObserveBuilds), and the transforms the build's program was
     // emitted under, copied at the emission: one build runs at a time, so the next emission waits for this one's to finish.
-    private Action<SdfProgram, IReadOnlyList<DynamicTransform>>? m_built;
+    private Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?>? m_built;
 
     private DynamicTransform[] m_builtTransforms = [];
 
@@ -265,7 +265,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_convergence = request;
     }
     /// <inheritdoc/>
-    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) {
+    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?> built) {
         ArgumentNullException.ThrowIfNull(argument: built);
         Volatile.Write(location: ref m_built, value: built);
     }
@@ -884,7 +884,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition)), from: held, to: built)));
 
                 // A program sharing the held field already has the plans the observer made for it.
-                if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder); }
+                if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder, arg3: delta); }
                 return (built, delta);
             } catch {
                 built.Release();

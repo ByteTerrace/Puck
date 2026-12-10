@@ -236,7 +236,11 @@ public sealed partial class SdfProgram : ISdfFieldSource {
                 WorldInstructionCount += ((segmentEnd - segmentStart) + 1);
             }
         }
+        List<SdfSolidCore>? cores = null;
+        HashSet<SdfSolidCore>? seen = null;
+
         foreach (var instance in m_instances) {
+            if ((instance.Core is { } core) && (seen ??= []).Add(item: core)) { (cores ??= []).Add(item: core); }
             if (!instance.Active) { continue; }
             var length = instance.End - instance.First;
             ActiveInstanceInstructionCount += length;
@@ -245,6 +249,7 @@ public sealed partial class SdfProgram : ISdfFieldSource {
                 m_slotInstructionCounts[instance.Slot] = m_slotInstructionCounts.GetValueOrDefault(instance.Slot) + length;
             }
         }
+        SolidCores = ((cores is null) ? [] : [.. cores]);
 
         // Classify each instance ONCE: its packed radius, which PackInstances writes and InspectInstance reports, and
         // validate parked unmaskable instances eagerly at the admission door.
@@ -632,6 +637,9 @@ public sealed partial class SdfProgram : ISdfFieldSource {
     public int RequiredDynamicTransformCapacity { get; }
     /// <summary>Gets the instruction span of the segments owned by no instance.</summary>
     public int WorldInstructionCount { get; }
+    /// <summary>Gets the distinct balls certified inside the program's instances' solids (<see cref="SdfInstanceRange.Core"/>),
+    /// in instance order of first appearance; empty for none. Found once, where the program is built.</summary>
+    public IReadOnlyList<SdfSolidCore> SolidCores { get; }
     /// <summary>Gets the combined instruction spans of all active instances.</summary>
     public int ActiveInstanceInstructionCount { get; }
     private readonly Dictionary<int, int>? m_slotInstructionCounts;
