@@ -62,7 +62,7 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 /// of its kind, backend and store with no document (<see cref="HostStartProfile.AnyDocument"/>), which judges a document this
 /// machine has not measured and a start that names none.
 /// Before a profile has an observation it uses <see cref="HostLoadThresholds.DefaultPeakGb"/> and, for its private working set,
-/// <see cref="HostLoadThresholds.ResidentFraction"/> of its expected commit peak. After, a profile's expected peak in each
+/// the share of its expected commit peak <see cref="HostLoadThresholds.ResidentShareOf"/> gives. After, a profile's expected peak in each
 /// quantity comes from <see cref="HostPeakWindow"/>, which keeps the last ten observed processes of the profile. A cold
 /// bake uses the maximum, and other starts use the high percentile. The windows are shared
 /// between CLI processes under the lease root (<see cref="ObservationDirectory"/>), where the file decides: a long-lived
@@ -182,7 +182,7 @@ public sealed class HostStartTracker {
     private static HostPeaks Fallback(HostStartProfile kind, double? installedRamGb) {
         var peak = HostLoadThresholds.DefaultPeakGb(installedRamGb: installedRamGb, kind: kind);
 
-        return new(PrivateGb: peak, ResidentGb: (HostLoadThresholds.ResidentFraction * peak), WorkingSetGb: double.NaN);
+        return new(PrivateGb: peak, ResidentGb: (HostLoadThresholds.ResidentShareOf(kind: kind) * peak), WorkingSetGb: double.NaN);
     }
     // What a start is judged by when its expectation exceeds what the machine could hold with no admitted start running: the
     // lesser of that expectation and the fallback an unmeasured profile gets. Such an expectation could otherwise refuse every
@@ -320,7 +320,7 @@ public sealed class HostStartTracker {
     /// <summary>Returns the profile's expected peaks, read from the
     /// shared window first. A document this machine has not measured takes the window of its kind, backend and store
     /// (<see cref="HostStartProfile.AnyDocument"/>). Before either has an observation the private bytes are
-    /// <see cref="HostLoadThresholds.DefaultPeakGb"/>, the private working set <see cref="HostLoadThresholds.ResidentFraction"/>
+    /// <see cref="HostLoadThresholds.DefaultPeakGb"/>, the private working set <see cref="HostLoadThresholds.ResidentShareOf"/>
     /// of that, and the whole working set, which admission reports and never judges, NaN.</summary>
     /// <param name="kind">The start's profile.</param>
     /// <param name="thresholds">The thresholds of the machine the start runs on, whose installed memory holds the fallbacks

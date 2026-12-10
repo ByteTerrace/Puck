@@ -3,6 +3,10 @@
         <OutputType>Exe</OutputType>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Composition roots</PuckLayer>
+        <!-- The engine reports the content identity of the world schema it was built with (Version's schemaIdentity), and
+             the studio boots it only against a schema bundle that carries the same identity (Directory.Build.targets,
+             PuckStampWorldSchemaIdentity, which reads src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity). -->
+        <PuckWorldSchemaIdentity>true</PuckWorldSchemaIdentity>
         <!-- Microsoft.NET.Sdk.WebAssembly is the one SDK that lays out a bootable browser payload on .NET 11: it
              converts the trimmed assemblies to webcil, writes the boot configuration into _framework/dotnet.js and
              publishes the lot under publish/wwwroot/ (the directory every consumer of this engine reads: the Node

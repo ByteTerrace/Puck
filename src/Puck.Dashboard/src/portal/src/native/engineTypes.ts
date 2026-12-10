@@ -266,6 +266,18 @@ export interface InterfaceFrame {
   nodes: InterfaceNode[];
 }
 
+/** What an engine build says about itself (`Version`). */
+export interface EngineVersion {
+  /** The world document schema tag the build parses and validates against. */
+  schemaVersion: string;
+  /** The content identity of the world schema the build was built with, which a schema bundle must carry as its
+   * `x-puck.identity` for the engine to boot against it; absent from a build that carries none. */
+  schemaIdentity?: string | null;
+  engine: string;
+  /** The commit the build was made at: provenance, shown and never compared. */
+  commit: string;
+}
+
 /** The engine handle every host implementation (inline or worker) exposes identically. */
 export interface WorldEngine {
   /** Sets the font (a TrueType or OpenType file, base64) every interface surface measures and places its text in. */
@@ -288,7 +300,7 @@ export interface WorldEngine {
   tableHash(handle: string): Promise<string>;
   /** Stops a running table. */
   tableClose(handle: string): Promise<void>;
-  version(): Promise<{ schemaVersion: string; engine: string; commit: string }>;
+  version(): Promise<EngineVersion>;
   parse(json: string): Promise<ParseResult>;
   parseFragment(fragmentJson: string, hostJson: string, alias: string): Promise<ParseResult>;
   canonicalize(json: string): Promise<ParseResult>;

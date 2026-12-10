@@ -33,8 +33,11 @@ public static class SchemaCommand {
     private const string ProjectionRelativePath = "src/Puck.World.Schema/Schemas/puck.world.projection.v1.schema.json";
     private const string ReleaseProfileRelativePath = "tests/Puck.Qualification/puck.release.profile.v1.schema.json";
     private const string RenderGraphRelativePath = "src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json";
-    private const string RootRelativePath = "src/Puck.World.Schema/Schemas/puck.world.definition.v1.schema.json";
-    private const string SectionsRelativeDirectory = "src/Puck.World.Schema/Schemas/schema";
+    // The directory the world schema's files (WorldSchema.SplitSchema.Files) and their content identity
+    // (WorldSchema.IdentityFileName) are written under; the browser engine's build reads the identity from there
+    // (Directory.Build.targets, PuckStampWorldSchemaIdentity).
+    private const string SchemasRelativeDirectory = "src/Puck.World.Schema/Schemas";
+    private const string SectionsRelativeDirectory = $"{SchemasRelativeDirectory}/{WorldSchema.SectionsDirectoryName}";
     private const string SiloRelativePath = "src/Puck.World.Silo/Assets/puck.silo.configuration.v1.schema.json";
     private const string TypeScriptRelativePath = "src/Puck.Dashboard/src/portal/src/document/worldDefinition.generated.ts";
 
@@ -142,10 +145,15 @@ public static class SchemaCommand {
             path1: repositoryRoot,
             path2: SectionsRelativeDirectory
         );
+        var schemaFiles = split.Files.Select(selector: static file => new GeneratedFile(
+            RelativePath: $"{SchemasRelativeDirectory}/{file.Name}",
+            Text: file.Text
+        )).ToList();
         var files = new[] {
+            schemaFiles[0],
             new GeneratedFile(
-                RelativePath: RootRelativePath,
-                Text: WorldSchema.ToCanonicalText(node: split.Root)
+                RelativePath: $"{SchemasRelativeDirectory}/{WorldSchema.IdentityFileName}",
+                Text: (WorldSchema.IdentityOf(split: split) + "\n")
             ),
             new GeneratedFile(
                 RelativePath: ProjectionRelativePath,
@@ -201,13 +209,8 @@ public static class SchemaCommand {
                 Text: registry.Render()
             ),
         };
-        var sections = split.Sections.Select(selector: s => new GeneratedFile(
-            RelativePath: $"{SectionsRelativeDirectory}/{s.Name}.schema.json",
-            Text: WorldSchema.ToCanonicalText(node: s.Node)
-        )).Append(element: new GeneratedFile(
-            RelativePath: $"{SectionsRelativeDirectory}/{WorldSchema.CommonDefsFileName}",
-            Text: WorldSchema.ToCanonicalText(node: split.Common)
-        )).ToList();
+        // The root file leads the files above; the sections and common.schema.json follow it in split.Files.
+        var sections = schemaFiles.Skip(count: 1).ToList();
         var orphans = Orphans(sections: sections, sectionsDirectory: sectionsDirectory);
         var ok = CliGeneratedFile.WriteOrCheckAll(
             check: check,
@@ -275,6 +278,9 @@ public static class SchemaCommand {
               src/Puck.World.Schema/Schemas/puck.world.definition.v1.schema.json (the root)
               src/Puck.World.Schema/Schemas/schema/*.schema.json (one per document section, plus
                 common.schema.json for shapes more than one section references)
+              src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity (the content identity of
+                the root and section files, which the browser engine's build stamps into the engine
+                and a schema bundle carries as x-puck.identity)
               src/Puck.World.Schema/Schemas/puck.world.projection.v1.schema.json (the egress document)
               src/Puck.World.Silo/Assets/puck.silo.configuration.v1.schema.json (the silo document)
               src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json (the document

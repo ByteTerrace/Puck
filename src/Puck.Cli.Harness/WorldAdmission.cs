@@ -4,7 +4,8 @@ namespace Puck.Cli;
 /// <c>puck affected</c> and <c>puck lease heavy|gpu</c> wait on, as the World starts reach it. The harness installs it by default; <see cref="Install"/> can replace it for a test. A World process passes it inside <see cref="WorldLaunch.Admit"/> before every process a verb
 /// starts (each replica of <c>puck test --reproduce</c> and <c>--workers</c>, a sweep's legs, a canary's boots); a World
 /// booted inside this process (<c>puck bench</c>) passes it through <see cref="WaitInProcess"/>,
-/// and a heavy verb working in its own process (<c>mesh audit</c>, <c>mesh preview</c>, <c>mesh scene</c>) through
+/// and a heavy verb working in its own process or its own child processes (<c>mesh audit</c>, <c>mesh preview</c>,
+/// <c>mesh scene</c>, <c>official engine</c>) through
 /// <see cref="HoldHeavy"/>.
 /// The wait is the admission's own bounded, heartbeat-printing wait on the host's timer, never a spin, and the waiting
 /// process's own descendants and the holds of its ancestors hold back neither a heavy start's CPU wait nor a device step's
@@ -47,15 +48,18 @@ public static class WorldAdmission {
     /// <param name="document">The world a whole-world offline bake reads, whose runs are measured apart from every other
     /// document's and from a selection's (<see cref="HostStartProfile.Class"/>); <see langword="null"/> for a selection.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
+    /// <param name="reached">Reads what the hold's work reached when the hold ends, for work that runs in child processes
+    /// (<see cref="ChildProcessJob.Measured"/>); <see langword="null"/> when the work runs in this process, whose own peaks
+    /// are read. A reader that returns <see langword="null"/> could not measure the work, and the hold records nothing.</param>
     /// <returns>The hold, which the verb disposes when its work ends. While it is held the process runs below normal
     /// priority, so the work takes the cores other programs leave idle and never the ones they use, as the bake's own
-    /// workers and shader compiles do. Disposing it restores the priority and records what this process reached as an
+    /// workers and shader compiles do. Disposing it restores the priority and records what the work reached as an
     /// observation of the hold's profile (<see cref="Host.HostStartTracker.Finish(HostStartProfile, ValueTuple{int, long}, Host.HostPeaks)"/>),
     /// which no other process's tracker can, since it reads every hold but its own.</returns>
     /// <exception cref="HostAdmissionRefusedException">The machine had no headroom within the wait, or the work can never fit
     /// on it.</exception>
     /// <exception cref="TimeoutException">The lease stayed held exclusively or queued past the wait.</exception>
-    public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, string? document = null, CancellationToken cancellationToken = default) {
+    public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, string? document = null, CancellationToken cancellationToken = default, Func<Host.HostPeaks?>? reached = null) {
         var hold = HeavyLease.Unheld;
         HostStartProfile? profile = null;
 
@@ -66,7 +70,7 @@ public static class WorldAdmission {
             if (!ReferenceEquals(objA: hold, objB: HeavyLease.Unheld)) { profile = held; }
         }
 
-        return new HeavyHold(hold: hold, profile: profile, restore: LowerPriority());
+        return new HeavyHold(hold: hold, profile: profile, restore: LowerPriority(), reached: reached);
     }
     // Puts this process below normal priority, returning the class to restore, or null when it already runs that low (an
     // enclosing hold lowered it) or the host refuses the change.
@@ -83,9 +87,9 @@ public static class WorldAdmission {
             return null;
         }
     }
-    // A heavy hold: the process's priority, given back when it ends, and the lease, whose profile records this process's
-    // peaks as an observation when it ends.
-    private sealed class HeavyHold(IDisposable hold, HostStartProfile? profile, System.Diagnostics.ProcessPriorityClass? restore) : IDisposable {
+    // A heavy hold: the process's priority, given back when it ends, and the lease, whose profile records what the work
+    // reached (this process's peaks, or what the reader of its child processes says) as an observation when it ends.
+    private sealed class HeavyHold(IDisposable hold, HostStartProfile? profile, System.Diagnostics.ProcessPriorityClass? restore, Func<Host.HostPeaks?>? reached) : IDisposable {
         private int m_disposed;
 
         public void Dispose() {
@@ -93,8 +97,8 @@ public static class WorldAdmission {
             try {
                 using var process = System.Diagnostics.Process.GetCurrentProcess();
 
-                if (profile is { } observed) {
-                    Host.HostStartTracker.Session.Finish(peaks: Host.HostProbe.PeaksOf(process: process), process: (process.Id, Puck.Hosting.ProcessInspection.StartTicks(process: process)), profile: observed);
+                if ((profile is { } observed) && (((reached is null) ? Host.HostProbe.PeaksOf(process: process) : reached()) is { } peaks)) {
+                    Host.HostStartTracker.Session.Finish(peaks: peaks, process: (process.Id, Puck.Hosting.ProcessInspection.StartTicks(process: process)), profile: observed);
                 }
                 if (restore is { } priority) {
                     try { process.PriorityClass = priority; } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or PlatformNotSupportedException) { }
