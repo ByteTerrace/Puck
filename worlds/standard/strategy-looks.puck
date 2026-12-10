@@ -1,0 +1,1094 @@
+// The looks of a top-down hex strategy game: terrain tiles, units of three factions and a raider, cities, improvements
+// and the markers a player's cursor and orders draw. A module library: it hands its importers one template that expands
+// every prototype and the lists a game indexes them by, and emits no document.
+//
+//   import "../standard/strategy-looks"
+//   prototypes { strategyPrototypes(cellSize: 2) }
+//
+// A prototype is a static creation a placement deals onto a hex cell: it stands on the cell centre at the placement's
+// origin height, where y = 0 is the board the tile stands on. A tile rises from y = 0 to its top (`strategyTileTop`); a
+// unit, city or improvement is authored with its foot at y = 0 for the game to lift onto the tile it stands on; a
+// marker is a flat ring just above y = 0, lifted the same way. Everything is sized from `cellSize`, the distance
+// between neighbouring cell centres: the dimensions below are metres at the default 2 and scale with it.
+//
+// The cell lattice puts a neighbour's centre at 0, 60 and 120 degrees from +X in the XZ plane, so a tile's flat edges
+// face those six directions. A hexagonal Prism's profile is the regular polygon of `RegularVertices`, vertex k at
+// (sin(60 k), cos(60 k)) of the local XY plane: vertices at +Y and -Y, flat edges at +-X. A Prism extrudes along its
+// local Z. Standing the prism up is a turn of -90 degrees about X, which takes local Z to world +Y and local Y to world
+// -Z, and leaves local X alone, so the flat edges still face +-X and the corners +-Z, as the lattice wants. No turn
+// about Y is needed. The profile's scale is the circumradius, so a tile whose flat edges stand `inradius` from its centre
+// has circumradius inradius * 2 / sqrt(3).
+//
+// Units face -Z, the creation's forward.
+
+import "styles"
+
+// The height every walkable tile's top stands at, in metres at a cell size of 2, so one layer of units, cities and
+// improvements stands at one height over the whole board. Ocean lies lower; terrain relief is dressing that rises from
+// this top near a tile's rim and leaves a disc round its centre clear and flat.
+let strategyPlayTop = 0.2
+
+// The terrains in the order of the game's terrain codes, their ids and the heights their tops stand at in metres at a
+// cell size of 2 (`strategyTileTop` scales one to another cell size).
+let strategyTerrains = [
+  "strategy-tile-ocean"
+  "strategy-tile-coast"
+  "strategy-tile-grass"
+  "strategy-tile-forest"
+  "strategy-tile-hills"
+  "strategy-tile-mountain"
+  "strategy-tile-desert"
+]
+let strategyTileTops = [
+  0.08, strategyPlayTop, strategyPlayTop, strategyPlayTop, strategyPlayTop, strategyPlayTop, strategyPlayTop
+]
+function strategyTileTop(terrain, cellSize = 2) = strategyTileTops[terrain] * cellSize / 2
+
+let strategyUnitTypes = ["settler", "worker", "warrior", "archer"]
+// An improvement's code is its index here plus one: 0 is none.
+let strategyImprovements = ["farm", "camp", "quarry", "tower"]
+let strategyMarks = ["hover", "selected", "move", "attack"]
+
+// The three factions in the order of the game's faction codes less one, and the neutral raider. `color` is the faction's
+// own colour, which its unit bases, banners, city roofs and territory ring take; the rest is the palette of its body.
+let strategyFactionLooks = [
+  {
+    name: "moth"
+    color: "#E9A23A"
+    light: "#F8EBC8"
+    bodyA: "#F6E7C6"
+    bodyB: "#E8A33A"
+    wing: "#F9D48C"
+    eye: "#3A2618"
+    glow: 0
+    roughness: 0.95
+    specular: 0.02
+  }
+  {
+    name: "beetle"
+    color: "#6C8E3C"
+    light: "#B7D26B"
+    bodyA: "#4F7F2E"
+    bodyB: "#26331A"
+    wing: "#8FB04E"
+    eye: "#F2F0C4"
+    glow: 0
+    roughness: 0.18
+    specular: 0.6
+  }
+  {
+    name: "wasp"
+    color: "#C62B35"
+    light: "#F0DC7A"
+    bodyA: "#C62B35"
+    bodyB: "#17121A"
+    wing: "#DDEBF3"
+    eye: "#F5E27A"
+    glow: 0
+    roughness: 0.6
+    specular: 0.1
+  }
+]
+let strategyRaider = {
+  name: "raider"
+  color: "#3C3345"
+  light: "#5E4C6B"
+  bodyA: "#4D3C60"
+  bodyB: "#241D2B"
+  wing: "#6D5A80"
+  eye: "#FF7A3C"
+  glow: 12
+  roughness: 0.9
+  specular: 0.03
+}
+
+// The share of the cell a tile's flat edges stand out to (0.47 of `cellSize`, in half-cells: the cell's inradius is 1),
+// which leaves a thin dark seam between neighbours. A tile's circumradius is its inradius * 2 / sqrt(3).
+let strategyInradius = 0.94
+function strategyCircum(k, inradius) = inradius * k * 2 / squareRoot(3)
+
+let strategyTimberColor = "#8A5E34"
+// How bright a marker glows, in nits: a marker is lit as a held cursor, not as the board.
+let strategyMarkGlow = 30
+
+function strategyRow(color, roughness = 0.85, specular = 0.04, wrap = 0.4) = celMaterial(
+  { color: color, roughness: roughness, specular: specular, wrap: wrap },
+  celStyle
+)
+function strategyMarkRow(color, glow) = { color: color, roughness: 0.5, specular: 0.05, emissive: glow }
+
+// A regular hexagonal slab between heights `y0` and `y1`, its corners `r` from the centre and its flat edges facing
+// the six neighbour directions (see the top of this file).
+template strategyHex(name, material, y0, y1, r, rounding = 0, blend = "Union") {
+  shape Prism name {
+    blend: blend
+    material: material
+    position [0, (y0 + y1) / 2, 0]
+    rotation: rotate([1, 0, 0], -90)
+    scale [r, r, (y1 - y0) / 2]
+    profile {
+      kind: "Polygon"
+      sides: 6
+    }
+    rounding: rounding
+  }
+}
+
+// The slab every tile stands on: material 0 up to `top - cap`, then a cap of material 1 whose edge is rounded. With a
+// `rim` material the cap is that rim, and inside it, `rimWidth` in from the tile's edge, material 1 stands a hair
+// proud: a shore or a bright lip round the water.
+template strategyTileBody(k, top, cap, rim = -1, rimWidth = 0.1) {
+  let r = strategyCircum(k, strategyInradius)
+  let soft = minimum(cap * 0.4, 0.012 * k)
+  strategyHex(name: "base", material: 0, y0: 0, y1: top - cap, r: r)
+  if rim < 0 {
+    strategyHex(name: "cap", material: 1, y0: top - cap, y1: top, r: r * 1.003, rounding: soft)
+  } else {
+    strategyHex(name: "rim", material: rim, y0: top - cap, y1: top, r: r * 1.003, rounding: soft)
+    strategyHex(
+      name: "inner",
+      material: 1,
+      y0: top - cap,
+      y1: top + 0.008 * k,
+      r: strategyCircum(k, strategyInradius - rimWidth * k),
+      rounding: soft
+    )
+  }
+}
+
+// A cone-and-trunk fir `scale` times the standard one (0.66 tall in half-cells), standing on the tile top at (x, z).
+template strategyFir(name, k, top, x, z, scale, trunk, lower, upper) {
+  shape Cylinder $"{name}-trunk" {
+    material: trunk
+    position [x * k, top + (0.06 * scale * k), z * k]
+    scale [0.045 * scale * k, 0.06 * scale * k, 0.045 * scale * k]
+  }
+  shape Cone $"{name}-low" {
+    material: lower
+    position [x * k, top + (0.3 * scale * k), z * k]
+    scale [0.22 * scale * k, 0.2 * scale * k, 0.22 * scale * k]
+  }
+  shape Cone $"{name}-high" {
+    material: upper
+    position [x * k, top + (0.49 * scale * k), z * k]
+    scale [0.15 * scale * k, 0.17 * scale * k, 0.15 * scale * k]
+  }
+}
+
+// A snow-capped rock peak: a cone `height` tall and `radius` across at (x, z), its top third in snow (material `snow`).
+template strategyPeak(name, k, top, x, z, radius, height, rock, snow) {
+  shape Cone $"{name}-rock" {
+    material: rock
+    position [x * k, top + (height * k / 2), z * k]
+    scale [radius * k, height * k / 2, radius * k]
+  }
+  shape Cone $"{name}-snow" {
+    material: snow
+    position [x * k, top + (height * k * 0.84), z * k]
+    scale [radius * k * 0.34, height * k * 0.16, radius * k * 0.34]
+  }
+}
+
+// One small house standing on a pavement `base` high: a box under a gable whose ridge runs along the house's length.
+template strategyHouse(name, k, base, x, z, yaw, scale, wall, roof) {
+  shape Box $"{name}-wall" {
+    material: wall
+    position [x * k, base + (0.1 * scale * k), z * k]
+    rotation: rotate([0, 1, 0], yaw)
+    scale [0.14 * scale * k, 0.1 * scale * k, 0.11 * scale * k]
+    rounding: 0.008 * k
+  }
+  shape Prism $"{name}-roof" {
+    material: roof
+    position [x * k, base + (0.2 * scale * k) + (0.043 * scale * k), z * k]
+    rotation: rotate([0, 1, 0], yaw)
+    // A triangle's apex stands at +sy and its base at -sy / 2, its half-width at 0.866 sx.
+    scale [0.196 * scale * k, 0.0867 * scale * k, 0.13 * scale * k]
+    profile {
+      kind: "Polygon"
+      sides: 3
+    }
+  }
+}
+
+// A flat hexagonal ring `width` wide (in half-cells) whose outer edge stands `outer` from the cell centre.
+template strategyRing(k, outer, width, y0, y1) {
+  strategyHex(name: "ring", material: 0, y0: y0, y1: y1, r: strategyCircum(k, outer))
+  strategyHex(
+    name: "hole",
+    material: 0,
+    y0: y0 - (0.1 * k),
+    y1: y1 + (0.1 * k),
+    r: strategyCircum(k, outer - width),
+    blend: "Subtraction"
+  )
+}
+
+// ---- units -----------------------------------------------------------------------------------------------------------
+
+// Where a unit's figure stands: the top of its base disc, in half-cells.
+let strategyDiscTop = 0.06
+
+function strategyUnitPalette(f) = [
+  strategyRow(f.color, 0.7, 0.05),
+  strategyRow(f.light, 0.8, 0.03),
+  strategyRow(f.bodyA, f.roughness, f.specular, 0.5),
+  strategyRow(f.bodyB, 0.7, 0.05),
+  strategyRow(f.wing, 0.3, 0.2, 0.3),
+  { color: f.eye, roughness: 0.3, specular: 0.3, emissive: f.glow },
+  strategyRow(strategyTimberColor, 0.9, 0.02),
+  strategyRow("#B9C1CA", 0.35, 0.3, 0.2)
+]
+
+// The base disc, in the faction's colour with a lighter inlay: material 0 and 1.
+template strategyUnitDisc(k) {
+  shape Cylinder "disc" {
+    material: 0
+    position [0, 0.03 * k, 0]
+    scale [0.6 * k, 0.03 * k, 0.6 * k]
+    chamfer: 0.012 * k
+  }
+  shape Cylinder "inlay" {
+    material: 1
+    position [0, 0.062 * k, 0]
+    scale [0.5 * k, 0.004 * k, 0.5 * k]
+  }
+}
+
+// A figure's body by faction kind. Materials: 2 body, 3 body trim and upper wings, 4 wings, 5 eyes.
+template strategyUnitBody(kind, k) {
+  let y = strategyDiscTop
+  if kind == "moth" {
+    // Soft and round: a fuzzy ball of a body, a ball of a head blended into it, and two pairs of broad wings fanned back.
+    shape Ellipsoid "body" {
+      material: 2
+      position: [0, y + 0.26, 0] * k
+      scale: [0.2, 0.24, 0.2] * k
+    }
+    shape Sphere "head" {
+      material: 2
+      position: [0, y + 0.55, -0.01] * k
+      scale: [0.13, 0.13, 0.13] * k
+      blend: "SmoothUnion"
+      smooth: 0.06 * k
+    }
+    for (s, i) in [-1, 1] {
+      shape Sphere $"eye-{i}" {
+        material: 5
+        position: [s * 0.05, y + 0.57, -0.115] * k
+        scale: [0.028, 0.028, 0.028] * k
+      }
+      shape Cone $"antenna-{i}" {
+        material: 3
+        position: [s * 0.07, y + 0.72, -0.02] * k
+        rotation: rotate([0, 0, 1], -s * 25)
+        scale: [0.014, 0.07, 0.014] * k
+      }
+      shape Ellipsoid $"wing-upper-{i}" {
+        material: 3
+        position: [s * 0.22, y + 0.42, 0.14] * k
+        rotation: rotate([0, 1, 0], -s * 30)
+        scale: [0.2, 0.17, 0.025] * k
+      }
+      shape Ellipsoid $"wing-lower-{i}" {
+        material: 4
+        position: [s * 0.2, y + 0.26, 0.17] * k
+        rotation: rotate([0, 1, 0], -s * 50)
+        scale: [0.15, 0.12, 0.02] * k
+      }
+    }
+  } else if kind == "beetle" {
+    // Low and broad: a glossy dome of a shell with a seam down it, a dark head with two mandibles.
+    shape Ellipsoid "shell" {
+      material: 2
+      position: [0, y + 0.24, 0.04] * k
+      scale: [0.27, 0.26, 0.3] * k
+    }
+    shape Box "seam" {
+      blend: "Subtraction"
+      material: 2
+      position: [0, y + 0.36, 0.04] * k
+      scale: [0.008, 0.16, 0.33] * k
+    }
+    shape Sphere "head" {
+      material: 3
+      position: [0, y + 0.2, -0.3] * k
+      scale: [0.12, 0.12, 0.12] * k
+    }
+    for (s, i) in [-1, 1] {
+      shape Cone $"mandible-{i}" {
+        material: 3
+        position: [s * 0.055, y + 0.16, -0.43] * k
+        rotation: compose(rotate([1, 0, 0], -90), rotate([0, 0, 1], s * 12))
+        scale: [0.026, 0.07, 0.026] * k
+      }
+      shape Sphere $"eye-{i}" {
+        material: 5
+        position: [s * 0.07, y + 0.25, -0.385] * k
+        scale: [0.026, 0.026, 0.026] * k
+      }
+    }
+  } else if kind == "wasp" {
+    // Slim and upright: a striped abdomen, a black thorax and a small head, narrow wings swept up behind.
+    shape Ellipsoid "abdomen" {
+      material: 2
+      position: [0, y + 0.25, 0] * k
+      scale: [0.1, 0.22, 0.1] * k
+    }
+    for (dy, i) in [-0.08, 0.04] {
+      shape Cylinder $"band-{i}" {
+        material: 3
+        position: [0, y + 0.25 + dy, 0] * k
+        scale: [0.107, 0.02, 0.107] * k
+      }
+    }
+    shape Sphere "thorax" {
+      material: 3
+      position: [0, y + 0.5, 0] * k
+      scale: [0.095, 0.095, 0.095] * k
+    }
+    shape Sphere "head" {
+      material: 2
+      position: [0, y + 0.64, -0.02] * k
+      scale: [0.085, 0.085, 0.085] * k
+    }
+    for (s, i) in [-1, 1] {
+      shape Sphere $"eye-{i}" {
+        material: 5
+        position: [s * 0.04, y + 0.655, -0.09] * k
+        scale: [0.026, 0.026, 0.026] * k
+      }
+      shape Cone $"antenna-{i}" {
+        material: 3
+        position: [s * 0.05, y + 0.76, -0.04] * k
+        rotation: rotate([0, 0, 1], -s * 30)
+        scale: [0.011, 0.06, 0.011] * k
+      }
+      shape Ellipsoid $"wing-upper-{i}" {
+        material: 4
+        position: [s * 0.1, y + 0.62, 0.11] * k
+        rotation: rotate([0, 0, 1], -s * 28)
+        scale: [0.045, 0.19, 0.012] * k
+      }
+      shape Ellipsoid $"wing-lower-{i}" {
+        material: 4
+        position: [s * 0.085, y + 0.54, 0.12] * k
+        rotation: rotate([0, 0, 1], -s * 52)
+        scale: [0.03, 0.12, 0.01] * k
+      }
+    }
+  } else {
+    // The raider: a ragged cloak, a pulled-up hood with two ember eyes in it and a hunched pair of shoulders.
+    shape Cone "cloak" {
+      material: 2
+      position: [0, y + 0.28, 0] * k
+      scale: [0.22, 0.28, 0.22] * k
+    }
+    shape Ellipsoid "shoulders" {
+      material: 3
+      position: [0, y + 0.5, 0.01] * k
+      scale: [0.19, 0.07, 0.13] * k
+    }
+    shape Sphere "hood" {
+      material: 2
+      position: [0, y + 0.62, 0] * k
+      scale: [0.12, 0.12, 0.12] * k
+    }
+    shape Cone "hood-tip" {
+      material: 2
+      position: [0, y + 0.74, 0.07] * k
+      rotation: rotate([1, 0, 0], 40)
+      scale: [0.07, 0.1, 0.07] * k
+    }
+    shape Sphere "shade" {
+      material: 3
+      position: [0, y + 0.61, -0.075] * k
+      scale: [0.085, 0.075, 0.05] * k
+    }
+    for (s, i) in [-1, 1] {
+      shape Sphere $"eye-{i}" {
+        material: 5
+        position: [s * 0.04, y + 0.615, -0.12] * k
+        scale: [0.02, 0.02, 0.02] * k
+      }
+    }
+  }
+}
+
+// What a unit carries, by type: wood is material 6, metal 7, a banner or shield face the faction colour (0) and a sack
+// or arrow fletching its light colour (1).
+template strategyUnitGear(type, k) {
+  let y = strategyDiscTop
+  if type == "settler" {
+    // A little hand cart with a sack on it, and a banner on a pole on the other side.
+    shape Box "cart" {
+      material: 6
+      position: [0.36, y + 0.13, 0.05] * k
+      scale: [0.17, 0.04, 0.13] * k
+      rounding: 0.01 * k
+    }
+    for (s, i) in [-1, 1] {
+      shape Cylinder $"wheel-{i}" {
+        material: 7
+        position: [0.36 + (s * 0.18), y + 0.1, 0.05] * k
+        rotation: rotate([0, 0, 1], 90)
+        scale: [0.1, 0.018, 0.1] * k
+      }
+    }
+    shape Sphere "sack" {
+      material: 1
+      position: [0.36, y + 0.26, 0.05] * k
+      scale: [0.11, 0.11, 0.11] * k
+    }
+    shape Cylinder "pole" {
+      material: 6
+      position: [-0.3, y + 0.3, 0] * k
+      scale: [0.012, 0.3, 0.012] * k
+    }
+    shape Box "flag" {
+      material: 0
+      position: [-0.22, y + 0.52, 0] * k
+      scale: [0.08, 0.055, 0.006] * k
+    }
+  } else if type == "worker" {
+    // A pick leaning on the shoulder, and a block of stone at the foot.
+    shape Cylinder "handle" {
+      material: 6
+      position: [0.3, y + 0.3, -0.05] * k
+      rotation: rotate([0, 0, 1], -15)
+      scale: [0.016, 0.3, 0.016] * k
+    }
+    shape Box "pick" {
+      material: 7
+      position: [0.38, y + 0.59, -0.05] * k
+      rotation: rotate([0, 0, 1], -15)
+      scale: [0.13, 0.028, 0.028] * k
+      rounding: 0.01 * k
+    }
+    shape Box "stone" {
+      material: 7
+      position: [-0.3, y + 0.06, 0.1] * k
+      rotation: rotate([0, 1, 0], 25)
+      scale: [0.09, 0.06, 0.08] * k
+      rounding: 0.015 * k
+    }
+  } else if type == "warrior" {
+    // A round shield on the left arm in the faction colour, and a spear on the right.
+    shape Cylinder "shield-rim" {
+      material: 7
+      position: [-0.29, y + 0.32, -0.05] * k
+      rotation: rotate([0, 0, 1], 90)
+      scale: [0.18, 0.02, 0.18] * k
+    }
+    shape Cylinder "shield" {
+      material: 0
+      position: [-0.315, y + 0.32, -0.05] * k
+      rotation: rotate([0, 0, 1], 90)
+      scale: [0.15, 0.02, 0.15] * k
+    }
+    shape Sphere "boss" {
+      material: 7
+      position: [-0.34, y + 0.32, -0.05] * k
+      scale: [0.04, 0.04, 0.04] * k
+    }
+    shape Cylinder "shaft" {
+      material: 6
+      position: [0.32, y + 0.36, -0.03] * k
+      scale: [0.014, 0.4, 0.014] * k
+    }
+    shape Cone "tip" {
+      material: 7
+      position: [0.32, y + 0.83, -0.03] * k
+      scale: [0.03, 0.07, 0.03] * k
+    }
+  } else if type == "archer" {
+    // A bow at the left, in two limbs from its grip with its string drawn across, and a quiver at the right hip.
+    for (s, i) in [-1, 1] {
+      shape Cylinder $"limb-{i}" {
+        material: 6
+        position: [-0.3, y + 0.32 + (s * 0.1), -0.22 + 0.06] * k
+        rotation: rotate([1, 0, 0], s * 31)
+        scale: [0.014, 0.117, 0.014] * k
+      }
+    }
+    shape Cylinder "string" {
+      material: 1
+      position: [-0.3, y + 0.32, -0.1] * k
+      scale: [0.005, 0.2, 0.005] * k
+    }
+    shape Cylinder "quiver" {
+      material: 6
+      position: [0.28, y + 0.3, 0.1] * k
+      rotation: rotate([0, 0, 1], -12)
+      scale: [0.045, 0.14, 0.045] * k
+    }
+    for (dx, i) in [-0.025, 0.025] {
+      shape Cone $"fletch-{i}" {
+        material: 1
+        position: [0.34 + dx, y + 0.46, 0.1] * k
+        scale: [0.02, 0.04, 0.02] * k
+      }
+    }
+  } else {
+    // The raider's spear, held upright on the right.
+    shape Cylinder "shaft" {
+      material: 6
+      position: [0.3, y + 0.36, -0.03] * k
+      scale: [0.014, 0.4, 0.014] * k
+    }
+    shape Cone "tip" {
+      material: 7
+      position: [0.3, y + 0.83, -0.03] * k
+      scale: [0.03, 0.07, 0.03] * k
+    }
+  }
+}
+
+// ---- the prototypes --------------------------------------------------------------------------------------------------
+
+template strategyPrototypes(cellSize = 2) {
+  let k = cellSize / 2
+
+  // Terrain. Material 0 is a tile's side, 1 its top, and the rest what stands on it. Every walkable tile is flat at
+  // `strategyPlayTop` over a clear disc round its centre; its relief rises in dressing near the rim.
+  prototype "strategy-tile-ocean" {
+    document {
+      name: "strategy-tile-ocean"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#1B4F66", 0.6, 0.1),
+        strategyRow("#1F7C93", 0.3, 0.35, 0.3),
+        strategyRow("#55B3C5", 0.4, 0.2, 0.3)
+      ]
+      strategyTileBody(k: k, top: strategyTileTops[0] * k, cap: 0.03 * k, rim: 2, rimWidth: 0.07)
+      for (p, i) in [[-0.3, -0.25, 0.3], [0.35, 0.3, 0.24]] {
+        shape Ellipsoid $"swell-{i}" {
+          material: 2
+          position [p[0] * k, (strategyTileTops[0] + 0.012) * k, p[1] * k]
+          scale [p[2] * k, 0.01 * k, 0.035 * k]
+        }
+      }
+    }
+  }
+
+  // A sandy shelf at the play top over most of the tile, in a band of shallow water at its rim.
+  prototype "strategy-tile-coast" {
+    document {
+      name: "strategy-tile-coast"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#B49A62", 0.9, 0.03),
+        strategyRow("#4CC5C0", 0.3, 0.35, 0.3),
+        strategyRow("#EAD59B", 0.95, 0.03),
+        strategyRow("#8FE0D8", 0.4, 0.2, 0.3)
+      ]
+      strategyTileBody(k: k, top: 0.14 * k, cap: 0.04 * k)
+      strategyHex(
+        name: "shelf",
+        material: 2,
+        y0: 0.12 * k,
+        y1: strategyPlayTop * k,
+        r: strategyCircum(k, 0.74),
+        rounding: 0.012 * k
+      )
+      for (p, i) in [[0.85, 0, 0.12], [-0.85, 0.05, 0.12], [0.4, 0.74, 0.1], [-0.42, -0.74, 0.1]] {
+        shape Ellipsoid $"ripple-{i}" {
+          material: 3
+          position [p[0] * k, 0.152 * k, p[1] * k]
+          rotation: rotate([0, 1, 0], i < 2 ? 0 : -30)
+          scale [0.025 * k, 0.008 * k, p[2] * k]
+        }
+      }
+    }
+  }
+
+  prototype "strategy-tile-grass" {
+    document {
+      name: "strategy-tile-grass"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#7A5C3A", 0.95, 0.02),
+        strategyRow("#7CBA4A", 0.9, 0.03, 0.5),
+        strategyRow("#5E9E3A", 0.9, 0.03, 0.5),
+        strategyRow("#FFF1A8", 0.8, 0.05)
+      ]
+      strategyTileBody(k: k, top: strategyPlayTop * k, cap: 0.05 * k)
+      for (p, i) in [[-0.72, 0.3], [0.65, -0.5], [0.3, 0.75], [-0.45, -0.68], [0.82, 0.15]] {
+        shape Cone $"tuft-{i}-a" {
+          material: 2
+          position [p[0] * k, (strategyPlayTop + 0.07) * k, p[1] * k]
+          scale [0.05 * k, 0.09 * k, 0.05 * k]
+        }
+        shape Cone $"tuft-{i}-b" {
+          material: 2
+          position [(p[0] + 0.05) * k, (strategyPlayTop + 0.055) * k, (p[1] + 0.03) * k]
+          rotation: rotate([0, 0, 1], -22)
+          scale [0.04 * k, 0.07 * k, 0.04 * k]
+        }
+      }
+      for (p, i) in [[-0.3, 0.72], [0.6, 0.55], [-0.78, -0.15]] {
+        shape Sphere $"flower-{i}" {
+          material: 3
+          position [p[0] * k, (strategyPlayTop + 0.02) * k, p[1] * k]
+          scale [0.035 * k, 0.03 * k, 0.035 * k]
+        }
+      }
+    }
+  }
+
+  prototype "strategy-tile-forest" {
+    document {
+      name: "strategy-tile-forest"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#6B4F32", 0.95, 0.02),
+        strategyRow("#4C8A3A", 0.9, 0.03, 0.5),
+        strategyRow("#2E6B45", 0.9, 0.02, 0.45),
+        strategyRow("#3F8450", 0.9, 0.02, 0.45),
+        strategyRow("#4A3424", 0.95, 0.02)
+      ]
+      strategyTileBody(k: k, top: strategyPlayTop * k, cap: 0.05 * k)
+      for (t, i) in [
+        [0.715, 0.19, 0.85]
+        [0.065, 0.737, 0.75]
+        [-0.64, 0.37, 0.95]
+        [-0.52, -0.52, 0.8]
+        [0.37, -0.64, 0.9]
+      ] {
+        strategyFir(
+          name: $"fir-{i}",
+          k: k,
+          top: strategyPlayTop * k,
+          x: t[0],
+          z: t[1],
+          scale: t[2],
+          trunk: 4,
+          lower: 2 + (i % 2),
+          upper: 3 - (i % 2)
+        )
+      }
+    }
+  }
+
+  prototype "strategy-tile-hills" {
+    document {
+      name: "strategy-tile-hills"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#7D6E43", 0.95, 0.02),
+        strategyRow("#8F9A4B", 0.9, 0.03, 0.5),
+        strategyRow("#A3AE5A", 0.9, 0.03, 0.5),
+        strategyRow("#8C8A80", 0.9, 0.04)
+      ]
+      strategyTileBody(k: k, top: strategyPlayTop * k, cap: 0.05 * k)
+      for (m, i) in [[-0.714, 0.26, 0.3, 0.26, 0.3], [0.58, 0.49, 0.28, 0.2, 0.26], [0.07, -0.76, 0.26, 0.16, 0.24]] {
+        shape Ellipsoid $"mound-{i}" {
+          material: 2
+          position [m[0] * k, (strategyPlayTop - 0.04) * k, m[1] * k]
+          scale [m[2] * k, m[3] * k, m[4] * k]
+          blend: "SmoothUnion"
+          smooth: 0.1 * k
+        }
+      }
+      for (p, i) in [[0.6, -0.4, 0.05], [-0.4, -0.62, 0.04]] {
+        shape Sphere $"rock-{i}" {
+          material: 3
+          position [p[0] * k, (strategyPlayTop + 0.012) * k, p[1] * k]
+          scale [p[2] * k * 1.3, p[2] * k, p[2] * k]
+        }
+      }
+    }
+  }
+
+  prototype "strategy-tile-mountain" {
+    document {
+      name: "strategy-tile-mountain"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#6F675C", 0.95, 0.02),
+        strategyRow("#847C6E", 0.95, 0.02),
+        strategyRow("#8E9299", 0.9, 0.05),
+        strategyRow("#6B6F7A", 0.9, 0.05),
+        strategyRow("#F4F8FB", 0.8, 0.1, 0.5)
+      ]
+      strategyTileBody(k: k, top: strategyPlayTop * k, cap: 0.05 * k)
+      strategyPeak(
+        name: "peak-a",
+        k: k,
+        top: strategyPlayTop * k,
+        x: 0,
+        z: 0.05,
+        radius: 0.5,
+        height: 1.55,
+        rock: 2,
+        snow: 4
+      )
+      strategyPeak(
+        name: "peak-b",
+        k: k,
+        top: strategyPlayTop * k,
+        x: -0.42,
+        z: -0.2,
+        radius: 0.36,
+        height: 1.25,
+        rock: 3,
+        snow: 4
+      )
+      strategyPeak(
+        name: "peak-c",
+        k: k,
+        top: strategyPlayTop * k,
+        x: 0.4,
+        z: 0.3,
+        radius: 0.32,
+        height: 1,
+        rock: 3,
+        snow: 4
+      )
+      for (p, i) in [[0.55, -0.45, 0.09], [-0.5, 0.45, 0.08]] {
+        shape Sphere $"boulder-{i}" {
+          material: 3
+          position [p[0] * k, (strategyPlayTop + 0.03) * k, p[1] * k]
+          scale [p[2] * k * 1.2, p[2] * k, p[2] * k]
+        }
+      }
+    }
+  }
+
+  prototype "strategy-tile-desert" {
+    document {
+      name: "strategy-tile-desert"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#C79A55", 0.95, 0.02),
+        strategyRow("#E8C987", 0.95, 0.02, 0.5),
+        strategyRow("#F1D69A", 0.95, 0.02, 0.5),
+        strategyRow("#4F8A46", 0.9, 0.03)
+      ]
+      strategyTileBody(k: k, top: strategyPlayTop * k, cap: 0.05 * k)
+      for (d, i) in [[-0.58, 0.5, 0.4, 0.14, 0.26, 25], [0.62, -0.45, 0.38, 0.12, 0.24, -20]] {
+        shape Ellipsoid $"dune-{i}" {
+          material: 2
+          position [d[0] * k, (strategyPlayTop - 0.01) * k, d[1] * k]
+          rotation: rotate([0, 1, 0], d[5])
+          scale [d[2] * k, d[3] * k, d[4] * k]
+          blend: "SmoothUnion"
+          smooth: 0.12 * k
+        }
+      }
+      shape Cylinder "cactus" {
+        material: 3
+        position: [0.66, strategyPlayTop + 0.12, 0.42] * k
+        scale: [0.045, 0.12, 0.045] * k
+      }
+      shape Cylinder "cactus-arm" {
+        material: 3
+        position: [0.72, strategyPlayTop + 0.16, 0.42] * k
+        scale: [0.03, 0.05, 0.03] * k
+      }
+    }
+  }
+
+  // Units: a base disc in the faction's colour under a figure of its kind carrying what its type carries.
+  for (f, fi) in strategyFactionLooks {
+    for type in strategyUnitTypes {
+      prototype $"strategy-unit-{fi + 1}-{type}" {
+        document {
+          name: $"strategy-unit-{fi + 1}-{type}"
+          schema: "puck.creation.v2"
+          palette: strategyUnitPalette(f)
+          strategyUnitDisc(k: k)
+          strategyUnitBody(kind: f.name, k: k)
+          strategyUnitGear(type: type, k: k)
+        }
+      }
+    }
+  }
+  prototype "strategy-unit-raider" {
+    document {
+      name: "strategy-unit-raider"
+      schema: "puck.creation.v2"
+      palette: strategyUnitPalette(strategyRaider)
+      strategyUnitDisc(k: k)
+      strategyUnitBody(kind: "raider", k: k)
+      strategyUnitGear(type: "raider", k: k)
+    }
+  }
+
+  // Cities: a tower flying the faction's banner among four houses roofed in its colour, on a paved disc. Material 0 is
+  // the paving, 1 plaster, 2 stone, 3 the faction colour, 4 dark openings.
+  for (f, fi) in strategyFactionLooks {
+    prototype $"strategy-city-{fi + 1}" {
+      document {
+        name: $"strategy-city-{fi + 1}"
+        schema: "puck.creation.v2"
+        palette [
+          strategyRow("#B9B2A4", 0.95, 0.02),
+          strategyRow("#EFE3C8", 0.9, 0.03),
+          strategyRow("#C9C2B6", 0.9, 0.04),
+          strategyRow(f.color, 0.75, 0.05),
+          strategyRow("#2B2420", 0.9, 0.02)
+        ]
+        shape Cylinder "kerb" {
+          material: 2
+          position [0, 0.025 * k, 0]
+          scale [0.88 * k, 0.025 * k, 0.88 * k]
+          chamfer: 0.01 * k
+        }
+        shape Cylinder "paving" {
+          material: 0
+          position [0, 0.028 * k, 0]
+          scale [0.8 * k, 0.025 * k, 0.8 * k]
+        }
+        shape Cylinder "tower" {
+          material: 2
+          position [0, 0.35 * k, 0]
+          scale [0.18 * k, 0.3 * k, 0.18 * k]
+        }
+        shape Cylinder "gallery" {
+          material: 2
+          position [0, 0.685 * k, 0]
+          scale [0.22 * k, 0.035 * k, 0.22 * k]
+          chamfer: 0.01 * k
+        }
+        shape Cone "tower-roof" {
+          material: 3
+          position [0, 0.83 * k, 0]
+          scale [0.25 * k, 0.11 * k, 0.25 * k]
+        }
+        shape Box "tower-window" {
+          material: 4
+          position [0, 0.45 * k, -0.178 * k]
+          scale [0.03 * k, 0.05 * k, 0.012 * k]
+        }
+        shape Cylinder "pole" {
+          material: 4
+          position [0, 1.04 * k, 0]
+          scale [0.012 * k, 0.1 * k, 0.012 * k]
+        }
+        shape Box "banner" {
+          material: 3
+          position [0.085 * k, 1.07 * k, 0]
+          scale [0.085 * k, 0.055 * k, 0.006 * k]
+        }
+        for (h, i) in [[-0.5, 0.25, 20, 1], [0.45, 0.35, -15, 0.9], [0.5, -0.4, 40, 1.05], [-0.45, -0.45, -30, 0.85]] {
+          strategyHouse(
+            name: $"house-{i}",
+            k: k,
+            base: 0.05 * k,
+            x: h[0],
+            z: h[1],
+            yaw: h[2],
+            scale: h[3],
+            wall: 1,
+            roof: 3
+          )
+        }
+      }
+    }
+  }
+
+  // Improvements: low works on the tile top a unit can stand beside or over.
+  prototype "strategy-improvement-farm" {
+    document {
+      name: "strategy-improvement-farm"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#5A3D26", 0.97, 0.01),
+        strategyRow("#E3B93E", 0.9, 0.03, 0.5),
+        strategyRow("#C98F23", 0.9, 0.03, 0.5),
+        strategyRow("#D9B24A", 0.95, 0.02)
+      ]
+      shape Box "soil" {
+        material: 0
+        position [0, 0.02 * k, 0]
+        scale [0.62 * k, 0.02 * k, 0.55 * k]
+        rounding: 0.01 * k
+      }
+      for (z, i) in map(range(0, 6), r => -0.42 + (r * 0.168)) {
+        shape Box $"row-{i}" {
+          material: 1 + (i % 2)
+          position [0, 0.1 * k, z * k]
+          scale [0.52 * k, 0.06 * k, 0.05 * k]
+          rounding: 0.03 * k
+        }
+      }
+      shape Cone "haystack" {
+        material: 3
+        position [0.52 * k, 0.14 * k, -0.68 * k]
+        scale [0.14 * k, 0.14 * k, 0.14 * k]
+      }
+    }
+  }
+
+  prototype "strategy-improvement-camp" {
+    document {
+      name: "strategy-improvement-camp"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#6B4A2B", 0.95, 0.02),
+        strategyRow("#C99E62", 0.9, 0.03),
+        strategyRow("#7A5232", 0.95, 0.02),
+        strategyRow("#C9A85A", 0.97, 0.01),
+        strategyRow("#2B2420", 0.9, 0.02)
+      ]
+      for (p, i) in [[0.225, 0.07, 2], [0.375, 0.07, 2], [0.3, 0.19, 0]] {
+        shape Cylinder $"log-{i}" {
+          material: p[2]
+          position [-0.3 * k, p[1] * k, p[0] * k]
+          rotation: rotate([0, 0, 1], 90)
+          scale [0.07 * k, 0.28 * k, 0.07 * k]
+        }
+      }
+      shape Box "hut" {
+        material: 1
+        position [0.3 * k, 0.17 * k, -0.2 * k]
+        scale [0.26 * k, 0.17 * k, 0.22 * k]
+        rounding: 0.01 * k
+      }
+      shape Prism "thatch" {
+        material: 3
+        position [0.3 * k, 0.34 * k + (0.067 * k), -0.2 * k]
+        scale [0.4 * k, 0.133 * k, 0.27 * k]
+        profile {
+          kind: "Polygon"
+          sides: 3
+        }
+      }
+      shape Box "door" {
+        material: 4
+        position [0.3 * k, 0.1 * k, -0.425 * k]
+        scale [0.07 * k, 0.1 * k, 0.012 * k]
+      }
+    }
+  }
+
+  prototype "strategy-improvement-quarry" {
+    document {
+      name: "strategy-improvement-quarry"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#8A7458", 0.97, 0.01),
+        strategyRow("#4A4640", 0.95, 0.02),
+        strategyRow("#B7B2A8", 0.9, 0.04),
+        strategyRow("#9A958B", 0.9, 0.04)
+      ]
+      shape Cylinder "spoil" {
+        material: 0
+        position [0, 0.05 * k, 0]
+        scale [0.62 * k, 0.05 * k, 0.62 * k]
+        chamfer: 0.03 * k
+      }
+      shape Cylinder "cut" {
+        blend: "Subtraction"
+        material: 0
+        position [0, 0.05 * k, 0]
+        scale [0.42 * k, 0.2 * k, 0.42 * k]
+      }
+      shape Cylinder "floor" {
+        material: 1
+        position [0, 0.012 * k, 0]
+        scale [0.43 * k, 0.012 * k, 0.43 * k]
+      }
+      shape Box "pit-block" {
+        material: 3
+        position [0.02 * k, 0.07 * k, 0.02 * k]
+        rotation: rotate([0, 1, 0], 15)
+        scale [0.12 * k, 0.07 * k, 0.1 * k]
+        rounding: 0.02 * k
+      }
+      for (b, i) in [
+        [0.6, 0.35, 0.14, 0.09, 0.11, 20, 0.09]
+        [-0.65, 0.4, 0.12, 0.08, 0.1, -25, 0.08]
+        [0.58, 0.36, 0.09, 0.06, 0.08, 40, 0.24]
+      ] {
+        shape Box $"block-{i}" {
+          material: 2
+          position [b[0] * k, b[6] * k, b[1] * k]
+          rotation: rotate([0, 1, 0], b[5])
+          scale [b[2] * k, b[3] * k, b[4] * k]
+          rounding: 0.02 * k
+        }
+      }
+    }
+  }
+
+  prototype "strategy-improvement-tower" {
+    document {
+      name: "strategy-improvement-tower"
+      schema: "puck.creation.v2"
+      palette [
+        strategyRow("#8A5E34", 0.95, 0.02),
+        strategyRow("#6B4A2B", 0.95, 0.02),
+        strategyRow("#A04A32", 0.85, 0.03)
+      ]
+      for (c, i) in [[-1, -1], [1, -1], [-1, 1], [1, 1]] {
+        shape Box $"leg-{i}" {
+          material: 0
+          position [c[0] * 0.2 * k, 0.35 * k, c[1] * 0.2 * k]
+          scale [0.03 * k, 0.35 * k, 0.03 * k]
+        }
+        shape Box $"post-{i}" {
+          material: 0
+          position [c[0] * 0.27 * k, 0.84 * k, c[1] * 0.27 * k]
+          scale [0.015 * k, 0.1 * k, 0.015 * k]
+        }
+      }
+      for (s, i) in [-1, 1] {
+        shape Box $"brace-{i}" {
+          material: 1
+          position [0, 0.35 * k, s * 0.2 * k]
+          rotation: rotate([0, 0, 1], s * 56)
+          scale [0.36 * k, 0.012 * k, 0.012 * k]
+        }
+        shape Box $"rail-{i}" {
+          material: 1
+          position [0, 0.78 * k, s * 0.27 * k]
+          scale [0.27 * k, 0.025 * k, 0.012 * k]
+        }
+        shape Box $"rail-side-{i}" {
+          material: 1
+          position [s * 0.27 * k, 0.78 * k, 0]
+          scale [0.012 * k, 0.025 * k, 0.27 * k]
+        }
+      }
+      shape Box "platform" {
+        material: 1
+        position [0, 0.72 * k, 0]
+        scale [0.3 * k, 0.025 * k, 0.3 * k]
+      }
+      shape Cone "roof" {
+        material: 2
+        position [0, 1.06 * k, 0]
+        scale [0.38 * k, 0.12 * k, 0.38 * k]
+      }
+    }
+  }
+
+  // Markers: a thin flat ring round a tile's outline.
+  for (m, i) in [
+    { name: "hover", color: "#F4F6F8", width: 0.07, glow: 1 }
+    { name: "selected", color: "#FFC83C", width: 0.12, glow: 1.2 }
+    { name: "move", color: "#7FDDF0", width: 0.08, glow: 1 }
+    { name: "attack", color: "#F04040", width: 0.08, glow: 1 }
+  ] {
+    prototype $"strategy-mark-{m.name}" {
+      document {
+        name: $"strategy-mark-{m.name}"
+        schema: "puck.creation.v2"
+        palette [strategyMarkRow(m.color, strategyMarkGlow * m.glow)]
+        strategyRing(k: k, outer: strategyInradius + 0.01, width: m.width, y0: 0.005 * k, y1: 0.045 * k)
+      }
+    }
+  }
+  for (f, fi) in strategyFactionLooks {
+    prototype $"strategy-mark-border-{fi + 1}" {
+      document {
+        name: $"strategy-mark-border-{fi + 1}"
+        schema: "puck.creation.v2"
+        palette [strategyMarkRow(f.color, strategyMarkGlow * 0.4)]
+        strategyRing(k: k, outer: strategyInradius, width: 0.05, y0: 0.005 * k, y1: 0.035 * k)
+      }
+    }
+  }
+}

@@ -1,0 +1,1614 @@
+import "strategy-looks"
+import "contexts/tabletop"
+
+// A turn-based strategy game on a hex board, as a library: a generated island, three factions that found cities, train
+// units, harvest the tiles their cities work, build on the grid and fight, random events between rounds, and fog of war
+// that each faction's seat reads alone. A world imports it and expands four templates: `strategyLattice` inside its
+// `state { }` block, `strategyState` inside `state { world { } }`, `strategyRules` and `strategyPlay` at the document's
+// top level, and places the board with `strategyPlacements` inside `placements { }` (../debug/labs/strategy.puck is the
+// worked table):
+//
+//   import "../standard/strategy"
+//   state { strategyLattice(radius: 9, cellSize: 2)  world { strategyState(radius: 9) } }
+//   strategyRules(radius: 9)
+//   strategyPlay(radius: 9)
+//   prototypes { strategyPrototypes(cellSize: 2) }
+//   placements { strategyPlacements(radius: 9, cellSize: 2, at: [0, 0, 0]) }
+//
+// The board. A hex disk of `radius` rings (`strategyBoard`), cell `c` the HexagonalIndex `c`, so `hexDistance`,
+// `hexNeighbor` and `hexTranslate` work on cell ordinals directly. `strategyTerrain` holds each cell's ground: 0 ocean,
+// 1 coast, 2 grass, 3 forest, 4 hills, 5 mountain, 6 desert. Ocean and mountain stop land units; forest and hills take a
+// unit's remaining moves to enter.
+//
+// A game. `strategyPhase` walks 0 new game (the seed drawn), 1 generating (the terrain written a batch a tick), 2 setup
+// (capitals and starting units), 3 orders, 4 harvest, 5 training, 6 an event drawn, 7 the event applied, 8 the next
+// round's refresh, 9 over, and 10 clearing for a new game. In the orders phase every faction moves at once; a faction is
+// played by its seat while that seat sits at the board (`board(engaged, …)`), and by the computer otherwise, so a world
+// with no one seated plays itself to the end. A round ends when every faction has ended its turn.
+//
+// Units. Slots 1 to 36 serve the factions, 37 to 40 the raiders an event brings. `strategyUnitOwner` (0 an empty slot,
+// 4 a raider), `strategyUnitType` (1 settler, 2 worker, 3 warrior, 4 archer, 5 raider), `strategyUnitCell` (-1 off the
+// board), `strategyUnitHealth` and `strategyUnitMoves`; `strategyUnitAt` is the derived board of which slot stands on
+// each cell. Cities likewise, slots 1 to 12 (`strategyCityOwner`, `strategyCityCell`, `strategyCityHealth`,
+// `strategyCityBuild` the unit type it trains, 0 none), with `strategyCityAt`. Improvements are keyed by the cell they
+// stand on (`strategyImprovement`: 1 farm, 2 camp, 3 quarry, 4 tower); a tower also takes a tower slot for its sight.
+//
+// Orders. Every faction acts through its own mailbox, `strategyOrder<f>` (`kind` 1 move or attack, 2 found a city or
+// build an improvement, 3 set a city's training, 4 end the turn; `unit`, `cell`, `city`, `value`; `result` 1 done, -1
+// refused). Its seat's pointer and buttons post into it while it sits at the board, the computer posts into it
+// otherwise, and the console (`strategy.order`) posts into it as either would, so one rule judges every order.
+//
+// Combat. An attack posts a battle; two drawn dice decide it on the next tick. The defender loses the attacker's attack
+// plus a die, less its defence and its ground's (hills 2, forest 1, a city 3, a tower 1), at least 1; a melee defender
+// strikes back with its defence plus the other die, less 2. A defender at 0 health dies, and a melee attacker that
+// emptied the cell steps in; a city at 0 health with no defender changes hands.
+//
+// Harvest. Each city works its own cell and its six neighbours: food from grass 2, coast 2, ocean 1, forest 1; wood from
+// forest 2; stone from hills 2, mountain 1; a farm adds 2 food, a camp 2 wood, a quarry 2 stone. Food, wood and stone
+// pool per faction (`strategyFood`, `strategyWood`, `strategyStone`), and a city trains its unit once its faction can pay.
+//
+// Fog of war. Each unit and city stamps the cells within 2 (a tower within 3) into its faction's `strategySight<f>`
+// count as it moves, so sight costs a move's cells, never the board's. Each faction's seat alone reads its views: the
+// ground it has explored (`strategySeenTerrain<f>`, remembered), the units it sees now (`strategySeenUnits<f>`), and the
+// cities and improvements it has seen (`strategySeenCities<f>`, `strategySeenImprovements<f>`), each dealt over the board
+// by key, so another seat is shown none of it. The computer plays each faction from that faction's views alone.
+//
+// Events. Between rounds one event is drawn by weight: calm, a bountiful harvest, a stone vein, a wildfire that burns a
+// forest and what stands on it, raiders landing on an empty shore, a fever that weakens one faction's units, and
+// wandering scholars who chart the land round a cell for everyone. `strategyNews` says what happened.
+
+let strategyFactions = [1, 2, 3]
+let strategyFactionNames = ["", "Moths", "Beetles", "Wasps"]
+let strategyUnitSlots = 36
+let strategyRaiders = [37, 38, 39, 40]
+let strategyUnitCount = 40
+let strategyCityCount = 12
+let strategyTowerCount = 9
+// Unit statistics by type: 0 none, 1 settler, 2 worker, 3 warrior, 4 archer, 5 raider.
+let strategyAttack = [0, 0, 0, 4, 4, 3]
+let strategyDefence = [0, 1, 1, 3, 1, 2]
+let strategyHealthMax = [0, 6, 6, 10, 8, 8]
+let strategyMovesMax = [0, 2, 2, 2, 2, 2]
+// An archer looses from two cells away and takes no blow back.
+let strategyReach = [0, 1, 1, 1, 2, 1]
+// What training each type costs: food, wood, stone.
+let strategyCostFood = [0, 10, 6, 2, 2, 0]
+let strategyCostWood = [0, 4, 3, 6, 5, 0]
+let strategyCostStone = [0, 0, 0, 2, 3, 0]
+// What each improvement costs in wood and stone: 1 farm, 2 camp, 3 quarry, 4 tower.
+let strategyImproveWood = [0, 2, 1, 3, 4]
+let strategyImproveStone = [0, 0, 0, 1, 4]
+let strategyCityHealthMax = 12
+let strategyCityLimit = 4
+let strategyRoundLimit = 80
+
+// A list's items last first, so a fold that keeps its latest match keeps the first in the list's own order.
+function strategyBackward(list) = map(range(0, length(list)), i => list[length(list) - 1 - i])
+let strategyDirectionsBackward = strategyBackward(range(0, 6))
+
+// The hex steps within `reach` rings, as (dq, dr) pairs, by HexagonalCoordinate's Eisenstein basis.
+function strategyDisk(reach) = filter(
+  flatMap(range(0 - reach, reach + 1), q => map(range(0 - reach, reach + 1), r => [q, r])),
+  step => (absolute(step[0]) + absolute(step[1]) + absolute(step[0] - step[1])) / 2 <= reach
+)
+let strategyDiskTwo = strategyDisk(2)
+let strategyDiskThree = strategyDisk(3)
+function strategyCells(radius) = 1 + 3 * radius * (radius + 1)
+
+// Each faction's capital: five rings out at a third of a turn apart (directions 0, 2 and 4).
+function strategyStart(radius, f) = (f == 1) ? hexIndex(radius - 4, 0) : (f == 2) ? hexIndex(0, radius - 4) : hexIndex(
+  4 - radius,
+  4 - radius
+)
+// The cells a faction's settlers look to: three and four steps from its capital along each direction.
+function strategySites(radius, f) = flatMap(
+  [3, 4],
+  d => map(
+    range(0, 6),
+    dir => hexTranslate(
+      strategyStart(radius, f),
+      (dir == 0 or dir == 1) ? d : (dir == 3 or dir == 4) ? 0 - d : 0,
+      (dir == 1 or dir == 2) ? d : (dir == 4 or dir == 5) ? 0 - d : 0
+    )
+  )
+)
+// The waypoints a faction's warriors scout by: two rings in from the edge, a sixth of a turn apart, starting nearest home.
+function strategyWaypoints(radius, f) = map(
+  range(0, 6),
+  i => hexTranslate(
+    0,
+    ((i + f * 2) % 6 == 0 or (i + f * 2) % 6 == 1) ? radius - 2 : ((i + f * 2) % 6 == 3 or (i + f * 2) % 6 == 4) ? 2 -
+      radius : 0,
+    ((i + f * 2) % 6 == 1 or (i + f * 2) % 6 == 2) ? radius - 2 : ((i + f * 2) % 6 == 4 or (i + f * 2) % 6 == 5) ? 2 -
+      radius : 0
+  )
+)
+
+// Generation. A cell's height and wetness are seeded value noise smoothed over two rings, stretched back to the noise's
+// own spread, with the sea rising past two rings in from the edge; each capital and its neighbours are made grass.
+function strategyNoise(seed, salt, c) = floorModulo(hash(seed, salt, c), 1000)
+function strategySmooth(seed, salt, c) = 500 +
+  (3 *
+    ((4 * strategyNoise(seed, salt, c) + reduce(
+      range(0, 6),
+      0,
+      (sum, d) => sum +
+        2 * strategyNoise(seed, salt, hexNeighbor(c, d)) +
+        strategyNoise(seed, salt, hexNeighbor(hexNeighbor(c, d), d)) +
+        strategyNoise(seed, salt, hexNeighbor(hexNeighbor(c, d), (d + 1) % 6))
+    )) /
+      28 -
+      500))
+function strategySea(radius, c) = maximum(0, hexRadius(c) - (radius - 3)) * maximum(0, hexRadius(c) - (radius - 3)) * 80
+function strategyRawTerrain(radius, seed, c) = (strategySmooth(seed, 11, c) + 130 - strategySea(radius, c) < 380) ? 0 :
+  (strategySmooth(seed, 11, c) + 130 - strategySea(radius, c) < 440) ? 1 :
+  (strategySmooth(seed, 11, c) + 130 - strategySea(radius, c) > 900) ? 5 :
+  (strategySmooth(seed, 11, c) + 130 - strategySea(radius, c) > 740) ? 4 :
+  (strategySmooth(seed, 29, c) > 590) ? 3 :
+  (strategySmooth(seed, 29, c) < 330) ? 6 :
+  2
+function strategyHome(radius, c) = (hexDistance(c, strategyStart(radius, 1)) <= 1 or
+  hexDistance(c, strategyStart(radius, 2)) <= 1 or
+  hexDistance(c, strategyStart(radius, 3)) <= 1)
+function strategyTerrainOf(radius, seed, c) = (strategyHome(radius, c) and
+  (strategyRawTerrain(radius, seed, c) <= 1 or strategyRawTerrain(radius, seed, c) == 5)) ? 2 : strategyRawTerrain(
+  radius,
+  seed,
+  c
+)
+
+// Ground rules.
+function strategyPassable(t) = t >= 1 and t != 5
+function strategyRough(t) = t == 3 or t == 4
+function strategyGroundDefence(t) = (t == 4) ? 2 : (t == 3) ? 1 : 0
+function strategyFoodOf(t, i) = ((t == 2 or t == 1) ? 2 : (t == 0 or t == 3) ? 1 : 0) + ((i == 1) ? 2 : 0)
+function strategyWoodOf(t, i) = ((t == 3) ? 2 : 0) + ((i == 2) ? 2 : 0)
+function strategyStoneOf(t, i) = ((t == 4) ? 2 : (t == 5) ? 1 : 0) + ((i == 3) ? 2 : 0)
+// The improvement a worker builds on ground `t`: a farm on grass, desert or coast, a camp in a forest, a quarry on hills.
+function strategyImprovementFor(t) = (t == 2 or t == 6 or t == 1) ? 1 : (t == 3) ? 2 : (t == 4) ? 3 : 0
+
+// Unit reads by slot `u` (an Int expression).
+function strategyStat(table, type) = reduce(range(0, length(table)), 0, (acc, i) => (type == i) ? table[i] : acc)
+// Whether faction `f` holds a city within `d` of cell `c`.
+function strategyCityNear(f, c, d) = reduce(
+  range(1, strategyCityCount + 1),
+  0,
+  (acc, k) => acc or (strategyCityOwner[k] == f and hexDistance(strategyCityCell[k], c) <= d)
+)
+// Whether any city stands within `d` of cell `c`.
+function strategyAnyCityNear(c, d) = reduce(
+  range(1, strategyCityCount + 1),
+  0,
+  (acc, k) => acc or (strategyCityOwner[k] > 0 and hexDistance(strategyCityCell[k], c) <= d)
+)
+function strategyCitiesOf(f) = reduce(range(1, strategyCityCount + 1), 0, (acc, k) => acc + (strategyCityOwner[k] == f))
+function strategyFreeUnit() = reduce(
+  strategyBackward(range(1, strategyUnitSlots + 1)),
+  0,
+  (acc, u) => (strategyUnitOwner[u] == 0) ? u : acc
+)
+function strategyFreeCity() = reduce(
+  strategyBackward(range(1, strategyCityCount + 1)),
+  0,
+  (acc, k) => (strategyCityOwner[k] == 0) ? k : acc
+)
+function strategyFreeTower() = reduce(
+  strategyBackward(range(1, strategyTowerCount + 1)),
+  0,
+  (acc, k) => (strategyTowerOwner[k] == 0) ? k : acc
+)
+function strategyFreeRaider() = reduce([40, 39, 38, 37], 0, (acc, u) => (strategyUnitOwner[u] == 0) ? u : acc)
+// A cell `c` of a board of `cells` holds something faction `f` may attack: another's unit or city.
+function strategyFoeAt(f, c) = ((strategyOwnerAt[c] > 0) and (strategyOwnerAt[c] != f)) or
+  ((strategyCityOwnerAt[c] > 0) and (strategyCityOwnerAt[c] != f))
+// A land unit may step onto cell `c`: on the board, passable, no unit there and no foreign city.
+function strategyOpen(f, cells, c) = (c >= 0 and
+  c < cells and
+  strategyPassable(strategyTerrain[c]) and
+  strategyUnitAt[c] == 0 and
+  (strategyCityOwnerAt[c] == 0 or strategyCityOwnerAt[c] == f))
+
+template strategyLattice(radius, cellSize) {
+  lattices [
+    hex(name: "strategyBoard", origin: [0, 0, 0], cellSize: cellSize, radius: radius)
+  ]
+}
+
+template strategyState(radius) {
+  let cells = strategyCells(radius)
+
+  // Each cell's ordinal, the key every board sweep binds.
+  table strategyCell capacity(cells) = range(0, cells)
+  table strategyTerrain capacity(cells) bounds(0..6) = map(range(0, cells), c => 0)
+  table strategyMadeIn capacity(cells) bounds(0..1000000) = map(range(0, cells), c => 0)
+  table strategyImprovement capacity(cells) bounds(0..4)
+  table strategyImprovementOwner capacity(cells) bounds(0..3)
+  // The board the seats point at; nothing is written to it.
+  table strategyPick: Bool domain(cellsOf(topology: strategyBoard))
+
+  slot strategyPhase = 0 bounds(0..10)
+  slot strategyRound = 0 bounds(0..1000)
+  slot strategyMade = 0 bounds(0..100000)
+  slot strategyWinner = 0 bounds(0..3)
+  slot strategySeed: Int draw(generator: { source: UniformRange, rangeMin: 1, rangeMax: 999999 }, timing: Event)
+  // 1 plays faction 1 by the computer even while its seat sits at the board.
+  slot strategyAutoplay = 0 bounds(0..1)
+  // The tick the computer may next act at, so a watcher sees each move.
+  slot strategyComputerAt = 0 bounds(0..1000000000)
+  slot strategyComputerPace = 6 bounds(1..120)
+
+  // Slot tables are keyed from 0, and slot 0 is never used, so a slot's key is its number.
+  let units = strategyUnitCount + 1
+  table strategyUnitOwner capacity(units) bounds(0..4) = map(range(0, units), u => 0)
+  table strategyUnitType capacity(units) bounds(0..5) = map(range(0, units), u => 0)
+  table strategyUnitCell capacity(units) bounds(-1..(cells - 1)) = map(range(0, units), u => -1)
+  table strategyUnitHealth capacity(units) bounds(0..20) = map(range(0, units), u => 0)
+  table strategyUnitMoves capacity(units) bounds(0..4) = map(range(0, units), u => 0)
+  table strategyUnitWay capacity(units) bounds(0..5) = map(range(0, units), u => 0)
+  table strategyUnitNumber capacity(units) bounds(0..strategyUnitCount) = range(0, units)
+  // Where each unit's sight was last stamped, and for whom.
+  table strategyUnitStampCell capacity(units) bounds(-1..(cells - 1)) = map(range(0, units), u => -1)
+  table strategyUnitStampOwner capacity(units) bounds(0..4) = map(range(0, units), u => 0)
+  // A unit's look code, its owner times ten plus its type (45 a raider, 0 an empty slot), which its views deal by.
+  table strategyUnitLook capacity(units) bounds(0..45) = map(range(0, units), u => 0)
+  // What stands on each cell: the unit's slot, its owner and its look, derived from the slots so a rule reads one cell.
+  table strategyUnitAt: Int bounds(0..strategyUnitCount) domain(cellsOf(topology: strategyBoard)) inverse(
+    tokens: strategyUnitCell,
+    codes: strategyUnitNumber
+  )
+  table strategyOwnerAt: Int bounds(0..4) domain(cellsOf(topology: strategyBoard)) inverse(
+    tokens: strategyUnitCell,
+    codes: strategyUnitOwner
+  )
+  table strategyLookAt: Int bounds(0..45) domain(cellsOf(topology: strategyBoard)) inverse(
+    tokens: strategyUnitCell,
+    codes: strategyUnitLook
+  )
+
+  let cities = strategyCityCount + 1
+  table strategyCityOwner capacity(cities) bounds(0..3) = map(range(0, cities), k => 0)
+  table strategyCityCell capacity(cities) bounds(-1..(cells - 1)) = map(range(0, cities), k => -1)
+  table strategyCityHealth capacity(cities) bounds(0..strategyCityHealthMax) = map(range(0, cities), k => 0)
+  table strategyCityBuild capacity(cities) bounds(0..4) = map(range(0, cities), k => 0)
+  table strategyCityRound capacity(cities) bounds(0..1000) = map(range(0, cities), k => 0)
+  table strategyCityNumber capacity(cities) bounds(0..strategyCityCount) = range(0, cities)
+  table strategyCityStampCell capacity(cities) bounds(-1..(cells - 1)) = map(range(0, cities), k => -1)
+  table strategyCityStampOwner capacity(cities) bounds(0..3) = map(range(0, cities), k => 0)
+  table strategyCityAt: Int bounds(0..strategyCityCount) domain(cellsOf(topology: strategyBoard)) inverse(
+    tokens: strategyCityCell,
+    codes: strategyCityNumber
+  )
+  table strategyCityOwnerAt: Int bounds(0..3) domain(cellsOf(topology: strategyBoard)) inverse(
+    tokens: strategyCityCell,
+    codes: strategyCityOwner
+  )
+
+  let towers = strategyTowerCount + 1
+  table strategyTowerOwner capacity(towers) bounds(0..3) = map(range(0, towers), k => 0)
+  table strategyTowerCell capacity(towers) bounds(-1..(cells - 1)) = map(range(0, towers), k => -1)
+  table strategyTowerStampCell capacity(towers) bounds(-1..(cells - 1)) = map(range(0, towers), k => -1)
+  table strategyTowerStampOwner capacity(towers) bounds(0..3) = map(range(0, towers), k => 0)
+
+  table strategyCityTrained capacity(cities) bounds(0..1000) = map(range(0, cities), k => 0)
+  table strategyUnitRound capacity(units) bounds(0..1000) = map(range(0, units), u => 0)
+
+  // Per faction, keyed 1 to 3, and 4 for the raiders (0 unused).
+  for name in [
+    "strategyFood", "strategyWood", "strategyStone", "strategyEnded", "strategyAlive", "strategyCursor", "strategyScore"
+  ] {
+    table $"{name}" capacity(5) bounds(0..100000) = [0, 0, 0, 0, 0]
+  }
+  // The raiders' mailbox, which only their computer player posts into.
+  table strategyOrder4 capacity(7) bounds(-1..1000) visibility(readers: []) {
+    kind = 0
+    unit = 0
+    cell = -1
+    city = 0
+    value = 0
+    result = 0
+    taken = 0
+  }
+
+  // The battle in flight: `state` 1 while its dice roll, the attacking slot, the cell it strikes.
+  table strategyBattle capacity(3) bounds(-1..1000) {
+    state = 0
+    attacker = 0
+    cell = -1
+  }
+  slot strategyAttackDie: Int draw(generator: { source: UniformRange, rangeMin: 0, rangeMax: 3 }, timing: Event)
+  slot strategyDefendDie: Int draw(generator: { source: UniformRange, rangeMin: 0, rangeMax: 3 }, timing: Event)
+
+  // The round's event: which, where and to whom.
+  slot strategyEvent: Int draw(
+    generator: {
+      source: WeightedNumeric
+      weighted [
+        { value: 0, weight: 9 }
+        { value: 1, weight: 3 }
+        { value: 2, weight: 2 }
+        { value: 3, weight: 2 }
+        { value: 4, weight: 2 }
+        { value: 5, weight: 1 }
+        { value: 6, weight: 2 }
+      ]
+    },
+    timing: Event
+  )
+  slot strategyEventCell: Int draw(generator: { source: UniformRange, rangeMin: 0, rangeMax: cells - 1 }, timing: Event)
+  slot strategyEventFaction: Int draw(generator: { source: UniformRange, rangeMin: 1, rangeMax: 3 }, timing: Event)
+  slot strategyNews: Text = "A new island rises from the sea."
+  table strategyNewsLines: Text capacity(40) {
+    for f in strategyFactions {
+      $"{10 + f}" = $"Bountiful harvest: the {strategyFactionNames[f]} gather 8 food."
+      $"{20 + f}" = $"A stone vein: the {strategyFactionNames[f]} quarry 6 stone."
+      $"{50 + f}" = $"Fever: every unit of the {strategyFactionNames[f]} loses 2 health."
+    }
+    "0" = "A calm season passes."
+    "30" = "Wildfire! A forest burns to grassland."
+    "31" = "Lightning strikes, but the rain puts it out."
+    "40" = "Raiders land on the shore!"
+    "41" = "Raiders are sighted at sea, but find no beach."
+    "60" = "Wandering scholars chart the land around them for all."
+    "90" = "The game is over."
+    for f in strategyFactions {
+      $"{90 + f}" = $"The {strategyFactionNames[f]} rule the island!"
+    }
+  }
+
+  for f in strategyFactions {
+    // What the faction sees now: how many of its units, cities and towers see each cell.
+    table $"strategySight{f}" capacity(cells) bounds(0..100) visibility(readers: [$"seat{f}"])
+    table $"strategySeenTerrain{f}" capacity(cells) bounds(0..6) visibility(readers: [$"seat{f}"])
+    table $"strategySeenUnits{f}" capacity(cells) bounds(0..45) visibility(readers: [$"seat{f}"])
+    table $"strategySeenCities{f}" capacity(cells) bounds(0..3) visibility(readers: [$"seat{f}"])
+    table $"strategySeenImprovements{f}" capacity(cells) bounds(0..4) visibility(readers: [$"seat{f}"])
+    // The seat's marks on the board (1 hover, 2 selected, 3 a step, 4 an attack), and the eight cells they stand on.
+    table $"strategyMarks{f}" capacity(cells) bounds(0..4) visibility(readers: [$"seat{f}"])
+    table $"strategyMarkCells{f}" capacity(8) bounds(-1..(cells - 1)) visibility(readers: [$"seat{f}"]) = map(
+      range(0, 8),
+      i => -1
+    )
+    table $"strategyOrder{f}" capacity(7) bounds(-1..1000) visibility(readers: [$"seat{f}"]) {
+      kind = 0
+      unit = 0
+      cell = -1
+      city = 0
+      value = 0
+      result = 0
+      taken = 0
+    }
+    // The seat's selection, its pointer, and its buttons' held state.
+    table $"strategySeat{f}" capacity(12) bounds(-1..1000) visibility(readers: [$"seat{f}"]) {
+      selected = 0
+      hover = -1
+      pickDown = 0
+      cancelDown = 0
+      actDown = 0
+      nextDown = 0
+      endDown = 0
+    }
+  }
+  // What faction 1's seat reads on its HUD.
+  slot strategySelectedName: Text = "" visibility(readers: ["seat1"])
+  slot strategySelectedHealth = 0 bounds(0..20) visibility(readers: ["seat1"])
+  slot strategySelectedMoves = 0 bounds(0..4) visibility(readers: ["seat1"])
+  slot strategyHoverName: Text = "" visibility(readers: ["seat1"])
+  // The keys the HUD's and the news's text copies read their lines at.
+  table strategyHudCodes capacity(2) bounds(0..10) visibility(readers: ["seat1"]) {
+    type = 0
+    ground = 7
+  }
+  table strategyNewsCode capacity(1) bounds(0..100) {
+    line = 0
+  }
+  table strategyUnitNames: Text capacity(6) = ["", "Settler", "Worker", "Warrior", "Archer", "Raider"]
+  table strategyTerrainNames: Text capacity(8) = [
+    "Ocean", "Coast", "Grassland", "Forest", "Hills", "Mountains", "Desert", "Unexplored"
+  ]
+}
+
+// A faction is played by the computer unless its seat sits at the board (faction 1 also while `strategyAutoplay` is on);
+// the raiders always are.
+// A faction's chair at the board: faction 1 at its -Z edge, 2 at +X, 3 at -X (`board(side, …)`'s numbering), held by a
+// local seat or a seat playing from another machine alike.
+// A board's chair read names its side literally, so each faction's chair is a record a loop hands out.
+let strategySeats = [{ f: 1, side: 0 }, { f: 2, side: 1 }, { f: 3, side: 3 }]
+function strategySeated(side) = board(engaged, strategyPick, chair, strategyPick, side) == 1
+function strategyHeld(side, name) = strategySeated(side) and channel(chair, strategyPick, side, name) >= 0.5
+function strategyComputer(f) = (f == 4) or
+  (f == 1 and (not strategySeated(0) or strategyAutoplay == 1)) or
+  (f == 2 and not strategySeated(1)) or
+  (f == 3 and not strategySeated(3))
+// The same for a faction held in a cell or local: a board's seat read names its seat literally.
+function strategyComputerOf(x) = (x == 4) or
+  (x == 1 and strategyComputer(1)) or
+  (x == 2 and strategyComputer(2)) or
+  (x == 3 and strategyComputer(3))
+// A cell's neighbour in direction `d`, from a cell that may be -1 (read as the centre so nothing faults).
+function strategyNext(c, d) = hexNeighbor(maximum(c, 0), d)
+function strategyDistance(a, b) = hexDistance(maximum(a, 0), maximum(b, 0))
+// The distance a step in direction `d` from `at` leaves to `target`, or 999 where faction `f` may not step.
+function strategyStepCost(f, cells, at, d, target) = strategyOpen(f, cells, strategyNext(at, d)) ? strategyDistance(
+  strategyNext(at, d),
+  target
+) : 999
+function strategyBestCost(f, cells, at, target) = reduce(
+  range(1, 6),
+  strategyStepCost(f, cells, at, 0, target),
+  (best, d) => minimum(best, strategyStepCost(f, cells, at, d, target))
+)
+// The first direction whose step costs `best`, or -1 when `best` brings the unit no nearer.
+function strategyBestDirection(f, cells, at, target, best) = (best >= strategyDistance(at, target)) ? -1 : reduce(
+  strategyDirectionsBackward,
+  -1,
+  (acc, d) => (strategyStepCost(f, cells, at, d, target) == best) ? d : acc
+)
+// The first direction in which a foe of faction `f` stands next to `at`, or -1.
+function strategyFoeDirection(f, at) = reduce(
+  strategyDirectionsBackward,
+  -1,
+  (acc, d) => strategyFoeAt(f, strategyNext(at, d)) ? d : acc
+)
+// A settler of faction `f` at `c` may found a city there.
+function strategySite(f, c) = c >= 0 and
+  strategyPassable(strategyTerrain[c]) and
+  strategyAnyCityNear(c, 2) == 0 and
+  strategyCitiesOf(f) < strategyCityLimit and
+  strategyFreeCity() > 0
+// What a worker of faction `f` builds at `c`: the ground's improvement inside its cities' reach, a tower outside it, or 0.
+function strategyBuildAt(f, c) = (c < 0 or (strategyImprovement[c] ?? 0) > 0 or strategyCityAt[c] > 0) ? 0 :
+  strategyCityNear(f, c, 1) ? strategyImprovementFor(strategyTerrain[c]) :
+  (strategyFreeTower() > 0 and strategyPassable(strategyTerrain[c])) ? 4 :
+  0
+function strategyCanPay(f, i) = strategyWood[f] >= strategyStat(strategyImproveWood, i) and
+  strategyStone[f] >= strategyStat(strategyImproveStone, i)
+// A settler's goal: the first of its faction's sites it has explored where a city may stand, or -1.
+function strategySiteTarget(radius, f) = reduce(
+  strategyBackward(strategySites(radius, f)),
+  -1,
+  (acc, c) => (c < strategyCells(radius) and
+    not isAbsent($"strategySeenTerrain{minimum(f, 3)}"[c]) and
+    strategyPassable(strategyTerrain[c]) and
+    strategyAnyCityNear(c, 2) == 0) ? c : acc
+)
+// A worker's goal: the first neighbour of its faction's first city that wants an improvement, or -1.
+function strategyWorkTarget(f) = reduce(
+  range(1, strategyCityCount + 1),
+  -1,
+  (acc, k) => (acc >= 0 or strategyCityOwner[k] != f) ? acc : reduce(
+    strategyDirectionsBackward,
+    -1,
+    (inner, d) => (strategyImprovementFor(strategyTerrain[strategyNext(strategyCityCell[k], d)]) > 0 and
+      (strategyImprovement[strategyNext(strategyCityCell[k], d)] ?? 0) == 0) ? strategyNext(strategyCityCell[k], d) :
+      inner
+  )
+)
+// A soldier's goal: the nearest city of another that faction `f` has seen (the raiders know every city), or -1.
+function strategyCityTarget(f, at) = reduce(
+  range(1, strategyCityCount + 1),
+  -1,
+  (acc, k) => (strategyCityOwner[k] > 0 and
+    strategyCityOwner[k] != f and
+    (f == 4 or not isAbsent($"strategySeenCities{minimum(f, 3)}"[strategyCityCell[k]])) and
+    (acc < 0 or strategyDistance(at, strategyCityCell[k]) < strategyDistance(at, acc))) ? strategyCityCell[k] : acc
+)
+function strategyWaypoint(radius, f, way) = reduce(
+  range(0, 6),
+  0,
+  (acc, i) => (way == i) ? strategyWaypoints(radius, minimum(f, 3))[i] : acc
+)
+// What a city of a computer faction trains: a settler while it may still found cities and has none on the way, a worker
+// per city, soldiers to twice its cities, then archers.
+function strategyCount(f, type) = reduce(
+  range(1, strategyUnitCount + 1),
+  0,
+  (acc, u) => acc + (strategyUnitOwner[u] == f and strategyUnitType[u] == type)
+)
+function strategyTrainFor(f) = (strategyCitiesOf(f) < strategyCityLimit and strategyCount(f, 1) == 0) ? 1 :
+  (strategyCount(f, 2) < strategyCitiesOf(f)) ? 2 :
+  (strategyCount(f, 3) < 2 * strategyCitiesOf(f)) ? 3 :
+  4
+
+// Stamps faction `f`'s sight `delta` over the cells within the disk `steps` of `centre`.
+rule template strategyStamp(f, centre, delta, steps, cells) {
+  for step in steps {
+    if hexTranslate(maximum(centre, 0), step[0], step[1]) < cells {
+      $"strategySight{f}"[hexTranslate(maximum(centre, 0), step[0], step[1])] += delta
+    }
+  }
+}
+
+// Clears a unit slot `u`: off the board, owned by no one.
+rule template strategyClearUnit(u) {
+  strategyUnitCell[u] = -1
+  strategyUnitType[u] = 0
+  strategyUnitHealth[u] = 0
+  strategyUnitMoves[u] = 0
+  strategyUnitLook[u] = 0
+  strategyUnitOwner[u] = 0
+}
+
+// Stands a new unit of `type` for faction `owner` in slot `u` on cell `cell`.
+rule template strategySpawn(u, owner, type, cell) {
+  strategyUnitCell[u] = cell
+  strategyUnitType[u] = type
+  strategyUnitHealth[u] = strategyStat(strategyHealthMax, type)
+  strategyUnitMoves[u] = 0
+  strategyUnitWay[u] = 0
+  strategyUnitLook[u] = owner * 10 + type
+  strategyUnitOwner[u] = owner
+}
+
+template strategyRules(radius) {
+  let cells = strategyCells(radius)
+
+  // Generation: the terrain a batch a tick from the seed drawn when the game began.
+  rule "strategy-terrain" {
+    when strategyPhase == 1 and strategyMadeIn[$each] != strategySeed
+    forEach: strategyCell
+    maxFirings: 6
+    strategyTerrain[$each] = strategyTerrainOf(radius, strategySeed, strategyCell[$each])
+    strategyMadeIn[$each] = strategySeed
+    strategyMade += 1
+  }
+  rule "strategy-generated" {
+    when strategyPhase == 1 and strategyMade >= cells
+    strategyPhase = 2
+  }
+  // The seed is drawn after the terrain rule has read this tick, so the first batch reads it on the next.
+  rule "strategy-new" {
+    when strategyPhase == 0
+    generate(row: strategySeed)
+    strategyMade = 0
+    strategyWinner = 0
+    strategyPhase = 1
+  }
+
+  // Each faction's capital, its warrior, worker and settler beside it, and its first stores.
+  rule "strategy-setup" {
+    when strategyPhase == 2
+    for f in strategyFactions {
+      strategyCityCell[f] = strategyStart(radius, f)
+      strategyCityHealth[f] = strategyCityHealthMax
+      strategyCityBuild[f] = 3
+      strategyCityOwner[f] = f
+      strategySpawn(u: (f - 1) * 3 + 1, owner: f, type: 3, cell: strategyNext(strategyStart(radius, f), 0))
+      strategySpawn(u: (f - 1) * 3 + 2, owner: f, type: 2, cell: strategyNext(strategyStart(radius, f), 3))
+      strategySpawn(u: (f - 1) * 3 + 3, owner: f, type: 1, cell: strategyNext(strategyStart(radius, f), 5))
+      strategyFood[f] = 6
+      strategyWood[f] = 8
+      strategyStone[f] = 2
+      strategyAlive[f] = 1
+      strategyEnded[f] = 0
+      strategyCursor[f] = 1
+    }
+    strategyAlive[4] = 1
+    strategyEnded[4] = 0
+    strategyCursor[4] = strategyUnitSlots + 1
+    for u in range(1, strategyUnitCount + 1) {
+      strategyUnitMoves[u] = strategyStat(strategyMovesMax, strategyUnitType[u])
+    }
+    strategyRound = 1
+    strategyNews = "Three peoples land on a new island."
+    strategyPhase = 3
+  }
+
+  // A battle posted on the last tick, decided by the dice it drew.
+  rule "strategy-battle" {
+    local u = strategyBattle.attacker
+    local at = strategyBattle.cell
+    local f = strategyUnitOwner[u]
+    local type = strategyUnitType[u]
+    local v = strategyUnitAt[at]
+    local k = strategyCityAt[at]
+    local defence = strategyStat(strategyDefence, strategyUnitType[v])
+    local ground = (
+      strategyGroundDefence(strategyTerrain[at]) + ((k > 0) ? 3 : 0) + (((strategyImprovement[at] ?? 0) == 4) ? 1 : 0)
+    )
+    local hit = maximum(1, strategyStat(strategyAttack, type) + strategyAttackDie - ((v > 0) ? defence : 0) - ground)
+    local melee = strategyStat(strategyReach, type) == 1
+    local back = (v > 0 and melee) ? maximum(0, defence + strategyDefendDie - 2) : 0
+    local defenderLeft = strategyUnitHealth[v] - hit
+    local cityLeft = strategyCityHealth[k] - hit
+    local attackerLeft = strategyUnitHealth[u] - back
+    when strategyBattle.state == 1
+    if v > 0 {
+      if defenderLeft <= 0 {
+        strategyClearUnit(u: v)
+      } else {
+        strategyUnitHealth[v] = defenderLeft
+      }
+    } else if k > 0 {
+      if cityLeft > 0 {
+        strategyCityHealth[k] = cityLeft
+      } else if f == 4 {
+        strategyCityCell[k] = -1
+        strategyCityOwner[k] = 0
+      } else {
+        strategyCityHealth[k] = 6
+        strategyCityBuild[k] = 0
+        strategyCityOwner[k] = f
+      }
+    }
+    if attackerLeft <= 0 {
+      strategyClearUnit(u: u)
+    } else {
+      strategyUnitHealth[u] = attackerLeft
+      if melee and ((v > 0 and defenderLeft <= 0 and k == 0) or (v == 0 and k > 0 and cityLeft <= 0 and f != 4)) {
+        strategyUnitCell[u] = at
+      }
+    }
+    strategyBattle.state = 0
+  }
+
+  // A seated player's hover, and its five buttons' presses, each turned into a selection or an order.
+  for seat in strategySeats {
+    let f = seat.f
+    let side = seat.side
+    rule $"strategy-hover-{f}" {
+      local hover = strategySeated(side) ? board(pointer, strategyPick, chair, strategyPick, side) : -1
+      when $"strategySeat{f}".hover != hover
+      $"strategySeat{f}".hover = hover
+    }
+    rule $"strategy-pick-{f}" {
+      local held = strategyHeld(side, "confirm")
+      local h = $"strategySeat{f}".hover
+      local sel = $"strategySeat{f}".selected
+      local own = h >= 0 and strategyOwnerAt[h] == f
+      local city = (h >= 0) ? strategyCityAt[h] : 0
+      when held != $"strategySeat{f}".pickDown
+      $"strategySeat{f}".pickDown = held
+      if held and strategyPhase == 3 and not strategyComputer(f) {
+        if own {
+          $"strategySeat{f}".selected = strategyUnitAt[h]
+        } else if sel > 0 and strategyUnitOwner[sel] == f and h >= 0 {
+          $"strategyOrder{f}".unit = sel
+          $"strategyOrder{f}".cell = h
+          $"strategyOrder{f}".kind = 1
+        } else if city > 0 and strategyCityOwner[city] == f {
+          $"strategyOrder{f}".city = city
+          $"strategyOrder{f}".value = (strategyCityBuild[city] + 1) % 5
+          $"strategyOrder{f}".kind = 3
+        }
+      }
+    }
+    rule $"strategy-cancel-{f}" {
+      local held = strategyHeld(side, "cancel")
+      when held != $"strategySeat{f}".cancelDown
+      $"strategySeat{f}".cancelDown = held
+      if held {
+        $"strategySeat{f}".selected = 0
+      }
+    }
+    rule $"strategy-act-{f}" {
+      local held = strategyHeld(side, "strategyAct")
+      local sel = $"strategySeat{f}".selected
+      when held != $"strategySeat{f}".actDown
+      $"strategySeat{f}".actDown = held
+      if held and sel > 0 and not strategyComputer(f) {
+        $"strategyOrder{f}".unit = sel
+        $"strategyOrder{f}".kind = 2
+      }
+    }
+    rule $"strategy-next-{f}" {
+      local held = strategyHeld(side, "strategyNext")
+      local sel = $"strategySeat{f}".selected
+      local later = reduce(
+        strategyBackward(range(1, strategyUnitSlots + 1)),
+        0,
+        (acc, u) => (u > sel and strategyUnitOwner[u] == f and strategyUnitMoves[u] > 0) ? u : acc
+      )
+      local first = reduce(
+        strategyBackward(range(1, strategyUnitSlots + 1)),
+        0,
+        (acc, u) => (strategyUnitOwner[u] == f and strategyUnitMoves[u] > 0) ? u : acc
+      )
+      when held != $"strategySeat{f}".nextDown
+      $"strategySeat{f}".nextDown = held
+      if held {
+        $"strategySeat{f}".selected = (later > 0) ? later : first
+      }
+    }
+    rule $"strategy-end-{f}" {
+      local held = strategyHeld(side, "strategyEnd")
+      when held != $"strategySeat{f}".endDown
+      $"strategySeat{f}".endDown = held
+      if held and not strategyComputer(f) {
+        $"strategyOrder{f}".kind = 4
+      }
+    }
+  }
+
+  // The computer players: one unit at a time, from the faction's first slot, an order every `strategyComputerPace` ticks.
+  for f in [1, 2, 3, 4] {
+    rule $"strategy-computer-{f}" {
+      local u = strategyCursor[f]
+      local mine = u >= 1 and u <= strategyUnitCount and strategyUnitOwner[u] == f and strategyUnitMoves[u] > 0
+      local at = strategyUnitCell[u]
+      local type = strategyUnitType[u]
+      local foe = (strategyStat(strategyAttack, type) > 0) ? strategyFoeDirection(f, at) : -1
+      local build = (type == 2) ? strategyBuildAt(f, at) : 0
+      local settle = type == 1 and strategySite(f, at)
+      local work = (type == 2) ? strategyWorkTarget(f) : -1
+      local site = (type == 1) ? strategySiteTarget(radius, f) : -1
+      local city = (type >= 3) ? strategyCityTarget(f, at) : -1
+      local target = (
+        (type == 1) ? site : (type == 2) ? work : (city >= 0) ? city : strategyWaypoint(radius, f, strategyUnitWay[u])
+      )
+      local best = strategyBestCost(f, cells, at, target)
+      local dir = (target >= 0) ? strategyBestDirection(f, cells, at, target, best) : -1
+      when (strategyPhase == 3 and
+        strategyEnded[f] == 0 and
+        strategyComputer(f) and
+        $tick >= strategyComputerAt and
+        strategyBattle.state == 0 and
+        $"strategyOrder{f}".kind == 0)
+      if u > strategyUnitCount {
+        $"strategyOrder{f}".kind = 4
+      } else if not mine {
+        strategyCursor[f] = u + 1
+      } else {
+        if foe >= 0 {
+          $"strategyOrder{f}".unit = u
+          $"strategyOrder{f}".cell = strategyNext(at, foe)
+          $"strategyOrder{f}".kind = 1
+        } else if settle or (build > 0 and strategyCanPay(f, build)) {
+          $"strategyOrder{f}".unit = u
+          $"strategyOrder{f}".kind = 2
+        } else if dir >= 0 {
+          $"strategyOrder{f}".unit = u
+          $"strategyOrder{f}".cell = strategyNext(at, dir)
+          $"strategyOrder{f}".kind = 1
+        } else {
+          strategyUnitMoves[u] = 0
+          strategyUnitWay[u] = (strategyUnitWay[u] + 1) % 6
+        }
+        strategyComputerAt = $tick + strategyComputerPace
+      }
+    }
+  }
+
+  // Every faction's orders, from its seat, its computer player or the console alike.
+  for f in [1, 2, 3, 4] {
+    rule $"strategy-order-{f}" {
+      local kind = $"strategyOrder{f}".kind
+      local u = $"strategyOrder{f}".unit
+      local to = $"strategyOrder{f}".cell
+      local from = strategyUnitCell[u]
+      local type = strategyUnitType[u]
+      local ready = strategyPhase == 3 and strategyEnded[f] == 0
+      local mine = u > 0 and strategyUnitOwner[u] == f and strategyUnitMoves[u] > 0 and from >= 0
+      local reach = strategyDistance(from, to)
+      local onBoard = to >= 0 and to < cells
+      local attack = (
+        kind == 1 and
+        ready and
+        mine and
+        onBoard and
+        strategyFoeAt(f, to) and
+        strategyBattle.state == 0 and
+        strategyStat(strategyAttack, type) > 0 and
+        reach >= 1 and
+        reach <= strategyStat(strategyReach, type)
+      )
+      local step = kind == 1 and ready and mine and onBoard and reach == 1 and strategyOpen(f, cells, to)
+      local found = kind == 2 and ready and mine and type == 1 and strategySite(f, from)
+      local improvement = strategyBuildAt(f, from)
+      local build = kind == 2 and ready and mine and type == 2 and improvement > 0 and strategyCanPay(f, improvement)
+      local city = $"strategyOrder{f}".city
+      local train = kind == 3 and city > 0 and city <= strategyCityCount and strategyCityOwner[city] == f
+      local end = kind == 4 and ready
+      local done = attack or step or found or build or train or end
+      local k = strategyFreeCity()
+      local tower = strategyFreeTower()
+      when kind > 0
+      if attack {
+        strategyBattle.attacker = u
+        strategyBattle.cell = to
+        strategyBattle.state = 1
+        generate(row: strategyAttackDie)
+        generate(row: strategyDefendDie)
+        strategyUnitMoves[u] = 0
+      }
+      if step {
+        strategyUnitCell[u] = to
+        strategyUnitMoves[u] = strategyRough(strategyTerrain[to]) ? 0 : strategyUnitMoves[u] - 1
+      }
+      if found {
+        strategyCityCell[k] = from
+        strategyCityHealth[k] = strategyCityHealthMax
+        strategyCityBuild[k] = 0
+        strategyCityTrained[k] = strategyRound
+        strategyCityOwner[k] = f
+        strategyClearUnit(u: u)
+      }
+      if build {
+        strategyImprovement[from] = improvement
+        strategyImprovementOwner[from] = f
+        strategyWood[f] -= strategyStat(strategyImproveWood, improvement)
+        strategyStone[f] -= strategyStat(strategyImproveStone, improvement)
+        strategyUnitMoves[u] = 0
+        if improvement == 4 {
+          strategyTowerCell[tower] = from
+          strategyTowerOwner[tower] = f
+        }
+      }
+      if train {
+        strategyCityBuild[city] = clamp($"strategyOrder{f}".value, 0, 4)
+      }
+      if end {
+        strategyEnded[f] = 1
+      }
+      if not done and kind <= 2 and u > 0 and strategyUnitOwner[u] == f and strategyComputer(f) {
+        strategyUnitMoves[u] = 0
+      }
+      $"strategyOrder{f}".result = done ? 1 : -1
+      $"strategyOrder{f}".kind = 0
+      $"strategyOrder{f}".taken += 1
+    }
+  }
+
+  // Sight: each unit, city and tower stamps its faction's sight where it stands, and takes it back when it moves on.
+  rule "strategy-unit-sight" {
+    local cell = strategyUnitCell[$each]
+    local owner = strategyUnitOwner[$each]
+    local was = strategyUnitStampCell[$each]
+    local wasOwner = strategyUnitStampOwner[$each]
+    when cell != was or owner != wasOwner
+    forEach: strategyUnitNumber
+    maxFirings: 8
+    for f in strategyFactions {
+      if wasOwner == f and was >= 0 {
+        strategyStamp(f: f, centre: was, delta: -1, steps: strategyDiskTwo, cells: cells)
+      }
+      if owner == f and cell >= 0 {
+        strategyStamp(f: f, centre: cell, delta: 1, steps: strategyDiskTwo, cells: cells)
+      }
+    }
+    strategyUnitStampCell[$each] = cell
+    strategyUnitStampOwner[$each] = owner
+  }
+  rule "strategy-city-sight" {
+    local cell = strategyCityCell[$each]
+    local owner = strategyCityOwner[$each]
+    local was = strategyCityStampCell[$each]
+    local wasOwner = strategyCityStampOwner[$each]
+    when cell != was or owner != wasOwner
+    forEach: strategyCityNumber
+    maxFirings: 4
+    for f in strategyFactions {
+      if wasOwner == f and was >= 0 {
+        strategyStamp(f: f, centre: was, delta: -1, steps: strategyDiskTwo, cells: cells)
+      }
+      if owner == f and cell >= 0 {
+        strategyStamp(f: f, centre: cell, delta: 1, steps: strategyDiskTwo, cells: cells)
+      }
+    }
+    strategyCityStampCell[$each] = cell
+    strategyCityStampOwner[$each] = owner
+  }
+  rule "strategy-tower-sight" {
+    local cell = strategyTowerCell[$each]
+    local owner = strategyTowerOwner[$each]
+    local was = strategyTowerStampCell[$each]
+    local wasOwner = strategyTowerStampOwner[$each]
+    when cell != was or owner != wasOwner
+    forEach: strategyTowerOwner
+    maxFirings: 2
+    for f in strategyFactions {
+      if wasOwner == f and was >= 0 {
+        strategyStamp(f: f, centre: was, delta: -1, steps: strategyDiskThree, cells: cells)
+      }
+      if owner == f and cell >= 0 {
+        strategyStamp(f: f, centre: cell, delta: 1, steps: strategyDiskThree, cells: cells)
+      }
+    }
+    strategyTowerStampCell[$each] = cell
+    strategyTowerStampOwner[$each] = owner
+  }
+
+  // Each faction's views: the ground and what stands on it where it sees now, and what it remembers elsewhere.
+  for f in strategyFactions {
+    rule $"strategy-see-terrain-{f}" {
+      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenTerrain{f}"[$each] ?? -1) != strategyTerrain[$each]
+      forEach: strategyCell
+      maxFirings: 48
+      $"strategySeenTerrain{f}"[$each] = strategyTerrain[$each]
+    }
+    rule $"strategy-see-units-{f}" {
+      local look = strategyLookAt[$each]
+      local want = ((($"strategySight{f}"[$each] ?? 0) > 0) and look > 0) ? look : -1
+      when ($"strategySeenUnits{f}"[$each] ?? -1) != want
+      forEach: strategyCell
+      maxFirings: 48
+      if want < 0 {
+        remove $"strategySeenUnits{f}"[$each]
+      } else {
+        $"strategySeenUnits{f}"[$each] = want
+      }
+    }
+    rule $"strategy-see-cities-{f}" {
+      local here = strategyCityAt[$each]
+      local want = (here > 0) ? strategyCityOwner[here] : -1
+      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenCities{f}"[$each] ?? -1) != want
+      forEach: strategyCell
+      maxFirings: 16
+      if want < 0 {
+        remove $"strategySeenCities{f}"[$each]
+      } else {
+        $"strategySeenCities{f}"[$each] = want
+      }
+    }
+    rule $"strategy-see-improvements-{f}" {
+      local want = strategyImprovement[$each] ?? 0
+      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenImprovements{f}"[$each] ?? 0) != want
+      forEach: strategyCell
+      maxFirings: 16
+      if want == 0 {
+        remove $"strategySeenImprovements{f}"[$each]
+      } else {
+        $"strategySeenImprovements{f}"[$each] = want
+      }
+    }
+
+    // The seat's marks: its hover, its selected unit and the steps and attacks open to that unit.
+    rule $"strategy-marks-{f}" {
+      local sel = $"strategySeat{f}".selected
+      local at = (sel > 0 and strategyUnitOwner[sel] == f) ? strategyUnitCell[sel] : -1
+      local live = at >= 0 and strategyUnitMoves[sel] > 0
+      local hover = $"strategySeat{f}".hover
+      local shown = (hover >= 0 and hover < cells) ? hover : -1
+      when $"strategyMarkCells{f}"[0] != shown or $"strategyMarkCells{f}"[1] != at or reduce(
+          range(0, 6),
+          0,
+          (acc, d) => acc or
+            (
+              $"strategyMarkCells{f}"[d + 2] !=
+                ((live and strategyMarkCode(f, cells, at, d) > 0) ? strategyNext(at, d) : -1)
+            )
+        )
+      for i in range(0, 8) {
+        if $"strategyMarkCells{f}"[i] >= 0 and not isAbsent($"strategyMarks{f}"[$"strategyMarkCells{f}"[i] + 0]) {
+          remove $"strategyMarks{f}"[$"strategyMarkCells{f}"[i] + 0]
+        }
+      }
+      for d in range(0, 6) {
+        if live and strategyMarkCode(f, cells, at, d) > 0 {
+          $"strategyMarks{f}"[strategyNext(at, d)] = strategyMarkCode(f, cells, at, d)
+        }
+        $"strategyMarkCells{f}"[d + 2] = (live and strategyMarkCode(f, cells, at, d) > 0) ? strategyNext(at, d) : -1
+      }
+      if at >= 0 {
+        $"strategyMarks{f}"[at] = 2
+      }
+      $"strategyMarkCells{f}"[1] = at
+      if shown >= 0 {
+        $"strategyMarks{f}"[shown] = 1
+      }
+      $"strategyMarkCells{f}"[0] = shown
+    }
+  }
+
+  // Faction 1's HUD: the selected unit, and the ground under the pointer as its seat remembers it.
+  rule "strategy-hud" {
+    local sel = strategySeat1.selected
+    local type = (sel > 0 and strategyUnitOwner[sel] == 1) ? strategyUnitType[sel] : 0
+    local hover = strategySeat1.hover
+    local ground = (hover >= 0 and hover < cells) ? ($"strategySeenTerrain1"[hover] ?? 7) : 7
+    when (strategySelectedHealth != strategyUnitHealth[sel] or
+      strategySelectedMoves != strategyUnitMoves[sel] or
+      strategySelectedName != strategyUnitNames[type] or
+      strategyHoverName != strategyTerrainNames[ground])
+    strategyHudCodes.type = type
+    strategyHudCodes.ground = ground
+    setState(state: strategySelectedName, fromState: strategyUnitNames, fromKey: strategyHudCodes.type)
+    setState(state: strategyHoverName, fromState: strategyTerrainNames, fromKey: strategyHudCodes.ground)
+    strategySelectedHealth = (type > 0) ? strategyUnitHealth[sel] : 0
+    strategySelectedMoves = (type > 0) ? strategyUnitMoves[sel] : 0
+  }
+
+  // The round's end: once every faction has ended its turn and no battle is in the air.
+  rule "strategy-round-end" {
+    when (strategyPhase == 3 and
+      strategyBattle.state == 0 and
+      strategyEnded[1] == 1 and
+      strategyEnded[2] == 1 and
+      strategyEnded[3] == 1 and
+      strategyEnded[4] == 1)
+    strategyPhase = 4
+  }
+
+  // The harvest: each city works its cell and its six neighbours, mends, and its faction pools the yield.
+  rule "strategy-harvest" {
+    local owner = strategyCityOwner[$each]
+    local c = strategyCityCell[$each]
+    local food = (
+      strategyFoodOf(strategyTerrain[c], strategyImprovement[c] ?? 0) +
+      reduce(
+        range(0, 6),
+        0,
+        (sum, d) => sum +
+          strategyFoodOf(strategyTerrain[strategyNext(c, d)], strategyImprovement[strategyNext(c, d)] ?? 0)
+      )
+    )
+    local wood = (
+      strategyWoodOf(strategyTerrain[c], strategyImprovement[c] ?? 0) +
+      reduce(
+        range(0, 6),
+        0,
+        (sum, d) => sum +
+          strategyWoodOf(strategyTerrain[strategyNext(c, d)], strategyImprovement[strategyNext(c, d)] ?? 0)
+      )
+    )
+    local stone = (
+      strategyStoneOf(strategyTerrain[c], strategyImprovement[c] ?? 0) +
+      reduce(
+        range(0, 6),
+        0,
+        (sum, d) => sum +
+          strategyStoneOf(strategyTerrain[strategyNext(c, d)], strategyImprovement[strategyNext(c, d)] ?? 0)
+      )
+    )
+    when strategyPhase == 4 and owner > 0 and strategyCityRound[$each] != strategyRound
+    forEach: strategyCityNumber
+    maxFirings: 4
+    strategyFood[owner] += food
+    strategyWood[owner] += wood
+    strategyStone[owner] += stone
+    strategyCityHealth[$each] = minimum(strategyCityHealthMax, strategyCityHealth[$each] + 2)
+    strategyCityRound[$each] = strategyRound
+  }
+  rule "strategy-harvested" {
+    when strategyPhase == 4 and reduce(
+        range(1, strategyCityCount + 1),
+        0,
+        (acc, k) => acc or (strategyCityOwner[k] > 0 and strategyCityRound[k] != strategyRound)
+      ) == 0
+    strategyPhase = 5
+  }
+
+  // Training: each city trains its unit on its own cell, or beside it, once its faction can pay; a computer faction's
+  // city chooses what it trains.
+  rule "strategy-train" {
+    local owner = strategyCityOwner[$each]
+    local c = strategyCityCell[$each]
+    local type = strategyComputerOf(owner) ? strategyTrainFor(owner) : strategyCityBuild[$each]
+    local pay = (
+      strategyFood[owner] >= strategyStat(strategyCostFood, type) and
+      strategyWood[owner] >= strategyStat(strategyCostWood, type) and
+      strategyStone[owner] >= strategyStat(strategyCostStone, type)
+    )
+    local u = strategyFreeUnit()
+    local spot = (
+      (strategyUnitAt[c] == 0) ? c :
+      reduce(
+        strategyDirectionsBackward,
+        -1,
+        (acc, d) => strategyOpen(owner, cells, strategyNext(c, d)) ? strategyNext(c, d) : acc
+      )
+    )
+    when strategyPhase == 5 and owner > 0 and strategyCityTrained[$each] != strategyRound
+    forEach: strategyCityNumber
+    maxFirings: 4
+    if type > 0 and pay and u > 0 and spot >= 0 {
+      strategyFood[owner] -= strategyStat(strategyCostFood, type)
+      strategyWood[owner] -= strategyStat(strategyCostWood, type)
+      strategyStone[owner] -= strategyStat(strategyCostStone, type)
+      strategySpawn(u: u, owner: owner, type: type, cell: spot)
+    }
+    strategyCityBuild[$each] = type
+    strategyCityTrained[$each] = strategyRound
+  }
+  rule "strategy-trained" {
+    when strategyPhase == 5 and reduce(
+        range(1, strategyCityCount + 1),
+        0,
+        (acc, k) => acc or (strategyCityOwner[k] > 0 and strategyCityTrained[k] != strategyRound)
+      ) == 0
+    strategyPhase = 6
+  }
+
+  // The event drawn on the last tick, applied; ordered ahead of the draw so it reads the dice drawn.
+  rule "strategy-event" {
+    local e = strategyEvent
+    local c = strategyEventCell
+    local f = strategyEventFaction
+    local burns = strategyTerrain[c] == 3
+    local lands = (
+      strategyPassable(strategyTerrain[c]) and
+      strategyUnitAt[c] == 0 and
+      strategyCityAt[c] == 0 and
+      strategyFreeRaider() > 0
+    )
+    local raider = strategyFreeRaider()
+    local line = (
+      (e == 1) ? 10 + f :
+      (e == 2) ? 20 + f :
+      (e == 3) ? (burns ? 30 : 31) :
+      (e == 4) ? (lands ? 40 : 41) :
+      (e == 5) ? 50 + f :
+      (e == 6) ? 60 :
+      0
+    )
+    when strategyPhase == 7
+    if e == 1 {
+      strategyFood[f] += 8
+    }
+    if e == 2 {
+      strategyStone[f] += 6
+    }
+    if e == 3 and burns {
+      strategyTerrain[c] = 2
+      if not isAbsent(strategyImprovement[c]) {
+        remove strategyImprovement[c]
+      }
+    }
+    if e == 4 and lands {
+      strategySpawn(u: raider, owner: 4, type: 5, cell: c)
+    }
+    if e == 6 {
+      for g in strategyFactions {
+        for step in strategyDiskThree {
+          if hexTranslate(c, step[0], step[1]) < cells {
+            $"strategySeenTerrain{g}"[hexTranslate(c, step[0], step[1])] = strategyTerrain[hexTranslate(c, step[0], step[1])]
+          }
+        }
+      }
+    }
+    strategyNewsCode.line = line
+    setState(state: strategyNews, fromState: strategyNewsLines, fromKey: strategyNewsCode.line)
+    strategyPhase = 8
+  }
+  rule "strategy-fever" {
+    when strategyPhase == 7 and strategyEvent == 5 and strategyUnitOwner[$each] == strategyEventFaction
+    forEach: strategyUnitNumber
+    maxFirings: 12
+    strategyUnitHealth[$each] = maximum(1, strategyUnitHealth[$each] - 2)
+  }
+  rule "strategy-draw-event" {
+    when strategyPhase == 6
+    generate(row: strategyEvent)
+    generate(row: strategyEventCell)
+    generate(row: strategyEventFaction)
+    strategyPhase = 7
+  }
+
+  // The next round: every unit's moves back and a point of health mended, then the factions alive play on.
+  rule "strategy-refresh" {
+    local type = strategyUnitType[$each]
+    when strategyPhase == 8 and strategyUnitRound[$each] != strategyRound
+    forEach: strategyUnitNumber
+    maxFirings: 41
+    strategyUnitMoves[$each] = strategyStat(strategyMovesMax, type)
+    strategyUnitHealth[$each] = minimum(
+      strategyStat(strategyHealthMax, type),
+      strategyUnitHealth[$each] + ((type > 0) ? 1 : 0)
+    )
+    strategyUnitRound[$each] = strategyRound
+  }
+  rule "strategy-next-round" {
+    local alive1 = strategyCitiesOf(1) + strategyCount(1, 1) > 0
+    local alive2 = strategyCitiesOf(2) + strategyCount(2, 1) > 0
+    local alive3 = strategyCitiesOf(3) + strategyCount(3, 1) > 0
+    local standing = alive1 + alive2 + alive3
+    local score1 = (
+      strategyCitiesOf(1) * 10 +
+      strategyFood[1] / 10 +
+      reduce(range(1, strategyUnitSlots + 1), 0, (acc, u) => acc + 2 * (strategyUnitOwner[u] == 1))
+    )
+    local score2 = (
+      strategyCitiesOf(2) * 10 +
+      strategyFood[2] / 10 +
+      reduce(range(1, strategyUnitSlots + 1), 0, (acc, u) => acc + 2 * (strategyUnitOwner[u] == 2))
+    )
+    local score3 = (
+      strategyCitiesOf(3) * 10 +
+      strategyFood[3] / 10 +
+      reduce(range(1, strategyUnitSlots + 1), 0, (acc, u) => acc + 2 * (strategyUnitOwner[u] == 3))
+    )
+    local leader = (score1 >= score2 and score1 >= score3) ? 1 : (score2 >= score3) ? 2 : 3
+    local survivor = alive1 ? 1 : alive2 ? 2 : 3
+    local over = standing <= 1 or strategyRound >= strategyRoundLimit
+    when strategyPhase == 8 and reduce(
+        range(1, strategyUnitCount + 1),
+        0,
+        (acc, u) => acc or (strategyUnitRound[u] != strategyRound)
+      ) == 0
+    strategyAlive[1] = alive1
+    strategyAlive[2] = alive2
+    strategyAlive[3] = alive3
+    strategyScore[1] = score1
+    strategyScore[2] = score2
+    strategyScore[3] = score3
+    if over {
+      strategyWinner = (standing <= 1) ? survivor : leader
+      strategyNewsCode.line = 90 + ((standing <= 1) ? survivor : leader)
+      setState(state: strategyNews, fromState: strategyNewsLines, fromKey: strategyNewsCode.line)
+      strategyPhase = 9
+    } else {
+      for f in strategyFactions {
+        strategyEnded[f] = 1 - strategyAlive[f]
+        strategyCursor[f] = 1
+      }
+      strategyEnded[4] = 0
+      strategyCursor[4] = strategyUnitSlots + 1
+      strategyRound += 1
+      strategyComputerAt = $tick
+      strategyPhase = 3
+    }
+  }
+}
+
+// The mark a step from `at` in direction `d` shows: 4 an attack, 3 an open step, 0 none.
+function strategyMarkCode(f, cells, at, d) = strategyFoeAt(f, strategyNext(at, d)) ? 4 : strategyOpen(
+  f,
+  cells,
+  strategyNext(at, d)
+) ? 3 : 0
+
+// The seat's controls at the board: the table's own page (the standard's tabletop overlay, which this replaces by id)
+// with the game's three buttons beside pick and cancel. The mouse points; the left button picks a unit, orders it to a
+// marked cell or sets a city's training; the right button lets go; F founds a city or builds; Tab steps to the next
+// unit with moves; Enter ends the turn; the context button leaves the table.
+function strategyControls() = {
+  id: "tabletop"
+  document {
+    version: "puck.input.bindings.v1"
+    modifiers []
+    contexts [
+      { family: "engagement", state: "tabletop", group: "tabletop" }
+    ]
+    chords [
+      {
+        chord []
+        group: "tabletop"
+        page {
+          id: "board"
+          label: "Board"
+          entries [
+            {
+              channel: "confirm"
+              id: "confirm"
+              label: "Pick or order"
+              scale: 1
+              sources ["mouse.button1", "keyboard.space", "gamepad.buttonSouth"]
+            }
+            {
+              channel: "cancel"
+              id: "cancel"
+              label: "Let go"
+              scale: 1
+              sources ["mouse.button2", "gamepad.buttonEast"]
+            }
+            {
+              channel: "strategyAct"
+              id: "act"
+              label: "Found or build"
+              scale: 1
+              sources ["keyboard.f", "gamepad.buttonWest"]
+            }
+            {
+              channel: "strategyNext"
+              id: "next"
+              label: "Next unit"
+              scale: 1
+              sources ["keyboard.tab", "gamepad.rightShoulder"]
+            }
+            {
+              channel: "strategyEnd"
+              id: "end"
+              label: "End turn"
+              scale: 1
+              sources ["keyboard.enter", "gamepad.buttonNorth"]
+            }
+            {
+              channel: "interact"
+              id: "interact"
+              label: "Leave"
+              scale: 1
+              sources ["keyboard.e", "gamepad.leftShoulder"]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+
+// The game's buttons, its console verbs and faction 1's HUD, at the document's top level.
+template strategyPlay(radius) {
+  channels [
+    { composition: true, name: "strategyAct", shape: Binary }
+    { composition: true, name: "strategyNext", shape: Binary }
+    { composition: true, name: "strategyEnd", shape: Binary }
+  ]
+
+  bindingOverlays [strategyControls()]
+
+  commands [
+    {
+      name: "strategy.order"
+      help: "Orders a faction's unit (slot 1 to 40) onto a cell: a step, or an attack where a foe stands, as a seat's click would."
+      parameters [
+        { name: "faction", kind: Choice, values ["1", "2", "3"] }
+        { name: "unit", kind: Integer }
+        { name: "cell", kind: Integer }
+      ]
+      lines [
+        "world.state.cell.set strategyOrder{faction} unit {unit}"
+        "world.state.cell.set strategyOrder{faction} cell {cell}"
+        "world.state.cell.set strategyOrder{faction} kind 1"
+      ]
+    }
+    {
+      name: "strategy.act"
+      help: "Has a faction's settler found a city, or its worker build, where it stands."
+      parameters [
+        { name: "faction", kind: Choice, values ["1", "2", "3"] }
+        { name: "unit", kind: Integer }
+      ]
+      lines [
+        "world.state.cell.set strategyOrder{faction} unit {unit}"
+        "world.state.cell.set strategyOrder{faction} kind 2"
+      ]
+    }
+    {
+      name: "strategy.train"
+      help: "Sets what a faction's city (slot 1 to 12) trains: 0 nothing, 1 settler, 2 worker, 3 warrior, 4 archer."
+      parameters [
+        { name: "faction", kind: Choice, values ["1", "2", "3"] }
+        { name: "city", kind: Integer }
+        { name: "type", kind: Choice, values ["0", "1", "2", "3", "4"] }
+      ]
+      lines [
+        "world.state.cell.set strategyOrder{faction} city {city}"
+        "world.state.cell.set strategyOrder{faction} value {type}"
+        "world.state.cell.set strategyOrder{faction} kind 3"
+      ]
+    }
+    {
+      name: "strategy.end"
+      help: "Ends a faction's turn."
+      parameters [
+        { name: "faction", kind: Choice, values ["1", "2", "3"] }
+      ]
+      lines [
+        "world.state.cell.set strategyOrder{faction} kind 4"
+      ]
+    }
+    {
+      name: "strategy.autoplay"
+      help: "Hands faction 1 to the computer (1) or back to its seat (0)."
+      parameters [
+        { name: "on", kind: Choice, values ["0", "1"] }
+      ]
+      lines [
+        "world.state.cell.set strategyAutoplay $value {on}"
+      ]
+    }
+    {
+      name: "strategy.pace"
+      help: "Sets how many ticks the computer players wait between orders."
+      parameters [
+        { name: "ticks", kind: Integer }
+      ]
+      lines [
+        "world.state.cell.set strategyComputerPace $value {ticks}"
+      ]
+    }
+  ]
+
+  hud {
+    panels [
+      {
+        id: "strategy-status"
+        rect { x: 0.015, y: 0.02, width: 0.3, height: 0.2 }
+        layer: Over
+        style: Panel
+        elements [
+          {
+            id: "round"
+            kind: Text
+            style: Primary
+            rect { x: 0.04, y: 0.05, width: 0.92, height: 0.18 }
+            template: "Moths - round {state.strategyRound}"
+          }
+          {
+            id: "stores"
+            kind: Text
+            style: Accent
+            rect { x: 0.04, y: 0.27, width: 0.92, height: 0.16 }
+            template: "Food {state.strategyFood.1}   Wood {state.strategyWood.1}   Stone {state.strategyStone.1}"
+          }
+          {
+            id: "selected"
+            kind: Text
+            style: Primary
+            rect { x: 0.04, y: 0.47, width: 0.92, height: 0.16 }
+            template: "{state.strategySelectedName}  health {state.strategySelectedHealth}  moves {state.strategySelectedMoves}"
+          }
+          {
+            id: "hover"
+            kind: Text
+            style: Dim
+            rect { x: 0.04, y: 0.67, width: 0.92, height: 0.16 }
+            template: "{state.strategyHoverName}"
+          }
+        ]
+      }
+      {
+        id: "strategy-news"
+        rect { x: 0.3, y: 0.92, width: 0.4, height: 0.06 }
+        layer: Over
+        style: Panel
+        elements [
+          {
+            id: "news"
+            kind: Text
+            style: Primary
+            rect { x: 0.03, y: 0.15, width: 0.94, height: 0.7 }
+            template: "{state.strategyNews}"
+          }
+        ]
+      }
+    ]
+  }
+}
+
+// The board's plinth: a dark hexagonal slab under the tiles, a margin wider than the board, its top at y 0.
+template strategyBoardPrototype(radius, cellSize) {
+  prototype "strategy-board" {
+    document {
+      name: "strategy-board"
+      schema: "puck.creation.v2"
+      palette [{ color: "#2E2A27", roughness: 0.8, specular: 0.04 }]
+      shape Prism "plinth" {
+        material: 0
+        profile {
+          kind: "Polygon"
+          sides: 6
+        }
+        rounding: 0.1
+        position [0, -0.25, 0]
+        rotation: compose(rotate([0, 1, 0], 30), rotate([1, 0, 0], -90))
+        scale [(radius + 1.2) * cellSize, (radius + 1.2) * cellSize, 0.25]
+      }
+    }
+  }
+}
+
+// A layer of one faction's view: a template dealing row `row` over the board by key, each child showing the prototype
+// `map` names for its cell's value, `lift` metres over the plinth.
+template strategyLayer(id, row, map, radius, cellSize, lift) {
+  placement id {
+    prototype: "strategy-tile-ocean"
+    parent: "strategy-board"
+    position [0, lift, 0]
+    distribution {
+      fill {
+        name: "none"
+        offset: 0
+        step: 0
+      }
+      region: hex(cellSize: cellSize, radius: radius)
+    }
+    deal {
+      row: row
+      slots: Key
+      variants {
+        row: row
+        map: map
+      }
+    }
+  }
+}
+
+let strategyTileMap = {
+  "0": "strategy-tile-ocean"
+  "1": "strategy-tile-coast"
+  "2": "strategy-tile-grass"
+  "3": "strategy-tile-forest"
+  "4": "strategy-tile-hills"
+  "5": "strategy-tile-mountain"
+  "6": "strategy-tile-desert"
+}
+let strategyUnitMap = {
+  "11": "strategy-unit-1-settler"
+  "12": "strategy-unit-1-worker"
+  "13": "strategy-unit-1-warrior"
+  "14": "strategy-unit-1-archer"
+  "21": "strategy-unit-2-settler"
+  "22": "strategy-unit-2-worker"
+  "23": "strategy-unit-2-warrior"
+  "24": "strategy-unit-2-archer"
+  "31": "strategy-unit-3-settler"
+  "32": "strategy-unit-3-worker"
+  "33": "strategy-unit-3-warrior"
+  "34": "strategy-unit-3-archer"
+  "45": "strategy-unit-raider"
+}
+let strategyCityMap = {
+  "1": "strategy-city-1"
+  "2": "strategy-city-2"
+  "3": "strategy-city-3"
+}
+let strategyImprovementMap = {
+  "1": "strategy-improvement-farm"
+  "2": "strategy-improvement-camp"
+  "3": "strategy-improvement-quarry"
+  "4": "strategy-improvement-tower"
+}
+let strategyMarkMap = {
+  "1": "strategy-mark-hover"
+  "2": "strategy-mark-selected"
+  "3": "strategy-mark-move"
+  "4": "strategy-mark-attack"
+}
+
+// The board at `at`: the plinth, whose board facet seats up to three players (one an edge: faction 1 at its -Z edge,
+// 2 at +X, 3 at -X) and frames each one's camera over the whole board, and each faction's five layers, which only its
+// own seat is shown.
+template strategyPlacements(radius, cellSize, at, pitch = 52) {
+  placement "strategy-board" {
+    prototype: "strategy-board"
+    position: at
+    board {
+      occupancy: strategyPick
+      topology: strategyBoard
+      engage: tabletopEngagement(
+        radius: (radius + 3) * cellSize,
+        pitch: pitch,
+        margin: cellSize,
+        surface: strategyPlayTop * cellSize / 2,
+        seats: [
+          { yawDegrees: 180 }
+          { yawDegrees: 270 }
+          { yawDegrees: 90 }
+        ]
+      )
+    }
+    solid
+  }
+  for f in strategyFactions {
+    strategyLayer(
+      id: $"strategy-ground-{f}",
+      row: $"strategySeenTerrain{f}",
+      map: strategyTileMap,
+      radius: radius,
+      cellSize: cellSize,
+      lift: 0
+    )
+    strategyLayer(
+      id: $"strategy-improvements-{f}",
+      row: $"strategySeenImprovements{f}",
+      map: strategyImprovementMap,
+      radius: radius,
+      cellSize: cellSize,
+      lift: strategyPlayTop * cellSize / 2
+    )
+    strategyLayer(
+      id: $"strategy-cities-{f}",
+      row: $"strategySeenCities{f}",
+      map: strategyCityMap,
+      radius: radius,
+      cellSize: cellSize,
+      lift: strategyPlayTop * cellSize / 2
+    )
+    strategyLayer(
+      id: $"strategy-units-{f}",
+      row: $"strategySeenUnits{f}",
+      map: strategyUnitMap,
+      radius: radius,
+      cellSize: cellSize,
+      lift: strategyPlayTop * cellSize / 2
+    )
+    strategyLayer(
+      id: $"strategy-marks-{f}",
+      row: $"strategyMarks{f}",
+      map: strategyMarkMap,
+      radius: radius,
+      cellSize: cellSize,
+      lift: strategyPlayTop * cellSize / 2 + 0.01
+    )
+  }
+}
