@@ -87,12 +87,12 @@ let sudokuStationLook = {
   cursor: "#2F7C86"
   rival: "#7A4466"
   given: gameStationLook.light
-  entered: gameStationLook.rowLit
+  entered: gameStationLook.play
   clash: "#FF7A55"
   marks: "#7FB2B6"
-  button: gameStationLook.rowDim
-  lit: gameStationLook.rowLit
-  action: gameStationLook.action
+  button: gameStationLook.back
+  lit: gameStationLook.play
+  action: gameStationLook.forth
   label: gameStationLook.label
   lines: gameStationLook.title
 }
@@ -224,6 +224,32 @@ template sudokuStationPrototype(station, index, look = sudokuStationLook) {
 
 template sudokuStationPrototypes() {
   gameStationTokenBlank(id: "sudokuStationBlank")
+  sudokuStationEmblem()
+}
+
+// The hologram the station's chooser turns for Sudoku (`sudokuEmblem`, game-station.puck's): a box of nine tiles in a
+// bright frame, its givens standing proud of both faces in amber.
+template sudokuStationEmblem() {
+  prototype "sudokuEmblem" {
+    document {
+      name: "sudokuEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 9) {
+        let given = contains([0, 4, 5, 7], k)
+        gameStationHoloBar(
+          name: $"tile-{k}",
+          at: [(0.076 * ((k % 3) - 1)), (0.216 - (0.076 * floor(k / 3))), 0],
+          half: [0.032, 0.032, (given ? 0.013 : 0.009)],
+          material: (given ? gameStationHoloAccent : gameStationHoloBody)
+        )
+      }
+      for (side, k) in [-1, 1] {
+        gameStationHoloBar(name: $"frame-across-{k}", at: [0, (0.14 + (side * 0.122)), 0], half: [0.128, 0.006, 0.011])
+        gameStationHoloBar(name: $"frame-down-{k}", at: [(side * 0.122), 0.14, 0], half: [0.006, 0.128, 0.011])
+      }
+    }
+  }
 }
 
 // Station `index`'s board placement: blank, wearing its board while the station shows `game` (Sudoku's place in the
@@ -322,7 +348,7 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     sudokuStationAsk(action: sudokuActions.deal)
   }
   rule "sudoku-station-new" {
-    when gameStationGame[$member] == game and (gameStationEdgesOf[$member].near & gameStationBits.action) != 0
+    when gameStationGame[$member] == game and gameStationFresh($member)
     mode: Level
     forEach: gameStationOf
     sudokuStationAsk(action: sudokuActions.deal)

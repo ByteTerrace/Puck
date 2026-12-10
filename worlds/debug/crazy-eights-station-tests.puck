@@ -201,7 +201,8 @@ test "the far chair plays NORTH" {
   }
 }
 
-// The menu's NEW GAME (x = -0.73, z = -0.74) starts a new match mid-hand: every card is gathered and a fresh hand dealt.
+// NEW GAME at the near player's right (x = -0.7, z = -0.7) starts a new match mid-hand: every card is gathered and a
+// fresh hand dealt.
 test "NEW GAME starts a new match" {
   given {
     gameStationGame[0] = 4
@@ -210,7 +211,7 @@ test "NEW GAME starts a new match" {
     ticks 120
     seat1: body.press interact
     ticks 5
-    seat1: source.pointer.origin -0.73 3 -0.74
+    seat1: source.pointer.origin -0.7 3 -0.7
     seat1: source.pointer.direction 0 -1 0
     ticks 3
     seat1: body.press confirm
@@ -225,9 +226,9 @@ test "NEW GAME starts a new match" {
   }
 }
 
-// Shown another game (the menu's CHESS, x = 0.47), the racks deal nothing and the markers and cards are released; the
-// hands are kept.
-test "another game shown puts the cards away" {
+// Back to choosing (GAMES at the near player's left, x = 0.7, z = -0.7), the racks deal nothing and the markers and
+// cards are released; the hands are kept.
+test "going back to the games puts the cards away" {
   given {
     gameStationGame[0] = 4
   }
@@ -235,7 +236,7 @@ test "another game shown puts the cards away" {
     ticks 120
     seat1: body.press interact
     ticks 5
-    seat1: source.pointer.origin 0.47 3 -0.74
+    seat1: source.pointer.origin 0.7 3 -0.7
     seat1: source.pointer.direction 0 -1 0
     ticks 3
     seat1: body.press confirm

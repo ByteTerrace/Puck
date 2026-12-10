@@ -119,6 +119,36 @@ template patienceSpot(name, depth) {
 template patienceStationPrototypes() {
   patienceSpot(name: "patienceSpot", depth: 0)
   patienceSpot(name: "patienceSpotHidden", depth: -0.01)
+  patienceStationEmblems()
+}
+
+// The holograms the station's chooser turns for the patience games (game-station.puck's emblems): Klondike's a tableau
+// column of three cards stepping down toward the viewer, the front one showing a pip; FreeCell's its four free cells in
+// a row over a card showing a pip.
+template patienceStationEmblems() {
+  prototype "klondikeEmblem" {
+    document {
+      name: "klondikeEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 3) {
+        gameStationHoloCard(name: $"card-{k}", at: [(0.03 * (k - 1)), (0.185 - (0.04 * k)), (0.02 * (1 - k))])
+      }
+      gameStationHoloPip(name: "pip", at: [0.03, 0.105, -0.02], size: 0.04)
+    }
+  }
+  prototype "freecellEmblem" {
+    document {
+      name: "freecellEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 4) {
+        gameStationHoloCard(name: $"cell-{k}", at: [(0.07 * (k - 1.5)), 0.225, 0], half: [0.029, 0.042])
+      }
+      gameStationHoloCard(name: "card", at: [0, 0.09, 0], half: [0.055, 0.075])
+      gameStationHoloPip(name: "pip", at: [0, 0.09, 0], size: 0.04)
+    }
+  }
 }
 
 // Each pile's outline on the glass of station `index` (its place in the world's list): Klondike's thirteen and FreeCell's
@@ -587,7 +617,7 @@ template patienceStationRules(klondike, freecell) {
   rule "patience-pick" {
     local edges = gameStationEdgesOf[$each].near
     local picked = (edges & pick) != 0
-    local fresh = (edges & gameStationBits.action) != 0
+    local fresh = gameStationFresh($each)
     local klondikeIdle = (
       klondikeRequest[$each] == klondikeApplied[$each] and klondikeStage[$each] == 0 and klondikeBusy[$each] == 0
     )

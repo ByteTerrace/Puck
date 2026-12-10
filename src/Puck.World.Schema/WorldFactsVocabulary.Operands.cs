@@ -597,6 +597,8 @@ public static partial class WorldFactsVocabulary {
                         "phase" => ContactFacet.Phase,
                         "x" => ContactFacet.X,
                         "y" => ContactFacet.Y,
+                        "side" => ContactFacet.Side,
+                        "cell" => ContactFacet.Cell,
                         _ => null,
                     },
                     3 => call.Text(index: 1) switch {
@@ -608,7 +610,18 @@ public static partial class WorldFactsVocabulary {
                 });
 
                 if ((facet is null) || (call.Text(index: 0) is not ("each" or "$each")) || (world.Iteration is not WorldContactIteration sweep)) {
-                    throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'{name}' does not spell 'contact(each, seat|device|id|phase|x|y|region <id>|row <id>)' inside 'forEach: contacts(<surface>)'");
+                    throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'{name}' does not spell 'contact(each, seat|device|id|phase|x|y|side|cell|region <id>|row <id>)' inside 'forEach: contacts(<surface>)'");
+                }
+                // A place on a pointer surface is read through its mapping and regions, a place on a tabletop as its board's cell.
+                if ((facet is ContactFacet.X or ContactFacet.Y or ContactFacet.Region or ContactFacet.Row) && (sweep.Board is not null)) {
+                    throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'{name}' reads a place on a pointer surface, and '{sweep.Surface}' is a tabletop: read 'contact(each, cell)'");
+                }
+                if ((facet == ContactFacet.Cell) && (sweep.Board is null)) {
+                    throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'{name}' reads a tabletop's cell, and '{sweep.Surface}' is a pointer surface: read 'contact(each, x|y)'");
+                }
+                // A chair is a tabletop's: the side read names the chairs of the board the surface's own placement anchors.
+                if ((facet == ContactFacet.Side) && ((sweep.Subject.Kind != GrantSubjectKind.Placement) || !WorldTabletopFrame.TryFind(definition: world.Definition, engage: out var engage, placementId: (sweep.Subject.Id ?? string.Empty), surface: out _, topology: out _) || (engage.Seats is not { Count: > 0 }))) {
+                    throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'{name}' reads which chair touched, so its sweep's surface '{sweep.Surface}' must be a placement whose board facet's engagement authors chairs");
                 }
 
                 var contact = new ContactOperand(

@@ -4,12 +4,13 @@ using Puck.World.Protocol;
 
 namespace Puck.World;
 
-/// <summary>The authority's view of the tick's pointing contacts on its pointer surfaces: what a rule sweeping
-/// <c>forEach: contacts(&lt;surface&gt;)</c> binds and what <c>contact(each, …)</c> reads.</summary>
+/// <summary>The authority's view of the tick's pointing contacts on its pointer surfaces and tabletops: what a rule
+/// sweeping <c>forEach: contacts(&lt;surface&gt;)</c> binds and what <c>contact(each, …)</c> reads.</summary>
 public interface IWorldSurfaceContacts : IFacet {
-    /// <summary>Appends the key of every contact event this tick whose ray lands on the sweep's surface and whose
-    /// participant holds <c>Control</c> over it: the local seats in order, then the live sessions by ordinal, each
-    /// participant's events in the order they happened.</summary>
+    /// <summary>Appends the key of every contact event this tick whose ray lands on the sweep's surface (on a tabletop's
+    /// board, also every lift and cancel wherever it lands) and whose participant holds <c>Control</c> over it: the
+    /// local seats in order, then the live sessions by ordinal, each participant's events in the order they
+    /// happened.</summary>
     /// <param name="sweep">The sweep.</param>
     /// <param name="into">The list the keys are appended to.</param>
     void CollectContacts(WorldContactIteration sweep, List<CellKey> into);
@@ -25,17 +26,24 @@ public interface IWorldSurfaceContacts : IFacet {
 /// carrying a <see cref="WorldPointerSurface"/> by its id, the surfaces a <c>pointer(…)</c> read names. Mouse and touch
 /// arrive through this one door and differ only in their device, so a surface's rules answer a tap the same way
 /// whichever made it. A binding's key is its participant's slot times <see cref="SurfaceContact.MaximumPerTick"/> plus
-/// the event's position in that participant's tick.</summary>
+/// the event's position in that participant's tick.
+/// <para>A placement carrying a board facet and no pointer surface is a tabletop target (<see cref="Board"/>): a contact
+/// lands on it where its ray meets the board's playing surface inside its topology, the cell <c>board(pointer, …)</c>
+/// reads for a pointer ray, and <c>contact(each, cell)</c> reads that cell. Its every lift and cancel is bound wherever it
+/// lands (its cell then <c>-1</c>), so a press that began on the board always ends there however far the finger
+/// slid.</para></summary>
 /// <param name="Surface">The surface as authored: a screen's index or a placement's id.</param>
 /// <param name="Subject">What a participant must hold <c>Control</c> over for its contacts to reach the sweep: the
 /// screen, or the placement carrying the surface.</param>
 /// <param name="Mapping">The surface's source-normalized mapping, already validated, so the tick maps every ray in
-/// fixed point from document data.</param>
+/// fixed point from document data; <see langword="null"/> for a tabletop target.</param>
 /// <param name="Regions">The surface's named regions a <c>contact(each, region|row, &lt;id&gt;)</c> read hit-tests, or
 /// <see langword="null"/> for none.</param>
 /// <param name="Participants">The participants one sweep can visit: the document's local seats plus its network
 /// players.</param>
-public sealed record WorldContactIteration(string Surface, GrantSubject Subject, SourceMapping Mapping, IReadOnlyList<WorldPointerRegion>? Regions, int Participants) : RuleIteration(Participants * SurfaceContact.MaximumPerTick) {
+/// <param name="Board">The id of the placement whose board facet the sweep targets, or <see langword="null"/> for a
+/// pointer surface (<paramref name="Mapping"/>).</param>
+public sealed record WorldContactIteration(string Surface, GrantSubject Subject, SourceMapping? Mapping, IReadOnlyList<WorldPointerRegion>? Regions, int Participants, string? Board = null) : RuleIteration(Participants * SurfaceContact.MaximumPerTick) {
     /// <summary>The reserved channel the sweep's spelling <c>contacts(&lt;surface&gt;)</c> parses to.</summary>
     public const string Channel = "contacts";
 
@@ -73,9 +81,16 @@ public enum ContactFacet : byte {
     Y,
     /// <summary><c>1</c> while the ray lands inside one named region of the surface, <c>0</c> otherwise.</summary>
     Region,
+    /// <summary>The cell of a tabletop target's board the ray meets, as <c>board(pointer, …)</c> reads a pointer ray, or
+    /// <c>-1</c> off it.</summary>
+    Cell,
     /// <summary>The row of one named region the ray lands in, counted from the top (<see cref="WorldPointerRegion.RowOf"/>),
     /// or <c>-1</c> while it lands outside the region.</summary>
     Row,
+    /// <summary>The side of the chair the participant holds at the tabletop the surface's placement anchors (its board
+    /// facet's engagement), 0 through 3 (<see cref="WorldTabletopFrame.SideNegativeZ"/> and on), or <c>-1</c> while it
+    /// holds none there: which player at the table touched it.</summary>
+    Side,
 }
 /// <summary>One facet of the contact event a <c>contacts(&lt;surface&gt;)</c> sweep bound to <c>$each</c>.</summary>
 public sealed class ContactOperand : WorldOperandFact {
@@ -109,8 +124,15 @@ public sealed class ContactOperand : WorldOperandFact {
     /// <param name="seat">The participant's number, as <see cref="ContactFacet.Seat"/> reads it.</param>
     /// <returns>The raw value in <see cref="WorldOperandFact.ValueKind"/>'s encoding; for a ray that does not land on
     /// the surface, <c>-1</c> for a row and zero for every other place facet.</returns>
+    /// <remarks>A <see cref="ContactFacet.Side"/> or <see cref="ContactFacet.Cell"/> read is the host's: it asks who
+    /// holds which chair, or where the board stands, which the contact does not carry.</remarks>
+    /// <exception cref="InvalidOperationException">The facet is <see cref="ContactFacet.Side"/> or
+    /// <see cref="ContactFacet.Cell"/>.</exception>
     public long Read(in SurfaceContact contact, int seat) {
         switch (Facet) {
+            case ContactFacet.Side:
+            case ContactFacet.Cell:
+                throw new InvalidOperationException(message: $"A contact's {Facet} is read by the rule host, which knows the tabletop.");
             case ContactFacet.Seat:
                 return seat;
             case ContactFacet.Device:
@@ -121,7 +143,8 @@ public sealed class ContactOperand : WorldOperandFact {
                 return ((long)contact.Phase);
         }
 
-        var hit = Sweep.Mapping.MapRay(ray: contact.Ray);
+        // The compiler admits the place facets only on a pointer surface, which carries a mapping.
+        var hit = Sweep.Mapping!.MapRay(ray: contact.Ray);
 
         if (!hit.IsOnSource) {
             return ((Facet == ContactFacet.Row) ? -1L : 0L);

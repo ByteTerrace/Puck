@@ -4460,6 +4460,12 @@ The edit loop:
   exposure or a sky row rebuilds as a declaration change does. Derive what an
   install rebuilds from the document parts each compiled product read. Check:
   `world.iteration` after a one-colour sky edit reads no full install.
+- [medium] A reload that rebakes a creation shows its state-bound paints at
+  their authored defaults until the state they read changes again: in the
+  board games lab, after a few reloads of `worlds/standard/game-station.puck`,
+  the chess board's squares (`chessStationBoardInkOf0`, the bare glass's ink in
+  state) drew lit under tic-tac-toe; a fresh boot drew them bare. Seed a rebaked
+  paint from the mirror's current cell, not the document's initial value.
 - [medium] `puck decompile` writes a palette's `shade` as its table key
   (`shade: "program/<hash>"`, PUCK126), and `world.save` prints rows through
   the same `WorldDecompiler`; [iteration](iteration.md)'s step 8 fixes it.
@@ -5232,7 +5238,6 @@ rule VM.
 11. **Board tables II** on the `board(` primitive: Chinese checkers
     (`experimental/worlds/parlor/chinese-checkers.puck`; medium); hex lines
     (`games/hexlines.puck`; small); mancala (`games/mancala.puck`; small);
-    tic-tac-toe, a two-table twin (`games/tictactoe.puck`; small);
     backgammon, the first `chance` search node (`games/backgammon.puck`,
     `ArenaSearch.Chance.cs`; medium).
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
@@ -5499,6 +5504,13 @@ owns the model.
   `wl_touch` run correctly under KDE Plasma's Wayland session, driven through
   the kernel's `uinput` by a virtual keyboard, mouse and direct touchscreen;
   typed text and key repeat are unrun there.
+- [medium] A pointer surface's contact sweep drops a lift that lands off the
+  surface (`WorldRuleHost.Lands`), so a press the shape station's console
+  (`worlds/gallery/shape-station.puck`, `gallery-console-<id>`) holds can stay
+  held until the next tap, whose lift then selects the stale row. A tabletop's
+  sweep already binds every lift and cancel; give surfaces the same, with each
+  surface's rules (the shape station, `panel.puck`, `learn-panel.puck`,
+  `touch-tests.puck`) checking that a lift landed where it selects.
 - [medium] A controller Puck reads raw (`SteamControllerTriton`) while the
   Steam client runs is driven twice: Steam applies its Desktop Configuration
   to every window it did not launch, so on the Steam Machine the 2026 Steam

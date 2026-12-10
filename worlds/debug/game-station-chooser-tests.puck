@@ -1,0 +1,303 @@
+// The game station's chooser and its touch (../standard/game-station.puck), on a station of its own (game-stations.puck's
+// gameStationRoom): `puck test worlds/debug/game-station-chooser-tests.puck --reproduce`. The station boots choosing, its
+// hologram showing the catalog's first game. A finger is laid on the glass as a world ray straight down (`source.contact`,
+// a touch unless named), the glass at y = 0.95 with the station's frame on the world's: the near strip's buttons at
+// z = -0.7 (‹ and GAMES at x = 0.7, PLAY at 0, › and NEW GAME at -0.7), the far strip's at z = 0.74 (mirrored), the
+// projector's ring at (0, 0.04) and pip i of the six at x = -0.225 sin(60 i), z = 0.04 - 0.225 cos(60 i).
+
+schema: "puck.world.definition.v1"
+documentId: "game-station-chooser-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], activation: [Eager, Eager, OnDemand, OnDemand])
+
+test "the station boots choosing, its hologram on the first game" {
+  when {
+    ticks 3
+  }
+  expect {
+    gameStationGame[0] == -1
+    gameStationHolo[0] == 0
+    gameStationTitle[0] == "CHESS"
+    gameStationPipInkOf0[0] == gameStationInks.lit
+  }
+}
+
+// A tap on › browses on: the hologram, the title on PLAY and the lit pip follow.
+test "a finger on › browses to the next game" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.7 3 -0.7 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 1
+    gameStationHolo[0] == 1
+    gameStationTitle[0] == "KLONDIKE"
+    gameStationPipInkOf0[1] == gameStationInks.lit
+    gameStationPipInkOf0[0] == gameStationInks.dim
+    gameStationPressByOf0.near == 0
+  }
+}
+
+// ‹ from the first game wraps round to the last.
+test "a finger on ‹ wraps to the last game" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down 0.7 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0.7 3 -0.7 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 5
+    gameStationTitle[0] == "TIC-TAC-TOE"
+  }
+}
+
+// A press that slides off the button it went down on presses nothing.
+test "a finger slid off a button presses nothing" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 1 move -0.3 3 -0.7 0 -1 0
+    ticks 1
+    seat1: source.contact 1 up -0.3 3 -0.7 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 0
+    gameStationGame[0] == -1
+  }
+}
+
+// A swipe toward the near player's left (+X) browses on, as a page turns.
+test "a swipe across the glass browses" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.2 3 0.45 0 -1 0
+    ticks 2
+    seat1: source.contact 1 move 0 3 0.45 0 -1 0
+    ticks 1
+    seat1: source.contact 1 up 0.2 3 0.45 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 1
+    gameStationGame[0] == -1
+  }
+}
+
+test "a tap on a pip browses to its game" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down 0 3 0.265 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0 3 0.265 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 3
+    gameStationTitle[0] == "SUDOKU"
+  }
+}
+
+// PLAY plays the game browsed and puts the hologram away.
+test "PLAY plays the game browsed" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.7 3 -0.7 0 -1 0
+    ticks 3
+    seat1: source.contact 2 down 0 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 2 up 0 3 -0.7 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationGame[0] == 1
+    gameStationHolo[0] == -1
+    gameStationStatus[0] != ""
+  }
+}
+
+// GAMES goes back to choosing, on the game that was shown.
+test "GAMES goes back to choosing" {
+  given {
+    gameStationGame[0] = 1
+    gameStationBrowse[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 3 down 0.7 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 3 up 0.7 3 -0.7 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationGame[0] == -1
+    gameStationBrowse[0] == 1
+    gameStationHolo[0] == 1
+  }
+}
+
+// A tap on the projector's ring plays the game browsed, as PLAY does.
+test "a tap on the ring plays" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down 0 3 0.04 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0 3 0.04 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationGame[0] == 0
+  }
+}
+
+// The mouse presses through the pick button at the pointer, the same buttons a finger does.
+test "the pick button and the pointer press the same buttons" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.7 3 -0.7
+    ticks 3
+    seat1: body.press confirm
+    ticks 20
+    seat1: source.pointer.origin 0 3 -0.7
+    ticks 3
+    seat1: body.press confirm
+    ticks 20
+  }
+  expect {
+    gameStationBrowse[0] == 1
+    gameStationGame[0] == 1
+  }
+}
+
+// The way the Crazy Eights disclosure fixture (crazy-eights-disclosure.puck) chooses its game: its pip, then PLAY.
+test "the pointer picks a pip and then PLAY" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.195 3 0.1525
+    ticks 4
+    seat1: body.press confirm
+    ticks 10
+    seat1: source.pointer.origin 0 3 -0.7
+    ticks 4
+    seat1: body.press confirm
+    ticks 10
+  }
+  expect {
+    gameStationGame[0] == 4
+    crazyEightsTable[0] == 1
+  }
+}
+
+// With no pointer on the glass, the right key browses and the pick key plays.
+test "the keys browse and play" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press strafe 1 0.1
+    ticks 20
+    seat1: body.press confirm
+    ticks 20
+  }
+  expect {
+    gameStationGame[0] == 1
+  }
+}
+
+// A finger counts only once its player sits at the table.
+test "a finger from a player standing at the table presses nothing" {
+  when {
+    seat1: source.contact 1 down -0.7 3 -0.7 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.7 3 -0.7 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationBrowse[0] == 0
+    gameStationPressByOf0.near == 0
+  }
+}
+
+// The far chair's player has a strip of their own, read from their side: their › lies at +X.
+test "the far chair's player browses from their own strip" {
+  when {
+    ticks 3
+    seat2: body.press interact 1 0.2 1
+    ticks 10
+    seat2: source.contact 1 down 0.7 3 0.74 0 -1 0
+    ticks 2
+    seat2: source.contact 1 up 0.7 3 0.74 0 -1 0
+    ticks 3
+  }
+  expect {
+    gameStationChairOf0.far == 1
+    gameStationBrowse[0] == 1
+    gameStationPressByOf0.far == 0
+  }
+}
+
+// A finger plays the game shown: on tic-tac-toe, a tap on the middle cell claims it for the near chair's X.
+test "a finger plays tic-tac-toe" {
+  given {
+    gameStationGame[0] = 5
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down 0 3 0.04 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0 3 0.04 0 -1 0
+    ticks 3
+  }
+  expect {
+    tictactoeTable[0] == 1
+    tictactoeBoardOf0[4] == 1
+    tictactoeTurn[0] == 2
+  }
+}
+
+// NEW GAME, from either chair, starts the game shown afresh.
+test "NEW GAME from the far chair starts tic-tac-toe afresh" {
+  given {
+    gameStationGame[0] = 5
+    tictactoeBoardOf0[0] = 1
+    tictactoeMoves[0] = 1
+    tictactoeTurn[0] = 2
+  }
+  when {
+    ticks 3
+    seat2: body.press interact 1 0.2 1
+    ticks 10
+    seat2: source.contact 1 down 0.7 3 0.74 0 -1 0
+    ticks 2
+    seat2: source.contact 1 up 0.7 3 0.74 0 -1 0
+    ticks 3
+  }
+  expect {
+    tictactoeGames[0] == 1
+    tictactoeMoves[0] == 0
+    sum(tictactoeBoardOf0) == 0
+  }
+}

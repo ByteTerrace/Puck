@@ -3,22 +3,27 @@
 The debug world set's game station is the standard's
 ([`../standard/game-station.puck`](../standard/game-station.puck)): a table in
 the display stations' family whose top is one glass display that swaps games
-through its menu, as a display station's turntable swaps shapes. Its table has
+through its chooser, as a display station's turntable swaps shapes. Its table has
 a cream cap bevelled at the rim, the console glass set in it, a glowing line
 under the cap's lip, an ochre apron with a teal seam, a brass rail along each
 chair's edge, and a cream column on a teal foot. The glass stands 0.95 m over
 the floor and is 1.72 m across by 1.6 m deep. A station placed with a `yaw`
-turns as one: its table and glass, the menu's lettering, its chairs, its pick
-grid and boards (which turn with the placement that anchors them), and the
+turns as one: its table and glass, its chooser and hologram, its chairs, its
+pick grid and boards (which turn with the placement that anchors them), and the
 pieces and cards its games stand on it.
 
 ## The owner's rulings
 
 - **Every station is a game table with its own games.** A station swaps games
-  through its menu (chess, Klondike, FreeCell, Sudoku, Crazy Eights) and keeps its own state for each
-  game it can show, so swapping games or playing at one station never touches
-  another. The gallery is planned to hold twelve, as it holds twelve display
-  stations.
+  through its chooser (chess, Klondike, FreeCell, Sudoku, Crazy Eights,
+  tic-tac-toe) and keeps its own state for each game it can show, so swapping
+  games or playing at one station never touches another. The gallery is planned
+  to hold twelve, as it holds twelve display stations.
+- **Choosing a game is a holotable, simple and intuitive above all.** The game
+  being browsed turns as a hologram above the table under a SELECT GAME sign, and
+  each chair has three large buttons: ‹, PLAY and ›.
+- **Touch is first class at the game tables**, as at the display stations: a
+  finger plays every game and works every button, the same way a mouse does.
 - **The board is a holodeck.** When a game that uses tokens is shown, the board
   materializes that game's tokens as real bodies (the standard chess set's
   pieces, the deck's cards) and releases them when the game changes or ends.
@@ -46,7 +51,7 @@ pieces and cards its games stand on it.
   only for the station whose turn it is, and shared data (piece and card
   meshes, the catalog, the status lines) exists once.
 - **The layout is centred on the glass**, sized to read from the chair, and the
-  menu and status line read clearly. The washed-out glass and streaked
+  buttons and status line read clearly. The washed-out glass and streaked
   reflections in gallery daylight are a renderer defect owned elsewhere; the
   station's own contrast and sizing are its own.
 
@@ -63,15 +68,19 @@ as one set of rules plus each station's own change ([Cost](#cost)).
 
 - **Each station's own things**, named by its id: its table prototype (its
   paints read the world's rows at the station's place), its placement and pick
-  grid (`gameStationCells<i>`, over its own topology of that name), its chess
+  grid (`gameStationCells<i>`, over its own topology of that name), its chooser
+  (`<id>-chooser`, worn while it is choosing) and hologram (`<id>-holo`, wearing
+  the browsed game's emblem), its chess
   board's placement (`<id>-chess-board`, anchoring the grid `chessBoard<i>`),
   its piece bodies (`<id>-piece<n>`), its card bodies (`<id>-card<k>`) and its
   piles' outlines.
 - **Every station's state**, a cell under its place or its member of a family of
-  rows: the rows its paints and the console read (`gameStationGame`,
-  `gameStationStatus`, `gameStationPickOf<i>`, `gameStationRowInkOf<i>`, the
+  rows: the rows its paints and the console read (`gameStationGame`, -1 while
+  choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationBlurb`,
+  `gameStationStatus`, `gameStationPickOf<i>`, `gameStationPipInkOf<i>`, the
   chess board's `chessStationBoardInkOf<i>` and `chessStationRingInkOf<i>`), its
-  chairs (`gameStationChairOf<i>` and the presses beside it), its chess game
+  chairs (`gameStationChairOf<i>`, the presses beside it, and each chair's press
+  in `gameStationPressOf<i>`), its chess game
   (`chessTurn<i>`, `chessBoard<i>`, `chessPieceCellOf<i>` and the rest of
   the standard's chess rules' `chessGameState`,
   [`../standard/games/chess/rules.puck`](../standard/games/chess/rules.puck)), its play at
@@ -87,12 +96,15 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)), which sweep the stations' tables
   (`forEach: solitaireTable`, and each game its own, `klondikeTable`, `freecellTable` and `crazyEightsTable`, each
   playing while the station shows that game) or a family whose member `i` is station `i`'s
-  (`forEach: cardStationCardOf`); then the chairs
+  (`forEach: cardStationCardOf`); then the chairs, each station's touches (one
+  sweep a station, `forEach: contacts(<id>-table)`) and the chooser
   (`gameStationRules`), chess's judge, computer and doors and the station's
   play, holodeck and glass, which sweep the stations (`forEach: gameStationOf`,
   one cell a station) or every station's pieces (`forEach: chessPieceCodeOf`,
   the piece bound to `$each` and the station to `$member`); and the rules
-  that read the chairs (`patienceStationRules`, Sudoku's and `crazyEightsStationRules`).
+  that read the chairs (`patienceStationRules`, Sudoku's, `crazyEightsStationRules`
+  and `tictactoeStationRules`, over tic-tac-toe's own rules,
+  [`../standard/games/tictactoe/rules.puck`](../standard/games/tictactoe/rules.puck)).
 - **Each station's computer** is a search job of its own, `chessAI-<id>`, over
   its own game's rows: its judge evaluates every rule for its own station's
   bindings alone (the job's `member`), and a row only another station's bindings
@@ -121,7 +133,7 @@ Worlds that stand stations:
   `a1` to `a6` on the south gallery and `b1` to `b6` on the north
   ([`gallery/layout.puck`](building/layout.puck)'s `galleryGameStations`). Every
   station faces the void: the north row stands at yaw 180, so each `b` station
-  mirrors its south twin, its near chair (the menu's, White's) on the wall side.
+  mirrors its south twin, its near chair (White's) on the wall side.
   The gallery booted alone (`gallery.puck`), the official world (`official.puck`)
   and the fresh debug world (`debug.puck`) stand all twelve, places 0 to 11
   in that order, each holding its own games and its cards as a holodeck pool
@@ -133,23 +145,36 @@ Worlds that stand stations:
   playing chess against itself (`autoplay`).
 - The test worlds ([`chess-tests.puck`](../debug/chess-tests.puck),
   [`klondike-tests.puck`](../debug/klondike-tests.puck),
-  [`freecell-tests.puck`](../debug/freecell-tests.puck)) stand stations of their own on
-  `gameStationRoom`, the root's small room.
+  [`freecell-tests.puck`](../debug/freecell-tests.puck),
+  [`game-station-chooser-tests.puck`](../debug/game-station-chooser-tests.puck),
+  [`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck)) stand
+  stations of their own on `gameStationRoom`, the root's small room, which boots
+  them choosing unless a test world names a game to `start` on.
 
 ## The glass
 
-From the near chair the glass reads, nearest first:
+A station boots choosing. The chooser is a creation of its own a millimetre
+over the whole glass, worn while the station shows no game:
 
-- the menu, a row of buttons across the whole width: GAMES at the left, a
-  button a game (the game shown lit amber, the others teal) and NEW GAME;
-- the status line above it, lettered in amber on the dark glass;
-- the board area, the glass's whole width, which every game centres on;
-- along the far edge, the status line again, lettered to read from the far
-  chair.
+- in the middle of the glass, a projector's ring with a pip around it for each
+  game (the browsed game's amber), and rays rising from it to the hologram: the
+  browsed game's emblem, turning slowly so each chair sees it face on in turn,
+  under a SELECT GAME sign that reads from both chairs;
+- along each chair's edge, read from that chair, ‹ at the player's left, PLAY
+  and the browsed game's title in the middle, and › at their right, with the
+  game's one-line blurb between the buttons and the ring.
 
-The menu's lettering is embossed in the table and the status lines are text
-paints; each line of capitals is centred on its box by the text's `anchor`
-(`capMiddle`), never by hand offsets.
+Each game's station module hands over its emblem with its prototypes: chess a
+rook, Klondike a cascade of cards, FreeCell four free cells over a card, Sudoku a
+box of nine tiles, Crazy Eights a fan of cards carrying an 8, and tic-tac-toe
+its grid with X and O. A standing figure turns upright; a flat arrangement lies
+nearly flat, so the seated players, who look down on it steeply, read its face.
+
+While a game is shown, each chair's edge holds GAMES at the player's left, NEW
+GAME at their right and the status line between them, lettered in amber; the
+board area between the edges, the glass's whole width, is the game's. Every
+button and line is a text paint, each line of capitals centred on its box by the
+text's `anchor` (`capMiddle`), never by hand offsets.
 
 - **Chess** draws 15 cm squares centred on the board area, and while chess is
   shown its pieces stand on them as rigid bodies at 1.5 times the standard
@@ -179,6 +204,11 @@ paints; each line of capitals is centred on its box by the text's `anchor`
   and the discard pile face up in the middle, the station's own card bodies, and
   a score line runs along each chair's edge
   ([`../standard/games/cards/crazy-eights-station.puck`](../standard/games/cards/crazy-eights-station.puck)).
+- **Tic-tac-toe** draws its board of three 30 cm cells a side centred on the
+  board area, a creation of its own the station wears while it shows the game
+  ([`../standard/games/tictactoe/station.puck`](../standard/games/tictactoe/station.puck)).
+  The near chair plays X and the far chair O; a seated chair's cursor lights its
+  cell, a won line lights amber, and a score line runs along each chair's edge.
 
 ## Playing at a station
 
@@ -192,12 +222,23 @@ plays the same way: the station reads each chair through whoever holds it
 
 | Device | Move the cursor | Lift, play or tap | Put back | Stand up |
 |---|---|---|---|---|
-| Mouse | Point at a square, a card or a button | Click | Right-click, or click what you lifted | E |
+| Touch or pen | Touch a square, a card or a button | Tap, or drag from one place to another | Tap what you lifted | E |
+| Mouse | Point at a square, a card or a button | Click, or drag from one place to another | Right-click, or click what you lifted | E |
 | Keyboard | W A S D or the arrows | Space or Enter | Escape or Backspace | E |
 | Pad | Left stick or d-pad | South (A) | East (B) | RB |
 
-A tap on a game's button shows that game; NEW GAME starts the game shown
-afresh (chess sets every piece back, patience deals again). In chess, on your
+A button acts when a press lifts on the button it went down on, so a finger slid
+off a button presses nothing. On the board a press picks where it went down, and
+a drag picks again where it lifts, so a piece or a card is moved by tapping it
+and then its destination, or by dragging it there. A finger counts once its
+player sits at the table, and belongs to that player's chair.
+
+While choosing, ‹ and › browse, and so do a swipe across the glass (toward your
+left for the next game), a tap on a pip and the left and right keys; PLAY, a tap
+on the ring and Space, Enter or South play the game browsed. Either chair
+chooses. While a game is shown, GAMES goes back to choosing and NEW GAME starts
+the game shown afresh (chess sets every piece back, patience deals again), from
+either chair. In chess, on your
 side's turn with the board at rest, a pick on your piece lifts its body, which
 hovers over your cursor; a pick on another square sets it down there. The
 game's own apply path relocates the move (a captured piece's body is released,
@@ -230,13 +271,21 @@ the status line and pick to name one. Point at the stock, or step ahead to it,
 and pick to draw, or to pass once nothing is left to draw. Between hands a pick
 deals the next, and NEW GAME starts a new match.
 
+In tic-tac-toe, the near chair plays X and the far chair O, and the computer
+plays a mark whose chair stands empty. Tap a cell on your turn to claim it, or
+step the cursor with the keys and pick. Once a game is won or drawn, a pick
+anywhere on the board starts the next, and the mark that did not start the last
+moves first.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Show a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku` or `crazy-eights` (the station's number, 0 for the first, as every station command takes) |
-| Read every station's game and status | `world.state gameStationGame`, `gameStationStatus` (one cell a station), `gameStationRowInkOf<i>` (its menu) |
-| Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>` |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights` or `tictactoe` (the station's number, 0 for the first, as every station command takes) |
+| Go back to choosing | `station.games <i>` |
+| Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
+| Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
+| Touch a station from a script | `source.contact <id> down <x> 3 <z> 0 -1 0`, then `up` at the same place (a world ray straight down onto the glass) |
 | Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
 | Read the holodeck's pieces | `world.state chessShown` (1 while a station's pieces stand), `chessLive` (1 a piece the game wants), `chessAt` (the mark of the square each was last stood on), `chessPieceCellOf<i>` (the game's squares) |
 | Read a station's turns played | `world.state chessStationPlies<i>`, `chessStationGames<i>` (games a self-playing station set up afresh) |
@@ -250,6 +299,8 @@ deals the next, and NEW GAME starts a new match.
 | Read a station's Sudoku | `world.state sudokuStatus`, `sudokuLevel`, `sudokuFilled`, `sudokuClashes`, `sudokuResult` (one cell a station), `world.state sudokuCellOf<i>`, `sudokuGivenOf<i>`, `sudokuMarksOf<i>`, `sudokuClashOf<i>`, `sudokuCursorOf<i>` |
 | Play a station's Crazy Eights | `eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `eights.suit <i> <seat> <suit>`, `eights.draw <i> <seat>`, `eights.pass <i> <seat>`, `eights.deal <i>`, `eights.match <i>` |
 | Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `eightsRack1Of<i>` (the places a hand lies at) |
+| Play a station's tic-tac-toe | `tictactoe.move <i> <mark> <cell>` (mark 1 X, 2 O; cell row * 3 + column from the near chair's top left), `tictactoe.new <i>` |
+| Read a station's tic-tac-toe | `world.state tictactoeTurn`, `tictactoeWinner`, `tictactoeXWins`, `tictactoeOWins`, `tictactoeDraws` (one cell a station), `world.state tictactoeBoardOf<i>` |
 
 ## Cost
 
@@ -259,10 +310,13 @@ the same sheet live, and `--spent` what it spent):
 
 | | Sheet (work units a tick, at rest plus one change) |
 |---|---|
-| One station (game-station-root, the board games lab) | 826,831 |
-| Twelve stations playing themselves (the stress lab) | 1,580,154 |
-| The debug world with its twelve stations | 3,938,633 |
-| The gallery booted alone with twelve stations | 3,644,093 |
+| One station (game-station-root, the board games lab) | 3,180,736 |
+| Twelve stations playing themselves (the stress lab) | 27,254,139 |
+| The debug world with its twelve stations | 29,621,515 |
+| The gallery booted alone with twelve stations | 29,326,984 |
+
+Crazy Eights' lay and count lines (`eights-lay-<seat>`, `crazy-eights-count-<seat>`) are the largest share: their
+Level gates are priced as firing for every station's every card.
 
 The tick admits the rules a quarter of its period on the slowest device the world authors (`WorldRuleTimePricing`;
 `world.budget.rules` prints each device's time). Every station plays one set of rules, so a station past the first adds what every
@@ -307,6 +361,15 @@ marks, and a scrambled deal played through to solved.
 Crazy Eights at the glass: the deal and every rack, a seated player holding
 SOUTH's hand, a pick playing the card under the pointer, an eight naming the
 suit on offer, a draw from the stock, the far chair playing NORTH, NEW GAME and
-another game putting the cards away; the game's own rules are
-[`crazy-eights-tests.puck`](../debug/crazy-eights-tests.puck)'s. Run them with
+going back to the games putting the cards away; the game's own rules are
+[`crazy-eights-tests.puck`](../debug/crazy-eights-tests.puck)'s.
+[`game-station-chooser-tests.puck`](../debug/game-station-chooser-tests.puck)
+holds the chooser and touch: every way to browse and play, GAMES, a finger slid
+off a button, a finger from a player standing at the table, the far chair's own
+strip, the pointer and the keys, and a finger playing tic-tac-toe.
+[`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck) holds
+tic-tac-toe at the glass, and
+[`tictactoe-tests.puck`](../debug/tictactoe-tests.puck) and
+[`tictactoe-cube-tests.puck`](../debug/tictactoe-cube-tests.puck) its rules on the
+classic board and the four-a-side cube. Run them with
 `puck test <file> --reproduce --jobs 1`.

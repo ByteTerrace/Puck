@@ -169,9 +169,45 @@ template eightsRackDeal(station, id, rack, origin, row, faces) {
   }
 }
 
-// What the world holds for every station, at its top level where its body order wants the markers: each station's
-// racks (a hidden one and a shown one a seat, and a raised one for each chair's seat) and its markers' pool.
+// The hologram the station's chooser turns for Crazy Eights (`crazyEightsEmblem`, game-station.puck's): a hand of three
+// cards fanned from a point under them, the middle one in front carrying an amber 8.
+template crazyEightsStationEmblem() {
+  prototype "crazyEightsEmblem" {
+    document {
+      name: "crazyEightsEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (turn, k) in [[18, 0.02], [-18, 0], [0, -0.02]] {
+        gameStationHoloCard(
+          name: $"card-{k}",
+          at: [
+            (0 - (0.1 * sine((turn[0] * 3.14159265) / 180)))
+            (0.04 + (0.1 * cosine((turn[0] * 3.14159265) / 180)))
+            turn[1]
+          ],
+          q: rotate([0, 0, 1], turn[0])
+        )
+      }
+      for (loop, k) in [0.166, 0.112] {
+        gameStationHoloRing(
+          name: $"eight-{k}",
+          at: [0, loop, -0.02],
+          radius: 0.027,
+          material: gameStationHoloAccent,
+          width: 0.24
+        )
+      }
+    }
+  }
+}
+
+// What the world holds for every station, at its top level where its body order wants the markers: the emblem its
+// chooser turns, each station's racks (a hidden one and a shown one a seat, and a raised one for each chair's seat) and
+// its markers' pool.
 template crazyEightsStationSet(stations) {
+  prototypes {
+    crazyEightsStationEmblem()
+  }
   placements {
     for (station, index) in stations {
       for rack in eightsRacks {
@@ -810,7 +846,7 @@ template crazyEightsStationRules(game) {
   // The menu's NEW GAME, or `eights.match`, starts a new match; `eights.deal` asks for the next hand as a pick between
   // hands does.
   rule "eights-new-match" {
-    local fresh = (gameStationEdgesOf[$member].near & gameStationBits.action) != 0 or eightsAskOf[$member].match == 1
+    local fresh = gameStationFresh($member) or eightsAskOf[$member].match == 1
     when crazyEightsTable[$member] == 1 and fresh
     mode: Level
     forEach: gameStationOf

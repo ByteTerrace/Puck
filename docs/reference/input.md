@@ -269,11 +269,20 @@ A contact reaches the game through two doors:
   (`WorldContacts`), with the mouse as contact 0 while its primary button is held.
   Each host frame the capture (`WorldPointerRayCapture`) casts every transition
   through the seat's view and queues it on the seat, which carries it in its next
-  input batch. A rule reads it on a `Simulation` screen with
-  `forEach: $contacts:<screen>` and `contact(each, seat|device|id|phase|x|y)`
-  (device: mouse 1, touch 2, pen 3; phase: down 1, move 2, up 3, cancel 4). A
-  contact that touches outside its seat's view is not sent; one that touched inside
-  keeps sending until it lifts.
+  input batch. A rule reads it on a `Simulation` screen or a placement's pointer
+  surface with `forEach: $contacts:<surface>` and
+  `contact(each, seat|device|id|phase|x|y)` (device: mouse 1, touch 2, pen 3;
+  phase: down 1, move 2, up 3, cancel 4). A contact that touches outside its seat's
+  view is not sent; one that touched inside keeps sending until it lifts.
+- **Tabletops.** A placement carrying a board facet and no pointer surface is a
+  contact target too: `contacts(<placement>)` sweeps the contacts whose ray meets
+  the board's playing surface, `contact(each, cell)` reads the board cell it meets
+  (the cell `board(pointer, …)` reads for the pointer ray), and
+  `contact(each, side)` the side of the chair the contact's player holds there, or
+  -1, so a game knows which player touched. Every lift and cancel reaches a
+  tabletop's sweep wherever it lands, its cell -1 off the board, so a press begun on
+  the board always ends. The game stations take every press this way
+  (`worlds/standard/game-station.puck`).
 
 `world.view.touch <id> down|move|up|cancel <x> <y>` lays a synthetic finger on the
 acting seat's view at a client-pixel point through both doors; with no arguments it

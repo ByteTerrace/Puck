@@ -1,7 +1,8 @@
 // Crazy Eights on a game station (../standard/games/cards/crazy-eights-station.puck) as a fixture of the noninterference
 // harness: `puck disclosure worlds/debug/crazy-eights-disclosure.puck` boots one world per variant of
-// crazy-eights-disclosure.disclosure.json beside it. Seat 1 sits at the near chair (SOUTH) and taps CRAZY EIGHTS, seat 2
-// sits at the far chair (NORTH), and the station deals the same seeded hand in every world; the variants then change
+// crazy-eights-disclosure.disclosure.json beside it. Seat 1 sits at the near chair (SOUTH), taps Crazy Eights' pip on the
+// station's chooser and then PLAY, seat 2 sits at the far chair (NORTH), and the station deals the same seeded hand in
+// every world; the variants then change
 // what only SOUTH's holder and the world know (which cards SOUTH holds, what the stock holds beneath what anyone draws),
 // keeping every count the policies disclose and every public play. Seat 2 reads the table, its racks and their faces,
 // and a replica, a presentation session and an editor read it too, the same way in each world.
@@ -27,9 +28,11 @@ schedule {
     { tick: 5, principal: "seat1", command: "body.press interact" }
     { tick: 5, principal: "seat2", command: "body.press interact 1 0.2 1" }
     { tick: 10, principal: "seat1", command: "source.pointer.direction 0 -1 0" }
-    { tick: 10, principal: "seat1", command: "source.pointer.origin -0.49 3 -0.74" }
+    { tick: 10, principal: "seat1", command: "source.pointer.origin 0.195 3 0.1525" }
     { tick: 14, principal: "seat1", command: "body.press confirm" }
-    { tick: 20, principal: "seat1", command: "source.pointer.origin 0 3 0.3" }
+    { tick: 24, principal: "seat1", command: "source.pointer.origin 0 3 -0.7" }
+    { tick: 28, principal: "seat1", command: "body.press confirm" }
+    { tick: 40, principal: "seat1", command: "source.pointer.origin 0 3 0.3" }
     { tick: 120, principal: "seat2", command: "world.state crazyEightsHand1Of0" }
     { tick: 120, principal: "seat2", command: "world.state crazyEightsHeld1Of0" }
     { tick: 120, principal: "seat2", command: "world.state eightsFace1Of0" }

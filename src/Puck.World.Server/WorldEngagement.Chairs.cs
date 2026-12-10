@@ -1,3 +1,4 @@
+using Puck.Commands;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -48,14 +49,19 @@ public sealed partial class WorldEngagement {
     /// <param name="bodyIndex">The 0-based body index.</param>
     /// <param name="placementId">The tabletop placement's id.</param>
     /// <returns>The chair's side, 0 through 3, or -1 when the body holds none there.</returns>
-    public int HeldChair(int bodyIndex, string placementId) {
-        var applications = m_grants.Applications(principal: m_population.OccupantPrincipal(index: bodyIndex));
-
-        return WorldTabletopFrame.SideOfPort(port: HeldPort(
-            applications: applications,
-            target: GrantSubject.Placement(id: placementId)
-        ));
-    }
+    public int HeldChair(int bodyIndex, string placementId) => HeldChair(
+        placementId: placementId,
+        principal: m_population.OccupantPrincipal(index: bodyIndex)
+    );
+    /// <summary>Reads the chair a principal holds at a tabletop: a seat's, a peer's or a session's, whichever the
+    /// control application holding the chair's port names.</summary>
+    /// <param name="principal">The principal.</param>
+    /// <param name="placementId">The tabletop placement's id.</param>
+    /// <returns>The chair's side, 0 through 3, or -1 when the principal holds none there.</returns>
+    public int HeldChair(Principal principal, string placementId) => WorldTabletopFrame.SideOfPort(port: HeldPort(
+        applications: m_grants.Applications(principal: principal),
+        target: GrantSubject.Placement(id: placementId)
+    ));
     /// <summary>Reads who holds one chair (<see cref="WorldTabletopFrame.ChairOrdinal"/>): the body whose occupant's
     /// control application holds the chair's port, a local seat's or a remote peer's alike, through the same walk as
     /// <see cref="Occupants"/>.</summary>

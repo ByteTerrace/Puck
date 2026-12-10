@@ -184,6 +184,42 @@ let chessStationBands = concat(
 template chessStationPrototypes() {
   chessPiecePrototypes(prefix: "chessStation", sides: chessStationPieces)
   gameStationTokenBlank(id: "chessStationBlank")
+  chessStationEmblem()
+}
+
+// The hologram the station's chooser turns for chess (`chessEmblem`, game-station.puck's): a rook of the hologram's
+// glass, which reads as chess from above and from every side it turns through: a glowing foot, a tapering tower, a
+// bright collar and its battlements.
+template chessStationEmblem() {
+  prototype "chessEmblem" {
+    document {
+      name: "chessEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for part in [
+        { name: "foot", material: gameStationHoloEdge, radius: 0.08, low: 0, high: 0.024 }
+        { name: "base", material: gameStationHoloBody, radius: 0.066, low: 0.024, high: 0.064 }
+        { name: "tower", material: gameStationHoloBody, radius: 0.048, low: 0.064, high: 0.214 }
+        { name: "collar", material: gameStationHoloEdge, radius: 0.064, low: 0.214, high: 0.232 }
+        { name: "crown", material: gameStationHoloBody, radius: 0.06, low: 0.232, high: 0.252 }
+      ] {
+        shape Cylinder $"rook-{part.name}" {
+          material: part.material
+          position [0, ((part.low + part.high) / 2), 0]
+          scale [part.radius, ((part.high - part.low) / 2), part.radius]
+        }
+      }
+      for k in range(0, 6) {
+        shape Box $"rook-merlon-{k}" {
+          material: gameStationHoloEdge
+          position [(0.05 * sine((k * 3.14159265) / 3)), 0.27, (0.05 * cosine((k * 3.14159265) / 3))]
+          rotation: rotate([0, 1, 0], (k * 60))
+          scale [0.019, 0.018, 0.012]
+          rounding: 0.004
+        }
+      }
+    }
+  }
 }
 
 // What the world holds for the stations' boards: each station's square rings' inks (a member a station keyed by cell)
@@ -407,9 +443,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
 
   // NEW GAME sets every piece back and starts the game afresh.
   rule "chess-station-new" {
-    when search(ply) == 0 and gameStationGame[$member] == game and (
-        gameStationEdgesOf[$member].near & gameStationBits.action
-      ) != 0
+    when search(ply) == 0 and gameStationGame[$member] == game and gameStationFresh($member)
     mode: Level
     forEach: gameStationOf
     chessFreshOf[$member].request = 1

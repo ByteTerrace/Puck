@@ -91,12 +91,31 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                 throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'forEach' sweeps '{reference.Spelling}', which does not spell 'contacts(<screenIndex>|<placement>)'");
             }
 
-            var (mapping, subject, regions) = WorldFactsVocabulary.PointerSurfaceOf(definition: Definition, name: reference.Spelling, ruleName: ruleName, surface: surface);
+            var participants = Math.Max(val1: 1, val2: (Definition.Population.LocalSeats + Definition.Population.NetworkPlayers));
 
             Needs.Add(facet: FacetRef.Of<IWorldSurfaceContacts>());
+
+            // A placement carrying a board and no pointer surface is a tabletop: its contacts land on the board's cells.
+            if (Definition.Placements.FirstOrDefault(predicate: candidate => string.Equals(a: candidate?.Id, b: surface, comparisonType: StringComparison.Ordinal)) is { Pointer: null, Board: not null } tabletop) {
+                if (!WorldTabletopFrame.TryFindBoard(definition: Definition, placementId: tabletop.Id, surface: out _, topology: out _)) {
+                    throw new RuleException(WorldRuleRefusal.PointerMalformed, ruleName, $"'forEach' sweeps '{reference.Spelling}', whose board anchors no topology a contact could land on");
+                }
+
+                return new WorldContactIteration(
+                    Board: tabletop.Id,
+                    Mapping: null,
+                    Participants: participants,
+                    Regions: null,
+                    Subject: Puck.World.Protocol.GrantSubject.Placement(id: tabletop.Id),
+                    Surface: surface
+                );
+            }
+
+            var (mapping, subject, regions) = WorldFactsVocabulary.PointerSurfaceOf(definition: Definition, name: reference.Spelling, ruleName: ruleName, surface: surface);
+
             return new WorldContactIteration(
                 Mapping: mapping,
-                Participants: Math.Max(val1: 1, val2: (Definition.Population.LocalSeats + Definition.Population.NetworkPlayers)),
+                Participants: participants,
                 Regions: regions,
                 Subject: subject,
                 Surface: surface
