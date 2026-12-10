@@ -28,7 +28,7 @@ of looks, names or assets.
 | [rock.puck](rock.puck) | The canyon's stone as a material, and the pieces the scenery is laid out of |
 | [scenery.puck](scenery.puck) | What stands behind and in front of the lane, in layers by depth, room by room |
 | [works.puck](works.puck) | The instrument's pieces in old bronze: the armillary, the quadrant, the gnomon, the ribs, the dial, the lamps, the mantle's stand; [works-sheet.puck](works-sheet.puck) stands them in a row |
-| [flora.puck](flora.puck) | The night-bloom, the one thing that grows here: dark stalks under bulbs that glow a cold green |
+| [crystal.puck](crystal.puck) | The crystal, the one thing that grows here and should not: clusters of glass shards lit a cold green from inside |
 | [moth/](moth/moth.puck) | The Moth as she is here: her form and its moves (`contract.puck`), what she wears (`pieces.puck`), her look, her seat, and a studio sheet to judge her poses on (`sheet.puck`) |
 
 ## What is its own
@@ -72,9 +72,9 @@ black.
 once against the stone. A slat of it is a deck a body can jump up through and drop down through, a value lighter than
 the instrument behind it.
 
-**Three lights, three colours.** The moons' light is pale and cool. The lamps of the works, and the one the Moth
-carries, are warm. The one thing that lives here, the night-bloom, glows a cold sea-green, and so does the mantle:
-it is the colour of what is strange in the place, and nothing else wears it.
+**Three lights, three colours.** The moons' light is pale and cool. The lamps of the works, and the pilot's own
+lights, are warm. The crystal that grows here glows a cold sea-green: it is the colour of what is strange in the
+place, and nothing else wears it.
 
 **References** (the world outside the repository; each named by its source). Places and made things are taken from;
 other games are a benchmark for how much reads at once, never a source of looks.
@@ -147,13 +147,12 @@ shaft rides the rising air to the rim.
   to be a pilot in a power suit of the standard's ([../standard/equipment/power-suit/](../standard/equipment/power-suit/sets.puck))
   in this world's colours, who finds the suit's jet pack and glides on it; the `mantle` names in the rules and the
   zone follow.
-- **A look critic failed the first milestone** on five things: footing that read as plaster plinths, a pastel dusk
-  for a night, foreground shapes that read as holes, a Moth with nothing of a moth about her, and too little that is
-  strange. The footing now wears a worn lip and drifted dust, the night is dark with stars, the foreground is spires,
-  teeth and night-blooms, the works are a lighter teal and the mantle glows. It has not been judged again.
-- **The moons are glows.** The sky's disc layer draws a soft glow or a screen's image and no plain disc, so neither
-  moon has an edge. The dark moon is to be the moon's own world seen in this sky
-  (`moonView` in [../moon/frame.puck](../moon/frame.puck)).
+- **A look critic failed the first milestone** on footing that read as plaster plinths, a pastel dusk for a night,
+  foreground shapes that read as holes, an avatar lost against the dark, and too little that is strange. The footing
+  now wears a worn lip and drifted dust, the night is dark with stars, the foreground is spires, teeth and crystal,
+  the works are a lighter teal, and the dark moon is a ring of light. It has not been judged again.
+- **The dark moon is drawn, not seen.** It is three discs of the sky. It is to be the moon's own world seen in this
+  sky (`moonView` in [../moon/frame.puck](../moon/frame.puck)).
 - **Light does not fall in shafts.** The air takes no shadow, so the window's light lies on the floor and is not
   seen crossing the hall.
 - **The mantle on its stand** hangs as two flat panels: it is to be the folded wings the Moth then wears. It leaves
