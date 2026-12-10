@@ -98,7 +98,8 @@ public sealed partial class SdfWorldTables {
 
             var order = m_volumeOrder.AsSpan(start: 0, length: live);
 
-            order.Sort();
+            // The table's worth of the most wanted, by selection: the order among them is the candidates', set below.
+            _ = OrderStatistics.Select(rank: (MaxVolumes - 1), values: order);
             for (var at = 0; (at < MaxVolumes); at++) { m_heldVolumes[at] = order[at].Index; }
             m_heldVolumes.AsSpan().Sort();
             m_heldCount = MaxVolumes;

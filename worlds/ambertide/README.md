@@ -36,12 +36,12 @@ saturated thing reads on the pan and a pale one vanishes, so both courts are bui
 **Two courts, told apart by silhouette before colour.**
 
 - *The Duskwing Survey* (the seat's) are salt-wrights. Their works stand on piles so the tide runs under them, with
-  lattice masts and guy lines, tensile canopies of bone canvas, and their machinery in the open: rake wheels, drums,
+  lattice masts and guy lines, tensile canopies of sailcloth, and their machinery in the open: rake wheels, drums,
   winches, booms. Tall, spindly at the top and asymmetrical, in charcoal tar, saffron panels and raw copper going
   green, lit by warm sodium lamps.
 - *The second court* builds low faceted casemates, wedges and six-sided prisms that echo the basalt, with glazed
   plates over a pale core, no masts, and its machinery behind shutters with light leaking at the seams. Heavy and
-  symmetrical, in cobalt glaze and ivory, lit cold cyan.
+  symmetrical, in cobalt and pale steel, lit cold cyan.
 
 Everything is seen from a strategy camera 12 to 90 m away, so the bar is read at that distance: a unit is told from
 any other by its silhouette, a court by its shape and then its colour, and a structure by what it does (a wheel that

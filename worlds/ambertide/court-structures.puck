@@ -10,11 +10,11 @@
 // structure is read by its silhouette and two or three big colour masses, dark or saturated against the white.
 //
 // The seat's court, the Duskwing Survey, are salt-wrights: light structures stood on tarred piles so the tide runs under
-// them, lattice masts and guy lines, tensile canopies of bone canvas, and their machinery out in the open (a paddle
+// them, lattice masts and guy lines, tensile canopies of sailcloth, and their machinery out in the open (a paddle
 // wheel, a counterweight tower, a bucket boom, evaporation pans, a sinking sluice gate). Tall, spindly at the top and
-// asymmetrical, in charcoal tar with saffron roofs, panels and marks, bone canvas, copper fittings going verdigris and
+// asymmetrical, in charcoal tar with saffron roofs, panels and marks, sailcloth, copper fittings going verdigris and
 // warm sodium lamps. The second court, the Shellback Wrights, build the opposite way (see "The second court's
-// language" below): low, heavy, symmetrical faceted casemates of cobalt glaze over ivory, machinery hidden, cyan light
+// language" below): low, heavy, symmetrical faceted casemates of cobalt glaze over pale steel, machinery hidden, cyan light
 // at the seams.
 //
 // Weight: nothing is seen closer than twelve metres, so forms are big and flat-sided, and every shape that would ask
@@ -50,26 +50,26 @@ import "shore"
 // ---- The courts' colours ----
 
 // The Survey's colour masses, shared with the units (court-units.puck keeps its own copy of the same values) and the
-// game: charcoal tar for hulls, frames and piles, saffron for roofs, panels and marks, bone canvas, raw copper and its
+// game: charcoal tar for hulls, frames and piles, saffron for roofs, panels and marks, sailcloth, raw copper and its
 // verdigris at the fittings, and the warm light of a sodium lamp.
 let tideCourtPalette = {
   tar: "#2F2B28"
   tarDeep: "#1E1C1A"
   saffron: "#E9A116"
   saffronDeep: "#B5650E"
-  bone: "#E8DDC3"
+  sailcloth: "#D6C08E"
   copper: "#B9693A"
   verdigris: "#5AA38C"
   lamp: "#FFB347"
 }
 
-// The second court's colour masses: cobalt glaze over an ivory core, slate joints and cold cyan light.
+// The second court's colour masses: cobalt glaze over a pale steel core, slate joints and cold cyan light.
 let tideCourtFoePalette = {
   slate: "#3B434D"
   slateDeep: "#22272E"
   cobalt: "#2153B8"
   cobaltDeep: "#163A80"
-  ivory: "#ECE4D0"
+  paleSteel: "#C3CFDA"
   bronze: "#6E747D"
   glazeTeal: "#2C6F88"
   lamp: "#7CF2FF"
@@ -163,7 +163,7 @@ function tideStructureSurveyPalette(scheme) = [
   tideStructurePlain(scheme.tarDeep, roughness: 0.85)
   tideStructureWorn(scheme.saffron, 8103, roughness: 0.55)
   tideStructurePlain(scheme.saffronDeep, roughness: 0.6)
-  tideStructureWorn(scheme.bone, 8105, roughness: 0.9)
+  tideStructureWorn(scheme.sailcloth, 8105, roughness: 0.9)
   celPaint({ color: scheme.copper, roughness: 0.35, metal: 1 }, shoreStyle)
   tideStructurePlain(scheme.verdigris, roughness: 0.7)
   tideStructureGlow(scheme.lamp, 9000)
@@ -177,14 +177,14 @@ function tideStructureSurveyPalette(scheme) = [
   tideStructureGlow("#FFE3A0", 14000, tideStructureWorkLane)
   tideStructureGlow(scheme.lamp, 9000, tideStructureLoadLane)
 ]
-// The second court's rows: slate, the cobalt glaze (glossier than any Survey paint), the ivory core, bronze fittings
+// The second court's rows: slate, the cobalt glaze (glossier than any Survey paint), the pale steel core, bronze fittings
 // and cyan light leaking from its seams.
 function tideStructureFoePalette(scheme) = [
   tideStructureWorn(scheme.slate, 8201, roughness: 0.7)
   tideStructurePlain(scheme.slateDeep, roughness: 0.8)
   tideStructureWorn(scheme.cobalt, 8203, roughness: 0.22, specular: 0.14)
   tideStructurePlain(scheme.cobaltDeep, roughness: 0.3, specular: 0.1)
-  tideStructureWorn(scheme.ivory, 8205, roughness: 0.6)
+  tideStructureWorn(scheme.paleSteel, 8205, roughness: 0.6)
   celPaint({ color: scheme.bronze, roughness: 0.35, metal: 1 }, shoreStyle)
   tideStructurePlain(scheme.glazeTeal, roughness: 0.25, specular: 0.12)
   tideStructureGlow(scheme.lamp, 9000)
@@ -534,7 +534,7 @@ function tideStructureBreath(at, seed, height = 2.2, width = 0.18, color = "#E6E
 
 // The survey house, 6 x 6 m and 11.3 m to its lamp: a tarred deck on nine piles braced by zigzag trusses, a ladder up
 // its front; on the deck the chart house, tarred walls girt by a band of lit windows under a saffron shed roof with a
-// copper stovepipe; a bone canvas sail stretched from a pole at the deck's front corner up to the survey mast at its
+// copper stovepipe; a sailcloth sail stretched from a pole at the deck's front corner up to the survey mast at its
 // back corner; and the mast, a tapering lattice with a crow's nest, a pair of crossed saffron daymarks halfway up and,
 // at its tip, a sodium lamp and a saffron sighting arm with copper sight discs turning slowly on the clock. Pieces: the
 // house (3) lands first, then the mast (2), the sail (1), and the daymarks and the sighting arm (0) last; the daymarks
@@ -820,7 +820,7 @@ template tideStructureKeep() {
 // ---- The Survey's mill ----
 
 // A tide mill, 4 x 4 m and 6 m to its lamp: a brine-filled trough running front to back under a big undershot paddle
-// wheel (2.9 m across, twelve saffron paddles between two tar rims) on tar trestles under a bone canvas hood, turning
+// wheel (2.9 m across, twelve saffron paddles between two tar rims) on tar trestles under a sailcloth hood, turning
 // on the clock; its shaft drives the gearhouse beside it, a tar shed under a saffron roof; and behind the gearhouse the
 // store, a lattice tower whose saffron counterweight the wheel winds up as the charge (`tideLoad`) fills, with the
 // charge lamp on the tower's head. Pieces: the gearhouse and the tower (2) land first, then the wheel (1), and the
@@ -1386,7 +1386,7 @@ template tideStructureDepot() {
 
 // The slipway, 6 x 6 m and 8.6 m to its lamp: a timber slip deck with saffron arrows pointing out of its mouth, low tar
 // side walls with saffron panels and a tar back wall; two lattice masts at its back corners (the left the taller,
-// carrying a sodium lamp) and two tar posts at its front, carrying a butterfly roof of two bone canvas sails stayed from
+// carrying a sodium lamp) and two tar posts at its front, carrying a butterfly roof of two sailcloth sails stayed from
 // the mast heads; in its mouth the sluice gate, saffron with tar ribs, which sinks into the slip as the works' `tideWork`
 // rises, opening the bay where a saffron hull stands half built in its cradle under a crane whose trolley runs to and
 // fro while the works work. Pieces: the walls (3) land first, then the masts (2), the roof and the gate (1), and the
@@ -1852,7 +1852,7 @@ template tideStructureSentinel() {
 // ---- The second court's language ----
 
 // The second court, the Shellback Wrights, build low and heavy: faceted casemates that echo the basalt headlands,
-// wedges and hexagonal prisms glazed cobalt over an ivory core that shows at their brows, slate joints, no masts, and their
+// wedges and hexagonal prisms glazed cobalt over a pale steel core that shows at their brows, slate joints, no masts, and their
 // machinery kept inside behind shutters and slots, its cold cyan light leaking from the seams. Symmetrical, and read
 // from above as cobalt hexagons and wedges on the white.
 //
@@ -1875,7 +1875,7 @@ template tideStructureHex(label, foot, radius, height, material, group, parent, 
   }
 }
 // A casemate: a solid hexagonal frustum of cobalt glaze on `foot`, `bottom` and `top` out to its corners at its foot
-// and its brow, `height` tall, turned `turn` degrees, with the ivory core showing as a brow `thick` thick on its top. The
+// and its brow, `height` tall, turned `turn` degrees, with the pale steel core showing as a brow `thick` thick on its top. The
 // frustum is a hexagonal prism cut by six leaning planes (intersections), so it is eight flat faces
 // and nothing the bake must refine. The intersection takes everything before it in its group, so a casemate comes
 // first in its group after the piece root it hangs from, which it must wholly hold.
@@ -1906,7 +1906,7 @@ template tideStructureCasemate(label, foot, bottom, top, height, thick, group, p
 // ---- The second court's keep ----
 
 // The bastion, 6 x 6 m and 4.6 m to its lens: a broad hexagonal casemate of cobalt glaze on a slate plinth, a second,
-// smaller casemate turned a sixth on it, and on that the crown, an ivory hexagon girt by six cobalt shutters that lift
+// smaller casemate turned a sixth on it, and on that the crown, a pale steel hexagon girt by six cobalt shutters that lift
 // and settle slowly on the clock to show the cyan light inside, under a low faceted cap with a cyan lens at its peak; a
 // slate wedge gate with a lit slit at its front, and two clusters of basalt-like slate columns standing through the
 // glacis at its flanks. Pieces: the casemate (3) lands first, then the second tier (2), the crown (1), and the cap (0)
@@ -1973,7 +1973,7 @@ template tideStructureFoeKeep() {
   tideStructureCasemate("foe-keep-upper", [0, 1.67, 0], 1.95, 1.5, 1.1, 0.15, 2, "foe-keep-upper-root", turn: 30)
   tideStructureHex("foe-keep-joint", [0, 1.55, 0], 2.05, 0.12, tideStructureSlate, 2, "foe-keep-upper-root", turn: 30)
 
-  // The crown: its ivory core with the cyan seam behind the shutters, and the shutters that lift on the clock.
+  // The crown: its pale steel core with the cyan seam behind the shutters, and the shutters that lift on the clock.
   tideStructureHex("foe-keep-crown", [0, 2.77, 0], 1.05, 0.9, tideStructureIvory, 3, "foe-keep-upper-root")
   shape Prism "foe-keep-crown-seam" {
     material: tideStructureSeam
@@ -2035,7 +2035,7 @@ template tideStructureFoeKeep() {
 // ---- The second court's mill ----
 
 // The turbine kiln, 4 x 4 m and 2.6 m high: a hexagonal casemate astride a brine culvert that runs through it front to
-// back, and on it a faceted cap open at its peak, where the ivory rotor turns on the clock over a cyan well; round the
+// back, and on it a faceted cap open at its peak, where the pale steel rotor turns on the clock over a cyan well; round the
 // cap six cyan charge rods rise out of the casemate's brow, a pair at each third of the charge (`tideLoad`). Pieces:
 // the casemate (3) lands first, then the cap (2), the rotor (1); the rods ride the casemate.
 let tideStructureFoeMillRods = [
@@ -2196,7 +2196,7 @@ template tideStructureFoeMill() {
 // ---- The second court's depot ----
 
 // The crucible kiln, 6 x 4 m and 2.4 m high: a hexagonal prism lying along the yard like a fallen basalt column, its
-// ivory body clad in cobalt plates on its upper flanks and banded in slate at its ends, on a slate apron; three
+// pale steel body clad in cobalt plates on its upper flanks and banded in slate at its ends, on a slate apron; three
 // hexagonal crucibles let into its flat top, each filling with molten amber as the stock (`tideLoad`) rises through its
 // third, so the stock reads from above as three glowing cells; the intake slot in its front flank, shut by a slate
 // shutter that slides up into the body while the depot works, a ramp before it, and two squat vents on its back flank
@@ -2394,7 +2394,7 @@ template tideStructureFoeDepot() {
 // ---- The second court's works ----
 
 // The kiln gate, 6 x 6 m and 3.4 m high: a wedge casemate, a slate block whose cobalt glacis slopes up from the front
-// to a cobalt roof behind an ivory brow, flanked by two hexagonal slate buttresses with cyan slits; in the glacis the gate, a cobalt plate
+// to a cobalt roof behind a pale steel brow, flanked by two hexagonal slate buttresses with cyan slits; in the glacis the gate, a cobalt plate
 // hinged at its foot that lowers forward into a ramp as the works' `tideWork` rises, opening the cyan-lit bay behind
 // it; and along the roof a ridge of three faceted cobalt skylights. Pieces: the body (3) lands first, then the
 // buttresses (2), the gate (1), and the skylights (0) last; the skylights come off at two thirds of the damage.
@@ -2444,7 +2444,7 @@ template tideStructureFoeWorks() {
     group: 1
     parent: "foe-works-body"
   }
-  // The glacis plates either side of the gate and over it, the cobalt roof, and the ivory brow between them.
+  // The glacis plates either side of the gate and over it, the cobalt roof, and the pale steel brow between them.
   shape Box "foe-works-glacis" {
     material: tideStructureCobalt
     position [1.72, 1.82, -1.82]
@@ -2591,7 +2591,7 @@ template tideStructureFoeWorks() {
 // ---- The second court's sentinel ----
 
 // The pillbox, 2 x 2 m and 1.6 m high: a low hexagonal casemate, and on it the turret, which turns about +Y by the
-// body's `tideAim`: an ivory hexagon girt by a cyan sight slit, under a faceted cobalt cap, its twin slate guns in a
+// body's `tideAim`: a pale steel hexagon girt by a cyan sight slit, under a faceted cobalt cap, its twin slate guns in a
 // slot at its front recoiling and flashing while `tideWork` is up. Pieces: the casemate (2) lands first, then the turret
 // (1), and the cap (0) last; the cap comes off at seven tenths of the damage.
 let tideStructureFoeSentinelGunY = 1.05
