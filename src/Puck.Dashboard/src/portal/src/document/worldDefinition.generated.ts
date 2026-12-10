@@ -351,7 +351,7 @@ export type WorldDefinition = {
 /**
  * An authored effect row a rule fires when its gate holds. The arms declared here are the ones this library owns — every one addresses a state row and nothing else; a document project appends its own derived arms (a participant's kinematics, a presentation cue, a whole-row document upsert) through its own rule vocabulary (RuleVocabulary.ExtendJson) rather than by editing this list.
  */
-export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectEditState | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
+export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStrike | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectEditState | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
 
 /**
  * Adds to a named state cell — the same shape as SetState, here the source is the addend rather than the replacement.
@@ -1107,7 +1107,7 @@ export type BodyHoldKind = "None" | "Gravity" | "Pull" | "Lift";
 
 export type BodyMotionCurve = "Linear" | "Smoothstep";
 
-export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove";
+export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove" | "Strike";
 
 export type BodyMotionProgram = {
   /**
@@ -6856,7 +6856,7 @@ export type WorldAnchorEntityPart = {
 };
 
 /**
- * Rides the smoothed CENTROID of a set of population entities — the establishing-shot anchor. Also publishes the set's SPREAD (mean distance from the centroid), which a camera program's Offset consumes through its SpreadPullback. A group has no facing, so its orientation resolves to identity.
+ * Rides the smoothed CENTROID of a set of population entities — the establishing-shot anchor. Also publishes each active member's bounding sphere, which a camera program's FitGroup fits the view to. A group has no facing, so its orientation resolves to identity.
  */
 export type WorldAnchorGroup = {
   $type?: "group";
@@ -6865,7 +6865,7 @@ export type WorldAnchorGroup = {
    */
   indices: Int32List | null;
   /**
-   * The exponential smoothing rate (per second) the centroid/spread ease at (validated positive and finite) — seeded un-smoothed on first resolve so a camera does not fly in from the origin.
+   * The exponential smoothing rate (per second) the centroid, and a group fit's slide across the view, ease at (validated positive and finite) — seeded un-smoothed on first resolve so a camera does not fly in from the origin.
    */
   smoothRate: number;
 };
@@ -7529,7 +7529,7 @@ export type WorldCameraProgram = {
 /**
  * One instruction in an authored camera program's ordered op list — the presentation-side pose algebra bodyMotionPrograms established for sim-side movement, promoted to cameras: an authored rig is an ordered list of these trivial ops rather than a bespoke closed motion/aim union, so a new camera behavior is authored data, never new engine code. This is the AUTHORING vocabulary only: Puck.World.Client.WorldCameraRigCompiler translates it to Puck.SdfVm.Views.SdfCameraOp and resolves each frame's bindings and subject poses, and Puck.SdfVm.Views.SdfCameraProgramEvaluator — which parses no document — walks the result. Floats throughout; presentation carries no fixed-point burden.
  */
-export type WorldCameraProgramOp = WorldCameraProgramOpAnchor | WorldCameraProgramOpOffset | WorldCameraProgramOpLookAt | WorldCameraProgramOpOrbit | WorldCameraProgramOpPath | WorldCameraProgramOpDynamics | WorldCameraProgramOpClampPitch | WorldCameraProgramOpFieldOfView | WorldCameraProgramOpBlend | WorldCameraProgramOpSelectProgram | WorldCameraProgramOpFirstPerson | WorldCameraProgramOpClearance | WorldCameraProgramOpCut | null;
+export type WorldCameraProgramOp = WorldCameraProgramOpAnchor | WorldCameraProgramOpOffset | WorldCameraProgramOpLookAt | WorldCameraProgramOpOrbit | WorldCameraProgramOpPath | WorldCameraProgramOpDynamics | WorldCameraProgramOpClampPitch | WorldCameraProgramOpFieldOfView | WorldCameraProgramOpBlend | WorldCameraProgramOpSelectProgram | WorldCameraProgramOpFirstPerson | WorldCameraProgramOpClearance | WorldCameraProgramOpFitGroup | WorldCameraProgramOpCut | null;
 
 /**
  * Establishes the CURRENT subject — the pose Offset/Orbit place the eye relative to, and LookAt aims along the facing of when it names no subject of its own. Also re-seeds the eye at the resolved subject's own position (the "first person" default before any Offset/Orbit runs). At most one per program, and it must be the first operation when present; a program that omits it starts from Reference implicitly.
@@ -7747,6 +7747,41 @@ export type WorldCameraProgramOpFirstPerson = {
   opcode?: string | null;
 };
 
+/**
+ * Fits the view to the group the camera is anchored on (Group) so every member's body stays inside the frame: the caller places the eye on the view axis the program chose, at the smallest distance from its aim point at which each active member's bounding sphere (its position plus its collision extent at its live scale, widened by Margin) lies inside the frustum at the view's aspect. The fit is closed form each frame, from the members' positions as the frame draws them. The frame opens at once, so a member never waits outside the view, and closes at CloseRate, so it does not pump as fighters pass one another. The program picks the orientation (an offset or orbit places the eye in the direction it should look from, and a look-at aims it); the distance those ops author is replaced by the fit. At most one per program; inert for a camera not anchored on a group. The fit holds a member in view while the distance stays within MaximumDistance and, when MaximumFieldOfView is authored, the lens within it; a group wider than both allow leaves its outermost members outside the view.
+ */
+export type WorldCameraProgramOpFitGroup = {
+  $type?: "fitGroup";
+  /**
+   * The metres added to every member's radius, so the frame leaves that much room round each body.
+   */
+  margin?: number;
+  /**
+   * The nearest the eye stands to the aim point, so a lone or close group is not framed tighter than this.
+   */
+  minimumDistance?: number;
+  /**
+   * The farthest the eye stands from the aim point; absent, no limit.
+   */
+  maximumDistance?: number | null;
+  /**
+   * The widest vertical field of view the fit may open the lens to once the eye stands at MaximumDistance; absent, the lens stays the program's own.
+   */
+  maximumFieldOfView?: number | null;
+  /**
+   * The fastest the frame closes, as the fraction of its current size it sheds each second; absent, it closes at once.
+   */
+  closeRate?: number | null;
+  /**
+   * Whether the aim point slides across the view to the middle of the group's extent, so a lone outlier is framed with the others rather than at the edge; false keeps the aim point the program chose. The slide eases at the group anchor's own smoothing rate.
+   */
+  centre?: boolean;
+  /**
+   * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
+   */
+  opcode?: string | null;
+};
+
 export type WorldCameraProgramOpList = (WorldCameraProgramOp | null)[];
 
 /**
@@ -7789,10 +7824,6 @@ export type WorldCameraProgramOpOffset = {
    * Whether Value uses world axes rather than the subject's own.
    */
   worldAxes?: boolean;
-  /**
-   * The group-spread multiplier applied to the offset — meaningful only when the program's OWN externally supplied reference is a Group establishing shot (zero, and thus inert, everywhere else).
-   */
-  spreadPullback?: number;
   /**
    * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
    */
@@ -9275,6 +9306,49 @@ export type WorldEffectStartTimer = {
   state: string;
   seconds: number;
   target?: ActionTarget;
+};
+
+/**
+ * Starts a strike: what the body's action reaches with, a sphere of Radius whose centre moves in the body's own frame from From to To over ActiveSeconds after StartupSeconds, along a timed move's curve, arc and yaw. Each tick the window is open, the authority reports where the sphere first meets another body, and a world rule reads those meetings with forEach: strikes(); what a meeting does is the rule's. A body holds one strike at a time: a new strike replaces the one it holds, and a strike meets each body once. A kit's action's only; the default kit strikes nothing.
+ */
+export type WorldEffectStrike = {
+  $type?: "strike";
+  /**
+   * The strike's name, which a rule's strike(each, name, <name>) reads.
+   */
+  name: string;
+  /**
+   * The sphere's radius, in body-sized world units, positive.
+   */
+  radius: number;
+  /**
+   * The centre where the window opens, in the body's frame (+X right, +Y up, −Z forward), in body-sized world units.
+   */
+  from: DocumentVector3;
+  /**
+   * The centre where the window closes, before the turn, in the same frame and units.
+   */
+  to: DocumentVector3;
+  /**
+   * How long the window stays open, a positive exact whole number of engine ticks.
+   */
+  activeSeconds: number;
+  /**
+   * How long after the strike starts its window opens, a non-negative exact whole number of engine ticks.
+   */
+  startupSeconds?: number;
+  /**
+   * The offset the centre's path stands off the straight line at its middle, in the body's frame and body-sized units: the path is a parabola that leaves and arrives on the line.
+   */
+  arc?: DocumentVector3;
+  /**
+   * The signed turn the centre's path makes about the body's up over the window, in Puck's yaw convention: a swing round the body.
+   */
+  yawDegrees?: number;
+  /**
+   * How the centre's progress runs over the window.
+   */
+  curve?: BodyMotionCurve;
 };
 
 /**

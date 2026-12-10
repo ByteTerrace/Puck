@@ -25,6 +25,7 @@ public sealed class WorldNamedCameraFramer {
     private static readonly SdfAnchor WorldReference = new(Position: Vector3.Zero, Orientation: Quaternion.Identity);
     private readonly WorldCameraRigCompiler.Cache m_rig = new();
     private readonly SdfCameraBoomFollower m_boom = new();
+    private readonly SdfCameraGroupFramer m_fit = new();
     private WorldGroupAnchors? m_groups;
     private WorldNamedCameraPose? m_last;
     // The rig's clock as the previous resolve read it, which a change of the rig's clock restarts.
@@ -53,15 +54,17 @@ public sealed class WorldNamedCameraFramer {
     /// <param name="facts">The facts a ranked anchor is selected by, or <see langword="null"/> for none.</param>
     /// <param name="client">The client whose bodies a group anchor reads, or <see langword="null"/> for none.</param>
     /// <param name="slot">The seat the camera is framed for.</param>
+    /// <param name="aspect">The width over the height of the view the pose is projected at, which a
+    /// <see cref="WorldCameraProgramOp.FitGroup"/> fits the group's width to.</param>
     /// <param name="worldSeconds">The presentation time of the world the camera frames, in seconds
     /// (<see cref="WorldSessionMirror.PresentationSecondsAt"/>).</param>
     /// <returns>The pose.</returns>
     public WorldNamedCameraPose Resolve(WorldCamera camera, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, WorldAnchorResolver anchors,
-        IOverlayPredicateEvaluator? facts, WorldClient? client, int slot, double worldSeconds) {
+        IOverlayPredicateEvaluator? facts, WorldClient? client, int slot, float aspect, double worldSeconds) {
         var selected = WorldSeatAnchors.SelectAnchor(camera: camera, candidateIndex: out _, evaluator: facts, slot: slot);
         var anchor = WorldReference;
         var resolved = true;
-        var spread = 0f;
+        WorldAnchor.Group? framedGroup = null;
         var clock = (camera.Rig.Clock ?? WorldCameraClock.World);
 
         if (clock != m_clock) {
@@ -72,10 +75,10 @@ public sealed class WorldNamedCameraFramer {
         var deltaSeconds = m_step.Advance(seconds: SecondsOn(program: camera.Rig, worldSeconds: worldSeconds));
 
         if ((selected is WorldAnchor.Group group) && (client is not null)) {
-            var (centroid, groupSpread) = (m_groups ??= new WorldGroupAnchors()).Resolve(group: group, client: client, maxPopulation: client.EntityCapacity, deltaSeconds: deltaSeconds);
+            var centroid = (m_groups ??= new WorldGroupAnchors()).Resolve(group: group, client: client, maxPopulation: client.EntityCapacity, deltaSeconds: deltaSeconds);
 
             anchor = new SdfAnchor(Position: centroid, Orientation: Quaternion.Identity);
-            spread = groupSpread;
+            framedGroup = group;
         } else if (selected is not null) {
             resolved = anchors(anchor: selected, pose: out anchor);
         }
@@ -90,8 +93,23 @@ public sealed class WorldNamedCameraFramer {
 
         var rig = m_rig.Resolve(anchors: anchors, definition: definition, domains: domains, mirror: mirror, program: camera.Rig);
 
-        rig.Spread = spread;
         var (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor);
+
+        // The group fit places the eye along the view axis the program chose, so the boom eases from the fitted eye.
+        if ((rig.Fit is { } fit) && (framedGroup is not null) && (m_groups is { } groups)) {
+            _ = m_fit.Apply(
+                aspect: aspect,
+                deltaSeconds: deltaSeconds,
+                eye: ref eye,
+                fieldOfView: ref fieldOfView,
+                fit: in fit,
+                shiftRate: framedGroup.SmoothRate,
+                spheres: groups.Spheres,
+                target: ref target
+            );
+        } else {
+            m_fit.Reseed();
+        }
 
         if (resolved) {
             m_boom.Apply(deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: ref eye, target: ref target);

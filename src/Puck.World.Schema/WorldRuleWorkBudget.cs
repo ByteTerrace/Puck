@@ -650,7 +650,9 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
                                 ? $"forEach {WorldPlayerIteration.Spelling} players={players.Players} (localSeats + networkPlayers){firings}"
                                 : ((rule.Iteration is WorldContactIteration contacts)
                                     ? $"forEach contacts({contacts.Surface}), the contacts one tick carries={contacts.Capacity} ({contacts.Participants} participants x {Puck.Commands.SurfaceContact.MaximumPerTick}){firings}"
-                                    : "no forEach — priced once")))))))
+                                    : ((rule.Iteration is WorldStrikeIteration strikes)
+                                        ? $"forEach {WorldStrikeIteration.Channel}(), the meetings one tick takes={strikes.Capacity}{firings}"
+                                        : "no forEach — priced once"))))))))
         );
     }
     /// <summary>Returns the work units an expression costs against a document.</summary>

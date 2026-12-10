@@ -444,9 +444,7 @@ public class RuleCompileContext : IRuleCostContext {
     /// <returns>Whether a token of the zone always addresses a cell of the read row.</returns>
     public virtual bool TokensAreKeysOf(string tokenDomain, string keyDomain) {
         if (tokenDomain == keyDomain) { return true; }
-        if ((FindRow(name: keyDomain) is not { } keyRow) ||
-            (StateRows.FindStateRow(StateCatalog.ExpandRows(section: Section), tokenDomain) is not { Cells: { } tokens } tokenRow) ||
-            (tokenRow.Capacity is not { } capacity) || (capacity != tokens.Count)) {
+        if ((FindRow(name: keyDomain) is not { } keyRow) || (FullTokens(tokenDomain: tokenDomain) is not { } tokens)) {
             return false;
         }
         foreach (var token in tokens) {
@@ -455,6 +453,15 @@ public class RuleCompileContext : IRuleCostContext {
 
         return true;
     }
+    /// <summary>Returns the tokens of a full token domain: its seeded cells, when they fill its declared capacity, so the
+    /// domain gains no key and its tokens are known when a rule compiles.</summary>
+    /// <param name="tokenDomain">The token domain row.</param>
+    /// <returns>The domain's cells, or <see langword="null"/> when it is not declared, holds no cells, or could gain a
+    /// key.</returns>
+    public IReadOnlyList<StateCell>? FullTokens(string tokenDomain) => ((
+        (StateRows.FindStateRow(StateCatalog.ExpandRows(section: Section), tokenDomain) is { Cells: { } tokens } tokenRow) &&
+        (tokenRow.Capacity is { } capacity) && (capacity == tokens.Count)
+    ) ? tokens : null);
     /// <summary>Creates a read of a declared row; a document context may select the facet that owns its cells.</summary>
     /// <param name="row">The declared row.</param>
     /// <param name="rowOrdinal">Its catalog ordinal.</param>

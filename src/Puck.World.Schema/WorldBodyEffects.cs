@@ -278,6 +278,62 @@ public static class WorldBodyEffects {
         return true;
     }
 
+    /// <summary>Checks a kit action's <see cref="WorldEffect.Strike"/> and lowers it to the strike the body holds: the
+    /// one check the document validator refuses by and the kit compiler lowers through. Every number is exact: a value
+    /// outside Q48.16 or a duration that is not a whole number of engine ticks is refused by name, never rounded.</summary>
+    /// <param name="effect">The authored strike.</param>
+    /// <param name="strike">The lowered strike, on success.</param>
+    /// <param name="reason">The refusal sentence, naming the member at fault, or empty on success.</param>
+    /// <returns><see langword="true"/> when the strike is admissible.</returns>
+    public static bool TryLowerStrike(WorldEffect.Strike effect, out FixedStrike? strike, out string reason) {
+        ArgumentNullException.ThrowIfNull(argument: effect);
+
+        const string Verb = WorldStrikes.EffectDiscriminator;
+        var refusal = RuleRefusal.EffectKindInadmissible;
+        var arc = ((effect.Arc is { } authoredArc) ? ((Vector3)authoredArc) : Vector3.Zero);
+        var from = ((Vector3)effect.From);
+        var to = ((Vector3)effect.To);
+
+        strike = null;
+        if (string.IsNullOrWhiteSpace(value: effect.Name)) {
+            reason = $"'{Verb}' names no strike";
+            return false;
+        }
+        if (!Enum.IsDefined(value: effect.Curve)) {
+            reason = $"'{Verb}' curve '{effect.Curve}' is not defined";
+            return false;
+        }
+        if (!TryFixed(effect.Radius, "radius", Verb, out var radius, out reason)
+            || !TryFixed(effect.YawDegrees, "yawDegrees", Verb, out var yawDegrees, out reason)
+            || !TryFixedAxis(from.X, "from x", Verb, out var fromX, out reason) || !TryFixedAxis(from.Y, "from y", Verb, out var fromY, out reason)
+            || !TryFixedAxis(from.Z, "from z", Verb, out var fromZ, out reason)
+            || !TryFixedAxis(to.X, "to x", Verb, out var toX, out reason) || !TryFixedAxis(to.Y, "to y", Verb, out var toY, out reason)
+            || !TryFixedAxis(to.Z, "to z", Verb, out var toZ, out reason)
+            || !TryFixedAxis(arc.X, "arc x", Verb, out var arcX, out reason) || !TryFixedAxis(arc.Y, "arc y", Verb, out var arcY, out reason)
+            || !TryFixedAxis(arc.Z, "arc z", Verb, out var arcZ, out reason)
+            || !TryDuration(effect.ActiveSeconds, Verb, allowZero: false, out var activeTicks, ref refusal, out reason)
+            || !TryDuration(effect.StartupSeconds, Verb, allowZero: true, out var startupTicks, ref refusal, out reason)) {
+            return false;
+        }
+        if (radius <= FixedQ4816.Zero) {
+            reason = $"'{Verb}' radius {effect.Radius.ToString(provider: CultureInfo.InvariantCulture)} is not positive";
+            return false;
+        }
+
+        strike = new FixedStrike(
+            ActiveTicks: activeTicks,
+            Arc: new FixedVector3(X: arcX, Y: arcY, Z: arcZ),
+            Curve: effect.Curve,
+            From: new FixedVector3(X: fromX, Y: fromY, Z: fromZ),
+            Name: effect.Name,
+            Radius: radius,
+            StartupTicks: startupTicks,
+            To: new FixedVector3(X: toX, Y: toY, Z: toZ),
+            Yaw: FixedQ4816.FromDegrees(degrees: yawDegrees)
+        );
+        reason = string.Empty;
+        return true;
+    }
     private static bool TryDuration(decimal seconds, string verb, bool allowZero, out ulong ticks, ref RuleRefusal refusal, out string reason) {
         if (FixedTickConversion.TryDurationEngineTicksExact(seconds: seconds, ticks: out ticks) && (allowZero || (ticks != 0))) {
             reason = string.Empty;

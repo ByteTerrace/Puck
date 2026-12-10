@@ -125,6 +125,63 @@ function ridingCamera(
   }
 }
 
+// A shared-screen camera row for a `cameras` section: one view that holds every body of a group, for fighters on one
+// screen. It rides the smoothed centroid of the bodies `indices` names (null for every live body), a fixed `yaw`
+// radians round and `pitch` radians above it, so the screen's directions stay put for every player, and looks at the
+// centroid lifted `aim` metres. `fitGroup` then stands the eye back along that line by exactly the distance at which
+// each body's whole collision volume, with `margin` metres to spare, lies inside the frame at the view's own aspect:
+//
+// - `centre` slides the aim point to the middle of the group's extent, so one body far from three clustered ones is
+//   framed with them rather than at the edge, at the anchor's `smoothRate`;
+// - `nearest` and `farthest` bound the distance, in metres; past `farthest` the lens opens up to `widest` radians of
+//   vertical field of view (null keeps the lens at `fov`) before a body can leave the frame;
+// - `closeRate` is the fraction of its size the frame may shed each second, so it does not pump as bodies pass one
+//   another; it opens at once, so no body waits outside.
+//
+// `distance` is the orbit's own, which the fit replaces; it only has to be positive. `width` by `height` are the pixels
+// a screen or a HUD frame showing the camera renders.
+function groupCamera(
+  name,
+  indices = null,
+  yaw = 0,
+  pitch = 0.9,
+  aim = [0, 0.9, 0],
+  fov = 0.9,
+  margin = 0.5,
+  nearest = 7,
+  farthest = 40,
+  widest = null,
+  closeRate = 0.6,
+  centre = true,
+  smoothRate = 6,
+  clock = "World",
+  width = 1280,
+  height = 720
+) = {
+  name: name
+  anchor: group(indices: indices, smoothRate: smoothRate)
+  renderHeight: height
+  renderWidth: width
+  rig {
+    name: name
+    version: "puck.camera.program.v1"
+    clock: clock
+    operations [
+      orbit(distance: nearest, pitch: pitch, yaw: yaw, pivotOffset: [0, 0, 0])
+      lookAt(subject: reference(), targetOffset: aim, worldAxes: true)
+      fitGroup(
+        margin: margin,
+        minimumDistance: nearest,
+        maximumDistance: farthest,
+        maximumFieldOfView: widest,
+        closeRate: closeRate,
+        centre: centre
+      )
+      fieldOfView(fieldOfViewRadians: fov)
+    ]
+  }
+}
+
 // A HUD panel, for a `hud` section's `panels`, showing the camera `camera` in the window's top-right corner beside the
 // player's own view: a riding camera's shot of what it films, say. `id` is the panel's.
 function cameraFeedPanel(id, camera) = {

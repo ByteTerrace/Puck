@@ -58,7 +58,8 @@
             "StartTimer",
             "Designate",
             "Generate",
-            "TimedMove"
+            "TimedMove",
+            "Strike"
           ],
           "title": "BodyMotionOp"
         }

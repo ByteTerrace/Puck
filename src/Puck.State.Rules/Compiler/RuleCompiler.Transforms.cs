@@ -402,6 +402,31 @@ public static partial class RuleCompiler {
                             reason: out _
                         )) {
                             throw Invalid(message: $"transfer 'key' '{key}' spells neither a token name nor a dynamic key");
+                        } else if (SourceTokenDomains() is { Count: > 0 } domains && domains.TrueForAll(match: domain =>
+                            (context.FullTokens(tokenDomain: domain) is { } tokens) && !tokens.Any(predicate: token => (token.Key == key)))) {
+                            // Every token domain the source can be is full and lacks the key: a full domain gains no
+                            // key, so the transfer could only ever be refused when it runs.
+                            throw Invalid(message: $"transfer 'key' '{key}' names no token of '{string.Join(separator: "', '", values: domains.Distinct())}', whose tokens are fixed");
+                        }
+
+                        // The token domains a transfer's source can be: its row's, each member's of the family a live
+                        // end selects, or the zone table's; an end whose domain is unknown answers none.
+                        List<string> SourceTokenDomains() {
+                            if (fromRow is null) {
+                                return (Row(name: transferFrom).EffectiveDomain is StateDomain.KeysOf own) ? [own.Row.Value] : [];
+                            }
+                            if (fromRow.Table is { } table) { return [table.TokenDomain]; }
+                            if (fromRow.Family is not { } family) { return []; }
+                            var memberDomains = new List<string>(capacity: family.Count);
+
+                            foreach (var member in family.Ordinals()) {
+                                if (context.FindRowAt(rowOrdinal: member)?.EffectiveDomain is not StateDomain.KeysOf memberZone) {
+                                    return [];
+                                }
+                                memberDomains.Add(item: memberZone.Row.Value);
+                            }
+
+                            return memberDomains;
                         }
                     }
 
@@ -903,18 +928,24 @@ public static partial class RuleCompiler {
                     var arrangedZone = Row(name: arrangeRow);
                     var rank = Row(name: arrangeFrom);
 
-                    if (
-                        (arrangedZone.EffectiveDomain is not StateDomain.KeysOf { Ordered: true }) ||
-                        (rank.Kind != CellKind.Int) ||
-                        ((arrangeFromKey is null)
-                        ? !rank.IsSlot
-                        : (!rank.IsKeyed || !CellName.TryParse(
-                            candidate: arrangeFromKey,
-                            name: out _,
-                            reason: out _
-                        )))
-                    ) {
-                        throw Invalid(message: "arrange requires an ordered zone and an integer rank cell");
+                    if (arrangedZone.EffectiveDomain is not StateDomain.KeysOf { Ordered: true }) {
+                        throw Invalid(message: $"arrange's row '{arrangeRow}' is not an ordered zone");
+                    }
+                    if (rank.Kind != CellKind.Int) {
+                        throw Invalid(message: $"arrange's rank row '{arrangeFrom}' is not an integer row");
+                    }
+                    if ((arrangeFromKey is null) && !rank.IsSlot) {
+                        throw Invalid(message: $"arrange's rank row '{arrangeFrom}' is keyed, so 'fromKey' names the cell it reads");
+                    }
+                    if ((arrangeFromKey is not null) && !rank.IsKeyed) {
+                        throw Invalid(message: $"arrange's rank row '{arrangeFrom}' is a slot, which takes no 'fromKey'");
+                    }
+                    if ((arrangeFromKey is not null) && !CellName.TryParse(
+                        candidate: arrangeFromKey,
+                        name: out _,
+                        reason: out _
+                    )) {
+                        throw Invalid(message: $"arrange's 'fromKey' '{arrangeFromKey}' must name one cell; it reads no computed key or rule local");
                     }
 
                     reads.Add(item: Ordinal(name: arrangeFrom));

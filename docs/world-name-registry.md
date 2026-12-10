@@ -1419,6 +1419,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `kits.rows[].actions{*}.onPress.effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `kits.rows[].actions{*}.onPress.effects[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `kits.rows[].actions{*}.onPress.effects[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `kits.rows[].actions{*}.onPress.effects[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `kits.rows[].actions{*}.onPress.effects[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `kits.rows[].actions{*}.onPress.effects[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -2196,6 +2199,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `kits.rows[].actions{*}.onRelease.effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `kits.rows[].actions{*}.onRelease.effects[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `kits.rows[].actions{*}.onRelease.effects[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `kits.rows[].actions{*}.onRelease.effects[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `kits.rows[].actions{*}.onRelease.effects[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `kits.rows[].actions{*}.onRelease.effects[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -2973,6 +2979,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `kits.rows[].actions{*}.onFact[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `kits.rows[].actions{*}.onFact[].effects[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `kits.rows[].actions{*}.onFact[].effects[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `kits.rows[].actions{*}.onFact[].effects[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `kits.rows[].actions{*}.onFact[].effects[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `kits.rows[].actions{*}.onFact[].effects[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -4514,6 +4523,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `rules[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `rules[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `rules[].effects[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `rules[].effects[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `rules[].effects[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `rules[].effects[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `rules[].effects[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `rules[].effects[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -5309,6 +5321,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `rules[].decision.options[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `rules[].decision.options[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `rules[].decision.options[].effects[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `rules[].decision.options[].effects[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `rules[].decision.options[].effects[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `rules[].decision.options[].effects[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `rules[].decision.options[].effects[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `rules[].decision.options[].effects[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -6127,6 +6142,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `rules[].decision.onNoChoice[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `rules[].decision.onNoChoice[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `rules[].decision.onNoChoice[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `rules[].decision.onNoChoice[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `rules[].decision.onNoChoice[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `rules[].decision.onNoChoice[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `rules[].decision.onNoChoice[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `rules[].decision.onNoChoice[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -6887,6 +6905,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `interactions.interactions[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `interactions.interactions[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
+| `interactions.interactions[].effects[][strike].from` | State | Binding | Binding | `WorldEffect.Strike.From` |
+| `interactions.interactions[].effects[][strike].to` | State | Binding | Binding | `WorldEffect.Strike.To` |
+| `interactions.interactions[].effects[][strike].arc` | State | Binding | Binding | `WorldEffect.Strike.Arc` |
 | `interactions.interactions[].effects[][startTimer].state` | State | Names | Action | `WorldEffect.StartTimer.State` |
 | `interactions.interactions[].effects[][designate].key` | State | Key | Read | `WorldEffect.Designate.Key` |
 | `interactions.interactions[].effects[][designate].targetKey` | State | Key | Read | `WorldEffect.Designate.TargetKey` |
@@ -8061,6 +8082,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `kits.rows[].actions{*}.onPress.effects[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `kits.rows[].actions{*}.onPress.effects[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `kits.rows[].actions{*}.onPress.effects[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `kits.rows[].actions{*}.onPress.effects[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `kits.rows[].actions{*}.onPress.effects[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onPress.effects[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -8645,6 +8667,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `kits.rows[].actions{*}.onRelease.effects[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `kits.rows[].actions{*}.onRelease.effects[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `kits.rows[].actions{*}.onRelease.effects[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `kits.rows[].actions{*}.onRelease.effects[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `kits.rows[].actions{*}.onRelease.effects[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onRelease.effects[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -9229,6 +9252,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `kits.rows[].actions{*}.onFact[].effects[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `kits.rows[].actions{*}.onFact[].effects[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `kits.rows[].actions{*}.onFact[].effects[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `kits.rows[].actions{*}.onFact[].effects[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `kits.rows[].actions{*}.onFact[].effects[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onFact[].effects[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -10194,6 +10218,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `rules[].effects[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `rules[].effects[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `rules[].effects[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `rules[].effects[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `rules[].effects[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].effects[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -10795,6 +10820,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `rules[].decision.options[].effects[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `rules[].decision.options[].effects[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `rules[].decision.options[].effects[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `rules[].decision.options[].effects[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `rules[].decision.options[].effects[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.options[].effects[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -11414,6 +11440,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `rules[].decision.onNoChoice[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `rules[].decision.onNoChoice[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `rules[].decision.onNoChoice[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `rules[].decision.onNoChoice[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `rules[].decision.onNoChoice[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.onNoChoice[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -12008,6 +12035,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][claimPair].right` | `ActionEffect.ClaimPair.Right` | a lexical endpoint binding |
 | `interactions.interactions[].effects[][claimPair].binding` | `ActionEffect.ClaimPair.Binding` | a lexical pair binding |
 | `interactions.interactions[].effects[][consumeInput].pattern` | `WorldEffect.ConsumeInput.Pattern` | a shared semantic input-pattern name |
+| `interactions.interactions[].effects[][strike].name` | `WorldEffect.Strike.Name` | a strike name |
 | `interactions.interactions[].effects[][designate].register` | `WorldEffect.Designate.Register` | a target register name |
 | `interactions.interactions[].effects[][designate].pointX{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `interactions.interactions[].effects[][designate].pointX{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |

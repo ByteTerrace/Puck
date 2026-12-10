@@ -703,13 +703,16 @@ public static partial class WorldDocumentEmitter {
                     var left = FoldOperand(operand: cmp.Left, scope: scope);
                     var right = FoldOperand(operand: cmp.Right, scope: scope);
 
-                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (ResidualFold.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
+                    // A compile-time text compared with a text literal is text (OperandBinder.Comparands), so `mode ==
+                    // "counted"` folds where `mode` holds text; compared with a number, a binding holding text names
+                    // the row it spells (`site == 1` reads the row named by `site`).
+                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) &&
+                        (new OperandBinder(scope: scope).Comparands(left: x, leftOperand: left, operation: cmp.Comparator, right: y, rightOperand: right) is var (textX, textY)) &&
+                        (ResidualFold.FoldBinary(left: textX, operation: cmp.Comparator, right: textY) is ExpressionSpelling.Literal decided)) {
                         return (null, (decided.Value != 0m));
                     }
-                    // A comparison over compile-time non-row values (`null`, records, arrays, or two string literals)
-                    // folds by document equality. A binding holding a string compared against a number or string
-                    // literal is not folded here because in a rule operand a string binding names a state row
-                    // (`site == 1` reads the row named by `site`, and `moodRow == "calm"` reads a Text row).
+                    // A comparison over compile-time non-row values (`null`, records or arrays) folds by document
+                    // equality.
                     if ((cmp.Comparator == "!=") && (cmp.Right.Offset == 0) && (cmp.Right.Length == 0) &&
                         (Unwrap(node: right.Syntax) is ExpressionSpelling.Literal { Value: 0m }) &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var truthValue) &&
@@ -719,9 +722,7 @@ public static partial class WorldDocumentEmitter {
                     if ((cmp.Comparator is "==" or "!=") &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var leftValue) &&
                         TryCompileTimeGateValue(operand: right, scope: scope, value: out var rightValue) &&
-                        ((leftValue is null or JsonObject or JsonArray) ||
-                         (rightValue is null or JsonObject or JsonArray) ||
-                         ((Unwrap(node: left.Syntax) is ExpressionSpelling.SourceString) && (Unwrap(node: right.Syntax) is ExpressionSpelling.SourceString)))) {
+                        ((leftValue is null or JsonObject or JsonArray) || (rightValue is null or JsonObject or JsonArray))) {
                         var equal = DocumentValueEqualityComparer.Values.Equals(x: leftValue, y: rightValue);
 
                         return (null, ((cmp.Comparator == "==") ? equal : !equal));

@@ -72,6 +72,30 @@ public readonly partial record struct FixedQ4816 {
             numerator: degrees.Value,
             denominatorExponent: FractionBitCount
         );
+    /// <summary>Converts a fixed-point angle in radians to the nearest fixed-point degrees, ties to even: the inverse
+    /// direction of <see cref="FromDegrees(FixedQ4816)"/>.</summary>
+    /// <param name="radians">The angle in radians, exact in Q48.16.</param>
+    /// <returns>The raw nearest to the exact <c>radians · 180 / π</c>, formed as one rational over <see cref="PiQ189"/>
+    /// and rounded once; clamped to <c>[<see cref="MinValue"/>, <see cref="MaxValue"/>]</c> for a magnitude past the
+    /// carrier.</returns>
+    /// <remarks>Not the product of the input with a rounded degrees-per-radian factor, which rounds twice. π is
+    /// irrational, so a non-zero input has no exact tie; <see cref="PiQ189"/> is within <c>2⁻¹⁹⁰</c> of π, so the result
+    /// is the nearest raw unless the exact value lies within about <c>2⁻¹¹⁰</c> raw of a half-raw.</remarks>
+    public static FixedQ4816 ToDegrees(FixedQ4816 radians) {
+        if (radians.Value == 0L) {
+            return Zero;
+        }
+
+        var raw = FixedPointRounding.RoundRational(
+            denominator: PiQ189,
+            fractionBitCount: 0,
+            numerator: (((BigInteger)radians.Value) * (DegreesDenominatorQ16 << FractionBitCount))
+        );
+
+        return ((raw > long.MaxValue)
+            ? MaxValue
+            : ((raw < long.MinValue) ? MinValue : new(Value: ((long)raw))));
+    }
     /// <summary>Reduces an angle in radians onto one turn, congruent modulo the raw of <see cref="Tau"/>.</summary>
     /// <param name="radians">The angle to reduce.</param>
     /// <returns>The representative of <paramref name="radians"/>'s residue class in

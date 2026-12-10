@@ -54,6 +54,27 @@
     ]
   },
   {
+    "Id": "scalar.to-degrees-vs-exact-rational",
+    "Tier": "Default",
+    "Members": [
+      {
+        "Type": "Puck.Maths.FixedQ4816",
+        "Name": "ToDegrees"
+      }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "FixedQ4816.ToDegrees at the swept radian raw over the whole carrier, at a second raw narrowed to sixteen turns either way, and at the raws of Pi, HalfPi and minus Tau",
+        "Against": "Oracles.TryRadiansToDegreesRaw: the exact rational radians·180/pi rounded ties-to-even against the Machin pi enclosure at 256 bits, both endpoints, clamped to the carrier; a case the endpoints round apart is a named failure rather than a skip. The subject divides by PiQ189 and rounds through FixedPointRounding.RoundRational; the oracle never reads PiQ189 and rounds through the module's own tie body",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
     "Id": "scalar.from-degrees-vs-exact-rational",
     "Tier": "Default",
     "Members": [

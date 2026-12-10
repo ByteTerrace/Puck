@@ -44,14 +44,14 @@ public abstract record WorldAnchor {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Showing = null
     ) : WorldAnchor;
     /// <summary>Rides the smoothed CENTROID of a set of population entities — the establishing-shot anchor. Also
-    /// publishes the set's SPREAD (mean distance from the centroid), which a camera program's
-    /// <see cref="WorldCameraProgramOp.Offset"/> consumes through its
-    /// <see cref="WorldCameraProgramOp.Offset.SpreadPullback"/>. A group has no facing, so its orientation resolves to
-    /// identity.</summary>
+    /// publishes each active member's bounding sphere, which a camera program's
+    /// <see cref="WorldCameraProgramOp.FitGroup"/> fits the view to. A group has no facing, so its orientation resolves
+    /// to identity.</summary>
     /// <param name="Indices">The 0-based entity indices in the set, or <see langword="null"/> for the whole live
     /// population (every active entity). Each index is validated against the authored population capacity.</param>
-    /// <param name="SmoothRate">The exponential smoothing rate (per second) the centroid/spread ease at (validated
-    /// positive and finite) — seeded un-smoothed on first resolve so a camera does not fly in from the origin.</param>
+    /// <param name="SmoothRate">The exponential smoothing rate (per second) the centroid, and a group fit's slide across the
+    /// view, ease at (validated positive and finite) — seeded un-smoothed on first resolve so a camera does not fly in from
+    /// the origin.</param>
     public sealed record Group(IReadOnlyList<int>? Indices, float SmoothRate) : WorldAnchor;
     /// <summary>Rides a local seat's avatar — the body the seat perceives as its own, so possession follows — at its
     /// root or at a named part. <paramref name="Number"/> <see langword="null"/> is the enclosing seat scope (the seat
