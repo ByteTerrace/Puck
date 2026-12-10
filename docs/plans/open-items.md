@@ -323,11 +323,13 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   lead), over the 16.7 ms bar; every reading so far was taken with lanes
   building, so none is a verdict. It wants a quiet-lease reading through the
   benchmark route.
-- **Mesh memory.** The mesh region's size with every unit at its final detail
-  (`world.budget`) is unread for the units as they stand; models of twice
-  their shapes held about 750 MB, baking 235,000 to 942,000 triangles each. A
-  strategy view never stands closer than twelve metres, so the detail a body's
-  distance asks for should bound what is resident.
+- **Mesh memory.** A running match holds about 700 MB in the mesh region for
+  some 9,200 draws (`world.budget`, read mid-match on the Steam Machine while
+  detail was still baking, so not a settled figure), with 9,400 moving slots:
+  every entity of both courts is resident at the detail the play camera asks,
+  the parked reserve included. A strategy view never stands closer than twelve
+  metres, so the detail a body's distance asks for should bound what is
+  resident.
 - **A dealt lattice's children stand at the placement's height.** A `deal`
   over a `lattice` region gives every child Y zero (`WorldDistribution`), with
   no authored option to stand each on the ground under it, so Ambertide's
