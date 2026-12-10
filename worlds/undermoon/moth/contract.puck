@@ -10,6 +10,7 @@
 // rig reads the three timings below, so the move layers play over exactly the seconds the actions run for.
 import "../../standard/player/player"
 import "../../standard/player/actions"
+import "../../standard/side-on"
 
 // The seconds the mantle's pull takes, the span her mantle layer plays its catch, pull and tuck over.
 let undermoonMantleSeconds = 0.3
@@ -47,6 +48,7 @@ let undermoonMothBody = playerForm(
   motion: {
     facing { halfLife: 0.01, atOnceBelow: 100 }
     shaping [{ along { engage: 110, release: 150 }, turnScale: 1 }]
+    plane: sideOnPlane()
   },
   actions: [
     turnAroundAction(beyond: 2.5, above: 0, skid: undermoonTurnSkid, spin: undermoonTurnSpin)

@@ -118,8 +118,9 @@ shaft rides the rising air to the rim.
 - **A different genre in `.puck` alone, at 60 Hz.** The moves are the standard's player actions and the seat is the
   standard's side-on seat ([../standard/side-on.puck](../standard/side-on.puck)); the rules are a page.
 - **Platforms met from one side** (`solid { from [0, 1, 0] }`), a press that is a wall jump or a ground jump by what
-  the body is doing, and a seat camera that takes no look input: three engine pieces this world asked for, each
-  proven first in the [platforming lab](../debug/labs/platforming.puck).
+  the body is doing, a seat camera that takes no look input, and motion held to the lane's plane
+  (`motion { plane }`): four engine pieces this world asked for, each proven first in the
+  [platforming lab](../debug/labs/platforming.puck).
 - **Depth from the scene itself.** The camera is a perspective one, so the walls behind the lane and the shapes in
   front of it move against it as the view travels, with no layer faked.
 
@@ -136,8 +137,6 @@ shaft rides the rising air to the rim.
 - **Depth layers as other worlds.** Each layer of scenery is to be a module in its own frame, so that one can later be
   another world seen from here (the moon the dark moon's disc stands for). Today each layer is a frame of this world
   that its pieces are placed under.
-- **Motion is not held to the lane.** Every piece of footing spans the lane's depth, so nothing pushes a body across
-  it, but nothing forbids it either.
 - **A seat under no character cannot be told from one under a character** by a rule, so the one write its earning
   attempts is refused and counted (`world.rule.failures`).
 - **No benchmark route**, so the 60 FPS bar on the Steam Machine at 1920×1080 is not read yet.

@@ -630,7 +630,9 @@ push, and the speed below which it turns at once), the up-axis steering ceilings
 rates; `WorldTurn.MaxPitch` is the drive frame's own pitch clamp; `groundSnap` is
 the downward reach within which a grounded walker follows a surface (0.3 m
 by default, scaled with the body, zero disables it); `stepHeight` is the tallest riser a grounded walker
-walks up onto, scaled with the body, zero by default and never negative), the
+walks up onto, scaled with the body, zero by default and never negative; `plane` (`WorldMotionPlane`: a `normal`
+and an `offset` along it) is a plane of the world the kit's bodies move in, held at the one door every move of a
+body goes through, so no push, impulse or carrier takes a body out of it, and absent by default), the
 frame its MoveAdvance/MoveStrafe channel rows are authored in
 (`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative,
 `Heading` body-relative with `Turn` steering—the stick's

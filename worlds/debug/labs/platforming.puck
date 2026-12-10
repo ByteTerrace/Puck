@@ -98,6 +98,7 @@ let runner = playerForm(
   motion: {
     facing { halfLife: 0.01, atOnceBelow: 100 }
     shaping [{ along { engage: 120, release: 160 }, turnScale: 1 }]
+    plane: sideOnPlane()
   },
   actions: [
     jumpAction(

@@ -12121,6 +12121,10 @@ export type WorldMotion = {
    * How a grade changes a grounded walk's speed — see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.
    */
   slope?: WorldSlope | null;
+  /**
+   * The plane a body of this kit moves in — see WorldMotionPlane. Omitted (null), nothing holds it to one.
+   */
+  plane?: WorldMotionPlane | null;
 };
 
 export type WorldMotionDefaults = {
@@ -12145,6 +12149,17 @@ export type WorldMotionFactors = {
   caps?: string | null;
   medium?: string | null;
   reach?: string | null;
+};
+
+export type WorldMotionPlane = {
+  /**
+   * The plane's normal in the world's frame, finite and nonzero; its length is not read.
+   */
+  normal: DocumentVector3;
+  /**
+   * Where the plane stands along its unit normal from the world's origin, in metres. Zero, the default, passes through the origin.
+   */
+  offset?: number;
 };
 
 export type WorldMount = {
