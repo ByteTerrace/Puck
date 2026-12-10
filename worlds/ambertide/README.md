@@ -74,7 +74,7 @@ from; other games are a benchmark for how much reads at once, never a source of 
 A match is a skirmish against the world's own player. The seat is the Duskwing Survey, on the south-west headland; the
 second court holds the north-east and is played by a plan written in the rules, by the same rules and costs as the
 seat. Each starts with a keep, a mill, a depot, a works, two sentinels, two gleaners, four lancers, two bulwarks, a
-kite and 400 amber. Whoever loses its keep loses the match.
+kite and 400 amber. A court that has neither a keep nor an ark standing loses the match.
 
 | Input | What it does |
 |---|---|
@@ -84,18 +84,20 @@ kite and 400 amber. Whoever loses its keep loses the match.
 | Q (left trigger), then the right button | Advance: what is picked goes to the cell and fights what it meets on the way. |
 | G, H | Stop: what is picked lets its order go. Hold: it stands its ground, and neither chases nor gives way. |
 | T, then the left button | Sets the works' rally ground, where what it makes goes. |
-| Z, X, C, F | Asks the works for a gleaner, a lancer, a bulwark or a kite (on the pad: the west, north and right shoulder buttons and the right trigger). |
+| E (pad: down) | Braces the picked bulwarks that stand free, and lifts those braced. |
+| Z, X, C, F, R | Asks the works for a gleaner, a lancer, a bulwark, a kite or an ark (on the pad: the west, north and right shoulder buttons and the right trigger). |
+| J (pad: up) | Deploys the picked ark into a keep where it stands. |
 | V, B, N, M, then the left button | Places a sentinel, a mill, a depot or a works on the cells from the cursor east and south, where the frame shows green. |
 
 The console says the same in words: `tide.match <seed> [easy|normal|hard] [seat|easy|normal|hard]` starts a fresh
-match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.rally`, `tide.make` and `tide.place`
-give the seat's orders, and `help tide` lists them.
+match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.brace`, `tide.deploy`, `tide.rally`,
+`tide.make` and `tide.place` give the seat's orders, and `help tide` lists them.
 
 - **The match.** `tide.match` clears every row the last match wrote and stands both openings. Everything a match draws
-  (the amber drifts, the second court's opening) comes from its seed, so a seed replays the same match under the same
-  orders; seed 0 draws one. The second word picks the second court's level. The third gives the seat's court to a
-  plan as well, so two plans play a whole match against each other. For the first two minutes (the grace) no push
-  sets out and no scout flies; then the match runs until a keep falls, and everything stops where it stands.
+  (the second court's opening) comes from its seed, so a seed replays the same match under the same orders; seed 0
+  draws one. The second word picks the second court's level. The third gives the seat's court to a plan as well, so
+  two plans play a whole match against each other. For the first two minutes (the grace) no push sets out and no
+  scout flies; then the match runs until a court has no keep and no ark, and everything stops where it stands.
 - **The status panel** reads the court's amber and its income over the last minute, its supply against its cap, the
   tide, the match's clock and phase (and who won), the works' line and how far the unit in hand is, what is picked,
   where the court was last struck, and the keys. The fog (`tideSeen1`, the cells the seat's court sees now) is in the
@@ -105,15 +107,28 @@ give the seat's orders, and `help tide` lists them.
   stands over its ground, so the flats close from the channels outward; a unit caught standing in the sea is hurt
   until it leaves. Shoals stand on the flats a hand or two high: the lower go under at an ordinary high water, and
   the tallest stay islands until a king tide.
-- **Amber.** The ebb leaves amber in six fields the shore draws from its seed: one off each court's ramp, and two pairs
-  on the pan between. A gleaner drives to its field (or the nearest amber), loads, and hauls it to its court's depot;
-  the works spends it. A gleaner that sees an armed foe near hauls home what it has. A standing keep yields a piece
-  of amber a second besides, so a court that has lost every gleaner can make another.
+- **Amber fields.** The shore draws six field sites from its seed: one off each court's ramp, and two pairs on the pan
+  between. Each has a lode at its heart, a blocked cell nothing can harm, and its field is the open sand within three
+  cells of it, about thirty cells, richest by the lode (three a cell on the first ring, two on the next, one at the
+  rim). A match opens with every field grown. A gleaner drives to its field, rakes a cell (a take every 1.2 seconds,
+  four to a load), goes back to the cell it last raked while that one holds amber, and hauls the load to its court's
+  depot, where it unloads a piece every half second. So a field is stripped from the side its gleaners come from.
+  Each ebb a field grows back one step out from its lode: a cell gains one where it, a field cell beside it, or the
+  lode touches amber, up to its ring's richness. A gleaner that sees an armed foe near hauls home what it has. A
+  standing keep yields a piece of amber a second besides, so a court that has lost every gleaner can make another.
 - **Supply.** Each unit standing counts against its court's supply; the cap is 8 and 6 more for each mill standing, up
   to the 20 units a court's pool holds. The works waits while supply is full, so a lost mill is a slower court.
 - **The works** makes what its line holds, in the order asked, up to five; it waits for the amber, and a unit rolls out
-  to the rally ground. Every structure a court can lose (a mill, a depot, a works, a sentinel) can be placed again on
-  clear headland at its cost, and is in use once its building time is up.
+  to the rally ground. Every structure a court can lose (a mill, a depot, a works, a sentinel) can be placed again at
+  its cost on clear, dry ground (a headland's top, or pan that stands over an ordinary high water) within nine cells of
+  one of its keeps, and is in use once its building time is up.
+- **Bracing.** A bulwark braces as a siege piece: bracing takes 1.2 seconds, in which it neither moves nor strikes;
+  braced, it stands where it is, its hull fixed, and strikes from 13 m (past a sentinel's 9 m) at half again its blow,
+  which breaks structures. Lifting takes 1.2 seconds more. An order to move lifts a braced bulwark first.
+- **The ark** is made at the works (500 amber, 20 seconds): slow, tough and unarmed. Deployed where a keep's ground
+  round it is clear and dry, it becomes its court's second keep where it stands, the keep rising as any structure
+  does. A second keep is ground to build round and counts for the match: a court falls only when it has neither a keep
+  nor an ark.
 - **Orders.** A move order goes where it is sent and ignores what it passes. An advance stops to fight whatever comes in
   reach and goes on a moment after its last blow. A unit standing idle, or advancing, that is hurt by a foe out of its
   reach closes on it, but no more than seven cells from where it stood before it walks back. A held unit never moves.
@@ -135,14 +150,20 @@ give the seat's orders, and `help tide` lists them.
   of one of its entities, and where it last saw each foe (an `observe` knowledge row). It plays an opening of six
   steps put in an order drawn from the seed (a gleaner, a mill, a sentinel, a lancer, a bulwark, a kite), then keeps
   its gleaners up to its level's count and sends them by a minimum-cost assignment to the amber fields it can reach on
-  foot at the present tide, two to a field at most, fields on its own side of the pan first, none where it sees a foe. It raises again any structure it loses
+  foot at the present tide, two to a field at most, fields on its own side of the pan first, none where it sees a foe.
+  A field below four pieces counts as stripped, and the assignment moves its gleaners to the next field until an ebb
+  grows it back. It raises again any structure it loses
   after its level's delay, a mill when supply runs short, and sentinels to three at the ramp nearer a foe it sees. It
   keeps its works busy with what counters what it has seen. When its headland is struck its soldiers at home advance
   on the place, and walk back once it has been quiet. Once the grace and its level's tides have passed, it pushes on
   a slack or falling tide when it has the soldiers (one fewer for each tide the match runs on, down to three) and its
   court can walk from its rally ground to the target: the seat's gleaners it has seen, else the depot, else the keep. It breaks off when the push has lost too much of its strength or the
-  turn is called. At high water it raids with its kites at the gleaners and depot it knows of, and they fly home when
-  the water falls or one is badly hurt; between raids one kite scouts the amber fields and the seat's ramps.
+  turn is called. A push's bulwarks brace when a structure comes within their braced reach and lift to go on once
+  none is, and the guard's bulwarks brace where they stand their ground. At high water it raids with its kites at the
+  gleaners and depot it knows of, and they fly home when the water falls or one is badly hurt; between raids one kite
+  scouts the amber fields and the seat's ramps. Rich (900 amber), with one keep, from the third tide on, it makes an
+  ark and sends it to the nearest dry pan a keep fits on, where it deploys; once it sees the seat's first keep gone,
+  its pushes go on to the second keep or the ark it knows of.
 - **Levels** differ only in pace and waste (`tideLevels`): easy thinks every two seconds, keeps three gleaners, pushes
   with ten after two tides and fights a push nearly to the last, builds no counters and never raids with kites; hard
   thinks every half second, pushes with seven after one tide, breaks off at half strength and rebuilds at once.
@@ -168,3 +189,8 @@ as it falls; a fallen unit flies apart as a wreck.
 - A push goes straight at its target by the shortest way; choosing the weaker of the seat's two ramps (fewer
   sentinels seen) and routing through it is not built.
 - Sight is one range for every kind, counted as steps on the grid, and nothing blocks it.
+- A stripped amber cell keeps its key in `tideAmber` at zero: a rule cannot remove a cell from a board, so the amber's
+  deal keeps an empty child for every cell a field has ever held.
+- Only the bulwark anchors. A second anchoring unit with another payoff is not built.
+- The plan founds its second base only on dry pan near its own headland; it never deploys on the seat's side or
+  places structures round a second keep.
