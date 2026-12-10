@@ -23,15 +23,26 @@ public enum BodyMotionCurve : byte {
 /// program integrates (its walk, its fall) is added to it.</param>
 public readonly record struct FixedTimedMove(FixedVector3 Displacement, FixedQ4816 Yaw, ulong DurationTicks, BodyMotionCurve Curve, FixedVector3 Arc = default, bool Exclusive = false) {
     /// <summary>Reads the cumulative displacement and signed turn at a tick offset from the start.</summary>
-    public (FixedVector3 Displacement, FixedQ4816 Yaw) Sample(ulong elapsedTicks) {
-        if ((DurationTicks == 0) || (elapsedTicks == 0)) { return default; }
-        if (elapsedTicks >= DurationTicks) { return (Displacement, Yaw); }
+    public (FixedVector3 Displacement, FixedQ4816 Yaw) Sample(ulong elapsedTicks) => SampleAt(progress: Progress(elapsedTicks: elapsedTicks));
+    /// <summary>Reads how far along its path the move stands at a tick offset from the start: zero at the start and
+    /// for a move of no duration, one from its end on, and the curve's value of the elapsed share between.</summary>
+    /// <param name="elapsedTicks">The engine ticks since the move began.</param>
+    /// <returns>The progress, in <c>[0, 1]</c> and nondecreasing in <paramref name="elapsedTicks"/>.</returns>
+    public FixedQ4816 Progress(ulong elapsedTicks) {
+        if ((DurationTicks == 0) || (elapsedTicks == 0)) { return FixedQ4816.Zero; }
+        if (elapsedTicks >= DurationTicks) { return FixedQ4816.One; }
 
         var progress = FusedArithmetic.ClampedUnitQuotient(numerator: elapsedTicks, denominator: DurationTicks);
-        if (Curve == BodyMotionCurve.Smoothstep) {
-            progress = FixedQ4816.Smoothstep(edge0: FixedQ4816.Zero, edge1: FixedQ4816.One, value: progress);
-        }
 
+        return ((Curve == BodyMotionCurve.Smoothstep)
+            ? FixedQ4816.Smoothstep(edge0: FixedQ4816.Zero, edge1: FixedQ4816.One, value: progress)
+            : progress);
+    }
+    /// <summary>Reads the cumulative displacement and signed turn at a progress along the path: the straight line's
+    /// share plus the arc's parabola, and the turn's share. Progress one is the whole displacement and turn, exactly.</summary>
+    /// <param name="progress">The progress, in <c>[0, 1]</c>, as <see cref="Progress"/> reads it.</param>
+    /// <returns>The displacement and the turn, in radians.</returns>
+    public (FixedVector3 Displacement, FixedQ4816 Yaw) SampleAt(FixedQ4816 progress) {
         var travel = (Displacement * progress);
 
         if (Arc != FixedVector3.Zero) {

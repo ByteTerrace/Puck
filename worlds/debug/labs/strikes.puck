@@ -1,0 +1,262 @@
+// The strikes lab: a strike, what a body's action reaches with, meeting the bodies it sweeps through. Two of the
+// standard's walkers stand on a floor, each wearing the walker's kit with two strikes added: a straight jab at chest
+// height on `dash` and a low swing round the body on `mantle`. A rigid ball rests to one side. The engine reports where
+// each strike first meets a body (WorldPopulation.Strikes.cs); every consequence below is a rule reading those meetings
+// with `forEach: strikes()`:
+//
+//   strikes-record   counts the meetings, keeps the latest jab's striker, struck body, tick, fraction, angle and speed,
+//                    and counts the meetings each walker's strikes made
+//   strikes-push     a jab pushes the struck body back along its own facing (`planarImpulse`)
+//   strikes-throw    a swing throws what it meets along the striker's facing (`applyRigidImpulse`), so a rigid prop flies
+//
+// The jab's sphere (0.25 m) runs from 0.3 m to 1.5 m ahead of the striker in 0.1 s, three of the world's 30 Hz ticks
+// after the tick it is pressed on. A walker 2 m ahead, facing the striker, has its 0.3 m capsule's face 1.7 m out, which
+// the sphere's front reaches when its centre is 1.45 m out, 23/24 of the way along: on the window's third tick, seven
+// eighths of the way through it, met from the front (angle 0), at the jab's 12 m/s. The first touch is found from below
+// (FixedSupportDistance.TryTravel), so the fraction reads one raw under 7/8. Boot it with
+// `--world worlds/debug/labs/strikes.puck`; its `test` blocks are its determinism proof:
+//
+//   puck test worlds/debug/labs/strikes.puck --reproduce
+schema: "puck.world.definition.v1"
+documentId: "lab-strikes"
+
+import "../../standard/walker"
+import "../../standard/player/player"
+import "../../standard/player/actions"
+import "../../standard/kits"
+import "../../standard/gravity"
+import "../../standard/bounds"
+
+metadata {
+  title: "Strikes lab"
+  description: "Two walkers with a jab and a low swing, and a rigid ball: where a strike meets a body, read by rules."
+}
+
+bodies {
+  capacity: 8
+  localSeats: 2
+  networkPlayers: 0
+  reconnectGraceSeconds: 0
+  // Both seats stand from boot, the second 2 m ahead of the first, facing it.
+  seatSpawns [start, ahead]
+  seatActivation [Eager, Eager]
+  sleepAfterSeconds: 0s
+}
+
+spawnPoints [
+  { id: "start", position [0, 0, 0], yawDegrees: 0 }
+  { id: "ahead", position [0, 0, -2], yawDegrees: 180 }
+]
+
+gravity: uniformGravity()
+
+floorSlab("floor", 12, 12, material: { color: "#ADA69F", emissive: 0, specular: 0.02, roughness: 0.85 })
+
+// The jab: a straight punch at chest height, at once and for a tenth of a second.
+let strikesJab = noAction with {
+  name: "jab"
+  actions {
+    dash {
+      onPress {
+        latchSeconds: 0
+        effects [
+          strike(name: "jab", radius: 0.25, from: [0, 1.2, -0.3], to: [0, 1.2, -1.5], activeSeconds: 0.1)
+        ]
+      }
+    }
+  }
+}
+// The swing: a low sphere swept a quarter turn round the body from its right front to its left front, after a
+// twentieth of a second's windup, over a fifth of a second, eased in and out.
+let strikesSwing = noAction with {
+  name: "swing"
+  actions {
+    mantle {
+      onPress {
+        latchSeconds: 0
+        effects [
+          strike(
+            name: "lowSwing",
+            radius: 0.25,
+            from: [0.6, 0.35, -0.6],
+            to: [0.6, 0.35, -0.6],
+            yawDegrees: 90,
+            startupSeconds: 0.05,
+            activeSeconds: 0.2,
+            curve: Smoothstep
+          )
+        ]
+      }
+    }
+  }
+}
+
+// The walker's own kit, its form (../../standard/walker.puck's) with the two strikes added to its actions.
+playerKit(playerForm(
+  name: "body",
+  kit: "walker",
+  look: "walker",
+  height: 1.7,
+  radius: 0.3,
+  speed: 4,
+  camera: { pivot [0, 0.9, 0], fadeClose [0, 1.5, 0], cutawayClose [0, 1.35, 0], eye [0, 1.6, 0.2] },
+  actions: [sprintAction(), jumpAction(speed: 5), strikesJab, strikesSwing]
+))
+
+// The ball a swing throws: a rigid 0.3 m sphere resting to the east.
+prototypes {
+  prototype "strikes-ball" {
+    document {
+      name: "strikes-ball"
+      schema: "puck.creation.v2"
+      palette [{ color: "#C8553D", roughness: 0.5 }]
+      shape Sphere "ball" {
+        material: 0
+        position [0, 0, 0]
+        scale [0.3, 0.3, 0.3]
+      }
+    }
+  }
+}
+looks: stillLooks(["strikes-ball"])
+pieceKit(name: "strikesBall", collider: sphere(radius: 0.3), mass: 1)
+placements {
+  rigidPiece(id: "strikes-ball", prototype: "strikes-ball", kit: "strikesBall", at: [6, 0.01, -1.1])
+}
+
+state {
+  world {
+    // The meetings counted, and those each walker's strikes made.
+    slot strikesMet = 0
+    slot strikesByFirst = 0
+    slot strikesBySecond = 0
+    // The latest jab's meeting: its tick counted from the test's press, its fraction of that tick, angle and speed.
+    slot jabStriker = -1
+    slot jabStruck = -1
+    slot jabTick = 0
+    slot jabTime = 0.0
+    slot jabAngle = 0.0
+    slot jabSpeed = 0.0
+    // The tick a test's press went in, marked by the test.
+    slot strikesPressMark = 0
+    slot strikesPressTick = 0
+    // The impulse a swing throws a rigid body with, in newton seconds.
+    slot strikesKick = 6.0
+  }
+}
+
+rule "strikes-press-mark" {
+  when strikesPressMark == 1
+  mode: Edge
+  strikesPressTick = $tick
+}
+
+rule "strikes-record" {
+  forEach: strikes()
+  when strike(each, striker) >= 0
+  mode: Level
+  strikesMet = strikesMet + 1
+  if strike(each, striker) == 0 {
+    strikesByFirst = strikesByFirst + 1
+  }
+  if strike(each, striker) == 1 {
+    strikesBySecond = strikesBySecond + 1
+  }
+  if strike(each, name, jab) == 1 {
+    jabStriker = strike(each, striker)
+    jabStruck = strike(each, struck)
+    jabTick = strike(each, tick) - strikesPressTick
+    jabTime = strike(each, time)
+    jabAngle = strike(each, angle)
+    jabSpeed = strike(each, speed)
+  }
+}
+
+rule "strikes-push" {
+  forEach: strikes()
+  when strike(each, name, jab) == 1
+  mode: Level
+  planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 8, durationSeconds: 0.25)
+}
+
+rule "strikes-throw" {
+  forEach: strikes()
+  when strike(each, name, lowSwing) == 1
+  mode: Level
+  applyRigidImpulse(key: `strike:struck`, headingKey: `strike:striker`, magnitudeState: strikesKick)
+}
+
+// Walker 0 jabs walker 1, who stands 2 m ahead facing it: one meeting, three ticks after the press and seven eighths
+// through that tick, from the front, at 12 m/s, and the push drives walker 1 back.
+test "a jab meets the walker ahead at the time and angle its path gives" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 0 0 -2 180 0 0 1
+    ticks 10
+    seat1: world.state.cell.set strikesPressMark $value 1
+    seat1: body.press dash 1 0.05 0
+    ticks 30
+  }
+  expect {
+    strikesMet == 1
+    jabStriker == 0
+    jabStruck == 1
+    jabTick == 3
+    jabTime > 0.8749 and jabTime <= 0.875
+    jabAngle == 0
+    jabSpeed > 11.999 and jabSpeed <= 12
+    bodyPosition(body, 1, z) < -2.5
+  }
+}
+
+// Walker 1 stands a metre to the side of the jab's line: the sphere passes it and meets nothing.
+test "a jab that passes beside a walker meets nothing" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 1 0 -2 180 0 0 1
+    ticks 10
+    seat1: body.press dash 1 0.05 0
+    ticks 30
+  }
+  expect {
+    strikesMet == 0
+    bodyPosition(body, 1, z) > -2.05
+  }
+}
+
+// Both walkers jab each other on the same tick: both meetings are taken before either push, so both report.
+test "two walkers jabbing each other on one tick both meet" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 0 0 -2 180 0 0 1
+    ticks 10
+    seat1: body.press dash 1 0.05 0
+    seat2: body.press dash 1 0.05 1
+    ticks 30
+  }
+  expect {
+    strikesMet == 2
+    strikesByFirst == 1
+    strikesBySecond == 1
+  }
+}
+
+// Walker 0 swings at the ball resting ahead and to its left: the swing meets it once and the rule throws it north.
+test "a swing meets the rigid ball and the rule throws it" {
+  when {
+    ticks 10
+    seat1: body.pose 6 0 0 0 0 0 0
+    seat2: body.pose -6 0 0 0 0 0 1
+    ticks 30
+    seat1: body.press mantle 1 0.05 0
+    ticks 40
+  }
+  expect {
+    strikesMet == 1
+    strikesByFirst == 1
+    bodyPosition(placement, `strikes-ball`, z) < -2
+  }
+}

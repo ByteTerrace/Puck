@@ -777,6 +777,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
             : string.Empty)))
         : Host.Population.BodyForPlacementOrdinal(ordinal: index)),
         CompiledBodyRefKind.Chair => Host.Engagement.ChairHolder(chair: index),
+        CompiledBodyRefKind.Strike => StrikeParty(party: ((StrikeParty)index)),
         _ => Host.ResolveArgBodyOrdinal(
         filterRowOrdinal: -1,
         op: ((kind == CompiledBodyRefKind.ArgMax)

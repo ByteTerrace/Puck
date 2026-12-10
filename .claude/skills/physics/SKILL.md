@@ -10,6 +10,7 @@ description: "Maps Puck motion, contact, the body step, sweeps, step-up and snap
 | Walk, jump, step up or snap to ground | The motion program and `WorldBody` step in Server. Follow the authored kit's `stepHeight` and `groundSnap` into the contact field. |
 | Query static geometry or move across a seam | `IContactField`, `FixedStaticContactField`, `WorldColliderSet` and the adjacency sweep. The world's field owns its query and result. |
 | Solve a rigid pair or a carried body | The fixed-point rigid solver, `FixedTwoBodyContact`, `FixedPairManifoldSlot` and `TwoBodyHandle`. |
+| Report where a strike meets a body | `FixedStrike` (its path law and predicted sweep), `FixedStrikeContact` and the population's strike stage (`WorldPopulation.Strikes.cs`), read by rules through `forEach: strikes()`. The stage is the one writer of the meetings. |
 | Sense overlap or neighborhood | Follow the contact overlap kernel for events. `FixedSpatialNeighborhood` supplies budgeted perception. |
 | Query gravity, navigation or lattices | Their kernels in `Puck.Physics`, with document compilation and state feeds in World. |
 

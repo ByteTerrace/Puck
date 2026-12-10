@@ -123,11 +123,54 @@ their `Puck.State.Rules.GateToken` programs run through `RuleEvaluation.Decide`,
 `FixedUpTurnRates`, `FixedObstructionLatch`).
 
 `FixedTimedMove.Sample` reads cumulative displacement and signed yaw at an
-offset in engine ticks. The host takes the difference between successive
-displacement samples and sends it through the ordinary body sweep at the
-sampled orientation. The samples cover the authored move's translation. The volume
-swept by a rotating collider between samples belongs to
-[predicted sweep and frontier](../plans/play.md).
+offset in engine ticks, as `SampleAt` of its `Progress`. The host takes the
+difference between successive displacement samples and sends it through the
+ordinary body sweep at the sampled orientation. The samples cover the authored
+move's translation.
+
+### Strikes
+
+A strike (`FixedStrike`) is what a body's action reaches with: a sphere whose
+centre moves in the body's frame along a timed move's own law (`FixedStrike.Path`
+is a `FixedTimedMove` over the active window, and `CentreAt` turns the sampled
+travel by the sampled yaw about the body's up), so one law moves a body and its
+reach. Its lengths scale by the body's reach factor and its clock runs on the
+striker's own engine ticks, so a body whose local time runs slow holds its strike.
+
+**The predicted sweep.** `FixedStrike.Sweep` writes the volume the strike sweeps
+from a pose over a horizon: one capsule per sample step, joining the centre's
+samples and widened by `ChordDeviation`, the bound `M·Δp²/8` on how far the path
+strays from its chord over a progress span `Δp`, where `M` bounds the path's
+second derivative from the arc, the travel, the start and the turn. Every product
+and norm of the bound rounds up (`FixedDirectedRounding`), so every pose the strike
+reaches is a capsule's end exactly and the continuous path between lies inside
+its capsule. The capsules' box is the conservative bound a presentation reads
+(`body.where`'s `sweep=` today); a contact never reads it.
+
+**First contact.** `FixedStrikeContact.TryFirstContact` meets the sphere's path
+over one tick with one body's compound collider on its own path, in the struck
+body's frame: the sphere's centre relative to the body runs straight between its
+place in the body's starting frame and its ending one, and each convex volume
+travels against that relative motion toward the sphere held as a static collider.
+`FixedSupportDistance.TryTravel`, the Newton-from-below first touch the ground
+snap's descent uses, finds the earliest touching travel without passing it; the
+earliest over the volumes is the meeting, with its fraction of the tick, point,
+normal and the point in the struck body's frame, whose planar yaw is the bearing
+from its facing.
+
+**The stage.** `WorldPopulation.BeginStrikes` keeps every body's pose and strike
+clock as the authority's tick begins, and `ResolveStrikes`, after the bodies' step
+and before the rules, takes the tick's meetings: each strike whose window is open
+over the tick (`FixedStrike.OpensBetween`) runs from its centre at the striker's
+starting pose to its centre at the ending one (`FixedStrike.Place`), and its path
+box queries one `FixedSweepGrid` over every body's path for candidates. A strike
+meets each body once (`WorldBodyStrike`'s met table, at most
+`WorldBodyStrike.MaxMeetings`), and the tick's meetings
+(`WorldPopulation.StrikeWitnesses`, at most `WorldStrikes.MaximumPerTick`) are in
+the total order striker, strike, struck body. The stage is the one writer of the
+meetings and the met tables; the strike and its met table ride the body's motion
+section, so a checkpoint and a replay carry them. Rules read the meetings
+([state in worlds](state/worlds.md)).
 
 A surface hold tracks its current collider by default. A positive `trackDegrees`
 allows a new normal within that angle. A positive `edgeReach` clips upward

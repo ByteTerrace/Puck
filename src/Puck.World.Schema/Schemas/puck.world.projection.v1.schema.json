@@ -23404,6 +23404,67 @@
       "additionalProperties": false,
       "title": "WorldEffectTimedMove"
     },
+    "WorldEffectStrike": {
+      "description": "Starts a strike: what the body\u0027s action reaches with, a sphere of Radius whose centre moves in the body\u0027s own frame from From to To over ActiveSeconds after StartupSeconds, along a timed move\u0027s curve, arc and yaw. Each tick the window is open, the authority reports where the sphere first meets another body, and a world rule reads those meetings with forEach: strikes(); what a meeting does is the rule\u0027s. A body holds one strike at a time: a new strike replaces the one it holds, and a strike meets each body once. A kit\u0027s action\u0027s only; the default kit strikes nothing.",
+      "properties": {
+        "$type": {
+          "const": "strike"
+        },
+        "name": {
+          "description": "The strike\u0027s name, which a rule\u0027s strike(each, name, \u003Cname\u003E) reads.",
+          "type": "string"
+        },
+        "radius": {
+          "description": "The sphere\u0027s radius, in body-sized world units, positive.",
+          "type": "number"
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The centre where the window opens, in the body\u0027s frame (\u002BX right, \u002BY up, \u2212Z forward), in body-sized world units."
+        },
+        "to": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The centre where the window closes, before the turn, in the same frame and units."
+        },
+        "activeSeconds": {
+          "description": "How long the window stays open, a positive exact whole number of engine ticks.",
+          "type": "number"
+        },
+        "startupSeconds": {
+          "description": "How long after the strike starts its window opens, a non-negative exact whole number of engine ticks.",
+          "type": "number",
+          "default": 0
+        },
+        "arc": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The offset the centre\u0027s path stands off the straight line at its middle, in the body\u0027s frame and body-sized units: the path is a parabola that leaves and arrives on the line.",
+          "default": null
+        },
+        "yawDegrees": {
+          "description": "The signed turn the centre\u0027s path makes about the body\u0027s up over the window, in Puck\u0027s yaw convention: a swing round the body.",
+          "type": "number",
+          "default": 0
+        },
+        "curve": {
+          "description": "How the centre\u0027s progress runs over the window.",
+          "enum": [
+            "Linear",
+            "Smoothstep"
+          ],
+          "default": "Linear",
+          "title": "BodyMotionCurve"
+        }
+      },
+      "required": [
+        "name",
+        "radius",
+        "from",
+        "to",
+        "activeSeconds"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectStrike"
+    },
     "WorldEffectStartTimer": {
       "description": "Starts a named timer slot with an authored duration.",
       "properties": {
@@ -24517,6 +24578,9 @@
         },
         {
           "$ref": "#/$defs/WorldEffectTimedMove"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectStrike"
         },
         {
           "$ref": "#/$defs/WorldEffectStartTimer"
