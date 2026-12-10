@@ -186,12 +186,6 @@ template cardTableState(
 // Whether table t is playing.
 function cardTablePlaying(game, t) = $"{game.rows}Table"[t] == 1
 
-// The piles holding the stock's cards: the stock, and beside a counted stock the pile every reader counts.
-function cardTableStockPiles(game, stock) = concat(
-  [$"{game.rows}StockOf"],
-  (stock == "counted") ? [$"{game.rows}StockShownOf"] : []
-)
-
 // A new deal and a new match. The next deal is asked for by bumping `<game>Ask` (answered in `<game>Answered`, with
 // `<game>AskResult` 1 dealt or -1 refused) and is dealt while the table stands between deals (`between`) or its match is
 // over (`over`), or by the table itself once its pace has passed while `<game>Auto` is 1 and it stands between deals. A
@@ -241,15 +235,15 @@ template cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUn
 // stands there. Cards move by the rules' own writes, a key at a time, so gathering a card out of a pile some reader
 // may not read is the disclosure it is.
 template cardTableGather(game, sources, stock = "public", perTick = 4) {
-  let into = cardTableStockPiles(game, stock)
   for (source, k) in sources {
     rule $"{game.rules}-gather-{k}" {
       forEach: $"{game.rows}Table"
       when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{source.pile}"[$each]) > 0
       for i in range(0, perTick) {
         if count($"{source.pile}"[$each]) > 0 {
-          for pile in into {
-            $"{pile}"[$each][zone($"{source.pile}"[$each], first)] = true
+          $"{game.rows}StockOf"[$each][zone($"{source.pile}"[$each], first)] = true
+          if stock == "counted" {
+            $"{game.rows}StockShownOf"[$each][zone($"{source.pile}"[$each], first)] = true
           }
           for also in source.also {
             if ($"{also}"[$each][zone($"{source.pile}"[$each], first)] ?? 0) == 1 {
@@ -291,7 +285,6 @@ template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = t
 // (a seat's private hand and the hand the table shows; one pile of a layout). One rule a destination, in their order, so
 // a tick deals a card to each destination whose turn comes while the rules before it run, as a dealer goes round.
 template cardTableDeal(game, destinations, total, to, stock = "public") {
-  let shown = slice(cardTableStockPiles(game, stock), 1, 2)
   for (piles, k) in destinations {
     rule $"{game.rules}-deal-{k}" {
       forEach: $"{game.rows}Table"
@@ -301,8 +294,8 @@ template cardTableDeal(game, destinations, total, to, stock = "public") {
       for pile in piles {
         $"{pile}"[$each][zone($"{game.rows}StockOf"[$each], first)] = true
       }
-      for pile in shown {
-        remove $"{pile}"[$each][zone($"{game.rows}StockOf"[$each], first)]
+      if stock == "counted" {
+        remove $"{game.rows}StockShownOf"[$each][zone($"{game.rows}StockOf"[$each], first)]
       }
       remove $"{game.rows}StockOf"[$each][zone($"{game.rows}StockOf"[$each], first)]
       $"{game.rows}Dealt"[$each] += 1

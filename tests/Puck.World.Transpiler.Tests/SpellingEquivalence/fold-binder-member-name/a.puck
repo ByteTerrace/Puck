@@ -1,0 +1,24 @@
+// An interpolated name in a fold's body reads the element in place of the binder, a member of it included, as the rest
+// of the body does: each term names its row from its own element.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let places = [{ name: "near", side: 0 }, { name: "far", side: 2 }]
+
+state {
+  world {
+    table seats capacity(1) = [0]
+    table seat1 capacity(1) = [3]
+    table seat3 capacity(1) = [4]
+    table total capacity(1) = [0]
+    table near capacity(1) = [0]
+    table far capacity(1) = [1]
+  }
+}
+
+rule "tick" {
+  forEach: seats
+  local held = count(places, place => $"seat{place.side + 1}"[$each] > 3)
+  when any(places, place => $"{place.name}"[$each] == 0)
+  total[$each] = sum(places, place => $"seat{place.side + 1}"[$each]) + held
+}

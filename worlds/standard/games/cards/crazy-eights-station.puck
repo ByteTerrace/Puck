@@ -84,12 +84,6 @@ function crazyEightsMarkers(station) = [
   }
 ]
 
-// Each place's seat, chair and fields' keys (cardStationHandsState), for the rules that fold over every place.
-let crazyEightsPlaceKeys = map(
-  gameStationPlaces,
-  place => { seat: place.side + 1, chair: place.name, middle: $"{place.name}Middle", name: $"{place.name}Name" }
-)
-
 // Whether a cell's point lies on the stock.
 function crazyEightsOnStock(x, z) = (absolute(x - crazyEightsStockAt[0]) <= cardStationHalfWide + 0.02 and
   absolute(z - crazyEightsStockAt[1]) <= cardStationHalfTall + 0.02)
@@ -387,14 +381,14 @@ template crazyEightsStationRules(game) {
     local stocked = count(crazyEightsStockShownOf[$member]) > 0
     local marking = (
       crazyEightsStage[$member] == 3 and
-      sum(
-        crazyEightsPlaceKeys,
-        keys => (
-          crazyEightsTurn[$member] == keys.seat and
-          gameStationChairOf[$member][keys.chair] == 1 and
-          crazyEightsPlacesOf[$member][keys.middle] == 1
+      any(
+        gameStationPlaces,
+        place => (
+          crazyEightsTurn[$member] == place.side + 1 and
+          gameStationChairOf[$member][place.name] == 1 and
+          crazyEightsPlacesOf[$member][$"{place.name}Middle"] == 1
         )
-      ) > 0
+      )
     )
     local slot = (
       (crazyEightsMarkerOf[$member][$each] == 0) ? (stocked ? crazyEightsStockSlot : crazyEightsAwaySlot) :
@@ -490,7 +484,7 @@ template crazyEightsStationRules(game) {
 // its place offers), the discard pile being shuffled, the hands shown, the hand's winner, or the match's.
 function crazyEightsStatusCode(t) = let stage = crazyEightsStage[t] in
 let naming = crazyEightsNaming[t] in
-let offer = sum(crazyEightsPlaceKeys, keys => (keys.seat == naming) * crazyEightsPlacesOf[t][keys.name]) in
+let offer = sum(gameStationPlaces, place => (place.side + 1 == naming) * crazyEightsPlacesOf[t][$"{place.name}Name"]) in
 (stage <= 2) ? 0 : ((stage == 3) ? ((naming > 0) ? (17 + 4 * (naming - 1) + offer) :
   ((crazyEightsReshuffling[t] == 1) ? 33 : (1 + 4 * (crazyEightsTurn[t] - 1) + clamp(crazyEightsSuit[t], 0, 3)))) : ((stage ==
   4) ? 34 :

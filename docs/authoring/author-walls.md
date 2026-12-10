@@ -59,6 +59,8 @@ and spelling-equivalence pair land.
 | A reload that changed any placement stood every posed card upright: the population rebuild re-selected each body's kit from the population's assignment before the inhabit reconcile bound the card kit back, and each kit swap re-levelled the body's attitude | Klondike and Crazy Eights on a gallery station, reloaded | The rebuild keeps an inhabitant on its placement's kit (`WorldPopulation.RebuildCore`), so its program and its posed pitch survive. |
 | A rule body could not call a rule template a parameter held (`onShuffle(t: $each, seats: seats)` answered PUCK041, "names the value"), though a document template held the same way expanded | `worlds/standard/games/cards/table.puck` (a shared card-table rule taking a game's effects as a hook) | `DocumentLowering.ExpandBody` resolves a held template reference (`TryHeldReference`) before the older string indirection, as `BindTemplate` does, so the rule template the binding holds splices. |
 | `shuffle`, `draw` and `deal` refused a family's member named through a computed row name (`shuffle $"{game}StockOf"[$each] with …` answered PUCK003, one cell) though the member spelled by name was a whole row | `worlds/standard/games/cards/table.puck` | `WorldDocumentEmitter.ResolveEffectTarget`, for a whole-row effect, takes a computed name that binds to a family's member as the member the family's own name selects. |
+| A text template parameter compared with a text literal in a rule read as the row its text names, so `if stock == "counted" { … }` in a rule body never folded (PUCK030, `'sealed'` names no row) and a library chose by compile-time lists (`for pile in shown { … }`) | `worlds/standard/games/cards/table.puck` (`cardTableStockPiles`) | A compile-time value holding text, compared by `==` or `!=` with a text literal, is its text, and the comparison folds in a gate, a rule-body `if` and a value alike (`OperandBinder.Comparands`, `ResidualFold.FoldBinary`); everywhere else it still names its row ([the rule](../reference/dsl.md#a-binding-that-holds-text-in-a-rule)); pair `text-parameter-comparison`. |
+| A rule-body fold's interpolated name could not read the binder's member: `sum(places, place => $"x{place.side}Of"[$member])` refused (PUCK048, `place` names no compile-time binding) though `place.side` outside the name folded, so a library precomputed each place's names as record members | `worlds/standard/games/cards/crazy-eights-station.puck` (`crazyEightsPlaceKeys`) | The fold's write-out spells an atom per element when a hole reads the binder bare or as the head of a dotted read, through the one name-read count the function inliner uses (`DocumentLowering.Reads`); pair `fold-binder-member-name`. |
 | Early S11 walls: `function`, `with { }`, `rule template`, `let` record values at typed positions, `flatMap`, `range`/`map`, compile-time `for` in rule bodies, compound assignment (`-=`), shade CSE/DCE/structural folding | Shipped games, debug world, standard package | Closed in [state and language](../plans/state-and-language.md) with pairs in `tests/Puck.World.Transpiler.Tests/SpellingEquivalence/`. |
 
 ## Open
@@ -76,16 +78,6 @@ and the [`sdf-authoring` evals](../../.claude/skills/sdf-authoring/SKILL.md):
   (`cardFaceVariants`). Give `ObjectExpressionNode` the block body's items (property, computed member, `for`, `if`,
   `let`) so the two spellings lower alike.
 
-- **A string-valued template parameter reads as a row name inside a rule body**: `if stock == "counted" { … }` in a
-  rule body never folds at compile time, since `stock` is taken as the row its text names (PUCK030, `'sealed'` names
-  no row), so a library chooses by compile-time lists (`let shown = (stock == "counted") ? [row] : []`, then
-  `for pile in shown { … }`; `worlds/standard/games/cards/table.puck`). A comparison of a name-bound parameter with a
-  text literal reads the text, and folds where its operands are all compile-time.
-- **A rule-body fold's binder member does not interpolate**: `sum(places, place => $"x{place.side}Of"[$member])`
-  refuses (PUCK048, `place` names no compile-time binding) though `place.side` outside the interpolated name folds, so
-  a library precomputes each place's names as record members (`crazyEightsPlaceKeys`) or writes one rule a place.
-  The fold writes each element out in place of the binder; an interpolated name in the body should be spelled per
-  element as the rest of the body is.
 - **Cross-representation cost corpus**: pairs whose two spellings cannot share
   one JSON document (static placements vs one creation, `wall - opening` vs box
   tiling, mirrored pair vs `symmetry` fold, union shape order, `x += 3` vs

@@ -350,7 +350,8 @@ local held = first(range(1, seats + 1), s => board(engaged, cells, s) == 1, 0)
 An element stands in the body as a binding of it is written: a number as its
 literal, a name or text as that name, so `ray` above reads the direction `N`
 and `$"freecellPile{k}Of"` names the pile. A record element is read through
-its members (`chair[c.name] * c.side`). The result is the expression written
+its members (`chair[c.name] * c.side`), inside an interpolated name too
+(`$"seat{c.side + 1}"[$each]`). The result is the expression written
 out, so it is folded, priced and refused exactly as that expression is: the
 lowered rule is identical to the hand-written one. The lambda is what makes a
 call a list fold; `count(hand)` and `any(row, x -> x > 0)` over a row stay the

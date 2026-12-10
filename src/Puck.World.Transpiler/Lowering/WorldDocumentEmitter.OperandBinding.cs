@@ -291,8 +291,7 @@ public static partial class WorldDocumentEmitter {
                     IsCompileTime(node: absence.Arguments[0].Value)):
                     return ElementSyntax(operand: operand, value: DocumentLowering.EvaluateAbsence(read: ToCompileTime(node: absence.Arguments[0].Value, operand: operand), scope: scope));
                 case Syntax.Binary binary: {
-                        var left = Fold(node: binary.Left, operand: operand);
-                        var right = Fold(node: binary.Right, operand: operand);
+                        var (left, right) = Comparands(left: Fold(node: binary.Left, operand: operand), leftOperand: operand, operation: binary.Operator, right: Fold(node: binary.Right, operand: operand), rightOperand: operand);
 
                         if (ResidualFold.FoldBinary(left: left, operation: binary.Operator, right: right) is { } result) { return result; }
                         return ((ReferenceEquals(objA: left, objB: binary.Left) && ReferenceEquals(objA: right, objB: binary.Right)) ? binary : binary with { Left = left, Right = right });
@@ -335,6 +334,37 @@ public static partial class WorldDocumentEmitter {
                 default:
                     return node;
             }
+        }
+        // A comparison's two folded sides, each from the operand that wrote it. Compared with a text literal by `==` or
+        // `!=`, a compile-time value holding text stands as that text (TextComparand): the literal makes the comparison
+        // one of text, as a Text row makes an assignment one (CompileTimeText), so ResidualFold folds it. Everywhere else
+        // such a value names the row its text spells, as WriteName writes it.
+        internal (Syntax.SyntaxNode Left, Syntax.SyntaxNode Right) Comparands(Syntax.SyntaxNode left, OperandExpressionNode leftOperand, string operation, Syntax.SyntaxNode right, OperandExpressionNode rightOperand) {
+            if (operation is not ("==" or "!=")) {
+                return (left, right);
+            }
+            if ((Syntax.Ungrouped(node: right) is Syntax.SourceString) && (TextComparand(node: left, operand: leftOperand) is { } leftText)) {
+                return (leftText, right);
+            }
+            if ((Syntax.Ungrouped(node: left) is Syntax.SourceString) && (TextComparand(node: right, operand: rightOperand) is { } rightText)) {
+                return (left, rightText);
+            }
+            return (left, right);
+        }
+        // The text a compile-time value holds, as a text literal: a bare name the compiler binds (a let, a template
+        // parameter, a loop variable) or a read through a compile-time record or list. Null for anything else, a number
+        // held as text, a computed name (an atom, which P4a keeps a name) and a read through a binding holding a name
+        // (a row's member) included.
+        private Syntax.SourceString? TextComparand(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+            var value = Syntax.Ungrouped(node: node) switch {
+                Syntax.SourceName { Quoted: false, Name: not ("true" or "false" or "null") } name when (!IsUnbindable(name: name) && TryReadCompileTimeName(bound: out var bound, name: name.Name, scope: scope)) => bound,
+                Syntax.SourceAccess or Syntax.SourceIndex when (HasBoundRoot(node: node) && (RuntimeIndex(node: node, operand: operand) is null)) =>
+                    DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope),
+                _ => null,
+            };
+
+            return (((value is JsonValue scalar) && !DocumentLowering.IsRefusedRead(value: value) && scalar.TryGetValue<string>(value: out var text) &&
+                !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) ? new Syntax.SourceString(Value: text) : null);
         }
         // The index along a read's chain whose list the compiler knows and whose key the rule reads as it runs, with that
         // list; null when the read has none.

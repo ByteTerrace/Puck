@@ -1,0 +1,18 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table flags capacity(1) = [1]
+    table counts capacity(1) = [0]
+    table marks capacity(1) = [0]
+    table sealed capacity(1) = [0]
+  }
+}
+
+rule "choose" {
+  forEach: flags
+  when flags[$each] == 1
+  counts[$each] = 2
+  marks[$each] = 5
+}

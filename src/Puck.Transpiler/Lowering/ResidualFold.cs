@@ -22,8 +22,9 @@ public static class ResidualFold {
         return decided;
     }
     /// <summary>Folds an infix operation over parts already folded: a short circuit a whole constant left side
-    /// decides is decided whatever the right side reads, since the rule never runs it, and arithmetic that reads
-    /// nothing folds to the constant every kind agrees on (<see cref="FoldContextFree"/>).</summary>
+    /// decides is decided whatever the right side reads, since the rule never runs it, arithmetic that reads
+    /// nothing folds to the constant every kind agrees on (<see cref="FoldContextFree"/>), and an equality of two
+    /// texts is 1 or 0 by their ordinal spelling, as the rule compares text.</summary>
     /// <param name="left">The folded left side.</param>
     /// <param name="operation">The operator's symbol.</param>
     /// <param name="right">The folded right side.</param>
@@ -31,6 +32,9 @@ public static class ResidualFold {
     public static Syntax.SyntaxNode? FoldBinary(Syntax.SyntaxNode left, string operation, Syntax.SyntaxNode right) {
         if ((operation is "and" or "or") && Decides(node: left, truth: out var decides) && (decides == (operation == "or"))) {
             return new Syntax.Literal(Value: (decides ? 1m : 0m));
+        }
+        if ((operation is "==" or "!=") && (Syntax.Ungrouped(node: left) is Syntax.SourceString leftText) && (Syntax.Ungrouped(node: right) is Syntax.SourceString rightText)) {
+            return new Syntax.Literal(Value: ((string.Equals(a: leftText.Value, b: rightText.Value, comparisonType: StringComparison.Ordinal) == (operation == "==")) ? 1m : 0m));
         }
         if (DocumentLowering.IsClosedArithmetic(node: left) && DocumentLowering.IsClosedArithmetic(node: right)) {
             return FoldContextFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right));
