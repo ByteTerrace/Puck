@@ -112,7 +112,8 @@ public sealed class ReliefColliderLawTests {
                     var region = FixedAabb.FromCenter(center: point, extent: probe);
                     var narrowed = partition!.Narrow(collider: out _, region: in region);
 
-                    Assert.True(condition: field!.Probe(position: in point, distance: out var distance, gradient: out _, material: out _));
+                    Assert.True(condition: field!.Read(position: in point, distance: out var distance, gradient: out _, material: out _),
+                        userMessage: $"the field did not answer at ({x}, {y}, {z})");
 
                     if (distance <= FixedQ4816.Zero) {
                         solid++;
