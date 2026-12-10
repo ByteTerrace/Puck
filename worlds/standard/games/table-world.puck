@@ -1,0 +1,39 @@
+// A card game's table as a world of its own: the game's rows and rules for one table, with no place and no bodies,
+// and the grants that let each seated player act at it. A table world boots wherever a world's authority does, a
+// browser tab (src/Puck.World.Browser's table host) or a hosted authority, so one game is played alike from the
+// website, a phone and the engine (../../../docs/plans/web-and-phone.md). A module library: a world expands one table
+// template at its top level.
+//
+//   import "../standard/games/table-world"
+//   crazyEightsTableWorld(players: ["seat1", "", "", ""], computers: [2, 3, 4])
+//
+// A player acts through the game's inbox, as a seated player's chair does, and reads the table as disclosure lets it
+// (cards/table.puck's rows): its own hand, a back for each card of another's, the public piles and the counts.
+import "cards/crazy-eights"
+
+// The grants a table world gives its players: each seated principal (`players[s]`, "" for a seat no one holds) writes
+// cells in its own seat's inbox at table 0 and the table's deal and match requests, and nothing else. `game` is the
+// card game's names (`{ rows, rules }`, cards/table.puck).
+function cardTableWorldGrants(game, players, budget = 1024) = flatMap(
+  filter(range(0, length(players)), s => (players[s] != "")),
+  s => [
+    { budget: budget, capability: Mutate, grantee: players[s], subject: "section:State", kindMask: "UpsertStateCell" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Act{s + 1}Of0" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Ask" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}MatchAsk" }
+  ]
+)
+
+// One Crazy Eights table of four seats as a world: `players` names the principal at each seat ("" for none) and
+// `computers` the seats the computer plays. The table deals itself once its pace has passed between hands.
+template crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4]) {
+  state {
+    world {
+      cardDeckState()
+      crazyEightsState(count: 1, seats: 4, players: [players], computers: computers, auto: 1)
+    }
+  }
+  crazyEightsGame(seats: 4)
+  crazyEightsComputer(seats: 4)
+  grants: cardTableWorldGrants(game: crazyEightsNames, players: players)
+}

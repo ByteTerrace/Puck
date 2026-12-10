@@ -606,6 +606,13 @@ public static class OfficialCanonicalizer {
             documentNames: documentNames,
             errors: errors
         );
+
+        if (!(document.Composed ?? []).Any(predicate: composed => string.Equals(a: composed.Name, b: document.Entry, comparisonType: StringComparison.Ordinal))) {
+            errors.Add(item: new(
+                Message: $"'{document.Entry}' does not name a world in composed.",
+                Path: "entry"
+            ));
+        }
         ValidateAssets(
             assets: document.Assets,
             errors: errors

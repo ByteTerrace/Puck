@@ -75,6 +75,7 @@ async function buildOfficialFixture({ files = readWorkspaceFixture(), documents 
     sources,
     documents: documentEntries,
     composed: composedEntries,
+    entry: composed[0]?.name ?? '',
     assets: [],
     signature: null,
   };
