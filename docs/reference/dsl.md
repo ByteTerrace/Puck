@@ -756,7 +756,8 @@ answer radians, so a rotation reads one as `arcTangent2(rise, run) * 1rad`.
 `+`, `-`, `*`, `/`, and `%` pair the elements of two numeric arrays of equal length. For example,
 `[1, 2] % [2, 2]` yields `[1, 0]`. With one array, multiplication admits a number on either side and
 division and remainder admit a number on the right. Each operation uses the scalar operator's meaning,
-so `[1.1, 2] % 1` yields `[0.1, 0]`. Nested arrays recurse. Refusals name the operator (PUCK048).
+so `[1.1, 2] % 1` yields `[0.1, 0]`. A sign applies to every element, so `-p` is the point opposite `p`.
+Nested arrays recurse. Refusals name the operator (PUCK048).
 
 The builtin names apply in compile-time value positions. A call constructing a declared document arm uses that
 arm instead: `sort([3, 1, 2])` computes an array, while `transform sort(row: scores, by: [{ row: scores }])`
