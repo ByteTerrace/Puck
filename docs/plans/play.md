@@ -146,10 +146,12 @@ rollback, lag compensation and lockstep are in [the remote research record](play
 continuation of that body (`WorldOwnBody`, sent to its owner alone) into a private population and steps it with the
 authority's own body step through the batches the authority has not yet taken. It replays from a continuation only
 when a part of the body or a taken batch differs, and that replay is the client's rollback. The strike rides the body's
-motion section, so its clock is predicted; no strike stage, rule, register write or cue runs in the prediction, and
-every other body is drawn between its last two delivered poses. The authority never rewinds. It takes a remote batch on
-the tick it arrives (`WorldTick.ApplyFederatedIntents`), and `WorldInputOwner.TryAdmit` moves any claimed capture time
-older than `inputHistory.maximumLatenessSeconds` (zero unless authored) to that tick. Since a seat stamps its events
+motion section with its serial (a per-body count of strikes started), so its clock is predicted; no strike stage, rule,
+register write or cue runs in the prediction, so it compares the strike without its met set, and every other body is
+drawn between its last two delivered poses. The authority never rewinds. It takes a remote batch on the tick it arrives
+(`WorldTick.ApplyFederatedIntents`), and `WorldInputOwner.TryAdmit` moves any claimed capture time older than
+`inputHistory.maximumLatenessSeconds` (zero unless authored) to that tick; the body's fold reads each press at the time
+the door admitted it (`WorldAdmittedPresses`), and the prediction judges the same (`WorldInputOwner.PredictRemote`). Since a seat stamps its events
 with the tick after the latest delivered one (`WorldRemoteAuthority.NextInputTick`), which has passed by the time they
 arrive, every remote press loses its sub-tick offset today. A cue is made only on the authority and delivered once, in
 its own tick's delivery.
@@ -223,8 +225,6 @@ change. It replaces the stream schedule, whose flags it takes over.
 
 | Step | Lands | Check |
 |---|---|---|
-| 5a. The admitted press time | Step 3's press times, which `WorldAcceptedInput.Fold` lands on the body, come from what `WorldInputOwner.TryAdmit` admitted rather than the packet's claim, so a claim the door moved fires at the admitting tick; the prediction folds a batch its answer shows was moved as the door moved it | A focused law: a remote batch claiming a capture ten ticks old fires its action at the admitting tick's start, and one inside the lateness allowance at its claim |
-| 5b. The strike's serial | A per-body strike serial carried with the strike; the met set left out of the prediction's compared parts, since only the strike stage reads it | Over a bout in which a remote seat lands hits and nothing else diverges, `world.prediction check on` counts no motion-part correction and no replay mismatch |
 | 5c. Stamped input | A seat stamps batches and events with its predicted tick, never going back in an epoch; the authority holds early batches to their tick and answers how long each waited; the prediction takes each batch on its stamp and sizes its lead from the waits | On the `--remote local` pair under `--peer-jitter-ms`, with a lead covering the schedule's stalls, `world.tick.federated-retimed` stays zero and `world.prediction` counts no input correction; the strikes lab reads a remote press's offset through `fired(..., time)` as stamped |
 | 5d. The link conditioner | The conditioned transport and its relay; `Puck.World` and `puck benchmark --remote` take latency, jitter and loss; the stream schedule is deleted | A networking law over the relay: the seeded loss drops the datagrams its stream predicts, and a QUIC connection through 3% loss completes its streams |
 | 5e. Contact cues | A strike's authored contact cue, emitted by the strike stage with its key and delivered to a recipient whose view holds both bodies; the striker's contact probe; the cue ledger, with the authored withdrawal | On the pair at 100 ms and 30 ms of jitter: a landed jab plays one cue on the striker's client, a near miss one predicted cue withdrawn and no confirmed one, a hit the striker did not see one confirmed cue, and the ledger counts no duplicate |

@@ -683,6 +683,11 @@ the world's attached solid poses and delivers them to that body's owner alone
 continuation into a private population of the delivered document and replays
 the batches the authority had not yet taken, through the fold and owner-input
 write the authority uses (`WorldAcceptedInput.Fold`, `WorldBody.TakeOwnerInput`).
+The fold reads a press's time only from what an input owner's door admitted
+(`WorldAdmittedPresses`, from `WorldInputOwner.TryAdmit`), never from the time a
+batch claims, so a claim the authority moved fires where it moved it; the
+prediction judges each batch by the door's own retime rule
+(`WorldInputOwner.PredictRemote`).
 Equal continuations and equal input give equal bodies, so a correction is a real
 divergence. The prediction stops at what lies outside the body after the
 continuation's tick (other bodies, a moving solid's later motion, a rule's
@@ -692,8 +697,11 @@ it. The client project cannot name the step, so the only prediction runs
 behind `IWorldSeatPrediction` in the composition root, from the client's own
 copy of the document (the presentation tier withholds the step's content), and
 stops before any step through a portal door. Each seat's predicted body is kept
-as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`)
-and replayed from a continuation only when a part or a taken batch differs;
+as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`),
+each part as the step writes it (a strike is compared without the bodies it met,
+which only the authority's strike stage reads and writes:
+`BodyMotionSection.Predicted`), and replayed from a continuation only when a part
+or a taken batch differs;
 `world.prediction check on` replays every continued prediction and counts the
 tips that differ. A seat's prediction is bound to the delivery span of its
 authority's mirror and the incarnation of its body: a restore, a cut or a new
