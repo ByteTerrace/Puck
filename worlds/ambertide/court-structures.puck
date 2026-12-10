@@ -1,0 +1,3341 @@
+// The player's court of Ambertide: its five hero structures, the keep (command hall), the tide mill (power), the amber
+// depot (refinery), the works (factory) and the sentinel (turret). A module library: it hands its importers the
+// prototypes, the looks that wear them, the kinds, footprints and the court palette, and emits no document.
+//
+//   import "../ambertide/court-structures"
+//   prototypes { tideStructurePrototypes() }
+//   looks: tideStructureLooks()
+//
+// The court wears the gallery's building language (../standard/architecture.puck): cream and ochre modules on deep
+// teal frames and trim, rounded openings, coral-orange fan shades and accents and warm lit windows, under the
+// standard's cel style. Each is read from a strategy camera 25 to 60 m off and holds at 12 m: one big readable mass that
+// says what the building does (a mast and fan, a water wheel, a molten vat, a hangar door, a gun head), then clustered
+// mechanical detail.
+//
+// Frame: up +Y, front -Z, the foot at y 0 and the footprint centred on the origin; a cell is 2 m.
+//
+// What the game drives. Each structure is a body wearing its look, and the looks read four per-body Fixed rows keyed by
+// body index, which the importing world declares (sheet-structures.puck declares all four):
+//
+//   tideLoad   0..1   stock held: the depot's vat glow and its ingot stack, the mill's charge glow and gauge
+//   tideWork   0..1   working: the works' door opening, the depot's rollers, flywheel and chimney smoke
+//   tideHurt   0..1   damage: smoke from 0, fire from a half, and loose parts knocked off at their steps
+//   tideAim    rad    the sentinel head's yaw about +Y from the body's front, -pi..pi
+//
+// A look's four render lanes carry them to the materials, volumes and pieces: lane 0 the damage, lane 1 the stock, lane
+// 2 the work, and lane 3 the fire, which is the damage past a half stretched over 0..1. The keep's fan and banner, the
+// mill's wheel and the sentinel's sensor sweep run on the presentation clock (the `time` signal) and need no state.
+//
+// Building and destruction: every structure is built of separable pieces (a shape's `piece`) in layers, the plinth
+// staying put, and each look carries the standard's pieces transition (../standard/form-transition.puck's
+// `formPieces`), so a body that starts wearing its look assembles foundation first and one that stops wearing it (or
+// leaves) sheds its pieces roof first, each tumbling off and dissolving where it lands. A few pieces (the keep's mast and
+// banner, the mill's cable mast, the depot's chimney, the works' crane, the sentinel's drum and eye) carry lane 0, so
+// they come off by themselves as the damage passes their step.
+
+import "../standard/styles"
+import "../standard/rig"
+import "../standard/form-transition"
+
+// ---- The court palette ----
+
+// The court's colours, shared with the units (court-units.puck keeps its own copy of the same values) and the game: the
+// cream and ochre modules, the deep teal and teal frames and trim, the coral fan shades and accents, and the warm light
+// of a lit window.
+let tideCourtPalette = {
+  cream: "#F1E6CF"
+  ochre: "#D9A441"
+  tealDeep: "#1F5E63"
+  teal: "#2B7A78"
+  coral: "#E8735A"
+  window: "#FFD58A"
+}
+
+// The structures' palette slots. Every row but brass, glass and the lit ones is a plain cel dielectric (a specular above
+// a few hundredths greys the paint). The lit rows glow in nits: a window or a lamp bright enough to read as lit beside a
+// sunlit wall, the molten amber and the charge scaled by the stock lane, the sensor eye by nothing.
+let tideStructureCream = 0
+let tideStructureOchre = 1
+let tideStructureTealDeep = 2
+let tideStructureTeal = 3
+let tideStructureCoral = 4
+let tideStructureBrass = 5
+let tideStructureWindow = 6
+let tideStructureGlass = 7
+let tideStructureSteel = 8
+let tideStructureStone = 9
+let tideStructureStoneDark = 10
+let tideStructureWater = 11
+let tideStructureMolten = 12
+let tideStructureIngot = 13
+let tideStructureCharge = 14
+let tideStructureRubber = 15
+let tideStructureLamp = 16
+let tideStructureEye = 17
+let tideStructureRecess = 18
+let tideStructureHazard = 19
+let tideStructureCoralDeep = 20
+let tideStructureHub = 21
+let tideStructureFoam = 22
+let tideStructureInterior = 23
+
+// The stock lane and the glow figures the lit rows use.
+let tideStructureLoadLane = 1
+let tideStructureWorkLane = 2
+let tideStructureHurtLane = 0
+let tideStructureFireLane = 3
+let tideStructureWindowGlow = 5000
+let tideStructureLampGlow = 9000
+let tideStructureMoltenGlow = 16000
+let tideStructureChargeGlow = 9000
+let tideStructureEyeGlow = 12000
+
+function tideStructureRow(color, roughness = 0.6) = celMaterial(
+  { color: color, roughness: roughness, specular: 0.04 },
+  celStyle
+)
+function tideStructureGlowRow(color, glow, lane = null) = (lane == null) ? {
+  color: color
+  roughness: 0.4
+  specular: 0.04
+  emissive: glow
+} : {
+  color: color
+  roughness: 0.4
+  specular: 0.04
+  emissive: glow
+  emissiveLane: lane
+}
+
+let tideStructurePalette = [
+  tideStructureRow(tideCourtPalette.cream)
+  tideStructureRow(tideCourtPalette.ochre, 0.55)
+  tideStructureRow(tideCourtPalette.tealDeep)
+  tideStructureRow(tideCourtPalette.teal)
+  tideStructureRow(tideCourtPalette.coral, 0.65)
+  celPaint({ color: "#C8902E", roughness: 0.3, metal: 1 }, celStyle)
+  tideStructureGlowRow(tideCourtPalette.window, tideStructureWindowGlow)
+  { color: "#EEF8F6", roughness: 0.03, glass { depth: 0.012, ior: 1.5 } }
+  tideStructureRow("#33434A", 0.5)
+  tideStructureRow("#A89E8A", 0.9)
+  tideStructureRow("#7C7468", 0.92)
+  celPaint({ color: "#3E9FB2", roughness: 0.12, specular: 0.2 }, celStyle)
+  tideStructureGlowRow("#FFB43C", tideStructureMoltenGlow, tideStructureLoadLane)
+  celPaint({ color: "#E8962C", roughness: 0.3, specular: 0.12 }, celStyle)
+  tideStructureGlowRow("#86F2DC", tideStructureChargeGlow, tideStructureLoadLane)
+  tideStructureRow("#2A2D31", 0.8)
+  tideStructureGlowRow("#FFE6B0", tideStructureLampGlow)
+  tideStructureGlowRow("#FF6A4A", tideStructureEyeGlow)
+  tideStructureRow("#D8C9AA")
+  tideStructureRow("#34393C", 0.7)
+  tideStructureRow("#C9583F", 0.65)
+  tideStructureRow("#1F3A42", 0.45)
+  celPaint({ color: "#EAF6F4", roughness: 0.5, specular: 0.04 }, celStyle)
+  tideStructureRow("#20292D", 0.85)
+]
+
+// ---- Shared helpers ----
+
+// Quarter turns that lay a shape's local +Y along Z (a disc or a wheel facing front) and along X (a bar across).
+let tideStructureAcrossZ = rotate([1, 0, 0], 90)
+let tideStructureAcrossX = rotate([0, 0, 1], 90)
+// Mirror folds: across x = 0, keeping the +X half, and across z = `at`, keeping the half beyond it.
+let tideStructureMirrorX = symmetry(normal: [1, 0, 0])
+function tideStructureMirrorZ(at) = symmetry(normal: [0, 0, 1], offset: 0 - at)
+
+// A rod `r` thick from `from` to `to` (a guy wire, a leg, a cable run): a cylinder along +Y, centred on its middle and
+// turned onto the run.
+function tideStructureRod(label, from, to, r, material) = let run = (to - from) in
+let span = squareRoot(dot(run, run)) in
+let d = (run / span) in
+{
+  label: label
+  position: ((from + to) / 2)
+  scale [r, (span / 2), r]
+  rotation: ((abs(d[1]) > 0.9999) ? [0, 0, 0, 1] : rotate([d[2], 0, (0 - d[0])], (arcCosine(d[1]) * 1rad)))
+  material: material
+}
+template tideStructureRods(rods, group, parent) {
+  for rod in rods {
+    shape Cylinder $"{rod.label}" {
+      material: rod.material
+      position: rod.position
+      scale: rod.scale
+      rotation: rod.rotation
+      group: group
+      parent: parent
+    }
+  }
+}
+
+// A rounded arch outline stroked as a band `stroke` wide (a door or window surround): its legs stand `foot` below the
+// arch's spring point and its crown rises `radius` above it, the band centred on that line. The prism stands at
+// `at`, the spring point's centre, turned by `turn` from facing -Z, `depth` deep. The profile is drawn in a square the
+// whole outline fits, at one scale both ways, so the arch stays round.
+template tideStructureArchBand(label, at, turn, radius, foot, stroke, depth, material, group, parent) {
+  let mid = (radius + stroke - foot) / 2
+  let s = maximum(radius + stroke, (radius + stroke + foot) / 2) * 1.03
+  shape Prism label {
+    material: material
+    position: at + rotatePoint(turn, [0, mid, 0])
+    rotation: turn
+    scale [s, s, depth]
+    group: group
+    parent: parent
+    profile {
+      kind: "Path"
+      cornerRadius: 0
+      path {
+        tolerance: 0.002
+        stroke {
+          radiusStart: stroke / s
+          radiusEnd: stroke / s
+          smooth: false
+          from: 0
+          to: 1
+        }
+        contours [
+          {
+            start [(0 - radius) / s, (stroke - foot - mid) / s]
+            segments [
+              { end [(0 - radius) / s, (0 - mid) / s] }
+              { end [radius / s, (0 - mid) / s], arcCenter [0, (0 - mid) / s], clockwise: true }
+              { end [radius / s, (stroke - foot - mid) / s] }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
+
+// An arched window let into a wall: a recess `depth` deep cut through the wall's face at `at` (the opening's foot,
+// centred, on the face) with a lit pane at its floor, a teal mullion and transom, a deep teal sill standing proud under
+// it and a teal arch band round its head. It faces -Z turned by `turn`; `domain` folds repeat it. The cutters come
+// first, so they cut only the wall before them in the group.
+template tideStructureArchWindow(label, at, turn, half, rise, depth, domain, group, parent) {
+  let spring = rise - half
+  shape Box $"{label}-cut" {
+    blend: Subtraction
+    material: tideStructureRecess
+    position: at + rotatePoint(turn, [0, spring / 2, 0])
+    rotation: turn
+    scale [half, spring / 2, depth]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Cylinder $"{label}-cut-head" {
+    blend: Subtraction
+    material: tideStructureRecess
+    position: at + rotatePoint(turn, [0, spring, 0])
+    rotation: compose(turn, tideStructureAcrossZ)
+    scale [half, depth, half]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-pane" {
+    material: tideStructureWindow
+    position: at + rotatePoint(turn, [0, spring / 2, depth - 0.03])
+    rotation: turn
+    scale [half, spring / 2, 0.03]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Cylinder $"{label}-pane-head" {
+    material: tideStructureWindow
+    position: at + rotatePoint(turn, [0, spring, depth - 0.03])
+    rotation: compose(turn, tideStructureAcrossZ)
+    scale [half, 0.03, half]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-mullion" {
+    material: tideStructureTeal
+    position: at + rotatePoint(turn, [0, rise / 2, depth - 0.07])
+    rotation: turn
+    scale [0.03, rise / 2, 0.035]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-transom" {
+    material: tideStructureTeal
+    position: at + rotatePoint(turn, [0, spring, depth - 0.07])
+    rotation: turn
+    scale [half, 0.03, 0.035]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-sill" {
+    material: tideStructureTealDeep
+    position: at + rotatePoint(turn, [0, -0.05, -0.05])
+    rotation: turn
+    scale [half + 0.09, 0.06, 0.11]
+    chamfer: 0.02
+    domain: domain
+    group: group
+    parent: parent
+  }
+}
+
+// The damage cues every structure carries, at `at` on its roof, riding the shape `parent`: a dark smoke column that
+// thickens with the damage lane, and a fire at its foot that lights once the damage passes a half (the fire lane).
+function tideStructureSmoke(at, parent, seed, height = 3, width = 0.35) = {
+  kind: "flow"
+  parent: parent
+  position: at + [0, height / 2, 0]
+  rotation [0, 0, 1, 0]
+  halfExtent [width * 3, height / 2, width * 3]
+  axis: height
+  width: width
+  spread: 4.5
+  fade: 1.2
+  noiseScale: width * 0.8
+  noiseDepth: 0.7
+  speed: 1.1
+  seed: seed
+  steps: 28
+  intensity: 40
+  extinction: 2.6
+  scatter: 0.55
+  intensityLane: tideStructureHurtLane
+  ramp [
+    { density: 0, color: "#2B2624" }
+    { density: 0.6, color: "#4A4440" }
+    { density: 1, color: "#6E6660" }
+  ]
+}
+function tideStructureFire(at, parent, seed, height = 1.1, width = 0.22) = {
+  kind: "flow"
+  parent: parent
+  position: at + [0, height / 2, 0]
+  rotation [0, 0, 1, 0]
+  halfExtent [width * 2.5, height / 2, width * 2.5]
+  axis: height
+  width: width
+  spread: 0.6
+  fade: 1.4
+  noiseScale: width * 0.5
+  noiseDepth: 0.5
+  speed: 2.2
+  seed: seed
+  steps: 24
+  intensity: 60000
+  extinction: 1.1
+  pulseAmplitude: 0.25
+  pulseFrequency: 7
+  intensityLane: tideStructureFireLane
+  ramp [
+    { density: 0, color: "#6A1A08" }
+    { density: 0.45, color: "#E8571E" }
+    { density: 1, color: "#FFE2A0" }
+  ]
+}
+
+// ---- The keep ----
+
+// The command hall, 6 x 6 m and 8.4 m to its fan's tip: a stone plinth with steps to a rounded ochre portal, a cream
+// ground hall girt by an ochre band and a deep teal cornice on teal corner pillars, a set-back ochre upper hall hung with
+// two court banners, a cream command cab wrapped in a ribbon of lit windows, a railed roof deck, and on it the relay
+// mast: its equipment case, guyed pole, coral fan shade turning slowly and continuously, cross-arm and beacon, and the
+// court's flag on its own pole at the deck's corner. Its parts are pieces in layers: the hall and portal (3) land
+// first, then the upper hall (2), the cab and deck (1), and the mast and flag (0) last; the banner flag comes off at
+// a third of the damage and the mast at four fifths.
+let tideStructureKeepZ = 0.35
+let tideStructureKeepHall = 1
+let tideStructureKeepPortal = 2
+let tideStructureKeepUpper = 3
+let tideStructureKeepCab = 4
+let tideStructureKeepMast = 5
+let tideStructureKeepFan = 6
+let tideStructureKeepFlag = 7
+let tideStructureKeepMastAt = [0, 5.86, 0.95]
+let tideStructureKeepHubAt = [0, 7.25, 0.25]
+let tideStructureKeepFanRadius = 1.05
+let tideStructureKeepGuys = map(
+  [[1.75, 5.86, 2.1], [-1.75, 5.86, 2.1], [1.9, 5.86, 0.95], [-1.9, 5.86, 0.95]],
+  (foot, i) => tideStructureRod($"keep-guy-{i}", [0, 6.95, 0.95], foot, 0.028, tideStructureTeal)
+)
+
+template tideStructureKeep() {
+  drivers [
+    { name: "fan", signal: "time", cadence: 0.45 }
+    { name: "flutter", signal: "time", cadence: 2.6 }
+  ]
+
+  // The plinth and the steps, which stay where they are.
+  shape Box "plinth" {
+    material: tideStructureStone
+    position [0, 0.18, 0.2]
+    scale [2.9, 0.18, 2.7]
+    chamfer: 0.05
+  }
+  for k in range(0, 3) {
+    shape Box $"keep-step-{k}" {
+      material: tideStructureStone
+      position [0, 0.06 * (k + 1), (-5.5 + (0.16 * k)) / 2]
+      scale [1.05, 0.06 * (k + 1), (0.5 - (0.16 * k)) / 2]
+      chamfer: 0.02
+    }
+  }
+  shape Box "keep-cheek" {
+    material: tideStructureTealDeep
+    position [1.3, 0.3, -2.72]
+    scale [0.22, 0.3, 0.28]
+    chamfer: 0.04
+    domain [tideStructureMirrorX]
+  }
+  shape Cylinder "keep-lamp-post" {
+    material: tideStructureTeal
+    position [1.3, 0.95, -2.72]
+    scale [0.05, 0.35, 0.05]
+    domain [tideStructureMirrorX]
+  }
+  shape Sphere "keep-lamp" {
+    material: tideStructureLamp
+    position [1.3, 1.42, -2.72]
+    scale [0.13, 0.13, 0.13]
+    domain [tideStructureMirrorX]
+  }
+  shape Cylinder "keep-lamp-cap" {
+    material: tideStructureBrass
+    position [1.3, 1.57, -2.72]
+    scale [0.15, 0.035, 0.15]
+    rounding: 0.02
+    domain [tideStructureMirrorX]
+  }
+
+  // The ground hall: cream walls on a deep teal skirting, an ochre band and a deep teal cornice, teal corner pillars
+  // capped in brass, arched windows on every face and panel seams between them.
+  shape Box "keep-hall" {
+    material: tideStructureCream
+    position [0, 1.63, tideStructureKeepZ]
+    scale [2.5, 1.27, 2.25]
+    rounding: 0.16
+    group: tideStructureKeepHall
+    piece {
+      layer: 3
+    }
+  }
+  shape Box "keep-seams" {
+    blend: Subtraction
+    material: tideStructureRecess
+    position [2.52, 1.6, tideStructureKeepZ]
+    scale [0.04, 0.95, 0.018]
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  tideStructureArchWindow(
+    label: "keep-front-window",
+    at: [1.85, 1.02, tideStructureKeepZ - 2.25],
+    turn: [0, 0, 0, 1],
+    half: 0.28,
+    rise: 1.15,
+    depth: 0.16,
+    domain: [tideStructureMirrorX],
+    group: tideStructureKeepHall,
+    parent: "keep-hall"
+  )
+  tideStructureArchWindow(
+    label: "keep-side-window",
+    at: [2.5, 1.02, tideStructureKeepZ - 1.1],
+    turn: rotate([0, 1, 0], -90),
+    half: 0.3,
+    rise: 1.2,
+    depth: 0.16,
+    domain: [
+      tideStructureMirrorX
+      repeat(spacing: [1, 1, 2.2], start: [0, 0, 0], stop: [0, 0, 1], origin: [0, 0, tideStructureKeepZ - 1.1])
+    ],
+    group: tideStructureKeepHall,
+    parent: "keep-hall"
+  )
+  tideStructureArchWindow(
+    label: "keep-back-window",
+    at: [1.2, 1.02, tideStructureKeepZ + 2.25],
+    turn: rotate([0, 1, 0], 180),
+    half: 0.3,
+    rise: 1.2,
+    depth: 0.16,
+    domain: [tideStructureMirrorX],
+    group: tideStructureKeepHall,
+    parent: "keep-hall"
+  )
+  shape Box "keep-skirting" {
+    material: tideStructureTealDeep
+    position [0, 0.5, tideStructureKeepZ]
+    scale [2.53, 0.14, 2.28]
+    chamfer: 0.03
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-band" {
+    material: tideStructureOchre
+    position [0, 2.5, tideStructureKeepZ]
+    scale [2.52, 0.12, 2.27]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-cornice" {
+    material: tideStructureTealDeep
+    position [0, 2.9, tideStructureKeepZ]
+    scale [2.62, 0.09, 2.37]
+    chamfer: 0.04
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-pillar" {
+    material: tideStructureTeal
+    position [2.45, 1.68, tideStructureKeepZ + 2.2]
+    scale [0.2, 1.32, 0.2]
+    chamfer: 0.04
+    domain [tideStructureMirrorX, tideStructureMirrorZ(tideStructureKeepZ)]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-pillar-cap" {
+    material: tideStructureBrass
+    position [2.45, 3.04, tideStructureKeepZ + 2.2]
+    scale [0.23, 0.04, 0.23]
+    rounding: 0.02
+    domain [tideStructureMirrorX, tideStructureMirrorZ(tideStructureKeepZ)]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  // A downpipe out of the upper hall's back wall, over the cornice and down the hall's back on brackets.
+  shape Sweep "keep-downpipe-head" {
+    material: tideStructureTeal
+    position [1.95, 4.3, tideStructureKeepZ + 1.9]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+    curve {
+      a [0, 0, 0]
+      b [0, 0, 0.55]
+      c [0, -0.6, 0.55]
+      radiusStart: 0.07
+      radiusEnd: 0.07
+    }
+  }
+  shape Cylinder "keep-downpipe" {
+    material: tideStructureTeal
+    position [1.95, 2.1, tideStructureKeepZ + 2.45]
+    scale [0.07, 1.6, 0.07]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-pipe-bracket" {
+    material: tideStructureTealDeep
+    position [1.95, 1.2, tideStructureKeepZ + 2.36]
+    scale [0.05, 0.035, 0.12]
+    domain [repeat(spacing: [1, 0.8, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: [0, 1.2, 0])]
+    group: tideStructureKeepHall
+    parent: "keep-hall"
+  }
+
+  // The portal: a teal block with a round crown standing proud of the hall, the arched door recessed in it under a
+  // lit fanlight, a cream arch band and a coral keystone, and the court's crest on the crown: a cream disc with a coral
+  // sun rising over two teal waves.
+  shape Box "keep-portal" {
+    material: tideStructureTeal
+    position [0, 1.33, -2.0]
+    scale [1.25, 0.97, 0.45]
+    group: tideStructureKeepPortal
+    piece {
+      layer: 3
+    }
+  }
+  shape Cylinder "keep-portal-crown" {
+    material: tideStructureTeal
+    position [0, 2.3, -2.0]
+    rotation: tideStructureAcrossZ
+    scale [1.25, 0.45, 1.25]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-portal-rim" {
+    material: tideStructureTealDeep
+    position [0, 2.3, -2.0]
+    rotation: tideStructureAcrossZ
+    scale [1.29, 0.36, 1.29]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-crest" {
+    material: tideStructureCream
+    position [0, 3.05, -2.46]
+    rotation: tideStructureAcrossZ
+    scale [0.36, 0.03, 0.36]
+    rounding: 0.015
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-crest-sun" {
+    material: tideStructureCoral
+    position [0, 3.05, -2.49]
+    rotation: tideStructureAcrossZ
+    scale [0.14, 0.02, 0.14]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Prism "keep-crest-ray" {
+    material: tideStructureCoral
+    position [0, 3.29, -2.49]
+    scale [0.035, 0.07, 0.02]
+    taper: 0
+    domain [polar(count: 12, axis: Z, origin: [0, 3.05, -2.49])]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-door-cut" {
+    blend: Subtraction
+    material: tideStructureRecess
+    position [0, 0.99, -2.45]
+    scale [0.75, 0.61, 0.22]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-door-cut-head" {
+    blend: Subtraction
+    material: tideStructureRecess
+    position [0, 1.6, -2.45]
+    rotation: tideStructureAcrossZ
+    scale [0.75, 0.22, 0.75]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-fanlight" {
+    material: tideStructureWindow
+    position [0, 1.6, -2.25]
+    rotation: tideStructureAcrossZ
+    scale [0.74, 0.02, 0.74]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-fanlight-bar" {
+    material: tideStructureTeal
+    position [0, 1.98, -2.275]
+    scale [0.024, 0.36, 0.02]
+    domain [polar(count: 8, axis: Z, origin: [0, 1.6, -2.275])]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-fanlight-hub" {
+    material: tideStructureTeal
+    position [0, 1.6, -2.29]
+    rotation: tideStructureAcrossZ
+    scale [0.14, 0.03, 0.14]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-door-leaf" {
+    material: tideStructureTealDeep
+    position [0.375, 0.99, -2.27]
+    scale [0.36, 0.61, 0.04]
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-door-panel" {
+    material: tideStructureOchre
+    position [0.375, 0.72, -2.315]
+    scale [0.25, 0.2, 0.012]
+    chamfer: 0.008
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [1, 0.54, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: [0, 0.72, 0])
+    ]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-door-handle" {
+    material: tideStructureBrass
+    position [0.08, 1.02, -2.335]
+    scale [0.022, 0.16, 0.022]
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+  tideStructureArchBand(
+    label: "keep-door-arch",
+    at: [0, 1.6, -2.48],
+    turn: [0, 0, 0, 1],
+    radius: 0.86,
+    foot: 1.24,
+    stroke: 0.11,
+    depth: 0.05,
+    material: tideStructureCream,
+    group: tideStructureKeepPortal,
+    parent: "keep-portal"
+  )
+  shape Prism "keep-keystone" {
+    material: tideStructureCoral
+    position [0, 2.52, -2.5]
+    rotation: rotate([0, 0, 1], 180)
+    scale [0.17, 0.15, 0.06]
+    taper: 0.62
+    group: tideStructureKeepPortal
+    parent: "keep-portal"
+  }
+
+  // The upper hall: ochre, set back over the cornice, with round lit portholes along its sides and back, a teal coping,
+  // and two coral court banners hung from brass rods either side of the portal's crown.
+  shape Box "keep-upper" {
+    material: tideStructureOchre
+    position [0, 3.7, tideStructureKeepZ]
+    scale [2.2, 0.8, 1.95]
+    rounding: 0.14
+    group: tideStructureKeepUpper
+    piece {
+      layer: 2
+    }
+  }
+  shape Cylinder "keep-porthole-rim" {
+    material: tideStructureTealDeep
+    position [2.21, 3.72, tideStructureKeepZ - 1.0]
+    rotation: tideStructureAcrossX
+    scale [0.3, 0.05, 0.3]
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [1, 1, 1], start: [0, 0, 0], stop: [0, 0, 2], origin: [0, 0, tideStructureKeepZ - 1.0])
+    ]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Cylinder "keep-porthole" {
+    material: tideStructureWindow
+    position [2.25, 3.72, tideStructureKeepZ - 1.0]
+    rotation: tideStructureAcrossX
+    scale [0.21, 0.04, 0.21]
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [1, 1, 1], start: [0, 0, 0], stop: [0, 0, 2], origin: [0, 0, tideStructureKeepZ - 1.0])
+    ]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Cylinder "keep-back-porthole-rim" {
+    material: tideStructureTealDeep
+    position [0.75, 3.72, tideStructureKeepZ + 1.96]
+    rotation: tideStructureAcrossZ
+    scale [0.3, 0.05, 0.3]
+    domain [repeat(spacing: [1.5, 1, 1], start: [-1, 0, 0], stop: [0, 0, 0], origin: [0.75, 0, 0])]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Cylinder "keep-back-porthole" {
+    material: tideStructureWindow
+    position [0.75, 3.72, tideStructureKeepZ + 2.0]
+    rotation: tideStructureAcrossZ
+    scale [0.21, 0.04, 0.21]
+    domain [repeat(spacing: [1.5, 1, 1], start: [-1, 0, 0], stop: [0, 0, 0], origin: [0.75, 0, 0])]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-coping" {
+    material: tideStructureTealDeep
+    position [0, 4.53, tideStructureKeepZ]
+    scale [2.28, 0.07, 2.03]
+    chamfer: 0.03
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-banner-rod" {
+    material: tideStructureBrass
+    position [1.75, 4.3, tideStructureKeepZ - 2.05]
+    scale [0.4, 0.025, 0.025]
+    rounding: 0.02
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-banner-bracket" {
+    material: tideStructureTeal
+    position [1.75, 4.3, tideStructureKeepZ - 2.0]
+    scale [0.04, 0.06, 0.06]
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [0.7, 1, 1], start: [-1, 0, 0], stop: [1, 0, 0], origin: [1.75, 0, 0])
+    ]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Prism "keep-banner" {
+    material: tideStructureCoral
+    position [1.75, 3.55, tideStructureKeepZ - 2.05]
+    rotation: rotate([0, 0, 1], 180)
+    scale [0.36, 0.72, 0.02]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.02
+      vertices [[-1, 1], [1, 1], [1, -0.7], [0, -1], [-1, -0.7]]
+    }
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Prism "keep-banner-mark" {
+    material: tideStructureCream
+    position [1.75, 3.72, tideStructureKeepZ - 2.075]
+    rotation: rotate([0, 1, 0], 180)
+    scale [0.15, 0.22, 0.012]
+    profile {
+      kind: "Polygon"
+      sides: 4
+    }
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-banner-hem" {
+    material: tideStructureOchre
+    position [1.75, 4.2, tideStructureKeepZ - 2.075]
+    scale [0.36, 0.035, 0.012]
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepUpper
+    parent: "keep-upper"
+  }
+
+  // The command cab: cream, wrapped in a ribbon of lit windows between teal mullions, under a railed deep teal roof
+  // deck.
+  shape Box "keep-cab" {
+    material: tideStructureCream
+    position [0, 5.12, tideStructureKeepZ]
+    scale [1.7, 0.6, 1.55]
+    rounding: 0.22
+    group: tideStructureKeepCab
+    piece {
+      layer: 1
+    }
+  }
+  shape Box "keep-ribbon" {
+    material: tideStructureWindow
+    position [0, 5.17, tideStructureKeepZ]
+    scale [1.71, 0.24, 1.56]
+    rounding: 0.2
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-ribbon-sill" {
+    material: tideStructureTeal
+    position [0, 4.9, tideStructureKeepZ]
+    scale [1.76, 0.04, 1.61]
+    rounding: 0.03
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-mullion-x" {
+    material: tideStructureTeal
+    position [0, 5.17, tideStructureKeepZ]
+    scale [0.035, 0.25, 1.575]
+    domain [repeat(spacing: [0.56, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0], origin: [0, 0, 0])]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-mullion-z" {
+    material: tideStructureTeal
+    position [0, 5.17, tideStructureKeepZ]
+    scale [1.725, 0.25, 0.035]
+    domain [repeat(spacing: [1, 1, 0.6], start: [0, 0, -2], stop: [0, 0, 2], origin: [0, 0, tideStructureKeepZ])]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-deck" {
+    material: tideStructureTealDeep
+    position [0, 5.79, tideStructureKeepZ]
+    scale [1.95, 0.08, 1.8]
+    chamfer: 0.03
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-deck-floor" {
+    material: tideStructureTeal
+    position [0, 5.88, tideStructureKeepZ]
+    scale [1.84, 0.03, 1.69]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-hatch" {
+    material: tideStructureSteel
+    position [1.15, 5.95, tideStructureKeepZ + 1.05]
+    scale [0.34, 0.05, 0.3]
+    chamfer: 0.02
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-hatch-handle" {
+    material: tideStructureBrass
+    position [1.15, 6.02, tideStructureKeepZ + 0.82]
+    scale [0.12, 0.02, 0.025]
+    rounding: 0.015
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  // A relay dish on a short pedestal at the deck's back left, tipped up toward the front.
+  shape Cylinder "keep-dish-post" {
+    material: tideStructureTealDeep
+    position [-1.2, 6.12, tideStructureKeepZ + 1.1]
+    scale [0.06, 0.22, 0.06]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Ellipsoid "keep-dish" {
+    material: tideStructureCream
+    position [-1.2, 6.45, tideStructureKeepZ + 1.1]
+    rotation: rotate([1, 0, 0], -35)
+    scale [0.42, 0.1, 0.42]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Ellipsoid "keep-dish-bowl" {
+    blend: Subtraction
+    material: tideStructureStone
+    position: [-1.2, 6.45, tideStructureKeepZ + 1.1] + rotatePoint(rotate([1, 0, 0], -35), [0, 0.07, 0])
+    rotation: rotate([1, 0, 0], -35)
+    scale [0.38, 0.09, 0.38]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Cylinder "keep-dish-feed" {
+    material: tideStructureSteel
+    position: [-1.2, 6.45, tideStructureKeepZ + 1.1] + rotatePoint(rotate([1, 0, 0], -35), [0, 0.22, 0])
+    rotation: rotate([1, 0, 0], -35)
+    scale [0.02, 0.2, 0.02]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Sphere "keep-dish-horn" {
+    material: tideStructureCoral
+    position: [-1.2, 6.45, tideStructureKeepZ + 1.1] + rotatePoint(rotate([1, 0, 0], -35), [0, 0.42, 0])
+    scale [0.05, 0.05, 0.05]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-post-x" {
+    material: tideStructureTeal
+    position [0, 6.12, tideStructureKeepZ + 1.74]
+    scale [0.025, 0.26, 0.025]
+    domain [
+      tideStructureMirrorZ(tideStructureKeepZ)
+      repeat(spacing: [0.48, 1, 1], start: [-4, 0, 0], stop: [4, 0, 0], origin: [0, 0, 0])
+    ]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-post-z" {
+    material: tideStructureTeal
+    position [1.89, 6.12, tideStructureKeepZ]
+    scale [0.025, 0.26, 0.025]
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [1, 1, 0.5], start: [0, 0, -3], stop: [0, 0, 3], origin: [0, 0, tideStructureKeepZ])
+    ]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-x" {
+    material: tideStructureBrass
+    position [0, 6.39, tideStructureKeepZ + 1.74]
+    scale [1.92, 0.03, 0.035]
+    rounding: 0.025
+    domain [tideStructureMirrorZ(tideStructureKeepZ)]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-z" {
+    material: tideStructureBrass
+    position [1.89, 6.39, tideStructureKeepZ]
+    scale [0.035, 0.03, 1.77]
+    rounding: 0.025
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-cab-vent" {
+    material: tideStructureSteel
+    position [0, 5.15, tideStructureKeepZ + 1.6]
+    scale [0.5, 0.18, 0.06]
+    chamfer: 0.02
+    group: tideStructureKeepCab
+    parent: "keep-cab"
+  }
+
+  // The relay mast: a cream equipment case with an ochre band and louvres, a guyed teal pole with cream collars, a
+  // cross-arm with brass insulators and two whips, a coral beacon in a teal cage, and the fan shade before the pole.
+  shape Box "keep-mast-case" {
+    material: tideStructureCream
+    position: tideStructureKeepMastAt + [0, 0.36, 0]
+    scale [0.5, 0.36, 0.45]
+    rounding: 0.08
+    group: tideStructureKeepMast
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.8
+    }
+  }
+  shape Box "keep-mast-case-band" {
+    material: tideStructureOchre
+    position: tideStructureKeepMastAt + [0, 0.5, 0]
+    scale [0.52, 0.07, 0.47]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Box "keep-mast-louvre" {
+    material: tideStructureSteel
+    position: tideStructureKeepMastAt + [0.52, 0.25, 0]
+    scale [0.02, 0.025, 0.3]
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [1, 0.07, 1], start: [0, -1, 0], stop: [0, 1, 0], origin: tideStructureKeepMastAt + [0, 0.25, 0])
+    ]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-pole" {
+    material: tideStructureTeal
+    position: tideStructureKeepMastAt + [0, 1.5, 0]
+    scale [0.1, 1.2, 0.1]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-collar" {
+    material: tideStructureCream
+    position: tideStructureKeepMastAt + [0, 1.09, 0]
+    scale [0.17, 0.06, 0.17]
+    rounding: 0.02
+    domain [
+      repeat(spacing: [1, 0.85, 1], start: [0, 0, 0], stop: [0, 2, 0], origin: tideStructureKeepMastAt + [0, 1.09, 0])
+    ]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Box "keep-mast-arm" {
+    material: tideStructureTealDeep
+    position: tideStructureKeepMastAt + [0, 2.3, 0]
+    scale [0.7, 0.035, 0.045]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-insulator" {
+    material: tideStructureBrass
+    position: tideStructureKeepMastAt + [0.62, 2.39, 0]
+    scale [0.05, 0.06, 0.05]
+    rounding: 0.015
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-whip" {
+    material: tideStructureSteel
+    position: tideStructureKeepMastAt + [0.62, 2.72, 0]
+    scale [0.018, 0.28, 0.018]
+    domain [tideStructureMirrorX]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-beacon-base" {
+    material: tideStructureTealDeep
+    position: tideStructureKeepMastAt + [0, 2.74, 0]
+    scale [0.14, 0.04, 0.14]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Sphere "keep-beacon" {
+    material: tideStructureEye
+    position: tideStructureKeepMastAt + [0, 2.9, 0]
+    scale [0.12, 0.12, 0.12]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-beacon-cage" {
+    material: tideStructureTeal
+    position: tideStructureKeepMastAt + [0.12, 2.9, 0]
+    scale [0.014, 0.14, 0.014]
+    domain [polar(count: 4, axis: Y, origin: tideStructureKeepMastAt)]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-beacon-cap" {
+    material: tideStructureTealDeep
+    position: tideStructureKeepMastAt + [0, 3.05, 0]
+    scale [0.15, 0.025, 0.15]
+    rounding: 0.01
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  shape Box "keep-fan-bracket" {
+    material: tideStructureTealDeep
+    position: tideStructureKeepHubAt + [0, 0, 0.33]
+    scale [0.06, 0.06, 0.28]
+    group: tideStructureKeepMast
+    parent: "keep-mast-case"
+  }
+  tideStructureRods(tideStructureKeepGuys, tideStructureKeepMast, "keep-mast-case")
+
+  // The fan shade: a dark hub and brass boss turning slowly about the hub, six coral leaves of two shades riding it.
+  shape Cylinder "keep-fan-hub" {
+    material: tideStructureHub
+    position: tideStructureKeepHubAt
+    rotation: tideStructureAcrossZ
+    scale [0.24, 0.06, 0.24]
+    rounding: 0.02
+    group: tideStructureKeepFan
+    parent: "keep-mast-case"
+    swings [swing("fan", [0, 0, -1], 1, tideStructureKeepHubAt) with { wave: "linear" }]
+  }
+  shape Cylinder "keep-fan-boss" {
+    material: tideStructureBrass
+    position: tideStructureKeepHubAt + [0, 0, -0.08]
+    rotation: tideStructureAcrossZ
+    scale [0.09, 0.04, 0.09]
+    rounding: 0.015
+    group: tideStructureKeepFan
+    parent: "keep-fan-hub"
+  }
+  shape Prism "keep-fan-leaf" {
+    material: tideStructureCoral
+    position: tideStructureKeepHubAt + [0, (tideStructureKeepFanRadius / 2) + 0.14, -0.03]
+    rotation [1, 0, 0, 0]
+    scale [tideStructureKeepFanRadius * 0.24, tideStructureKeepFanRadius / 2, 0.025]
+    taper: 0.18
+    domain [polar(count: 3, axis: Z, origin: tideStructureKeepHubAt)]
+    group: tideStructureKeepFan
+    parent: "keep-fan-hub"
+  }
+  shape Prism "keep-fan-leaf-deep" {
+    material: tideStructureCoralDeep
+    position: tideStructureKeepHubAt +
+      rotatePoint(rotate([0, 0, 1], 60), [0, (tideStructureKeepFanRadius / 2) + 0.14, 0]) +
+      [0, 0, -0.06]
+    rotation: compose(rotate([0, 0, 1], 60), [1, 0, 0, 0])
+    scale [tideStructureKeepFanRadius * 0.24, tideStructureKeepFanRadius / 2, 0.025]
+    taper: 0.18
+    domain [polar(count: 3, axis: Z, origin: tideStructureKeepHubAt)]
+    group: tideStructureKeepFan
+    parent: "keep-fan-hub"
+  }
+
+  // The court's flag on its pole at the deck's front left corner, fluttering on the clock.
+  shape Cylinder "keep-flag-pole" {
+    material: tideStructureTeal
+    position [-1.6, 6.85, tideStructureKeepZ - 1.4]
+    scale [0.04, 1.0, 0.04]
+    group: tideStructureKeepFlag
+    parent: "keep-cab"
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.35
+    }
+  }
+  shape Sphere "keep-flag-finial" {
+    material: tideStructureBrass
+    position [-1.6, 7.9, tideStructureKeepZ - 1.4]
+    scale [0.07, 0.07, 0.07]
+    group: tideStructureKeepFlag
+    parent: "keep-flag-pole"
+  }
+  shape Prism "keep-flag" {
+    material: tideStructureCoral
+    position [-1.1, 7.45, tideStructureKeepZ - 1.4]
+    rotation: rotate([0, 0, 1], -90)
+    scale [0.32, 0.48, 0.015]
+    taper: 0.55
+    group: tideStructureKeepFlag
+    parent: "keep-flag-pole"
+    swings [swing("flutter", [0, 1, 0], 0.18, [-1.6, 7.45, tideStructureKeepZ - 1.4])]
+  }
+  shape Box "keep-flag-stripe" {
+    material: tideStructureCream
+    position [-1.15, 7.45, tideStructureKeepZ - 1.4]
+    scale [0.36, 0.05, 0.022]
+    group: tideStructureKeepFlag
+    parent: "keep-flag"
+  }
+
+  volumes [
+    tideStructureSmoke([1.4, 4.6, tideStructureKeepZ + 1.4], null, 11)
+    tideStructureFire([1.4, 4.6, tideStructureKeepZ + 1.4], null, 12)
+  ]
+}
+
+// ---- The sentinel ----
+
+// The defence turret, 2 x 2 m and 3.4 m to its sensor's whip: an octagonal stone pad, a squat teal skirt clad in eight
+// cream armour plates with four deep teal buttresses and a coral collar, and on its steel bearing ring the head, which
+// turns about +Y by the body's `tideAim` (positive turns toward the body's left, right-handed about +Y, the sense of the
+// engine's turn rate): a cream armoured shell banded in ochre under a teal brow, a teal mantlet carrying the twin
+// sling-cannon barrels that point -Z at rest (cream sleeves, brass bands, coral muzzles with open bores, and a coral
+// sling limb arching over each), the ochre ammunition drum and its feed chute on the right, and the sensor eye on the
+// left, which sweeps on the clock. Pieces: the skirt (2) lands first, then the ring with the head (1), and the drum and
+// eye (0) last; the drum comes off at three fifths of the damage and the eye at seven tenths.
+let tideStructureSentinelBase = 1
+let tideStructureSentinelRing = 2
+let tideStructureSentinelHead = 3
+let tideStructureSentinelDrum = 4
+let tideStructureSentinelEye = 5
+let tideStructureSentinelSlope = 12.4
+let tideStructureSentinelEyeAt = [-0.3, 2.2, -0.1]
+let tideStructureSentinelDrumAt = [0.66, 1.74, 0.28]
+
+template tideStructureSentinel() {
+  drivers [
+    { name: "aim", signal: "state.tideAim.$body", cadence: 1, when ["always"], limit: pi }
+    { name: "scan", signal: "time", cadence: 1.4 }
+  ]
+
+  shape Prism "sentinel-pad" {
+    material: tideStructureStone
+    position [0, 0.11, 0]
+    rotation: compose(rotate([0, 1, 0], 22.5), rotate([1, 0, 0], -90))
+    scale [0.98, 0.98, 0.11]
+    rounding: 0.03
+    profile {
+      kind: "Polygon"
+      sides: 8
+    }
+  }
+  shape Prism "sentinel-pad-step" {
+    material: tideStructureStoneDark
+    position [0, 0.24, 0]
+    rotation: compose(rotate([0, 1, 0], 22.5), rotate([1, 0, 0], -90))
+    scale [0.9, 0.9, 0.03]
+    profile {
+      kind: "Polygon"
+      sides: 8
+    }
+  }
+
+  // The skirt: a teal frustum clad in cream plates, with buttresses at the diagonals, an access hatch at the back and
+  // the coral collar studded with brass bolts.
+  shape Prism "sentinel-skirt" {
+    material: tideStructureTeal
+    lift: "Revolve"
+    position [0, 0.74, 0]
+    scale [0.84, 0.5, 0]
+    taper: 0.76
+    group: tideStructureSentinelBase
+    piece {
+      layer: 2
+    }
+  }
+  shape Box "sentinel-plate" {
+    material: tideStructureCream
+    position [0, 0.7, -0.79]
+    rotation: rotate([1, 0, 0], tideStructureSentinelSlope)
+    scale [0.25, 0.38, 0.045]
+    chamfer: 0.025
+    domain [polar(count: 8, axis: Y, origin: [0, 0, 0])]
+    group: tideStructureSentinelBase
+    parent: "sentinel-skirt"
+  }
+  shape Box "sentinel-plate-stripe" {
+    material: tideStructureCoral
+    position [0, 0.98, -0.75]
+    rotation: rotate([1, 0, 0], tideStructureSentinelSlope)
+    scale [0.26, 0.04, 0.05]
+    domain [polar(count: 8, axis: Y, origin: [0, 0, 0])]
+    group: tideStructureSentinelBase
+    parent: "sentinel-skirt"
+  }
+  shape Prism "sentinel-buttress" {
+    material: tideStructureTealDeep
+    position [-0.52, 0.48, -0.52]
+    rotation: rotate([0, 1, 0], 135)
+    scale [0.24, 0.24, 0.05]
+    taper: 0.25
+    domain [polar(count: 4, axis: Y, origin: [0, 0, 0])]
+    group: tideStructureSentinelBase
+    parent: "sentinel-skirt"
+  }
+  shape Box "sentinel-hatch" {
+    material: tideStructureSteel
+    position [0, 0.62, 0.83]
+    rotation: rotate([1, 0, 0], 0 - tideStructureSentinelSlope)
+    scale [0.16, 0.24, 0.03]
+    chamfer: 0.015
+    group: tideStructureSentinelBase
+    parent: "sentinel-skirt"
+  }
+  shape Cylinder "sentinel-collar" {
+    material: tideStructureCoral
+    position [0, 1.22, 0]
+    scale [0.68, 0.07, 0.68]
+    rounding: 0.02
+    group: tideStructureSentinelBase
+    parent: "sentinel-skirt"
+  }
+  shape Sphere "sentinel-bolt" {
+    material: tideStructureBrass
+    position [0, 1.22, -0.69]
+    scale [0.035, 0.035, 0.035]
+    domain [polar(count: 16, axis: Y, origin: [0, 0, 0])]
+    group: tideStructureSentinelBase
+    parent: "sentinel-skirt"
+  }
+
+  // The bearing ring and the head that turns on it.
+  shape Cylinder "sentinel-ring" {
+    material: tideStructureSteel
+    position [0, 1.35, 0]
+    scale [0.56, 0.07, 0.56]
+    rounding: 0.02
+    group: tideStructureSentinelRing
+    parent: "sentinel-skirt"
+    piece {
+      layer: 1
+    }
+  }
+  shape Superellipsoid "sentinel-head" {
+    material: tideStructureCream
+    position [0, 1.76, 0.05]
+    scale [0.6, 0.38, 0.66]
+    exponent: 3.2
+    group: tideStructureSentinelHead
+    parent: "sentinel-ring"
+    swings [swing("aim", [0, 1, 0], 1, [0, 0, 0]) with { wave: "linear" }]
+  }
+  shape Superellipsoid "sentinel-head-band" {
+    material: tideStructureOchre
+    position [0, 1.66, 0.05]
+    scale [0.618, 0.075, 0.678]
+    exponent: 3.2
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Box "sentinel-brow" {
+    material: tideStructureTealDeep
+    position [0, 1.98, -0.42]
+    rotation: rotate([1, 0, 0], -14)
+    scale [0.44, 0.08, 0.18]
+    rounding: 0.06
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Box "sentinel-cheek" {
+    material: tideStructureTeal
+    position [0.6, 1.8, -0.18]
+    scale [0.04, 0.15, 0.26]
+    rounding: 0.03
+    domain [tideStructureMirrorX]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Box "sentinel-vent" {
+    material: tideStructureSteel
+    position [0, 1.8, 0.71]
+    scale [0.3, 0.02, 0.02]
+    domain [repeat(spacing: [1, 0.07, 1], start: [0, -2, 0], stop: [0, 2, 0], origin: [0, 1.8, 0])]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-top-hatch" {
+    material: tideStructureSteel
+    position [0.12, 2.13, 0.18]
+    scale [0.17, 0.03, 0.17]
+    rounding: 0.012
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Box "sentinel-top-hatch-grip" {
+    material: tideStructureBrass
+    position [0.12, 2.18, 0.18]
+    scale [0.08, 0.02, 0.02]
+    rounding: 0.012
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-whip" {
+    material: tideStructureSteel
+    position [-0.34, 2.45, 0.42]
+    scale [0.016, 0.36, 0.016]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Sphere "sentinel-whip-tip" {
+    material: tideStructureCoral
+    position [-0.34, 2.82, 0.42]
+    scale [0.035, 0.035, 0.035]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-whip-foot" {
+    material: tideStructureTealDeep
+    position [-0.34, 2.1, 0.42]
+    scale [0.06, 0.05, 0.06]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+
+  // The guns: the mantlet, two barrels with cream sleeves, brass bands and coral muzzles bored open, and a coral sling
+  // limb arching from the mantlet's top to each muzzle.
+  shape Box "sentinel-mantlet" {
+    material: tideStructureTeal
+    position [0, 1.74, -0.6]
+    scale [0.5, 0.2, 0.13]
+    rounding: 0.07
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-barrel" {
+    material: tideStructureTealDeep
+    position [0.27, 1.74, -1.12]
+    rotation: tideStructureAcrossZ
+    scale [0.08, 0.5, 0.08]
+    domain [tideStructureMirrorX]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-sleeve" {
+    material: tideStructureCream
+    position [0.27, 1.74, -0.8]
+    rotation: tideStructureAcrossZ
+    scale [0.12, 0.12, 0.12]
+    rounding: 0.03
+    domain [tideStructureMirrorX]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-band" {
+    material: tideStructureBrass
+    position [0.27, 1.74, -1.02]
+    rotation: tideStructureAcrossZ
+    scale [0.096, 0.025, 0.096]
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [1, 1, 0.18], start: [0, 0, -1], stop: [0, 0, 0], origin: [0, 0, -1.02])
+    ]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-muzzle" {
+    material: tideStructureCoral
+    position [0.27, 1.74, -1.56]
+    rotation: tideStructureAcrossZ
+    scale [0.12, 0.075, 0.12]
+    rounding: 0.025
+    domain [tideStructureMirrorX]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  shape Cylinder "sentinel-bore" {
+    blend: Subtraction
+    material: tideStructureRubber
+    position [0.27, 1.74, -1.62]
+    rotation: tideStructureAcrossZ
+    scale [0.055, 0.1, 0.055]
+    domain [tideStructureMirrorX]
+    group: tideStructureSentinelHead
+    parent: "sentinel-head"
+  }
+  for side in [-1, 1] {
+    shape Sweep $"sentinel-sling-{(side < 0) ? "left" : "right"}" {
+      material: tideStructureCoral
+      position [0.27 * side, 1.9, -0.66]
+      group: tideStructureSentinelHead
+      parent: "sentinel-head"
+      curve {
+        a [0, 0, 0]
+        b [0, 0.3, -0.45]
+        c [0, -0.04, -0.88]
+        radiusStart: 0.035
+        radiusEnd: 0.03
+      }
+    }
+  }
+
+  // The ammunition drum on the head's right, ribbed and capped in brass, its chute feeding the right gun's breech.
+  shape Cylinder "sentinel-drum" {
+    material: tideStructureOchre
+    position: tideStructureSentinelDrumAt
+    rotation: tideStructureAcrossX
+    scale [0.26, 0.12, 0.26]
+    rounding: 0.03
+    group: tideStructureSentinelDrum
+    parent: "sentinel-head"
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.6
+    }
+  }
+  shape Cylinder "sentinel-drum-rib" {
+    material: tideStructureTealDeep
+    position: tideStructureSentinelDrumAt + [0.09, 0, 0]
+    rotation: tideStructureAcrossX
+    scale [0.275, 0.018, 0.275]
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureSentinelDrumAt[0])]
+    group: tideStructureSentinelDrum
+    parent: "sentinel-drum"
+  }
+  shape Cylinder "sentinel-drum-cap" {
+    material: tideStructureBrass
+    position: tideStructureSentinelDrumAt + [0.13, 0, 0]
+    rotation: tideStructureAcrossX
+    scale [0.09, 0.025, 0.09]
+    rounding: 0.01
+    group: tideStructureSentinelDrum
+    parent: "sentinel-drum"
+  }
+  shape Sweep "sentinel-chute" {
+    material: tideStructureTealDeep
+    position: tideStructureSentinelDrumAt + [-0.08, -0.12, -0.2]
+    group: tideStructureSentinelDrum
+    parent: "sentinel-drum"
+    curve {
+      a [0, 0, 0]
+      b [-0.02, -0.12, -0.3]
+      c [-0.3, -0.08, -0.62]
+      radiusStart: 0.06
+      radiusEnd: 0.05
+    }
+  }
+
+  // The sensor eye: a teal dome with a lit coral lens in a brass rim, sweeping either way of the guns on the clock.
+  shape Superellipsoid "sentinel-eye-housing" {
+    material: tideStructureTeal
+    position: tideStructureSentinelEyeAt
+    scale [0.2, 0.16, 0.22]
+    exponent: 2.6
+    group: tideStructureSentinelEye
+    parent: "sentinel-head"
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.7
+    }
+    swings [swing("scan", [0, 1, 0], 0.4, tideStructureSentinelEyeAt)]
+  }
+  shape Cylinder "sentinel-eye-rim" {
+    material: tideStructureBrass
+    position: tideStructureSentinelEyeAt + [0, 0.01, -0.2]
+    rotation: tideStructureAcrossZ
+    scale [0.115, 0.03, 0.115]
+    group: tideStructureSentinelEye
+    parent: "sentinel-eye-housing"
+  }
+  shape Cylinder "sentinel-eye" {
+    material: tideStructureEye
+    position: tideStructureSentinelEyeAt + [0, 0.01, -0.225]
+    rotation: tideStructureAcrossZ
+    scale [0.082, 0.02, 0.082]
+    group: tideStructureSentinelEye
+    parent: "sentinel-eye-housing"
+  }
+
+  volumes [
+    tideStructureSmoke([0.35, 1.3, 0.35], null, 51, height: 2.2, width: 0.22)
+    tideStructureFire([0.35, 1.3, 0.35], null, 52, height: 0.7, width: 0.14)
+  ]
+}
+
+// ---- The depot ----
+
+// The amber refinery, 6 x 4 m and 5 m to its chimney's lip: on a stone slab, the docking bay on the left, a cream hall
+// under an ochre barrel vault with a lit skylight, framed front and back by teal arch bands, its harvester mouth (2.4 m
+// wide, 2.1 m tall) open to -Z between hazard-striped teal posts, with guide rails, coral bumpers and the hopper grate
+// on its floor; on the right the smelter, a cream furnace block with a glowing furnace port and a flywheel on its flank,
+// carrying the glass vat of molten amber, which glows with the stock, a covered conveyor climbing from the bay to the
+// vat's lid, and the teal chimney, whose smoke rides the work; and before it all, the ingot bin, whose three layers of
+// amber ingots rise out of it as the stock fills. Pieces: the bay and the smelter (2) land first, then the vat, the
+// conveyor and the bin (1), and the chimney (0) last; the chimney comes off at three quarters of the damage.
+let tideStructureDepotBay = 1
+let tideStructureDepotSmelter = 2
+let tideStructureDepotVat = 3
+let tideStructureDepotChimney = 4
+let tideStructureDepotConveyor = 5
+let tideStructureDepotBin = 6
+let tideStructureDepotFlywheel = 7
+let tideStructureDepotGlass = 8
+let tideStructureDepotStock = 9
+let tideStructureDepotBayX = -1.6
+let tideStructureDepotVatAt = [1.3, 2.72, 0.6]
+let tideStructureDepotChimneyAt = [2.35, 2.72, 1.45]
+let tideStructureDepotFlywheelAt = [2.95, 1.3, 0.35]
+let tideStructureDepotElevatorX = -0.025
+let tideStructureDepotDriveAt = [tideStructureDepotElevatorX, 4.78, -0.16]
+let tideStructureDepotDrive = 20
+
+template tideStructureDepot() {
+  drivers [
+    {
+      name: "belt"
+      signal: "time"
+      cadence: 2.4
+      when ["state.tideWork.$body"]
+      blendInSeconds: 0.6
+      blendOutSeconds: 1.2
+    }
+    for k in range(0, 3) {
+      {
+        name: $"stock-{k}"
+        signal: "state.tideLoad.$body"
+        cadence: pi / 2
+        when ["always"]
+        range [k / 3, (k + 1) / 3]
+      }
+    }
+  ]
+
+  shape Box "depot-slab" {
+    material: tideStructureStone
+    position [0, 0.1, 0]
+    scale [2.95, 0.1, 1.95]
+    chamfer: 0.04
+  }
+
+  // The docking bay.
+  shape Box "depot-bay" {
+    material: tideStructureCream
+    position [tideStructureDepotBayX, 1.6, 0.25]
+    scale [1.35, 1.4, 1.65]
+    rounding: 0.1
+    group: tideStructureDepotBay
+    piece {
+      layer: 2
+    }
+  }
+  shape Cylinder "depot-vault" {
+    material: tideStructureOchre
+    position [tideStructureDepotBayX, 3.0, 0.25]
+    rotation: tideStructureAcrossZ
+    scale [1.35, 1.635, 1.35]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-skylight" {
+    material: tideStructureWindow
+    position [tideStructureDepotBayX, 4.33, 0.25]
+    scale [0.26, 0.06, 1.5]
+    rounding: 0.04
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-skylight-bar" {
+    material: tideStructureTealDeep
+    position [tideStructureDepotBayX, 4.37, 0.25]
+    scale [0.3, 0.05, 0.04]
+    domain [repeat(spacing: [1, 1, 0.5], start: [0, 0, -3], stop: [0, 0, 3], origin: [0, 0, 0.25])]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  tideStructureArchWindow(
+    label: "depot-side-window",
+    at: [tideStructureDepotBayX - 1.35, 1.0, 0.25],
+    turn: rotate([0, 1, 0], 90),
+    half: 0.28,
+    rise: 1.3,
+    depth: 0.14,
+    domain: [repeat(spacing: [1, 1, 1.05], start: [0, 0, -1], stop: [0, 0, 1], origin: [0, 0, 0.25])],
+    group: tideStructureDepotBay,
+    parent: "depot-bay"
+  )
+  // The court's mark for amber over the mouth: an ingot on a cream roundel in a teal rim.
+  shape Cylinder "depot-roundel-rim" {
+    material: tideStructureTealDeep
+    position [tideStructureDepotBayX, 3.25, -1.4]
+    rotation: tideStructureAcrossZ
+    scale [0.42, 0.04, 0.42]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Cylinder "depot-roundel" {
+    material: tideStructureCream
+    position [tideStructureDepotBayX, 3.25, -1.43]
+    rotation: tideStructureAcrossZ
+    scale [0.34, 0.03, 0.34]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Prism "depot-roundel-ingot" {
+    material: tideStructureCoral
+    position [tideStructureDepotBayX, 3.22, -1.47]
+    scale [0.22, 0.1, 0.02]
+    taper: 0.7
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  tideStructureArchBand(
+    label: "depot-arch-front",
+    at: [tideStructureDepotBayX, 3.0, -1.43],
+    turn: [0, 0, 0, 1],
+    radius: 1.3,
+    foot: 2.8,
+    stroke: 0.12,
+    depth: 0.06,
+    material: tideStructureTealDeep,
+    group: tideStructureDepotBay,
+    parent: "depot-bay"
+  )
+  tideStructureArchBand(
+    label: "depot-arch-back",
+    at: [tideStructureDepotBayX, 3.0, 1.93],
+    turn: [0, 0, 0, 1],
+    radius: 1.3,
+    foot: 2.8,
+    stroke: 0.12,
+    depth: 0.06,
+    material: tideStructureTealDeep,
+    group: tideStructureDepotBay,
+    parent: "depot-bay"
+  )
+  shape Box "depot-bay-band" {
+    material: tideStructureOchre
+    position [tideStructureDepotBayX, 2.62, 0.25]
+    scale [1.37, 0.1, 1.67]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-bay-skirt" {
+    material: tideStructureTealDeep
+    position [tideStructureDepotBayX, 0.34, 0.25]
+    scale [1.38, 0.14, 1.68]
+    chamfer: 0.03
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  // The mouth follows the skirting, so it opens that too.
+  shape Box "depot-mouth" {
+    blend: Subtraction
+    material: tideStructureInterior
+    position [tideStructureDepotBayX, 1.25, -1.4]
+    scale [1.2, 1.05, 1.5]
+    rounding: 0.06
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  // The mouth's frame: teal posts striped in coral over a dark ground, a lintel with a lamp under its hood.
+  shape Box "depot-post" {
+    material: tideStructureTeal
+    position [tideStructureDepotBayX + 1.32, 1.33, -1.47]
+    scale [0.13, 1.13, 0.11]
+    chamfer: 0.03
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureDepotBayX)]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-post-ground" {
+    material: tideStructureHazard
+    position [tideStructureDepotBayX + 1.32, 1.15, -1.585]
+    scale [0.11, 0.85, 0.012]
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureDepotBayX)]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Prism "depot-post-stripe" {
+    material: tideStructureCoral
+    position [tideStructureDepotBayX + 1.32, 1.15, -1.6]
+    scale [0.11, 0.09, 0.012]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0
+      vertices [[-1, -1], [-1, -0.1], [1, 1], [1, 0.1]]
+    }
+    domain [
+      symmetry(normal: [1, 0, 0], offset: 0 - tideStructureDepotBayX)
+      repeat(spacing: [1, 0.28, 1], start: [0, -3, 0], stop: [0, 2, 0], origin: [0, 1.15, 0])
+    ]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-lintel" {
+    material: tideStructureTeal
+    position [tideStructureDepotBayX, 2.42, -1.47]
+    scale [1.45, 0.13, 0.12]
+    chamfer: 0.03
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-lamp-hood" {
+    material: tideStructureTealDeep
+    position [tideStructureDepotBayX, 2.62, -1.62]
+    scale [0.32, 0.05, 0.14]
+    rounding: 0.03
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-lamp" {
+    material: tideStructureLamp
+    position [tideStructureDepotBayX, 2.56, -1.62]
+    scale [0.26, 0.025, 0.09]
+    rounding: 0.02
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  // The bay's floor: guide rails ending in coral bumpers, the hopper grate and a few raw lumps on it, and a lit strip
+  // on the back wall.
+  shape Box "depot-rail" {
+    material: tideStructureSteel
+    position [tideStructureDepotBayX + 0.95, 0.28, -0.95]
+    scale [0.06, 0.08, 0.95]
+    rounding: 0.02
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureDepotBayX)]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-bumper" {
+    material: tideStructureCoral
+    position [tideStructureDepotBayX + 0.95, 0.32, 0.02]
+    scale [0.1, 0.12, 0.08]
+    rounding: 0.04
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureDepotBayX)]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-grate" {
+    material: tideStructureRubber
+    position [tideStructureDepotBayX, 0.215, -0.55]
+    scale [0.7, 0.02, 0.5]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  shape Box "depot-grate-bar" {
+    material: tideStructureSteel
+    position [tideStructureDepotBayX, 0.24, -0.55]
+    scale [0.72, 0.025, 0.03]
+    domain [repeat(spacing: [1, 1, 0.16], start: [0, 0, -3], stop: [0, 0, 3], origin: [0, 0, -0.55])]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+  for (lump, i) in [[-0.25, -0.4, 0.17], [0.2, -0.65, 0.13], [0.05, -0.2, 0.11]] {
+    shape Superellipsoid $"depot-lump-{i}" {
+      material: tideStructureIngot
+      position [tideStructureDepotBayX + lump[0], 0.24 + (lump[2] * 0.6), lump[1]]
+      rotation: rotate([0.3, 1, 0.2], 37 * (i + 1))
+      scale [lump[2], lump[2] * 0.75, lump[2] * 0.9]
+      exponent: 2.4
+      group: tideStructureDepotBay
+      parent: "depot-bay"
+    }
+  }
+  shape Box "depot-bay-strip" {
+    material: tideStructureLamp
+    position [tideStructureDepotBayX, 2.05, 0.08]
+    scale [0.9, 0.04, 0.02]
+    group: tideStructureDepotBay
+    parent: "depot-bay"
+  }
+
+  // The smelter block: cream on a deep teal skirt with an ochre band, a teal furnace door with its glowing port, side
+  // louvres, and the flywheel on its right flank.
+  shape Box "depot-smelter" {
+    material: tideStructureCream
+    position [1.55, 1.4, 0.65]
+    scale [1.35, 1.2, 1.25]
+    rounding: 0.14
+    group: tideStructureDepotSmelter
+    piece {
+      layer: 2
+    }
+  }
+  shape Box "depot-smelter-skirt" {
+    material: tideStructureTealDeep
+    position [1.55, 0.34, 0.65]
+    scale [1.38, 0.14, 1.28]
+    chamfer: 0.03
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Box "depot-smelter-band" {
+    material: tideStructureOchre
+    position [1.55, 2.1, 0.65]
+    scale [1.37, 0.12, 1.27]
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Box "depot-deck" {
+    material: tideStructureTealDeep
+    position [1.55, 2.66, 0.65]
+    scale [1.4, 0.07, 1.3]
+    chamfer: 0.03
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Box "depot-furnace-door" {
+    material: tideStructureTeal
+    position [1.0, 1.05, -0.62]
+    scale [0.5, 0.62, 0.05]
+    rounding: 0.04
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Cylinder "depot-furnace-rim" {
+    material: tideStructureBrass
+    position [1.0, 1.2, -0.68]
+    rotation: tideStructureAcrossZ
+    scale [0.24, 0.03, 0.24]
+    rounding: 0.012
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Cylinder "depot-furnace-port" {
+    material: tideStructureMolten
+    position [1.0, 1.2, -0.7]
+    rotation: tideStructureAcrossZ
+    scale [0.18, 0.025, 0.18]
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Box "depot-furnace-grille" {
+    material: tideStructureSteel
+    position [1.0, 0.7, -0.68]
+    scale [0.32, 0.02, 0.02]
+    domain [repeat(spacing: [1, 0.07, 1], start: [0, -1, 0], stop: [0, 1, 0], origin: [0, 0.7, 0])]
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Box "depot-louvre" {
+    material: tideStructureSteel
+    position [2.91, 1.45, 1.35]
+    scale [0.02, 0.025, 0.36]
+    domain [repeat(spacing: [1, 0.08, 1], start: [0, -2, 0], stop: [0, 2, 0], origin: [0, 1.45, 0])]
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Box "depot-motor" {
+    material: tideStructureTealDeep
+    position [2.84, 1.3, 0.35]
+    scale [0.1, 0.22, 0.22]
+    rounding: 0.04
+    group: tideStructureDepotSmelter
+    parent: "depot-smelter"
+  }
+  shape Cylinder "depot-flywheel" {
+    material: tideStructureTeal
+    position: tideStructureDepotFlywheelAt
+    rotation: tideStructureAcrossX
+    scale [0.52, 0.04, 0.52]
+    group: tideStructureDepotFlywheel
+    parent: "depot-smelter"
+    swings [swing("belt", [1, 0, 0], 1, tideStructureDepotFlywheelAt) with { wave: "linear" }]
+  }
+  shape Cylinder "depot-flywheel-eye" {
+    blend: Subtraction
+    material: tideStructureTealDeep
+    position: tideStructureDepotFlywheelAt
+    rotation: tideStructureAcrossX
+    scale [0.42, 0.08, 0.42]
+    group: tideStructureDepotFlywheel
+    parent: "depot-flywheel"
+  }
+  shape Box "depot-flywheel-spoke" {
+    material: tideStructureTeal
+    position: tideStructureDepotFlywheelAt + [0, 0.22, 0]
+    scale [0.03, 0.22, 0.04]
+    domain [polar(count: 6, axis: X, origin: tideStructureDepotFlywheelAt)]
+    group: tideStructureDepotFlywheel
+    parent: "depot-flywheel"
+  }
+  shape Cylinder "depot-flywheel-hub" {
+    material: tideStructureBrass
+    position: tideStructureDepotFlywheelAt + [0.02, 0, 0]
+    rotation: tideStructureAcrossX
+    scale [0.09, 0.06, 0.09]
+    rounding: 0.015
+    group: tideStructureDepotFlywheel
+    parent: "depot-flywheel"
+  }
+
+  // The vat: a teal foot ring, the glass drum with the molten amber in it, teal hoops and ribs, and a teal lid under a
+  // cream dome with a brass vent.
+  shape Cylinder "depot-vat-foot" {
+    material: tideStructureTealDeep
+    position: tideStructureDepotVatAt + [0, 0.1, 0]
+    scale [0.95, 0.1, 0.95]
+    rounding: 0.03
+    group: tideStructureDepotVat
+    parent: "depot-smelter"
+    piece {
+      layer: 1
+    }
+  }
+  shape Cylinder "depot-molten" {
+    material: tideStructureMolten
+    position: tideStructureDepotVatAt + [0, 0.6, 0]
+    scale [0.8, 0.42, 0.8]
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+  shape Cylinder "depot-vat-glass" {
+    material: tideStructureGlass
+    position: tideStructureDepotVatAt + [0, 0.74, 0]
+    scale [0.85, 0.56, 0.85]
+    group: tideStructureDepotGlass
+    parent: "depot-vat-foot"
+  }
+  shape Cylinder "depot-vat-hoop" {
+    material: tideStructureTeal
+    position: tideStructureDepotVatAt + [0, 0.42, 0]
+    scale [0.88, 0.04, 0.88]
+    domain [
+      repeat(spacing: [1, 0.66, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: tideStructureDepotVatAt + [0, 0.42, 0])
+    ]
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+  shape Box "depot-vat-rib" {
+    material: tideStructureTealDeep
+    position: tideStructureDepotVatAt + [0, 0.74, -0.87]
+    scale [0.045, 0.56, 0.04]
+    domain [polar(count: 6, axis: Y, origin: tideStructureDepotVatAt)]
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+  shape Cylinder "depot-vat-lid" {
+    material: tideStructureTeal
+    position: tideStructureDepotVatAt + [0, 1.36, 0]
+    scale [0.93, 0.07, 0.93]
+    rounding: 0.03
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+  shape Superellipsoid "depot-vat-dome" {
+    material: tideStructureCream
+    position: tideStructureDepotVatAt + [0, 1.43, 0]
+    scale [0.66, 0.26, 0.66]
+    exponent: 2.2
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+  shape Cylinder "depot-vat-vent" {
+    material: tideStructureBrass
+    position: tideStructureDepotVatAt + [0, 1.72, 0]
+    scale [0.1, 0.08, 0.1]
+    rounding: 0.03
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+  // The tap: a teal spout from the vat's foot down the smelter's face to the bin.
+  shape Sweep "depot-spout" {
+    material: tideStructureTealDeep
+    position: tideStructureDepotVatAt + [0.1, 0.2, -0.85]
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+    curve {
+      a [0, 0, 0]
+      b [0, 0, -0.5]
+      c [0, -0.55, -0.6]
+      radiusStart: 0.08
+      radiusEnd: 0.07
+    }
+  }
+  shape Cylinder "depot-spout-glow" {
+    material: tideStructureMolten
+    position: tideStructureDepotVatAt + [0.1, -0.4, -1.45]
+    scale [0.05, 0.08, 0.05]
+    group: tideStructureDepotVat
+    parent: "depot-vat-foot"
+  }
+
+  // The bucket elevator that lifts the raw amber from the bay's hopper to the vat: a teal shaft standing between the
+  // bay and the smelter, a slot down its front where coral buckets show, a cream head house whose drive wheel turns
+  // while the depot works, and a chute from the head to the vat's lid.
+  shape Box "depot-elevator" {
+    material: tideStructureTeal
+    position [tideStructureDepotElevatorX, 2.4, 0.25]
+    scale [0.2, 2.2, 0.3]
+    chamfer: 0.03
+    group: tideStructureDepotConveyor
+    parent: "depot-smelter"
+    piece {
+      layer: 1
+    }
+  }
+  shape Box "depot-elevator-slot" {
+    blend: Subtraction
+    material: tideStructureInterior
+    position [tideStructureDepotElevatorX, 2.3, -0.05]
+    scale [0.09, 1.85, 0.06]
+    group: tideStructureDepotConveyor
+    parent: "depot-elevator"
+  }
+  shape Box "depot-bucket" {
+    material: tideStructureCoral
+    position [tideStructureDepotElevatorX, 1.0, -0.02]
+    scale [0.07, 0.06, 0.04]
+    chamfer: 0.015
+    domain [repeat(spacing: [1, 0.3, 1], start: [0, 0, 0], stop: [0, 9, 0], origin: [0, 0.75, 0])]
+    group: tideStructureDepotConveyor
+    parent: "depot-elevator"
+  }
+  shape Box "depot-elevator-band" {
+    material: tideStructureTealDeep
+    position [tideStructureDepotElevatorX, 1.2, 0.25]
+    scale [0.215, 0.04, 0.315]
+    domain [repeat(spacing: [1, 1.1, 1], start: [0, 0, 0], stop: [0, 2, 0], origin: [0, 1.2, 0])]
+    group: tideStructureDepotConveyor
+    parent: "depot-elevator"
+  }
+  shape Box "depot-elevator-head" {
+    material: tideStructureCream
+    position [tideStructureDepotElevatorX, 4.78, 0.25]
+    scale [0.3, 0.22, 0.38]
+    rounding: 0.07
+    group: tideStructureDepotConveyor
+    parent: "depot-elevator"
+  }
+  shape Box "depot-elevator-cap" {
+    material: tideStructureCoral
+    position [tideStructureDepotElevatorX, 5.02, 0.25]
+    scale [0.33, 0.035, 0.41]
+    rounding: 0.02
+    group: tideStructureDepotConveyor
+    parent: "depot-elevator"
+  }
+  shape Sweep "depot-chute" {
+    material: tideStructureTealDeep
+    position [tideStructureDepotElevatorX + 0.25, 4.7, 0.3]
+    group: tideStructureDepotConveyor
+    parent: "depot-elevator"
+    curve {
+      a [0, 0, 0]
+      b [0.4, 0, 0.05]
+      c [0.62, -0.5, 0.15]
+      radiusStart: 0.08
+      radiusEnd: 0.07
+    }
+  }
+  shape Cylinder "depot-drive" {
+    material: tideStructureOchre
+    position: tideStructureDepotDriveAt
+    rotation: tideStructureAcrossZ
+    scale [0.16, 0.03, 0.16]
+    group: tideStructureDepotDrive
+    parent: "depot-elevator"
+    swings [swing("belt", [0, 0, -1], 1, tideStructureDepotDriveAt) with { wave: "linear" }]
+  }
+  shape Box "depot-drive-spoke" {
+    material: tideStructureTealDeep
+    position: tideStructureDepotDriveAt + [0, 0.08, -0.03]
+    scale [0.022, 0.08, 0.015]
+    domain [polar(count: 5, axis: Z, origin: tideStructureDepotDriveAt)]
+    group: tideStructureDepotDrive
+    parent: "depot-drive"
+  }
+
+  // The chimney: a teal stack on a square foot, banded in cream, under a coral lip with its bore open.
+  shape Box "depot-chimney-foot" {
+    material: tideStructureCream
+    position: tideStructureDepotChimneyAt + [0, 0.2, 0]
+    scale [0.38, 0.2, 0.38]
+    rounding: 0.05
+    group: tideStructureDepotChimney
+    parent: "depot-smelter"
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.75
+    }
+  }
+  shape Cylinder "depot-chimney" {
+    material: tideStructureTeal
+    position: tideStructureDepotChimneyAt + [0, 1.1, 0]
+    scale [0.27, 1.1, 0.27]
+    group: tideStructureDepotChimney
+    parent: "depot-chimney-foot"
+  }
+  shape Cylinder "depot-chimney-band" {
+    material: tideStructureCream
+    position: tideStructureDepotChimneyAt + [0, 0.9, 0]
+    scale [0.29, 0.06, 0.29]
+    domain [
+      repeat(spacing: [1, 0.6, 1], start: [0, 0, 0], stop: [0, 2, 0], origin: tideStructureDepotChimneyAt + [0, 0.9, 0])
+    ]
+    group: tideStructureDepotChimney
+    parent: "depot-chimney-foot"
+  }
+  shape Cylinder "depot-chimney-lip" {
+    material: tideStructureCoral
+    position: tideStructureDepotChimneyAt + [0, 2.2, 0]
+    scale [0.34, 0.08, 0.34]
+    rounding: 0.03
+    group: tideStructureDepotChimney
+    parent: "depot-chimney-foot"
+  }
+  shape Cylinder "depot-chimney-bore" {
+    blend: Subtraction
+    material: tideStructureRubber
+    position: tideStructureDepotChimneyAt + [0, 2.25, 0]
+    scale [0.2, 0.2, 0.2]
+    group: tideStructureDepotChimney
+    parent: "depot-chimney-foot"
+  }
+
+  // The ingot bin: a deep teal crate before the smelter, and three layers of amber ingots that rise out of the slab
+  // into it as the stock fills, a layer for each third.
+  shape Box "depot-bin" {
+    material: tideStructureTealDeep
+    position [1.5, 0.33, -1.33]
+    scale [0.98, 0.13, 0.55]
+    chamfer: 0.025
+    group: tideStructureDepotBin
+    parent: "depot-smelter"
+    piece {
+      layer: 1
+    }
+  }
+  shape Box "depot-bin-well" {
+    blend: Subtraction
+    material: tideStructureInterior
+    position [1.5, 0.55, -1.33]
+    scale [0.9, 0.3, 0.47]
+    group: tideStructureDepotBin
+    parent: "depot-bin"
+  }
+  shape Box "depot-bin-rim" {
+    material: tideStructureCoral
+    position [1.5, 0.47, -1.82]
+    scale [0.98, 0.025, 0.06]
+    group: tideStructureDepotBin
+    parent: "depot-bin"
+  }
+  // Each layer's lead ingot carries the layer's slide, and the rest of the layer, a fold, rides it.
+  for k in range(0, 3) {
+    shape Prism $"depot-ingot-{k}" {
+      material: tideStructureIngot
+      position [1.5 + (0.12 * (k % 2)), 0.32 + (0.125 * k), -1.33]
+      scale [0.25, 0.06, 0.1]
+      taper: 0.78
+      group: tideStructureDepotStock + k
+      parent: "depot-bin"
+      slides [
+        { driver: $"stock-{k}", axis [0, 1, 0], amplitude: 0.22 + (0.125 * k), phase: 0 - (pi / 2) }
+      ]
+    }
+    shape Prism $"depot-ingots-{k}" {
+      material: tideStructureIngot
+      position [1.5 + (0.12 * (k % 2)), 0.32 + (0.125 * k), -1.33]
+      scale [0.25, 0.06, 0.1]
+      taper: 0.78
+      domain [
+        repeat(
+          spacing: [0.56, 1, 0.3],
+          start: [-1, 0, -1],
+          stop: [((k % 2) == 0) ? 1 : 0, 0, 1],
+          origin: [1.5 + (0.12 * (k % 2)), 0, -1.33]
+        )
+      ]
+      group: tideStructureDepotStock + k
+      parent: $"depot-ingot-{k}"
+    }
+  }
+
+  volumes [
+    tideStructureSmoke([-2.2, 4.0, 1.2], null, 31)
+    tideStructureFire([-2.2, 4.0, 1.2], null, 32)
+    {
+      kind: "flow"
+      position: tideStructureDepotChimneyAt + [0, 3.6, 0]
+      rotation [0, 0, 1, 0]
+      halfExtent [0.9, 1.3, 0.9]
+      axis: 2.6
+      width: 0.2
+      spread: 4
+      fade: 1.3
+      noiseScale: 0.18
+      noiseDepth: 0.75
+      speed: 0.9
+      seed: 33
+      steps: 24
+      intensity: 120
+      extinction: 1.6
+      scatter: 0.8
+      intensityLane: tideStructureWorkLane
+      ramp [
+        { density: 0, color: "#8C8580" }
+        { density: 1, color: "#E6E0D8" }
+      ]
+    }
+  ]
+}
+
+// ---- The tide mill ----
+
+// The court's power, 4 x 4 m and 5.6 m to its mast's beacon: on the left a stone race running front to back, its water
+// let in under a teal sluice gate and foaming where the big undershot wheel (2.6 m across, twelve paddles between two
+// teal rims on six-spoked hubs) dips into it, the wheel turning continuously on teal stands; on the right the turbine
+// housing, a cream drum on a teal bed with teal cooling fins, ochre end caps and a band that glows with the charge;
+// behind it the cream switch house, from whose roof the cable mast carries its insulators and two cables down to the
+// housing's junction box; and at the front right the charge gauge, a glass tube whose five glowing segments rise out of
+// its foot as the charge fills. Pieces: the housing and switch house (2) land first, then the wheel and the gauge (1),
+// and the mast (0) last; the mast comes off at seven tenths of the damage.
+let tideStructureMillWheel = 1
+let tideStructureMillHousing = 2
+let tideStructureMillHouse = 3
+let tideStructureMillMast = 4
+let tideStructureMillGauge = 5
+let tideStructureMillGaugeGlass = 6
+let tideStructureMillCharge = 7
+let tideStructureMillRaceX = -1.3
+let tideStructureMillAxis = [tideStructureMillRaceX, 1.36, -0.2]
+let tideStructureMillWheelRadius = 1.3
+let tideStructureMillDrumAt = [0.55, 1.25, -0.2]
+let tideStructureMillMastAt = [1.4, 2.43, 1.5]
+let tideStructureMillGaugeAt = [1.5, 0.2, -1.5]
+let tideStructureMillJunction = [0.55, 2.2, -0.2]
+
+template tideStructureMill() {
+  drivers [
+    { name: "wheel", signal: "time", cadence: 0.55 }
+    for k in range(0, 5) {
+      {
+        name: $"charge-{k}"
+        signal: "state.tideLoad.$body"
+        cadence: pi / 2
+        when ["always"]
+        range [k / 5, (k + 1) / 5]
+      }
+    }
+  ]
+
+  // The race: a stone floor and walls, the water in it, foam where the wheel churns it, and the sluice gate.
+  shape Box "mill-slab" {
+    material: tideStructureStone
+    position [0.65, 0.1, 0]
+    scale [1.3, 0.1, 1.95]
+    chamfer: 0.04
+  }
+  shape Box "mill-race-floor" {
+    material: tideStructureStoneDark
+    position [tideStructureMillRaceX, 0.04, 0]
+    scale [0.66, 0.04, 1.95]
+  }
+  shape Box "mill-race-wall" {
+    material: tideStructureStone
+    position [tideStructureMillRaceX + 0.65, 0.3, 0]
+    scale [0.1, 0.3, 1.95]
+    chamfer: 0.03
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)]
+  }
+  shape Box "mill-race-coping" {
+    material: tideStructureStoneDark
+    position [tideStructureMillRaceX + 0.65, 0.62, 0]
+    scale [0.13, 0.03, 1.96]
+    chamfer: 0.015
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)]
+  }
+  shape Box "mill-water" {
+    material: tideStructureWater
+    position [tideStructureMillRaceX, 0.2, 0]
+    scale [0.56, 0.14, 1.95]
+  }
+  for (foam, i) in [[0.12, 1.2, 0.2], [-0.2, 1.45, 0.16], [0.22, 1.72, 0.13], [-0.1, 1.85, 0.1], [-0.05, -1.25, 0.12]] {
+    shape Superellipsoid $"mill-foam-{i}" {
+      material: tideStructureFoam
+      position [tideStructureMillRaceX + foam[0], 0.35, foam[1]]
+      scale [foam[2], 0.05, foam[2] * 1.3]
+      exponent: 2.2
+    }
+  }
+  shape Box "mill-sluice-post" {
+    material: tideStructureTeal
+    position [tideStructureMillRaceX + 0.65, 1.0, -1.75]
+    scale [0.09, 0.4, 0.09]
+    chamfer: 0.02
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)]
+  }
+  shape Box "mill-sluice-beam" {
+    material: tideStructureTealDeep
+    position [tideStructureMillRaceX, 1.42, -1.75]
+    scale [0.78, 0.07, 0.1]
+    chamfer: 0.02
+  }
+  shape Box "mill-sluice-gate" {
+    material: tideStructureOchre
+    position [tideStructureMillRaceX, 0.95, -1.75]
+    scale [0.55, 0.22, 0.04]
+    chamfer: 0.015
+  }
+  shape Cylinder "mill-sluice-wheel" {
+    material: tideStructureCoral
+    position [tideStructureMillRaceX, 1.62, -1.75]
+    rotation: tideStructureAcrossZ
+    scale [0.16, 0.02, 0.16]
+    rounding: 0.01
+  }
+
+  // The wheel on its stands: an ochre hub on a steel axle, two teal rims, six spokes a side and twelve paddles.
+  shape Box "mill-stand" {
+    material: tideStructureTealDeep
+    position [tideStructureMillRaceX + 0.65, 1.02, tideStructureMillAxis[2]]
+    scale [0.08, 0.42, 0.14]
+    chamfer: 0.02
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)]
+  }
+  shape Cylinder "mill-bearing" {
+    material: tideStructureBrass
+    position [tideStructureMillRaceX + 0.65, tideStructureMillAxis[1], tideStructureMillAxis[2]]
+    rotation: tideStructureAcrossX
+    scale [0.12, 0.1, 0.12]
+    rounding: 0.02
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)]
+  }
+  shape Cylinder "mill-axle" {
+    material: tideStructureSteel
+    position [-0.65, tideStructureMillAxis[1], tideStructureMillAxis[2]]
+    rotation: tideStructureAcrossX
+    scale [0.07, 0.85, 0.07]
+  }
+  shape Cylinder "mill-hub" {
+    material: tideStructureOchre
+    position: tideStructureMillAxis
+    rotation: tideStructureAcrossX
+    scale [0.2, 0.48, 0.2]
+    rounding: 0.04
+    group: tideStructureMillWheel
+    piece {
+      layer: 1
+    }
+    swings [swing("wheel", [-1, 0, 0], 1, tideStructureMillAxis) with { wave: "linear" }]
+  }
+  shape Cylinder "mill-rim" {
+    material: tideStructureTeal
+    position: tideStructureMillAxis + [0.42, 0, 0]
+    rotation: tideStructureAcrossX
+    scale [tideStructureMillWheelRadius, 0.045, tideStructureMillWheelRadius]
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)]
+    group: tideStructureMillWheel
+    parent: "mill-hub"
+  }
+  shape Cylinder "mill-rim-eye" {
+    blend: Subtraction
+    material: tideStructureTealDeep
+    position: tideStructureMillAxis
+    rotation: tideStructureAcrossX
+    scale [tideStructureMillWheelRadius - 0.14, 0.6, tideStructureMillWheelRadius - 0.14]
+    group: tideStructureMillWheel
+    parent: "mill-hub"
+  }
+  shape Box "mill-spoke" {
+    material: tideStructureTealDeep
+    position: tideStructureMillAxis + [0.42, 0.62, 0]
+    scale [0.035, 0.52, 0.05]
+    domain [
+      symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillRaceX)
+      polar(count: 6, axis: X, origin: tideStructureMillAxis)
+    ]
+    group: tideStructureMillWheel
+    parent: "mill-hub"
+  }
+  shape Box "mill-paddle" {
+    material: tideStructureCream
+    position: tideStructureMillAxis + [0, tideStructureMillWheelRadius - 0.24, 0]
+    scale [0.44, 0.24, 0.035]
+    chamfer: 0.012
+    domain [polar(count: 12, axis: X, origin: tideStructureMillAxis)]
+    group: tideStructureMillWheel
+    parent: "mill-hub"
+  }
+  shape Box "mill-paddle-edge" {
+    material: tideStructureCoral
+    position: tideStructureMillAxis + [0, tideStructureMillWheelRadius - 0.03, 0]
+    scale [0.445, 0.03, 0.045]
+    domain [polar(count: 12, axis: X, origin: tideStructureMillAxis)]
+    group: tideStructureMillWheel
+    parent: "mill-hub"
+  }
+
+  // The turbine housing: a teal bed and saddles, the cream drum with its fins, ochre end caps, the charge band and the
+  // junction box on top.
+  shape Box "mill-bed" {
+    material: tideStructureTealDeep
+    position [0.7, 0.33, tideStructureMillDrumAt[2]]
+    scale [1.05, 0.13, 0.85]
+    chamfer: 0.03
+    group: tideStructureMillHousing
+    piece {
+      layer: 2
+    }
+  }
+  shape Box "mill-saddle" {
+    material: tideStructureTeal
+    position [0.0, 0.6, tideStructureMillDrumAt[2]]
+    scale [0.12, 0.2, 0.62]
+    chamfer: 0.03
+    domain [repeat(spacing: [1.1, 1, 1], start: [0, 0, 0], stop: [1, 0, 0], origin: [0.0, 0, 0])]
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+  shape Cylinder "mill-drum" {
+    material: tideStructureCream
+    position: tideStructureMillDrumAt
+    rotation: tideStructureAcrossX
+    scale [0.78, 0.75, 0.78]
+    rounding: 0.05
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+  shape Cylinder "mill-fin" {
+    material: tideStructureTeal
+    position: tideStructureMillDrumAt + [0.08, 0, 0]
+    rotation: tideStructureAcrossX
+    scale [0.88, 0.022, 0.88]
+    domain [
+      repeat(spacing: [0.16, 1, 1], start: [-4, 0, 0], stop: [3, 0, 0], origin: tideStructureMillDrumAt + [0.08, 0, 0])
+    ]
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+  shape Cylinder "mill-charge-band" {
+    material: tideStructureCharge
+    position: tideStructureMillDrumAt
+    rotation: tideStructureAcrossX
+    scale [0.84, 0.05, 0.84]
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+  shape Superellipsoid "mill-end-cap" {
+    material: tideStructureOchre
+    position: tideStructureMillDrumAt + [0.76, 0, 0]
+    scale [0.24, 0.66, 0.66]
+    exponent: 2.4
+    domain [symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillDrumAt[0])]
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+  shape Box "mill-junction" {
+    material: tideStructureSteel
+    position: tideStructureMillJunction
+    scale [0.26, 0.12, 0.2]
+    chamfer: 0.02
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+  shape Cylinder "mill-junction-insulator" {
+    material: tideStructureFoam
+    position: tideStructureMillJunction + [0.15, 0.2, 0]
+    scale [0.05, 0.03, 0.05]
+    domain [
+      symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillJunction[0])
+      repeat(spacing: [1, 0.06, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: tideStructureMillJunction + [0, 0.2, 0])
+    ]
+    group: tideStructureMillHousing
+    parent: "mill-bed"
+  }
+
+  // The switch house: cream under an ochre roof slab, a lit arched window on its right and a teal door at its back.
+  shape Box "mill-house" {
+    material: tideStructureCream
+    position [0.95, 1.25, 1.425]
+    scale [0.95, 1.05, 0.475]
+    rounding: 0.1
+    group: tideStructureMillHouse
+    piece {
+      layer: 2
+    }
+  }
+  tideStructureArchWindow(
+    label: "mill-house-window",
+    at: [1.9, 0.9, 1.425],
+    turn: rotate([0, 1, 0], -90),
+    half: 0.24,
+    rise: 1.0,
+    depth: 0.12,
+    domain: [],
+    group: tideStructureMillHouse,
+    parent: "mill-house"
+  )
+  shape Box "mill-house-band" {
+    material: tideStructureOchre
+    position [0.95, 1.95, 1.425]
+    scale [0.97, 0.08, 0.495]
+    group: tideStructureMillHouse
+    parent: "mill-house"
+  }
+  shape Box "mill-house-roof" {
+    material: tideStructureTealDeep
+    position [0.95, 2.36, 1.425]
+    scale [1.0, 0.07, 0.53]
+    chamfer: 0.025
+    group: tideStructureMillHouse
+    parent: "mill-house"
+  }
+  shape Box "mill-house-door" {
+    material: tideStructureTeal
+    position [0.55, 0.95, 1.91]
+    scale [0.32, 0.72, 0.03]
+    rounding: 0.03
+    group: tideStructureMillHouse
+    parent: "mill-house"
+  }
+  shape Box "mill-house-vent" {
+    material: tideStructureSteel
+    position [1.35, 1.4, 1.91]
+    scale [0.25, 0.02, 0.02]
+    domain [repeat(spacing: [1, 0.07, 1], start: [0, -2, 0], stop: [0, 2, 0], origin: [0, 1.4, 0])]
+    group: tideStructureMillHouse
+    parent: "mill-house"
+  }
+
+  // The cable mast: a teal pole with two cross-arms, cream insulator stacks at their ends, the cables slung from them
+  // to the junction box, and a coral beacon at the top.
+  shape Cylinder "mill-mast" {
+    material: tideStructureTeal
+    position: tideStructureMillMastAt + [0, 1.5, 0]
+    scale [0.08, 1.5, 0.08]
+    group: tideStructureMillMast
+    parent: "mill-house"
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.7
+    }
+  }
+  shape Box "mill-mast-foot" {
+    material: tideStructureTealDeep
+    position: tideStructureMillMastAt + [0, 0.08, 0]
+    scale [0.2, 0.08, 0.2]
+    chamfer: 0.02
+    group: tideStructureMillMast
+    parent: "mill-mast"
+  }
+  shape Box "mill-mast-arm" {
+    material: tideStructureTealDeep
+    position: tideStructureMillMastAt + [0, 2.2, 0]
+    scale [0.62, 0.035, 0.045]
+    domain [
+      repeat(spacing: [1, 0.55, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: tideStructureMillMastAt + [0, 2.2, 0])
+    ]
+    group: tideStructureMillMast
+    parent: "mill-mast"
+  }
+  shape Cylinder "mill-insulator" {
+    material: tideStructureFoam
+    position: tideStructureMillMastAt + [0.55, 2.12, 0]
+    scale [0.055, 0.022, 0.055]
+    domain [
+      symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillMastAt[0])
+      repeat(spacing: [1, 0.055, 1], start: [0, -1, 0], stop: [0, 0, 0], origin: tideStructureMillMastAt + [0, 2.12, 0])
+    ]
+    group: tideStructureMillMast
+    parent: "mill-mast"
+  }
+  shape Cylinder "mill-insulator-high" {
+    material: tideStructureFoam
+    position: tideStructureMillMastAt + [0.55, 2.67, 0]
+    scale [0.055, 0.022, 0.055]
+    domain [
+      symmetry(normal: [1, 0, 0], offset: 0 - tideStructureMillMastAt[0])
+      repeat(spacing: [1, 0.055, 1], start: [0, -1, 0], stop: [0, 0, 0], origin: tideStructureMillMastAt + [0, 2.67, 0])
+    ]
+    group: tideStructureMillMast
+    parent: "mill-mast"
+  }
+  for side in [-1, 1] {
+    shape Sweep $"mill-cable-{(side < 0) ? "left" : "right"}" {
+      material: tideStructureRubber
+      position: tideStructureMillMastAt + [0.55 * side, 2.0, 0]
+      group: tideStructureMillMast
+      parent: "mill-mast"
+      curve {
+        a [0, 0, 0]
+        b: (tideStructureMillJunction + [0.15 * side, 0.2, 0] - (tideStructureMillMastAt + [0.55 * side, 2.0, 0])) * 0.5 +
+          [0, -0.6, 0]
+        c: tideStructureMillJunction + [0.15 * side, 0.26, 0] - (tideStructureMillMastAt + [0.55 * side, 2.0, 0])
+        radiusStart: 0.03
+        radiusEnd: 0.03
+      }
+    }
+  }
+  shape Sphere "mill-beacon" {
+    material: tideStructureEye
+    position: tideStructureMillMastAt + [0, 3.08, 0]
+    scale [0.1, 0.1, 0.1]
+    group: tideStructureMillMast
+    parent: "mill-mast"
+  }
+
+  // The charge gauge: a teal foot and cap, a glass tube, and five glowing segments that rise out of the foot, one for
+  // each fifth of the charge.
+  shape Cylinder "mill-gauge-foot" {
+    material: tideStructureTealDeep
+    position: tideStructureMillGaugeAt + [0, 0.2, 0]
+    scale [0.24, 0.2, 0.24]
+    rounding: 0.03
+    group: tideStructureMillGauge
+    parent: "mill-bed"
+    piece {
+      layer: 1
+    }
+  }
+  shape Cylinder "mill-gauge-cap" {
+    material: tideStructureCoral
+    position: tideStructureMillGaugeAt + [0, 1.95, 0]
+    scale [0.21, 0.07, 0.21]
+    rounding: 0.03
+    group: tideStructureMillGauge
+    parent: "mill-gauge-foot"
+  }
+  shape Cylinder "mill-gauge-rod" {
+    material: tideStructureTeal
+    position: tideStructureMillGaugeAt + [0.19, 1.15, 0]
+    scale [0.025, 0.8, 0.025]
+    domain [polar(count: 3, axis: Y, origin: tideStructureMillGaugeAt)]
+    group: tideStructureMillGauge
+    parent: "mill-gauge-foot"
+  }
+  shape Cylinder "mill-gauge-glass" {
+    material: tideStructureGlass
+    position: tideStructureMillGaugeAt + [0, 1.15, 0]
+    scale [0.15, 0.75, 0.15]
+    group: tideStructureMillGaugeGlass
+    parent: "mill-gauge-foot"
+  }
+  for k in range(0, 5) {
+    shape Cylinder $"mill-charge-{k}" {
+      material: tideStructureCharge
+      position: tideStructureMillGaugeAt + [0, 0.56 + (0.28 * k), 0]
+      scale [0.1, 0.12, 0.1]
+      rounding: 0.02
+      group: tideStructureMillCharge + k
+      parent: "mill-gauge-foot"
+      slides [
+        { driver: $"charge-{k}", axis [0, 1, 0], amplitude: 0.36 + (0.28 * k), phase: 0 - (pi / 2) }
+      ]
+    }
+  }
+
+  volumes [
+    tideStructureSmoke(tideStructureMillJunction + [0, 0.3, 0], null, 41, height: 2.6, width: 0.3)
+    tideStructureFire(tideStructureMillJunction + [0, 0.1, 0], null, 42, height: 0.9, width: 0.2)
+  ]
+}
+
+// ---- The works ----
+
+// The factory, 6 x 6 m and 6.1 m to its stack's hat: a cream assembly hall on a stone slab, girt by a teal cornice on
+// teal pilasters with tall lit arched windows down its sides, under a sawtooth roof of three ochre teeth whose glazed
+// faces look forward; its big rounded door facing -Z, two teal leaves with coral-striped kick plates that part
+// sideways into the walls as the works' `tideWork` rises, showing the bay behind them with a half-built chassis under an
+// assembly arm; on the roof a gantry crane whose trolley runs to and fro while the works work, a crate slung from its
+// hook and the court's cog on its beam; and at the back right the vent stack, whose steam rides the work. Pieces: the
+// hall (2) lands first, then the stack (1), and the gantry (0) last; the gantry comes off at two thirds of the damage.
+let tideStructureWorksHall = 1
+let tideStructureWorksLeafRight = 2
+let tideStructureWorksLeafLeft = 3
+let tideStructureWorksGantry = 4
+let tideStructureWorksTrolley = 5
+let tideStructureWorksStack = 6
+let tideStructureWorksZ = 0.2
+let tideStructureWorksDoorHalf = 1.5
+let tideStructureWorksSpring = 1.7
+let tideStructureWorksLeafZ = -2.05
+let tideStructureWorksBeamY = 6.0
+let tideStructureWorksStackAt = [2.1, 3.68, 2.15]
+let tideStructureWorksCogAt = [0, tideStructureWorksBeamY, tideStructureWorksZ - 0.17]
+
+template tideStructureWorks() {
+  drivers [
+    { name: "door", signal: "state.tideWork.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    {
+      name: "crane"
+      signal: "time"
+      cadence: 0.45
+      when ["state.tideWork.$body"]
+      blendInSeconds: 0.8
+      blendOutSeconds: 1.5
+    }
+  ]
+
+  shape Box "works-slab" {
+    material: tideStructureStone
+    position [0, 0.1, 0]
+    scale [2.95, 0.1, 2.95]
+    chamfer: 0.04
+  }
+
+  // The hall: cream walls, the door's deep bay cut through the front, the arch band round it, windows, skirting,
+  // pilasters and cornice.
+  shape Box "works-hall" {
+    material: tideStructureCream
+    position [0, 1.9, tideStructureWorksZ]
+    scale [2.7, 1.7, 2.4]
+    rounding: 0.12
+    group: tideStructureWorksHall
+    piece {
+      layer: 2
+    }
+  }
+  shape Box "works-skirting" {
+    material: tideStructureTealDeep
+    position [0, 0.36, tideStructureWorksZ]
+    scale [2.73, 0.16, 2.43]
+    chamfer: 0.03
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-band" {
+    material: tideStructureOchre
+    position [0, 3.1, tideStructureWorksZ]
+    scale [2.72, 0.12, 2.42]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  // The bay cuts follow the skirting and the band, so they open those too.
+  shape Box "works-bay" {
+    blend: Subtraction
+    material: tideStructureInterior
+    position [0, (0.2 + tideStructureWorksSpring) / 2, -1.0]
+    scale [tideStructureWorksDoorHalf, (tideStructureWorksSpring - 0.2) / 2, 1.4]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Cylinder "works-bay-head" {
+    blend: Subtraction
+    material: tideStructureInterior
+    position [0, tideStructureWorksSpring, -1.0]
+    rotation: tideStructureAcrossZ
+    scale [tideStructureWorksDoorHalf, 1.4, tideStructureWorksDoorHalf]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  tideStructureArchWindow(
+    label: "works-front-window",
+    at: [2.22, 1.0, tideStructureWorksZ - 2.4],
+    turn: [0, 0, 0, 1],
+    half: 0.24,
+    rise: 1.4,
+    depth: 0.14,
+    domain: [tideStructureMirrorX],
+    group: tideStructureWorksHall,
+    parent: "works-hall"
+  )
+  tideStructureArchWindow(
+    label: "works-side-window",
+    at: [2.7, 0.9, tideStructureWorksZ],
+    turn: rotate([0, 1, 0], -90),
+    half: 0.3,
+    rise: 2.0,
+    depth: 0.16,
+    domain: [
+      tideStructureMirrorX
+      repeat(spacing: [1, 1, 1.45], start: [0, 0, -1], stop: [0, 0, 1], origin: [0, 0, tideStructureWorksZ])
+    ],
+    group: tideStructureWorksHall,
+    parent: "works-hall"
+  )
+  tideStructureArchBand(
+    label: "works-door-arch",
+    at: [0, tideStructureWorksSpring, tideStructureWorksZ - 2.43],
+    turn: [0, 0, 0, 1],
+    radius: tideStructureWorksDoorHalf + 0.12,
+    foot: tideStructureWorksSpring - 0.2,
+    stroke: 0.13,
+    depth: 0.06,
+    material: tideStructureTealDeep,
+    group: tideStructureWorksHall,
+    parent: "works-hall"
+  )
+  shape Box "works-cornice" {
+    material: tideStructureTealDeep
+    position [0, 3.6, tideStructureWorksZ]
+    scale [2.8, 0.08, 2.5]
+    chamfer: 0.03
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-pilaster" {
+    material: tideStructureTeal
+    position [2.74, 1.9, tideStructureWorksZ + 2.33]
+    scale [0.12, 1.66, 0.12]
+    chamfer: 0.03
+    domain [tideStructureMirrorX, tideStructureMirrorZ(tideStructureWorksZ)]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-side-pilaster" {
+    material: tideStructureTeal
+    position [2.74, 1.9, tideStructureWorksZ + 0.725]
+    scale [0.07, 1.66, 0.09]
+    domain [tideStructureMirrorX, tideStructureMirrorZ(tideStructureWorksZ)]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  // The back: a ribbed teal loading door under a lamp, a louvred vent and a ladder to the roof.
+  shape Box "works-back-door" {
+    material: tideStructureTeal
+    position [-1.1, 1.25, tideStructureWorksZ + 2.42]
+    scale [0.75, 1.05, 0.04]
+    chamfer: 0.015
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-back-door-rib" {
+    material: tideStructureTealDeep
+    position [-1.1, 1.25, tideStructureWorksZ + 2.465]
+    scale [0.73, 0.02, 0.012]
+    domain [repeat(spacing: [1, 0.18, 1], start: [0, -5, 0], stop: [0, 5, 0], origin: [0, 1.25, 0])]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-back-lamp" {
+    material: tideStructureLamp
+    position [-1.1, 2.48, tideStructureWorksZ + 2.48]
+    scale [0.22, 0.04, 0.06]
+    rounding: 0.02
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-back-vent" {
+    material: tideStructureSteel
+    position [1.0, 2.2, tideStructureWorksZ + 2.43]
+    scale [0.45, 0.025, 0.03]
+    domain [repeat(spacing: [1, 0.09, 1], start: [0, -3, 0], stop: [0, 3, 0], origin: [0, 2.2, 0])]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-ladder-rail" {
+    material: tideStructureTealDeep
+    position [2.0, 2.1, tideStructureWorksZ + 2.5]
+    scale [0.025, 1.6, 0.025]
+    domain [symmetry(normal: [1, 0, 0], offset: -1.82)]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-ladder-rung" {
+    material: tideStructureBrass
+    position [1.82, 1.0, tideStructureWorksZ + 2.5]
+    scale [0.18, 0.015, 0.015]
+    domain [repeat(spacing: [1, 0.3, 1], start: [0, 0, 0], stop: [0, 9, 0], origin: [0, 1.0, 0])]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  // The sawtooth roof: three ochre teeth, their upright faces glazed toward the front between teal mullions.
+  shape Prism "works-tooth" {
+    material: tideStructureOchre
+    position [0, 4.05, tideStructureWorksZ]
+    rotation: rotate([0, 1, 0], -90)
+    scale [0.79, 0.45, 2.62]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.02
+      vertices [[-1, -1], [-1, 1], [1, -1]]
+    }
+    domain [repeat(spacing: [1, 1, 1.6], start: [0, 0, -1], stop: [0, 0, 1], origin: [0, 0, tideStructureWorksZ])]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-skylight" {
+    material: tideStructureWindow
+    position [0, 4.02, tideStructureWorksZ - 0.815]
+    scale [2.5, 0.36, 0.02]
+    domain [
+      repeat(spacing: [1, 1, 1.6], start: [0, 0, -1], stop: [0, 0, 1], origin: [0, 0, tideStructureWorksZ - 0.815])
+    ]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-skylight-mullion" {
+    material: tideStructureTeal
+    position [0, 4.02, tideStructureWorksZ - 0.835]
+    scale [0.03, 0.4, 0.03]
+    domain [
+      repeat(spacing: [0.5, 1, 1.6], start: [-5, 0, -1], stop: [5, 0, 1], origin: [0, 0, tideStructureWorksZ - 0.835])
+    ]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-skylight-sill" {
+    material: tideStructureTealDeep
+    position [0, 3.68, tideStructureWorksZ - 0.83]
+    scale [2.6, 0.04, 0.05]
+    domain [
+      repeat(spacing: [1, 1, 1.6], start: [0, 0, -1], stop: [0, 0, 1], origin: [0, 0, tideStructureWorksZ - 0.83])
+    ]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  // The bay behind the door: a lamp under its crown, a teal chassis on ochre wheels, and the assembly arm over it.
+  shape Box "works-bay-lamp" {
+    material: tideStructureLamp
+    position [0, 2.95, -0.6]
+    scale [0.7, 0.04, 0.12]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Box "works-chassis" {
+    material: tideStructureTeal
+    position [0, 0.72, -0.7]
+    scale [0.62, 0.24, 0.85]
+    rounding: 0.08
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Cylinder "works-chassis-wheel" {
+    material: tideStructureOchre
+    position [0.66, 0.48, -0.15]
+    rotation: tideStructureAcrossX
+    scale [0.26, 0.09, 0.26]
+    rounding: 0.03
+    domain [tideStructureMirrorX, tideStructureMirrorZ(-0.7)]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Cylinder "works-arm-base" {
+    material: tideStructureTealDeep
+    position [-1.15, 0.45, 0.1]
+    scale [0.2, 0.25, 0.2]
+    rounding: 0.03
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+  shape Sweep "works-arm" {
+    material: tideStructureCoral
+    position [-1.15, 0.65, 0.1]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+    curve {
+      a [0, 0, 0]
+      b [0.1, 1.6, -0.2]
+      c [0.95, 1.1, -0.7]
+      radiusStart: 0.1
+      radiusEnd: 0.07
+    }
+  }
+  shape Sphere "works-arm-head" {
+    material: tideStructureSteel
+    position [-0.2, 1.72, -0.6]
+    scale [0.12, 0.12, 0.12]
+    group: tideStructureWorksHall
+    parent: "works-hall"
+  }
+
+  // The door: two teal leaves with rounded heads, ribbed, coral-striped kick plates on a dark ground, parting into the
+  // walls by the work.
+  for side in [-1, 1] {
+    let tag = (side < 0) ? "left" : "right"
+    let leafAt = [0.75 * side, tideStructureWorksSpring, tideStructureWorksLeafZ]
+    shape Prism $"works-leaf-{tag}" {
+      material: tideStructureTeal
+      position: leafAt
+      scale [1.5, 1.5, 0.06]
+      group: (side < 0) ? tideStructureWorksLeafLeft : tideStructureWorksLeafRight
+      parent: "works-hall"
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.002
+          contours [
+            {
+              start [-0.5 * side, -1]
+              segments [
+                { end [0.5 * side, -1] }
+                { end [0.5 * side, 0] }
+                { end [-0.5 * side, 1], arcCenter [-0.5 * side, 0], clockwise: side < 0 }
+              ]
+            }
+          ]
+        }
+      }
+      slides [{ driver: "door", axis [side, 0, 0], amplitude: 1.45 }]
+    }
+    shape Box $"works-leaf-rib-{tag}" {
+      material: tideStructureTealDeep
+      position: leafAt + [0, -0.5, -0.07]
+      scale [0.7, 0.025, 0.015]
+      domain [repeat(spacing: [1, 0.35, 1], start: [0, -1, 0], stop: [0, 1, 0], origin: leafAt + [0, -0.5, 0])]
+      group: (side < 0) ? tideStructureWorksLeafLeft : tideStructureWorksLeafRight
+      parent: $"works-leaf-{tag}"
+    }
+    shape Box $"works-kick-{tag}" {
+      material: tideStructureHazard
+      position: leafAt + [0, -1.33, -0.07]
+      scale [0.73, 0.15, 0.012]
+      group: (side < 0) ? tideStructureWorksLeafLeft : tideStructureWorksLeafRight
+      parent: $"works-leaf-{tag}"
+    }
+    shape Prism $"works-kick-stripe-{tag}" {
+      material: tideStructureCoral
+      position: leafAt + [0, -1.33, -0.085]
+      scale [0.09, 0.13, 0.012]
+      profile {
+        kind: "Convex"
+        cornerRadius: 0
+        vertices [[-1, -1], [-1, -0.1], [1, 1], [1, 0.1]]
+      }
+      domain [repeat(spacing: [0.24, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0], origin: leafAt)]
+      group: (side < 0) ? tideStructureWorksLeafLeft : tideStructureWorksLeafRight
+      parent: $"works-leaf-{tag}"
+    }
+    shape Cylinder $"works-leaf-handle-{tag}" {
+      material: tideStructureBrass
+      position: leafAt + [-0.62 * side, -0.55, -0.09]
+      scale [0.025, 0.22, 0.025]
+      group: (side < 0) ? tideStructureWorksLeafLeft : tideStructureWorksLeafRight
+      parent: $"works-leaf-{tag}"
+    }
+  }
+
+  // The gantry crane: A-frame legs on the roof's ends, an ochre beam with striped ends and the court's cog at its
+  // middle, the trolley running along it with its cable, hook and slung crate.
+  shape Box "works-beam" {
+    material: tideStructureOchre
+    position [0, tideStructureWorksBeamY, tideStructureWorksZ]
+    scale [2.85, 0.15, 0.14]
+    chamfer: 0.03
+    group: tideStructureWorksGantry
+    parent: "works-hall"
+    piece {
+      layer: 0
+      lane: tideStructureHurtLane
+      at: 0.66
+    }
+  }
+  tideStructureRods(
+    flatMap(
+      [-1, 1],
+      side => map(
+        [-1, 1],
+        lean => tideStructureRod(
+          $"works-gantry-leg-{side}-{lean}",
+          [2.6 * side, 3.68, tideStructureWorksZ + (0.75 * lean)],
+          [2.6 * side, tideStructureWorksBeamY - 0.1, tideStructureWorksZ],
+          0.07,
+          tideStructureTeal
+        )
+      )
+    ),
+    tideStructureWorksGantry,
+    "works-beam"
+  )
+  shape Box "works-beam-ground" {
+    material: tideStructureHazard
+    position [2.45, tideStructureWorksBeamY, tideStructureWorksZ - 0.145]
+    scale [0.38, 0.12, 0.01]
+    domain [tideStructureMirrorX]
+    group: tideStructureWorksGantry
+    parent: "works-beam"
+  }
+  shape Prism "works-beam-stripe" {
+    material: tideStructureCoral
+    position [2.45, tideStructureWorksBeamY, tideStructureWorksZ - 0.16]
+    scale [0.07, 0.11, 0.01]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0
+      vertices [[-1, -1], [-1, -0.1], [1, 1], [1, 0.1]]
+    }
+    domain [
+      tideStructureMirrorX
+      repeat(spacing: [0.19, 1, 1], start: [-1, 0, 0], stop: [1, 0, 0], origin: [2.45, 0, 0])
+    ]
+    group: tideStructureWorksGantry
+    parent: "works-beam"
+  }
+  shape Cylinder "works-cog" {
+    material: tideStructureCream
+    position: tideStructureWorksCogAt
+    rotation: tideStructureAcrossZ
+    scale [0.3, 0.03, 0.3]
+    group: tideStructureWorksGantry
+    parent: "works-beam"
+  }
+  shape Box "works-cog-tooth" {
+    material: tideStructureCoral
+    position: tideStructureWorksCogAt + [0, 0.33, -0.005]
+    scale [0.06, 0.06, 0.025]
+    domain [polar(count: 10, axis: Z, origin: tideStructureWorksCogAt)]
+    group: tideStructureWorksGantry
+    parent: "works-beam"
+  }
+  shape Cylinder "works-cog-hub" {
+    material: tideStructureTeal
+    position: tideStructureWorksCogAt + [0, 0, -0.03]
+    rotation: tideStructureAcrossZ
+    scale [0.12, 0.02, 0.12]
+    group: tideStructureWorksGantry
+    parent: "works-beam"
+  }
+  shape Box "works-trolley" {
+    material: tideStructureTeal
+    position [0.6, tideStructureWorksBeamY - 0.27, tideStructureWorksZ]
+    scale [0.26, 0.12, 0.22]
+    rounding: 0.04
+    group: tideStructureWorksTrolley
+    parent: "works-beam"
+    slides [{ driver: "crane", axis [1, 0, 0], amplitude: 1.5 }]
+  }
+  shape Cylinder "works-cable" {
+    material: tideStructureSteel
+    position [0.6, tideStructureWorksBeamY - 0.62, tideStructureWorksZ]
+    scale [0.02, 0.24, 0.02]
+    group: tideStructureWorksTrolley
+    parent: "works-trolley"
+  }
+  shape Box "works-hook" {
+    material: tideStructureCoral
+    position [0.6, tideStructureWorksBeamY - 0.9, tideStructureWorksZ]
+    scale [0.08, 0.05, 0.06]
+    rounding: 0.02
+    group: tideStructureWorksTrolley
+    parent: "works-trolley"
+  }
+  shape Box "works-crate" {
+    material: tideStructureOchre
+    position [0.6, tideStructureWorksBeamY - 1.18, tideStructureWorksZ]
+    scale [0.3, 0.22, 0.26]
+    chamfer: 0.03
+    group: tideStructureWorksTrolley
+    parent: "works-trolley"
+  }
+  shape Box "works-crate-band" {
+    material: tideStructureTealDeep
+    position [0.6, tideStructureWorksBeamY - 1.18, tideStructureWorksZ]
+    scale [0.31, 0.04, 0.27]
+    group: tideStructureWorksTrolley
+    parent: "works-trolley"
+  }
+
+  // The vent stack: teal, banded in cream, under a coral lip and a coral rain hat on a short neck.
+  shape Cylinder "works-stack" {
+    material: tideStructureTeal
+    position: tideStructureWorksStackAt + [0, 0.96, 0]
+    scale [0.24, 0.96, 0.24]
+    group: tideStructureWorksStack
+    parent: "works-hall"
+    piece {
+      layer: 1
+    }
+  }
+  shape Cylinder "works-stack-band" {
+    material: tideStructureCream
+    position: tideStructureWorksStackAt + [0, 0.6, 0]
+    scale [0.26, 0.05, 0.26]
+    domain [
+      repeat(spacing: [1, 0.55, 1], start: [0, 0, 0], stop: [0, 2, 0], origin: tideStructureWorksStackAt + [0, 0.6, 0])
+    ]
+    group: tideStructureWorksStack
+    parent: "works-stack"
+  }
+  shape Cylinder "works-stack-lip" {
+    material: tideStructureCoral
+    position: tideStructureWorksStackAt + [0, 1.94, 0]
+    scale [0.3, 0.05, 0.3]
+    rounding: 0.02
+    group: tideStructureWorksStack
+    parent: "works-stack"
+  }
+  shape Cylinder "works-stack-neck" {
+    material: tideStructureSteel
+    position: tideStructureWorksStackAt + [0, 2.06, 0]
+    scale [0.1, 0.08, 0.1]
+    group: tideStructureWorksStack
+    parent: "works-stack"
+  }
+  shape Cone "works-stack-hat" {
+    material: tideStructureCoral
+    position: tideStructureWorksStackAt + [0, 2.26, 0]
+    scale [0.42, 0.14, 0.42]
+    group: tideStructureWorksStack
+    parent: "works-stack"
+  }
+
+  volumes [
+    tideStructureSmoke([-1.6, 4.4, tideStructureWorksZ + 1.2], null, 61)
+    tideStructureFire([-1.6, 4.4, tideStructureWorksZ + 1.2], null, 62)
+    {
+      kind: "flow"
+      position: tideStructureWorksStackAt + [0, 3.0, 0]
+      rotation [0, 0, 1, 0]
+      halfExtent [0.8, 0.9, 0.8]
+      axis: 1.8
+      width: 0.18
+      spread: 4
+      fade: 1.4
+      noiseScale: 0.16
+      noiseDepth: 0.75
+      speed: 0.9
+      seed: 63
+      steps: 20
+      intensity: 120
+      extinction: 1.4
+      scatter: 0.85
+      intensityLane: tideStructureWorkLane
+      ramp [
+        { density: 0, color: "#9A948E" }
+        { density: 1, color: "#F0ECE6" }
+      ]
+    }
+  ]
+}
+
+// ---- The library's doors ----
+
+let tideStructureKinds = ["keep", "mill", "depot", "works", "sentinel"]
+let tideStructureFootprints = [
+  { kind: "keep", cells [3, 3], height: 8.4 }
+  { kind: "mill", cells [2, 2], height: 5.6 }
+  { kind: "depot", cells [3, 2], height: 5.0 }
+  { kind: "works", cells [3, 3], height: 6.1 }
+  { kind: "sentinel", cells [1, 1], height: 3.3 }
+]
+
+template tideStructurePrototypes() {
+  prototype "tide-keep" {
+    document {
+      name: "tide-keep"
+      schema: "puck.creation.v2"
+      palette: tideStructurePalette
+      tideStructureKeep()
+    }
+  }
+  prototype "tide-mill" {
+    document {
+      name: "tide-mill"
+      schema: "puck.creation.v2"
+      palette: tideStructurePalette
+      tideStructureMill()
+    }
+  }
+  prototype "tide-depot" {
+    document {
+      name: "tide-depot"
+      schema: "puck.creation.v2"
+      palette: tideStructurePalette
+      tideStructureDepot()
+    }
+  }
+  prototype "tide-works" {
+    document {
+      name: "tide-works"
+      schema: "puck.creation.v2"
+      palette: tideStructurePalette
+      tideStructureWorks()
+    }
+  }
+  prototype "tide-sentinel" {
+    document {
+      name: "tide-sentinel"
+      schema: "puck.creation.v2"
+      palette: tideStructurePalette
+      tideStructureSentinel()
+    }
+  }
+}
+
+// A structure's look: its prototype under its own name, its four lanes reading the body's rows (the damage, the stock,
+// the work, and the fire past half damage), and the pieces transition that assembles it and sheds it.
+function tideStructureLook(name) = {
+  motion {
+    replayFrames: false
+    secondsPerFrame: 0
+    lanes [
+      tideHurt[$body]
+      tideLoad[$body]
+      tideWork[$body]
+      maximum(0, tideHurt[$body] * 2 - 1)
+    ]
+  }
+  name: name
+  scale: 1
+  source: creation(prototypeId: name)
+  transition: formPieces()
+}
+function tideStructureLooks() = map(tideStructureKinds, kind => tideStructureLook($"tide-{kind}"))
