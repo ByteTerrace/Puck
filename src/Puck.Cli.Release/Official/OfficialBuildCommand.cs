@@ -13,7 +13,8 @@ namespace Puck.Cli.Official;
 // authoring workspace under the worlds directory, the world documents it authors, every world of the published package
 // composed (its entry named), and the off-disk assets they reference. No upload, no signing, no GitHub workflow — those are a separate, later concern.
 // The manifest's build.commit and build.dirty name the worlds tree it was built from (TryReadTree). Exit 0 wrote the
-// tree, 2 a refusal (ledger drift, a worlds tree that differs from its commit or has none without --allow-dirty, a
+// tree, 1 the engine's own publish failed, 2 a refusal (ledger drift, an engine built with another world schema than the
+// bundle it would ship beside, a worlds tree that differs from its commit or has none without --allow-dirty, a
 // composition or asset-hash mismatch) or an unreadable/unwritable path.
 public static class OfficialBuildCommand {
     // The porcelain-output interpretation alone, pulled out of TryReadTree so it is testable without shelling out to
@@ -50,7 +51,7 @@ public static class OfficialBuildCommand {
         what: "refused",
         why: why
     );
-    private static int Run(bool allowDirty, string channel, string engineDirectory, string treeRoot, string worlds) {
+    private static int Run(bool allowDirty, string channel, string? engineDirectory, string treeRoot, string worlds, int waitSeconds) {
         if (!Puck.Confinement.PortablePath.IsRelative(allowDirectories: false, path: channel)) {
             return CliExit.Refuse(verb: "official build", what: "--channel", why: $"'{channel}' must be a single portable directory name.");
         }
@@ -78,12 +79,34 @@ public static class OfficialBuildCommand {
             return Refuse(why: "'puck registry --check' found drift; regenerate with 'puck registry' first.");
         }
 
+        // Without --engine the tree ships the engine this checkout publishes, so engine, schema bundle and worlds come from
+        // one tree.
+        if (engineDirectory is null) {
+            Console.Out.WriteLine(value: "official build: publishing the browser engine from this checkout (puck official engine)...");
+
+            if (OfficialEngineCommand.Publish(repositoryRoot: repositoryRoot, waitSeconds: waitSeconds) is var published and not CliExit.Success) {
+                return published;
+            }
+
+            engineDirectory = Path.Combine(path1: repositoryRoot, path2: OfficialEngineCommand.AppBundleRelativePath);
+        }
+
         Directory.CreateDirectory(path: treeRoot);
 
         var writer = new OfficialObjectWriter(root: treeRoot);
 
         try {
-            var (bundle, generator, worldSchemaId) = OfficialSchemaBundle.Build(repositoryRoot: repositoryRoot);
+            var (bundle, generator, worldSchemaId, schemaIdentity) = OfficialSchemaBundle.Build(repositoryRoot: repositoryRoot);
+
+            // The studio boots the engine only against a bundle that carries the schema identity the engine reports
+            // (engineBoot.ts), so a tree whose engine was built with another schema is refused here rather than there.
+            if (!OfficialEngineScanner.TryReadSchemaIdentity(appBundleDirectory: engineDirectory, identity: out var engineIdentity, reason: out var identityReason)) {
+                return Refuse(why: identityReason);
+            }
+            if (!string.Equals(a: engineIdentity, b: schemaIdentity, comparisonType: StringComparison.Ordinal)) {
+                return Refuse(why: $"the engine in '{engineDirectory}' was built with world schema identity {engineIdentity}, but the schema bundle this build writes has identity {schemaIdentity}: their schemas differ, so the studio would refuse to boot it. Publish the engine from this checkout (puck official engine, or omit --engine), or build the tree with a CLI from the engine's checkout.");
+            }
+
             var bundleBytes = System.Text.Encoding.UTF8.GetBytes(s: WorldSchema.ToCanonicalText(node: bundle));
 
             var (bundlePath, bundleHash, bundleSize) = writer.Put(bytes: bundleBytes);
@@ -319,39 +342,49 @@ public static class OfficialBuildCommand {
     public static Command Create() {
         var allowDirtyOption = new Option<bool>(name: "--allow-dirty") { Description = "Proceed even though a file the build reads differs from its commit, or no commit holds the worlds directory." };
         var channelOption = new Option<string>(name: "--channel") { Description = "The channel this build belongs to: one portable directory name (e.g. dev, stable, next).", Required = true };
-        var engineOption = new Option<string>(name: "--engine") { Description = "A browser-wasm AppBundle directory (main.mjs + _framework/).", Required = true };
+        var engineOption = new Option<string>(name: "--engine") { Description = "A browser-wasm AppBundle directory (main.mjs + _framework/); omitted, this checkout's engine is published first (puck official engine)." };
         var treeOption = new Option<string>(name: "--tree") { Description = "The official tree's root, created if missing.", Required = true };
         var worldsOption = new Option<string>(name: "--worlds") { Description = "The asset package whose worlds the tree publishes (the hosted one is worlds/official).", Required = true };
+        var waitOption = HeavyLease.WaitOption();
         var command = new Command(
             description: "Write a puck.official.manifest.v1 tree from the shipped engine, the authoring workspace, world documents, and their assets.",
             name: "build"
-        ) { allowDirtyOption, channelOption, engineOption, treeOption, worldsOption };
+        ) { allowDirtyOption, channelOption, engineOption, treeOption, waitOption, worldsOption };
 
         command.Detail(detail: """
             Refuses unless `puck schema --check` and `puck registry --check` both pass in-process first — a document
             field added without regenerating its ledger never ships. Refuses by name on a composition failure or an
             asset row whose declared hash does not match its document's recomputed canonical hash.
 
+            The engine must report the world schema identity the schema bundle carries (x-puck.identity, the content
+            identity of the schema the bundle describes), the value World Studio compares before it runs anything:
+            the build reads the engine's from the runtime configuration in its _framework/dotnet.js and refuses,
+            naming both, when they differ or the engine names none. Without --engine the build first publishes this
+            checkout's engine (puck official engine, admitted under the heavy lease and waiting at most --wait), so
+            engine, bundle and worlds come from one tree.
+
             build.commit names the tree the worlds were read from: the HEAD commit of the git checkout holding the
             worlds directory, or "none" when no checkout holds it or its HEAD names no commit. build.dirty is true when
             git status reports a change to a file the build reads (a source, lock or .world.json document, or an asset
             file: modified, staged, deleted, untracked or ignored), and always with "none"; an ignored file the build
             never opens, such as a compiled world or a capture, does not count. A dirty tree is refused unless --allow-dirty is given.
-            The world schema bundle's own x-puck.commit keeps naming the build of the generator that wrote it.
+            The world schema bundle's own x-puck.commit names the build of the generator that wrote it, as provenance.
 
             Writes <tree>/<channel>/manifest.json, <tree>/builds/<commit>/manifest.json (an immutable copy), and every
             referenced object under <tree>/objects/sha256/<hex[0..2]>/<hex64> — objects already present (by hash) are
             left untouched. A DirectoryReleaseSource-shaped reader and `puck official serve`/`puck official verify` all
             read this tree as-is.
 
-            Exit codes: 0 wrote the tree, 2 the build refused or a path was unreadable or unwritable.
+            Exit codes: 0 wrote the tree, 1 the engine's publish failed, 2 the build refused or a path was unreadable
+            or unwritable.
             """);
 
         command.SetAction(action: parseResult => Run(
             allowDirty: parseResult.GetValue(option: allowDirtyOption),
             channel: parseResult.GetRequiredValue(option: channelOption),
-            engineDirectory: parseResult.GetRequiredValue(option: engineOption),
+            engineDirectory: parseResult.GetValue(option: engineOption),
             treeRoot: parseResult.GetRequiredValue(option: treeOption),
+            waitSeconds: parseResult.GetValue(option: waitOption),
             worlds: parseResult.GetRequiredValue(option: worldsOption)
         ));
 

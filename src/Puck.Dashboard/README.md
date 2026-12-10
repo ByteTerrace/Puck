@@ -29,9 +29,8 @@ the local content tree and start its server. Leave the server running:
 
 ```bash
 dotnet publish src/Puck.Cli -c Release -o src/Puck.Cli/publish
-dotnet publish src/Puck.World.Browser -c Release
 src/Puck.Cli/publish/puck.exe official build --tree artifacts/official --channel dev \
-  --engine src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot --worlds worlds/official --allow-dirty
+  --worlds worlds/official --allow-dirty
 src/Puck.Cli/publish/puck.exe official serve --tree artifacts/official --port 61102
 ```
 
@@ -382,12 +381,14 @@ its WebAssembly calls (`native/wasmCounts.ts`); a development build exposes the
 studio as `window.__puckStudio`, so `context.languageEngine.wasmCounts()` and
 `context.worldEngine.wasmCounts()` show one compile and no compile. After boot,
 `bootEngineFromOfficial` requires `engine.version()` to report the manifest's
-`build.worldSchema` and the commit its world schema bundle was generated at
-(the bundle's `x-puck.commit`, read by `generatorCommit`). A mismatch disposes
-the engine and refuses by name rather than running a source against an engine
-build the manifest did not vouch for. The manifest's `build.commit` names the
-worlds tree it was built from, not an engine build, so it takes no part in that
-check. The studio's build line shows it, abbreviated, marked `+ local edits`
+`build.worldSchema` and the content identity of the world schema its bundle
+describes (the bundle's `x-puck.identity`, read by `schemaBundleIdentity`, which
+the engine reports as `schemaIdentity`). A mismatch, or an engine or bundle
+that names no identity, disposes the engine and refuses by name rather than
+running a source against an engine built with another schema. Commits take no
+part: the bundle's `x-puck.commit` (`generatorCommit`) and the engine's own
+`commit` are provenance the refusal names, and the manifest's `build.commit`
+names the worlds tree it was built from. The studio's build line shows it, abbreviated, marked `+ local edits`
 when `build.dirty` is set, and as `worlds tree outside git` when it is `none`. `native/engineTypes.ts` is the one place
 every engine answer is decoded, source and language calls included; a call an
 older engine build lacks throws `EngineCapabilityMissing` by name.

@@ -97,7 +97,17 @@ public static partial class WorldSchema {
     /// <param name="Common">The <c>common.schema.json</c> document: a single <c>$defs</c> object holding every
     /// subschema referenced from more than one place, named after the CLR type it came from where that is
     /// recoverable.</param>
-    public sealed record SplitSchema(JsonObject Root, IReadOnlyList<(string Name, JsonNode Node)> Sections, JsonObject Common);
+    public sealed record SplitSchema(JsonObject Root, IReadOnlyList<(string Name, JsonNode Node)> Sections, JsonObject Common) {
+        /// <summary>Gets the schema's files as they are checked in: each name relative to the root file's directory and
+        /// forward-slashed (the root file first, then every section and <see cref="CommonDefsFileName"/> under
+        /// <see cref="SectionsDirectoryName"/>), with its canonical text (<see cref="ToCanonicalText"/>). <c>puck schema</c>
+        /// writes these files and the schema's content identity is computed over them (<see cref="IdentityOf"/>).</summary>
+        public IReadOnlyList<(string Name, string Text)> Files => [
+            ($"{SchemaId}.schema.json", ToCanonicalText(node: Root)),
+            .. Sections.Select(selector: static section => ($"{SectionsDirectoryName}/{section.Name}.schema.json", ToCanonicalText(node: section.Node))),
+            ($"{SectionsDirectoryName}/{CommonDefsFileName}", ToCanonicalText(node: Common)),
+        ];
+    }
     /// <summary>One post-process package the host offers — its render graph package id and its config JSON Schema —
     /// spliced into <c>views.post[]</c> so a row's <c>config</c> validates by its <c>package</c>.</summary>
     /// <param name="Package">The package id a document's <c>views.post[].package</c> names.</param>

@@ -782,14 +782,32 @@ installer from (a player build's `launcher`). Signing and upload belong to
 ## `puck official`—the local official tree producer
 
 ```sh
-puck official build --tree <dir> --channel <name> --engine <AppBundle dir> --worlds <package> [--allow-dirty]
+puck official engine [--wait <seconds>]
+puck official build --tree <dir> --channel <name> [--engine <AppBundle dir>] --worlds <package> [--allow-dirty] [--wait <seconds>]
 puck official verify --tree <dir> --channel <name> [--expect-commit <hex>]
 puck official serve --tree <dir> [--port 61102]
 ```
 
+`engine` publishes the browser engine's AppBundle ahead of time to
+`src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot`. It runs the two
+commands CI's `browser.yml` runs (`dotnet restore src/Puck.World.Browser
+--locked-mode`, then `dotnet publish src/Puck.World.Browser -c Release
+--no-restore`), so a local payload and CI's come from one project definition.
+The publish is the heaviest build on a machine: Mono's ahead-of-time compiler
+and Emscripten link every assembly into one module, and `wasm-opt` then holds
+that whole module at once (15.4 GB of commit in one sampled publish). It is
+admitted under the heavy lease as an `EnginePublish` start, priced at what this
+machine's recent publishes reached, or before any at 17 GB, which unlike other
+kinds' first figures is not scaled down on a smaller machine, since the module
+`wasm-opt` holds is the same size everywhere ([leases](#puck-leaseshared-machine-work)). Its whole process tree runs in
+a job of its own on Windows, and the job's peak commit is recorded for the next
+admission and printed. `--wait` bounds the wait for the lease and headroom; a
+refusal exits 2 and a failed restore or publish exits 1. Another command
+admitted the same way takes `puck lease heavy --kind EnginePublish`.
+
 Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped browser-wasm
-engine (a `dotnet publish src/Puck.World.Browser -c Release`
-AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
+engine (the AppBundle `--engine` names, or without it the one `build` publishes
+from its own checkout first, as `engine` does), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
 `puck schema --bundle` uses), the authoring workspace (every package the
 `--worlds` package's worlds read, named relative to the worlds tree that holds
 the packages), the world documents it authors, every world the `--worlds`
@@ -804,8 +822,21 @@ hash-checked, so `verify` and a client both catch a mismatch
 by name. `build --channel` requires one portable directory name, refusing roots,
 separators, traversal and device names before writing the tree.
 `build` refuses unless `puck schema --check` and `puck registry --check`
-both pass, and unless the worlds tree is clean (or `--allow-dirty` is given);
-a refusal exits 2.
+both pass, unless the engine was built with the schema the bundle describes,
+and unless the worlds tree is clean (or `--allow-dirty` is given); a refusal
+exits 2.
+
+The engine and the schema bundle each carry the world schema's content
+identity ([`puck schema`](#puck-schemaworlddef-json-schema)): the engine's build
+reads the checked-in
+`src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity` into its
+runtime configuration (`Puck.WorldSchemaIdentity`), and the generator computes
+the same identity into the bundle's `x-puck.identity`. The engine reports it as `Version`'s
+`schemaIdentity`, and World Studio boots an engine only when that value equals
+the bundle's. `build` reads the engine's from the boot configuration in its
+`_framework/dotnet.js` and refuses, naming both, when they differ or the engine
+names none. Two commits whose schemas agree interoperate, a documentation commit
+between them included; two whose schemas differ never do.
 
 The manifest's `build.commit` and `build.dirty` name the worlds tree the build
 read, not the build of the CLI that ran it:
@@ -825,10 +856,11 @@ read, not the build of the CLI that ran it:
 
 A dirty tree is refused unless `--allow-dirty` is given. The immutable copy is
 written to `<tree>/builds/<commit>/manifest.json`, so `builds/none/` holds the
-latest build of a tree outside git. The world schema bundle keeps its own
-`x-puck.commit`, the commit the generator was built at. World Studio checks the
-booted engine's commit against that value, not against `build.commit`, and
-shows `build.commit` in its build line (`worlds tree outside git` for `none`).
+latest build of a tree outside git. The world schema bundle also carries
+`x-puck.commit`, the commit the generator was built at, and the engine reports
+the commit it was built at; both are provenance, named in a refusal and never
+compared. World Studio shows `build.commit` in its build line (`worlds tree
+outside git` for `none`).
 
 The manifest's `sources` list is the authoring workspace, published byte for
 byte so a client can mount it and compile it exactly as on disk. It holds every
@@ -884,7 +916,8 @@ hash to its entry. A document authored by its own `.world.json` file must be
 that file's object byte for byte, and a `.puck` source authors documents only
 in its own directory. `--expect-commit` refuses a `build.commit` other than the
 one given, compared without regard to case. `build.commit` names the worlds
-tree, so `verify` does not compare it with the schema bundle's `x-puck.commit`.
+tree, so `verify` does not compare it with the schema bundle's `x-puck.commit`,
+which is provenance.
 
 No subcommand here uploads, signs, or drives a GitHub workflow—publishing a
 signed release to a real channel is a separate, later concern.
@@ -4612,8 +4645,13 @@ carries `x-puck: {schemaVersion, generator}` (the silo root carries
 its own) and `properties.schema.const` pins the exact tag a well-formed
 document's own `schema` field must equal. A checked-in file names no commit,
 since the commit a file was generated at can never equal the commit that first
-introduces it; only the `--bundle` output, which nothing checks in, adds
-`x-puck.commit`, the commit the generator was built at.
+introduces it. The schema's content identity, the persisted identity
+(`IdentityKeyBuilder`) of the root and section files in the order the
+generator writes them, is written beside the root as
+`puck.world.definition.v1.identity` and checked like every other generated
+file. Only the `--bundle` output, which nothing checks in, adds
+`x-puck.identity`, that identity, and `x-puck.commit`, the commit the
+generator was built at, as provenance.
 
 The output is SPLIT, not one file: a small root plus one file per top-level
 document section (`kits.schema.json`, `screens.schema.json`, …), plus
@@ -5745,9 +5783,12 @@ Admission rotates between lanes and is first come, first served within a lane. A
 Heavy suites in `gate` and `affected` use this same lease through admission
 and execution, and so does every verb that bakes, audits or traces in its own
 process rather than in a World it starts (`mesh audit`, `mesh preview`,
-`mesh scene`): each takes it through `WorldAdmission.HoldHeavy`
-(`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
-wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
+`mesh scene`), and the browser engine's publish (`official engine`, and
+`official build` without `--engine`): each takes it through
+`WorldAdmission.HoldHeavy` (`HeavyLease.Hold`) before its work, so a heavy verb
+admits itself and is never wrapped in `puck lease heavy` by hand. A verb whose
+work runs in child processes (the publish) records the peak of its whole process
+tree, read from a job object, rather than its own. A run that reads every group (`mesh
 scene`, or `mesh audit` with no `--group` or `--prototype`) is an `OfflineBake`
 and is admitted right after its arguments are read, before it loads the
 document, whose compiled form alone holds over a gigabyte. A
