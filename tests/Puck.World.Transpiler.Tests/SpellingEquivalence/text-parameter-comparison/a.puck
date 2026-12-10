@@ -1,0 +1,32 @@
+// A binding that holds text, compared with a text literal, is its text: the comparison is decided at compile time in a
+// gate, a rule-body `if` and a value alike, a record's member included, and a row named like the text changes nothing.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let look = { stock: "counted" }
+
+template choose(mode) {
+  rule "choose" {
+    forEach: flags
+    when mode != "off" and flags[$each] == 1
+    if mode == "counted" {
+      counts[$each] += 1
+    } else {
+      counts[$each] = 2
+    }
+    if look.stock == "counted" {
+      marks[$each] = (mode == "sealed") ? 5 : 6
+    }
+  }
+}
+
+state {
+  world {
+    table flags capacity(1) = [1]
+    table counts capacity(1) = [0]
+    table marks capacity(1) = [0]
+    table sealed capacity(1) = [0]
+  }
+}
+
+choose(mode: "sealed")

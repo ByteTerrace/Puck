@@ -214,17 +214,23 @@ public static partial class DocumentLowering {
         // Whether a scope gives a name a meaning of its own: a local, a bound argument or a constant.
         private static bool Binds(DocumentScope scope, string name) => (scope.Locals.ContainsKey(key: name) ||
             scope.Constants.ContainsKey(key: name) || (scope.TryGetExpression(name, out var bound, out _) && (bound is not null)));
-        // How many times an expression reads a name, as itself or as the head of a dotted name, where nothing it binds
-        // hides the name.
-        private static int Reads(string name, SyntaxNode node, IDocumentVocabulary vocabulary) {
-            var count = ((node is IdentifierExpressionNode id) && ((id.Name == name) || (QualifiedName.Parse(text: id.Name) is { IsQualified: true } path && (path.Head == name)))) ? 1 : 0;
+    }
 
-            foreach (var child in node.Children()) {
-                if (SyntaxScopes.Binds(child: child, node: node, vocabulary: vocabulary).Any(predicate: binder => (binder.Name == name))) { continue; }
-                count += Reads(name: name, node: child, vocabulary: vocabulary);
-            }
-            return count;
+    /// <summary>Counts how many times an expression reads a name, as itself or as the head of a dotted name
+    /// (<c>place.side</c> reads <c>place</c>), where nothing the expression binds hides the name
+    /// (<see cref="SyntaxScopes.Binds"/>).</summary>
+    /// <param name="name">The name.</param>
+    /// <param name="node">The expression.</param>
+    /// <param name="vocabulary">The vocabulary whose forms bind names.</param>
+    /// <returns>The number of reads.</returns>
+    public static int Reads(string name, SyntaxNode node, IDocumentVocabulary vocabulary) {
+        var count = ((node is IdentifierExpressionNode id) && ((id.Name == name) || (QualifiedName.Parse(text: id.Name) is { IsQualified: true } path && (path.Head == name)))) ? 1 : 0;
+
+        foreach (var child in node.Children()) {
+            if (SyntaxScopes.Binds(child: child, node: node, vocabulary: vocabulary).Any(predicate: binder => (binder.Name == name))) { continue; }
+            count += Reads(name: name, node: child, vocabulary: vocabulary);
         }
+        return count;
     }
 
     // Whether the compiler knows an expression's value in a scope: every name it reads is a literal, a constant, a

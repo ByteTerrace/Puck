@@ -163,6 +163,9 @@ The `selector` (a `ZoneSelector`) chooses the tokens:
 
 - `count` moves 1 to 4,096 tokens in one transfer, each selected afresh from
   what remains. `Key` and `Slice` move one selection, so their count is 1.
+- A literal `key` must name a token when the source's token domain is full (its
+  seeded cells fill its capacity, so it never gains a key): the world refuses
+  to compile otherwise, since the transfer could only be refused when it runs.
 - `insertFirst: true` puts the tokens at the head of the destination instead of
   the tail. A slice keeps its order either way.
 - A transfer onto its own pile is a reorder: the token moves to the chosen end
@@ -803,8 +806,12 @@ A literal is resolved once at compile time, and a dynamic key is resolved per
 firing, so a rule gated on the held token can paint a board from
 `legal[cell(held, token)]` after clearing it. A dynamic key that names no cell,
 such as an empty pile's endpoint, refuses the transform. `arrange`'s `fromKey`
-takes a literal only. Live zone ends (`$zones[…]` for a transfer's `from` and
-`to`) resolve the same way; see [Rules and firing](rules.md).
+takes a literal only. A rule's `local` read by its bare name is a dynamic key,
+as it is inside brackets: `key: card` over `local card = ask[$each].card` moves
+the token `key: ask[$each].card` moves, and never the literal key `card`. Live zone ends
+(`$zones[…]` for a transfer's `from` and `to`) resolve the same way, and their
+index reads a local or a family member's cell (`$zones[ask[$each].from]`) as
+`draw` does; see [Rules and firing](rules.md).
 
 ## Refusals
 

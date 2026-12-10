@@ -325,7 +325,9 @@ public static partial class WorldDocumentEmitter {
                 Syntax.SourceName { Quoted: false } read when (read.Name == name) => ElementSyntax(operand: operand, value: value),
                 Syntax.SourceAccess or Syntax.SourceIndex when ((value is JsonObject or JsonArray) && (Root(node: current) is Syntax.SourceName { Quoted: false } root) && (root.Name == name)) =>
                     Spelled(read: ReadThrough(node: current)),
-                Syntax.SourceAtom atom when ReadsName(expression: AtomAt(index: atom.Index, operand: operand), name: name) =>
+                // A hole reads the name bare or as the head of a dotted read (`$"seat{place.side}"`), so either one
+                // spells the atom per element.
+                Syntax.SourceAtom atom when (DocumentLowering.Reads(name: name, node: AtomAt(index: atom.Index, operand: operand), vocabulary: scope.Vocabulary) > 0) =>
                     ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope.WithLocal(name: name, value: value))),
                 Syntax.SourceLambda lambda when ((lambda.Binder == name) || lambda.AdditionalParameters.Contains(value: name)) => lambda,
                 Syntax.SourceLet let when (let.Name == name) => let with { Value = Rebind(current: let.Value) },
@@ -400,8 +402,5 @@ public static partial class WorldDocumentEmitter {
             ? operand.Atoms[index].Value
             : m_inlinedAtoms[(index - operand.Atoms.Count)]);
         private static Syntax.SyntaxNode Root(Syntax.SyntaxNode node) => PuckParser.OperandRoot(node: node);
-        // Whether an interpolated string's holes read the name.
-        private static bool ReadsName(SyntaxNode expression, string name) => (((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
-            expression.Children().Any(predicate: child => ReadsName(expression: child, name: name)));
     }
 }

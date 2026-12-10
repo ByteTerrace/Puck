@@ -1,0 +1,20 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table seats capacity(1) = [0]
+    table seat1 capacity(1) = [3]
+    table seat3 capacity(1) = [4]
+    table total capacity(1) = [0]
+    table near capacity(1) = [0]
+    table far capacity(1) = [1]
+  }
+}
+
+rule "tick" {
+  forEach: seats
+  local held = (seat1[$each] > 3) + (seat3[$each] > 3)
+  when near[$each] == 0 or far[$each] == 0
+  total[$each] = seat1[$each] + seat3[$each] + held
+}

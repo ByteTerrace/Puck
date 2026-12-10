@@ -902,10 +902,17 @@ public static partial class ExpressionSpelling {
                 length: length,
                 startIndex: index
             );
-            // Document indices can be printed through the channel grammar. A source index can
-            // also carry lexical declarations; in that case respell reserved names inside it.
+            // An index that spells no colon channel stays as written, since the parser refuses any operand this
+            // changes as a colon spelling; the channel grammar's print would respell sugar such as a dotted cell
+            // (`game[$each].from`). A document index that spells one is printed through the channel grammar. A source
+            // index can also carry lexical declarations; in that case respell reserved names inside it.
             if (StateChannelRef.IsLiveZoneSpelling(name)) {
-                if (TryParse(name[RuleFacts.LiveZonePrefix.Length..^1], out var zone, out _) &&
+                var written = name[RuleFacts.LiveZonePrefix.Length..^1];
+
+                if (string.Equals(a: ToSourceDialect(text: written), b: written, comparisonType: StringComparison.Ordinal)) {
+                    into.Append(value: name);
+                    index += length;
+                } else if (TryParse(written, out var zone, out _) &&
                     TryPrintSource(new ExpressionProgram([Instruction.Operand(StateChannelRef.OfCall(
                         new ChannelCall("zones", [new ChannelArgument.Zone(zone)])))]), out var selection)) {
                     into.Append(selection);

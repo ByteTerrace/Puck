@@ -109,6 +109,27 @@ The classes are ASCII by design. A rule built on the runtime's Unicode letter ta
 print bare whenever the runtime's Unicode version changed. It would also let two names that look identical be
 different text, for example composed and decomposed accents or a Cyrillic `а` for a Latin `a`.
 
+### A binding that holds text, in a rule
+
+A rule reads a compile-time binding (a `let`, a template parameter, a loop variable, or a member of a record or
+list one holds) by the value it holds. A number is that number. Text is either the name of a row or plain text, and
+where it stands decides which:
+
+- Compared by `==` or `!=` with a text literal, it is its text, and the comparison is decided at compile time. Inside
+  `template choose(mode)`, `if mode == "counted" { … } else { … }` called with `mode: "sealed"` keeps only the `else`
+  branch, and `when stock != "public" and …` keeps only the rest of the gate. A row that happens to be named `sealed`
+  changes nothing.
+- Written to a `Text` row, it is its text (`label[$each] = mode` writes `sealed`). Written to a numeric row, it names
+  the row read.
+- Everywhere else it names the row its text spells: a bare read (`site == 1` reads the row whose name `site`
+  holds), the row an index, a fold or an effect addresses (`pile[$each]`, `count(pile)`, `remove pile[k]`), and a
+  comparison with a number or with another binding.
+
+An interpolated string in a comparison is a computed name, never text, so `$"{mood}" == "calm"` compares the `Text`
+row whose name `mood` holds with `calm`. The rows a world declares never decide the reading: a template's rows have
+computed names and are known only once the whole world has lowered, so a rule that asked which rows exist would read
+differently if its calls were reordered.
+
 ## Row declarations: `table`/`slot`/`pile`/`grid`
 
 ```puck
@@ -182,8 +203,10 @@ lowering does not print and reparse that AST or rewrite identifiers in source te
 Binding distinguishes expression names, row names, literal keys and quoted names. An interpolation atom is
 resolved once, so its value cannot inject an operator or become another compile-time binding. Parentheses in
 key position remain significant: `row.key` names a literal key, while `row[key]` evaluates the lexical value
-`key`. An unknown bare word is an error. `row["key"]` spells a string key. Read a local by its name;
-`local(name)`, the `row[(key)]` wrapper and `row[slot[$value]]` are retired. Functions are recognized only
+`key`. An unknown bare word is an error. `row["key"]` spells a string key. Read a local by its name, in a
+value, inside brackets and in a call's key argument alike (`transfer(…, key: card)` keys by a local `card`); only
+a position that names a row reads a bare name as the row. `local(name)`, the `row[(key)]` wrapper and
+`row[slot[$value]]` are retired. Functions are recognized only
 in call position, so a local named `sign` reads as `sign`, while `sign(value)` calls the function.
 Family folds retain their runtime subprograms. Embedded vector literals resolve in the instruction program,
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.

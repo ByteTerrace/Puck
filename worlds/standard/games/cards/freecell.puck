@@ -226,10 +226,11 @@ template freecellGame() {
     forEach: freecellTable
     local source = freecellAct1Of[$each].from
     local target = freecellAct1Of[$each].to
+    local card = freecellAct1Of[$each].card
     zones: freecellZones
     when freecellMoveReady[$each] == 1 and freecellMoving()
     transaction {
-      transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: freecellAct1Of[$each].card)
+      transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: card)
       freecellMoves[$each] += 1
       freecellAct1Of[$each].card = -1
       freecellAct1Of[$each].from = -1
