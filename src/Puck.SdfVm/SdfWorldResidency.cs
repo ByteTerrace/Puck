@@ -387,6 +387,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the last uploaded program's packed word count, or 0 before the first upload — the live half of the
     /// <c>world.budget</c> cost sheet against <see cref="ProgramWordCapacity"/>.</summary>
     public int LiveProgramWords { get; private set; }
+    /// <summary>Gets the number of programs the tables have uploaded and the words those uploads wrote on the frame
+    /// thread (<see cref="SdfWorldTables.ProgramWordsWritten"/>); zeros while no tables stand.</summary>
+    public (long Uploads, long Words) ProgramUploads => ((m_tables is { } tables) ? (tables.ProgramUploads, tables.ProgramWordsWritten) : (0L, 0L));
     /// <summary>Gets the last uploaded program's instance count, or 0 before the first upload.</summary>
     public int LiveProgramInstances { get; private set; }
     public int LiveProgramMaterials => (m_frame?.Program.MaterialCount ?? 0);
