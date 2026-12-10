@@ -203,8 +203,10 @@ lowering does not print and reparse that AST or rewrite identifiers in source te
 Binding distinguishes expression names, row names, literal keys and quoted names. An interpolation atom is
 resolved once, so its value cannot inject an operator or become another compile-time binding. Parentheses in
 key position remain significant: `row.key` names a literal key, while `row[key]` evaluates the lexical value
-`key`. An unknown bare word is an error. `row["key"]` spells a string key. Read a local by its name;
-`local(name)`, the `row[(key)]` wrapper and `row[slot[$value]]` are retired. Functions are recognized only
+`key`. An unknown bare word is an error. `row["key"]` spells a string key. Read a local by its name, in a
+value, inside brackets and in a call's key argument alike (`transfer(…, key: card)` keys by a local `card`); only
+a position that names a row reads a bare name as the row. `local(name)`, the `row[(key)]` wrapper and
+`row[slot[$value]]` are retired. Functions are recognized only
 in call position, so a local named `sign` reads as `sign`, while `sign(value)` calls the function.
 Family folds retain their runtime subprograms. Embedded vector literals resolve in the instruction program,
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.

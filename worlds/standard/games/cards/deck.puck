@@ -46,12 +46,12 @@ template cardDeckState() {
   }
 }
 
-// One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as
-// `cardDeck`'s. A card is a token of the deck that holds it, and a token is hidden wherever any pile that holds it is
-// hidden, so tables sharing `cardDeck` would hide a card at every table once one table hides it; with a deck a table,
-// a card one table hides hides nothing at another. A table's piles hold its own member (`pile hand[n] as t of
-// $"<name>{t}"`), and the deck's rows (`cardRank`, `cardSuit`, `cardOfSuit<x>`) read and sort its cards by the same
-// keys. A game with nothing hidden can share `cardDeck` (klondike.puck).
+// One physical deck a table: a family whose member t holds table t's 52 cards under `cardDeck`'s own keys. A card is a
+// token of the deck that holds it, and a token is hidden wherever any pile that holds it is hidden, so tables sharing
+// `cardDeck` would hide a card at every table once one table hides it; with a deck a table, a card one table hides
+// hides nothing at another. A table's piles hold its own member (`pile hand[n] as t of $"<name>{t}"`), and the deck's
+// rows (`cardRank`, `cardSuit`, `cardOfSuit<x>`) read, sort and match its cards by the same keys: each table's deck is
+// full and holds only `cardDeck`'s keys, so a pattern over its piles reads those rows by `$token`.
 template cardTableDecks(name, count) {
   table name[count] capacity(52) = range(0, 52)
 }
