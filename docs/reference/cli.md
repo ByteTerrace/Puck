@@ -4695,7 +4695,7 @@ sources are formatted by [`puck format`](#puck-formatthe-one-formatter), the one
 formatter for every source kind.
 
 ```text
-puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--entry <world>...] [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--strict] [--update-assets]
+puck compile [<source.puck|document.world.json>...] [--output <out.json-or-directory>] [--tree <root> [--entry <world>...] [--copy <path>...] [--written <report>] [--check]] [--validate [--budget <lines>]] [--measure] [--profile <n>] [--strict] [--update-assets]
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
@@ -4755,7 +4755,11 @@ source has no committed document beside it. With source paths, it
 may report elapsed time, peak process working set, managed allocation and live
 managed bytes with `--measure`, then the five sources that charged the most evaluation work units, each with its share
 of `DocumentEvaluationBudget.WorkLimit`. The last measure line reports bytes of kept evaluations published and the
-time spent encoding and writing them. The command waits for those writes before it returns. With
+time spent encoding and writing them. The command waits for those writes before it returns. With `--profile <n>` it
+reports where that work went (`DocumentEvaluationProfile`): the `<n>` functions and templates whose expansions charged
+the most, once by inclusive work (their callees' included) and once by their own, each with its calls and its
+declaration's line. A profiled compile is answered by no held compile and served no kept evaluation, so every
+expansion's work is charged where it is spent, and it runs as long as a cold compile. With
 `--validate --budget <lines>` it prints each composed world's
 rule price sheet, the one `world.budget.rules` reads in a running World: the tick's work units, the worst tick in
 time on every device the world authors against the rules' budget (`WorldRuleTimePricing`), each module instance's

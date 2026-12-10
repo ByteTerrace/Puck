@@ -876,9 +876,13 @@ public static partial class DocumentLowering {
             return refused;
         }
         if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteExpansion(declaration: function); }
+        var profile = scope.Budget.Profile;
+
+        profile?.Enter(declaration: function, name: name, work: scope.Budget.Work);
         try {
             return expand();
         } finally {
+            profile?.Exit(work: scope.Budget.Work);
             calling.Remove(item: function);
         }
     }

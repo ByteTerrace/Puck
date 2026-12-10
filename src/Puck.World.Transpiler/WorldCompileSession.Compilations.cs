@@ -36,7 +36,9 @@ public sealed partial class WorldCompileSession {
         using var pass = CompileInputs.Pass();
 
         WaitForWrites();
-        if (ReadPersisted(key: key, read: ReadCompilation, stands: reader => string.Equals(a: reader.ReadString(), b: text, comparisonType: StringComparison.Ordinal) &&
+        // A profiled compile reports where its evaluation work goes, so it is never answered by a held one.
+        if ((Puck.Transpiler.Lowering.DocumentEvaluationProfile.Active is null) &&
+            ReadPersisted(key: key, read: ReadCompilation, stands: reader => string.Equals(a: reader.ReadString(), b: text, comparisonType: StringComparison.Ordinal) &&
                 CompileInputs.Stand(inputs: ReadInputs(reader: reader), provenFrom: 1)) is { } held) {
             WorldBootWork.Count(kind: WorldBootWork.PuckCacheHits);
             return held;

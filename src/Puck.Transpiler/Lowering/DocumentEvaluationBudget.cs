@@ -76,6 +76,9 @@ public sealed class DocumentEvaluationBudget {
     public DocumentKeptEvaluations? Kept { get; init; }
     /// <summary>Gets the compile cache view opened for this compilation's code and vocabulary, if any.</summary>
     public IDocumentKeptPersistence? KeptPersistence { get; init; }
+    /// <summary>Gets the profile this compilation's function and template expansions charge, or <see langword="null"/>
+    /// for none (<see cref="DocumentLowering.ExpandFunction"/>).</summary>
+    public DocumentEvaluationProfile? Profile { get; init; }
     internal long Serial => (field != 0 ? field : field = DocumentBindingSerials.Next());
     /// <summary>Gets how many kept evaluations this compilation was served.</summary>
     public int KeptServed => m_keptServed;
