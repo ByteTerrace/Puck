@@ -24,6 +24,7 @@ import "../../standard/displays"
 import "../../standard/maps"
 import "../../standard/benchmark"
 import "../../standard/route-steps"
+import "../../standard/rig"
 import "lab-kit"
 
 metadata {
@@ -892,7 +893,7 @@ let d = (run / length) in
   label: label
   position: ((from + to) / 2)
   scale [r, (length / 2), r]
-  rotation: ((abs(d[1]) > 0.9999) ? [0, 0, 0, 1] : rotate([d[2], 0, (0 - d[0])], (arcCosine(d[1]) * 1rad)))
+  rotation: turnOnto(d)
   material: material
 }
 template outpostRods(rods) {
