@@ -84,9 +84,7 @@ public static partial class ChildProcessJob {
         /// <exception cref="ObjectDisposedException">The job was disposed.</exception>
         public void Assign(Process process) {
             ObjectDisposedException.ThrowIf(condition: (m_job == 0), instance: this);
-            if (!AssignProcessToJobObject(job: m_job, process: process.Handle) && !process.HasExited) {
-                throw new InvalidOperationException(message: $"process {process.Id} could not join the job that measures it: {new Win32Exception(error: Marshal.GetLastPInvokeError()).Message}");
-            }
+            Join(job: m_job, process: process, what: "the job that measures it");
         }
         /// <summary>Gets the most commit, in gigabytes, the job's processes held together at any moment since it was
         /// created, or <see langword="null"/> when the job cannot be read or was disposed.</summary>
@@ -116,8 +114,13 @@ public static partial class ChildProcessJob {
     /// <exception cref="InvalidOperationException">The job could not be created, or the process could not join it.</exception>
     public static void Assign(Process process) {
         if (!OperatingSystem.IsWindows()) { return; }
-        if (!AssignProcessToJobObject(job: Job.Value, process: process.Handle) && !process.HasExited) {
-            throw new InvalidOperationException(message: $"process {process.Id} could not join the job that ends it with this process: {new Win32Exception(error: Marshal.GetLastPInvokeError()).Message}");
+        Join(job: Job.Value, process: process, what: "the job that ends it with this process");
+    }
+
+    // Adds a process to a job; one that exited before it could join has nothing left to bound or measure.
+    private static void Join(nint job, Process process, string what) {
+        if (!AssignProcessToJobObject(job: job, process: process.Handle) && !process.HasExited) {
+            throw new InvalidOperationException(message: $"process {process.Id} could not join {what}: {new Win32Exception(error: Marshal.GetLastPInvokeError()).Message}");
         }
     }
 

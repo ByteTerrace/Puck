@@ -797,8 +797,9 @@ The publish is the heaviest build on a machine: Mono's ahead-of-time compiler
 and Emscripten link every assembly into one module, and `wasm-opt` then holds
 that whole module at once (15.4 GB of commit in one sampled publish). It is
 admitted under the heavy lease as an `EnginePublish` start, priced at what this
-machine's recent publishes reached, or before any at 17 GB held to the machine's
-size ([leases](#puck-leaseshared-machine-work)). Its whole process tree runs in
+machine's recent publishes reached, or before any at 17 GB, which unlike other
+kinds' first figures is not scaled down on a smaller machine, since the module
+`wasm-opt` holds is the same size everywhere ([leases](#puck-leaseshared-machine-work)). Its whole process tree runs in
 a job of its own on Windows, and the job's peak commit is recorded for the next
 admission and printed. `--wait` bounds the wait for the lease and headroom; a
 refusal exits 2 and a failed restore or publish exits 1. Another command
@@ -5782,9 +5783,12 @@ Admission rotates between lanes and is first come, first served within a lane. A
 Heavy suites in `gate` and `affected` use this same lease through admission
 and execution, and so does every verb that bakes, audits or traces in its own
 process rather than in a World it starts (`mesh audit`, `mesh preview`,
-`mesh scene`): each takes it through `WorldAdmission.HoldHeavy`
-(`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
-wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
+`mesh scene`), and the browser engine's publish (`official engine`, and
+`official build` without `--engine`): each takes it through
+`WorldAdmission.HoldHeavy` (`HeavyLease.Hold`) before its work, so a heavy verb
+admits itself and is never wrapped in `puck lease heavy` by hand. A verb whose
+work runs in child processes (the publish) records the peak of its whole process
+tree, read from a job object, rather than its own. A run that reads every group (`mesh
 scene`, or `mesh audit` with no `--group` or `--prototype`) is an `OfflineBake`
 and is admitted right after its arguments are read, before it loads the
 document, whose compiled form alone holds over a gigabyte. A

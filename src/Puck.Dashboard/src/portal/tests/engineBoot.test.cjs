@@ -94,7 +94,7 @@ if (!ready) {
     try {
       const version = await engine.version();
       assert.equal(version.schemaVersion, official.build.worldSchema);
-      assert.match(version.schemaIdentity, /^[0-9a-f]{64}$/);
+      assert.match(version.schemaIdentity, /^[0-9a-f]{32}$/);
       assert.equal(version.schemaIdentity, schemaBundleIdentity(official));
       assert.equal(version.engine, 'Puck.World.Browser');
     } finally {
@@ -168,7 +168,7 @@ if (!ready) {
   test('a schema bundle describing another schema than the running engine was built with is refused by name', async () => {
     const { baseUrl } = await startServer(officialTreeDir);
     const resolved = officialFor(baseUrl);
-    const otherIdentity = 'feed'.repeat(16);
+    const otherIdentity = 'feed'.repeat(8);
 
     // The bundle is rewritten and re-hashed, so it verifies; the engine objects are the real ones, so the booted
     // engine reports its own REAL schema identity.
@@ -182,7 +182,7 @@ if (!ready) {
       assert.ok(error instanceof OfficialRefusal, error.stack);
       // Names both the rewritten bundle identity and the real engine's own reported identity.
       assert.match(error.message, new RegExp(otherIdentity));
-      assert.match(error.message, /world schema identity '[0-9a-f]{64}'/);
+      assert.match(error.message, /world schema identity '[0-9a-f]{32}'/);
       return true;
     });
   });

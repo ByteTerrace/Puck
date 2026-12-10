@@ -4,7 +4,8 @@ namespace Puck.Cli;
 /// <c>puck affected</c> and <c>puck lease heavy|gpu</c> wait on, as the World starts reach it. The harness installs it by default; <see cref="Install"/> can replace it for a test. A World process passes it inside <see cref="WorldLaunch.Admit"/> before every process a verb
 /// starts (each replica of <c>puck test --reproduce</c> and <c>--workers</c>, a sweep's legs, a canary's boots); a World
 /// booted inside this process (<c>puck bench</c>) passes it through <see cref="WaitInProcess"/>,
-/// and a heavy verb working in its own process (<c>mesh audit</c>, <c>mesh preview</c>, <c>mesh scene</c>) through
+/// and a heavy verb working in its own process or its own child processes (<c>mesh audit</c>, <c>mesh preview</c>,
+/// <c>mesh scene</c>, <c>official engine</c>) through
 /// <see cref="HoldHeavy"/>.
 /// The wait is the admission's own bounded, heartbeat-printing wait on the host's timer, never a spin, and the waiting
 /// process's own descendants and the holds of its ancestors hold back neither a heavy start's CPU wait nor a device step's

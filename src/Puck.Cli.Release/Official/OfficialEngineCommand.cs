@@ -90,8 +90,8 @@ public static class OfficialEngineCommand {
             The publish is admitted under the heavy lease as an {nameof(HostStartKind.EnginePublish)} start: its expected peak
             is what this machine's last publishes reached (host-profiles/{nameof(HostStartKind.EnginePublish)} under the lease
             root), or before any, {HostLoadThresholds.EnginePublishPeakGb.ToString(provider: CultureInfo.InvariantCulture)} GB
-            of commit held to the machine's size. Its whole process tree runs in a job of its own (Windows), whose peak commit
-            is recorded as an observation when the publish ends, and printed.
+            of commit on every machine. Its whole process tree runs in a job of its own (Windows), whose peak commit is
+            recorded as an observation when the publish ends, and printed.
 
             Exit codes: 0 published, 1 the restore or publish failed, 2 the machine had no room within --wait.
             """);
