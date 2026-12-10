@@ -10,8 +10,8 @@ using Puck.World;
 namespace Puck.Cli.Official;
 
 // The `puck official build` verb: writes a puck.official.manifest.v1 tree from the shipped browser-wasm engine, the
-// authoring workspace under the worlds directory, the world documents it authors, the one composed root world, and
-// the off-disk assets it references. No upload, no signing, no GitHub workflow — those are a separate, later concern.
+// authoring workspace under the worlds directory, the world documents it authors, every world of the published package
+// composed (its entry named), and the off-disk assets they reference. No upload, no signing, no GitHub workflow — those are a separate, later concern.
 // The manifest's build.commit and build.dirty name the worlds tree it was built from (TryReadTree). Exit 0 wrote the
 // tree, 2 a refusal (ledger drift, a worlds tree that differs from its commit or has none without --allow-dirty, a
 // composition or asset-hash mismatch) or an unreadable/unwritable path.
@@ -96,8 +96,9 @@ public static class OfficialBuildCommand {
 
             if (!OfficialWorldDocumentScanner.TryScan(
                 composed: out var composed,
-                composedDefinition: out var definition,
+                composedDefinitions: out var definitions,
                 documents: out var documents,
+                entry: out var entry,
                 reason: out var scanReason,
                 sources: out var sources,
                 workspaceRoot: out var workspaceRoot,
@@ -107,20 +108,31 @@ public static class OfficialBuildCommand {
                 return Refuse(why: scanReason!);
             }
 
-            if (!OfficialAssetResolver.TryResolve(
-                assets: out var assets,
-                definition: definition!,
-                reason: out var assetReason,
-                writer: writer
-            )) {
-                return Refuse(why: assetReason!);
-            }
-
             var readFiles = sources.Select(selector: source => Path.Combine(path1: workspaceRoot, path2: source.Name)).ToList();
+            // Each world's asset rows, once each however many worlds reference the same file.
+            var assets = new List<OfficialAssetEntry>();
+            var seenAssets = new HashSet<(string Family, string Name, string Hash)>();
 
-            foreach (var asset in assets) {
-                if (WorldDocumentPaths.TryResolve(documentDirectory: definition!.DocumentDirectory, path: asset.Source, reason: out _, resolved: out var assetPath)) {
-                    readFiles.Add(item: assetPath);
+            foreach (var definition in definitions) {
+                if (!OfficialAssetResolver.TryResolve(
+                    assets: out var worldAssets,
+                    definition: definition,
+                    reason: out var assetReason,
+                    writer: writer
+                )) {
+                    return Refuse(why: assetReason!);
+                }
+
+                foreach (var asset in worldAssets) {
+                    if (!seenAssets.Add(item: (asset.Family, asset.Name, asset.Hash))) {
+                        continue;
+                    }
+
+                    assets.Add(item: asset);
+
+                    if (WorldDocumentPaths.TryResolve(documentDirectory: definition.DocumentDirectory, path: asset.Source, reason: out _, resolved: out var assetPath)) {
+                        readFiles.Add(item: assetPath);
+                    }
                 }
             }
 
@@ -164,6 +176,7 @@ public static class OfficialBuildCommand {
                 Composed: composed,
                 Documents: documents,
                 Engine: engine!,
+                Entry: entry,
                 Schema: OfficialManifest.CurrentSchema,
                 Signature: null,
                 Sources: sources,

@@ -62,6 +62,20 @@ let cardHandFields = ["Sorted"]
 // The principal seat s's player at table t starts as: the table's entry in `players`, or no one past its end.
 function cardSeatPlayer(players, t, s) = (length(players) > t) ? players[t][s - 1] : ""
 
+// The grants the players of table t need to act at it, for a world whose players act through the console's cell writes
+// (a table standing as a world of its own, ../table-world.puck): each principal in `players` (the table's principals by
+// seat, "" for a seat no one holds) writes cells in its own seat's inbox and the deal and match requests, and nothing
+// else. The requests are one row for every table, so a world of several tables grants each player all of their cells.
+function cardTableGrants(game, players, t = 0, budget = 1024) = flatMap(
+  filter(range(0, length(players)), s => (players[s] != "")),
+  s => [
+    { budget: budget, capability: Mutate, grantee: players[s], subject: "section:State", kindMask: "UpsertStateCell" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Act{s + 1}Of{t}" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Ask" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}MatchAsk" }
+  ]
+)
+
 // A hook that adds nothing, the default of every hook. A hook takes the table (`t`) and the table's seat count (`seats`).
 rule template cardTableUnchanged(t, seats) {}
 

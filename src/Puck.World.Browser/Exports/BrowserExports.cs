@@ -12,7 +12,7 @@ namespace Puck.World.Browser.Exports;
 /// and returns JSON strings — a <see langword="long"/>/<see langword="ulong"/> as a decimal string within that JSON,
 /// never a bare number, so no value this engine carries depends on JavaScript's <c>Number</c> holding it exactly.
 /// The runtime is single-threaded and every session lives behind an opaque handle in
-/// <see cref="BrowserSessionRegistry"/>, since a JSExport call carries no state of its own between calls. Each
+/// <see cref="BrowserRegistry{T}"/>, since a JSExport call carries no state of its own between calls. Each
 /// export is a thin marshalling wrapper over <see cref="Puck.World.Browser.Engine"/>, which carries no JS-interop
 /// attribute so it links unmodified into <c>tests/Puck.World.Browser.Tests</c>.</summary>
 [SupportedOSPlatform(platformName: "browser")]
@@ -30,7 +30,7 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, report, error}</c>. Every reference-cycle count is an exact decimal string.</returns>
     [JSExport]
     public static string Costs(string handle) => Write(
-        value: (BrowserSessionRegistry.TryGet(handle: ParseHandle(handle: handle), session: out var session)
+        value: (BrowserRegistry<BrowserSession>.TryGet(handle: ParseHandle(handle: handle), entry: out var session)
             ? new BrowserCostsResult(true, BrowserCostReport.From(report: session!.CostReport), null)
             : new BrowserCostsResult(false, null, NoSuchHandle(handle: handle))),
         info: BrowserExportsJsonContext.Default.BrowserCostsResult
@@ -97,7 +97,7 @@ public static partial class BrowserExports {
         }
 
         var session = new BrowserSession(definition: definition!);
-        var handle = BrowserSessionRegistry.Add(session: session);
+        var handle = BrowserRegistry<BrowserSession>.Add(entry: session);
 
         return Write(
             value: new BrowserCompileResult(
@@ -114,7 +114,7 @@ public static partial class BrowserExports {
     [JSExport]
     public static string Release(string handle) => Write(
         value: new BrowserOutcome(
-            Ok: BrowserSessionRegistry.Release(handle: ParseHandle(handle: handle)),
+            Ok: BrowserRegistry<BrowserSession>.Release(handle: ParseHandle(handle: handle)),
             Error: null
         ),
         info: BrowserExportsJsonContext.Default.BrowserOutcome
@@ -124,9 +124,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, rows[]}</c>.</returns>
     [JSExport]
     public static string Rows(string handle) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserRowsResult(
@@ -153,9 +153,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, error?}</c>.</returns>
     [JSExport]
     public static string Rebind(string handle, string json) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserOutcome(
@@ -208,9 +208,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, trace}</c>.</returns>
     [JSExport]
     public static string Judge(string handle, string tick) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserJudgeExportResult(
@@ -243,9 +243,9 @@ public static partial class BrowserExports {
     /// <returns><c>{found, kind, value}</c>.</returns>
     [JSExport]
     public static string ReadRow(string handle, string row, string key) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: BrowserCellValue.Absent,
@@ -270,9 +270,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, error?}</c>.</returns>
     [JSExport]
     public static string WriteRow(string handle, string row, string key, string value, string write) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserOutcome(
@@ -322,9 +322,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, value, error?}</c>.</returns>
     [JSExport]
     public static string Evaluate(string handle, string expression, string kind, string tick) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserEvaluateResult(
@@ -378,9 +378,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, mask, error?}</c>.</returns>
     [JSExport]
     public static string BoardMask(string handle, string row) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserBoardMaskResult(
@@ -413,9 +413,9 @@ public static partial class BrowserExports {
     /// <returns><c>{ok, hash, error?}</c>.</returns>
     [JSExport]
     public static string StateHash(string handle) {
-        if (!BrowserSessionRegistry.TryGet(
+        if (!BrowserRegistry<BrowserSession>.TryGet(
             handle: ParseHandle(handle: handle),
-            session: out var session
+            entry: out var session
         )) {
             return Write(
                 value: new BrowserStateHashResult(

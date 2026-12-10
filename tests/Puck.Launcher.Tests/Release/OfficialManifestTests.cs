@@ -45,6 +45,7 @@ public sealed class OfficialManifestTests {
                 Size: 10
             ),
         ],
+        Entry: "puck",
         Documents: [
             new OfficialDocumentEntry(
                 ContentType: "application/json",

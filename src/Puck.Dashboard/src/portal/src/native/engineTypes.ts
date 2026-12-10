@@ -199,8 +199,44 @@ export interface LanguageServerChannel {
   close(): void;
 }
 
+/** One cell of a table row as a player reads it (`BrowserTableCell`): an anonymous back (`hidden`, empty key, zero
+ * value) stands for a cell the player may not read. */
+export interface TableCell {
+  key: string;
+  value: bigint;
+  text: string | null;
+  hidden: boolean;
+}
+
+/** One table row as a player reads it (`BrowserTableRow`), with the count of cells its policy withheld. */
+export interface TableRow {
+  name: string;
+  kind: CellKindName;
+  cells: TableCell[];
+  hiddenCount: number;
+}
+
+/** The authority's decision on a player's write, reported by the step that drained it. */
+export interface TableWriteDecision {
+  applied: boolean;
+  code: string;
+  detail: string;
+}
+
 /** The engine handle every host implementation (inline or worker) exposes identically. */
 export interface WorldEngine {
+  /** Boots a world's authority in the engine over a standalone document: a table world a player plays. */
+  tableOpen(json: string): Promise<{ ok: true; handle: string; rateHz: number } | { ok: false; errors: EngineDiagnostic[]; error: string | null }>;
+  /** Advances a running table by whole ticks at its document's rate; reports the decision on the latest drained write. */
+  tableStep(handle: string, ticks: number): Promise<{ tick: bigint; lastWrite: TableWriteDecision | null }>;
+  /** Reads rows of a running table as one player (a principal token, `seat1`) may read them. */
+  tableView(handle: string, principal: string, rows: readonly string[]): Promise<TableRow[]>;
+  /** Submits one cell write as a player through the authority's own door; the next `tableStep` decides it. */
+  tableWrite(handle: string, principal: string, row: string, key: string, value: string): Promise<void>;
+  /** Hashes a running table's state store. */
+  tableHash(handle: string): Promise<string>;
+  /** Stops a running table. */
+  tableClose(handle: string): Promise<void>;
   version(): Promise<{ schemaVersion: string; engine: string; commit: string }>;
   parse(json: string): Promise<ParseResult>;
   parseFragment(fragmentJson: string, hostJson: string, alias: string): Promise<ParseResult>;

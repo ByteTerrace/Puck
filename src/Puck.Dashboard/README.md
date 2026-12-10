@@ -356,9 +356,10 @@ path relative to the worlds tree holding the packages
 (`gallery/building/toybox.puck`), so a source's relative import names another
 `sources[]` file. A `documents[]` entry is named by its document name
 (`gallery/building/toybox`, `official/official`), which the studio treats as
-opaque, and names the `sources[]` file that authors it; `composed[]` names the
-island root, the package's entry. The
-studio finds the island root through `composed[]`, never by a file name.
+opaque, and names the `sources[]` file that authors it; `composed[]` names every
+world the package authors, and the manifest's `entry` names the island root among
+them, the package's entry. The studio finds the island root through `entry`, never
+by a file name or a position.
 
 `native/engineBoot.ts`'s `bootEngineFromOfficial` boots the engine from those
 same verified files (a dedicated Worker in the browser, inline in Node tests).

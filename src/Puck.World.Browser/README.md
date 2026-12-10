@@ -1,12 +1,14 @@
 # Puck.World.Browser
 
 The engine embedded in a browser tab: a `browser-wasm` publish of `Puck.World.Schema` +
-`Puck.State`, and the `.puck` authoring toolchain (`Puck.World.Transpiler`: compiler,
-composer, diagnostics and language server), behind a JSON-string `[JSExport]` surface. The studio
+`Puck.State`, the `.puck` authoring toolchain (`Puck.World.Transpiler`: compiler,
+composer, diagnostics and language server), and a world's authority (`Puck.World.Server`), behind a
+JSON-string `[JSExport]` surface. The studio
 (`src/Puck.Dashboard`) loads the published payload as its native validator and rule tick,
 replacing its TypeScript twin, through the TypeScript facade at
 `src/Puck.Dashboard/src/portal/src/native/` (`engineTypes.ts`/`engineHost.ts`/
-`inlineHost.ts`/`engine.worker.ts`—see that directory's own remarks).
+`inlineHost.ts`/`engine.worker.ts`—see that directory's own remarks). The website's card
+tables run a table world's authority in the tab ([Running a table](#running-a-table)).
 
 ## Layout
 
@@ -134,7 +136,7 @@ bare JS number for a 64-bit value (a `long`/`ulong` always crosses as a
 decimal string, converted through `LongAsStringJsonConverter`/
 `UInt64AsStringJsonConverter`). The runtime is single-threaded; a compiled
 session lives behind an opaque decimal-string handle in
-`BrowserSessionRegistry` between calls.
+`BrowserRegistry<T>` between calls.
 
 ```csharp
 string Version();                                                          // {schemaVersion, engine, commit}
@@ -160,7 +162,36 @@ string CompileSource(string path);                                         // {o
 string ComposeSource(string path);                                         // {ok, composed, diagnostics:[{code, severity, message, path, line, column, length}]}
 string Lsp(string message);                                                // [every JSON-RPC message the server wrote in reply]
 string LspIdle();                                                          // {ran, pending, messages:[publishDiagnostics...]}
+string TableOpen(string json);                                             // {ok, handle, rateHz} | {ok:false, errors[]} | {ok:false, error}
+string TableStep(string handle, string ticks);                             // {ok, tick, lastWrite:{applied, code, detail}?}
+string TableView(string handle, string principal, string rowsJson);        // {ok, rows:[{name, kind, cells:[{key, value, text, hidden}], hiddenCount}]}
+string TableWrite(string handle, string principal, string row, string key, string value); // {ok, error?}; decided at the next TableStep
+string TableHash(string handle);                                           // {ok, hash, error?}
+string TableClose(string handle);                                          // {ok}
 ```
+
+## Running a table
+
+`TableOpen` boots a world's authority in the tab over a standalone document
+(`Engine/BrowserTable.cs`): the server's own `WorldServer`, every tick phase
+run serially on the runtime's one thread, with a machine host standing no
+engines and a fresh private draw secret, so a sealed draw is the table's alone.
+It is how the website plays a table world such as
+`worlds/debug/labs/card-table.puck` (one Crazy Eights table with a player at
+seat 1 and three computers) under the same rules, admission, grants and
+disclosure a hosted authority applies; [the web and phone
+plan](../../docs/plans/web-and-phone.md) builds the rest.
+
+- `TableStep` advances the authority by whole ticks at the document's rate.
+- `TableView` reads the named rows as one player (a principal token such as
+  `seat1`) through `WorldStateDisclosure.Compose`: a cell the player may not
+  read is an anonymous back (`hidden`) or absent, as its row's policy says, and
+  a row withheld whole is not returned.
+- `TableWrite` submits one cell write as that player through the server's own
+  submission door, so the player's grants decide it exactly as they decide a
+  remote player's; the next `TableStep` drains it and reports the decision as
+  `lastWrite`. A write to a row the player may not read is refused
+  (`world.mutation.undisclosed`).
 
 ## Authoring `.puck` sources
 
@@ -194,8 +225,8 @@ composed world with the semantic tier the language server runs (composition refu
 engine's validation, the reference lint) and returns those findings with the source tier's:
 `ok` means the graph composed and nothing reported an error, and `composed` is present
 whenever composition itself succeeded, valid or not, so a caller can inspect what failed. A
-check this engine cannot answer, because it carries no catalog for it (a machine engine, a
-post-process package, a probe kind), is a `PUCK118` diagnostic of severity `information`:
+check this engine cannot answer, because it carries no catalog for it (a machine engine), is a
+`PUCK118` diagnostic of severity `information`:
 a deferral, never a finding, so the shipped island composes `ok`. It
 is the standalone document a preview hands to `Compile`. A composition source composes its
 entry world. A finding the composed world raises about an element an imported document
@@ -302,26 +333,17 @@ live world; it returns when the live tree authors a fragment and a defaults impo
 flagship island parses and validates too (see "Verified scope boundary" below)
 but stays outside the fixtures.
 
-## Verified scope boundary: no emulator core, no shader catalog, no probe kinds
+## Verified scope boundary: no emulator core
 
-`WorldDefinitionValidator` reads two injection seams before any document
-parses—`WorldPostProcessVocabularyHook.PostProcessPackageCheck` and
-`WorldProbeVocabularyHook.ProbeKindCheck`—normally wired by a composition
-root's module initializer (`Puck.World.WorldSchemaVocabularyHooks` for
-the desktop client) to a real catalog answering `true`/`false`. Each is REQUIRED
-(never absent-tolerant: an uninstalled hook throws), but answers `bool?`—
-`true`/`false` from a host with a real catalog, or `null` from a host that
-carries no catalog for that vocabulary AT ALL, which the validator routes to
-its `deferred` collection rather than a refusal. `Engine/BrowserExtensionVocabulary.cs`
-installs its own module initializer answering every one of those `null`: this
-build carries no emulator core, render graph package catalog, or probe-kind catalog
-of its own (Architecture.props' exact-closure profile denies
-`Puck.World.Protocol` and every extension-owning assembly), so "this host has
-no catalog to check against" is the honest answer—distinct from a real
-catalog's `false` refusal, and never a stub that would silently admit a
-document naming a capability this engine cannot run. Machine checks use an
-explicit `IMachineValidationCatalog` per invocation. This browser supplies none,
-so machine admission appears in the deferred collection; its assembly initializer
+`WorldDefinitionValidator` and a world's authority read the Schema vocabulary
+seams before any document parses (the post-process packages, the probe kinds,
+the mutation kinds, bindings, input sources and the rest).
+`Engine/BrowserExtensionVocabulary.cs` wires them through the one wiring every
+composition root calls, `Puck.World.WorldSchemaVocabularyHooks.Install`, since
+this engine runs a table world's authority and a hook wired differently here
+would admit what a hosted authority refuses. Machine checks use an explicit
+`IMachineValidationCatalog` per invocation. This browser supplies none, so
+machine admission appears in the deferred collection; its assembly initializer
 cannot change another host's machine catalog.
 
 **Verified consequence**: `Parse()` on the composed flagship

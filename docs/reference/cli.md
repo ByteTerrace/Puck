@@ -791,10 +791,12 @@ Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped bro
 engine (a `dotnet publish src/Puck.World.Browser -c Release`
 AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
 `puck schema --bundle` uses), the authoring workspace (every package the
-`--worlds` package's entry reads, named relative to the worlds tree that holds
-the packages), the world documents it authors, the one fully-composed root
-world (the package manifest's entry, resolved through its whole
-imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
+`--worlds` package's worlds read, named relative to the worlds tree that holds
+the packages), the world documents it authors, every world the `--worlds`
+package itself authors fully composed (each resolved through its whole imports
+graph, parsed, migrated, validated, and re-serialized, the package manifest's
+entry first and named as the manifest's `entry`, every other world one a visitor
+opens on its own, such as the website's tables), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
@@ -867,7 +869,8 @@ and `fragment` otherwise. The root is the world production hosts, `debug`
 (`worlds/debug/debug.puck`, the same world `world prepare`
 packages for the silo). It resolves by name like every other document, so it can
 be authored as `.puck` or as `.world.json`, and the build refuses when it is
-missing. `composed[].name` is the root's document name, `debug`.
+missing. `composed[].name` is each composed world's document name, and `entry`
+names the root among them, `debug`.
 
 `verify` holds a manifest it did not build to the same rules. It refuses two
 `documents` whose names differ only in letter case or repeat exactly, with the
@@ -875,7 +878,8 @@ message the build uses, and two `sources` whose paths do. `composed[].name` and
 each document's `source` still resolve by their exact spelling. It also refuses
 a duplicate name in any other list, a document name spelled as a file, a
 `source` that names no `sources` file or cannot author the document, a
-`composed` name that names no document, and a source object that does not
+`composed` name that names no document, an `entry` that names no composed world,
+and a source object that does not
 hash to its entry. A document authored by its own `.world.json` file must be
 that file's object byte for byte, and a `.puck` source authors documents only
 in its own directory. `--expect-commit` refuses a `build.commit` other than the
