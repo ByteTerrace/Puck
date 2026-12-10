@@ -316,7 +316,21 @@ the full text):
 **The strategy worlds.** The Steam Machine builds `worlds/hearthlight` (a hex
 turn-based game) and `worlds/ambertide` (a real-time strategy game on a tidal
 shore), each in `.puck` alone; each world's README says how it plays and what
-is open in it. Ambertide's engine hand-backs, each met while building it:
+is open in it.
+
+Where Ambertide stands: a CPU skirmish plays to a winner at 30 Hz, and the
+work in hand is the frame stall at a change of the program, the second item
+below, whose last paragraph names the next step and how to read it again.
+The engine changes made for it (a scatter generator that stands across
+documents, a ground field shared across placement contexts, a kept floor
+drawn at its offset after an adoption, the bake's done line written off its
+gate, a program delta that leads from the programs before it) have run in
+Ambertide and the scatter lab alone: the gallery root and a Direct3D 12
+boot have not. Two questions wait on the owner: whether the Survey's
+machines move further toward the Moth suit's look, and whether a match
+should be shorter (seed 3 runs about twenty minutes).
+
+Ambertide's engine hand-backs, each met while building it:
 
 - **Frame time.** Ambertide reads about 20 ms a frame mid-match on the Steam
   Machine at 1920×1080, windowed Vulkan, the authority in process, under the
@@ -360,6 +374,32 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   templates take their instances and slots before the articulated bodies,
   so a body's change moves only the bodies after it, and the emit and the
   plan take the difference between two programs.
+  The next step is the templates' order: `WorldRigidAssets` takes the
+  first slots and instances of the pool and the articulated registrations
+  follow (`WorldCreationInstances.RootSlotOffset`, `DynamicSlotCount`,
+  `Emit` and every reader of the pool's slot base), and it is done when
+  `[sdf.pack] long meshes` reports only the rows of the bodies after the
+  changed one in place of 22,000, with the gallery's bodies still drawn
+  (`world.patrol`).
+  To read it again: boot `worlds/ambertide/ambertide.puck` windowed on
+  Vulkan at 1920×1080 for measurement and paused, `world.wait bakes`,
+  `tide.match 7 normal normal`, `world.rate resume`, then `world.wait until`
+  ticks 9,330, 9,920, 10,510 and 11,100 with `host.frames` after each. The
+  World's stderr log carries the rest: each `[sdf.mesh-bake] start` is one
+  change of the program, and the `long` lines around it name its steps
+  (`[sdf.capture]`, `[sdf.dress]`, `[sdf.bake] long restart` and
+  `long gate wait`, `[sdf.pack] long begin`, `long program` and
+  `long meshes`). No console write switches a structure's look
+  (`tideStructureDown` is an ephemeral register `body.register` cannot
+  hold), so the match is the trigger.
+- **An edit to the bake's sources bakes a world again.** A change to
+  `SdfMeshPathBake`'s own files moves the bake's code identity, and
+  Ambertide then bakes for three to four minutes from an empty store on the
+  Steam Machine before a match can be read, against the minute the
+  iteration bar asks of the debug world. An edit to `SdfMeshBakeReport`,
+  `SdfWorldResidency` or `SdfWorldTables.ProgramUpload` leaves the store
+  warm. Boot paused and wait for the bake before starting a match: a match
+  that runs during it restarts the bake at every change of the program.
 - **A walker beside relieved rock.** A body apart from every piece of a
   field collider is proved clear without a solve (`FixedFieldPartition`), and
   Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a
