@@ -1,0 +1,133 @@
+// Klondike on a game station's glass (../../game-station.puck): the standard's game (klondike.puck) laid out by the
+// solitaire station (solitaire-station.puck) from Klondike's layout, played from the station's near chair. A module
+// library: what the world holds per station and the one set of rules every station plays:
+//
+//   import "../standard/games/cards/klondike-station"
+//   klondikeStationSet(stations)                       // each station's outlines and markers, once a world
+//   state { klondikeSlotsGraph()  world { klondikeStationState(stations) } }
+//   cardPatterns()  klondikeGame()
+//   klondikeStationRules(row: 1)                       // after the stations' own rules; `row` is the catalog row
+//   commands: klondikeStationCommands(stations)
+//
+// with the card stations' (card-station.puck) and `solitaireStationPrototypes()`. Station `index` (its place in the world's
+// list) plays table `index` of the game.
+//
+// The layout: the top row runs along the far side from the player's left: the stock, the waste, a gap and the four
+// foundations; the seven tableau columns fan toward the player, each its face-down part under its face-up one. The pick on
+// the stock draws (or turns the waste over once the stock is spent), and on a face-up card of the waste, a column or a
+// foundation lifts the run from there. The status line says Klondike is on, a deal is under way, or the game is solved.
+import "klondike"
+import "solitaire-station"
+
+// Klondike's layout (solitaire-station.puck): the stock and the waste, the seven columns with their face-down parts, and
+// the four foundations, zone numbers as klondike.puck's requests name them. The stock's cards lie at 24 layers over its
+// outline; a pick lifts a run from the waste, a column or a foundation, and draws from the stock.
+let klondikeLayout = {
+  game: klondikeNames
+  title: "KLONDIKE"
+  columns: 7
+  pitch: 0.2
+  top: [0, 1, -1, 10, 11, 12, 13]
+  tableau: klondikeColumns
+  piles: concat(
+    [
+      solitairePile(zone: 0, pile: "klondikeStockOf", cap: 24, read: false)
+      solitairePile(zone: 1, pile: "klondikeWasteOf", cap: 24)
+    ],
+    map(
+      klondikeColumns,
+      z => solitairePile(zone: z, pile: $"klondikePile{z}Of", under: $"klondikeDown{z}Of", cap: 19)
+    ),
+    map(klondikeFoundations, z => solitairePile(zone: z, pile: $"klondikePile{z}Of", cap: 13))
+  )
+  stock: 0
+  lifts: concat([1], klondikeColumns, klondikeFoundations)
+  draws: [0]
+  start: 2
+  playing: klondikePlaying
+  won: klondikeWon
+}
+
+// The hologram the station's chooser turns for Klondike (`klondikeEmblem`, game-station.puck's): a tableau column of three
+// cards stepping down toward the viewer, the front one showing a pip.
+template klondikeStationEmblem() {
+  prototype "klondikeEmblem" {
+    document {
+      name: "klondikeEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 3) {
+        gameStationHoloCard(name: $"card-{k}", at: [(0.03 * (k - 1)), (0.185 - (0.04 * k)), (0.02 * (1 - k))])
+      }
+      gameStationHoloPip(name: "pip", at: [0.03, 0.105, -0.02], size: 0.04)
+    }
+  }
+}
+
+// What the world holds for every station, at its top level where its body order wants the markers: the emblem its
+// chooser turns, each station's outlines and its markers' pool.
+template klondikeStationSet(stations) {
+  prototypes {
+    klondikeStationEmblem()
+  }
+  solitaireStationSet(layout: klondikeLayout, stations: stations)
+}
+
+// Every slot a card can lie in at a station, inside the world's `state` block.
+template klondikeSlotsGraph() {
+  solitaireSlotsGraph(layout: klondikeLayout)
+}
+
+// The stations' state, inside the world's `state.world` block beside the card stations': the game at one table a
+// station, none playing until its station shows it, and the glass's rows.
+template klondikeStationState(stations) {
+  klondikeState(count: length(stations), playing: 0)
+  solitaireStationState(layout: klondikeLayout, stations: stations)
+}
+
+// The stations' own Klondike rules, one set for every station at the world's top level after the game's. `row` is
+// Klondike's row in the stations' catalog.
+template klondikeStationRules(row) {
+  solitaireStationRules(layout: klondikeLayout, row: row)
+}
+
+// The console's commands over every station's game: a deal at a draw count, a draw, and a move.
+function klondikeStationCommands(stations) = [
+  {
+    name: "klondike.deal"
+    help: "Deals a new game of Klondike at a game station (its number, 0 for the world's first), then draw one card (1) or three (3) from the stock."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "draw", kind: Choice, values ["1", "3"], default: "1" }
+    ]
+    lines [
+      "world.state.cell.set klondikeOption {station} {draw}"
+      "world.state.cell.set klondikeAsk {station} 1 add"
+    ]
+  }
+  {
+    name: "klondike.draw"
+    help: "Draws from a game station's Klondike stock, or turns the waste over once the stock is empty: the station's number."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set klondikeAct1Of{station} draw 1"
+    ]
+  }
+  {
+    name: "klondike.move"
+    help: "Moves the run led by a card (0 to 51, suit * 13 + rank - 1) from one pile to another at a game station's Klondike (its number): piles 1 waste, 2 to 8 tableau, 10 to 13 foundations."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+      { name: "card", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set klondikeAct1Of{station} card {card}"
+      "world.state.cell.set klondikeAct1Of{station} from {from}"
+      "world.state.cell.set klondikeAct1Of{station} to {to}"
+    ]
+  }
+]

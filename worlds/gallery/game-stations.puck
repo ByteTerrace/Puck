@@ -28,7 +28,8 @@
 import "../standard/game-station"
 import "../standard/inter"
 import "../standard/games/chess/station"
-import "../standard/games/cards/station"
+import "../standard/games/cards/klondike-station"
+import "../standard/games/cards/freecell-station"
 import "../standard/games/cards/crazy-eights-station"
 import "../standard/games/sudoku/station"
 import "../standard/games/tictactoe/station"
@@ -118,8 +119,9 @@ template gameStationSet(stations, autoplay = null, start = null) {
   cardStationDeck()
   for (station, index) in stations {
     cardStationCards(station: station, index: index)
-    patienceStationMarkers(station: station)
   }
+  klondikeStationSet(stations: stations)
+  freecellStationSet(stations: stations)
   crazyEightsStationSet(stations: stations)
   chessStationSet(stations: stations)
   checkersStationSet()
@@ -128,7 +130,6 @@ template gameStationSet(stations, autoplay = null, start = null) {
     for (station, index) in stations {
       gameStationPlacement(station: station, index: index, catalog: gameStationCatalog)
       chessStationBoard(station: station, index: index)
-      patienceStationSpots(station: station, index: index)
       sudokuStationBoard(station: station, index: index, game: gameStationSudoku)
       tictactoeStationBoard(station: station, index: index, game: gameStationTictactoe)
       checkersStationBoard(station: station, index: index, game: gameStationCheckers)
@@ -153,7 +154,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
     }
     gameStationPrototypes()
     chessStationPrototypes()
-    patienceStationPrototypes()
+    solitaireStationPrototypes()
     sudokuStationPrototypes()
     tictactoeStationPrototypes()
     checkersStationPrototypes()
@@ -161,7 +162,8 @@ template gameStationSet(stations, autoplay = null, start = null) {
 
   state {
     chessStationGrids(count: length(stations))
-    patienceSlotsGraph()
+    klondikeSlotsGraph()
+    freecellSlotsGraph()
     crazyEightsSlotsGraph()
     world {
       gameStationState(stations: stations, catalog: gameStationCatalog, start: first)
@@ -173,8 +175,8 @@ template gameStationSet(stations, autoplay = null, start = null) {
       chessStationState(stations: stations, autoplay: autoplay)
       chessStationDisplayState(stations: stations)
       cardStationState(stations: stations)
-      patienceDisplayState(stations: stations)
-      solitaireState(count: length(stations))
+      klondikeStationState(stations: stations)
+      freecellStationState(stations: stations)
       sudokuStationState(stations: stations)
       crazyEightsStationState(stations: stations)
       tictactoeStationState(stations: stations)
@@ -187,8 +189,9 @@ template gameStationSet(stations, autoplay = null, start = null) {
   }
 
   cardStationRules(games: [1, 2, gameStationCrazyEights])
-  solitaireGame()
-  patienceSetRules()
+  cardPatterns()
+  klondikeGame()
+  freecellGame()
   crazyEightsGame(seats: 4)
   crazyEightsComputer(seats: 4)
 
@@ -206,7 +209,8 @@ template gameStationSet(stations, autoplay = null, start = null) {
   chessPutSettled()
   chessStationGlass(game: 0)
 
-  patienceStationRules(klondike: 1, freecell: 2)
+  klondikeStationRules(row: 1)
+  freecellStationRules(row: 2)
   sudokuStationRules(game: gameStationSudoku)
   crazyEightsStationRules(game: gameStationCrazyEights)
   tictactoeStationRules(game: gameStationTictactoe)
@@ -298,7 +302,8 @@ function gameStationSetCommands(stations) = concat(
       ]
     }
   ],
-  patienceCommands(stations),
+  klondikeStationCommands(stations),
+  freecellStationCommands(stations),
   sudokuCommands(stations),
   crazyEightsStationCommands(stations),
   tictactoeCommands(stations),
