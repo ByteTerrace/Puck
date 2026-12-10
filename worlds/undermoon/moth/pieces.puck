@@ -1,0 +1,390 @@
+// What the Moth wears in Undermoon, a document of attachment prototypes over her unsuited body, `moth-pilot`
+// (../../gallery/avatars/moth/body.puck). Her look (moth.puck) wears them through its attachment choices:
+//
+//   undermoon-night   always: her clothes for a night in the canyon, recoloured and trimmed, and a lavender scarf
+//   undermoon-lamp    always: a small brass lantern on her belt, its glass lit through render lane 1
+//   undermoon-wings   while the body register `mantle` holds 1: the wing-mantle, a moth's wings worn as a garment
+//
+// An attachment rides her shapes, so the pieces name her shapes (`torso`, `belt`, `collar`) as their parents, her drivers
+// in their swings, and her palette slots as their materials (body.puck holds the slot numbers). Undermoon builds her
+// body with no worn screens, so her slots 27, 28, 30 and 31 are open: the lamp's glass defines slot 30 and the wings'
+// membrane slot 31, and slots 27 and 28 stay free. Her clothes and trim are named colours (body.puck's `colors`), so the
+// night outfit recolours all of them, and the scarf, the wings and the tails wear her `lavender` whatever it is.
+//
+// Every coordinate is in her creation frame (+Y up, -Z her front, +X her right); a template's `side` is 1 for her left and
+// -1 for her right. A paint stands in its parent shape's local frame, and a sweep or superellipsoid of hers is turned a
+// half turn about Y, so outward on one of her limbs is local `side * +x`.
+import "../../standard/rig"
+
+// What an importer binds: the three attachments its look wears.
+exports {
+  reads [$"undermoon-night", $"undermoon-lamp", $"undermoon-wings"]
+}
+
+// The bone and the cream the trim and the wings' edges are painted in.
+let boneTrim = "#D6CBAE"
+let wingCream = "#E9DFC3"
+
+// The night outfit's colours: charcoal-indigo cloth, bone padding and collar, deep teal harness webbing, dusty lavender
+// patches and one small ochre accent in the brass. They stand a little paler than her day clothes because the canyon's
+// light is cooler and dimmer than a studio's, and the bone and the teal keep her limbs and harness apart from the indigo
+// shadows behind her.
+let nightColours = [
+  { name: "cloth", color: "#2C3050" }
+  { name: "clothDeep", color: "#1F2243" }
+  { name: "webbing", color: "#22737C" }
+  { name: "lavender", color: "#9A7BA4" }
+  { name: "brass", color: "#D79A3B" }
+  { name: "padding", color: "#C9BFA3" }
+  { name: "boots", color: "#1D1E37" }
+  { name: "soles", color: "#0D0D18" }
+  { name: "belt", color: "#3A2F3B" }
+  { name: "collar", color: "#C9BFA3" }
+]
+
+// A bone stripe down the outer side of a limb shape, the side the picture sees: a box in the shape's local frame, `at`
+// its middle, `half` its half extents.
+function limbStripe(parent, at, half) = {
+  parent: parent
+  type: "Box"
+  position: at
+  scale: half
+  color: boneTrim
+}
+
+// The stripes of both arms, over her sleeves (slot 17), and both legs, over her trousers (slot 1).
+let sleeveStripes = flatMap(
+  [["left", 1], ["right", -1]],
+  s => [
+    limbStripe($"upperArm-{s[0]}", [s[1] * 0.066, -0.15, 0], [0.011, 0.1, 0.03])
+    limbStripe($"forearm-{s[0]}", [s[1] * 0.046, -0.11, 0], [0.01, 0.09, 0.025])
+  ]
+)
+let trouserStripes = flatMap(
+  [["left", 1], ["right", -1]],
+  s => [
+    limbStripe($"thigh-{s[0]}", [s[1] * 0.08, -0.22, 0], [0.011, 0.17, 0.03])
+    limbStripe($"shin-{s[0]}", [s[1] * 0.063, -0.15, 0], [0.011, 0.11, 0.03])
+  ]
+)
+
+// A ribbon of `material` hanging from `at` on `parent`, `width` across and `length` long, its face to the picture (its
+// width along her Z). It streams back with her pace and her acceleration and lifts as she falls, by `lag` times the amount
+// a plain hanging piece would.
+template ribbon(name, id, parent, material, at, width, length, lag) {
+  shape Prism $"{name}" {
+    id: id
+    position [at[0], at[1] - (length / 2), at[2]]
+    rotation: rotate([0, 1, 0], 90)
+    scale [(width / 2), (length / 2), 0.006]
+    material: material
+    parent: parent
+    profile {
+      kind: "RoundedRectangle"
+      cornerRadius: 0.8
+    }
+    swings [
+      swing("pace", [-1, 0, 0], 0.03 * lag, at) with { wave: "linear" }
+      swing("surge", [-1, 0, 0], 0.01 * lag, at) with { wave: "linear" }
+      swing("air", [-1, 0, 0], -0.018 * lag, at) with { wave: "linear" }
+    ]
+  }
+}
+
+// ---- The wing-mantle ----
+//
+// Each wing hangs three overlapping panels from its shoulder hinge, each broader than the one above, shingled so the
+// three hems step, their faces against her back and flaring a little further out the lower they hang. Folded, the two
+// wings lie across her spine as a short cape down to mid-thigh. Open, the panels slide out along their length, end to end,
+// and the whole wing turns about its own length so its broad face stands to the picture, swings out and up from hanging,
+// then sweeps back and up about her shoulder line: out and up so its span is wider than she is tall, back so the picture
+// sees it from the side. The numbers are the open pose, each reached as the `wing-open` driver reaches 1.
+let wingLength = 0.34
+let wingThickness = 0.009
+// Each panel's width, its flare back from her back in degrees and its hem's corner rounding.
+let wingWidths = [0.2, 0.3, 0.4]
+let wingFlares = [3, 7, 12]
+let wingRounding = [0.3, 0.5, 0.9]
+// How far a panel's hinge hangs below the one above, and where the first hangs from: the shoulder blade's top, 6 cm
+// either side of her spine, standing 13 cm behind her middle.
+let wingHingeDrop = 0.12
+let wingShoulder = [0.06, 1.31, 0.134]
+// Open: the quarter turn about the wing's length (radians), the swing out from hanging, the sweep back and up, and how
+// far each panel below the first slides out (metres).
+let wingTwist = 1.45
+let wingSplay = 0.85
+let wingSweep = 2.22
+let wingSlide = 0.2
+
+function sideName(side) = (side == 1) ? "left" : "right"
+function wingPanelName(side, i) = $"wing-{sideName(side)}-{i}"
+
+// The hinge of panel `i` of `side`, the middle of its top edge. The left wing stands 1.2 cm further back than the right,
+// so it lies over it.
+function wingHinge(side, i) = [
+  0 - (side * wingShoulder[0])
+  wingShoulder[1] - (wingHingeDrop * i)
+  wingShoulder[2] + (0.014 * i) + ((side == 1) ? 0.012 : 0)
+]
+
+// The bottom of panel `i`'s middle: where its hem hangs, the panel flared back about its hinge.
+function wingHem(side, i) = let hinge = wingHinge(side, i) in
+let flare = wingFlares[i] * pi / 180 in
+[hinge[0], hinge[1] - (wingLength * cosine(flare)), hinge[2] + (wingLength * sine(flare))]
+
+// The swings of panel `i`: the first does all the turning and the rest slide out below it; each flutters on the open wing
+// a little behind the one above, and sways with her stride and her fall as a hanging cape would.
+function wingSwings(side, i) = let hinge = wingHinge(side, i) in
+concat(
+  (i == 0) ? [
+    swing("wing-open", [0, 1, 0], side * wingTwist, hinge) with { wave: "linear" }
+    swing("wing-open", [0, 0, -1], side * wingSplay, hinge) with { wave: "linear" }
+    swing("wing-open", [-1, 0, 0], wingSweep, hinge) with { wave: "linear" }
+  ] : [],
+  [
+    swing("wing-flutter", [-1, 0, 0], 0.05 + (0.02 * i), hinge) with { wave: "sine", phase: 0.6 * i }
+    swing("surge", [-1, 0, 0], 0.0015 * (i + 1), hinge) with { wave: "linear" }
+    swing("air", [-1, 0, 0], -0.0025 * (i + 1), hinge) with { wave: "linear" }
+  ]
+)
+
+// One wing's three panels.
+template wingPanels(side) {
+  for i in [0, 1, 2] {
+    shape Prism $"{wingPanelName(side, i)}" {
+      id: ((side == 1) ? 340 : 350) + i
+      position [
+        wingHinge(side, i)[0]
+        (wingHinge(side, i)[1] + wingHem(side, i)[1]) / 2
+        (wingHinge(side, i)[2] + wingHem(side, i)[2]) / 2
+      ]
+      rotation: rotate([1, 0, 0], 0 - wingFlares[i])
+      scale [(wingWidths[i] / 2), (wingLength / 2), wingThickness]
+      material: 31
+      parent: (i == 0) ? "torso" : wingPanelName(side, i - 1)
+      profile {
+        kind: "RoundedRectangle"
+        cornerRadius: wingRounding[i]
+      }
+      swings: wingSwings(side, i)
+      slides: (i == 0) ? [] : [{ driver: "wing-open", axis [0, -1, 0], amplitude: wingSlide, wave: "linear" }]
+    }
+  }
+  // The tail trailing from the outer hem of the last panel.
+  ribbon(
+    name: $"wing-tail-{sideName(side)}",
+    id: ((side == 1) ? 360 : 361),
+    parent: wingPanelName(side, 2),
+    material: 31,
+    at: [wingHem(side, 2)[0] - (side * 0.1), wingHem(side, 2)[1] + 0.01, wingHem(side, 2)[2]],
+    width: 0.045,
+    length: 0.28,
+    lag: 1.4
+  )
+}
+
+// The paints of panel `i`: a cream edge along its lower end and both sides, feathered into the lavender, and on the last
+// panel the wing's eyespot, rings of cream, indigo and ochre through the panel, so it shows from either side of her.
+function wingPaints(side, i) = let name = wingPanelName(side, i) in
+let halfW = wingWidths[i] / 2 in
+concat(
+  [
+    {
+      parent: name
+      type: "Box"
+      position [0, 0 - ((wingLength / 2) - 0.04), 0]
+      scale [halfW + 0.02, 0.05, 0.05]
+      color: wingCream
+      softness: 0.05
+    }
+    {
+      parent: name
+      type: "Box"
+      position [halfW - 0.012, 0, 0]
+      scale [0.03, (wingLength / 2) + 0.02, 0.05]
+      color: wingCream
+      softness: 0.02
+    }
+    {
+      parent: name
+      type: "Box"
+      position [0 - (halfW - 0.012), 0, 0]
+      scale [0.03, (wingLength / 2) + 0.02, 0.05]
+      color: wingCream
+      softness: 0.02
+    }
+  ],
+  (i == 2) ? map(
+    [
+      { color: wingCream, radius [0.075, 0.095], reach: 0.06 }
+      { color: "#2B2452", radius [0.055, 0.072], reach: 0.07 }
+      { color: "#E0A53F", radius [0.032, 0.04], reach: 0.08 }
+    ],
+    ring => {
+      parent: name
+      type: "Cylinder"
+      position [0, 0 - 0.02, 0]
+      rotation [0.7071068, 0, 0, 0.7071068]
+      scale [ring.radius[0], ring.reach, ring.radius[1]]
+      color: ring.color
+      softness: 0.004
+    }
+  ) : []
+)
+
+// The wings' paints on the membrane slot, over both wings, and the cream tip of each tail.
+let wingMembranePaints = concat(
+  flatMap([1, -1], side => flatMap([0, 1, 2], i => wingPaints(side, i))),
+  map(
+    [1, -1],
+    side => {
+      parent: $"wing-tail-{sideName(side)}"
+      type: "Box"
+      position [0, 0 - 0.11, 0]
+      scale [0.05, 0.04, 0.03]
+      color: wingCream
+      softness: 0.03
+    }
+  )
+)
+
+prototypes {
+  // Her night clothes: the colours of nightColours over her whole body, a bone stripe down each limb's outer side, and a
+  // lavender scarf round her neck with a tail trailing down her back in two lengths.
+  prototype "undermoon-night" {
+    attachesTo: "moth-pilot"
+    document {
+      schema: "puck.creation.v2"
+      name: "undermoon-night"
+      colors: nightColours
+      paletteAttach [
+        { slot: 17, paints: sleeveStripes }
+        { slot: 1, paints: trouserStripes }
+      ]
+
+      shape Superellipsoid "scarf" {
+        id: 300
+        position [0, 1.318, 0.012]
+        scale [0.095, 0.03, 0.086]
+        material: 29
+        parent: "collar"
+        exponent: 2.4
+      }
+
+      ribbon(
+        name: "scarf-tail-0",
+        id: 301,
+        parent: "scarf",
+        material: 29,
+        at: [0.03, 1.32, 0.11],
+        width: 0.07,
+        length: 0.24,
+        lag: 1
+      )
+      ribbon(
+        name: "scarf-tail-1",
+        id: 302,
+        parent: "scarf-tail-0",
+        material: 29,
+        at: [0.03, 1.08, 0.11],
+        width: 0.06,
+        length: 0.2,
+        lag: 1.7
+      )
+    }
+  }
+
+  // The hip lantern: a bracket out from her right hip on the belt, and a brass lantern hanging from it, small enough to
+  // hold in one hand, its glass a lit warm ochre that render lane 1 dims and brightens (moth.puck's look). It swings with
+  // her stride and trails back with her pace.
+  prototype "undermoon-lamp" {
+    attachesTo: "moth-pilot"
+    document {
+      schema: "puck.creation.v2"
+      name: "undermoon-lamp"
+      paletteAttach [
+        { slot: 30, define { color: "#FFB04A", roughness: 0.2, specular: 0.2, emissive: 1100, emissiveLane: 1 } }
+      ]
+
+      shape Box "lamp-bracket" {
+        id: 320
+        position [0.17, 0.99, -0.02]
+        scale [0.032, 0.007, 0.008]
+        material: 13
+        parent: "belt"
+      }
+
+      shape Superellipsoid "lamp-cap" {
+        id: 321
+        position [0.2, 0.94, -0.02]
+        scale [0.03, 0.01, 0.03]
+        material: 13
+        parent: "lamp-bracket"
+        exponent: 2.2
+        swings [
+          swing("gait", [-1, 0, 0], 0.1, [0.2, 0.99, -0.02]) with { wave: "sine", phase: 1.2 }
+          swing("pace", [-1, 0, 0], 0.02, [0.2, 0.99, -0.02]) with { wave: "linear" }
+        ]
+      }
+
+      shape Cylinder "lamp-glass" {
+        id: 322
+        position [0.2, 0.895, -0.02]
+        scale [0.024, 0.034, 0.024]
+        material: 30
+        parent: "lamp-cap"
+      }
+
+      shape Superellipsoid "lamp-base" {
+        id: 323
+        position [0.2, 0.853, -0.02]
+        scale [0.031, 0.01, 0.031]
+        material: 13
+        parent: "lamp-cap"
+        exponent: 2.2
+      }
+    }
+  }
+
+  // The wing-mantle, worn while the register `mantle` holds 1: two wings folded down her back as a short cape with a
+  // scalloped hem and a pair of tails, and, while she glides (`gliding`), opened behind her. The `wing-open` driver reads
+  // the glide's register through the underdamped `wing-open` row (moth.puck), so the wings snap open past their pose and
+  // settle; `wing-flutter` moves them slowly while open.
+  prototype "undermoon-wings" {
+    attachesTo: "moth-pilot"
+    document {
+      schema: "puck.creation.v2"
+      name: "undermoon-wings"
+      paletteAttach [
+        {
+          slot: 31
+          define { color: "@lavender", roughness: 0.55, specular: 0.05, sheen: 0.3 }
+          paints: wingMembranePaints
+        }
+      ]
+
+      wingPanels(1)
+      wingPanels(-1)
+
+      drivers [
+        {
+          name: "wing-open"
+          cadence: 1
+          signal: "state.bodyState.gliding"
+          dynamics: "wing-open"
+          blendInSeconds: 0
+          blendOutSeconds: 0
+          when ["always"]
+        }
+        {
+          name: "wing-flutter"
+          cadence: 5.5
+          signal: "time"
+          blendInSeconds: 0.4
+          blendOutSeconds: 0.3
+          when ["state.bodyState.gliding"]
+        }
+      ]
+    }
+  }
+}

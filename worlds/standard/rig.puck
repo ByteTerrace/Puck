@@ -139,12 +139,13 @@ let travelCurves = [
 // π(base + growth·v)/v, which a gait driver's cadence reads. The step rate then rises linearly with pace,
 // (base + growth·v)/2 steps a second, while each step opens to 2v/(base + growth·v) metres; a smaller body takes a larger
 // `base` and `growth`, so its legs turn over faster at the same speed. Sampled at the paces a body walks and runs at,
-// densest where the curve bends hardest.
+// densest where the curve bends hardest. `paces` are the sampled paces; a body that runs faster than the default's 5 m/s
+// lists more, since the curve holds its last value beyond its last knot.
 let stridePaces = [0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5]
-function strideCurve(name, base, growth) = {
+function strideCurve(name, base, growth, paces = stridePaces) = {
   name: name
   knots: map(
-    stridePaces,
+    paces,
     v => sampledKnot(
       v,
       x => (pi * (base + (growth * x))) / x,

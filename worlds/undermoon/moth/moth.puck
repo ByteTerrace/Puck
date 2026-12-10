@@ -1,0 +1,66 @@
+// The Moth in Undermoon, a document fragment: her unsuited body (the gallery's body.puck, built here for a side-on game),
+// the rows her rig reads (the gallery's pilot-rig.puck, which her power suits share, so the gallery and Undermoon each
+// have one home for them), what she wears (pieces.puck) and the look that dresses her. It authors no kit, camera, seat,
+// light, air or floor: the player module (player.puck) and the world that seats her do.
+//
+// Her body is built with the wall jump's and the glide's pose layers, since her form (contract.puck) jumps off walls and
+// glides, and with no worn screens, since Undermoon has no menu on her arm. The look wears three attachment choices, all
+// of them read from the body register `mantle` (the glide's unlock, which a world's rules write): her night outfit and her
+// hip lamp whatever it holds, and the wing-mantle while it holds 1. The wings open on the glide's own register, `gliding`,
+// through the `wing-open` row below, which overshoots its pose and settles.
+import "../../gallery/avatars/moth/pilot-rig"
+import "../../gallery/avatars/moth/body"
+import "contract"
+import "pieces"
+
+pilotRig()
+pilotBody(
+  mantleSeconds: undermoonMantleSeconds,
+  turnSeconds: undermoonTurnSeconds,
+  stepHeight: undermoonMothBody.stepHeight,
+  wallJumpSeconds: undermoonWallJumpSeconds,
+  glide: true,
+  wornScreens: false
+)
+
+dynamics [
+  // The wings' opening: a quick, underdamped response, so they snap open a little past full and settle back, and fold
+  // shut with a small rebound.
+  {
+    f: 4
+    name: "wing-open"
+    r: 0
+    zeta: 0.45
+  }
+]
+
+// An attachment choice that wears `prototype` whatever the register holds: a choice reads a register's value and a value
+// no case names wears nothing, so it names both of the register's values.
+function alwaysWorn(name, prototype) = {
+  name: name
+  bodyState: "mantle"
+  cases [{ value: 0, prototypeId: prototype }, { value: 1, prototypeId: prototype }]
+}
+
+looks [
+  {
+    motion {
+      replayFrames: false
+      secondsPerFrame: 0
+      // Lane 0 is every weathering's default lane and stays 0. Lane 1 lights her lamp: 1 is full, and a world's rules dim
+      // it by writing something else here (a cell or body state in place of the constant).
+      lanes [0, 1]
+      poses {
+        blink: "state.blink.$body"
+      }
+    }
+    name: "undermoon-moth"
+    scale: 1
+    source: creation(prototypeId: `moth-pilot`)
+    attachments [
+      alwaysWorn("outfit", `undermoon-night`)
+      alwaysWorn("lamp", `undermoon-lamp`)
+      { name: "wings", bodyState: "mantle", cases [{ value: 1, prototypeId: `undermoon-wings` }] }
+    ]
+  }
+]
