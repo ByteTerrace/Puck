@@ -185,9 +185,12 @@ public sealed class WorldBodyStampCensus {
             return null;
         }
         var reads = Lease(source: source, definition: definition, index: index);
+        // Whether the body wears a stand-in while a worker composes what its cases pick: it stays awaited through the
+        // stamp below, so the landing reads it again.
+        var composing = false;
 
         if (WorldLookAttachments.PlanFor(definition: definition, look: look) is { } plan && ReferenceEquals(objA: plan.Basis, objB: creation)) {
-            if (Compose(index: index, plan: plan, source: source, look: look) is not { } composed) {
+            if (Compose(composing: out composing, index: index, plan: plan, source: source, look: look) is not { } composed) {
                 _ = m_awaiting.Add(item: index);
                 return null;
             }
@@ -201,7 +204,7 @@ public sealed class WorldBodyStampCensus {
             _ = m_awaiting.Add(item: index);
             return m_stampOf[index];
         }
-        _ = m_awaiting.Remove(item: index);
+        if (composing) { _ = m_awaiting.Add(item: index); } else { _ = m_awaiting.Remove(item: index); }
 
         var liveScale = WorldGaitDrivers.LiveBodyScale(reads: reads, scaleRow: m_scaleRow);
 
@@ -220,9 +223,10 @@ public sealed class WorldBodyStampCensus {
     // else the creation the body wore over the same base while a worker composes the new one, else the base for a body
     // that wore another look's creation (a body switching looks never vanishes), else null (an arriving body is drawn
     // once its first composition is ready). A composition a worker failed draws the base alone.
-    private WorldPrototype? Compose(int index, WorldLookAttachmentPlan plan, IWorldStampSource source, WorldLook look) {
+    private WorldPrototype? Compose(int index, WorldLookAttachmentPlan plan, IWorldStampSource source, WorldLook look, out bool composing) {
         Span<int> cases = stackalloc int[plan.Choices.Count];
 
+        composing = false;
         if (!plan.Read(cases: cases, wears: source.Wears(index: index))) {
             m_bodyCases[index] = null;
 
@@ -232,8 +236,7 @@ public sealed class WorldBodyStampCensus {
         if (m_compositions.TryCreation(cases: cases, creation: out var creation, look: look, plan: plan)) {
             return creation;
         }
-
-        _ = m_awaiting.Add(item: index);
+        composing = true;
 
         return ((m_worn[index] is { } worn) ? (Composes(basis: plan.Basis, worn: worn) ? worn : plan.Basis) : null);
     }
