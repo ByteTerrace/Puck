@@ -103,13 +103,18 @@ public static partial class ExpressionSpelling {
         }
     }
 
-    // A resolved node stands where the source node was authored, so it keeps the source node's origin unless its own
-    // resolution placed one nearer.
-    private static SyntaxNode ResolveSyntax(SyntaxNode node, string? binder) {
-        var resolved = ResolveSyntaxNode(node: node, binder: binder);
+    /// <summary>Returns the node a rewrite of <paramref name="source"/> produced, standing where the source was authored:
+    /// carrying the source's origin unless the rewrite placed one nearer.</summary>
+    /// <param name="source">The node rewritten.</param>
+    /// <param name="rewritten">What the rewrite produced in its place.</param>
+    /// <returns><paramref name="rewritten"/>, or a copy carrying <paramref name="source"/>'s origin.</returns>
+    public static SyntaxNode Carrying(SyntaxNode source, SyntaxNode rewritten) {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(rewritten);
 
-        return (((node.Origin is null) || (resolved.Origin is not null)) ? resolved : (resolved with { Origin = node.Origin }));
+        return (((source.Origin is null) || (rewritten.Origin is not null)) ? rewritten : (rewritten with { Origin = source.Origin }));
     }
+    private static SyntaxNode ResolveSyntax(SyntaxNode node, string? binder) => Carrying(rewritten: ResolveSyntaxNode(node: node, binder: binder), source: node);
     private static SyntaxNode ResolveSyntaxNode(SyntaxNode node, string? binder) => node switch {
         SourceGroup group => ResolveSyntax(group.Value, binder),
         SourceCall call => ResolveSyntaxCall(call, binder),

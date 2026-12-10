@@ -484,11 +484,8 @@ public static partial class WorldDocumentEmitter {
             return new Syntax.Literal(0m);
         }
         // What a node binds to stands where the node was authored, unless its binding placed it nearer.
-        private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) {
-            var written = WriteNode(form: form, node: node, operand: operand);
-
-            return (((node.Origin is null) || (written.Origin is not null)) ? written : (written with { Origin = node.Origin }));
-        }
+        private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) =>
+            Syntax.Carrying(rewritten: WriteNode(form: form, node: node, operand: operand), source: node);
         private Syntax.SyntaxNode WriteNode(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) {
             if ((node is Syntax.SourceAccess) && !HasRuntimeRoot(node: node) && (QualifiedName.From(syntax: node)?.ToString() is { } qualified) &&
                 scope.TryLowerBinding(qualified, out var qualifiedValue)) {
