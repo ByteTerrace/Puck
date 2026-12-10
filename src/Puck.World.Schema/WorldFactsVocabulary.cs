@@ -128,7 +128,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                 throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'forEach' sweeps '{reference.Spelling}', which does not spell 'strikes()'");
             }
             Needs.Add(facet: FacetRef.Of<IWorldStrikes>());
-            return new WorldStrikeIteration();
+            return new WorldStrikeIteration(Bodies: Definition.Population.Capacity);
         }
         if (reference.Call is not { Channel: "inputEvents" } call) { return null; }
         if (call.Count < 1) { throw new RuleException(WorldRuleRefusal.ChannelMalformed, ruleName, "inputEvents expects one input owner"); }
@@ -867,6 +867,16 @@ public static partial class WorldFactsVocabulary {
                 ),
                 discriminator: "applyRigidImpulse",
                 effectType: typeof(WorldEffect.ApplyRigidImpulse)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveCarry(context: context, effect: ((WorldEffect.CarryBody)effect), ruleName: ruleName),
+                discriminator: "carryBody",
+                effectType: typeof(WorldEffect.CarryBody)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveRelease(context: context, effect: ((WorldEffect.ReleaseCarried)effect), ruleName: ruleName),
+                discriminator: "releaseCarried",
+                effectType: typeof(WorldEffect.ReleaseCarried)
             ),
             new WorldFactsEffectArm(
                 compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveFieldPaint(

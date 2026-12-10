@@ -12,9 +12,12 @@ public static class WorldStrikes {
     public const string ReadChannel = "strike";
     /// <summary>The body-reference kind naming a party to the bound meeting.</summary>
     public const string BodyReference = "strike";
-    /// <summary>The most meetings one tick reports, across the whole population: the stage that takes them stops there,
-    /// and a meeting it leaves is taken on a later tick, since nothing marks its body met.</summary>
-    public const int MaximumPerTick = 256;
+
+    /// <summary>Returns the most meetings one tick of a population reports: every striker meeting every other body,
+    /// saturating at the largest count a sweep binds.</summary>
+    /// <param name="bodies">The population's capacity.</param>
+    /// <returns>The count, at least zero.</returns>
+    public static int MaximumPerTick(int bodies) => ((bodies <= 1) ? 0 : (int)Math.Min(val1: (((long)bodies) * (bodies - 1)), val2: int.MaxValue));
 
     /// <summary>Returns whether some kit's action in a document starts a strike of a name.</summary>
     /// <param name="definition">The document.</param>
@@ -64,7 +67,8 @@ public interface IWorldStrikes : IFacet {
 }
 /// <summary>A compiled <c>forEach: strikes()</c> sweep: one binding of <c>$each</c> per strike meeting the tick's strike
 /// stage took, before any rule wrote, keyed by the meeting's place in the tick's total order.</summary>
-public sealed record WorldStrikeIteration() : RuleIteration(WorldStrikes.MaximumPerTick) {
+/// <param name="Bodies">The population's capacity, whose strikers times other bodies bound the meetings.</param>
+public sealed record WorldStrikeIteration(int Bodies) : RuleIteration(WorldStrikes.MaximumPerTick(bodies: Bodies)) {
     /// <summary>The reserved channel the sweep's spelling <c>strikes()</c> parses to.</summary>
     public const string Channel = "strikes";
 

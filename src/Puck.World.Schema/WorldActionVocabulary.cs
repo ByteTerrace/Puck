@@ -228,6 +228,35 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateChannelRef? MagnitudeKey = null
     ) : ActionEffect;
+    /// <summary>Begins a carry: the body <paramref name="Key"/> names picks up the body <paramref name="TargetKey"/>
+    /// names, by the relationship <c>body.carry</c> begins (<c>WorldPopulation.TryBeginCarry</c>). The carrier's kit
+    /// authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a
+    /// party to a carry. A rigid target weighs its mass against the carrier's ceiling; a kinematic one (a walker) weighs
+    /// nothing against it. While carried, the target follows the carrier's carry point and takes no step of its own.
+    /// Refused by name when any of that does not hold, so the firing applies none of its effects.</summary>
+    /// <param name="Key">The carrier — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="TargetKey">The body picked up, addressed the same way.</param>
+    public sealed record CarryBody(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef TargetKey
+    ) : ActionEffect;
+    /// <summary>Releases what a body carries and launches it, in one operation: the target leaves the carry point with
+    /// the carrier's own velocity plus <paramref name="Launch"/>, turned by the carrier's facing. A rigid target takes the
+    /// sum as its rigid velocity, held to the world's rigid speed ceiling. A kinematic target takes the launch's rise
+    /// along its up as its vertical velocity and its planar part as an overlay riding for
+    /// <paramref name="LaunchSeconds"/> (the overlay <c>planarImpulse</c> rides), or added to its planar velocity when
+    /// that is zero. The neutral default, no launch, is the plain release <c>body.release</c> makes. Refused by name,
+    /// with nothing released, when the body carries nothing, the released pose penetrates geometry or another body, or
+    /// the launched velocity does not fit.</summary>
+    /// <param name="Key">The carrier — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="Launch">The launch velocity in the carrier's frame (<c>+X</c> right, <c>+Y</c> up, <c>−Z</c>
+    /// forward), in metres a second; <see langword="null"/> for none.</param>
+    /// <param name="LaunchSeconds">How long a kinematic target's planar launch rides, at least zero.</param>
+    public sealed record ReleaseCarried(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Launch = null,
+        decimal LaunchSeconds = 0
+    ) : ActionEffect;
     /// <summary>Paints one lattice field cell, or the cube of <paramref name="Radius"/> around it.</summary>
     public sealed record PaintField(
         [property: DocumentName(WorldNameKind.Field, WorldNameRole.Names, WorldExportFacet.Action)] string Field,

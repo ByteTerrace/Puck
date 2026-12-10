@@ -124,6 +124,15 @@ public static class WorldRuleFacts {
     /// reads <c>0</c>. A name the vocabulary does not declare is refused by name
     /// (<see cref="WorldRuleRefusal.KinematicsMalformed"/>).</summary>
     public const string KinematicsPrefix = "$kinematics:";
+    /// <summary>The prefix; <c>$fired:&lt;bodyRef&gt;:&lt;channel&gt;:tick|time</c> (<c>fired(each, guard, time)</c> in
+    /// <c>.puck</c>) reads when the press action the named body's kit binds to a channel last fired: <c>tick</c> the
+    /// authority tick, as an integer, and <c>time</c> the fraction of that tick at the press's admitted instant inside
+    /// it, as a fixed-point value in <c>[0, 1)</c>: the coordinates a strike meeting's <c>tick</c> and <c>time</c> are
+    /// read in, so a rule grades a press against a meeting by subtracting one from the other. A body whose action has not
+    /// fired, or a reference resolving to no live body, reads tick <c>-1</c> and time <c>0</c>. A channel the document
+    /// does not declare, or a last part other than <c>tick</c> or <c>time</c>, is refused by name
+    /// (<see cref="WorldRuleRefusal.FiredMalformed"/>).</summary>
+    public const string FiredPrefix = "$fired:";
     /// <summary>The prefix; <c>$net:&lt;placementId&gt;:&lt;reading&gt;</c> reads one reading of the net a placement's
     /// net facet carries (<see cref="WorldPlacementNet"/>), as its latest step left it (<see cref="WorldNetReading"/>,
     /// spelled as <see cref="WorldNetVocabulary"/> names them): its deepest deflection from rest in metres as a
@@ -311,6 +320,10 @@ public static class WorldRuleFacts {
         if (channel.StartsWith(value: KinematicsPrefix, comparisonType: StringComparison.Ordinal) &&
             WorldKinematicsVocabulary.TryResolve(name: last, witness: out var witness)) {
             kind = WorldKinematicsVocabulary.KindOf(witness: witness);
+            return true;
+        }
+        if (channel.StartsWith(value: FiredPrefix, comparisonType: StringComparison.Ordinal) && (last is "tick" or "time")) {
+            kind = ((last == "time") ? CellKind.Fixed : CellKind.Int);
             return true;
         }
         return false;

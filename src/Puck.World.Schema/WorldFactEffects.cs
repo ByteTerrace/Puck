@@ -471,6 +471,81 @@ public sealed class WorldProducerHoldEffect : WorldFactEffect {
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => 1L;
 }
+/// <summary>Begins a carry between two world-addressed bodies (<see cref="WorldEffect.CarryBody"/>).</summary>
+public sealed class WorldCarryEffect : WorldFactEffect {
+    /// <summary>Initializes a new instance of the <see cref="WorldCarryEffect"/> class.</summary>
+    /// <param name="carrier">The carrier's literal key, or the invalid default.</param>
+    /// <param name="carrierFrom">The carrier's live indirection, or <see langword="null"/>.</param>
+    /// <param name="target">The target's literal key, or the invalid default.</param>
+    /// <param name="targetFrom">The target's live indirection, or <see langword="null"/>.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    public WorldCarryEffect(CellKey carrier, CompiledCellRef? carrierFrom, CellKey target, CompiledCellRef? targetFrom, string describe) : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
+        CarrierFrom = carrierFrom;
+        TargetFrom = targetFrom;
+        m_sources = [EffectSource.Key(keyFrom: carrierFrom, literal: carrier), EffectSource.Key(keyFrom: targetFrom, literal: target)];
+    }
+
+    private readonly EffectSource[] m_sources;
+
+    /// <summary>The position of the carrier's index among the sources.</summary>
+    public const int CarrierSource = 0;
+    /// <summary>The position of the target's index among the sources.</summary>
+    public const int TargetSource = 1;
+
+    /// <inheritdoc/>
+    public override EffectSource[] Sources => m_sources;
+    /// <summary>Gets the carrier's live indirection, or <see langword="null"/>.</summary>
+    public CompiledCellRef? CarrierFrom { get; }
+    /// <summary>Gets the target's live indirection, or <see langword="null"/>.</summary>
+    public CompiledCellRef? TargetFrom { get; }
+    /// <inheritdoc/>
+    public override bool SubmitsMutation => false;
+
+    /// <inheritdoc/>
+    public override void CollectReads(List<CellAccess> into) {
+        CompiledCellRef.CollectReference(into: into, reference: CarrierFrom);
+        CompiledCellRef.CollectReference(into: into, reference: TargetFrom);
+    }
+    /// <inheritdoc/>
+    public override RuleWork Cost(IRuleCostContext context) => 2L;
+}
+/// <summary>Releases what a world-addressed body carries and launches it in one operation
+/// (<see cref="WorldEffect.ReleaseCarried"/>).</summary>
+public sealed class WorldReleaseEffect : WorldFactEffect {
+    /// <summary>Initializes a new instance of the <see cref="WorldReleaseEffect"/> class.</summary>
+    /// <param name="key">The carrier's literal key, or the invalid default.</param>
+    /// <param name="keyFrom">The carrier's live indirection, or <see langword="null"/>.</param>
+    /// <param name="launch">The launch velocity in the carrier's frame, in metres a second.</param>
+    /// <param name="launchTicks">How long a kinematic target's planar launch rides, in engine ticks.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    public WorldReleaseEffect(CellKey key, CompiledCellRef? keyFrom, FixedVector3 launch, ulong launchTicks, string describe) : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
+        KeyFrom = keyFrom;
+        Launch = launch;
+        LaunchTicks = launchTicks;
+        m_sources = [EffectSource.Key(keyFrom: keyFrom, literal: key)];
+    }
+
+    private readonly EffectSource[] m_sources;
+
+    /// <summary>The position of the carrier's index among the sources.</summary>
+    public const int BodySource = 0;
+
+    /// <inheritdoc/>
+    public override EffectSource[] Sources => m_sources;
+    /// <summary>Gets the carrier's live indirection, or <see langword="null"/>.</summary>
+    public CompiledCellRef? KeyFrom { get; }
+    /// <summary>Gets the launch velocity in the carrier's frame, in metres a second.</summary>
+    public FixedVector3 Launch { get; }
+    /// <summary>Gets how long a kinematic target's planar launch rides, in engine ticks.</summary>
+    public ulong LaunchTicks { get; }
+    /// <inheritdoc/>
+    public override bool SubmitsMutation => false;
+
+    /// <inheritdoc/>
+    public override void CollectReads(List<CellAccess> into) => CompiledCellRef.CollectReference(into: into, reference: KeyFrom);
+    /// <inheritdoc/>
+    public override RuleWork Cost(IRuleCostContext context) => 2L;
+}
 /// <summary>Applies a rigid-body impulse to a live-resolved struck body, along a second live-resolved heading body's
 /// own forward facing, scaled by a live state cell.</summary>
 public sealed class WorldRigidImpulseEffect : WorldFactEffect {

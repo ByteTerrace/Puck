@@ -18,33 +18,31 @@ public sealed partial class WorldPopulation {
         public bool Fresh;
     }
 
+    /// <summary>Returns whether <paramref name="carrierIndex"/> could begin carrying <paramref name="targetIndex"/>,
+    /// changing nothing — see <see cref="WorldBody.CanBeginCarry"/> for the full refusal set (a carrier kit with no
+    /// carry facet, a target with no collider, either body already a party to another carry relationship, out of reach,
+    /// over the carrier's mass ceiling). A rule's carry is preflighted here.</summary>
+    /// <param name="carrierIndex">The would-be carrier's population index.</param>
+    /// <param name="targetIndex">The would-be target's population index.</param>
+    /// <param name="reason">The refusal, by name, on failure; empty on success.</param>
+    /// <returns><see langword="true"/> when the carry may begin.</returns>
+    public bool CanBeginCarry(int carrierIndex, int targetIndex, out string reason) =>
+        TryCarryParties(carrier: out var carrier, carrierIndex: carrierIndex, reason: out reason, target: out var target, targetIndex: targetIndex) &&
+        carrier!.CanBeginCarry(reason: out reason, selfIndex: carrierIndex, target: target!, targetIndex: targetIndex);
     /// <summary>Attempts to begin <paramref name="carrierIndex"/> carrying <paramref name="targetIndex"/> — see
-    /// <see cref="WorldBody.TryBeginCarry"/> for the full refusal set (a carrier kit with no carry facet, a target
-    /// with no rigid facet, either body already a party to another carry relationship, out of reach, over the
-    /// carrier's mass ceiling).</summary>
+    /// <see cref="WorldBody.CanBeginCarry"/> for the full refusal set.</summary>
     /// <param name="carrierIndex">The would-be carrier's population index.</param>
     /// <param name="targetIndex">The would-be target's population index.</param>
     /// <param name="reason">The refusal, by name, on failure; empty on success.</param>
     public bool TryBeginCarry(int carrierIndex, int targetIndex, out string reason) {
-        if (
-            (((uint)carrierIndex) >= ((uint)Capacity)) ||
-            (m_entries[carrierIndex] is not { Active: true, Body: { } carrier })
-        ) {
-            reason = $"body:{carrierIndex} is not active";
-            return false;
-        }
-        if (
-            (((uint)targetIndex) >= ((uint)Capacity)) ||
-            (m_entries[targetIndex] is not { Active: true, Body: { } target })
-        ) {
-            reason = $"body:{targetIndex} is not active";
+        if (!TryCarryParties(carrier: out var carrier, carrierIndex: carrierIndex, reason: out reason, target: out var target, targetIndex: targetIndex)) {
             return false;
         }
 
-        if (!carrier.TryBeginCarry(
+        if (!carrier!.TryBeginCarry(
             reason: out reason,
             selfIndex: carrierIndex,
-            target: target,
+            target: target!,
             targetIndex: targetIndex
         )) {
             return false;
@@ -58,12 +56,42 @@ public sealed partial class WorldPopulation {
         );
         return true;
     }
-    /// <summary>Ends <paramref name="carrierIndex"/>'s active carry, handing the target back to the rigid solver
-    /// with the carrier's own current velocity — see <see cref="WorldBody.EndCarry"/>.</summary>
+    /// <summary>Ends <paramref name="carrierIndex"/>'s active carry and launches the target, in one operation: the
+    /// target leaves with the carrier's own current velocity plus <paramref name="launch"/> turned by the carrier's
+    /// facing — see <see cref="WorldBody.EndCarry"/>. Nothing is released when it refuses
+    /// (<see cref="CanEndCarry"/>).</summary>
     /// <param name="carrierIndex">The carrier's population index.</param>
-    /// <param name="reason">The refusal, by name, on failure (not active, or not currently carrying anything);
-    /// empty on success.</param>
-    public bool TryEndCarry(int carrierIndex, out string reason) {
+    /// <param name="reason">The refusal, by name, on failure (not active, not currently carrying anything, a released
+    /// pose that penetrates, a launch over the rigid speed ceiling); empty on success.</param>
+    /// <param name="launch">The launch velocity in the carrier's frame, in metres a second; zero for a plain release.</param>
+    /// <param name="launchTicks">How long a kinematic target's planar launch rides, in engine ticks.</param>
+    public bool TryEndCarry(int carrierIndex, out string reason, FixedVector3 launch = default, ulong launchTicks = 0UL) {
+        if (!CanEndCarry(carrierIndex: carrierIndex, launch: launch, reason: out reason)) {
+            if ((((uint)carrierIndex) < ((uint)Capacity)) && (m_entries[carrierIndex] is { Active: true, Body: { Carrying: { } targetIndex } carrier }) &&
+                (m_entries[targetIndex] is not { Active: true, Body: not null })) {
+                // The carried body went inactive out from under the carrier (despawn, capacity reclaim) without going
+                // through this path — drop the carrier's own half; there is nothing left to hand a release velocity to.
+                carrier.ForceDropCarrying();
+                RemoveCarry(carrierIndex: carrierIndex);
+            }
+            return false;
+        }
+
+        var holder = m_entries[carrierIndex].Body!;
+
+        holder.EndCarry(launch: launch, launchTicks: launchTicks, target: m_entries[holder.Carrying!.Value].Body!);
+        RemoveCarry(carrierIndex: carrierIndex);
+        return true;
+    }
+    /// <summary>Returns whether <paramref name="carrierIndex"/>'s carry could end with <paramref name="launch"/>,
+    /// changing nothing: the carrier is active and carrying an active body, the released pose penetrates neither
+    /// geometry nor another body, and a rigid target's launched velocity is within the world's rigid speed ceiling. A
+    /// rule's release is preflighted here.</summary>
+    /// <param name="carrierIndex">The carrier's population index.</param>
+    /// <param name="launch">The launch velocity in the carrier's frame, in metres a second.</param>
+    /// <param name="reason">The refusal, by name, on failure; empty on success.</param>
+    /// <returns><see langword="true"/> when the carry may end so.</returns>
+    public bool CanEndCarry(int carrierIndex, FixedVector3 launch, out string reason) {
         if (
             (((uint)carrierIndex) >= ((uint)Capacity)) ||
             (m_entries[carrierIndex] is not { Active: true, Body: { } carrier })
@@ -76,14 +104,9 @@ public sealed partial class WorldPopulation {
             return false;
         }
         if (m_entries[targetIndex] is not { Active: true, Body: { } target }) {
-            // The carried body went inactive out from under the carrier (despawn, capacity reclaim) without going
-            // through this path — drop the carrier's own half; there is nothing left to hand a release velocity to.
-            carrier.ForceDropCarrying();
-            RemoveCarry(carrierIndex: carrierIndex);
             reason = $"body:{targetIndex} is no longer active — carry dropped";
             return false;
         }
-
         if (IsCarriedTargetPenetrating(
             carrierIndex: carrierIndex,
             target: target,
@@ -92,9 +115,29 @@ public sealed partial class WorldPopulation {
             reason = $"body:{targetIndex}'s released pose penetrates geometry or another body";
             return false;
         }
+        if (target.IsRigid && (carrier.LaunchVelocity(launch: launch).Length > RigidVelocityCeiling)) {
+            reason = $"body:{targetIndex}'s launch exceeds the world's rigid speed ceiling ({((double)RigidVelocityCeiling):0.###})";
+            return false;
+        }
 
-        carrier.EndCarry(target: target);
-        RemoveCarry(carrierIndex: carrierIndex);
+        reason = "";
+        return true;
+    }
+    // The two bodies a carry names, each active.
+    private bool TryCarryParties(int carrierIndex, int targetIndex, out WorldBody? carrier, out WorldBody? target, out string reason) {
+        carrier = null;
+        target = null;
+        if ((((uint)carrierIndex) >= ((uint)Capacity)) || (m_entries[carrierIndex] is not { Active: true, Body: { } holder })) {
+            reason = $"body:{carrierIndex} is not active";
+            return false;
+        }
+        if ((((uint)targetIndex) >= ((uint)Capacity)) || (m_entries[targetIndex] is not { Active: true, Body: { } held })) {
+            reason = $"body:{targetIndex} is not active";
+            return false;
+        }
+
+        carrier = holder;
+        target = held;
         reason = "";
         return true;
     }
@@ -177,7 +220,7 @@ public sealed partial class WorldPopulation {
                 (m_entries[relationship.CarrierIndex] is not { Active: true, Body: { } carrier }) ||
                 (m_entries[relationship.TargetIndex] is not { Active: true, Body: { } target }) ||
                 !carrier.HasCarryFacet ||
-                !target.IsRigid ||
+                (target.Collider is null) ||
                 (carrier.Carrying != relationship.TargetIndex) ||
                 (target.CarriedBy != relationship.CarrierIndex)
             ) {
@@ -337,7 +380,7 @@ public sealed partial class WorldPopulation {
             if (
                 (m_entries[targetIndex] is { Active: true, Body: { } target }) &&
                 carrier.HasCarryFacet &&
-                target.IsRigid &&
+                (target.Collider is not null) &&
                 (target.CarriedBy == index)
             ) {
                 RegisterCarry(
