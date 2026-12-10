@@ -81,6 +81,11 @@ and the [`sdf-authoring` evals](../../.claude/skills/sdf-authoring/SKILL.md):
   (`cardFaceVariants`). Give `ObjectExpressionNode` the block body's items (property, computed member, `for`, `if`,
   `let`) so the two spellings lower alike.
 
+- **A transfer's count is a literal**: `StateTransform.Transfer.Count` is an int, so a count read from state
+  (`count: ask[$each].n`, or a rule local) is refused at compile (`PUCK043`, `PUCK031`), and a deal of a varying size
+  is spelled as one transfer per possible count. Make the count an operand, priced at the arena's transfer bound
+  (`StateTransferCapacity.MaxTransferCount`) and checked at run time against what the source holds.
+
 - **Cross-representation cost corpus**: pairs whose two spellings cannot share
   one JSON document (static placements vs one creation, `wall - opening` vs box
   tiling, mirrored pair vs `symmetry` fold, union shape order, `x += 3` vs
