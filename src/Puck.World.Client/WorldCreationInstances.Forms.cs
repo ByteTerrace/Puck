@@ -23,7 +23,10 @@ namespace Puck.World.Client;
 // dynamic group's geometry is its slot's frame and names materials by place: a group whose slot holds the same shapes in
 // two forms is one mesh. A creation a look composes from attachments (WorldBodyStampCensus) is one more form of this
 // kind, and each attachment shape hanging from the base owns a slot (CreationRigWriters.Attached), so a composition holds
-// only what its attachments add. A form neither named, drawn, lingering nor chosen leaves at the next reconcile, which
+// only what its attachments add. A composition drawing the field the named form draws (WorldPrototype.FieldKey: one that
+// differs only by attachments of colours) is no new form: the named form restyles in place (Restyles), so a colourway
+// switch composes the program once, as an appearance alone, and admits and releases nothing. A form neither named,
+// drawn, lingering nor chosen leaves at the next reconcile, which
 // TryTakeFormsMove asks for.
 //
 // A form neither named nor drawn rests (Rests): its slots hold the rest pose on the body's root, which is all its bake
@@ -134,7 +137,7 @@ public sealed partial class WorldCreationInstances {
             var worn = -1;
 
             if (TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex)) {
-                if (SameCreation(live: named, creation: stamp.Creation)) { worn = namedIndex; } else { others.Add(item: namedIndex); }
+                if (SameCreation(live: named, creation: stamp.Creation) || Restyles(live: named, stamp: stamp)) { worn = namedIndex; } else { others.Add(item: namedIndex); }
             }
             for (var at = 0; ((worn < 0) && (at < others.Count)); at++) {
                 if (SameCreation(live: m_pool[others[at]]!, creation: stamp.Creation)) {
@@ -220,10 +223,13 @@ public sealed partial class WorldCreationInstances {
         EmissionRevision++;
         return index;
     }
-    // Updates a kept form in place from the stamp it now stands for: a same-content edit, or a form a switch named. A form
-    // handed the look and the dynamics rows it already latched keeps its motion plan, and only takes the stamp's size; a
-    // new look moves what the form emits (its motion plan partitions its shapes), so the program is composed again.
+    // Updates a kept form in place from the stamp it now stands for: a same-content edit, a form a switch named, or a
+    // restyle (Restyles), whose creation draws the same field in other colours: its palette emits anew, so the program is
+    // composed again, as an appearance alone, with no form admitted or released and nothing baked. A form handed the look
+    // and the dynamics rows it already latched keeps its motion plan, and only takes the stamp's size; a new look moves
+    // what the form emits (its motion plan partitions its shapes), so the program is composed again.
     private void Wear(Registration live, BodyStamp stamp, IReadOnlyList<DynamicsRow> dynamics) {
+        if (!SameCreation(live: live, creation: stamp.Creation)) { EmissionRevision++; }
         live.Creation = stamp.Creation;
         live.Scale = stamp.Scale;
         if (ReferenceEquals(objA: live.Look, objB: stamp.Look) && ReferenceEquals(objA: live.LatchedDynamics, objB: dynamics)) { return; }
@@ -240,6 +246,11 @@ public sealed partial class WorldCreationInstances {
         EmissionRevision++;
     }
     private static bool SameCreation(Registration live, WorldPrototype creation) => SameHash(creation: live.Creation, other: creation);
+    // Whether a body's named form takes a stamp by restyling in place: the same look, wearing a creation whose field is the
+    // form's (WorldPrototype.FieldKey), such as one more attachment of colours alone, so its shapes, slots, meshes and
+    // motion plan all stand and only its palette changes.
+    private static bool Restyles(Registration live, BodyStamp stamp) =>
+        ReferenceEquals(objA: live.Look, objB: stamp.Look) && string.Equals(a: live.Creation.FieldKey, b: stamp.Creation.FieldKey, comparisonType: StringComparison.Ordinal);
 
     // One look a body keeps resident beside the one it wears, and the creation it keeps as that look's form.
     private readonly record struct SwitchingLook(WorldLook Look, WorldPrototype Creation);

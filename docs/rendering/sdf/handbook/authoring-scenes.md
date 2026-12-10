@@ -382,7 +382,11 @@ A body draws its composition through the same form path a look switch uses. A
 delivered change composes the new creation on a worker
 (`WorldLookCompositions`), the body keeps drawing the creation it wears until
 the new one's meshes land, and a composition is a cache keyed by the base's
-hash and each attachment's hash in order. Every
+hash and each attachment's hash in order. A composition that draws the field
+the body already wears, because what changed is attachments that only colour
+it (`WorldPrototype.FieldKey`), is no new form: the worn form restyles in
+place, so a colourway switch rebuilds the program's appearance alone and bakes
+nothing. Every
 attachment shape that hangs from a base shape or the root owns a slot that
 follows its parent exactly (`CreationRigWriters.Attached`). An attachment's
 groups therefore bake once and are shared by every composition and every body

@@ -53,7 +53,7 @@ interText()
 labSign(
   id: "attach-sign",
   title: "ATTACHMENT LAB",
-  note: "The figure wears its base plus what its registers pick: body.register attachArm 1|2 and attachHelm 1|2 on its body, 0 to take one off.",
+  note: "The figure wears its base plus what its registers pick: body.register attachArm, attachHelm or attachColour 1|2 placement:attach-figure, 0 to take one off.",
   x: -2.6,
   z: 1.5
 )

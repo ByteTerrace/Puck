@@ -83,6 +83,7 @@ public sealed partial record WorldPrototype(
             m_canonicalHash = null;
             m_composedKey = null;
             m_composedFrom = null;
+            m_fieldKey = null;
         }
     } = Document;
     /// <summary>Gets the creation's rig (<see cref="CreationRig"/>), compiled once from <see cref="Document"/> normalized

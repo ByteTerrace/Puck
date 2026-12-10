@@ -157,10 +157,13 @@ public sealed partial class WorldCreationInstances {
         // The isolation's hidden shapes emit nothing, and with them the paints they carry, the creation's mesh and its
         // text; their slots still pack, so a hidden parent still poses what it carries.
         var hidden = live.Hidden;
+        // A restyled form (WorldCreationInstances.Restyles) keeps the motion plan of the creation it was registered with,
+        // whose field it shares, and draws the palette of the creation it wears now.
+        var palette = live.Creation.EngineDocument.Palette;
         var paletteIds = WorldPlacementStamper.RegisterPalette(
             builder: builder,
             colors: colors,
-            document: document,
+            document: (ReferenceEquals(objA: palette, objB: document.Palette) ? document : (document with { Palette = palette })),
             hidden: hidden,
             motion: live.Motion,
             pool: (rootSlot, 1f),

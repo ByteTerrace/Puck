@@ -4,9 +4,60 @@ using Puck.World.Authoring;
 namespace Puck.World;
 
 public sealed partial record WorldPrototype {
-    // A composed row's identity and the rows it was composed from, set only by Compose and cleared by Document's init.
+    // A composed row's identity and the rows it was composed from, set only by Compose and cleared by Document's init; and
+    // its field's identity, derived on first read.
     private string? m_composedKey;
     private WorldPrototype[]? m_composedFrom;
+    private string? m_fieldKey;
+
+    /// <summary>Gets the identity of what the row's field draws (its shapes, drivers, volumes, frames, and which slots are
+    /// glass or erode), whatever colours its surfaces: two rows of one field key differ only in their palette's colours,
+    /// paints and shading, so a body wearing one restyles in place to wear the other. It is the key of the base's
+    /// <see cref="Hash"/> (an uncomposed row's own) and the hash of each attachment that adds to the field
+    /// (<see cref="AddsToField"/>), in choice order, so a base and its compositions with attachments that only colour it
+    /// share one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string FieldKey => (m_fieldKey ??= FieldKeyOf(row: this));
+
+    // A row's field identity: the key of its base's hash (its own, uncomposed) and each attachment's that adds to the
+    // field, so a base and its compositions with attachments that only colour it share one.
+    private static string FieldKeyOf(WorldPrototype row) {
+        var inputs = (row.m_composedFrom ?? [row]);
+        var builder = new Puck.Maths.IdentityKeyBuilder();
+
+        builder.AppendFramed(text: inputs[0].Hash);
+        for (var index = 1; (index < inputs.Length); index++) {
+            if (AddsToField(attachment: inputs[index].Document, basis: inputs[0].Document)) { builder.AppendFramed(text: inputs[index].Hash); }
+        }
+
+        return $"field:{builder.Hex()}";
+    }
+    /// <summary>Returns whether an attachment adds to its base's field: it carries shapes, drivers, volumes or frames, or
+    /// defines a palette slot whose glass or weathering differs from the base's own, which changes what the field emits
+    /// or bakes. One that does none of these (named colours, paints, or a slot's colour and shading alone) only colours
+    /// it.</summary>
+    /// <param name="attachment">The attachment's document.</param>
+    /// <param name="basis">The base's document.</param>
+    /// <returns><see langword="true"/> when the attachment adds to the field.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="attachment"/> or <paramref name="basis"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool AddsToField(CreationDocument attachment, CreationDocument basis) {
+        ArgumentNullException.ThrowIfNull(argument: attachment);
+        ArgumentNullException.ThrowIfNull(argument: basis);
+
+        if ((attachment.Shapes is { Count: > 0 }) || (attachment.Drivers is { Count: > 0 }) || (attachment.Volumes is { Count: > 0 }) || (attachment.Frames is { Count: > 0 })) {
+            return true;
+        }
+
+        var palette = (basis.Palette ?? []);
+
+        foreach (var entry in (attachment.PaletteAttach ?? [])) {
+            if ((entry?.Define is not { } define) || (((uint)entry.Slot) >= ((uint)palette.Count))) { continue; }
+            if (!Equals(objA: define.Glass, objB: palette[entry.Slot]?.Glass) || !Equals(objA: define.Weathering, objB: palette[entry.Slot]?.Weathering)) { return true; }
+        }
+
+        return false;
+    }
 
     // Whether a row's rig and composition may be shared by every row of its content: the row's shade programs are held
     // and its document holds no state reference (SharedRig says why each excludes it). Once per row.
