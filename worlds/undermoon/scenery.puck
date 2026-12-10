@@ -128,6 +128,9 @@ template zoneScenery() {
   sceneryPiece("back", "gnomon", "works-gnomon", 78, -14, -2.4)
   sceneryPiece("back", "rib-west", "works-rib", 60.5, -14, -4.5)
   sceneryPiece("back", "rib-east", "works-rib", 76, -14, -5, 0, 1.15)
+  // The roost: a small quadrant behind the mantle's stand, and one rib at the chamber's mouth.
+  sceneryPiece("back", "roost-arc", "works-arc", 141.5, -16, -0.6, 0, 0.55)
+  sceneryPiece("back", "roost-rib", "works-rib", 121, -16, -4.5, 0, 0.6)
 
   sceneryPiece("front", "slot-lip-a", "rock-lip", -5, -5.2)
   sceneryPiece("front", "slot-lip-b", "rock-lip", 17, -9, 0.5, 180, 1.2)
