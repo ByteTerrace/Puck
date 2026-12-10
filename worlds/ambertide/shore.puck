@@ -536,14 +536,15 @@ let shoreBands = [
     altitude: [0 - terrainOpen, -0.05],
     altitudeWidth: 0.016
   )
-  // The rim of dried crust that stands white round whatever is damp: the line the last tide left.
+  // The strand line: the dark wrack high water leaves along every rise, a hand's width of it at the height the flood
+  // reaches, so the ground that stays dry at high water is drawn on the shore itself.
   terrainBand(
-    "#FAF7F2",
-    amount: 0.95,
-    slope: [0 - terrainOpen, 18],
+    "#6E4B55",
+    amount: 0.6,
+    slope: [0 - terrainOpen, 30],
     slopeWidth: 4,
-    altitude: [-0.05, 0.005],
-    altitudeWidth: 0.014
+    altitude: [shoreHighWater - 0.004, shoreHighWater + 0.004],
+    altitudeWidth: 0.004
   )
   terrainBand(
     "#D9C0BA",
@@ -576,7 +577,7 @@ let shoreScarpBands = [
 ]
 // The bands' edges wander by a thumb's width, so a tide line is a line; a wider wander smears the damp into stains.
 let shoreBreakup = { scale: 0.09, jitter [3, 0.02, 0.01], variation: 0.1, seed: 6203 }
-// One program of four bands paints the whole ground: the damp low salt, its white rim, the basalt cap and the scarps.
+// One program of four bands paints the whole ground: the damp low salt, the strand line, the basalt cap and the scarps.
 // The ground fills the view, so every program it wears is paid for at every pixel of the frame. The marsh round a
 // headland takes no band: the pan stays one white mass, and the glasswort growing on it marks the marsh.
 let shoreGroundBase = terrainMaterial(
