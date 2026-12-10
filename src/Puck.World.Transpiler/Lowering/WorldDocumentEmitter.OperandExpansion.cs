@@ -162,8 +162,8 @@ public static partial class WorldDocumentEmitter {
             m_overflows = null;
             return (refused ? new Syntax.Literal(Value: 0m) : node);
 
-            static bool Reaches(Syntax.SyntaxNode node, Syntax.SyntaxNode placeholder) => (ReferenceEquals(objA: node, objB: placeholder) ||
-                Syntax.SourceChildren(node: node).Any(predicate: child => Reaches(node: child, placeholder: placeholder)));
+            static bool Reaches(Syntax.SyntaxNode node, Syntax.SyntaxNode placeholder) =>
+                Syntax.SourceAny(node: node, match: current => ReferenceEquals(objA: current, objB: placeholder));
         }
 
         // The list a fold's first argument stands for, when the compiler knows it: a list written out, a binding holding
@@ -270,12 +270,10 @@ public static partial class WorldDocumentEmitter {
         }
 
         // A computed name such as $\"along{e}\" can name a runtime rule local.
-        private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
-            Syntax.SourceAtom atom => RuleLocalsOf(scope) is { } locals &&
-                DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope) is JsonValue computed &&
-                computed.TryGetValue<string>(out var text) && locals.Contains(text),
-            _ => Syntax.SourceChildren(node).Any(child => ReadsLocalByComputedName(child, operand)),
-        };
+        private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => Syntax.SourceAny(node: node, match: current =>
+            ((current is Syntax.SourceAtom atom) && (RuleLocalsOf(scope) is { } locals) &&
+                (DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope) is JsonValue computed) &&
+                computed.TryGetValue<string>(out var text) && locals.Contains(text)));
         // Whether the compiler knows the value: every name it reads is a compile-time binding, an enum member or a
         // literal name, and every call is a builtin over such values. A row read, a rule local, a reserved `$` name or
         // a call the rule evaluates makes it a value that reads state.

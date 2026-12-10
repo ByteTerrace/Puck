@@ -705,6 +705,12 @@ expression. A function can also fill a collection callback, as in
 expansion draws PUCK048. Storing, comparing or printing a lambda draws PUCK042; a
 declared function or template is held by its name ([below](#holding-a-function-or-a-template)).
 
+A rule operand holds numbers, names and text, never a record or a list. Where an inlined body reads a member or a
+literal index of a record or list the compiler knows, the read is the element it selects. Through a choice made at
+run time it is the choice between the elements: with `function byLevel(level, read) = (level <= 1) ? read(levels[1])
+: read(levels[2])`, `byLevel(pilot, l => l.think)` lowers to `(pilot <= 1) ? 60 : 15` when those levels think at 60
+and 15.
+
 During document evaluation, a function or template argument is evaluated where the call wrote it, when the body
 first reads it. Later reads reuse that value and an unused argument is never evaluated. A default is written in the
 declaration and reads the parameters before it. In `function f(a, b = a * 2) = a + b`, `f(1)` evaluates to 3
