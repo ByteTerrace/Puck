@@ -42,7 +42,7 @@ that anchors them), and the pieces and cards its games stand on it.
   materializes that game's tokens as real bodies (the standard chess set's
   pieces, the deck's cards, checkers' men) and releases them when the game changes or ends.
   Players pick pieces up, set them down and knock them over, and the game is
-  judged from where they settle. The station is the one place chess is played;
+  judged from where they settle. The station is where the worlds play chess;
   the old physical chess table is retired, and the single-purpose game displays
   retire as the owner migrates them
   ([the decision](../../docs/decisions/play.md#tabletop)).
