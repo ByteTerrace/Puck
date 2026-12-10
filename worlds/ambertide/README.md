@@ -21,10 +21,13 @@ the economy breathes with the water, and an attack is timed against it.
 The gallery's painterly treatment (The Wind Waker, quality toon animation) in the gallery's accent family (cream,
 ochre, coral orange, deep teal), on a place of its own: a broad estuary shore in warm light. Big value masses first:
 pale wet sand, a dark teal sea, a golden-green headland, slate rock. Then clumped detail: marram grass on the dunes,
-thrift and samphire on the saltmarsh, a wrack line, pools left in the sand. The tech is bright and chunky, set in the
-land rather than laid on it, in the spirit of Mega Man Legends' ruins and Firefall's thumpers, and it uses the
-gallery's architectural language (cream and ochre modules, deep teal frames, rounded openings, orange fan shades) for
-the player's court, with a second court that reads as other hands at a glance.
+thrift and samphire on the saltmarsh, a wrack line, pools left in the sand. The two courts are told apart by
+silhouette before colour. The seat's court, the Duskwing Survey, are salt-wrights: light structures on tarred piles
+so the tide runs under them, lattice masts and guy lines, tensile canvas, machinery out in the open, tall and
+asymmetrical, in charcoal tar and saffron with bone canvas, copper going verdigris and sodium lamps (from salt works,
+tide mills, stilt platforms, lattice signal masts and dredgers). The second court builds low, heavy and symmetrical:
+faceted casemates of cobalt glaze over an ivory core with slate joints, machinery hidden behind shutters, cold cyan
+light at the seams (from glazed ceramic, basalt columns and kilns).
 
 Everything is seen from a strategy camera 25 to 60 m away, so the bar is read at that distance: a unit is told from
 any other by its silhouette, a court by its colour, and a structure by what it does (a wheel that turns is power, a
