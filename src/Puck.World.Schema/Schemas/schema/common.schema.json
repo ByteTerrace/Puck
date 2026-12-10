@@ -1707,7 +1707,7 @@
       "title": "WorldRenderSkyTexture"
     },
     "WorldRenderSkyLayerDisc": {
-      "description": "The visible disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
+      "description": "The visible disc about one directional light\u0027s direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.",
       "properties": {
         "$type": {
           "const": "skyDisc"
@@ -1752,6 +1752,14 @@
           "description": "The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document\u0027s lights merge in ahead of it. A name no directional light carries draws nothing.",
           "type": [
             "string",
+            "null"
+          ],
+          "default": null
+        },
+        "edge": {
+          "description": "The share of the disc\u0027s radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image\u0027s rim. Absent is the glow, and a textured disc\u0027s rim of a fiftieth of the radius. A structural value: a key never states it.",
+          "type": [
+            "number",
             "null"
           ],
           "default": null
