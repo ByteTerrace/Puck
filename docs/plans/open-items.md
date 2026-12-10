@@ -327,11 +327,21 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   verdict; it wants a route. Settled and quiet, `world.gpu-timing` gives
   views 4.7 to 7.4 ms (probes 1.2, reflections 1.0 to 1.2, filter 1.4),
   surface 3.5 to 3.8, resolve 1.6, mesh 1.2 and composite 0.7.
-- **A fight stalls the frame.** While one court's push meets the other's
-  field, the same reading is 23.1 ms on average with a 99th percentile of
-  110 ms and a worst frame of 190 ms of frame-thread work: 68 collections
-  pausing 629 ms in 600 frames, 34 missed refreshes. Nothing yet says what
-  allocates; read the frame thread's allocation by part through a push.
+- **A fight stalls the frame.** While one court's push meets the other, the
+  same reading is 23 ms on average with a 99th percentile of 110 to 135 ms:
+  30 to 45 missed refreshes and 60 to 80 collections pausing 0.5 to 0.7 s in
+  600 frames. The worst frames spend 120 to 150 ms of the frame thread in
+  `HostFrameWorkPart.Capture` (`SdfWorldResidency.BeginCapturePacking`, the
+  composition's `PrepareCapture`), with 10 to 40 ms more in pack and pump
+  and 3 MB allocated on the thread, against 0.3 ms for a quiet capture.
+  `sdf.instances.frames.rebuild` counts 63 frames that staged every instance
+  row for a rebuilt program (`SdfMeshStagingCause`) by tick 7,000 of
+  `tide.match 7 normal normal`, about 6,700 rows each and 12,000 at the
+  peak. Unverified, and the likely cause: a unit that falls or a structure
+  that rises changes the slot layout, the composition's program is built
+  again inside the capture and every row is staged again, where one body's
+  change of look should cost one body's rows. Split the capture's time
+  between the build and the staging before fixing either.
 - **A walker beside relieved rock.** A body apart from every piece of a
   field collider is proved clear without a solve (`FixedFieldPartition`), and
   Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a
