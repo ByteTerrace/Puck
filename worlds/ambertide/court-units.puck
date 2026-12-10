@@ -1,0 +1,802 @@
+// The player's court's four hero units for Ambertide: the gleaner that harvests amber, the lancer that skirmishes, the
+// bulwark that holds the line and the kite that flies. A module library: it hands its importers the prototypes, the look
+// rows and the names a game indexes them by, and emits no document.
+//
+//   import "../ambertide/court-units"
+//   tideUnitRig()
+//   prototypes { tideUnitPrototypes() }
+//   looks: tideUnitLooks()
+//
+// Every unit is authored in the creation frame (+Y up, -Z its front, +X its right), its foot at y = 0 and centred on the
+// origin, inside a 1.15 m radius in plan so it stands in a 2 m cell (the kite's wings reach past it). It is a body the
+// engine's walk motion moves, wearing its look; the look animates with the body's own motion and with four per-body
+// Fixed rows the game writes, keyed by body index, which a world that wears these looks declares:
+//
+//   tideLoad[body]  0..1   the gleaner's hopper fill: the amber heap rises in the glass and glows with it
+//   tideWork[body]  0..1   working: the gleaner's rake drum spins while it is above 0; an armed unit's muzzle and its
+//                          flash light while it is 1 (the game pulses it for a few ticks as the unit fires)
+//   tideHurt[body]  0..1   damage: soot and scorched metal spread over the panels with it, and past a third of it the
+//                          unit smokes, thicker as it grows
+//   tideAim[body]   -pi..pi the bulwark turret's yaw, and the lancer pod's, about +Y from the body's front
+//
+// The look lanes: 0 is damage (every weathering's default lane, which the panels' soot reads), 1 the load, 2 work and 3
+// the smoke, which damage lights from a third up. `tideUnitRig()` declares the dynamics rows the drivers ease through.
+
+import "../standard/styles"
+import "../standard/rig"
+import "../standard/form-transition"
+
+let tideUnitKinds = ["gleaner", "lancer", "bulwark", "kite"]
+
+// The court's colours, shared with the structures (court-structures.puck): cream and ochre hull panels, deep teal frames,
+// joints and undercarriage, coral accents and hazard marks, and the warm light of visors and lamps.
+let tideUnitPalette = {
+  cream: "#F1E6CF"
+  ochre: "#D9A441"
+  tealDeep: "#1F5E63"
+  teal: "#2B7A78"
+  coral: "#E8735A"
+  gunmetal: "#2E3437"
+  steel: "#A9B1B1"
+  brass: "#C8902E"
+  visor: "#FFCF86"
+  lamp: "#FFE4AE"
+  amber: "#F2A33A"
+  muzzle: "#FFC46B"
+  coralLamp: "#FF7A55"
+  glass: "#EAF6F1"
+  recess: "#1A2628"
+  soot: "#4A4039"
+  scorch: "#1D1917"
+}
+
+// The palette slots every unit shares.
+let tideCream = 0
+let tideOchre = 1
+let tideTealDeep = 2
+let tideTeal = 3
+let tideCoral = 4
+let tideGunmetal = 5
+let tideSteel = 6
+let tideBrass = 7
+let tideVisor = 8
+let tideLamp = 9
+let tideAmber = 10
+let tideMuzzle = 11
+let tideCoralLamp = 12
+let tideGlass = 13
+let tideRecess = 14
+
+// The look lanes (see the top of this file).
+let tideHurtLane = 0
+let tideLoadLane = 1
+let tideWorkLane = 2
+let tideSmokeLane = 3
+
+// Damage on a painted panel: lattice-noise soot that spreads with the damage lane, and scorched metal where it is
+// thickest.
+function tideWear(seed) = {
+  noise: 1
+  edge: 0.6
+  reach: 0.12
+  scale: 3.2
+  seed: seed
+  lane: tideHurtLane
+  octaves: 2
+  softness: 0.05
+  under [
+    { threshold: 0.32, surface { color: tideUnitPalette.soot, roughness: 0.95, metal: 0 } }
+    { threshold: 0.62, surface { color: tideUnitPalette.scorch, roughness: 1, metal: 0 } }
+  ]
+}
+function tidePanel(color, seed, roughness = 0.7, specular = 0.06) = celMaterial(
+  { color: color, roughness: roughness, specular: specular, wrap: 0.35, weathering: tideWear(seed) },
+  celStyle
+)
+function tidePlain(color, roughness = 0.6, specular = 0.08, metal = 0) = celMaterial(
+  { color: color, roughness: roughness, specular: specular, metal: metal, wrap: 0.3 },
+  celStyle
+)
+
+// The palette, in slot order. `paints` are the per-unit paints of the cream, ochre and coral slots (hazard marks, seams
+// and numbers), each a list.
+function tideUnitRows(paints = {}) = [
+  tidePanel(tideUnitPalette.cream, 7101) with { paints: paints.cream ?? [] }
+  tidePanel(tideUnitPalette.ochre, 7103) with { paints: paints.ochre ?? [] }
+  tidePanel(tideUnitPalette.tealDeep, 7105, roughness: 0.55, specular: 0.1)
+  tidePanel(tideUnitPalette.teal, 7107, roughness: 0.5, specular: 0.12)
+  tidePlain(tideUnitPalette.coral, roughness: 0.55) with { paints: paints.coral ?? [] }
+  tidePlain(tideUnitPalette.gunmetal, roughness: 0.75, specular: 0.05)
+  tidePlain(tideUnitPalette.steel, roughness: 0.3, specular: 0.4, metal: 1)
+  tidePlain(tideUnitPalette.brass, roughness: 0.35, specular: 0.3, metal: 1)
+  { color: tideUnitPalette.visor, roughness: 0.15, specular: 0.5, emissive: 900, bleed: "#000000" }
+  { color: tideUnitPalette.lamp, roughness: 0.3, emissive: 5000, bleed: "#000000" }
+  { color: tideUnitPalette.amber, roughness: 0.35, specular: 0.2, emissive: 2400, emissiveLane: tideLoadLane }
+  { color: tideUnitPalette.muzzle, roughness: 0.4, emissive: 9000, emissiveLane: tideWorkLane, bleed: "#000000" }
+  { color: tideUnitPalette.coralLamp, roughness: 0.3, emissive: 3200, bleed: "#000000" }
+  { color: tideUnitPalette.glass, roughness: 0.04, glass { depth: 0.9, ior: 1.45 } }
+  tidePlain(tideUnitPalette.recess, roughness: 0.85, specular: 0.02)
+]
+
+// The smoke a damaged unit trails from `at` (a stack's mouth, in the creation frame): a grey column rising and widening,
+// lit by the scene, which the smoke lane fades in.
+function tideSmoke(at, seed, width = 0.07) = {
+  kind: "flow"
+  position: (at + [0, 0.45, 0])
+  rotation [1, 0, 0, 0]
+  halfExtent [0.3, 0.45, 0.3]
+  axis: 0.9
+  width: width
+  spread: 3.2
+  fade: 1.2
+  noiseScale: 0.09
+  noiseDepth: 0.6
+  speed: 0.7
+  seed: seed
+  steps: 24
+  intensity: 4
+  extinction: 6
+  scatter: 0.9
+  intensityLane: tideSmokeLane
+  ramp [
+    { density: 0, color: "#3B3734" }
+    { density: 0.5, color: "#5E5853" }
+    { density: 1, color: "#8B847D" }
+  ]
+}
+
+// The rows a world declares beside these looks: the ease of the hopper's fill and of the turrets' aim.
+template tideUnitRig() {
+  dynamics [
+    { name: "tide-load", f: 1.2, r: 0, zeta: 1 }
+    { name: "tide-aim", f: 2.4, r: 0, zeta: 0.85 }
+  ]
+}
+
+let alongX = rotate([0, 0, 1], 90)
+let alongZ = rotate([1, 0, 0], 90)
+// A side profile (local X forward, local Y up) extruded across the unit: the prism turned so its extrusion runs along
+// creation X and its profile's +X faces the front (-Z).
+let acrossX = rotate([0, 1, 0], 90)
+// The point `radius` out at `angle` radians round a profile's centre, an arc's end.
+function tideArcPoint(radius, angle) = [radius * cosine(angle), radius * sine(angle)]
+
+// ---- The gleaner ----
+//
+// A chunky six-wheeled crawler: an ochre scoop hood over a rotary rake drum at its front, a cream hull on a deep teal
+// tub, a cab with a lit windscreen up front on its left, a glass hopper on its back that the amber fills, and a feed
+// chute from the scoop up its right side into the hopper. Each axle turns its pair of wheels, so three moving owners
+// carry the six; the drum and the amber heap are one each.
+let gleanerWheelRadius = 0.27
+let gleanerWheelHalf = 0.12
+let gleanerAxles = [-0.5, 0.05, 0.6]
+let gleanerTrack = [0.62, 0.66, 0.62]
+let gleanerDrumAt = [0, 0.32, -0.7]
+let gleanerHopperAt = [0, 1.29, 0.31]
+// The glass bin's half extents.
+let gleanerBin = [0.36, 0.25, 0.29]
+let gleanerCabAt = [-0.2, 1.17, -0.4]
+// The cab's side profile, forward +X: a flat back, a raked windscreen and a short nose, and the windscreen's band on it.
+// Convex profiles list their vertices clockwise.
+let gleanerCabProfile = [[-1, 1], [0.25, 1], [0.45, 0.88], [1, -0.15], [1, -1], [-1, -1]]
+let gleanerScreenProfile = [[0.821, -0.1], [0.292, 0.86], [0.456, 0.86], [0.985, -0.1]]
+
+template gleanerAxle(i) {
+  let z = gleanerAxles[i]
+  let x = gleanerTrack[i]
+  let centre = [x, gleanerWheelRadius, z]
+  // The axle spins and its pair of wheels rides it, folded across the unit's middle.
+  shape Cylinder $"axle-{i}" {
+    material: tideGunmetal
+    position [0, gleanerWheelRadius, z]
+    rotation: alongX
+    scale [0.05, x - 0.05, 0.05]
+    swings [
+      swing("roll", [-1, 0, 0], 1, [0, gleanerWheelRadius, z]) with { wave: "linear" }
+    ]
+  }
+  shape Cylinder $"tyre-{i}" {
+    material: tideGunmetal
+    group: 10 + i
+    parent: $"axle-{i}"
+    domain [symmetry(normal: [1, 0, 0])]
+    position: centre
+    rotation: alongX
+    scale [gleanerWheelRadius - 0.02, gleanerWheelHalf, gleanerWheelRadius - 0.02]
+    rounding: 0.07
+  }
+  // The coral hub standing a little proud of the tyre's outer wall.
+  shape Cylinder $"hub-{i}" {
+    material: tideCoral
+    group: 10 + i
+    parent: $"axle-{i}"
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (centre + [0.025, 0, 0])
+    rotation: alongX
+    scale [0.13, gleanerWheelHalf, 0.13]
+    rounding: 0.03
+  }
+  // Chunky tread lugs round the tyre, which show it turning from any distance.
+  shape Box $"lugs-{i}" {
+    material: tideRecess
+    parent: $"axle-{i}"
+    domain [
+      symmetry(normal: [1, 0, 0])
+      polar(count: 10, axis: X, origin: centre)
+    ]
+    position: (centre + [0, gleanerWheelRadius - 0.025, 0])
+    scale [gleanerWheelHalf - 0.015, 0.03, 0.045]
+    rounding: 0.012
+  }
+  shape Cylinder $"bolts-{i}" {
+    material: tideBrass
+    parent: $"axle-{i}"
+    domain [
+      symmetry(normal: [1, 0, 0])
+      polar(count: 5, axis: X, origin: centre)
+    ]
+    position: (centre + [gleanerWheelHalf + 0.03, 0.085, 0])
+    rotation: alongX
+    scale [0.018, 0.014, 0.018]
+  }
+}
+
+template gleanerShapes() {
+  for i in range(0, 3) {
+    gleanerAxle(i)
+  }
+
+  // ---- The tub and hull ----
+  // The deep teal tub between the wheels, a cream hull on it banded with an ochre skirt, and its panel seams grooved in:
+  // a band round the hull above the skirt and a line across its top before the hopper.
+  shape Box "tub" {
+    material: tideTealDeep
+    group: 1
+    position [0, 0.43, 0.05]
+    scale [0.47, 0.15, 0.74]
+    rounding: 0.07
+  }
+  shape Superellipsoid "hull" {
+    material: tideCream
+    group: 1
+    position [0, 0.8, 0.12]
+    scale [0.52, 0.27, 0.7]
+    exponent: 3.6
+  }
+  shape Box "skirt" {
+    material: tideOchre
+    group: 1
+    position [0, 0.62, 0.12]
+    scale [0.55, 0.09, 0.72]
+    rounding: 0.07
+  }
+  shape Box "seam-band" {
+    material: tideRecess
+    group: 1
+    blend: "Subtraction"
+    position [0, 0.76, 0.12]
+    scale [0.6, 0.012, 0.8]
+  }
+  shape Box "seam-cross" {
+    material: tideRecess
+    group: 1
+    blend: "Subtraction"
+    position [0, 0.95, -0.06]
+    scale [0.6, 0.2, 0.012]
+  }
+  // The fenders over each side's wheels: one ochre guard running the length of the track, sloped at both ends, with a
+  // deep teal rub strip along its outer edge.
+  shape Prism "fender" {
+    material: tideOchre
+    group: 2
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.64, 0.6, 0.05]
+    rotation: acrossX
+    scale [0.86, 0.065, 0.15]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.3
+      vertices [[-1, -0.4], [-0.82, 1], [0.8, 1], [1, -0.4], [0.86, -1], [-0.88, -1]]
+    }
+    rounding: 0.02
+  }
+  shape Box "fender-lip" {
+    material: tideTealDeep
+    group: 2
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.785, 0.565, 0.05]
+    scale [0.025, 0.035, 0.68]
+    rounding: 0.015
+  }
+  // A coral tool locker on the left fender's tail and vents along the hull's flanks, three a side.
+  shape Box "locker" {
+    material: tideCoral
+    position [-0.64, 0.73, 0.5]
+    scale [0.11, 0.07, 0.16]
+    rounding: 0.025
+  }
+  shape Box "vent" {
+    material: tideRecess
+    domain [
+      symmetry(normal: [1, 0, 0])
+      repeat(spacing: [1, 1, 0.12], start: [0, 0, -1], stop: [0, 0, 1], origin: [0.5, 0.88, 0.18])
+    ]
+    position [0.5, 0.88, 0.18]
+    scale [0.03, 0.06, 0.035]
+    rounding: 0.01
+  }
+
+  // ---- The scoop ----
+  // An ochre hood arching over the drum's top and brow, leaving its lower front bare to the ground, deep teal side plates
+  // on the drum's ends, and the arms and rams that hang it from the tub.
+  shape Prism "hood" {
+    material: tideOchre
+    position: gleanerDrumAt
+    rotation: acrossX
+    scale [0.42, 0.42, 0.45]
+    profile {
+      kind: "Path"
+      cornerRadius: 0
+      path {
+        tolerance: 0.002
+        stroke {
+          radiusStart: 0.13
+          radiusEnd: 0.13
+        }
+        contours [
+          {
+            start: tideArcPoint(0.84, 2.55)
+            segments [{ end: tideArcPoint(0.84, 0.3), arcCenter [0, 0], clockwise: true }]
+          }
+        ]
+      }
+    }
+  }
+  shape Cylinder "side-plate" {
+    material: tideTealDeep
+    group: 3
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerDrumAt + [0.47, 0.02, 0])
+    rotation: alongX
+    scale [0.3, 0.03, 0.3]
+    rounding: 0.015
+  }
+  shape Box "scoop-arm" {
+    material: tideTeal
+    group: 3
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerDrumAt + [0.43, 0.13, 0.26])
+    rotation: rotate([1, 0, 0], -28)
+    scale [0.035, 0.05, 0.3]
+    rounding: 0.02
+  }
+  shape Cylinder "drum-boss" {
+    material: tideCoral
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerDrumAt + [0.505, 0, 0])
+    rotation: alongX
+    scale [0.09, 0.03, 0.09]
+    rounding: 0.012
+  }
+  // Each ram: a teal barrel from the tub's shoulder and a steel rod down to the hood.
+  for side in [-1, 1] {
+    shape Sweep $"ram-barrel-{side}" {
+      material: tideTeal
+      position [side * 0.33, 0.74, -0.46]
+      curve {
+        a [0, 0, 0]
+        b [0, -0.02, -0.06]
+        c [0, -0.04, -0.12]
+        radiusStart: 0.042
+        radiusEnd: 0.042
+      }
+    }
+    shape Sweep $"ram-rod-{side}" {
+      material: tideSteel
+      position [side * 0.33, 0.7, -0.58]
+      curve {
+        a [0, 0, 0]
+        b [0, -0.02, -0.05]
+        c [0, -0.04, -0.1]
+        radiusStart: 0.022
+        radiusEnd: 0.022
+      }
+    }
+  }
+  // The headlamps on the hood's brow, in deep teal housings.
+  shape Cylinder "headlamp-housing" {
+    material: tideTealDeep
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerDrumAt + [0.27, 0.42, -0.1])
+    rotation: compose(alongZ, rotate([1, 0, 0], -20))
+    scale [0.06, 0.045, 0.06]
+    rounding: 0.015
+  }
+  shape Sphere "headlamp" {
+    material: tideLamp
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerDrumAt + [0.27, 0.405, -0.14])
+    scale [0.042, 0.042, 0.042]
+  }
+
+  // ---- The rake drum ----
+  // A gunmetal core with eight coral paddles round it and a comb of steel teeth on each paddle's edge. It spins while
+  // the body works (the `rake` driver), its bottom sweeping toward the machine.
+  shape Cylinder "drum" {
+    material: tideGunmetal
+    position: gleanerDrumAt
+    rotation: alongX
+    scale [0.12, 0.43, 0.12]
+    swings [
+      swing("rake", [-1, 0, 0], 1, gleanerDrumAt) with { wave: "linear" }
+    ]
+  }
+  shape Box "paddles" {
+    material: tideCoral
+    parent: "drum"
+    domain [polar(count: 8, axis: X, origin: gleanerDrumAt)]
+    position: (gleanerDrumAt + [0, 0.17, 0])
+    scale [0.42, 0.08, 0.022]
+    rounding: 0.01
+  }
+  shape Cone "teeth" {
+    material: tideSteel
+    parent: "drum"
+    domain [
+      polar(count: 8, axis: X, origin: gleanerDrumAt)
+      repeat(spacing: [0.12, 1, 1], start: [-3, 0, 0], stop: [3, 0, 0], origin: gleanerDrumAt)
+    ]
+    position: (gleanerDrumAt + [0, 0.285, 0])
+    scale [0.03, 0.04, 0.02]
+  }
+
+  // ---- The cab ----
+  // A cream cab on the hull's front left with a raked, lit windscreen, lit side windows, a teal roof, a marker lamp on a
+  // stalk behind and a whip antenna.
+  shape Prism "cab" {
+    material: tideCream
+    group: 4
+    position: gleanerCabAt
+    rotation: acrossX
+    scale [0.26, 0.23, 0.25]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.22
+      vertices: gleanerCabProfile
+    }
+    rounding: 0.035
+  }
+  shape Prism "windscreen" {
+    material: tideVisor
+    group: 4
+    position: gleanerCabAt
+    rotation: acrossX
+    scale [0.285, 0.23, 0.215]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.1
+      vertices: gleanerScreenProfile
+    }
+    rounding: 0.01
+  }
+  shape Box "side-window" {
+    material: tideVisor
+    group: 4
+    domain [symmetry(normal: [1, 0, 0], offset: (0 - gleanerCabAt[0]))]
+    position: (gleanerCabAt + [0.245, 0.07, 0.02])
+    scale [0.015, 0.075, 0.13]
+    rounding: 0.012
+  }
+  shape Box "cab-roof" {
+    material: tideTeal
+    group: 4
+    position: (gleanerCabAt + [0, 0.235, 0.06])
+    scale [0.24, 0.035, 0.19]
+    rounding: 0.03
+  }
+  shape Box "visor-brow" {
+    material: tideCoral
+    position: (gleanerCabAt + [0, 0.215, -0.15])
+    rotation: rotate([1, 0, 0], 12)
+    scale [0.25, 0.018, 0.07]
+    rounding: 0.012
+  }
+  shape Cylinder "lamp-stalk" {
+    material: tideTealDeep
+    position: (gleanerCabAt + [-0.12, 0.36, 0.14])
+    scale [0.018, 0.12, 0.018]
+  }
+  shape Sphere "marker-lamp" {
+    material: tideLamp
+    position: (gleanerCabAt + [-0.12, 0.5, 0.14])
+    scale [0.05, 0.05, 0.05]
+  }
+  shape Torus "marker-cage" {
+    material: tideBrass
+    position: (gleanerCabAt + [-0.12, 0.5, 0.14])
+    scale [0.058, 0.012, 0.058]
+  }
+  shape Cylinder "antenna" {
+    material: tideTealDeep
+    position: (gleanerCabAt + [0.16, 0.5, 0.16])
+    rotation: rotate([1, 0, 0], 8)
+    scale [0.008, 0.28, 0.008]
+  }
+  shape Sphere "antenna-tip" {
+    material: tideCoral
+    position: (gleanerCabAt + [0.16, 0.775, 0.2])
+    scale [0.022, 0.022, 0.022]
+  }
+
+  // ---- The hopper ----
+  // A glass bin on a teal plinth, framed by teal posts and hoops and ochre rails, and the amber heap inside it, which
+  // rises with the load (the `load` driver) and glows with it (the load lane).
+  shape Box "hopper-plinth" {
+    material: tideTealDeep
+    group: 5
+    position: (gleanerHopperAt + [0, -0.27, 0])
+    scale [gleanerBin[0] + 0.06, 0.045, gleanerBin[2] + 0.06]
+    rounding: 0.03
+  }
+  shape Box "hopper-post" {
+    material: tideTeal
+    group: 5
+    domain [
+      symmetry(normal: [1, 0, 0])
+      symmetry(normal: [0, 0, 1], offset: (0 - gleanerHopperAt[2]))
+    ]
+    position: (gleanerHopperAt + [gleanerBin[0] + 0.01, 0, gleanerBin[2] + 0.01])
+    scale [0.035, 0.28, 0.035]
+    rounding: 0.012
+  }
+  shape Box "hopper-rail-x" {
+    material: tideOchre
+    group: 5
+    domain [symmetry(normal: [0, 0, 1], offset: (0 - gleanerHopperAt[2]))]
+    position: (gleanerHopperAt + [0, 0.265, gleanerBin[2] + 0.01])
+    scale [gleanerBin[0] + 0.04, 0.035, 0.032]
+    rounding: 0.012
+  }
+  shape Box "hopper-rail-z" {
+    material: tideOchre
+    group: 5
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerHopperAt + [gleanerBin[0] + 0.01, 0.265, 0])
+    scale [0.032, 0.035, gleanerBin[2] + 0.04]
+    rounding: 0.012
+  }
+  shape Box "hopper-hoop-x" {
+    material: tideTeal
+    group: 5
+    domain [symmetry(normal: [0, 0, 1], offset: (0 - gleanerHopperAt[2]))]
+    position: (gleanerHopperAt + [0, 0.02, gleanerBin[2] + 0.005])
+    scale [gleanerBin[0] + 0.02, 0.018, 0.018]
+  }
+  shape Box "hopper-hoop-z" {
+    material: tideTeal
+    group: 5
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (gleanerHopperAt + [gleanerBin[0] + 0.005, 0.02, 0])
+    scale [0.018, 0.018, gleanerBin[2] + 0.02]
+  }
+  shape Box "hopper-glass" {
+    material: tideGlass
+    position: gleanerHopperAt
+    scale: gleanerBin
+    rounding: 0.04
+  }
+  shape Superellipsoid "amber" {
+    material: tideAmber
+    position: (gleanerHopperAt + [0, -0.48, 0])
+    scale [gleanerBin[0] - 0.03, 0.21, gleanerBin[2] - 0.03]
+    exponent: 2.6
+    slides [
+      { driver: "load", axis [0, 1, 0], amplitude: 0.46, wave: "sine" }
+    ]
+  }
+
+  // ---- The feed chute ----
+  // A deep teal tube from the scoop's right shoulder up the hull's side and over into the hopper, a coral mouth over the
+  // bin and a bracket holding it to the hull.
+  shape Sweep "chute" {
+    material: tideTealDeep
+    position [0.4, 0.62, -0.6]
+    curve {
+      a [0, 0, 0]
+      b [0.1, 1.0, 0.16]
+      c [-0.12, 1.02, 0.78]
+      radiusStart: 0.075
+      radiusEnd: 0.065
+    }
+  }
+  shape Cylinder "chute-mouth" {
+    material: tideCoral
+    position [0.28, 1.62, 0.2]
+    rotation: rotate([1, 0, 0], -75)
+    scale [0.09, 0.045, 0.09]
+    rounding: 0.015
+  }
+  shape Box "chute-bracket" {
+    material: tideTeal
+    position [0.45, 1.02, -0.32]
+    scale [0.07, 0.03, 0.05]
+    rounding: 0.012
+  }
+
+  // ---- The engine deck ----
+  // Two gunmetal stacks with coral rain caps behind the hopper, a slatted grille in a dark recess across the hull's
+  // back, and coral tail lamps.
+  shape Cylinder "stack" {
+    material: tideGunmetal
+    group: 6
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.3, 1.1, 0.74]
+    scale [0.055, 0.21, 0.055]
+    rounding: 0.01
+  }
+  shape Cylinder "stack-cap" {
+    material: tideCoral
+    group: 6
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.3, 1.32, 0.74]
+    scale [0.072, 0.025, 0.072]
+    rounding: 0.01
+  }
+  // A teal fuel tank strapped along the right fender's tail, its brass filler cap up.
+  shape Cylinder "tank" {
+    material: tideTeal
+    group: 7
+    position [0.64, 0.75, 0.46]
+    rotation: alongZ
+    scale [0.085, 0.17, 0.085]
+    rounding: 0.04
+  }
+  shape Box "tank-strap" {
+    material: tideCoral
+    group: 7
+    domain [symmetry(normal: [0, 0, 1], offset: -0.46)]
+    position [0.64, 0.75, 0.55]
+    scale [0.095, 0.095, 0.015]
+    rounding: 0.012
+  }
+  shape Cylinder "tank-cap" {
+    material: tideBrass
+    position [0.64, 0.85, 0.4]
+    scale [0.03, 0.02, 0.03]
+  }
+  // The rams' hoses, looping from each barrel back into the hull.
+  for side in [-1, 1] {
+    shape Sweep $"ram-hose-{side}" {
+      material: tideGunmetal
+      position [side * 0.34, 0.78, -0.47]
+      curve {
+        a [0, 0, 0]
+        b [side * 0.06, 0.16, 0.08]
+        c [side * 0.04, 0.12, 0.28]
+        radiusStart: 0.018
+        radiusEnd: 0.018
+      }
+    }
+  }
+  shape Box "grille-recess" {
+    material: tideRecess
+    position [0, 0.86, 0.79]
+    scale [0.3, 0.1, 0.05]
+    rounding: 0.02
+  }
+  shape Box "grille" {
+    material: tideTeal
+    domain [repeat(spacing: [0.085, 1, 1], start: [-3, 0, 0], stop: [3, 0, 0], origin: [0, 0.86, 0.82])]
+    position [0, 0.86, 0.82]
+    scale [0.02, 0.085, 0.025]
+    rounding: 0.006
+  }
+  shape Box "tail-lamp" {
+    material: tideCoralLamp
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.42, 0.66, 0.84]
+    scale [0.06, 0.03, 0.02]
+    rounding: 0.01
+  }
+}
+
+// The gleaner's paints: coral hazard stripes slanting across the hood's brow, and a coral pinstripe round the hull.
+let gleanerPaints = {
+  ochre [
+    {
+      type: "Box"
+      color: tideUnitPalette.coral
+      position: (gleanerDrumAt + [0, 0.22, -0.32])
+      rotation: rotate([0, 0, 1], 35)
+      scale [0.028, 0.16, 0.12]
+      repeat { cell [0.13, 0, 0], seed: 0 }
+    }
+  ]
+  cream [
+    { type: "Plane", color: tideUnitPalette.coral, position [0, 0.86, 0], stroke: 0.012 }
+  ]
+}
+
+let gleanerDrivers = [
+  // The wheels roll with the body's planar travel, a radian per wheel radius of it.
+  { name: "roll", signal: "planarTravel", cadence: 1 / gleanerWheelRadius, when ["always"] }
+  // The drum turns about one and a half times a second while the body works, and runs down when it stops.
+  {
+    name: "rake"
+    signal: "time"
+    cadence: 9
+    blendInSeconds: 0.25
+    blendOutSeconds: 0.7
+    when ["state.tideWork.$body"]
+  }
+  // The amber heap rises with the load, eased: a quarter turn of the slide's sine at a full hopper.
+  { name: "load", signal: "state.tideLoad.$body", cadence: pi / 2, dynamics: "tide-load", when ["always"] }
+]
+
+let gleanerVolumes = [
+  tideSmoke([0.3, 1.35, 0.74], 7121)
+  // Amber spray thrown up off the drum while it works.
+  {
+    kind: "flow"
+    position: (gleanerDrumAt + [0, 0.12, -0.12])
+    rotation [1, 0, 0, 0]
+    halfExtent [0.45, 0.3, 0.3]
+    axis: 0.6
+    width: 0.3
+    spread: 1.6
+    fade: 1.4
+    noiseScale: 0.06
+    noiseDepth: 0.8
+    speed: 1.6
+    seed: 7123
+    steps: 16
+    intensity: 900
+    extinction: 1.5
+    scatter: 0.3
+    intensityLane: tideWorkLane
+    ramp [
+      { density: 0, color: "#8A4E14" }
+      { density: 0.6, color: "#E8962E" }
+      { density: 1, color: "#FFD27A" }
+    ]
+  }
+]
+
+// ---- The library's doors ----
+
+template tideUnitPrototypes() {
+  prototype "tide-gleaner" {
+    document {
+      name: "tide-gleaner"
+      schema: "puck.creation.v2"
+      palette: tideUnitRows(gleanerPaints)
+      drivers: gleanerDrivers
+      volumes: gleanerVolumes
+      gleanerShapes()
+    }
+  }
+}
+
+// A look row wearing one unit: its lanes read the body's rows (see the top of this file), and a destroyed unit's parts
+// fly off as it leaves.
+function tideUnitLook(kind) = {
+  name: $"tide-{kind}"
+  scale: 1
+  source: creation(prototypeId: $"tide-{kind}")
+  motion {
+    replayFrames: false
+    secondsPerFrame: 0
+    lanes [
+      tideHurt[$body]
+      tideLoad[$body]
+      tideWork[$body]
+      maximum(0, tideHurt[$body] * 1.5 - 0.5)
+    ]
+  }
+  transition {
+    arrive: formMaterialize()
+    leave: formShed()
+  }
+}
+
+function tideUnitLooks() = map(["gleaner"], kind => tideUnitLook(kind))

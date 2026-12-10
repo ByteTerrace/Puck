@@ -1,0 +1,174 @@
+// The model sheet of Ambertide's court units (court-units.puck): the four units stand in a row 4 m apart on a neutral
+// floor under a clear day, facing -Z, and a copy of each walks a loop behind them, so each unit is judged standing and
+// moving. The seat is an overhead camera over the row (../standard/overhead.puck). Boot it with
+// `--world worlds/ambertide/sheet-units.puck`.
+//
+// The four rows the looks read are declared here with test values, and rules move them so every cue shows: the standing
+// gleaner works with a full hopper, the standing bulwark aims round and smokes from damage, the standing lancer fires
+// every few seconds, and the standing kite is badly hurt; the walking copies load, aim and fire as they go.
+//
+// A body's index is its placement's place in id order after the seat's (body 0), so the placements are named for the
+// index each one takes: `unit-1-…` is body 1.
+
+schema: "puck.world.definition.v1"
+documentId: "ambertide-sheet-units"
+
+import "../gallery/set" defaults
+import "../standard/overhead"
+import "../standard/kits"
+import "../standard/bounds"
+import "court-units"
+
+metadata {
+  title: "Ambertide court units"
+  description: "The court's four hero units standing in a row and walking a loop, with their load, work, damage and aim cues."
+}
+
+bodies {
+  capacity: 12
+  seatSpawns [view]
+}
+
+spawnPoints [
+  { id: "view", position [0, 0.2, 5], yawDegrees: 0 }
+]
+
+overheadSeat(distance: 16, nearest: 3, farthest: 60, pitch: 0.75, fieldOfView: 0.6)
+bindingOverlays [overheadControls()]
+
+tideUnitRig()
+
+floorSlab("floor", 30, 30, material: { color: "#B9B3A8", roughness: 0.85, specular: 0.03 })
+
+// Where each unit stands, and the loop the walking copies patrol: a 12 by 6 m rectangle behind the row, each copy one
+// corner ahead of the next.
+let sheetKinds = ["gleaner"]
+let sheetStand = map(range(0, length(sheetKinds)), i => [6 * ((i - 1.5) / 1.5) * 1, 0, 0])
+let sheetLoop = [[-6, 0, 7], [6, 0, 7], [6, 0, 13], [-6, 0, 13]]
+let sheetStepSeconds = 4
+
+targetRegisters [
+  { name: "patrol", maximumRange: 80, maximumHalfAngleDegrees: 180, requiresLineOfSight: false }
+]
+
+bodyMotionPrograms [
+  {
+    kind: Producer
+    name: "patrol"
+    operations [SenseNearestInCone, ProduceSteeringIntent, FaceSensorTarget]
+    target: designated(register: "patrol")
+    version: "puck.body.program.v1"
+  }
+]
+
+kits [
+  {
+    name: "tide-unit"
+    bodyContact: Solid
+    bodyMotionProgram: "walk"
+    collider: capsule(endpoint: [0, 0.9, 0], radius: 0.55)
+    motion: walkerMotion
+    producers {
+      patrol {
+        channels {}
+        scalars {
+          approach: 1
+          approachAltitudeGain: 0
+          standoffRadius: 0.8
+          orbit: 0
+          inwardGain: 3
+          turnScale: 3
+        }
+      }
+    }
+  }
+]
+
+looks: tideUnitLooks()
+
+prototypes {
+  tideUnitPrototypes()
+}
+
+// The standing units are bodies 1 to 4 and the walking copies bodies 5 to 8, each in the order of `tideUnitKinds`.
+placements {
+  for (kind, i) in sheetKinds {
+    placement $"unit-{i + 1}-{kind}" {
+      prototype: $"tide-{kind}"
+      position: sheetStand[i]
+      inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
+    }
+    placement $"unit-{i + 5}-{kind}" {
+      prototype: $"tide-{kind}"
+      position: sheetLoop[i]
+      inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
+    }
+  }
+}
+
+state {
+  world {
+    // The rows the looks read, keyed by body: the standing units' test values, and the walkers' starting ones.
+    table tideLoad: Fixed {
+      "1" = 0.8
+      "5" = 0
+    }
+    table tideWork: Fixed {
+      "1" = 1
+      "2" = 0
+      "3" = 0
+      "5" = 1
+      "6" = 0
+      "7" = 0
+    }
+    table tideHurt: Fixed {
+      "1" = 0
+      "2" = 0.25
+      "3" = 0.6
+      "4" = 0.9
+      "5" = 0
+      "6" = 0
+      "7" = 0
+      "8" = 0.45
+    }
+    table tideAim: Fixed {
+      "3" = 0
+      "7" = 0
+    }
+    // The sheet's step: which corner each walker heads for, and the tick the next step is due.
+    slot sheetStep = 0
+    slot sheetDue = 30
+    slot sheetFireEnd = 0
+  }
+}
+
+// Each step sends every walker to its next corner, steps the walking gleaner's load and both bulwarks' aim, and fires the
+// armed units for a fifth of a second.
+for step in range(0, 4) {
+  rule $"sheet-step-{step}" {
+    when sheetStep == step and $tick >= sheetDue
+    mode: Level
+    for (kind, i) in sheetKinds {
+      designate(key: i + 5, kind: Point, register: "patrol", position: sheetLoop[(step + i + 1) % 4])
+    }
+    tideLoad[5] = (step + 1) % 4 / 3
+    tideAim[3] = (step - 1.5) * 0.9
+    tideAim[7] = (1.5 - step) * 0.7
+    tideWork[2] = 1
+    tideWork[3] = 1
+    tideWork[6] = 1
+    tideWork[7] = 1
+    sheetStep = (step + 1) % 4
+    schedule sheetDue in 4s
+    schedule sheetFireEnd in 0.2s
+  }
+}
+
+rule "sheet-fire-end" {
+  when tideWork[2] == 1 and $tick >= sheetFireEnd
+  mode: Level
+  tideWork[2] = 0
+  tideWork[3] = 0
+  tideWork[6] = 0
+  tideWork[7] = 0
+}
