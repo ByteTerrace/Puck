@@ -58,9 +58,12 @@ the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gl
 
 - **The tide.** The status panel names the tide's stage and counts down to the next. A cell floods when the water
   stands over its ground, so the flats close from the channels outward; a unit caught standing in the sea is hurt
-  until it leaves.
-- **Amber.** The ebb leaves amber on the flats. A gleaner drives to the nearest, loads, and hauls it to its court's
-  depot; the works spends it.
+  until it leaves. Shoals stand on the flats a hand or two high: the lower go under at an ordinary high water, and
+  the tallest stay islands until a king tide.
+- **Amber.** The ebb leaves amber in six fields: one off each court's ramp, one on each court's own far flats, and two
+  on the flats between. A gleaner drives to the nearest, loads, and hauls it to its court's depot; the works spends
+  it.
+- **Picking.** A picked unit shows a band in its court's mark colour round its feet, or under its belly if it flies.
 - **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it, and a kite flies.
   Each shot is a body that flies to its mark. A court whose keep falls has lost.
 - **Flying.** A kite holds its height over everything: the sea, the scarps and every structure are nothing to it, and it
