@@ -1,13 +1,15 @@
-// The model sheet of Ambertide's court structures (court-structures.puck): the five stood 10 m apart in a row along X on
-// a neutral floor under the set's clear day sky, each a body wearing its look under a still kit, seen from the
-// overhead seat a strategy game plays. The four rows the looks read are set to middle values, so the keep's fan, the
-// mill's wheel and the sentinel's sweep turn, the depot glows half full and the works' door stands half open; edit a
+// The model sheet of Ambertide's court structures (court-structures.puck): the Survey's five stood 10 m apart in a row
+// along X, and the second court's five in a row 14 m behind them, on a pale salt-white floor under the set's clear day
+// sky, each a body wearing its look under a still kit, seen from the overhead seat a strategy game plays. The four rows
+// the looks read are set to middle values, so the keep's sighting arm and the mill's wheel turn, the depots' pans and
+// crucibles stand half full, the mills' stores half charged, the works' gates half open and the sentinels turned; edit a
 // row live (`world.row.set state tideWork 1 1`) to see a structure respond. Boot it with
 // `--world worlds/ambertide/sheet-structures.puck`.
 schema: "puck.world.definition.v1"
 documentId: "ambertide-sheet-structures"
 
 import "set" defaults
+import "sky"
 import "../standard/kits"
 import "../standard/overhead"
 import "../standard/bounds"
@@ -15,67 +17,48 @@ import "court-structures"
 
 metadata {
   title: "Ambertide court structures"
-  description: "The five structures of the player's court on a model sheet."
+  description: "The five structures of each of the two courts on a model sheet."
 }
 
 bodies {
+  capacity: 12
   seatSpawns [view]
 }
 
 spawnPoints [
-  { id: "view", position [0, 0, -6], yawDegrees: 0 }
+  { id: "view", position [0, 0, 2], yawDegrees: 0 }
 ]
 
-overheadSeat(distance: 30, nearest: 8, farthest: 70, pitch: 0.75, fieldOfView: 0.55)
+overheadSeat(distance: 34, nearest: 8, farthest: 90, pitch: 0.75, fieldOfView: 0.55)
 bindingOverlays [overheadControls()]
 
 heldKit("tide-structure")
 
-floorSlab("floor", 40, 20, thickness: 0.25, material: { color: "#A9A59D", roughness: 0.7, specular: 0.04 })
+floorSlab("floor", 40, 28, thickness: 0.25, material: { color: "#E9E6DF", roughness: 0.9, specular: 0.03 })
 
-// The bodies the structures are, numbered from the top of the set's capacity of eight down (the first placement
+// The bodies the structures are, numbered from the top of the sheet's capacity of twelve down (the first placement
 // highest), so every row carries a key for each body the sheet can hold.
 state {
   world {
     table tideLoad: Fixed {
-      "0" = 0.5
-      "1" = 0.5
-      "2" = 0.5
-      "3" = 0.5
-      "4" = 0.5
-      "5" = 0.5
-      "6" = 0.5
-      "7" = 0.5
+      for i in range(0, 12) {
+        $"{i}" = 0.5
+      }
     }
     table tideWork: Fixed {
-      "0" = 0.5
-      "1" = 0.5
-      "2" = 0.5
-      "3" = 0.5
-      "4" = 0.5
-      "5" = 0.5
-      "6" = 0.5
-      "7" = 0.5
+      for i in range(0, 12) {
+        $"{i}" = 0.5
+      }
     }
     table tideHurt: Fixed {
-      "0" = 0.3
-      "1" = 0.3
-      "2" = 0.3
-      "3" = 0.3
-      "4" = 0.3
-      "5" = 0.3
-      "6" = 0.3
-      "7" = 0.3
+      for i in range(0, 12) {
+        $"{i}" = 0.3
+      }
     }
     table tideAim: Fixed {
-      "0" = 0.6
-      "1" = 0.6
-      "2" = 0.6
-      "3" = 0.6
-      "4" = 0.6
-      "5" = 0.6
-      "6" = 0.6
-      "7" = 0.6
+      for i in range(0, 12) {
+        $"{i}" = 0.6
+      }
     }
   }
 }
@@ -87,11 +70,13 @@ prototypes {
 }
 
 placements {
-  for (kind, i) in tideStructureKinds {
-    placement $"sheet-{kind}" {
-      prototype: $"tide-{kind}"
-      position [(i - 2) * 10, 0, 0]
-      inhabit: pointInhabit(kit: "tide-structure", look: $"tide-{kind}", source: "Idle")
+  for (court, row) in tideStructureCourts {
+    for (kind, i) in tideStructureKinds {
+      placement $"sheet-{court.prefix}-{kind}" {
+        prototype: $"{court.prefix}-{kind}"
+        position [(i - 2) * 10, 0, row * 14 - 7]
+        inhabit: pointInhabit(kit: "tide-structure", look: $"{court.prefix}-{kind}", source: "Idle")
+      }
     }
   }
 }

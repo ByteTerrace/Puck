@@ -12,7 +12,7 @@
 import "shore"
 import "../standard/overhead"
 import "../standard/kits"
-import "../standard/maps"
+import "minimap"
 
 // ---- the grid --------------------------------------------------------------------------------------------------------
 
@@ -3736,9 +3736,9 @@ template tidePlay() {
       }
     }
     panels [
-      // The shore from above in the window's corner: the standard's minimap over the engine's world map, wide enough
-      // to hold the whole shore round the seat's view.
-      minimapPanel(id: "tide-minimap", span: 110, size: 0.3)
+      // The shore from above in the window's corner (minimap.puck): every entity standing on the field a dot in its
+      // court's colour (`tideDot`), the Survey's saffron and the Wrights' cyan.
+      tideMinimap("tideDot", ["#F2A81C", "#2E8BE0"])
       // The status panel: a row a line, each the same height on screen however many rows it holds.
       {
         id: "tide-status"

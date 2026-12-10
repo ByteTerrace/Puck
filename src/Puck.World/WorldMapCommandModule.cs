@@ -105,7 +105,7 @@ public sealed class WorldMapCommandModule(WorldClient client) : ICommandModule, 
             var bodies = Bodies();
             var cameras = WorldMap.FixedCameras(client: client, definition: definition);
             var extent = (bounds ?? WorldMap.ExtentOf(cameras: cameras, definition: definition));
-            var request = new WorldMapRequest(Field: field, MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Pixels: pixels, Scatter: scatter);
+            var request = new WorldMapRequest(Field: field, MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Paint: WorldMapProducer.PaintIn(definition: definition), Pixels: pixels, Scatter: scatter);
 
             m_status = $"[{Verb}: drawing {path}]";
             m_drawing = Task.Run(action: () => {

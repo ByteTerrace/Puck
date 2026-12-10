@@ -20,6 +20,7 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 | Stripe, lettering or animated surface wear | Palette paints and weathering. Use a render lane for live wear. Geometric erosion reads its lane at bake time. |
 
 - A strong `flare` with `bulge` near one end can punch holes in the bake: `bulge: 0.8` holed where `0.6` baked whole. The validator accepts it, so look at a capture after raising either value.
+- A palette paint with a `parent` is placed from that shape's middle, in its frame. One with none sits in the frame of the moving part it falls on, so a paint placed in the creation's frame on a rigged creation draws nothing: name the plate it rides.
 - A symmetry plane satisfies `dot(p, normal) = -offset`. For a +Y normal and a plane at y = 0.99, use `offset: -0.99`.
 - A sweep's quadratic curve passes `(a + 2*b + c)/4` at its middle: to sag by d from the endpoint midpoint, move `b` by 2d.
 
@@ -37,6 +38,8 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 A creation's `volumes` are any number of bounded media: emissive `flow` media and `cloud` density volumes, lit by the scene. They are presentation only, with no field and no collider. `VolumeDocument` holds each field's meaning and default, and `CreationCanonicalizer.ValidateVolumes` refuses by name every value outside the table below, so a shipped creation never reaches the shader with a value it would clamp silently.
 
 Every placement's and body's volumes are candidates for one frame's volume table of `SdfProgramBuilder.MaxVolumes` entries (`SdfWorldTables.HeldVolumesOf`). A volume whose `intensityLane` reads zero or below takes no entry, so smoke gated by damage and a flash gated by firing cost nothing until they show. When more are live than the table holds, it keeps the ones the views see nearest, a holder ranked as though nearer (`SdfMeshDemand.HeldShare`) so a crowd does not trade entries frame by frame, and the rest are not drawn. `world.budget` prints `volumes held/entries (idle, dropped)`.
+
+A flow runs from its box's +Y face toward −Y (`SdfVolume`): turn the box so −Y points where the flame or smoke goes, and put its centre half the `axis` out from the mouth. A flow turned the other way runs back into the part it leaves and shows nothing.
 
 | Field | Admitted | When absent |
 |---|---|---|

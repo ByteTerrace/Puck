@@ -10,7 +10,7 @@ namespace Puck.World.Client;
 /// An uploaded feed whose image is tightly packed sRGB B8G8R8A8 pixels held on the CPU: the one implementation of the
 /// upload, the light and the reference copy every such producer shares. A <see cref="ImageSourceCadence.Static"/> feed's
 /// pixels are final when it is constructed; any other cadence's are painted by <see cref="Paint"/> for each tick its source
-/// instance converts, then measured for <see cref="Light"/> and stamped.
+/// instance converts, measured for <see cref="Light"/> when they changed, and stamped.
 /// </summary>
 public abstract class WorldBgraUploadFeed : IWorldUploadFeed, IImageSourceReference {
     private const int BytesPerPixel = 4;
@@ -62,8 +62,12 @@ public abstract class WorldBgraUploadFeed : IWorldUploadFeed, IImageSourceRefere
     protected byte[] Pixels { get; }
 
     /// <inheritdoc/>
-    /// <remarks>The pixels are managed memory, and the feed owns no other resource.</remarks>
-    public void Dispose() => GC.SuppressFinalize(obj: this);
+    /// <remarks>The pixels are managed memory; a feed that holds anything else releases it in
+    /// <see cref="Dispose(bool)"/>.</remarks>
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(obj: this);
+    }
     /// <inheritdoc/>
     /// <exception cref="ArgumentNullException"><paramref name="region"/> is <see langword="null"/>.</exception>
     public FrameRender Write(long tick, GpuRegion region) {
@@ -72,8 +76,8 @@ public abstract class WorldBgraUploadFeed : IWorldUploadFeed, IImageSourceRefere
         if (Descriptor.Cadence != ImageSourceCadence.Static) {
             var at = ((ulong)Math.Max(val1: 0L, val2: tick));
 
-            Paint(tick: at);
-            Light = WorldImageLight.Average(bgra: Pixels);
+            // An image that did not change keeps the light it was measured at.
+            if (Paint(tick: at)) { Light = WorldImageLight.Average(bgra: Pixels); }
             m_stamp = new ImageSourceStamp(Sequence: (m_stamp.Sequence + 1UL), Tick: at);
         }
         _ = region.Write(bytes: Pixels, offset: ImageSourceUploadLayout.HeaderBytes);
@@ -92,7 +96,12 @@ public abstract class WorldBgraUploadFeed : IWorldUploadFeed, IImageSourceRefere
         return true;
     }
 
+    /// <summary>Releases what a feed holds beside its pixels; nothing, for a feed that holds only those.</summary>
+    /// <param name="disposing">Whether the feed is being disposed rather than finalized.</param>
+    protected virtual void Dispose(bool disposing) { }
     /// <summary>Paints <see cref="Pixels"/> for a tick; a static feed is never painted.</summary>
     /// <param name="tick">The completed simulation tick the frame presents, never negative.</param>
-    protected virtual void Paint(ulong tick) { }
+    /// <returns><see langword="true"/> when the pixels changed, so <see cref="Light"/> is measured again; a feed whose
+    /// image is the one it last painted leaves them alone and returns <see langword="false"/>.</returns>
+    protected virtual bool Paint(ulong tick) => false;
 }

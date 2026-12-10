@@ -323,10 +323,32 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   lead), over the 16.7 ms bar; every reading so far was taken with lanes
   building, so none is a verdict. It wants a quiet-lease reading through the
   benchmark route.
-- **Mesh memory.** With every unit at its final detail the mesh region holds
-  about 750 MB (`world.budget`), from rigged units that bake 235,000 to 942,000
-  triangles each. A strategy view never stands closer than twelve metres, so
-  the detail a body's distance asks for should bound what is resident.
+- **Mesh memory.** The mesh region's size with every unit at its final detail
+  (`world.budget`) is unread for the units as they stand; models of twice
+  their shapes held about 750 MB, baking 235,000 to 942,000 triangles each. A
+  strategy view never stands closer than twelve metres, so the detail a body's
+  distance asks for should bound what is resident.
+- **A feed whose image did not change still uploads it.**
+  `WorldBgraUploadFeed.Write` copies its pixels to the region and stamps a new
+  sequence every frame, whether or not `Paint` changed them, since
+  `FrameRender` has no outcome that says the image was kept. A still
+  256-pixel minimap copies 262 kB a frame and is converted again.
+- **A map's viewer mark and its light are the engine's.** The ring's colour
+  and size and the heading line's length (`WorldMapProducer`'s feed) and the
+  relief light's direction (`WorldMap.Light`) have no authored surface; `dots`
+  and `paint` would carry them. The paint also spells two choices as
+  sentinels: `contour: -1` for no contours, and `metres: true` beside a ramp of
+  bare numbers.
+- **`WorldEditEcho.Actor` is optional**, so an echo that answers a principal's
+  act can leave it unnamed, as the designation echoes did.
+- **From a review of the session's engine changes, not yet checked against the
+  code:** the volume table sorts every candidate each frame where a selection
+  (`Puck.Maths.OrderStatistics.Select`) and stable slots would do
+  (`SdfWorldTables.VolumeSelection`); `BoardQueries` holds two shortest-path
+  kernels (`PathCost` and `Distances`) and a bucket queue private to one;
+  `boardDistance` searches on every firing whether or not its rows changed;
+  `BoardNeighbourQuery` carries two prices; and the compiler's let memo
+  (`DocumentWritten`) spells `MemberPath` a second time.
 - **Seams in a sculpted ground.** `shore-ground` shows straight steps where
   slabs of different detail meet (a pool's rim and a shoal's edge on the
   south-east flats), which persist once the bakes settle.

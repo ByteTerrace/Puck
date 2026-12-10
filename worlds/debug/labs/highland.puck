@@ -1529,7 +1529,7 @@ screens [
     ]),
     half: [0.44, 0.33],
     right: [cosine(highlandCabinTurn), 0, (0 - sine(highlandCabinTurn))],
-    source: producer(id: "worldMap", settings: { width: 256, height: 192, span: 90 }),
+    source: mapSource(height: 192),
     luminance: 150nit,
     adaptation: displayAdaptation
   )
