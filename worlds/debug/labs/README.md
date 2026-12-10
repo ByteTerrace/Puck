@@ -634,7 +634,8 @@ chase camera left out, the side-on camera, a fixed view that frames a focus the 
 controls that bind only the run along the lane. The runner's moves are the standard's player actions
 ([actions.puck](../../standard/player/actions.puck)): a jump with a buffer and a grace off a ledge
 (`jumpAction`'s `buffer` and `coyote`), a wall slide (`wallSlideAction`), a wall jump (`wallJump`), a drop through a
-platform (`dropThrough`) and a glide (`glideAction`).
+platform (`dropThrough`) and a glide (`glideAction`). Its motion is held to the lane's plane
+(`motion: { plane: sideOnPlane() }`), so a body posed off the lane stands on it again from its next move.
 
 The course runs along world X, left to right: two steps (1 m and 2.5 m), a ledge 3.5 m up, two walls 4 m apart whose
 faces a body can hold, and three shelves a jump apart, each a solid met from above only

@@ -42,7 +42,9 @@ standing behind and in front of the lane moves against it as the view travels.
 The moves are player actions ([player/actions.puck](player/actions.puck)):
 `jumpAction`'s `buffer`, `coyote`, `wall` (`wallJump`) and `drop`
 (`dropThrough`), `wallSlideAction` and `glideAction`; a form's own fall arc and
-feel are `playerForm`'s `gravity`, `sink` and `motion`. A platform a body
+feel are `playerForm`'s `gravity`, `sink` and `motion`, and a form whose
+`motion` carries `plane: sideOnPlane()` moves only in the lane's plane, whatever
+pushes it. A platform a body
 jumps up through is a placement whose solid is met from above
 (`solid { from [0, 1, 0] }`). Its lab is
 [`../debug/labs/platforming.puck`](../debug/labs/platforming.puck).

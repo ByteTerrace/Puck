@@ -361,6 +361,18 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
 
+        if (tuning.Plane is { } plane) {
+            if (!VectorFunctions.IsFinite(vector: plane.Normal) || (plane.Normal.LengthSquared() <= 0f)) {
+                errors.Add(item: $"{path}.plane.normal must be finite and nonzero.");
+            }
+
+            RequireFinite(
+                value: plane.Offset,
+                name: new Subject(Member: ".plane.offset", Path: path),
+                errors: errors
+            );
+        }
+
         if (tuning.Slope is { } slope) {
             RequireNonNegativeFixed(
                 value: slope.Climb,

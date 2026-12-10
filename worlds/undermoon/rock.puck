@@ -203,35 +203,19 @@ template rockPieces() {
       )
     }
   }
-  // A length of the far rim, 110 m along the lane and 60 m tall over its origin: a mesa with a second step set back
-  // on it and a spire beside it. It is plain: the air between it and the viewer is most of what is seen.
+  // A length of the far rim, about 100 m along the lane and 60 m tall over its origin: a mesa of great beds that
+  // narrows upward, a second step set back on it and a leaning spire beside it. Its beds are the height of a tower,
+  // so its outline steps as the near stone's does and never rules a straight line against the sky.
   prototype "rock-rim" {
     document {
       name: "rock-rim"
       schema: "puck.creation.v2"
       palette [rimStone]
-      shape Box "mesa" {
-        material: 0
-        position [0, 14, 0]
-        scale [55, 34, 18]
-        rounding: 5
-      }
-      shape Box "step" {
-        material: 0
-        blend: SmoothUnion
-        smooth: 4
-        position [-14, 50, -4]
-        scale [26, 9, 12]
-        rounding: 3
-      }
-      shape Box "spire" {
-        material: 0
-        blend: SmoothUnion
-        smooth: 3
-        position [34, 44, 2]
-        scale [5, 13, 5]
-        rounding: 2.5
-      }
+      shapes: concat(
+        bedPile("mesa", 0, -20, 0, 50, 16, 9, 6, 223, 0.22, 0, 0.4, 3),
+        bedPile("step", -16, 34, -3, 24, 10, 7, 3, 227, 0.3, 0, 0.4, 3),
+        bedPile("spire", 34, 30, 2, 5, 5, 6, 5, 229, 0.45, 0.3, 0.4, 2)
+      )
     }
   }
   // What lies in front of the lane along the picture's foot: a dark pile 9 m along the lane and 4 m high over its

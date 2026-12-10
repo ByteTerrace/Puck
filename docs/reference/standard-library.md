@@ -1691,7 +1691,7 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `sampledCurve(name, from, to, count, f, slope, bend)` | A world 'curves' row sampling the function 'f' at 'count' evenly spaced X from 'from' to 'to': each knot carries the function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots follows the function closely. |
 | `sampledKnot(x, f, slope, bend)` |  |
 | `travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1)` | The four directions a walker's stride blends between, as curves of a 'travelDirection' driver read at cadence 1: its phase is the travel's angle from the body's facing, positive to the body's left. |
-| `strideCurve(name, base, growth)` |  |
+| `strideCurve(name, base, growth, paces = stridePaces)` |  |
 | `rampCurve(name, from, to, low, high)` | A world 'curves' row easing from 'low' at X 'from' to 'high' at X 'to' along the smoothstep cubic, flat at both ends and held beyond them: a weight that fades a motion in over a range of pace. |
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
@@ -1811,6 +1811,7 @@ Values: `rainbowFilm`.
 
 | Declaration | What it does |
 |---|---|
+| `sideOnPlane(plane = 0)` | The lane's plane as a form's motion plane: every point whose depth is 'plane', the world Z the lane stands at (the camera's 'plane'). |
 | `sideOnInputs()` | The channels a side-on seat adds to the standard's (../inputs.puck): 'up' and 'down', held, which a world's rules and actions read beside 'jump' and 'interact' (a look up, a drop through a platform, a door). |
 | `sideOnCamera(rig = "side-on-camera", distance = 14, height = 1.6, fieldOfView = 0.8, lead = 2.4, leadSpeed = 6, bounds = null, plane = 0, frequency = 5, damping = 1, rise = 2.6, riseDamping = 1, rateHz = 60)` | The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a focus the rules keep for each player. |
 | `sideOnControls(actions = [])` | The side-on seat's controls, a binding overlay row: the resting page of the default group. |

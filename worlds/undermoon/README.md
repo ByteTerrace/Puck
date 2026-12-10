@@ -18,7 +18,8 @@ everything here is Puck's own.
 | [zone.puck](zone.puck) | The zone as a body meets it: every piece of footing and wall by its bounds in the lane |
 | [play.puck](play.puck) | The rules: the mantle, the dial, the fall back to it, and the rising air |
 | [rock.puck](rock.puck) | The canyon's stone as a material, and the pieces the scenery is laid out of |
-| [scenery.puck](scenery.puck) | What stands behind and in front of the lane, in four layers by depth, room by room |
+| [scenery.puck](scenery.puck) | What stands behind and in front of the lane, in layers by depth, room by room |
+| [works.puck](works.puck) | The instrument's pieces in old bronze: the armillary, the quadrant, the gnomon, the ribs, the dial, the lamps, the mantle's stand; [works-sheet.puck](works-sheet.puck) stands them in a row |
 | [moth/](moth/moth.puck) | The Moth as she is here: her form and its moves (`contract.puck`), what she wears (`pieces.puck`), her look, her seat, and a studio sheet to judge her poses on (`sheet.puck`) |
 
 ## What is its own
@@ -118,8 +119,9 @@ shaft rides the rising air to the rim.
 - **A different genre in `.puck` alone, at 60 Hz.** The moves are the standard's player actions and the seat is the
   standard's side-on seat ([../standard/side-on.puck](../standard/side-on.puck)); the rules are a page.
 - **Platforms met from one side** (`solid { from [0, 1, 0] }`), a press that is a wall jump or a ground jump by what
-  the body is doing, and a seat camera that takes no look input: three engine pieces this world asked for, each
-  proven first in the [platforming lab](../debug/labs/platforming.puck).
+  the body is doing, a seat camera that takes no look input, and motion held to the lane's plane
+  (`motion { plane }`): four engine pieces this world asked for, each proven first in the
+  [platforming lab](../debug/labs/platforming.puck).
 - **Depth from the scene itself.** The camera is a perspective one, so the walls behind the lane and the shapes in
   front of it move against it as the view travels, with no layer faked.
 
@@ -129,15 +131,16 @@ shaft rides the rising air to the rim.
   stone with a lamp at her hip. The wing-mantle opens as flat panels on stalks and she hangs upright under it: the
   wings are to be a moth's (a broad forewing over a hindwing, one swept shape) and the glide a body laid forward
   into the air.
-- **The scenery.** The stone of every room is laid, in four layers. The works (the instrument's rings and arcs, its
-  lamps), the sand and the plants are not, so nothing in the picture is lit by anything but the moons, and the far
-  rim is plain blocks.
-- **The dial and the mantle are not drawn**, and nothing on screen says what the context button does there.
+- **The scenery.** The stone of every room and the works are laid. Sand, plants and anything that drifts in the air
+  are not, the tops a body stands on are plain, and the roost is a bare wall behind its lamp.
+- **The mantle on its stand** hangs as two flat panels: it is to be the folded wings the Moth then wears, glowing a
+  little in the roost's dark. It leaves the stand when anyone takes it, for every player at once.
+- **Nothing on screen says what the context button does** at the dial or the stand.
 - **Depth layers as other worlds.** Each layer of scenery is to be a module in its own frame, so that one can later be
   another world seen from here (the moon the dark moon's disc stands for). Today each layer is a frame of this world
   that its pieces are placed under.
-- **Motion is not held to the lane.** Every piece of footing spans the lane's depth, so nothing pushes a body across
-  it, but nothing forbids it either.
 - **A seat under no character cannot be told from one under a character** by a rule, so the one write its earning
   attempts is refused and counted (`world.rule.failures`).
-- **No benchmark route**, so the 60 FPS bar on the Steam Machine at 1920×1080 is not read yet.
+- **The frame bar is not read.** The route `zone` runs the body through every room (`world.benchmark run zone`,
+  `puck benchmark --world worlds/undermoon --route zone`); a reading of the 60 FPS bar on the Steam Machine at
+  1920×1080 under the quiet lease is owed.

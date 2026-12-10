@@ -20,11 +20,73 @@ pilotBody(
   stepHeight: undermoonMothBody.stepHeight,
   wallJumpSeconds: undermoonWallJumpSeconds,
   glide: true,
-  wornScreens: false,
-  // The lamp's light: a warm pool a few strides across that goes where she goes, the one warm thing in the canyon.
-  // It stands at the lamp on her right hip (pieces.puck's `undermoon-lamp`), a hand in front of it.
-  lights: [point(name: "lamp", position: [0.2, 0.9, -0.12], color: "#FFB86A", power: 520)]
+  wornScreens: false
 )
+
+// The lamp's light: a warm pool a few strides across that goes where she goes. A creation a body wears carries no
+// light of its own, and a placement does, so the light is a row that rides her (the standard torch's way,
+// ../../standard/flashlight.puck): one row for each of the first `mothLampRows` bodies, lit while a player is in that
+// body, standing at the lamp on her right hip (pieces.puck's `undermoon-lamp`) a hand in front of it.
+let mothLampRows = 4
+let mothLampAt = [0.2, 0.9, -0.12]
+
+state {
+  world {
+    // The body each lamp light rides, by its index; -1 while no player is in that body.
+    table mothLamp capacity(mothLampRows) {
+      for row in range(0, mothLampRows) {
+        $"{row}" = -1
+      }
+    }
+  }
+}
+
+prototypes {
+  prototype "moth-lamp-dark" {
+    document {
+      name: "moth-lamp-dark"
+      schema: "puck.creation.v2"
+      palette [{ color: "#2B2D31" }]
+    }
+  }
+  prototype "moth-lamp-lit" {
+    document {
+      name: "moth-lamp-lit"
+      schema: "puck.creation.v2"
+      palette [{ color: "#2B2D31" }]
+    }
+    lights [
+      point(name: "glow", position: [0, 0, 0], color: "#FFB86A", power: 520)
+    ]
+  }
+}
+
+placements {
+  for row in range(0, mothLampRows) {
+    placement $"moth-lamp-{row}" {
+      prototype: "moth-lamp-dark"
+      position [0, 0, 0]
+      attach {
+        state: mothLamp
+        key: $"{row}"
+        localOffset: mothLampAt
+      }
+      respond [
+        {
+          when: state(state: mothLamp, key: $"{row}", comparison: GreaterOrEqual, value: 0)
+          prototypeId: "moth-lamp-lit"
+        }
+      ]
+    }
+  }
+}
+
+rule "moth-lamp-carried" {
+  local self = bodyIndex(each)
+  when self < mothLampRows and mothLamp[self] != self
+  forEach: $players
+  mothLamp[self] = self
+}
 
 dynamics [
   // The wings' opening: a quick, underdamped response, so they snap open a little past full and settle back, and fold
