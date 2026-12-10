@@ -141,6 +141,7 @@ public sealed class WorldFactEffectFiringLawTests {
         public Fact Read(PointerOperand operand) => throw Unserved();
         public Fact Read(ContactOperand operand) => throw Unserved();
         public Fact Read(StrikeOperand operand) => throw Unserved();
+        public Fact Read(BodyFiringOperand operand) => throw Unserved();
         public Fact Read(NearestOperand operand) => throw Unserved();
         public Fact Read(IdentityRecordOperand operand) => throw Unserved();
         public Fact Read(NavigationOperand operand) => throw Unserved();

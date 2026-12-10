@@ -620,6 +620,37 @@ public static partial class WorldFactsCompiler {
             keyFrom: address.KeyFrom
         );
     }
+    internal static IRuleEffect ResolveCarry(WorldEffect.CarryBody effect, string ruleName, WorldFactsCompileContext context) {
+        var carrier = context.ResolveBodyAddress(reference: effect.Key, ruleName: ruleName, verb: "carryBody");
+        var target = context.ResolveBodyAddress(reference: effect.TargetKey, ruleName: ruleName, verb: "carryBody");
+
+        return new WorldCarryEffect(
+            carrier: carrier.Key,
+            carrierFrom: carrier.KeyFrom,
+            describe: $"carryBody body:{effect.Key} <- body:{effect.TargetKey}",
+            target: target.Key,
+            targetFrom: target.KeyFrom
+        );
+    }
+    internal static IRuleEffect ResolveRelease(WorldEffect.ReleaseCarried effect, string ruleName, WorldFactsCompileContext context) {
+        const string Verb = "releaseCarried";
+
+        var carrier = context.ResolveBodyAddress(reference: effect.Key, ruleName: ruleName, verb: Verb);
+
+        if ((effect.LaunchSeconds < 0) || ((effect.Launch is { } authored) && !float.IsFinite(f: authored.LengthSquared()))) {
+            throw new RuleException(detail: $"'{Verb}' takes a finite launch and a launchSeconds of at least zero", refusal: WorldRuleRefusal.CarryMalformed, ruleName: ruleName);
+        }
+
+        var launch = ((effect.Launch is { } vector) ? FixedVector3.FromVector3(value: vector) : FixedVector3.Zero);
+
+        return new WorldReleaseEffect(
+            describe: $"{Verb} body:{effect.Key} launch:{effect.Launch}",
+            key: carrier.Key,
+            keyFrom: carrier.KeyFrom,
+            launch: launch,
+            launchTicks: FixedTickConversion.DurationEngineTicks(seconds: effect.LaunchSeconds)
+        );
+    }
     internal static IRuleEffect ResolveBodyState(WorldEffect.SetBodyState effect, string ruleName, WorldFactsCompileContext context) {
         const string Verb = "setBodyState";
 

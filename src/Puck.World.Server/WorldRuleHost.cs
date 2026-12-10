@@ -490,6 +490,22 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         );
     }
     /// <inheritdoc/>
+    /// <remarks>The firing is the body's step's own record (<see cref="WorldBody.TryReadFiring"/>), as that step left it
+    /// this tick.</remarks>
+    public Fact Read(BodyFiringOperand operand) {
+        ArgumentNullException.ThrowIfNull(argument: operand);
+
+        var tick = 0UL;
+        var fraction = FixedQ4816.Zero;
+        var fired = ((Host.Body(index: ResolveBodyRef(bodyRef: operand.Body)) is { } body) &&
+            body.TryReadFiring(channel: operand.Channel, fraction: out fraction, tick: out tick));
+
+        return Fact.Finite(
+            kind: operand.ValueKind,
+            value: (operand.Time ? (fired ? fraction.Value : 0L) : (fired ? checked((long)tick) : -1L))
+        );
+    }
+    /// <inheritdoc/>
     /// <remarks>The store read is the identity's as it stands: a record a firing earlier in this pass committed is
     /// already installed (<see cref="Committed"/>), as the version a schedule names for it says.</remarks>
     public Fact Read(IdentityRecordOperand operand) {

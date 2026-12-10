@@ -165,6 +165,28 @@ public sealed class BodyKinematicsOperand : WorldOperandFact {
     /// <summary>Gets the witness read.</summary>
     public WorldKinematicsWitness Witness { get; }
 }
+/// <summary>When the press action a body's kit binds to a channel last fired (<see cref="WorldRuleFacts.FiredPrefix"/>):
+/// the authority tick, or the fraction of it at the press's admitted instant.</summary>
+public sealed class BodyFiringOperand : WorldOperandFact {
+    /// <summary>Initializes a new instance of the <see cref="BodyFiringOperand"/> class.</summary>
+    /// <param name="body">The compiled body reference.</param>
+    /// <param name="channel">The channel the action is bound to, by name.</param>
+    /// <param name="time">Whether the read is the fraction of the tick rather than the tick.</param>
+    public BodyFiringOperand(CompiledBodyRef body, string channel, bool time) : base(time ? CellKind.Fixed : CellKind.Int) {
+        ArgumentException.ThrowIfNullOrEmpty(argument: channel);
+
+        Body = body;
+        Channel = channel;
+        Time = time;
+    }
+
+    /// <summary>Gets the compiled body reference.</summary>
+    public CompiledBodyRef Body { get; }
+    /// <summary>Gets the channel the action is bound to, by name.</summary>
+    public string Channel { get; }
+    /// <summary>Gets whether the read is the fraction of the tick rather than the tick.</summary>
+    public bool Time { get; }
+}
 /// <summary>One world axis of a body's live pose (<see cref="WorldRuleFacts.BodyPositionPrefix"/>,
 /// <see cref="WorldRuleFacts.BodyForwardPrefix"/>): its position in metres, or its forward axis (local -Z under its
 /// orientation) as a unit vector. A reference resolving to no live body reads <c>0</c>.</summary>

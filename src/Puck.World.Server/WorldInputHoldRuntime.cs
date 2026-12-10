@@ -9,8 +9,12 @@ namespace Puck.World.Server;
 /// <param name="HasIntent">Whether the participant submitted input that tick.</param>
 /// <param name="Intent">The submitted movement intent.</param>
 /// <param name="HeldChannels">The submitted held channels.</param>
+/// <param name="PressTicks">The tick, plus one, of the earliest press the submission carried on each channel, zero for
+/// none (<see cref="WorldPressImage"/>), so a held submission keeps when its presses were judged.</param>
+/// <param name="PressOffsets">That press's seconds into its tick.</param>
 [WireRecord]
-public readonly partial record struct WorldSubmittedInput([WireSent] bool HasIntent, [WireSent] PlayerIntent Intent, [WireSent] PlayerIntent HeldChannels);
+public readonly partial record struct WorldSubmittedInput([WireSent] bool HasIntent, [WireSent] PlayerIntent Intent, [WireSent] PlayerIntent HeldChannels,
+    [WireSent] PerChannel<ulong> PressTicks = default, [WireSent] PerChannel<Puck.Maths.FixedQ4816> PressOffsets = default);
 /// <summary>Applies the authored and measured participant input holds before submitted input reaches body simulation.</summary>
 public sealed class WorldInputHoldRuntime {
     private readonly int[] m_authored;

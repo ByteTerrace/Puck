@@ -565,9 +565,12 @@ public sealed partial class WorldPopulation {
             if (!partition.Steps[at].SteeringDue && autonomy.SteeringSeeded) {
                 body.StageProducerIntent(intent: in autonomy.SteeringIntent);
             }
-            body.AdmitProducerObservation(entityIndex: index, stepTicks: partition.Steps[at].MotionTicks, tick: tick);
+            body.AdmitProducerObservation(entityIndex: index, stepTicks: partition.Steps[at].MotionTicks, tick: tick, tickTicks: m_tickStepTicks);
         }
     }
+    // The engine ticks of the authority tick StepBodies is advancing, which the input pass reads a press's instant
+    // against: written as each step begins, so no part of the population's continuation.
+    private ulong m_tickStepTicks;
     private void MoveKitPartition(KitPartition partition, ulong tick, ulong contactFieldVersion) {
         for (var at = 0; (at < partition.Count); at++) {
             if (!partition.Steps[at].Moves) { continue; }

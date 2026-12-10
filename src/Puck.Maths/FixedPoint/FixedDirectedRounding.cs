@@ -284,6 +284,22 @@ public static class FixedDirectedRounding {
             result: out result
         );
     }
+    /// <summary>Multiplies two non-negative Q48.16 raws and rounds the product up, saturating: the arithmetic a
+    /// conservative bound is built from, where a bound that does not fit reads as the largest raw rather than
+    /// failing.</summary>
+    /// <param name="a">The first factor's non-negative Q48.16 raw.</param>
+    /// <param name="b">The second factor's non-negative Q48.16 raw.</param>
+    /// <returns>The rounded-up product's raw; <see cref="long.MaxValue"/> when it does not fit or a factor is
+    /// negative.</returns>
+    public static long SaturatingCeilingProduct(long a, long b) =>
+        (TryCeilingProduct(a: a, b: b, fractionBitsA: FixedQ4816.FractionBitCount, fractionBitsB: FixedQ4816.FractionBitCount,
+            fractionBitsOut: FixedQ4816.FractionBitCount, result: out var product) ? product : long.MaxValue);
+    /// <summary>Returns a vector's magnitude rounded up, saturating, at its components' own scale: the length a
+    /// conservative bound starts from.</summary>
+    /// <param name="vector">The vector.</param>
+    /// <returns>The rounded-up magnitude's raw; <see cref="long.MaxValue"/> when it does not fit.</returns>
+    public static long SaturatingCeilingMagnitude(FixedVector3 vector) =>
+        (TryCeilingMagnitude(result: out var magnitude, x: vector.X.Value, y: vector.Y.Value, z: vector.Z.Value) ? magnitude : long.MaxValue);
     /// <summary>Rounds <c>a·b + addend</c> UP to a chosen scale exactly once, over non-negative raws at three
     /// independent scales.</summary>
     /// <param name="a">The first factor's non-negative raw.</param>

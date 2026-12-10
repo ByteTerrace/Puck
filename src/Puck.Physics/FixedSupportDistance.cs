@@ -4,8 +4,8 @@ namespace Puck.Physics;
 
 /// <summary>How far a body volume may travel in a straight line before one collider first comes within the contact skin
 /// of it: the support distance a ground snap lands by (<see cref="FixedStepUp.TrySnap{TStep}"/>, a descent along the
-/// body's up) and the first touch a strike meets a body by (<see cref="FixedStrikeContact"/>), read from the collider's
-/// own push query rather than searched for with whole sweeps.</summary>
+/// body's up), read from the collider's own push query rather than searched for with whole sweeps. A strike's first
+/// touch runs the same Newton from below in its sub-step's own parameter (<see cref="FixedStrikeContact"/>).</summary>
 /// <remarks>
 /// <para><b>Convex colliders.</b> Every kind but <see cref="FixedStaticColliderKind.Field"/> is convex, as is every body
 /// volume, and the separation between two convex solids is a convex function of a straight translation of one of them.

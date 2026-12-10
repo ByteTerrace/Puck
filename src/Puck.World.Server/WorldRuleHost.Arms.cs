@@ -53,6 +53,7 @@ public sealed partial class WorldRuleHost {
     // clears both.
     private readonly List<WorldMutation> m_documentArms = [];
     private readonly Dictionary<int, FixedVector3> m_preflightRigidVelocity = [];
+    private readonly HashSet<int> m_preflightCarryParties = [];
     private readonly Dictionary<WorldInputConsumeEffect, (Puck.Commands.Principal Owner, WorldInputMatch Match)> m_preflightInput = [];
 
     // The firing's document rows, past every gate and waiting on the commit.
@@ -85,6 +86,7 @@ public sealed partial class WorldRuleHost {
         m_preparedDocument = null;
         m_documentArms.Clear();
         m_preflightRigidVelocity.Clear();
+        m_preflightCarryParties.Clear();
         m_preflightInput.Clear();
     }
     /// <inheritdoc/>
@@ -206,6 +208,16 @@ public sealed partial class WorldRuleHost {
                     refusal: out refusal,
                     values: firing.Values
                 );
+                if (ok && !firing.Preflight) { m_factsStale = true; m_inputsStale = true; }
+                return ok;
+            }
+            case WorldCarryEffect carry: {
+                var ok = FireCarry(effect: carry, firing: in firing, refusal: out refusal);
+                if (ok && !firing.Preflight) { m_factsStale = true; m_inputsStale = true; }
+                return ok;
+            }
+            case WorldReleaseEffect release: {
+                var ok = FireRelease(effect: release, firing: in firing, refusal: out refusal);
                 if (ok && !firing.Preflight) { m_factsStale = true; m_inputsStale = true; }
                 return ok;
             }
@@ -633,6 +645,52 @@ public sealed partial class WorldRuleHost {
             );
         }
 
+        return true;
+    }
+    // A carry begins only past its preflight: both bodies are judged by the population's own check, and a body a
+    // carry or release earlier in the firing already names is refused, so the commit, which re-runs the check on the
+    // state the preflights judged, lands every one of them.
+    private bool FireCarry(WorldCarryEffect effect, in EffectFiring firing, out EffectRefusal refusal) {
+        var carrier = BodyIndexOf(source: firing.Values[WorldCarryEffect.CarrierSource]);
+        var target = BodyIndexOf(source: firing.Values[WorldCarryEffect.TargetSource]);
+
+        if (firing.Preflight) {
+            if (m_preflightCarryParties.Contains(item: carrier) || m_preflightCarryParties.Contains(item: target)) {
+                return Refuse(code: WorldRuleEffectRefusal.CarryRefused, reason: $"body:{carrier} or body:{target} is already a party to a carry this firing", refusal: out refusal);
+            }
+            if (!Host.Population.CanBeginCarry(carrierIndex: carrier, reason: out var denial, targetIndex: target)) {
+                return Refuse(code: WorldRuleEffectRefusal.CarryRefused, reason: denial, refusal: out refusal);
+            }
+            m_preflightCarryParties.Add(item: carrier);
+            m_preflightCarryParties.Add(item: target);
+            refusal = EffectRefusal.None;
+            return true;
+        }
+        if (!Host.Population.TryBeginCarry(carrierIndex: carrier, reason: out var refused, targetIndex: target)) {
+            return Refuse(code: WorldRuleEffectRefusal.CarryRefused, reason: refused, refusal: out refusal);
+        }
+        refusal = EffectRefusal.None;
+        return true;
+    }
+    // A release and its launch are one operation: preflighted whole by the population's own check, then committed.
+    private bool FireRelease(WorldReleaseEffect effect, in EffectFiring firing, out EffectRefusal refusal) {
+        var carrier = BodyIndexOf(source: firing.Values[WorldReleaseEffect.BodySource]);
+
+        if (firing.Preflight) {
+            if (m_preflightCarryParties.Contains(item: carrier)) {
+                return Refuse(code: WorldRuleEffectRefusal.CarryRefused, reason: $"body:{carrier} is already a party to a carry this firing", refusal: out refusal);
+            }
+            if (!Host.Population.CanEndCarry(carrierIndex: carrier, launch: effect.Launch, reason: out var denial)) {
+                return Refuse(code: WorldRuleEffectRefusal.CarryRefused, reason: denial, refusal: out refusal);
+            }
+            m_preflightCarryParties.Add(item: carrier);
+            refusal = EffectRefusal.None;
+            return true;
+        }
+        if (!Host.Population.TryEndCarry(carrierIndex: carrier, launch: effect.Launch, launchTicks: effect.LaunchTicks, reason: out var refused)) {
+            return Refuse(code: WorldRuleEffectRefusal.CarryRefused, reason: refused, refusal: out refusal);
+        }
+        refusal = EffectRefusal.None;
         return true;
     }
     private bool FireFieldPaint(WorldPaintFieldEffect effect, bool preflight, out EffectRefusal refusal) {

@@ -64,6 +64,12 @@ public sealed partial class WorldBody {
         foreach (var logical in next.Live) {
             var destination = next.Address(logicalId: logical);
 
+            // When a lane's action last fired is history, not a hold: it follows the channel's identity across every
+            // barrier, a reset or a release included.
+            if ((destination >= 0) && (carried[destination] >= 0) && (recompiled || catalog.Keeps(from: previous, logicalId: logical, to: next))) {
+                action.LaneFiredTick[destination] = Action.LaneFiredTick[carried[destination]];
+                action.LaneFiredTime[destination] = Action.LaneFiredTime[carried[destination]];
+            }
             if ((destination < 0) || reset || (!recompiled && !catalog.Keeps(from: previous, logicalId: logical, to: next)) ||
                 (carried[destination] < 0)) { continue; }
             var source = carried[destination];
