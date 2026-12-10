@@ -107,14 +107,29 @@ function tideStructureGlowRow(color, glow, lane = null) = (lane == null) ? {
   emissiveLane: lane
 }
 
-let tideStructurePalette = [
-  tideStructureRow(tideCourtPalette.cream)
-  tideStructureRow(tideCourtPalette.ochre, 0.55)
-  tideStructureRow(tideCourtPalette.tealDeep)
-  tideStructureRow(tideCourtPalette.teal)
-  tideStructureRow(tideCourtPalette.coral, 0.65)
+// The second court's scheme, worn by the `tide-foe-<kind>` prototypes and looks: the units' own (court-units.puck's
+// `tideUnitFoePalette`), verdigris and violet panels over near-black frames with acid-lime marks and cold windows.
+let tideCourtFoePalette = tideCourtPalette with {
+  cream: "#5F8F7E"
+  ochre: "#6B4C93"
+  tealDeep: "#221C30"
+  teal: "#3B5651"
+  coral: "#B8DC4A"
+  window: "#A8F2E0"
+}
+// Each court's prototype and look id prefix and its scheme.
+let tideStructureCourts = [
+  { prefix: "tide", scheme: tideCourtPalette }
+  { prefix: "tide-foe", scheme: tideCourtFoePalette }
+]
+function tideStructurePaletteOf(scheme) = [
+  tideStructureRow(scheme.cream)
+  tideStructureRow(scheme.ochre, 0.55)
+  tideStructureRow(scheme.tealDeep)
+  tideStructureRow(scheme.teal)
+  tideStructureRow(scheme.coral, 0.65)
   celPaint({ color: "#C8902E", roughness: 0.3, metal: 1 }, celStyle)
-  tideStructureGlowRow(tideCourtPalette.window, tideStructureWindowGlow)
+  tideStructureGlowRow(scheme.window, tideStructureWindowGlow)
   { color: "#EEF8F6", roughness: 0.03, glass { depth: 0.012, ior: 1.5 } }
   tideStructureRow("#33434A", 0.5)
   tideStructureRow("#A89E8A", 0.9)
@@ -3278,44 +3293,46 @@ let tideStructureFootprints = [
 ]
 
 template tideStructurePrototypes() {
-  prototype "tide-keep" {
-    document {
-      name: "tide-keep"
-      schema: "puck.creation.v2"
-      palette: tideStructurePalette
-      tideStructureKeep()
+  for court in tideStructureCourts {
+    prototype $"{court.prefix}-keep" {
+      document {
+        name: $"{court.prefix}-keep"
+        schema: "puck.creation.v2"
+        palette: tideStructurePaletteOf(court.scheme)
+        tideStructureKeep()
+      }
     }
-  }
-  prototype "tide-mill" {
-    document {
-      name: "tide-mill"
-      schema: "puck.creation.v2"
-      palette: tideStructurePalette
-      tideStructureMill()
+    prototype $"{court.prefix}-mill" {
+      document {
+        name: $"{court.prefix}-mill"
+        schema: "puck.creation.v2"
+        palette: tideStructurePaletteOf(court.scheme)
+        tideStructureMill()
+      }
     }
-  }
-  prototype "tide-depot" {
-    document {
-      name: "tide-depot"
-      schema: "puck.creation.v2"
-      palette: tideStructurePalette
-      tideStructureDepot()
+    prototype $"{court.prefix}-depot" {
+      document {
+        name: $"{court.prefix}-depot"
+        schema: "puck.creation.v2"
+        palette: tideStructurePaletteOf(court.scheme)
+        tideStructureDepot()
+      }
     }
-  }
-  prototype "tide-works" {
-    document {
-      name: "tide-works"
-      schema: "puck.creation.v2"
-      palette: tideStructurePalette
-      tideStructureWorks()
+    prototype $"{court.prefix}-works" {
+      document {
+        name: $"{court.prefix}-works"
+        schema: "puck.creation.v2"
+        palette: tideStructurePaletteOf(court.scheme)
+        tideStructureWorks()
+      }
     }
-  }
-  prototype "tide-sentinel" {
-    document {
-      name: "tide-sentinel"
-      schema: "puck.creation.v2"
-      palette: tideStructurePalette
-      tideStructureSentinel()
+    prototype $"{court.prefix}-sentinel" {
+      document {
+        name: $"{court.prefix}-sentinel"
+        schema: "puck.creation.v2"
+        palette: tideStructurePaletteOf(court.scheme)
+        tideStructureSentinel()
+      }
     }
   }
 }
@@ -3338,4 +3355,7 @@ function tideStructureLook(name) = {
   source: creation(prototypeId: name)
   transition: formPieces()
 }
-function tideStructureLooks() = map(tideStructureKinds, kind => tideStructureLook($"tide-{kind}"))
+function tideStructureLooks() = flatMap(
+  tideStructureCourts,
+  court => map(tideStructureKinds, kind => tideStructureLook($"{court.prefix}-{kind}"))
+)
