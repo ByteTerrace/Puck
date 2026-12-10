@@ -1,9 +1,9 @@
-// Hearts, as rules over piles of cards. A module library over the deck (deck.puck) and the standard's sealed inboxes
-// (../../sealed.puck), needing nothing else: four seats a table, every table playing at once under one set of rules,
-// each seat's hand read only by whoever sits there. A world playing it expands
+// Hearts, as rules over piles of cards. A module library over the card tables (table.puck), needing nothing else: four
+// seats a table, every table playing at once under one set of rules, each seat's hand read only by whoever sits there.
+// A world playing it expands
 //
 //   import "../standard/games/cards/hearts"
-//   state { world { cardDeckState()  heartsState(count: n, seats: [["seat1", "", "", ""]], computers: [2, 3, 4]) } }
+//   state { world { cardDeckState()  heartsState(count: n, players: [["seat1", "", "", ""]], computers: [2, 3, 4]) } }
 //   heartsGame()
 //   heartsComputer()        // the computer's play at the seats it plays, after the game's rules; optional
 //
@@ -15,18 +15,17 @@
 // that takes a seat to `target`, won by the lowest score (`heartsWinners`, a bit a seat tied lowest, seat s at bit
 // s - 1).
 //
-// One set of rules plays every table, as Klondike's does: each rule sweeps the tables (`forEach: heartsTable`, keyed 0,
-// 1, ... by table), a table playing while its cell is 1, every table's state a cell under its key (`heartsTurn[$each]`)
-// and its piles members of pile families (`heartsTrickOf[$each]`). Seats are 1 to 4 round the table, seat s % 4 + 1 on
-// seat s's left.
+// A table is the card tables' (table.puck): `heartsTable` playing, the shared fields (`heartsStage`, `heartsTurn`, the
+// deal and match requests), each seat's player (`heartsSeat<s>Of`), score, hand and inbox. Seats are 1 to 4 round the
+// table, seat s % 4 + 1 on seat s's left.
 //
 // What each reader sees is decided by which pile holds a card (deck.puck's, keyed 0 to 51), never by the card:
 //
-// - `heartsSealedOf`, the shuffled deck, is read by the world alone.
-// - `heartsHeld<s>Of`, seat s's hand, is read by whoever `heartsSeat<s>Of<t>.principal` names at table t: a principal
-//   token, written by whatever seats a player there (a chair, an admission), or "" for no one. `heartsHand<s>Of` is the
-//   hand as the table shows it: every other reader sees a back for each of its cards, since each is also held.
-// - `heartsPass<s>Of` and `heartsTray<s>Of` are the three cards a seat passes, read and shown alike.
+// - `heartsStockOf`, the shuffled deck, is read by the world alone.
+// - `heartsHeld<s>Of`, seat s's hand, is read by whoever `heartsSeat<s>Of<t>.principal` names at table t; every other
+//   reader sees a back for each card of `heartsHand<s>Of`, the same cards as the table shows them.
+// - `heartsPass<s>Of`, the cards seat s picked to pass, is read by its player alone, and `heartsTray<s>Of` holds the same
+//   cards as the table shows them, a back each to every other reader.
 // - `heartsTrickOf`, the cards on the table in the order played from `heartsLeader`, and `heartsWon<s>Of`, the tricks
 //   a seat has taken, are public.
 //
@@ -34,30 +33,22 @@
 // disclosure it is: a transform moving a card out of a pile some reader may not read into one it may is refused as
 // widening that pile's audience. The transforms here move cards only between piles every reader or no reader reads.
 //
-// A seat acts through its own sealed inbox at the table (`heartsAct<s>Of`, read and written by the seat's player
-// alone): `pass` names a card of its hand to pass, or one it picked, to take it back; `play` names a card to play. The
-// rules answer in the same row (`result` 1 done, -1 refused) and count `taken`, so a refusal tells no other seat
-// anything. The next hand is asked for by bumping `heartsAsk` (answered in `heartsAnswered` and `heartsAskResult`), or
-// dealt by the table itself once `heartsPace` has passed (`heartsAuto` 1); a match over stands until a new one is asked
-// for.
+// A seat acts through its own sealed inbox (`heartsAct<s>Of`): `pass` names a card of its hand to pass, or one it
+// picked, to take it back; `play` names a card to play. The next hand is asked for by bumping `heartsAsk`, or dealt by
+// the table itself once `heartsPace` has passed (`heartsAuto` 1); a new match by bumping `heartsMatchAsk`, at any stage.
 //
 // `heartsStage`: 0 waiting for the first deal, 1 gathering the cards, 2 dealing, 3 passing, 4 playing, 5 the hand
 // scored, 6 the match over. `heartsPace` is the ticks a finished trick lies on the table before it is taken, and a
 // computer waits before it plays.
-import "deck"
-import "../../sealed"
+import "table"
 
-// Each table's state, one row a field keyed by table, with the value a table starts at.
-let hrFields = [
-  { name: "Stage", value: 0 }
-  { name: "Ask", value: 0 }
-  { name: "Answered", value: 0 }
-  { name: "AskResult", value: 0 }
-  { name: "Dealt", value: 0 }
-  { name: "HandNo", value: 0 }
+// The game's names to the card tables: its rows' prefix and its rules'.
+let heartsNames = { rows: "hearts", rules: "hearts" }
+
+// Each table's own fields, beside the card tables' shared ones, with the value a table starts at.
+let heartsFields = [
   { name: "PassBy", value: 0 }
   { name: "Picked", value: 0 }
-  { name: "Turn", value: 0 }
   { name: "Leader", value: 0 }
   { name: "LedSuit", value: -1 }
   { name: "BestSeat", value: 0 }
@@ -67,33 +58,28 @@ let hrFields = [
   { name: "TrickPoints", value: 0 }
   { name: "Broken", value: 0 }
   { name: "Moon", value: 0 }
-  { name: "Winners", value: 0 }
-  { name: "Clock", value: 0 }
 ]
 
-// Each seat's own rows keyed by table: the points it took this hand, its match score, its tricks this hand, and the
-// cards it has picked to pass.
-let hrSeatFields = ["Round", "Score", "Tricks", "Picks"]
-let hrSeats = range(1, 5)
-let hrHearts = 1
-let hrQueen = 11
-let hrTwoOfClubs = 27
+// Each seat's own rows keyed by table: the points it took this hand, its tricks this hand, and the cards it has picked
+// to pass.
+let heartsSeatFields = ["Round", "Tricks", "Picks"]
+let heartsSeatRange = range(1, 5)
+let heartsHeartSuit = 1
+let heartsQueenOfSpades = 11
+let heartsTwoOfClubs = 27
 
 // The seat `by` places on from seat s; hand n's pass goes 1 (left), 3 (right), 2 (across) or 0 (kept) seats on.
-function hrNext(s, by) = ((s - 1 + by) % 4) + 1
-function hrPassBy(hand) = ((hand % 4) == 0) ? 1 : (((hand % 4) == 1) ? 3 : (((hand % 4) == 2) ? 2 : 0))
+function heartsSeatAfter(s, by) = ((s - 1 + by) % 4) + 1
+function heartsPassFor(hand) = ((hand % 4) == 0) ? 1 : (((hand % 4) == 1) ? 3 : (((hand % 4) == 2) ? 2 : 0))
 
 // A card's rank with the ace high (2 to 14), and the points it costs its taker.
-function hrHigh(card) = (((cardRank[card] ?? 1) + 11) % 13) + 2
-function hrPoints(card) = ((cardSuit[card] ?? -1) == hrHearts) + ((card == hrQueen) * 13)
-
-// The principal seat s's player at table t starts as: the table's entry in `seats`, or no one past its end.
-function hrSeatToken(seats, t, s) = (length(seats) > t) ? seats[t][s - 1] : ""
+function heartsHigh(card) = (((cardRank[card] ?? 1) + 11) % 13) + 2
+function heartsPoints(card) = ((cardSuit[card] ?? -1) == heartsHeartSuit) + ((card == heartsQueenOfSpades) * 13)
 
 // Whether seat s's hand at table t holds no card but hearts (and the queen of spades, with `queen` 1); and how many
 // cards of the suit led it holds.
 function heartsOnlyPoints(s, t, queen) = (count($"heartsHeld{s}Of"[t]) ==
-  count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{hrHearts}") + (queen * ($"heartsHeld{s}Of"[t][hrQueen] ?? 0)))
+  count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{heartsHeartSuit}") + (queen * ($"heartsHeld{s}Of"[t][heartsQueenOfSpades] ?? 0)))
 function heartsHoldsLed(s, t) = sum(
   range(0, 4),
   x => (heartsLedSuit[t] == x) * count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{x}")
@@ -101,161 +87,106 @@ function heartsHoldsLed(s, t) = sum(
 
 // Whether seat s may play `card` at table t now: its turn in a trick still open, a card it holds, the two of clubs to
 // open the hand, the suit led when it holds one, hearts led only once broken, and no points on the first trick, each
-// unless its hand holds nothing else. The play rule and the computer judge a card by this one predicate.
+// unless its hand holds nothing else. The play rule, the computer and a station judge a card by this one predicate.
 function heartsMayPlay(s, card, t) = (heartsTurn[t] == s and
   heartsInTrick[t] < 4 and
   ($"heartsHeld{s}Of"[t][card] ?? 0) == 1 and
-  ((heartsInTrick[t] == 0) ? ((heartsTrickNo[t] == 0) ? (card == hrTwoOfClubs) : ((cardSuit[card] ?? -1) != hrHearts or
+  ((heartsInTrick[t] == 0) ? ((heartsTrickNo[t] == 0) ? (card == heartsTwoOfClubs) : ((cardSuit[card] ?? -1) != heartsHeartSuit or
     heartsBroken[t] == 1 or
     heartsOnlyPoints(s, t, 0))) : ((cardSuit[card] ?? -1) == heartsLedSuit[t] or heartsHoldsLed(s, t) == 0)) and
-  (heartsTrickNo[t] != 0 or hrPoints(card) == 0 or heartsOnlyPoints(s, t, 1)))
+  (heartsTrickNo[t] != 0 or heartsPoints(card) == 0 or heartsOnlyPoints(s, t, 1)))
 
-// Hearts' state for `count` tables, inside the world's `state.world` block beside the deck's (cardDeckState): the
-// tables, each playing from the start unless `playing` is 0; each table's state as one row a field; each seat's
-// player, rows, piles and inbox; and the deck every table deals from. `seats` names each table's four players by
-// principal ("" for none), a table past its end seating no one; `computers` the seats the computer plays at every
-// table (heartsComputer); `target` the score that ends a match; `pace` the ticks a trick lies taken; `auto` 1 to deal
-// each hand without being asked.
-template heartsState(count, seats = [], computers = [], target = 100, pace = 30, auto = 0, playing = 1) {
-  table heartsTable capacity(count) = map(range(0, count), t => playing)
-  for field in hrFields {
-    table $"hearts{field.name}" capacity(count) = map(range(0, count), t => field.value)
-  }
-  table heartsTarget capacity(count) = map(range(0, count), t => target)
-  table heartsPace capacity(count) = map(range(0, count), t => pace)
-  table heartsAuto capacity(count) = map(range(0, count), t => auto)
-
-  for s in hrSeats {
-    table $"heartsSeat{s}Of"[count] as t: Text capacity(1) {
-      principal = hrSeatToken(seats, t, s)
-    }
-    for field in hrSeatFields {
-      table $"hearts{field}{s}" capacity(count) = map(range(0, count), t => 0)
-    }
-    table $"heartsComputer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
-    table $"heartsBest{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => 0)
-    table $"heartsChoice{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => -1)
-
-    pile $"heartsHeld{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(13) visibility(
-      readersFrom: $"heartsSeat{s}Of{t}"
-    )
-    pile $"heartsHand{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(13) visibility(hidden: Placeholder)
-    pile $"heartsPass{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(3) visibility(
-      readersFrom: $"heartsSeat{s}Of{t}"
-    )
+// Hearts' state for `count` tables, inside the world's `state.world` block beside the deck's (cardDeckState): the card
+// tables' rows with the game's own, each seat's pass and its tray, its tricks taken, and the trick on the table.
+// `players` names each table's four players by principal ("" for none), a table past its end seating no one;
+// `computers` the seats the computer plays at every table (heartsComputer); `target` the score that ends a match; `pace`
+// the ticks a trick lies taken; `auto` 1 to deal each hand without being asked.
+template heartsState(count, players = [], computers = [], target = 100, pace = 30, auto = 0, playing = 1) {
+  cardTableState(
+    game: heartsNames,
+    count: count,
+    seats: 4,
+    fields: heartsFields,
+    seatFields: heartsSeatFields,
+    inbox: ["pass", "play"],
+    stock: "sealed",
+    hand: 13,
+    players: players,
+    computers: computers,
+    playing: playing,
+    pace: pace,
+    auto: auto,
+    target: target
+  )
+  for s in heartsSeatRange {
+    pile $"heartsPass{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(3) visibility(readersFrom: $"heartsSeat{s}Of{t}")
     pile $"heartsTray{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(3) visibility(hidden: Placeholder)
     pile $"heartsWon{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(52)
-    sealedInboxes(
-      name: $"heartsAct{s}Of",
-      count: count,
-      audience: $"heartsSeat{s}Of",
-      fields: ["pass", "play", "result"],
-      empty: -1
-    )
   }
-
-  // Each table's own deck, so a card one table hides hides nothing at another (deck.puck's cardTableDecks).
-  cardTableDecks(name: "heartsCardsOf", count: count)
-  pile heartsSealedOf[count] as t of $"heartsCardsOf{t}" capacity(52) visibility(readers: []) = map(
-    range(0, 52),
-    k => $"{k}"
-  )
   pile heartsTrickOf[count] as t of $"heartsCardsOf{t}" capacity(4)
-  slot heartsStream: Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
+}
+
+// What a new deal resets at a shuffle: no pass picked, no trick taken, nothing broken, every seat's hand points,
+// tricks and picks back to 0.
+rule template heartsDealReset(t, seats) {
+  heartsPicked[t] = 0
+  heartsLeader[t] = 0
+  heartsTrickNo[t] = 0
+  heartsBroken[t] = 0
+  heartsMoon[t] = 0
+  for s in heartsSeatRange {
+    $"heartsRound{s}"[t] = 0
+    $"heartsTricks{s}"[t] = 0
+    $"heartsPicks{s}"[t] = 0
+  }
 }
 
 // The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what
 // the rules before it wrote this tick.
 template heartsGame() {
-  // A new hand, asked for or dealt by the table itself; a match over stands until a new one is asked for.
-  rule "hearts-new-hand" {
-    forEach: heartsTable
-    local asked = heartsAsk[$each] != heartsAnswered[$each]
-    local over = heartsStage[$each] == 6
-    local between = heartsStage[$each] == 0 or heartsStage[$each] == 5
-    when heartsTable[$each] == 1 and ((asked and (between or over)) or (between and
-          heartsAuto[$each] == 1 and
-          heartsClock[$each] >= heartsPace[$each]))
-    if over {
-      for s in hrSeats {
-        $"heartsScore{s}"[$each] = 0
-      }
-      heartsHandNo[$each] = 0
-      heartsWinners[$each] = 0
-    }
-    heartsAnswered[$each] = heartsAsk[$each]
-    heartsAskResult[$each] = 1
-    heartsStage[$each] = 1
-  }
+  cardTableAsk(
+    game: heartsNames,
+    seats: 4,
+    between: (t) => heartsStage[t] == 0 or heartsStage[t] == 5,
+    over: (t) => heartsStage[t] == 6
+  )
 
-  // A request for a hand while one is being played is answered, and refused.
-  rule "hearts-ask-refused" {
-    forEach: heartsTable
-    when heartsTable[$each] == 1 and heartsAsk[$each] != heartsAnswered[$each]
-    heartsAnswered[$each] = heartsAsk[$each]
-    heartsAskResult[$each] = -1
-  }
+  // Gathering: every card back into the stock, four a tick from each pile: the hands and passes a new match abandons,
+  // the trick, and the tricks taken.
+  cardTableGather(
+    game: heartsNames,
+    stock: "sealed",
+    sources: concat(
+      map(heartsSeatRange, s => { pile: $"heartsHand{s}Of", also: [$"heartsHeld{s}Of"] }),
+      map(heartsSeatRange, s => { pile: $"heartsTray{s}Of", also: [$"heartsPass{s}Of"] }),
+      [{ pile: "heartsTrickOf", also: [] }],
+      map(heartsSeatRange, s => { pile: $"heartsWon{s}Of", also: [] })
+    )
+  )
+  cardTableShuffle(game: heartsNames, seats: 4, onShuffle: heartsDealReset)
 
-  // Gathering: a card a tick from each seat's tricks back into the deck.
-  for w in hrSeats {
-    rule $"hearts-gather-{w}" {
-      forEach: heartsTable
-      when heartsTable[$each] == 1 and heartsStage[$each] == 1 and count($"heartsWon{w}Of"[$each]) > 0
-      heartsSealedOf[$each][zone($"heartsWon{w}Of"[$each], first)] = true
-      remove $"heartsWon{w}Of"[$each][zone($"heartsWon{w}Of"[$each], first)]
-    }
-  }
+  // The deal: a card to each seat in turn off the top of the stock, four a tick.
+  cardTableDeal(
+    game: heartsNames,
+    stock: "sealed",
+    destinations: map(heartsSeatRange, s => [$"heartsHeld{s}Of", $"heartsHand{s}Of"]),
+    total: (t) => 52,
+    to: (t, dealt) => (heartsDealer[t] + dealt) % 4
+  )
 
-  rule "hearts-shuffle" {
-    forEach: heartsTable
-    local by = hrPassBy(heartsHandNo[$each])
-    when heartsTable[$each] == 1 and heartsStage[$each] == 1 and count(heartsSealedOf[$each]) == 52
-    transaction {
-      shuffle heartsSealedOf[$each] with heartsStream
-      heartsStage[$each] = 2
-      heartsDealt[$each] = 0
-      heartsHandNo[$each] += 1
-      heartsPassBy[$each] = by
-      heartsPicked[$each] = 0
-      heartsTurn[$each] = 0
-      heartsLeader[$each] = 0
-      heartsTrickNo[$each] = 0
-      heartsBroken[$each] = 0
-      heartsMoon[$each] = 0
-      for s in hrSeats {
-        $"heartsRound{s}"[$each] = 0
-        $"heartsTricks{s}"[$each] = 0
-        $"heartsPicks{s}"[$each] = 0
-      }
-    }
-  }
-
-  // The deal: a card to each seat in turn off the top of the deck, four a tick.
-  for s in hrSeats {
-    rule $"hearts-deal-{s}" {
-      forEach: heartsTable
-      when (heartsTable[$each] == 1 and
-        heartsStage[$each] == 2 and
-        heartsDealt[$each] < 52 and
-        (heartsDealt[$each] % 4) == (s - 1))
-      $"heartsHeld{s}Of"[$each][zone(heartsSealedOf[$each], first)] = true
-      $"heartsHand{s}Of"[$each][zone(heartsSealedOf[$each], first)] = true
-      remove heartsSealedOf[$each][zone(heartsSealedOf[$each], first)]
-      heartsDealt[$each] += 1
-    }
-  }
-
-  // Dealt: the seats pass, or on a kept hand play at once, as if every pick were made.
+  // Dealt: the seats pass, the way the hand's number says, or on a kept hand play at once, as if every pick were made.
   rule "hearts-dealt" {
     forEach: heartsTable
+    local by = heartsPassFor(heartsHandNo[$each] - 1)
     when heartsTable[$each] == 1 and heartsStage[$each] == 2 and heartsDealt[$each] == 52
     heartsStage[$each] = 3
-    heartsPicked[$each] = (heartsPassBy[$each] == 0) ? 12 : 0
+    heartsPassBy[$each] = by
+    heartsPicked[$each] = (by == 0) ? 12 : 0
     heartsClock[$each] = 0
   }
 
   // A pick: a card of the seat's hand goes to its pass, or a card it picked comes back, until all twelve are picked.
-  for s in hrSeats {
+  for s in heartsSeatRange {
     rule $"hearts-pass-{s}" {
       forEach: heartsTable
       local card = $"heartsAct{s}Of"[$each].pass
@@ -289,7 +220,7 @@ template heartsGame() {
 
   // Every pick made: each seat's three cards go on in card order, never the order it picked them, so the pass tells
   // its receiver nothing the rules do not; then a card of each a tick to the seat the hand passes to.
-  for s in hrSeats {
+  for s in heartsSeatRange {
     rule $"hearts-pass-order-{s}" {
       forEach: heartsTable
       when heartsTable[$each] == 1 and heartsStage[$each] == 3 and heartsPicked[$each] == 12 and count(
@@ -306,8 +237,8 @@ template heartsGame() {
           heartsPicked[$each] == 12 and
           heartsPassBy[$each] == by and
           count($"heartsPass{s}Of"[$each]) > 0)
-        $"heartsHeld{hrNext(s, by)}Of"[$each][zone($"heartsPass{s}Of"[$each], first)] = true
-        $"heartsHand{hrNext(s, by)}Of"[$each][zone($"heartsPass{s}Of"[$each], first)] = true
+        $"heartsHeld{heartsSeatAfter(s, by)}Of"[$each][zone($"heartsPass{s}Of"[$each], first)] = true
+        $"heartsHand{heartsSeatAfter(s, by)}Of"[$each][zone($"heartsPass{s}Of"[$each], first)] = true
         remove $"heartsTray{s}Of"[$each][zone($"heartsPass{s}Of"[$each], first)]
         remove $"heartsPass{s}Of"[$each][zone($"heartsPass{s}Of"[$each], first)]
       }
@@ -315,13 +246,13 @@ template heartsGame() {
   }
 
   // Passed: the seat holding the two of clubs leads the first trick.
-  for s in hrSeats {
+  for s in heartsSeatRange {
     rule $"hearts-open-{s}" {
       forEach: heartsTable
       when heartsTable[$each] == 1 and heartsStage[$each] == 3 and heartsPicked[$each] == 12 and sum(
-          hrSeats,
+          heartsSeatRange,
           g -> count($"heartsPass{g}Of"[$each])
-        ) == 0 and ($"heartsHeld{s}Of"[$each][hrTwoOfClubs] ?? 0) == 1
+        ) == 0 and ($"heartsHeld{s}Of"[$each][heartsTwoOfClubs] ?? 0) == 1
       heartsStage[$each] = 4
       heartsTurn[$each] = s
       heartsLeader[$each] = s
@@ -331,13 +262,13 @@ template heartsGame() {
 
   // A play: a card the seat may play leaves its hand for the trick, and takes the lead of the trick when it is the
   // first or the highest of the suit led.
-  for s in hrSeats {
+  for s in heartsSeatRange {
     rule $"hearts-play-{s}" {
       forEach: heartsTable
       local card = $"heartsAct{s}Of"[$each].play
       local legal = heartsMayPlay(s, card, $each)
       local suit = cardSuit[card] ?? -1
-      local high = hrHigh(card)
+      local high = heartsHigh(card)
       local takes = heartsInTrick[$each] == 0 or (suit == heartsLedSuit[$each] and high > heartsBestRank[$each])
       when heartsTable[$each] == 1 and heartsStage[$each] == 4 and card >= 0
       if legal {
@@ -351,10 +282,10 @@ template heartsGame() {
           heartsBestSeat[$each] = s
           heartsBestRank[$each] = high
         }
-        if suit == hrHearts {
+        if suit == heartsHeartSuit {
           heartsBroken[$each] = 1
         }
-        heartsTrickPoints[$each] += hrPoints(card)
+        heartsTrickPoints[$each] += heartsPoints(card)
         heartsInTrick[$each] += 1
         heartsTurn[$each] = (s % 4) + 1
         heartsClock[$each] = 0
@@ -366,7 +297,7 @@ template heartsGame() {
   }
 
   // A full trick, once it has lain `heartsPace` ticks, goes to its taker, who leads the next.
-  for w in hrSeats {
+  for w in heartsSeatRange {
     rule $"hearts-collect-{w}" {
       forEach: heartsTable
       when (heartsTable[$each] == 1 and
@@ -394,9 +325,9 @@ template heartsGame() {
   // Thirteen tricks taken: the hand scores, a seat that took every point giving them to every other seat instead.
   rule "hearts-score" {
     forEach: heartsTable
-    local moon = sum(hrSeats, s => ($"heartsRound{s}"[$each] == 26) * s)
+    local moon = sum(heartsSeatRange, s => ($"heartsRound{s}"[$each] == 26) * s)
     when heartsTable[$each] == 1 and heartsStage[$each] == 4 and heartsTrickNo[$each] == 13
-    for s in hrSeats {
+    for s in heartsSeatRange {
       $"heartsScore{s}"[$each] += (moon == 0) ? $"heartsRound{s}"[$each] : ((moon == s) ? 0 : 26)
     }
     heartsMoon[$each] = moon
@@ -406,31 +337,18 @@ template heartsGame() {
 
   rule "hearts-match-over" {
     forEach: heartsTable
-    local low = minimum(hrSeats, s => $"heartsScore{s}"[$each])
+    local low = minimum(heartsSeatRange, s => $"heartsScore{s}"[$each])
     when (heartsTable[$each] == 1 and
       heartsStage[$each] == 5 and
-      maximum(hrSeats, s -> $"heartsScore{s}"[$each]) >= heartsTarget[$each])
+      maximum(heartsSeatRange, s -> $"heartsScore{s}"[$each]) >= heartsTarget[$each])
     heartsStage[$each] = 6
-    heartsWinners[$each] = sum(hrSeats, s => ($"heartsScore{s}"[$each] == low) * (1 << (s - 1)))
+    heartsWinners[$each] = sum(heartsSeatRange, s => ($"heartsScore{s}"[$each] == low) * (1 << (s - 1)))
   }
 
+  cardSeatSort(game: heartsNames, seats: 4, sorting: (t) => heartsStage[t] == 3 or heartsStage[t] == 4)
   // A pick or play the stage does not take is answered and refused rather than left waiting.
-  for s in hrSeats {
-    rule $"hearts-stale-{s}" {
-      forEach: heartsTable
-      when heartsTable[$each] == 1 and ($"heartsAct{s}Of"[$each].pass >= 0 or $"heartsAct{s}Of"[$each].play >= 0)
-      $"heartsAct{s}Of"[$each].pass = -1
-      $"heartsAct{s}Of"[$each].play = -1
-      $"heartsAct{s}Of"[$each].result = -1
-      $"heartsAct{s}Of"[$each].taken += 1
-    }
-  }
-
-  rule "hearts-clock" {
-    forEach: heartsTable
-    when heartsTable[$each] == 1 and heartsClock[$each] < heartsPace[$each]
-    heartsClock[$each] += 1
-  }
+  cardSeatStale(game: heartsNames, seats: 4, fields: ["pass", "play"])
+  cardTableClock(game: heartsNames)
 }
 
 // Whether the computer is to act for seat s at table t: a pick while the seat has picks to make, or a play on its
@@ -441,64 +359,45 @@ function heartsComputerActs(s, t) = ($"heartsComputer{s}"[t] == 1 and
   ((heartsStage[t] == 3 and heartsPicked[t] < 12 and $"heartsPicks{s}"[t] < 3) or
     (heartsStage[t] == 4 and heartsTurn[t] == s and heartsInTrick[t] < 4 and heartsClock[t] >= heartsPace[t])))
 
-// The computer's play at the seats `heartsComputer<s>` names, expanded at the world's top level after the game's
-// rules. It reads its own seat's hand and what every seat sees, nothing else, and asks through the seat's own inbox
-// as a player does, so the game judges its requests by the same rules. Each choice is one sweep of the seat's hand:
-// a pick sheds the most dangerous card (points, high spades, high cards in short suits); a lead is the lowest card it
-// may lead; a seat that cannot follow throws its most dangerous card; one that can ducks under the trick's best card
-// with its highest card that does, takes a pointless last trick with its highest, and otherwise plays its least
-// dangerous card. Its working rows (`heartsBest<s>`, `heartsChoice<s>`, in heartsState) are read by the world alone.
-template heartsComputer() {
-  for s in hrSeats {
-    rule $"hearts-computer-reset-{s}" {
-      forEach: heartsTable
-      when heartsTable[$each] == 1 and heartsComputerActs(s, $each)
-      $"heartsBest{s}"[$each] = -1000000
-      $"heartsChoice{s}"[$each] = -1
-    }
-
-    rule $"hearts-computer-weigh-{s}" {
-      forEach: $"heartsHeld{s}Of"
-      local card = cardDeck[$each]
-      local suit = cardSuit[$each]
-      local high = hrHigh(card)
-      local points = hrPoints(card)
-      local danger = (points * 30) + (high * 2) + (((suit == 0) and (high > 11)) ? ((high - 11) * 25) : 0)
-      local length = sum(range(0, 4), x => (suit == x) * count($"heartsHeld{s}Of"[$member], where: $"cardOfSuit{x}"))
-      local score = (
-        (heartsStage[$member] == 3) ? (danger + ((13 - length) * 5)) :
-        (
-          (heartsInTrick[$member] == 0) ? (0 - high) :
-          (
-            (suit != heartsLedSuit[$member]) ? (1000 + danger) :
-            (
-              (high < heartsBestRank[$member]) ? (500 + high) :
-              (
-                ((heartsInTrick[$member] == 3) and (heartsTrickPoints[$member] == 0) and (points == 0)) ? (200 + high) :
-                (0 - danger)
-              )
-            )
-          )
-        )
+// How much the computer wants to pass or play `card` from seat s's hand at table t: a pick sheds the most dangerous card
+// (points, high spades, high cards in short suits); a lead is the lowest card it may lead; a seat that cannot follow
+// throws its most dangerous card; one that can ducks under the trick's best card with its highest card that does, takes
+// a pointless last trick with its highest, and otherwise plays its least dangerous card.
+function heartsWorth(s, card, t) = let suit = cardSuit[card] ?? -1 in
+  let high = heartsHigh(card) in
+  let points = heartsPoints(card) in
+  let danger = (points * 30) + (high * 2) + (((suit == 0) and (high > 11)) ? ((high - 11) * 25) : 0) in
+  let length = sum(range(0, 4), x => (suit == x) * count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{x}")) in
+  (heartsStage[t] == 3) ? (danger + ((13 - length) * 5)) :
+  (
+    (heartsInTrick[t] == 0) ? (0 - high) :
+    (
+      (suit != heartsLedSuit[t]) ? (1000 + danger) :
+      (
+        (high < heartsBestRank[t]) ? (500 + high) :
+        (((heartsInTrick[t] == 3) and (heartsTrickPoints[t] == 0) and (points == 0)) ? (200 + high) : (0 - danger))
       )
-      when heartsTable[$member] == 1 and heartsComputerActs(s, $member) and (heartsStage[$member] == 3 or heartsMayPlay(
-            s,
-            card,
-            $member
-          )) and score > $"heartsBest{s}"[$member]
-      $"heartsBest{s}"[$member] = score
-      $"heartsChoice{s}"[$member] = card
-    }
+    )
+  )
 
-    rule $"hearts-computer-ask-{s}" {
-      forEach: heartsTable
-      when heartsTable[$each] == 1 and heartsComputerActs(s, $each) and $"heartsChoice{s}"[$each] >= 0
-      if heartsStage[$each] == 3 {
-        $"heartsAct{s}Of"[$each].pass = $"heartsChoice{s}"[$each]
-      } else {
-        $"heartsAct{s}Of"[$each].play = $"heartsChoice{s}"[$each]
-      }
-      $"heartsChoice{s}"[$each] = -1
-    }
+// The computer's request: the card it chose, as a pick while passing and as a play otherwise.
+rule template heartsComputerAsk(s, t) {
+  if heartsStage[t] == 3 {
+    $"heartsAct{s}Of"[t].pass = $"heartsChoice{s}"[t]
+  } else {
+    $"heartsAct{s}Of"[t].play = $"heartsChoice{s}"[t]
   }
+}
+
+// The computer's play at the seats `heartsComputer<s>` names, expanded at the world's top level after the game's
+// rules: the card tables' computer (cardSeatComputer), each choice one sweep of the seat's hand by heartsWorth.
+template heartsComputer() {
+  cardSeatComputer(
+    game: heartsNames,
+    seats: 4,
+    acts: heartsComputerActs,
+    score: heartsWorth,
+    may: (s, card, t) => heartsStage[t] == 3 or heartsMayPlay(s, card, t),
+    ask: heartsComputerAsk
+  )
 }

@@ -189,8 +189,8 @@ template gameStationSet(stations, autoplay = null, start = null) {
   cardStationRules(games: [1, 2, gameStationCrazyEights])
   solitaireGame()
   patienceSetRules()
-  crazyEightsGame(players: 4)
-  crazyEightsComputer(players: 4)
+  crazyEightsGame(seats: 4)
+  crazyEightsComputer(seats: 4)
 
   gameStationRules(stations: stations, catalog: gameStationCatalog)
 

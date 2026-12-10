@@ -5,7 +5,7 @@
 // pointer straight down onto the glass at y = 0.95. SOUTH's rack lies along z = -0.66 from x = 0.446 (its first place)
 // toward -x, 0.0175 a place; a hand of five lies four places apart from place 17, so its cards lie at x = 0.149, 0.079,
 // 0.009, -0.061 and -0.131, and the pointer picks one anywhere over it from z = -0.767 to -0.553. Card `p` of a hand
-// lies at slot `52 p` plus its place (eightsKey): a hand of five at 17, 73, 129, 185 and 241, one of four at 19, 75,
+// lies at slot `52 p` plus its place (cardRackKey): a hand of five at 17, 73, 129, 185 and 241, one of four at 19, 75,
 // 131 and 187. The stock lies at x = 0.13, z = 0. NEW GAME is at (-0.67, -0.91) and GAMES at (0.67, -0.91).
 
 schema: "puck.world.definition.v1"
@@ -28,19 +28,19 @@ test "the station deals and every rack stands its hand" {
   expect {
     crazyEightsTable[0] == 1
     crazyEightsStage[0] == 3
-    count(eightsRack1Of0) == 5
-    count(eightsRack2Of0) == count(crazyEightsHand2Of0)
-    count(eightsRack3Of0) == count(crazyEightsHand3Of0)
-    count(eightsRack4Of0) == count(crazyEightsHand4Of0)
-    eightsRack1Of0[17] == 1
-    eightsRack1Of0[241] == 1
-    (eightsFace1Of0[17] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, first)]
-    (eightsFace1Of0[241] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, last)]
-    count(eightsFace1Of0) == 5
-    count(eightsShown1Of0) == 0
-    count(eightsLift1Of0) == 0
+    count(crazyEightsRack1Of0) == 5
+    count(crazyEightsRack2Of0) == count(crazyEightsHand2Of0)
+    count(crazyEightsRack3Of0) == count(crazyEightsHand3Of0)
+    count(crazyEightsRack4Of0) == count(crazyEightsHand4Of0)
+    crazyEightsRack1Of0[17] == 1
+    crazyEightsRack1Of0[241] == 1
+    (crazyEightsRackFace1Of0[17] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, first)]
+    (crazyEightsRackFace1Of0[241] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, last)]
+    count(crazyEightsRackFace1Of0) == 5
+    count(crazyEightsShownRack1Of0) == 0
+    count(crazyEightsLift1Of0) == 0
     holodeckShown["0"] == 1
-    eightsMarkerShown["0"] == 1
+    crazyEightsMarkerShown["0"] == 1
     crazyEightsComputer1[0] == 1
     crazyEightsComputer3[0] == 1
   }
@@ -66,9 +66,9 @@ test "a seated player holds SOUTH's hand" {
     crazyEightsSeat1Of0.principal == "seat1"
     crazyEightsSeat3Of0.principal == ""
     crazyEightsComputer1[0] == 0
-    count(eightsLift1Of0) == 1
-    count(eightsRack1Of0) == 4
-    eightsLift1Of0[17] == 1
+    count(crazyEightsLift1Of0) == 1
+    count(crazyEightsRack1Of0) == 4
+    crazyEightsLift1Of0[17] == 1
     gameStationStatus[0] == "SOUTH TO PLAY  -  CLUBS"
   }
 }
@@ -91,17 +91,17 @@ test "a pick plays the card under the pointer" {
     ticks 5
   }
   expect {
-    eightsCursorOf0.near == 3
+    crazyEightsCursorOf0.near == 3
     crazyEightsAct1Of0.result == 1
     crazyEightsDiscardOf0[38] == 1
     count(crazyEightsHeld1Of0) == 4
     crazyEightsTurn[0] == 2
-    count(eightsRack1Of0) == 3
-    eightsRack1Of0[19] == 1
-    eightsLift1Of0[187] == 1
-    (eightsFace1Of0[19] ?? -1) == 7
-    (eightsFace1Of0[187] ?? -1) == 42
-    count(eightsFace1Of0) == 4
+    count(crazyEightsRack1Of0) == 3
+    crazyEightsRack1Of0[19] == 1
+    crazyEightsLift1Of0[187] == 1
+    (crazyEightsRackFace1Of0[19] ?? -1) == 7
+    (crazyEightsRackFace1Of0[187] ?? -1) == 42
+    count(crazyEightsRackFace1Of0) == 4
   }
 }
 
@@ -131,7 +131,7 @@ test "an eight played from the rack names the suit on offer" {
     crazyEightsSuit[0] == 1
     crazyEightsRank[0] == 8
     crazyEightsTurn[0] == 2
-    eightsNameOf0.near == 1
+    crazyEightsNameOf0.near == 1
   }
 }
 
@@ -174,11 +174,11 @@ test "a pick on the stock draws" {
     ticks 5
   }
   expect {
-    eightsAtStockOf0.near == 1
+    crazyEightsMiddleOf0.near == 1
     crazyEightsAct1Of0.result == 1
     count(crazyEightsHeld1Of0) == 6
-    count(eightsRack1Of0) == 6
-    count(eightsLift1Of0) == 0
+    count(crazyEightsRack1Of0) == 6
+    count(crazyEightsLift1Of0) == 0
     crazyEightsTurn[0] == 1
     cardDeck[zone(crazyEightsHeld1Of0, first)] < cardDeck[zone(crazyEightsHeld1Of0, last)]
   }
@@ -244,9 +244,9 @@ test "going back to the games puts the cards away" {
   }
   expect {
     crazyEightsTable[0] == 0
-    count(eightsRack1Of0) == 0
-    count(eightsRack2Of0) == 0
-    eightsMarkerShown["0"] == 0
+    count(crazyEightsRack1Of0) == 0
+    count(crazyEightsRack2Of0) == 0
+    crazyEightsMarkerShown["0"] == 0
     holodeckShown["0"] == 0
     count(crazyEightsHeld1Of0) == 5
   }

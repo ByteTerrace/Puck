@@ -1,0 +1,351 @@
+// Card tables: what every card game shares beyond the deck (deck.puck), as rows a game names after itself and rules it
+// expands with its own hooks. A module library over the deck and the standard's sealed inboxes (../../sealed.puck):
+// klondike.puck, freecell.puck, hearts.puck and crazy-eights.puck are each this library's rows and rules plus their own
+// rules of play.
+//
+// A game is named by a record (`game`): `rows`, the prefix of its rows (`crazyEights`), and `rules`, the prefix of its
+// rules (`crazy-eights`). Every row is `<game><Name>`, one cell a table keyed 0, 1, ... and swept by
+// `forEach: <game>Table`, so one set of rules plays every table and a change at one table wakes that table's bindings
+// alone. A table:
+//
+// - plays while `<game>Table` is 1 and keeps everything while it is 0 (a station showing another game writes it);
+// - keeps the shared fields (`cardTableFields`): `Stage` (0 waiting for the first deal, 1 gathering the cards, 2 dealing,
+//   3 and on the game's own), the deal and match requests and their answers, the hand's number, the dealer, the cards
+//   dealt, whose turn it is, the match's winners (a bit a seat, seat s at bit s - 1) and a clock the game's pace reads;
+// - holds a deck of its own (`<game>CardsOf<t>`, deck.puck's cardTableDecks), so a card one table hides hides nothing at
+//   another, and a stock every card is gathered into, shuffled in and dealt from (`<game>StockOf`): public, sealed (read
+//   by the world alone), or counted (sealed, beside `<game>StockShownOf`, the same cards showing every reader how many);
+// - seats `seats` players, seat s with its player's principal (`<game>Seat<s>Of`, written by whatever seats a player
+//   there, or "" for no one), its score and its own fields, the computer's flag and working rows (read by the world
+//   alone), its hand (`<game>Held<s>Of`, read by its player alone, and `<game>Hand<s>Of`, the same cards as the table
+//   shows them: a back for each to every other reader) and its sealed inbox (`<game>Act<s>Of`), through which its player
+//   acts and the rules answer (`result` 1 done, -1 refused, and `taken`), so a refusal tells no other seat anything.
+//
+// A world playing a game expands `cardDeckState()` once and the game's own state and rules, which expand these. A game's
+// rules call the parts in the order a tick should run them:
+//
+//   let heartsNames = { rows: "hearts", rules: "hearts" }
+//   cardTableState(game: heartsNames, count: n, seats: 4, inbox: ["pass", "play"], stock: "sealed", ...)  // state.world
+//   cardTableAsk(game: heartsNames, seats: 4, between: (t) => ..., over: (t) => ...)  // a new deal or match
+//   cardTableGather(game: heartsNames, stock: "sealed", sources: [...])                // every card back to the stock
+//   cardTableShuffle(game: heartsNames, seats: 4)                                      // shuffled, and the deal opens
+//   cardTableDeal(game: heartsNames, stock: "sealed", destinations: [...], total: (t) => 52, to: (t, dealt) => ...)
+//   ... the game's own rules ...
+//   cardSeatSort(...)  cardSeatStale(...)  cardTableClock(...)  cardSeatComputer(...)
+//
+// A hook is a rule template taking the table (`t`) and the seat count (`seats`), passed by name: its effects splice into
+// the shared rule, so a game adds what it resets at a new match, a new deal or a shuffle without restating the rule.
+import "deck"
+import "../../sealed"
+
+// The fields every table keeps, with the value a table starts at.
+let cardTableFields = [
+  { name: "Stage", value: 0 }
+  { name: "Ask", value: 0 }
+  { name: "Answered", value: 0 }
+  { name: "AskResult", value: 0 }
+  { name: "MatchAsk", value: 0 }
+  { name: "MatchAnswered", value: 0 }
+  { name: "HandNo", value: 0 }
+  { name: "Dealer", value: 0 }
+  { name: "Dealt", value: 0 }
+  { name: "Turn", value: 0 }
+  { name: "Winners", value: 0 }
+  { name: "Clock", value: 0 }
+]
+
+// The rows every seat keeps keyed by table: its match score, and how many cards its hand held when it was last sorted
+// (-1 for not yet this deal).
+let cardSeatFields = ["Score", "Sorted"]
+
+// The principal seat s's player at table t starts as: the table's entry in `players`, or no one past its end.
+function cardSeatPlayer(players, t, s) = (length(players) > t) ? players[t][s - 1] : ""
+
+// A hook that adds nothing, the default of every hook. A hook takes the table (`t`) and the table's seat count (`seats`).
+rule template cardTableUnchanged(t, seats) {
+}
+
+// A game's state for `count` tables of `seats` seats, inside the world's `state.world` block beside the deck's
+// (cardDeckState): the tables, each playing from the start unless `playing` is 0; the shared fields and the game's own
+// (`fields`, each `{ name, value }`); the pace (`pace`, the ticks a computer or a finished trick waits), whether each hand
+// deals itself (`auto`) and the score that ends a match (`target`); each table's deck and stock (`stock`: "public",
+// "sealed" or "counted"); and each seat's player (`players`, each table's principals, "" for none), rows (`seatFields`
+// beside the shared ones), computer (`computers`, the seats it plays at every table), hand of up to `hand` cards (none
+// when 0) and inbox (`inbox`, its fields beside `result`, none when empty).
+template cardTableState(
+  game,
+  count,
+  seats = 1,
+  fields = [],
+  seatFields = [],
+  inbox = [],
+  stock = "public",
+  hand = 52,
+  players = [],
+  computers = [],
+  playing = 1,
+  pace = 30,
+  auto = 0,
+  target = 100
+) {
+  table $"{game.rows}Table" capacity(count) = map(range(0, count), t => playing)
+  for field in concat(cardTableFields, fields) {
+    table $"{game.rows}{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  table $"{game.rows}Pace" capacity(count) = map(range(0, count), t => pace)
+  table $"{game.rows}Auto" capacity(count) = map(range(0, count), t => auto)
+  table $"{game.rows}Target" capacity(count) = map(range(0, count), t => target)
+
+  cardTableDecks(name: $"{game.rows}CardsOf", count: count)
+  if stock == "public" {
+    pile $"{game.rows}StockOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) = map(range(0, 52), k => $"{k}")
+  } else {
+    pile $"{game.rows}StockOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) visibility(readers: []) = map(
+      range(0, 52),
+      k => $"{k}"
+    )
+  }
+  if stock == "counted" {
+    pile $"{game.rows}StockShownOf"[count] as t of $"{game.rows}CardsOf{t}" capacity(52) visibility(hidden: Count) = map(
+      range(0, 52),
+      k => $"{k}"
+    )
+  }
+  slot $"{game.rows}Stream": Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
+
+  for s in range(1, seats + 1) {
+    table $"{game.rows}Seat{s}Of"[count] as t: Text capacity(1) {
+      principal = cardSeatPlayer(players, t, s)
+    }
+    for field in concat(cardSeatFields, seatFields) {
+      table $"{game.rows}{field}{s}" capacity(count) = map(range(0, count), t => (field == "Sorted") ? -1 : 0)
+    }
+    table $"{game.rows}Computer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
+    table $"{game.rows}Best{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => 0)
+    table $"{game.rows}Choice{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => -1)
+    if hand > 0 {
+      pile $"{game.rows}Held{s}Of"[count] as t of $"{game.rows}CardsOf{t}" capacity(hand) visibility(
+        readersFrom: $"{game.rows}Seat{s}Of{t}"
+      )
+      pile $"{game.rows}Hand{s}Of"[count] as t of $"{game.rows}CardsOf{t}" capacity(hand) visibility(hidden: Placeholder)
+    }
+    if length(inbox) > 0 {
+      sealedInboxes(
+        name: $"{game.rows}Act{s}Of",
+        count: count,
+        audience: $"{game.rows}Seat{s}Of",
+        fields: concat(inbox, ["result"]),
+        empty: -1
+      )
+    }
+  }
+}
+
+// Whether table t is playing.
+function cardTablePlaying(game, t) = $"{game.rows}Table"[t] == 1
+
+// The piles holding the stock's cards: the stock, and beside a counted stock the pile every reader counts.
+function cardTableStockPiles(game, stock) = concat([$"{game.rows}StockOf"], (stock == "counted") ? [$"{game.rows}StockShownOf"] : [])
+
+// A new deal and a new match. The next deal is asked for by bumping `<game>Ask` (answered in `<game>Answered`, with
+// `<game>AskResult` 1 dealt or -1 refused) and is dealt while the table stands between deals (`between`) or its match is
+// over (`over`), or by the table itself once its pace has passed while `<game>Auto` is 1 and it stands between deals. A
+// new match is asked for by bumping `<game>MatchAsk` and starts at any stage, abandoning the deal in play; a match over
+// starts a new one too. A new match puts every seat's score, the hand's number and the winners back to 0 and adds
+// `onMatch`; every new deal sends the table gathering and adds `onDeal`.
+template cardTableAsk(
+  game,
+  seats,
+  between,
+  over = (t) => 0,
+  onMatch = cardTableUnchanged,
+  onDeal = cardTableUnchanged
+) {
+  rule $"{game.rules}-new-deal" {
+    forEach: $"{game.rows}Table"
+    local asked = $"{game.rows}Ask"[$each] != $"{game.rows}Answered"[$each]
+    local fresh = $"{game.rows}MatchAsk"[$each] != $"{game.rows}MatchAnswered"[$each]
+    local ended = over($each)
+    local waiting = between($each)
+    when cardTablePlaying(game, $each) and (fresh or (asked and (waiting or ended)) or (waiting and
+          $"{game.rows}Auto"[$each] == 1 and
+          $"{game.rows}Clock"[$each] >= $"{game.rows}Pace"[$each]))
+    if ended or fresh {
+      for s in range(1, seats + 1) {
+        $"{game.rows}Score{s}"[$each] = 0
+      }
+      $"{game.rows}HandNo"[$each] = 0
+      $"{game.rows}Winners"[$each] = 0
+      onMatch(t: $each, seats: seats)
+    }
+    if asked {
+      $"{game.rows}Answered"[$each] = $"{game.rows}Ask"[$each]
+      $"{game.rows}AskResult"[$each] = 1
+    }
+    $"{game.rows}MatchAnswered"[$each] = $"{game.rows}MatchAsk"[$each]
+    $"{game.rows}Turn"[$each] = 0
+    $"{game.rows}Stage"[$each] = 1
+    onDeal(t: $each, seats: seats)
+  }
+
+  // A request for a deal the table does not take now is answered, and refused.
+  rule $"{game.rules}-ask-refused" {
+    forEach: $"{game.rows}Table"
+    when cardTablePlaying(game, $each) and $"{game.rows}Ask"[$each] != $"{game.rows}Answered"[$each]
+    $"{game.rows}Answered"[$each] = $"{game.rows}Ask"[$each]
+    $"{game.rows}AskResult"[$each] = -1
+  }
+}
+
+// Gathering: while the table gathers (stage 1), `perTick` cards a tick from each pile of `sources` back into the stock,
+// hidden again where the stock is sealed. A source is `{ pile, also }`: the pile the cards leave, and the piles that hold
+// the same cards beside it (a hand's private pile beside the hand the table shows), which each card leaves too where it
+// stands there. Cards move by the rules' own writes, a key at a time, so gathering a card out of a pile some reader
+// may not read is the disclosure it is.
+template cardTableGather(game, sources, stock = "public", perTick = 4) {
+  let into = cardTableStockPiles(game, stock)
+  for (source, k) in sources {
+    rule $"{game.rules}-gather-{k}" {
+      forEach: $"{game.rows}Table"
+      when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{source.pile}"[$each]) > 0
+      for i in range(0, perTick) {
+        if count($"{source.pile}"[$each]) > 0 {
+          for pile in into {
+            $"{pile}"[$each][zone($"{source.pile}"[$each], first)] = true
+          }
+          for also in source.also {
+            if ($"{also}"[$each][zone($"{source.pile}"[$each], first)] ?? 0) == 1 {
+              remove $"{also}"[$each][zone($"{source.pile}"[$each], first)]
+            }
+          }
+          remove $"{source.pile}"[$each][zone($"{source.pile}"[$each], first)]
+        }
+      }
+    }
+  }
+}
+
+// Every card gathered: the stock is shuffled with the table's seeded stream and the deal opens (stage 2), the next
+// hand's number counted, nothing dealt yet, no seat's turn and every hand unsorted; `onShuffle` adds the game's own.
+template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged) {
+  rule $"{game.rules}-shuffle" {
+    forEach: $"{game.rows}Table"
+    when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{game.rows}StockOf"[$each]) == 52
+    transaction {
+      shuffle $"{game.rows}StockOf"[$each] with $"{game.rows}Stream"
+      $"{game.rows}Stage"[$each] = 2
+      $"{game.rows}Dealt"[$each] = 0
+      $"{game.rows}HandNo"[$each] += 1
+      $"{game.rows}Turn"[$each] = 0
+      for s in range(1, seats + 1) {
+        $"{game.rows}Sorted{s}"[$each] = -1
+      }
+      onShuffle(t: $each, seats: seats)
+    }
+  }
+}
+
+// The deal: while the table deals (stage 2), the top card of the stock goes to the destination `to(t, dealt)` names
+// until `total(t)` cards are dealt, the dealt count rising with each. A destination is the list of piles the card joins
+// (a seat's private hand and the hand the table shows; one pile of a layout). One rule a destination, in their order, so
+// a tick deals a card to each destination whose turn comes while the rules before it run, as a dealer goes round.
+template cardTableDeal(game, destinations, total, to, stock = "public") {
+  let shown = slice(cardTableStockPiles(game, stock), 1, 2)
+  for (piles, k) in destinations {
+    rule $"{game.rules}-deal-{k}" {
+      forEach: $"{game.rows}Table"
+      when (cardTablePlaying(game, $each) and
+        $"{game.rows}Stage"[$each] == 2 and
+        $"{game.rows}Dealt"[$each] < total($each) and
+        to($each, $"{game.rows}Dealt"[$each]) == k)
+      for pile in piles {
+        $"{pile}"[$each][zone($"{game.rows}StockOf"[$each], first)] = true
+      }
+      for pile in shown {
+        remove $"{pile}"[$each][zone($"{game.rows}StockOf"[$each], first)]
+      }
+      remove $"{game.rows}StockOf"[$each][zone($"{game.rows}StockOf"[$each], first)]
+      $"{game.rows}Dealt"[$each] += 1
+    }
+  }
+}
+
+// The table's clock, counting the ticks since the game last reset it, up to its pace.
+template cardTableClock(game) {
+  rule $"{game.rules}-clock" {
+    forEach: $"{game.rows}Table"
+    when cardTablePlaying(game, $each) and $"{game.rows}Clock"[$each] < $"{game.rows}Pace"[$each]
+    $"{game.rows}Clock"[$each] += 1
+  }
+}
+
+// Each seat's hand kept in suit and rank order, as a player holds one, while `sorting(t)`: its private pile, which only
+// its holder reads, sorted whenever its count changes, which every reader sees, so whether it is sorted says nothing of
+// the cards. The hand as the table shows it is never reordered while it hides a card: where a card stood among the backs
+// would say what it is.
+template cardSeatSort(game, seats, sorting) {
+  for s in range(1, seats + 1) {
+    rule $"{game.rules}-sort-{s}" {
+      forEach: $"{game.rows}Table"
+      when cardTablePlaying(game, $each) and sorting($each) and $"{game.rows}Sorted{s}"[$each] != count(
+          $"{game.rows}Held{s}Of"[$each]
+        )
+      transform sort(row: $"{game.rows}Held{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
+      $"{game.rows}Sorted{s}"[$each] = count($"{game.rows}Held{s}Of"[$each])
+    }
+  }
+}
+
+// A request the table does not take now is answered and refused rather than left waiting: any field of `fields` in a
+// seat's inbox still set (0 or more) while `open(t)` is not, after the game's own rules have taken what they take.
+template cardSeatStale(game, seats, fields, open = (t) => 0) {
+  for s in range(1, seats + 1) {
+    rule $"{game.rules}-stale-{s}" {
+      forEach: $"{game.rows}Table"
+      when cardTablePlaying(game, $each) and not open($each) and any(
+          fields,
+          field => $"{game.rows}Act{s}Of"[$each][$"{field}"] >= 0
+        )
+      for field in fields {
+        $"{game.rows}Act{s}Of"[$each][$"{field}"] = -1
+      }
+      $"{game.rows}Act{s}Of"[$each].result = -1
+      $"{game.rows}Act{s}Of"[$each].taken += 1
+    }
+  }
+}
+
+// The computer's play at the seats `<game>Computer<s>` names, expanded at the world's top level after the game's rules.
+// While `acts(s, t)`, it weighs every card of seat s's own hand in one sweep, keeping the card `may(s, card, t)` allows
+// with the highest `score(s, card, t)` in the seat's working rows (read by the world alone), then `ask` (a rule template
+// taking the seat `s` and the table `t`) writes the seat's inbox from `<game>Choice<s>` as a player would, so the game
+// judges the computer's requests by the same rules. It reads its own seat's hand and what every seat sees, nothing else.
+template cardSeatComputer(game, seats, acts, score, may, ask) {
+  for s in range(1, seats + 1) {
+    rule $"{game.rules}-computer-reset-{s}" {
+      forEach: $"{game.rows}Table"
+      when cardTablePlaying(game, $each) and acts(s, $each)
+      $"{game.rows}Best{s}"[$each] = -1000000
+      $"{game.rows}Choice{s}"[$each] = -1
+    }
+
+    rule $"{game.rules}-computer-weigh-{s}" {
+      forEach: $"{game.rows}Held{s}Of"
+      local card = cardDeck[$each]
+      local worth = score(s, card, $member)
+      when (cardTablePlaying(game, $member) and
+        acts(s, $member) and
+        may(s, card, $member) and
+        worth > $"{game.rows}Best{s}"[$member])
+      $"{game.rows}Best{s}"[$member] = worth
+      $"{game.rows}Choice{s}"[$member] = card
+    }
+
+    rule $"{game.rules}-computer-ask-{s}" {
+      forEach: $"{game.rows}Table"
+      when cardTablePlaying(game, $each) and acts(s, $each)
+      ask(s: s, t: $each)
+      $"{game.rows}Choice{s}"[$each] = -1
+    }
+  }
+}

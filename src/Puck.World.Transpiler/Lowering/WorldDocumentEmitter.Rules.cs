@@ -1972,7 +1972,7 @@ public static partial class WorldDocumentEmitter {
 
     // Every effect that addresses one cell resolves its target here, so an assignment, a removal and a schedule
     // agree on what a target spelling means and refuse the same targets.
-    private static EffectTarget ResolveEffectTarget(RowRefNode target, DocumentScope scope) {
+    private static EffectTarget ResolveEffectTarget(RowRefNode target, DocumentScope scope, bool wholeRow = false) {
         // A row named by a binding that holds a name (a template parameter, a loop variable) is that row, as the same
         // name read in an expression is.
         if (!PoolBindings(scope: scope).Names.Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
@@ -1987,7 +1987,12 @@ public static partial class WorldDocumentEmitter {
         if ((target.Operand is { } operand) && !GetOrCreateStateFamilies(scope: scope).ContainsKey(key: target.Name)) {
             var program = BindOperand(operand: operand, scope: scope);
 
-            if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
+            if (wholeRow && (program.Instructions is [{ Payload: InstructionPayload.State familyMember }]) && GetOrCreateStateFamilies(scope: scope).ContainsKey(key: familyMember.Name.Spelling)) {
+                // A family's member named through a computed row name (`$"{game}StockOf"[$each]`) is the member the
+                // family's own name selects, a whole row to `shuffle`, `draw` and `deal` as the same target spelled
+                // by name is.
+                target = (target with { Name = familyMember.Name.Spelling, Key = familyMember.Key?.Spelling, KeyAtom = null, Operand = null });
+            } else if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
                 return new EffectTarget(
                     Key: state.Key,
                     Row: state.Name.Spelling,
@@ -2075,7 +2080,7 @@ public static partial class WorldDocumentEmitter {
     // The row a whole-row effect names (`push`, `draw`, `deal`, `shuffle`): resolved as every effect target is, and
     // refused when it addresses one cell, which such an effect has no use for.
     private static JsonNode ResolveEffectRow(RowRefNode target, DocumentScope scope, string effect) {
-        var resolved = ResolveEffectTarget(scope: scope, target: target);
+        var resolved = ResolveEffectTarget(scope: scope, target: target, wholeRow: true);
 
         if (resolved.Key is not null) {
             scope.Diagnostics.ReportError(

@@ -30,7 +30,7 @@
 // player. The pointer puts the cursor on a card (inside a fan by where it points; the keys stand on a column's last
 // card), the pick lifts the run from there and plays it on another pile, and on Klondike's stock draws. The menu's NEW
 // GAME deals the game shown again, as a pick on a won game does. Patience is one player's: the far chair takes no part.
-import "station-deck"
+import "card-station"
 import "solitaire"
 
 // A column fans its cards this far toward the player, card after card.
