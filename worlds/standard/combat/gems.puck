@@ -49,8 +49,8 @@ let gemReachHeight = 2
 // How long a stone that came back onto its pad stays out of reach, seconds: the fighter that lost it is shoved clear first.
 let gemSettle = 1
 
-// The stone at pad `index`: the pool's body for it.
-function gemBody(pad, index, prototype, look) = { id: pad.id, prototype: prototype, look: look, at: pad.at, yaw: 0 }
+// The stone of `pad`: the pool's body for it, wearing `prototype` under `look`.
+function gemBody(pad, prototype, look) = { id: pad.id, prototype: prototype, look: look, at: pad.at, yaw: 0 }
 
 // A gem economy of `fighters` bodies over `pads` (each `{ id, at }`), the stones wearing the
 // creation `prototype` under `look`. A fighter holding `need` stones wears the form `powered[i]` in place of `base[i]` (the
@@ -69,7 +69,7 @@ template combatGems(
   bonus = 6
 ) {
   let padCount = length(pads)
-  let bodies = map(pads, (pad, i) => gemBody(pad, i, prototype, look))
+  let bodies = map(pads, pad => gemBody(pad, prototype, look))
 
   heldKit(kit)
   lapsingFlag(name: "powerForm", keys: range(0, fighters))
@@ -125,14 +125,14 @@ template combatGems(
     rule $"gem-take-{pad.id}" {
       forEach: region($"{pad.id}-reach")
       local b = bodyIndex(each)
-      when b < fighters and
+      when (b < fighters and
         combatPhase == 0 and
         gemLive[pad.id] == 1 and
         gemTaken[pad.id] < 0 and
         $tick >= gemFreeAt[pad.id] and
         gemCount[b] < need and
         downOn[b] == 0 and
-        powerFormOn[b] == 0
+        powerFormOn[b] == 0)
       mode: Level
       gemTaken[pad.id] = b
       gemCount[b] += 1
@@ -162,11 +162,11 @@ template combatGems(
   rule "gem-knock" {
     forEach: strikes()
     local target = strike(each, struck)
-    when combatPhase == 0 and
+    when (combatPhase == 0 and
       target < fighters and
       target != strike(each, striker) and
       downOn[target] == 0 and
-      gemCount[target] > 0
+      gemCount[target] > 0)
     mode: Level
     for (pad, padIndex) in pads {
       if gemTop[target] == padIndex {

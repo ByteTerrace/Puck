@@ -1,8 +1,8 @@
 // Lanternfray's game: the standard's combat modules (../standard/combat/) composed with this court's values, the shared
-// camera over the four fighters and the screen that says how each stands. A module library: it hands its importers
-// sections and emits no document of its own.
+// camera over the four fighters and the screen that says how each stands. A document fragment: it composes into the world
+// their rows, rules, prototypes, camera and panel.
 //
-// What is the arena's own, chosen here and nowhere in the engine or the standard: how much a strike wounds (cast.puck's
+// What is the arena's own, chosen here and nowhere in the engine or the standard: how much a strike wounds (lantern.puck's
 // `lanternHits`), the health a round starts with and the rounds that win a match, the gems' pads, the form's length and
 // the damage it adds, the weapon's pad and how long it arms for and the prop that is thrown.
 
@@ -88,8 +88,8 @@ prototypes {
       name: "lantern-gem"
       schema: "puck.creation.v2"
       palette [
-        { color: "#FFD27A", roughness: 0.2, specular: 0.4, emissive: 6000 }
-        { color: "#3B2A2A", roughness: 0.6, specular: 0.04 }
+        { color: lanternGemGold, roughness: 0.2, specular: 0.4, emissive: 6000 }
+        { color: lanternGemStand, roughness: 0.6, specular: 0.04 }
       ]
       shape Cone "top" {
         material: 0
@@ -119,9 +119,9 @@ prototypes {
       name: "lantern-pole"
       schema: "puck.creation.v2"
       palette [
-        { color: "#6A4A32", roughness: 0.7, specular: 0.03 }
+        { color: lanternPoleWood, roughness: 0.7, specular: 0.03 }
         { color: lanternFlame, roughness: 0.4, emissive: 5000 }
-        { color: "#2A2321", roughness: 0.6, specular: 0.04 }
+        { color: lanternSoot, roughness: 0.6, specular: 0.04 }
       ]
       shape Capsule "shaft" {
         material: 0

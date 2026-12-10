@@ -1,6 +1,6 @@
 // Lanternfray's cast: the Moth, who leads it, and three fighters of the arena's own, each told from the others by
-// silhouette before colour. A module library: it hands its importers the creations, looks, forms and the avatar the
-// standard player module (../standard/player/player.puck) seats, and emits no document beyond what that module authors.
+// silhouette before colour. A document fragment: it composes into the world the creations, looks, kits and registers of
+// the cast, and seats them through the standard player module (../standard/player/player.puck).
 //
 //   Moth     the gallery's Moth (../gallery/avatars/moth/): her pilot's body, and the mech suit as her powered form
 //   Tallow   tall, slender and straight: a candle in a long wax robe, a flame for a crest, long thin arms
@@ -10,8 +10,8 @@
 // A fighter's two forms are two values of the player's `suit` register: its own body (the Moth 0, then Tallow 2, Cinder 3
 // and Gnat 4) and the powered form a fighter wears while it holds the power of three gems (1, 5, 6 and 7). The register
 // selects the form's kit and look by the standard player module's own selectors, and a powered look carries the aura
-// attachment that adds a halo to its fighter. `lanternBase` and `lanternPowered` pair the two lists a gem economy reads
-// (../standard/combat/gems.puck). No press cycles the register: a rule seats each fighter in its form once, and the gems
+// attachment that adds a halo to its fighter. lantern.puck's `lanternBase` and `lanternPowered` pair the two lists a gem
+// economy reads (../standard/combat/gems.puck). No press cycles the register: a rule seats each fighter in its form once, and the gems
 // move it after.
 //
 // The strikes the forms fight with (`lanternStandIn`) are the arena's stand-in until the standard's fighting kit is wired
@@ -169,9 +169,9 @@ prototypes {
       name: "lantern-tallow"
       schema: "puck.creation.v2"
       palette [
-        { color: "#E7DCC4", roughness: 0.55, specular: 0.05 }
-        { color: "#8A4B2E", roughness: 0.7, specular: 0.03 }
-        { color: "#2A2321", roughness: 0.6, specular: 0.04 }
+        { color: lanternWax, roughness: 0.55, specular: 0.05 }
+        { color: lanternWaxTrim, roughness: 0.7, specular: 0.03 }
+        { color: lanternSoot, roughness: 0.6, specular: 0.04 }
         { color: lanternFlame, roughness: 0.6, emissive: 4000 }
       ]
       shape Cylinder "hem" {
@@ -267,9 +267,9 @@ prototypes {
       name: "lantern-cinder"
       schema: "puck.creation.v2"
       palette [
-        { color: "#7C2D1E", roughness: 0.45, specular: 0.08 }
-        { color: "#3A2A26", roughness: 0.6, specular: 0.04 }
-        { color: "#1D1514", roughness: 0.5, specular: 0.04 }
+        { color: lanternShell, roughness: 0.45, specular: 0.08 }
+        { color: lanternShellDark, roughness: 0.6, specular: 0.04 }
+        { color: lanternShellBlack, roughness: 0.5, specular: 0.04 }
         { color: lanternFlame, roughness: 0.6, emissive: 4000 }
       ]
       shape Ellipsoid "shell" {
@@ -357,9 +357,9 @@ prototypes {
       name: "lantern-gnat"
       schema: "puck.creation.v2"
       palette [
-        { color: "#2F8F9B", roughness: 0.5, specular: 0.06 }
-        { color: "#D8F0EA", roughness: 0.4, specular: 0.04 }
-        { color: "#1A2B33", roughness: 0.55, specular: 0.04 }
+        { color: lanternGnatBody, roughness: 0.5, specular: 0.06 }
+        { color: lanternGnatWing, roughness: 0.4, specular: 0.04 }
+        { color: lanternGnatDark, roughness: 0.55, specular: 0.04 }
         { color: lanternFlame, roughness: 0.6, emissive: 4000 }
       ]
       shape Ellipsoid "body" {
@@ -490,7 +490,7 @@ function lanternLook(name, source, power = null) = {
   scale: 1
   source: creation(prototypeId: source)
   motion { cues [], replayFrames: false, secondsPerFrame: 0 }
-  transition: formMotes(color: "#FFD9A0")
+  transition: formMotes(color: lanternMotes)
 }
 function lanternPowerLook(name, source, aura, value) = lanternLook(name, source) with {
   attachments [{ name: "aura", bodyState: "suit", cases [{ value: value, prototypeId: aura }] }]

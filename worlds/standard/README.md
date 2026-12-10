@@ -72,6 +72,16 @@ that chooses where a body stands by where it fell lays the depths alone with
 sector. The physics lab (`../debug/labs/physics.puck`) recovers its pieces
 with it.
 
+[combat/](combat/) holds the rules of a match of a few fighters on one screen, as data a world imports and gives its
+values to. [combat/match.puck](combat/match.puck) is health, the wounds a strike deals (read from the tick's strike
+meetings, `forEach: strikes()`), hitstop (the struck body's own clock), knock-outs, and rounds that end with one fighter
+standing, score, and reset every fighter to its spawn. [combat/gems.puck](combat/gems.puck) is stones on pads, taken by the
+first fighter in a reach, knocked back by a hit, and spent three at a time to change a fighter into a powered form for a
+while, through the player's `suit` register. [combat/props.puck](combat/props.puck) is a weapon that spawns from a holodeck
+pool and arms the fighter that takes it, and a rigid prop a strike throws. They read each other's rows by name
+(`downOn`, `combatPhase`, `combatEpoch`, `combatBonus`), so a world takes the match first. The Lanternfray world
+(`../lanternfray/`) composes them; its tests (`../lanternfray/lanternfray-tests.puck`) read each rule.
+
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
 it admits, the partner's grant it follows, and whether the agreement stands),

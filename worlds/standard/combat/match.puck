@@ -84,11 +84,11 @@ template combatMatch(fighters, spawns, hits, health = 100, wins = 2) {
       forEach: strikes()
       local target = strike(each, struck)
       local source = strike(each, striker)
-      when strike(each, name, hit.name) == 1 and
+      when (strike(each, name, hit.name) == 1 and
         combatPhase == 0 and
         target < fighters and
         target != source and
-        downOn[target] == 0
+        downOn[target] == 0)
       mode: Level
       combatHealth[target] = maximum(0, combatHealth[target] - (hit.damage + combatBonus[source]))
       combatLast[target] = source

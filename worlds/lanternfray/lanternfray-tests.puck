@@ -71,7 +71,7 @@ test "two fighters in one pad's reach take its stone once" {
     ticks 8
   }
   expect {
-    gemCount[0] + gemCount[1] == 1
+    (gemCount[0] + gemCount[1]) == 1
     gemLive["gem0"] == 0
   }
 }
@@ -171,9 +171,9 @@ test "two fighters at the pole's pad: one takes it and is armed" {
     ticks 8
   }
   expect {
-    armedOn[0] + armedOn[1] == 1
+    (armedOn[0] + armedOn[1]) == 1
     weaponLive["pole"] == 0
-    combatBonus[0] + combatBonus[1] == 4
+    (combatBonus[0] + combatBonus[1]) == 4
   }
 }
 
@@ -235,6 +235,35 @@ test "the reset stands every fighter at its spawn at full health and puts every 
     gemCount[0] == 0
     bodyPosition(body, 0, x) < -10
     bodyPosition(body, 1, x) > 10
+  }
+}
+
+// The way up: a fighter walking into the trellis climbs it and tops out onto the terrace, which no other part of the
+// terrace's face allows.
+test "the trellis is climbed onto the terrace" {
+  when {
+    ticks 15
+    seat1: body.pose 0 0.05 -3.5 0 0 0 0
+    seat1: player.signal keyboard.w press
+    ticks 150
+    seat1: player.signal keyboard.w release
+    ticks 10
+  }
+  expect {
+    bodyPosition(body, 0, y) > 3.4
+    bodyPosition(body, 0, z) < -6
+  }
+}
+test "the stone face beside the trellis is not climbed" {
+  when {
+    ticks 15
+    seat1: body.pose 8 0.05 -4.5 0 0 0 0
+    seat1: player.signal keyboard.w press
+    ticks 100
+    seat1: player.signal keyboard.w release
+  }
+  expect {
+    bodyPosition(body, 0, y) < 0.5
   }
 }
 

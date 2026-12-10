@@ -117,6 +117,12 @@ health and knock-outs over rounds), never its look, names or assets. The Moth le
 makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
 that makes a fighter's windup readable (the predicted sweep).
 
+[Lanternfray](../../worlds/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the gems with
+their powered form, the weapon pool and the throwable prop on the standard's `combat/` modules, with the strikes lab's jab
+and swing standing in for the fighting kit's moves until the kit is wired in. Its README names what is open: the kit's
+grab, evade and timed defense, a fighter carrying and throwing the prop, the moving scenery's path drawn from its own
+motion, and the occlusion of a framed fighter by foreground scenery.
+
 The first playable slice is one compact two-level arena with the Moth and three fighters on the fighting kit, one
 throwable prop, one spawned weapon, one climbable route and the three-gem form with its own move and a visible expiry,
 playing whole rounds of health and knock-outs. Its checks:

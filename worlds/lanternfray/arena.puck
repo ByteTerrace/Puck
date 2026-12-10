@@ -1,5 +1,5 @@
-// Lanternfray's court: one compact arena on two levels, fully 3D. A module library: it hands its importers the arena's
-// prototypes, placements, spawn points and the screen shutter's rules, and emits no document of its own.
+// Lanternfray's court: one compact arena on two levels, fully 3D. A document fragment: it composes into the world the arena's
+// prototypes, placements and the shutter's kit, look and rules.
 //
 // The court is a 28 m square of dark indigo stone under a low sun, walled on its south, west and east sides and open to
 // the sky. A raised terrace holds the whole north strip, 3.6 m over the plaza: the upper level, walled behind it. The
@@ -22,9 +22,6 @@
 // Colours: stone #2C2D44 and trim #4B4A6B, lamp-paper #FFB05A lit from within, bamboo #8A6A3A, brass #B9873A.
 
 import "../standard/kits"
-import "../standard/bounds"
-import "../standard/collision-policy"
-import "../standard/timers"
 import "lantern"
 
 // ---- the court's own measures -----------------------------------------------------------------------------------------
@@ -41,7 +38,7 @@ let lanternShutterSeconds = 5
 let lanternShutterWait = 2
 
 // The lamp material of one end of the shutter, lit by the look's lane `lane`.
-function lanternLamplight(lane) = { color: "#FFD39A", roughness: 0.6, emissive: 5200, emissiveLane: lane }
+function lanternLamplight(lane) = { color: lanternLampColour, roughness: 0.6, emissive: 5200, emissiveLane: lane }
 
 // A box prototype `id`: one slab of stone `half` either way from its middle, with the trim of `trim` shapes over it (each
 // `{ at, half }`, drawn only).
@@ -351,7 +348,7 @@ prototypes {
       schema: "puck.creation.v2"
       palette [
         lanternBamboo
-        { color: "#EBDDBF", roughness: 0.8, specular: 0.02 }
+        { color: lanternScreenColour, roughness: 0.8, specular: 0.02 }
         lanternBrass
         lanternDark
         lanternLamplight(0)
@@ -522,7 +519,7 @@ rule "shutter-go-left" {
   schedule shutterAt in (lanternShutterSeconds + lanternShutterWait) * 1s
 }
 rule "shutter-rest" {
-  when shutterLamp != 0 and $tick >= shutterEnd
+  when shutterLamp and $tick >= shutterEnd
   mode: Level
   shutterLamp = 0
 }

@@ -83,12 +83,12 @@ template combatWeapon(
   rule $"weapon-take-{id}" {
     forEach: region($"{id}-reach")
     local b = bodyIndex(each)
-    when b < fighters and
+    when (b < fighters and
       combatPhase == 0 and
       weaponLive[id] == 1 and
       weaponTaken[id] < 0 and
       downOn[b] == 0 and
-      armedOn[b] == 0
+      armedOn[b] == 0)
     mode: Level
     weaponTaken[id] = b
     armedOn[b] = 1
@@ -148,10 +148,10 @@ template combatProp(fighters, id, kick = 8.0) {
   rule $"prop-throw-{id}" {
     forEach: strikes()
     local striker = strike(each, striker)
-    when combatPhase == 0 and
+    when (combatPhase == 0 and
       strike(each, struck) == bodyIndex(placement, $"{id}") and
       striker < fighters and
-      downOn[striker] == 0
+      downOn[striker] == 0)
     mode: Level
     applyRigidImpulse(key: `strike:struck`, headingKey: `strike:striker`, magnitudeState: propKick)
     propThrows += 1
