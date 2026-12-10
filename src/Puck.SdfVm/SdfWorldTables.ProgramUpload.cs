@@ -18,7 +18,11 @@ public sealed partial class SdfWorldTables {
     /// <exception cref="ArgumentException">The program contains an opcode not declared by <see cref="SdfOp"/>.</exception>
     public void UploadProgram(SdfProgram program, SdfProgramDelta? delta = null) {
         ArgumentNullException.ThrowIfNull(program);
+        Span<long> marks = stackalloc long[(UploadSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         program.ValidateIsa();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         var geometryChanged = true;
         var programChanged = true;
 
@@ -27,25 +31,27 @@ public sealed partial class SdfWorldTables {
             programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
         }
 
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         EnsureDynamicTransformCapacity(count: program.RequiredDynamicTransformCapacity);
 
         // The program words go through their region like every other table, so a frame in flight keeps reading the words
         // its slot was sent. The region keeps room for the shading tail the tables last packed after it.
         EnsureProgramCapacity(program: program, tailWords: m_shadeTailWords);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
 
-        if (
-            (delta is { } known) &&
-            ReferenceEquals(objA: known.To, objB: program) &&
-            known.LeadsFrom(program: m_liveProgram)
-        ) {
+        Puck.Abstractions.Gpu.GpuUploadRuns? runs = null;
+        var byDelta = ((delta is { } known) && ReferenceEquals(objA: known.To, objB: program) && known.TryRunsFrom(program: m_liveProgram, runs: out runs));
+
+        if (byDelta) {
             _ = m_programRegion.WriteRuns(
                 head: program.FieldWords,
-                runs: known.Runs,
+                runs: runs!,
                 tail: program.ShadingWords
             );
         } else {
             WriteProgramWords(program: program);
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_liveInstanceMaskWordCount = program.InstanceMaskWordCount;
         SdfProgram.Exchange(held: ref m_liveProgram, next: program);
         // Each resident slot's row takes the new program's declaration of its screen, keeping the range its last frame
@@ -69,8 +75,17 @@ public sealed partial class SdfWorldTables {
                 m_programSlotCut = Math.Max(val1: m_programSlotCut, val2: slots);
             }
         }
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         ReconfigureWork();
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
+        Puck.Abstractions.LongSteps.Note(marks: marks, steps: UploadSteps, source: "Puck.SdfVm", tag: (byDelta ? "[sdf.pack] long program" : ((delta is null) ? "[sdf.pack] long program whole, no delta" : "[sdf.pack] long program whole, a delta from another program")), countName: "words", count: program.WordCount);
     }
+
+    // The steps a long program upload's diagnostic line names, in the order UploadProgram runs them: checking the
+    // instruction set, comparing the program with the one held, growing the tables, writing the words (the delta's runs,
+    // or the whole program compared with what the region holds), the rows and signatures read from it, and the work's
+    // reconfiguration.
+    private static readonly string[] UploadSteps = ["validate", "compare", "grow", "write", "rows", "work"];
 
     // The hash of what the surface pass reads of each material's row, in table order: its wrap, which decides which pixels
     // past a light's terminator query the cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli), and its

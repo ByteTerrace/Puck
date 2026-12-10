@@ -49,12 +49,14 @@ public static partial class ArenaTransforms {
         if (
             BoardCombination.NeedsLeft(operation: combine.Operation) &&
             !TryCombineMembers(
+                code: TransformRefusal.BoardCombineOperands,
                 context: in context,
                 members: left,
                 refusal: out refusal,
                 rowOrdinal: leftRow,
                 set: combine.LeftSet,
-                topology: topology
+                topology: topology,
+                verb: "boardCombine"
             )
         ) {
             return false;
@@ -62,12 +64,14 @@ public static partial class ArenaTransforms {
         if (
             BoardCombination.NeedsRight(operation: combine.Operation) &&
             !TryCombineMembers(
+                code: TransformRefusal.BoardCombineOperands,
                 context: in context,
                 members: right,
                 refusal: out refusal,
                 rowOrdinal: combine.RightRowOrdinal,
                 set: combine.RightSet,
-                topology: topology
+                topology: topology,
+                verb: "boardCombine"
             )
         ) {
             return false;
@@ -119,11 +123,13 @@ public static partial class ArenaTransforms {
         moved = false;
 
         if (!TryBoardSource(
+            code: TransformRefusal.BoardCombineOperands,
             context: in context,
             empty: out _,
             refusal: out refusal,
             rowOrdinal: sourceOrdinal,
-            topology: topology
+            topology: topology,
+            verb: "boardCombine"
         )) {
             return false;
         }
@@ -158,17 +164,19 @@ public static partial class ArenaTransforms {
 
         return Applied(refusal: out refusal);
     }
-    // A source's member cells: a declared set's members, or the cells of a board whose value is not its own empty.
-    private static bool TryCombineMembers(in ArenaTransformContext context, CellSetRow? set, int rowOrdinal, CompiledTopology topology, Span<ulong> members, out EffectRefusal refusal) {
+    // A source's member cells: a declared set's members, or the cells of a board whose value is not its own empty. A
+    // refusal carries the reading transform's code and name.
+    private static bool TryCombineMembers(in ArenaTransformContext context, CellSetRow? set, int rowOrdinal, CompiledTopology topology, TransformRefusal code, string verb,
+        Span<ulong> members, out EffectRefusal refusal) {
         if (set is not null) {
             if (!TryLowerDeclaredSet(
                 cells: out var cells,
-                code: TransformRefusal.BoardCombineOperands,
+                code: code,
                 context: in context,
                 refusal: out refusal,
                 set: set,
                 topology: topology,
-                verb: "boardCombine"
+                verb: verb
             )) {
                 return false;
             }
@@ -178,11 +186,13 @@ public static partial class ArenaTransforms {
             return true;
         }
         if (!TryBoardSource(
+            code: code,
             context: in context,
             empty: out var empty,
             refusal: out refusal,
             rowOrdinal: rowOrdinal,
-            topology: topology
+            topology: topology,
+            verb: verb
         )) {
             return false;
         }
@@ -214,28 +224,30 @@ public static partial class ArenaTransforms {
 
         return true;
     }
-    // A source board lies over the written board's topology and is a board the arena can read.
-    private static bool TryBoardSource(in ArenaTransformContext context, int rowOrdinal, CompiledTopology topology, out long empty, out EffectRefusal refusal) {
+    // A source board lies over the written board's topology, or over another placement of the same lattice (the
+    // compiler admits a family member's anchored copy by CompiledTopology.SameShape, whose cell ordinals agree), and
+    // is a board the arena can read. A refusal carries the reading transform's code and name.
+    private static bool TryBoardSource(in ArenaTransformContext context, int rowOrdinal, CompiledTopology topology, TransformRefusal code, string verb, out long empty, out EffectRefusal refusal) {
         empty = 0L;
 
         if (!TryBoardRow(
-            code: TransformRefusal.BoardCombineOperands,
+            code: code,
             context: in context,
             layout: out var layout,
             refusal: out refusal,
             rowOrdinal: rowOrdinal,
             topology: out var source,
-            verb: "boardCombine source"
+            verb: $"{verb} source"
         )) {
             return false;
         }
-        if (!ReferenceEquals(
-            objA: source,
-            objB: topology
+        if (!CompiledTopology.SameShape(
+            left: source,
+            right: topology
         )) {
             return Refuse(
-                code: TransformRefusal.BoardCombineOperands,
-                reason: $"boardCombine source '{RowName(
+                code: code,
+                reason: $"{verb} source '{RowName(
                     context: in context,
                     rowOrdinal: rowOrdinal
                 )}' does not lie over the written board's topology",
@@ -245,7 +257,7 @@ public static partial class ArenaTransforms {
 
         if (!layout.IsStored) {
             return Refuse(
-                code: TransformRefusal.BoardCombineOperands,
+                code: code,
                 reason: $"row '{RowName(
                     context: in context,
                     rowOrdinal: rowOrdinal
@@ -259,8 +271,8 @@ public static partial class ArenaTransforms {
         return true;
     }
     // A source board read cell by cell, for a kernel that needs its values rather than its planes.
-    private static bool TrySourceBoard(in ArenaTransformContext context, int rowOrdinal, CompiledTopology topology, Span<long> values, out long empty, out EffectRefusal refusal) {
-        if (!TryBoardSource(context: in context, empty: out empty, refusal: out refusal, rowOrdinal: rowOrdinal, topology: topology)) {
+    private static bool TrySourceBoard(in ArenaTransformContext context, int rowOrdinal, CompiledTopology topology, TransformRefusal code, string verb, Span<long> values, out long empty, out EffectRefusal refusal) {
+        if (!TryBoardSource(code: code, context: in context, empty: out empty, refusal: out refusal, rowOrdinal: rowOrdinal, topology: topology, verb: verb)) {
             return false;
         }
         if (!context.Arena.TryReadBoard(
@@ -268,7 +280,7 @@ public static partial class ArenaTransforms {
             values: values
         )) {
             return Refuse(
-                code: TransformRefusal.BoardCombineOperands,
+                code: code,
                 reason: $"row '{RowName(
                     context: in context,
                     rowOrdinal: rowOrdinal

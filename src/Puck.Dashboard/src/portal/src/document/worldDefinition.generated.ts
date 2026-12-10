@@ -5834,7 +5834,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5888,6 +5888,33 @@ export type StateTransformBoardCombine = {
    * The value written to every member; never the board's own empty.
    */
   value?: number;
+};
+
+/**
+ * Writes into an integer board every cell's cheapest path cost to the nearest goal, in one journaled mutation: the whole-board answer the pathCost board query gives for one origin and one target, for a flow field, an influence map or a nearest-goal field every unit reads a cell at a time. A path steps to a neighbour along any direction of the topology and costs the sum of the Cost values of the cells it steps onto; a cell of negative cost is never stepped onto. A goal reads 0 whatever its own cost, an impassable cell that is no goal reads the cheapest step off it, and a cell from which no goal is reachable within the limit reads Unreached. Only cells whose value changes are written.
+ */
+export type StateTransformBoardDistance = {
+  $type?: "boardDistance";
+  /**
+   * The integer board written. Its declared upper bound limits the distances it holds as Limit does, and it admits 0 and Unreached.
+   */
+  row: StateChannelRefNonNullable;
+  /**
+   * The integer board of entry costs, over the same topology.
+   */
+  cost: StateChannelRefNonNullable;
+  /**
+   * The goals: the members of a board over the same topology (cells whose value differs from that board's empty value), or a declared cell set.
+   */
+  goals: StateChannelRefNonNullable;
+  /**
+   * The greatest distance written, zero or more; absent for none beyond the row's upper bound.
+   */
+  limit?: number | null;
+  /**
+   * The value a cell with no goal within the limit reads: negative, or greater than the greatest distance written, so no distance reads as it.
+   */
+  unreached?: number;
 };
 
 /**

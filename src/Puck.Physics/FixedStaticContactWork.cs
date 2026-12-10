@@ -46,8 +46,8 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     /// projected onto the surface (<see cref="FixedFieldContactOutcome.Unproved"/>).</summary>
     public static WorkKind FieldUnproved { get; } = new(name: "physics.contact.field-unproved", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the queries against a field collider that its partition narrowed to one exact
-    /// analytic collider or to none of its solid (<see cref="FixedFieldPartition"/>), so no field solve ran: a body its
-    /// carves cannot reach.</summary>
+    /// analytic collider or to none of its solid (<see cref="FixedFieldPartition"/>), so no field solve ran: a body apart
+    /// from every piece that can add solid, or beside one exact piece no carve reaches.</summary>
     public static WorkKind FieldNarrowed { get; } = new(name: "physics.contact.field-narrowed", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the leaps a sweep took: each is a run of slices proved clear by the boxes' closing
     /// speed (<c>FixedAabb.ClearFraction</c>) and crossed without a solve.</summary>

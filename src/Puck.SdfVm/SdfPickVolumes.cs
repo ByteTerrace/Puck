@@ -25,21 +25,23 @@ public readonly record struct SdfPickVolume(SdfPickVolumeBox Box, float Enter, f
 /// volume too, by its box (<see cref="SdfVolume.Position"/>, <see cref="SdfVolume.Rotation"/>,
 /// <see cref="SdfVolume.HalfExtent"/>), which bounds every sample its integration takes. Presentation-only.</summary>
 public static class SdfPickVolumes {
-    /// <summary>Poses every volume of <paramref name="frame"/> in world space, as the frame draws it.</summary>
+    /// <summary>Poses every volume of <paramref name="frame"/> the frame draws in world space, as it draws it.</summary>
     /// <param name="frame">The frame the pick renders.</param>
-    /// <returns>The posed boxes, empty for a frame with no volumes; a volume whose slot the frame lacks is left out.</returns>
+    /// <param name="held">The indices into <paramref name="frame"/>'s <see cref="SdfFrame.Volumes"/> its residency's volume
+    /// table holds (<see cref="SdfWorldTables.HeldVolumesOf"/>): a medium that is not there, or one the table had no entry
+    /// for, draws nothing for a ray to cross.</param>
+    /// <returns>The posed boxes, empty for a frame that draws no volume; a volume whose slot the frame lacks is left out.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public static SdfPickVolumeBox[] Capture(SdfFrame frame) {
+    public static SdfPickVolumeBox[] Capture(SdfFrame frame, ReadOnlySpan<int> held) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
+        if (held.IsEmpty) { return []; }
+
         var volumes = frame.Volumes;
-
-        if (volumes.Count == 0) { return []; }
-
         var owners = frame.VolumeOwners;
-        var boxes = new List<SdfPickVolumeBox>(capacity: volumes.Count);
+        var boxes = new List<SdfPickVolumeBox>(capacity: held.Length);
 
-        for (var index = 0; (index < volumes.Count); index++) {
+        foreach (var index in held) {
             var volume = volumes[index];
 
             if (volume.PosedBy(transforms: frame.DynamicTransforms) is not { } posed) { continue; }

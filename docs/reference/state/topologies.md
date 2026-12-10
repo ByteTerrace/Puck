@@ -357,7 +357,10 @@ A few details apply across the vocabulary:
 - `pathCost` reads the board's values as entry costs, so it needs an Int row. A
   negative value is impassable, and every neighbour, including grid diagonals,
   is a step. The search settles at most `maxVisits` cells, 1 to the cell count.
-  A budget refusal (`-2`) is different from proof that no route exists.
+  A budget refusal (`-2`) is different from proof that no route exists. When
+  many origins need a distance to the same goals, the
+  [`boardDistance`](transforms.md#boarddistance) transform writes every cell's
+  `pathCost` to the nearest goal in one firing, under the same cost model.
 - `pathCost` and `jumpDistance` can read a live target instead of a literal
   cell: `board(pathCost, terrain, cell, pieceCell, king, 20, 37)` heads for
   whatever cell `pieceCell[king]` holds.

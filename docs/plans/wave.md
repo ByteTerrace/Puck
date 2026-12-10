@@ -79,11 +79,15 @@ carries on.
   reports and sends findings.
 - **No player installs this session.** The partners measure Release builds
   from source at the requested commit, labelled developer builds.
-- **The Steam Machine builds Hearthlight (owner).** The owner gave that
-  machine's session its own work beside the campaign: a hex strategy game as a
-  dedicated world, in `.puck` alone, with Civilization as the benchmark to
-  measure against and an identity wholly its own
-  ([worlds/hearthlight](../../worlds/hearthlight/README.md)). It writes on
+- **The Steam Machine builds the strategy worlds (owner).** The owner gave
+  that machine's session its own work beside the campaign: dedicated worlds, in
+  `.puck` alone, each a strategy genre with a shipped game as the benchmark to
+  measure against and an identity wholly its own. Hearthlight is the hex
+  turn-based one, with Civilization as its benchmark
+  ([worlds/hearthlight](../../worlds/hearthlight/README.md)). Ambertide is the
+  real-time one, with Tiberian Sun and Emperor: Battle for Dune as its
+  benchmark and their quality as its bar, built first as one slice at that bar
+  ([worlds/ambertide](../../worlds/ambertide/README.md)). It writes on
   `pair-steam-machine`, engine fixes the world needs included, and the lead
   merges it as any pair branch. A benchmark request still comes first: the
   session stops its Worlds and takes the reading at the requested commit in a

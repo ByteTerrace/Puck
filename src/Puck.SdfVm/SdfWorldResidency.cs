@@ -388,8 +388,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public (int Resident, int Emitters, int Degraded) ScreenSlots => ((m_tables is { } tables)
         ? ((int)UInt128.PopCount(value: tables.ResidentScreens), (int)UInt128.PopCount(value: tables.EmitterScreens), tables.DegradedScreens)
         : (0, 0, 0));
-    /// <summary>Gets the bounded volume count in the latest captured frame, before per-ray rejection.</summary>
+    /// <summary>Gets the bounded media the latest packed frame's volume table holds (<see cref="SdfWorldTables.HeldVolumes"/>),
+    /// at most <see cref="SdfWorldTables.MaxVolumes"/>, before per-ray rejection.</summary>
     public int LiveVolumes { get; private set; }
+    /// <summary>Gets the latest packed frame's media whose lane held them at zero, which are not there
+    /// (<see cref="SdfWorldTables.IdleVolumes"/>).</summary>
+    public int IdleVolumes { get; private set; }
+    /// <summary>Gets the latest packed frame's live media past the volume table, which it did not draw
+    /// (<see cref="SdfWorldTables.DroppedVolumes"/>).</summary>
+    public int DroppedVolumes { get; private set; }
     /// <summary>Gets the last uploaded program's residual CPU query multiplier, or 0 before the first upload.</summary>
     public float LiveProgramStepScale { get; private set; }
     /// <summary>Gets the last uploaded program's step-scale binder (see <see cref="SdfProgram.StepScaleBinder"/>), or
@@ -792,7 +799,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_pack != PackStage.None) { return false; }
         // The ledger publishes an upload once a frame finds its fence signaled, standing frames included, so the one
         // upload a still view renders from is read back even though no later upload follows it.
+        Span<long> marks = stackalloc long[(BeginPackSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_work.Poll();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!PrepareTables(context: in context, device: out var device, frame: out var frame)) {
             m_renders = false;
             // A preparation that finds the residency standing parked builds nothing and settles nothing, so a render the
@@ -800,11 +811,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
             if (!StandsParked) { m_pack = PackStage.Ran; }
             return false;
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_packExchanged = MeshPathBake.ExchangeAhead(m_tables!, m_meshDresser);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_packExchanged) {
             MeshPathBake.JoinDemandMeasure();
             DressCaptured(frame);
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_packDevice = device;
         m_packFrame = frame;
         m_packContext = context;
@@ -812,8 +826,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // Before any view of the frame binds the World set: shared lighting reduced from a withdrawn source binds neutral.
         m_tables.SettleLightingPublications(latch: (context.Latch.IsLatched ? context.Latch : DeliveryLatch.Capture()));
         m_pack = PackStage.Begun;
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: BeginPackSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long begin");
         return true;
     }
+
+    // The steps a long preparation's diagnostic line names, in the order BeginPack runs them: publishing the uploads
+    // whose fences signaled, preparing the tables (a changed program's upload among it), exchanging the products that
+    // wait ahead of the draws, dressing again after an exchange, and settling the lighting publications.
+    private static readonly string[] BeginPackSteps = ["poll", "tables", "exchange", "dress", "settle"];
     /// <summary>Packs the frame <see cref="BeginPack"/> left into the tables and stages its meshes, shading, lighting
     /// and exposure. It runs on one thread, which need not be the frame thread, and touches only the residency's own
     /// state. A pack already running beside the frame thread (<see cref="PackAhead"/>) is joined instead.</summary>
@@ -1036,7 +1057,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             SignContent(frame: frame, tables: tables);
             m_packedFrame = frame;
             PackRefused = false;
-            LiveVolumes = frame.Volumes.Count;
+            (LiveVolumes, IdleVolumes, DroppedVolumes) = (tables.HeldVolumes, tables.IdleVolumes, tables.DroppedVolumes);
         } else {
             // The frame stands, but meshes its draws name can have landed since it was packed.
             tables.StageLandedMeshes(frame: frame);
@@ -1065,7 +1086,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             Exposures.Hold();
         }
         tables.ViewExposures = Exposures;
-        VolumeLight.Stage(frame: m_frame, irradiance: MeshIrradiance);
+        VolumeLight.Stage(frame: m_frame, held: tables.HeldVolumesOf(frame: m_frame), irradiance: MeshIrradiance);
         tables.VolumeLight = VolumeLight;
 
         tables.UpdateTablesSignature();
@@ -1853,7 +1874,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         for (var face = 0; (face < m_litEmitterFaces.Count); face++) {
             if (m_wantedSeen.Add(item: (emitterBase + face))) { m_wantedScreens.Add(item: (emitterBase + face)); }
         }
-        if (m_wantedScreens.Count > SdfWorldTables.MaxScreenSurfaces) { OrderByNearness(frame: frame); }
+        if (m_wantedScreens.Count > SdfWorldTables.MaxScreenSurfaces) { OrderByNearness(frame: frame, tables: tables); }
         foreach (var screen in m_wantedScreens) {
             if (screen >= m_boundScreenSources.Length) {
                 Array.Resize(array: ref m_boundScreenSources, newSize: (int)Math.Min(val1: SdfProgramBuilder.MaxScreenIdentities, val2: (2L * (screen + 1))));
@@ -1992,8 +2013,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var pose = frame.DynamicTransforms[face.TransformSlot];
         return face.CarriedBy(pose.ToMatrix(pose.Scale));
     }
-    // The mesh demand's projected priority gives every observer a say in which glass gets a slot.
-    private void OrderByNearness(SdfFrame frame) {
+    // The mesh demand's projected priority gives every observer a say in which glass gets a slot; a screen holding a slot
+    // ranks as a holder (SdfMeshDemand.HeldShare), as the bounded media's table does, so screens at the boundary keep
+    // their slots rather than trading them frame by frame.
+    private void OrderByNearness(SdfFrame frame, SdfWorldTables tables) {
         var count = m_wantedScreens.Count;
 
         if (m_wantedOrder.Length < count) { Array.Resize(array: ref m_wantedOrder, newSize: count); }
@@ -2007,7 +2030,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             var priority = 0f;
             if (face is { } placed) {
                 var half = Vector3.Abs(placed.Right) * placed.HalfWidth + Vector3.Abs(placed.Up) * placed.HalfHeight;
-                priority = MeshDemand.Priority(center: placed.Origin, half: half);
+                priority = MeshDemand.Priority(center: placed.Origin, half: half, held: (tables.SlotOfScreen(screen: screen) >= 0));
             }
             m_wantedOrder[index] = (-priority, screen);
         }

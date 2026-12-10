@@ -779,8 +779,9 @@ public sealed record CreationFlowBendDocument(int Slot, float Height, float Dist
 /// <param name="Effectors">The inverse-kinematics effectors (null = none), any number — see
 /// <see cref="CreationEffectorDocument"/>. Each corrects a chain of this creation's own shapes so its tip reaches a
 /// target, composing after the drivers and the parent chain. Presentation-only, like the drivers.</param>
-/// <param name="Volumes">The bounded participating volumes (null = none), at most
-/// <see cref="Puck.SignedDistance.SdfProgramBuilder.MaxVolumes"/> — see <see cref="VolumeDocument"/>. Each rides the
+/// <param name="Volumes">The bounded participating volumes (null = none), any number — see <see cref="VolumeDocument"/>.
+/// Every placement's and body's are candidates for one frame's volume table, which holds the
+/// <see cref="Puck.SignedDistance.SdfProgramBuilder.MaxVolumes"/> live ones the views see nearest. Each rides the
 /// creation root's or a named shape's dynamic slot; a static placement bakes its frame in. Presentation-only: no
 /// distance field, no collider.</param>
 /// <param name="SizeBy">Optional numeric state binding (state.row[.key]) whose authority value, clamped to [0, 1],

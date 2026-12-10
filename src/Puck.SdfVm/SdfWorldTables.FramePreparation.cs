@@ -192,32 +192,16 @@ public sealed partial class SdfWorldTables {
         }
         m_volumeScratch.CopyTo(array: m_ledgerVolumes, index: 0);
     }
-    // The gain a medium's lane gives it in the frame, as shade-volumes.hlsli reads it (sdfVolumeIntensityScale): one for a
-    // medium with no lane, else the lane's value, never below zero. A slot lane reads the riding slot's lanes, and zero
-    // for a medium that rides none; a world lane reads the frame's world lanes.
-    private static float VolumeGainOf(SdfFrame frame, in SdfVolume volume) {
-        if (volume.IntensityLane is not { } lane) { return 1f; }
-        if (lane >= SdfLanes.FirstWorld) { return MathF.Max(x: frame.WorldLanes[(lane - SdfLanes.FirstWorld)], y: 0f); }
-        if (((uint)volume.DynamicSlot) >= ((uint)frame.DynamicTransforms.Count)) { return 0f; }
-
-        return MathF.Max(x: frame.DynamicTransforms[volume.DynamicSlot].Lanes[lane], y: 0f);
-    }
+    // Packs the media the selection holds (SelectVolumes), entry for entry; every held medium is live, so each is packed
+    // moving, and one that idles leaves the table rather than standing in it.
     private void PackVolumes(SdfFrame frame) {
         Array.Clear(array: m_volumeScratch);
 
         var floats = MemoryMarshal.Cast<byte, float>(span: m_volumeScratch.AsSpan());
         var volumes = frame.Volumes;
 
-        if (volumes.Count > MaxVolumes) {
-            throw new ArgumentOutOfRangeException(
-                nameof(frame),
-                "Too many bounded volumes."
-            );
-        }
-        var count = volumes.Count;
-
-        for (var index = 0; (index < count); index++) {
-            var volume = volumes[index];
+        for (var index = 0; (index < m_heldCount); index++) {
+            var volume = volumes[m_heldVolumes[index]];
 
             volume.Validate(dynamicTransformCount: frame.DynamicTransforms.Count);
             var b = ((index * SdfVolume.VectorsPerEntry) * 4);
@@ -226,12 +210,7 @@ public sealed partial class SdfWorldTables {
             floats[(b + 0)] = volume.Position.X; floats[(b + 1)] = volume.Position.Y; floats[(b + 2)] = volume.Position.Z; floats[(b + 3)] = volume.DynamicSlot;
             floats[(b + 4)] = rotation.X; floats[(b + 5)] = rotation.Y; floats[(b + 6)] = rotation.Z; floats[(b + 7)] = rotation.W;
             floats[(b + 8)] = volume.HalfExtent.X; floats[(b + 9)] = volume.HalfExtent.Y; floats[(b + 10)] = volume.HalfExtent.Z; floats[(b + 11)] = volume.Axis;
-            // A medium whose lane gain is zero is not there (shade-volumes.hlsli): its noise and pulse are not packed moving,
-            // so its entry stands while it idles instead of moving the media table every frame.
-            var motion = ((VolumeGainOf(frame: frame, volume: in volume) > 0f)
-                ? SdfVolumeMotion.At(clock: frame.Clock, volume: volume)
-                : new SdfVolumeMotion(Advection: 0f, AdvectionZ: 0f, Pulse: 1f)
-            );
+            var motion = SdfVolumeMotion.At(clock: frame.Clock, volume: volume);
 
             floats[(b + 12)] = volume.Width; floats[(b + 13)] = motion.Advection;
             floats[(b + 14)] = BitConverter.UInt32BitsToSingle(value: volume.Seed); floats[(b + 15)] = volume.Steps;
@@ -384,6 +363,7 @@ public sealed partial class SdfWorldTables {
         PackOpeningLights();
         marks[1] = Stopwatch.GetTimestamp();
         BeginMotionStaging(frame: frame);
+        SelectVolumes(frame: frame);
         CollectReaders(frame: frame);
         _ = PackDynamicTransforms(frame: frame);
         PackSlotRateCodes(frame: frame);
@@ -393,7 +373,7 @@ public sealed partial class SdfWorldTables {
         // SetScreenSurface patches it, and SetScreenDecal/ClearScreenDecal patch the decal table.
         PackLightsAndSky(frame: frame);
         PackVolumes(frame: frame);
-        NoteVolumeMoves(count: frame.Volumes.Count);
+        NoteVolumeMoves(count: m_heldCount);
         _ = m_volumeRegion.Write(
             bytes: m_volumeScratch,
             offset: 0

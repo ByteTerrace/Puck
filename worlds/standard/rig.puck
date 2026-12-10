@@ -240,6 +240,15 @@ function poseIn(at, turn, position, rotation = [0, 0, 0, 1]) = {
   position: rotatePoint(inverseTurn(turn), position - at)
   rotation: compose(inverseTurn(turn), rotation)
 }
+// The turn that takes +Y onto the unit `direction`, about the level axis square to both: the turn that stands a
+// cylinder, capsule or beam (each along its local Y) along a run. Straight up is no turn and straight down a half turn
+// about X.
+function turnOnto(direction) = let level = hypotenuse(direction[0], direction[2]) in
+(level < 0.0001) ? ((direction[1] > 0) ? [0, 0, 0, 1] : [1, 0, 0, 0]) : turnByCosine(
+  [direction[2] / level, 0, (0 - direction[0]) / level],
+  direction[1],
+  1
+)
 // A turn about the unit `axis` by the angle whose cosine is `c`, the angle's sine taking the sign `sense`.
 function turnByCosine(axis, c, sense) = let s = sense * squareRoot((1 - c) / 2) in
 [axis[0] * s, axis[1] * s, axis[2] * s, squareRoot((1 + c) / 2)]

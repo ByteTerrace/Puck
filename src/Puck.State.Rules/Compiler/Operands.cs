@@ -792,7 +792,7 @@ public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) =>
-        Board.Visits + (Board.ReadsWholeBoard ? Board.Topology.CellCount : 0L);
+        Board.ReadVisits;
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
         var reader = frame.Reader;

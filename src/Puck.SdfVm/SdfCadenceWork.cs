@@ -60,11 +60,14 @@ public static class SdfCadenceWork {
     /// <summary>The resident screen slots that took no face light because the lights table was full, summed over every
     /// pack: each shows its picture but lights nothing.</summary>
     public static readonly WorkKind FaceLightsDropped = new(name: "sdf.screens.face-lights-dropped", unit: "lights", workClass: WorkClass.Pacing);
+    /// <summary>The live bounded media the volume table had no entry for because more were live than it holds, summed
+    /// over every pack (<see cref="SdfWorldTables.DroppedVolumes"/>): each is not drawn that frame.</summary>
+    public static readonly WorkKind VolumesDropped = new(name: "sdf.volumes.dropped", unit: "media", workClass: WorkClass.Pacing);
     /// <summary>Counts the pose kernel's dispatches an upload recorded, one for each pose set.</summary>
     public static readonly WorkKind PoseDispatches = new(name: "sdf.pose.dispatches", unit: "dispatches", workClass: WorkClass.Pacing);
     /// <summary>Counts the pose dispatches an upload skipped because everything the kernel reads stood as the ring slot's
     /// posed vertices were last posed from it (<see cref="SdfPoseStanding"/>).</summary>
     public static readonly WorkKind PoseStood = new(name: "sdf.pose.stood", unit: "dispatches", workClass: WorkClass.Pacing);
-    /// <summary>Gets the process's cadence, screen-slot and pose-dispatch counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped, PoseDispatches, PoseStood]);
+    /// <summary>Gets the process's cadence, screen-slot, bounded-media and pose-dispatch counts.</summary>
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped, VolumesDropped, PoseDispatches, PoseStood]);
 }

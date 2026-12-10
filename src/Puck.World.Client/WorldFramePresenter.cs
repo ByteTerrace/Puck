@@ -172,9 +172,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private bool m_markersHaveStateBound;
     private bool m_markersHaveKeyed;
 
-    // This frame's bounded volumes: the static placements' baked ones, then the stamp pool's slot-riding ones, in
-    // that order up to the engine's ceiling (SdfProgramBuilder.MaxVolumes) — reused across frames and rebuilt only
-    // when one of its three source revisions moves.
+    // This frame's bounded volumes: the static placements' baked ones, then the stamp pool's slot-riding ones, then the
+    // rigid assets', every one a candidate the residency's volume table selects from (SdfWorldTables.HeldVolumesOf) —
+    // reused across frames and rebuilt only when one of its three source revisions moves.
     private readonly List<SdfVolume> m_volumes = new(capacity: SdfProgramBuilder.MaxVolumes);
     private readonly List<object?> m_volumeOwners = new(capacity: SdfProgramBuilder.MaxVolumes);
     private long m_volumesStaticRevision = long.MinValue;
@@ -185,11 +185,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private Puck.World.Protocol.WorldDocumentVersion m_diagnosticVersion;
     private object? m_diagnosticSource;
 
-    // Appends volumes to the frame's, up to the engine's ceiling, indexed so the interface's enumerator is never boxed.
+    // Appends volumes to the frame's, indexed so the interface's enumerator is never boxed.
     private void AppendVolumes(IReadOnlyList<SdfVolume> volumes, IReadOnlyList<object?> owners) {
-        if ((m_volumes.Count + volumes.Count) > SdfProgramBuilder.MaxVolumes) {
-            throw new InvalidOperationException(message: $"The world frame needs {(m_volumes.Count + volumes.Count)} bounded volumes; the renderer holds {SdfProgramBuilder.MaxVolumes}.");
-        }
         for (var index = 0; (index < volumes.Count); index++) {
             m_volumes.Add(item: volumes[index]);
             m_volumeOwners.Add(item: ((index < owners.Count) ? owners[index] : null));

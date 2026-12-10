@@ -1309,7 +1309,10 @@ Values: `brickVideo`, `advancedBrickVideo`, `deckVideo`, `deckDeviceName`, `devi
 
 | Declaration | What it does |
 |---|---|
-| `minimapPanel(id, span = 90, size = 0.3, body = 0, marks = [], top = 300)` | A HUD panel, for a 'hud' section's 'panels', showing the world from above round body 'body' (an entity index, 0 the first) in the window's top-right corner: 'span' metres across, north up, every other live body a dot and 'body' an arrow pointing the way it faces. |
+| `mapSource(width = 256, height = 256, span = 90, body = 0, marks = [], top = 300, paint = mapPaint, dots = mapDots, level = null, center = null)` | A source, for a screen or a HUD frame, of the world from above: 'width' by 'height' pixels showing 'span' metres across, north up, round body 'body' (an entity index, 0 the first) or round 'center' when one is given. |
+| `minimapPanel(id, source = mapSource(), size = 0.3)` | A HUD panel, for a 'hud' section's 'panels', showing a map in the window's top-right corner: 'source' is the map ('mapSource', a square one by default), 'size' the panel's height as a share of the window's, its width keeping it square on a 16:9 window, and 'id' the panel's. |
+
+Values: `mapPaint`, `mapDots`.
 
 ## market.puck
 
@@ -1688,6 +1691,7 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
 | `poseIn(at, turn, position, rotation = [0, 0, 0, 1])` | A pose written in the creation's frame, re-expressed in the local frame of a shape standing at 'at' turned by 'turn': the frame a paint, a volume or a riding text run parented to that shape is authored in. |
+| `turnOnto(direction)` | The turn that takes +Y onto the unit 'direction', about the level axis square to both: the turn that stands a cylinder, capsule or beam (each along its local Y) along a run. |
 | `turnByCosine(axis, c, sense)` | A turn about the unit 'axis' by the angle whose cosine is 'c', the angle's sine taking the sign 'sense'. |
 
 Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAroundCurves`.

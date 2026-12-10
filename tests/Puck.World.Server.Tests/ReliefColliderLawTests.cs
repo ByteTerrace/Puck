@@ -77,6 +77,57 @@ public sealed class ReliefColliderLawTests {
             Assert.InRange(actual: WorldDiagnosticGeometry.SignedDistance(collider: collider, point: witness), high: 0.002, low: -0.002);
         }
     }
+    // The partition's empty answer is a proof, whether relief or a soft blend carries the surface past the shapes: over a
+    // lattice across the copy's world box and a metre past it, no point the provider's composed field reads at or below
+    // zero lies in a box the partition calls empty. Boxes away from every mass are empty, so a far query skips the field
+    // solve.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APartitionCallsNoSolidPointEmpty(bool relieved) {
+        var shapes = (relieved
+            ? Masses
+            : [
+                Masses[0],
+                (Masses[1] with { Blend = SdfBlendOp.SmoothUnion, Smooth = 1.5f }),
+                (Masses[2] with { Blend = SdfBlendOp.PipeUnion, Smooth = 0.6f }),
+                (Shape(id: 3, position: new Vector3(x: 0f, y: 3f, z: 0f), scale: new Vector3(value: 1.5f), type: SdfSolidPrimitive.Sphere) with {
+                    Blend = SdfBlendOp.SmoothSubtraction, Smooth = 0.5f }),
+            ]);
+        var definition = Document(relieved: relieved, shapes: shapes);
+        var collider = Assert.Single(collection: WorldColliderSet.Build(definition: definition).DiagnosticColliders).Collider;
+        var partition = collider.Field!.Partition;
+
+        Assert.NotNull(@object: partition);
+        Assert.True(condition: WorldSolidField.TryBuild(definition: definition, built: out var field, reason: out var reason), userMessage: reason);
+
+        var box = collider.WorldBox();
+        var probe = V(x: 0.01d, y: 0.01d, z: 0.01d);
+        var (solid, empty) = (0, 0);
+
+        for (var x = (((double)box.Minimum.X) - 1d); (x <= (((double)box.Maximum.X) + 1d)); x += 0.5d) {
+            for (var y = (((double)box.Minimum.Y) - 1d); (y <= (((double)box.Maximum.Y) + 1d)); y += 0.5d) {
+                for (var z = (((double)box.Minimum.Z) - 1d); (z <= (((double)box.Maximum.Z) + 1d)); z += 0.5d) {
+                    var point = V(x: x, y: y, z: z);
+                    var region = FixedAabb.FromCenter(center: point, extent: probe);
+                    var narrowed = partition!.Narrow(collider: out _, region: in region);
+
+                    Assert.True(condition: field!.Read(position: in point, distance: out var distance, gradient: out _, material: out _),
+                        userMessage: $"the field did not answer at ({x}, {y}, {z})");
+
+                    if (distance <= FixedQ4816.Zero) {
+                        solid++;
+                        Assert.True(condition: (narrowed != FixedFieldRegion.Empty), userMessage: $"solid at ({x}, {y}, {z}) reads {(double)distance} in a box called empty");
+                    } else if (narrowed == FixedFieldRegion.Empty) {
+                        empty++;
+                    }
+                }
+            }
+        }
+
+        Assert.True(condition: (solid > 0));
+        Assert.True(condition: (empty > 0));
+    }
     [Fact]
     public void ABodyStandsTheSkinAboveTheReliefAndStaysWhereItStands() {
         var definition = Document(shapes: Masses);

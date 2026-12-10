@@ -12,7 +12,8 @@ public sealed partial class SdfMeshIrradiance {
     // Sizes the residency's lighting reservation (SdfLightingHold): the table, the hit cache and the occluded-light masks
     // at their bound (MaskBytesOf) of the layout the frame asks for, which the probe service allocates as its first
     // relight, trace and keying of that layout run, a stage of the largest batch for each batch kept on the device at once
-    // (SdfMeshProbeGpuWork.Stages), a camera sample's cache for every view and bounded medium the frame holds, and the
+    // (SdfMeshProbeGpuWork.Stages), a camera sample's cache for every origin it reads (each view, and each bounded medium
+    // the volume table holds), and the
     // trace words of the meshes the frame's static draws name, from the frame they
     // name them: before their words stand in the region, before a scene builds them, and long before the probe scenes
     // grow to hold them, so the pool counts them from the first while the bake fills the region.
@@ -20,7 +21,7 @@ public sealed partial class SdfMeshIrradiance {
     // The layouts are a ladder the hold reserves the finest it has room for from (SdfLightingHold.Reserve): the tier and
     // levels the views ask for, then the coarse volume in place of the fine one, then one level fewer at a time down to
     // the coarsest level alone, the floor. Returns the tier and levels held, which the volume lays itself out at.
-    private (SdfIndirectTier Tier, int Levels) Reserve(SdfFrame frame, int rendered, SdfLightingHold hold, SdfIndirectTier tier) {
+    private (SdfIndirectTier Tier, int Levels) Reserve(SdfFrame frame, int origins, SdfLightingHold hold, SdfIndirectTier tier) {
         var read = (((frame.IndirectLevels <= 0) || (frame.IndirectLevels >= SdfMeshIrradianceProbe.Levels)) ? SdfMeshIrradianceProbe.Levels : frame.IndirectLevels);
         var coarse = ((tier == SdfIndirectTier.High) ? SdfIndirectTier.Medium : tier);
         var count = (read + ((tier == SdfIndirectTier.High) ? 1 : 0));
@@ -32,7 +33,7 @@ public sealed partial class SdfMeshIrradiance {
         if (tier == SdfIndirectTier.High) { rungs[at++] = (coarse, read); }
         for (var levels = (read - 1); (levels >= 1); levels--) { rungs[at++] = (coarse, levels); }
 
-        var shared = checked((long)((SdfMeshProbeGpuWork.Stages * SdfMeshProbeGpuWork.BatchOutputBytes(probes: DrainBatchProbes)) + SdfMeshProbeGpuWork.CameraSampleCacheBytes(origins: (rendered + frame.Volumes.Count))));
+        var shared = checked((long)((SdfMeshProbeGpuWork.Stages * SdfMeshProbeGpuWork.BatchOutputBytes(probes: DrainBatchProbes)) + SdfMeshProbeGpuWork.CameraSampleCacheBytes(origins: origins)));
 
         for (at = 0; (at < count); at++) {
             var layout = Layout.Of(bounces: frame.IndirectBounces, levels: rungs[at].Levels, reach: 1f, tier: rungs[at].Tier, window: frame.IndirectWindow);

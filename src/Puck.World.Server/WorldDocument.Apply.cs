@@ -123,6 +123,7 @@ public sealed partial class WorldDocument {
                 Message: pointMessage,
                 Rejected: false,
                 Kind: WorldEditEchoKind.Designation,
+                Actor: principal,
                 ConnectionId: connectionId,
                 CorrelationId: correlationId
             ));
@@ -204,6 +205,7 @@ public sealed partial class WorldDocument {
             Message: message,
             Rejected: false,
             Kind: WorldEditEchoKind.Designation,
+            Actor: principal,
             ConnectionId: connectionId,
             CorrelationId: correlationId
         ));
@@ -222,6 +224,7 @@ public sealed partial class WorldDocument {
                 Rejected: true,
                 Kind: WorldEditEchoKind.Designation,
                 Denied: denied,
+                Actor: principal,
                 ConnectionId: connectionId,
                 CorrelationId: correlationId
             ));

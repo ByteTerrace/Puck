@@ -127,6 +127,10 @@ public sealed class WorldTestPatternProducer : IWorldImageProducer {
         producer: WorldImageProducerSettings.TestPatternId,
         width: width
     ) {
-        protected override void Paint(ulong tick) => Render(bgra: Pixels, height: ((int)Descriptor.Height), tick: tick, width: ((int)Descriptor.Width));
+        protected override bool Paint(ulong tick) {
+            Render(bgra: Pixels, height: ((int)Descriptor.Height), tick: tick, width: ((int)Descriptor.Width));
+
+            return true;
+        }
     }
 }

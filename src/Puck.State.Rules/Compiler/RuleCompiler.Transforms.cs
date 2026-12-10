@@ -843,6 +843,18 @@ public static partial class RuleCompiler {
 
                     break;
                 }
+            case StateTransform.BoardDistance distance:
+                resolved = ResolveBoardDistance(
+                    context: context,
+                    distance: distance,
+                    fromRow: out fromRow,
+                    reads: reads,
+                    ruleName: ruleName,
+                    sourceCost: ref sourceCost,
+                    toRow: out toRow,
+                    writes: writes
+                );
+                break;
             case StateTransform.CopyRow copy: {
                     // A live end selects one member of a family per firing (ArenaTransformBinding), and its first
                     // candidate answers the compile-time questions every member shares.
@@ -1178,6 +1190,11 @@ public static partial class RuleCompiler {
                 combine: combine,
                 context: context,
                 lefts: Ends(live: fromRow, own: combine.LeftRowOrdinal)
+            ),
+            ArenaTransform.BoardDistance distance => BoardDistanceWork(
+                context: context,
+                distance: distance,
+                goals: Ends(live: fromRow, own: distance.GoalsRowOrdinal)
             ),
             ArenaTransform.ClearEnclosed enclosed => ClearEnclosedWork(
                 context: context,

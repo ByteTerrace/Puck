@@ -673,12 +673,14 @@ bounded media, independent of the sky's two-dimensional cloud layer.
 
 Optional `parent` names a shape frame; omission uses the creation root.
 The frame and all creation-unit lengths follow placement scaling.
-`CreationCanonicalizer.ValidateVolumes` refuses invalid values and more
-than `SdfProgramBuilder.MaxVolumes` entries. The frame budget is 64 volumes
-shared by all placements and bodies, not 64 per character. World emission
-keeps the first 64 enabled entries; `world.budget` reports the submitted count.
-Stay within that budget when composing a scene. Overlapping volumes composite
-in entry-distance order; their densities are not integrated as a combined medium.
+`CreationCanonicalizer.ValidateVolumes` refuses invalid values; it refuses no
+count. Every enabled volume of every placement and body is a candidate for the
+frame's volume table of `SdfProgramBuilder.MaxVolumes` entries, shared by all of
+them (`SdfWorldTables.HeldVolumesOf`). A volume whose `intensityLane` reads zero
+or below takes no entry. Past the table's entries, the frame keeps the live
+volumes its views see nearest and does not draw the rest; `world.budget`
+prints the held, idle and dropped counts. Overlapping volumes composite in
+entry-distance order; their densities are not integrated as a combined medium.
 
 ## Sculpting: authoring creations in code (`Sculpting/`)
 

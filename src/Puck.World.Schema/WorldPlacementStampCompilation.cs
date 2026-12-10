@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.Abstractions;
 using Puck.Maths;
+using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.World.Authoring;
 
@@ -88,6 +89,54 @@ public static partial class WorldPlacementStamp {
         if (a.Length != b.Length) { return false; }
         for (var i = 0; i < a.Length; i++) { if (!a[i].Same(b[i])) { return false; } }
         return true;
+    }
+
+    // The ground fields built from one first input, most recently read first.
+    private sealed class GroundShare {
+        public readonly List<FieldEntry> Fields = [];
+    }
+    // The most fields one first input keeps. The sets of targets that begin with one placement are few; a set whose
+    // later targets keep moving would otherwise hold a field for every stamp they ever had.
+    private const int MaxSharedGrounds = 8;
+    private static readonly CodeDerivedTable<CompiledPlacementStamp, GroundShare> Grounds = new();
+
+    // The contact field of a set of ground inputs: a function of the inputs alone (each target's creation, stamp, scale
+    // and margin), so it is held against the first input's stamp for every context whose rows read the same targets at
+    // the same stamps. A section that replaces other rows (a deal, a response, a projected row) reads the field its
+    // predecessor built, with the regions walks have recorded in it, instead of building and warming it again. An
+    // evaluator answers walks from any thread, so two contexts read one freely.
+    private static SdfFieldEvaluator SharedGround(GroundInput[] inputs) {
+        if (inputs.Length == 0) { return BuildGround(inputs: inputs); }
+        var share = Grounds.GetValue(key: inputs[0].Stamp, derive: static _ => new GroundShare());
+
+        lock (share) {
+            var fields = share.Fields;
+
+            for (var index = 0; (index < fields.Count); index++) {
+                var held = fields[index];
+
+                if (!SameInputs(a: held.Inputs, b: inputs)) { continue; }
+                if (index != 0) { fields.RemoveAt(index: index); fields.Insert(index: 0, item: held); }
+                return held.Field!;
+            }
+            var field = BuildGround(inputs: inputs);
+
+            if (fields.Count == MaxSharedGrounds) { fields.RemoveAt(index: (fields.Count - 1)); }
+            fields.Insert(index: 0, item: new FieldEntry { Field = field, Inputs = inputs });
+            return field;
+        }
+    }
+    private static SdfFieldEvaluator BuildGround(GroundInput[] inputs) {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        foreach (var input in inputs) {
+            WorldSolidContact.Emit(builder: builder, document: input.Document, stamp: input.Stamp, margin: input.Margin, material: material);
+        }
+        WorldBootWork.Count(kind: WorldBootWork.SurfaceFields);
+        // Regional, recording every region on its way: a projection walks the chains near each copy it lands, and the
+        // work it does is a function of the field and the copies alone, as placement compilation needs.
+        return new SdfFieldEvaluator(program: builder.Build(), reading: SdfFieldReading.Contact, regional: true, recordsRegions: true);
     }
     // A section's context is kept for its creations and seed. A section with bound translations or lattice steps
     // (WorldPlacementFrameCompilation.HasLiveInputs) keeps it while the values those bindings read stand: the context's

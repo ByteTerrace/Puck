@@ -70,6 +70,10 @@ public sealed class TransformWorkLawTests(ITestOutputHelper output) {
             Board(name: "left", value: static _ => 1L),
             Board(name: "right", value: static _ => 1L),
             Board(name: "target", value: static _ => null),
+            // One goal at the line's far end: every other cell's distance differs from the empty value it holds.
+            Board(name: "goal", value: static cell => ((cell == (Width - 1)) ? 1L : null)),
+            // Entry costs whose declared bound takes the distance search's bucket queue.
+            Board(name: "ground", value: static _ => 1L) with { Min = 0L, Max = 9L },
             Board(name: "truth", value: static cell => (cell + 1L)),
             Board(name: "sight", value: static _ => 1L),
             Board(name: "seen", value: static _ => null, knowledge: new StateKnowledge(Source: "truth", Mask: "sight")),
@@ -240,6 +244,18 @@ public sealed class TransformWorkLawTests(ITestOutputHelper output) {
         what: "boardCombine"
     );
     [Fact]
+    public void ABoardDistanceIsAdmittedAtLeastItsWholeField() => Holds(
+        least: (2L * (Width - 1)),
+        transform: new StateTransform.BoardDistance(Row: "target", Cost: "left", Goals: "goal"),
+        what: "boardDistance heap"
+    );
+    [Fact]
+    public void ABucketedBoardDistanceIsAdmittedAtLeastItsWholeField() => Holds(
+        least: (2L * (Width - 1)),
+        transform: new StateTransform.BoardDistance(Row: "target", Cost: "ground", Goals: "goal"),
+        what: "boardDistance buckets"
+    );
+    [Fact]
     public void AMaskWriteSetIsAdmittedAtLeastEveryBitItStores() => Holds(
         least: (2L * Width),
         transform: new StateTransform.WriteSet(Row: "target", Set: "mask", Value: 1L),
@@ -399,6 +415,7 @@ public sealed class TransformWorkLawTests(ITestOutputHelper output) {
         foreach (var transform in new StateTransform[] {
             new StateTransform.SetRay(Row: "board", From: "0", Direction: Name(value: "E"), Pattern: "ones", Value: 2L),
             new StateTransform.BoardCombine(Row: "target", Operation: BoardCombineOp.Or, Left: "left", Right: "right"),
+            new StateTransform.BoardDistance(Row: "target", Cost: "left", Goals: "goal"),
             new StateTransform.Transfer(From: "deck", To: "hand", Selector: ZoneSelector.First, Count: Members),
             new StateTransform.Shuffle(Draw: "coin", Row: "deck"),
         }) {

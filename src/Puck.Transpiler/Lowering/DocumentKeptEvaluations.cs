@@ -265,6 +265,9 @@ public sealed partial class DocumentKeptEvaluations {
         Dimension,
         ArgumentDimension,
         Expansion,
+        // The program a let, or an element of one at the read's position (DocumentWritten.Path), closes into for places of
+        // a kind (NoteProgram), closed again in the declaration's scope.
+        Program,
     }
     // One read a recorded evaluation made, as it is proved again: the name, the field and position it was read for (a
     // fact read's position is the fact), the field being evaluated when it was read (which decides whether a binding
@@ -563,6 +566,44 @@ public sealed partial class DocumentKeptEvaluations {
                 kind = ((position is null) ? ReadKind.Argument : ReadKind.ArgumentAt);
             }
             Add(frame: frame, read: new Found(Field: field, Kind: kind, Name: name, Node: value.Node, Position: (position ?? selection), State: DocumentLowering.FieldState, Offset: frame.Offset));
+        }
+    }
+
+    /// <summary>Notes the program a let, or the element of it at <paramref name="path"/>, closes into, taken from its kept
+    /// closing (<see cref="DocumentWritten"/>): one of the reads of each evaluation being recorded that did not bind it,
+    /// which its proof closes again (<see cref="DocumentLowering.TryWrittenProgram"/>). The closing's own reads are its
+    /// own, never the reader's.</summary>
+    internal static void NoteProgram(string name, string path, long serial, UInt128 digest) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) {
+                frame.Tainted = true;
+                continue;
+            }
+            Add(frame: frame, read: new Found(Field: null, Kind: ReadKind.Program, Name: name, Node: digest, Position: path, State: DocumentLowering.FieldState, Offset: frame.Offset));
+        }
+    }
+    /// <summary>Gets whether an evaluation being recorded on this thread began before the binding frame stamped
+    /// <paramref name="serial"/> was made: one that made the binding itself, which a read of the binding's kept closing
+    /// cannot stand for (<see cref="NoteProgram"/>), so the binding is closed where it is read.</summary>
+    internal static bool RecordsMadeSince(long serial) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) { return true; }
+        }
+        return false;
+    }
+    // Closes a read program again where the declaration stands, as NoteProgram noted it.
+    private static bool ProveProgram(Read read, DocumentScope scope) {
+        using var state = DocumentLowering.InFieldState(state: read.State);
+        BindingProofDepth++;
+        try {
+            return DocumentLowering.TryWrittenProgram(name: read.Name, path: (string)read.Position!, program: out var program, scope: scope) &&
+                (DocumentWritten.Digest(program: program) == read.Digest);
+        } finally {
+            BindingProofDepth--;
         }
     }
 
@@ -1183,6 +1224,9 @@ public sealed partial class DocumentKeptEvaluations {
                 case ReadKind.Value or ReadKind.Argument or ReadKind.ValueAt or ReadKind.ArgumentAt:
                     if (!ProveBinding(read: read, scope: definition, body: body, budget: budget)) { return false; }
                     break;
+                case ReadKind.Program:
+                    if (!ProveProgram(read: read, scope: definition)) { return false; }
+                    break;
                 case ReadKind.Expansion: {
                         var child = (ChildExpansion)read.Position!;
                         using var state = DocumentLowering.InFieldState(state: read.State);
@@ -1305,7 +1349,7 @@ public sealed partial class DocumentKeptEvaluations {
                     position = found.Node;
                     digest = default;
                     break;
-                case ReadKind.Fact:
+                case ReadKind.Fact or ReadKind.Program:
                     digest = (UInt128)found.Node!;
                     break;
                 default:
@@ -1333,6 +1377,7 @@ public sealed partial class DocumentKeptEvaluations {
             if (read.Position is DocumentCatalog.IWrite write) { weight += write.Weight; }
             if (read.Position is ChildExpansion child) { weight += child.Weight; }
             if (read.Position is MemberPath path) { weight += (32 + (16 * path.Steps.Length)); }
+            if (read.Position is string written) { weight += (2L * written.Length); }
         }
         if (frame.Entries is not null) {
             foreach (var (pointer, _) in frame.Entries) { weight += 160L + (2L * pointer.Length); }

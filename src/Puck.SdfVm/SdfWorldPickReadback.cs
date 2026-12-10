@@ -34,11 +34,11 @@ internal sealed class SdfWorldPickReadback : IRenderGraphSlotObserver, IDisposab
 
     public ulong ReadbackBytes => m_readback.ReadbackBytes;
 
-    public void Prepare(int slot, uint width, uint height, SdfFrame frame, string visibility, SdfReprojectionView sample, long cut, SdfMeshRowStamp rowStamp) {
+    public void Prepare(int slot, uint width, uint height, SdfFrame frame, ReadOnlySpan<int> heldVolumes, string visibility, SdfReprojectionView sample, long cut, SdfMeshRowStamp rowStamp) {
         // The slot's last request was prepared but its copy never recorded: it records again, before the picker hands out
         // the next one.
         m_readback.Withdraw(slot: slot);
-        if (!m_picker.Take(cut: cut, frame: frame, height: height, readback: this, request: out var request, rowStamp: rowStamp, sample: sample, width: width)) {
+        if (!m_picker.Take(cut: cut, frame: frame, heldVolumes: heldVolumes, height: height, readback: this, request: out var request, rowStamp: rowStamp, sample: sample, width: width)) {
             return;
         }
         m_readback.Prepare(slot: slot, version: visibility, state: request,

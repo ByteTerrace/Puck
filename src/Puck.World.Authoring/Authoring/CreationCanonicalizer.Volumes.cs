@@ -9,15 +9,9 @@ public static partial class CreationCanonicalizer {
     // finite box, in-range integration steps, hex colours, and non-negative finite scalars — refused here by name so
     // a shipped creation never reaches SdfWorldTables.PackVolumes with a value the shader would clamp silently.
     private static void ValidateVolumes(CreationDocument document, CreationShapeLookup lookup, List<DocumentValidationError> errors) {
+        // No count is refused: every volume is a candidate the frame's volume table selects from.
         if (document.Volumes is not { Count: > 0 } volumes) {
             return;
-        }
-
-        if (volumes.Count > SdfProgramBuilder.MaxVolumes) {
-            errors.Add(item: new(
-                Message: $"volumes declares {volumes.Count} entries; at most {SdfProgramBuilder.MaxVolumes} are admitted.",
-                Path: "volumes"
-            ));
         }
 
         for (var index = 0; (index < volumes.Count); index++) {

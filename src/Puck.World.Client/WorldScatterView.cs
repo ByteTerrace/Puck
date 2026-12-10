@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
@@ -110,6 +111,11 @@ public sealed class WorldScatterView {
     private FixedQ4816[] m_keepRadii = [];
     // Whether the next update streams whatever the views' cells: the definition or a placement's stamp moved.
     private bool m_streamStale = true;
+    // Whether any scatter program samples a field row, and what the lattices were then compiled from (Adopt).
+    private bool m_readsFields;
+    private IReadOnlyList<WorldFieldsSection>? m_fieldRegions;
+    private IReadOnlyList<WorldFieldProgram>? m_fieldPrograms;
+    private ulong m_worldSeed;
     // Each placement's variants' templates, resolved once a lay-out (TemplatesOf).
     private ScatterTemplate?[]?[] m_templates = [];
     private JobPool? m_forkPool;
@@ -149,14 +155,20 @@ public sealed class WorldScatterView {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: resolveTemplate);
         // A frame takes the last generation only once the workers have finished it, never waiting on or running its
-        // cells: until then the cells already shown stand, and no new generation opens over the one in flight.
-        var definitionMoved = !ReferenceEquals(objA: definition, objB: m_definition);
-        var cellsMoved = JoinGeneration(wait: definitionMoved);
+        // cells: until then the cells already shown stand, and no new generation opens over the one in flight. A
+        // definition that arrives meanwhile waits its turn too, since the generation reads the lattices and the store
+        // of the definition it opened under.
+        Span<long> marks = stackalloc long[(UpdateSteps.Length + 1)];
 
-        if (definitionMoved) {
-            Reset(definition: definition);
-            cellsMoved = true;
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        var cellsMoved = JoinGeneration(wait: false);
+
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!ReferenceEquals(objA: definition, objB: m_definition)) {
+            if (m_forkOpen) { return false; }
+            cellsMoved |= Adopt(definition: definition);
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_store is not { } store) {
             if (m_copies.Count == 0) { return false; }
             foreach (var copy in m_copies) { m_spare.Push(item: copy); }
@@ -168,11 +180,16 @@ public sealed class WorldScatterView {
 
         // Restored values move the stamps of the cells whose footprints read them, which only a stream pass compares.
         m_streamStale |= SyncFields(mirror: mirror);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_viewers.Count == 0) { m_viewers.Add(item: fallbackViewer); }
         if (!m_forkOpen) {
             cellsMoved |= Stream(generator: generator, store: store);
+            marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
             cellsMoved |= OpenGeneration(jobs: jobs, store: store);
+        } else {
+            marks[4] = marks[3];
         }
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var overrideTime = (mirror is null ? default : (mirror.Tick, mirror.EngineTick));
         var overridesMoved = (!ReferenceEquals(objA: mirror, objB: m_mirror) || (m_hasTimedOverrides && (overrideTime != m_overrideTime)));
@@ -186,9 +203,16 @@ public sealed class WorldScatterView {
             m_overrideVersions[placement] = version;
         }
         m_mirror = mirror;
-        if (!cellsMoved && !overridesMoved && (templateVersion == m_laidOutTemplates) && !m_templatesMissing) { return false; }
-        return LayOut(generator: generator, mirror: mirror, resolveTemplate: resolveTemplate, templateVersion: templateVersion);
+        var changed = ((cellsMoved || overridesMoved || (templateVersion != m_laidOutTemplates) || m_templatesMissing) &&
+            LayOut(generator: generator, mirror: mirror, resolveTemplate: resolveTemplate, templateVersion: templateVersion));
+
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: UpdateSteps, source: "Puck.World.Client", tag: "[world.scatter] long update", countName: "cells", count: m_shown.Count);
+        return changed;
     }
+
+    // The steps a long update's diagnostic line names, in the order Update runs them.
+    private static readonly string[] UpdateSteps = ["join", "adopt", "fields", "stream", "generate", "lay-out"];
     /// <summary>Lays the drawn cells' copies out again over newly emitted templates, streaming nothing.</summary>
     /// <param name="resolveTemplate">Resolves a prototype id to its emitted template, or null while it has none.</param>
     /// <param name="templateVersion">The version of the emitted templates.</param>
@@ -197,7 +221,27 @@ public sealed class WorldScatterView {
         ((m_store is { } store) && (m_shown.Count > 0) &&
             LayOut(generator: store.Generator, mirror: m_mirror, resolveTemplate: resolveTemplate, templateVersion: templateVersion));
 
-    private void Reset(WorldDefinition definition) {
+    // Takes a definition in; true when the cells shown were forgotten. A definition that keeps the store keeps its
+    // generator (WorldScatterGenerator.Of answers one generator while every scatter row compiles from the same inputs
+    // at the same index), so every cell, copy and stream radius stands, and with the lattices its programs sample
+    // unchanged nothing is generated or laid out again: a document that moved other rows costs the scatter nothing.
+    private bool Adopt(WorldDefinition definition) {
+        var store = (WorldScatterGenerator.Declares(definition: definition) ? WorldScatterStore.Of(definition: definition) : null);
+        var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
+        // The lattices are compiled from the field regions, their programs and the world seed, and are read only by a
+        // program that samples a field row.
+        var fieldsStand = (!m_readsFields || (ReferenceEquals(objA: definition.FieldRegions, objB: m_fieldRegions) &&
+            ReferenceEquals(objA: definition.FieldPrograms, objB: m_fieldPrograms) && (worldSeed == m_worldSeed)));
+
+        if ((store is null) || !ReferenceEquals(objA: store, objB: m_store) || !fieldsStand) {
+            Reset(definition: definition, store: store, worldSeed: worldSeed);
+            return true;
+        }
+        m_definition = definition;
+        BindOverrides(definition: definition, generator: store.Generator);
+        return false;
+    }
+    private void Reset(WorldDefinition definition, WorldScatterStore? store, ulong worldSeed) {
         m_definition = definition;
         m_mirror = null;
         // The copies stand until the next lay-out vacates the cells this forgets, so Update reports their change.
@@ -209,42 +253,55 @@ public sealed class WorldScatterView {
         m_missing = false;
         m_templatesMissing = false;
         m_hasTimedOverrides = false;
-        if (!WorldScatterGenerator.Declares(definition: definition)) {
-            m_store = null;
-            m_fields = WorldScatterFields.None;
-            m_lattices = [];
-            return;
-        }
-        var store = WorldScatterStore.Of(definition: definition);
+        m_readsFields = false;
+        m_fieldRegions = null;
+        m_fieldPrograms = null;
+        m_worldSeed = worldSeed;
+        m_store = store;
+        m_fields = WorldScatterFields.None;
+        m_lattices = [];
+        if (store is null) { return; }
         var generator = store.Generator;
-        var lattices = WorldScatterFields.Lattices(definition: definition);
         var reads = new HashSet<(string? Region, string Row)>();
 
         foreach (var placement in generator.Placements) {
             if (generator.Placement(placement: placement).Scatter?.Program is not { } program) { continue; }
             foreach (var field in SdfSpatialProgram.Of(definition: program).Fields) { reads.Add(item: SdfSpatialProgram.SplitField(field: field)); }
         }
+        // Programs that sample no field row read no lattice, so none is compiled for them.
+        if (reads.Count > 0) {
+            var lattices = WorldScatterFields.Lattices(definition: definition);
 
-        m_store = store;
-        m_lattices = new DeliveredLattice[lattices.Length];
-        for (var index = 0; (index < lattices.Length); index++) {
-            m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index], reads: reads);
+            m_readsFields = true;
+            m_fieldRegions = definition.FieldRegions;
+            m_fieldPrograms = definition.FieldPrograms;
+            m_lattices = new DeliveredLattice[lattices.Length];
+            for (var index = 0; (index < lattices.Length); index++) {
+                m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index], reads: reads);
+            }
+            m_fields = new WorldScatterFields(regions: lattices);
         }
-        m_fields = new WorldScatterFields(regions: lattices);
         m_overrideVersions = new ulong[definition.Placements.Count];
         m_streamRadii = new FixedQ4816[definition.Placements.Count];
         m_keepRadii = new FixedQ4816[definition.Placements.Count];
         foreach (var placement in generator.Placements) {
             var scatter = generator.Placement(placement: placement).Scatter!;
-
-            if ((generator.StateTable(placement: placement) is { } rowName) &&
-                (WorldDefinitionRows.FindStateRow(name: rowName, rows: definition.State) is { } row)) {
-                m_hasTimedOverrides |= ArenaLayout.HasTraits(row: row);
-            }
             var reach = scatter.StreamReach();
 
             m_streamRadii[placement] = FixedQ4816.FromDouble(value: reach);
             m_keepRadii[placement] = FixedQ4816.FromDouble(value: (reach + scatter.CellSize));
+        }
+        BindOverrides(definition: definition, generator: generator);
+    }
+    // Reads from a definition's state rows whether any override row carries time traits, which move an override
+    // without moving its row's version.
+    private void BindOverrides(WorldDefinition definition, WorldScatterGenerator generator) {
+        m_hasTimedOverrides = false;
+        foreach (var placement in generator.Placements) {
+            if ((generator.StateTable(placement: placement) is { } rowName) &&
+                (WorldDefinitionRows.FindStateRow(name: rowName, rows: definition.State) is { } row)) {
+                m_hasTimedOverrides |= ArenaLayout.HasTraits(row: row);
+            }
         }
     }
     // Restores every lattice one of whose delivered rows moved since it was last restored; true when any did. Runs only

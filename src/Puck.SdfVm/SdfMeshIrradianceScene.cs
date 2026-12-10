@@ -293,6 +293,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             var draw = draws[index];
 
             if (!draw.IsStatic) { continue; }
+
             statics++;
 
             var key = GeometryKey.Of(error: traceError, mesh: draw.Mesh);
@@ -314,7 +315,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             pending.Add(item: (key, draw.Mesh));
         }
 
-        var built = new Geometry[pending.Count];
+        var built = new Geometry?[pending.Count];
 
         var workspace = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.scene-build", memoryClass: MemoryClass.Workspace);
         var content = new Content();
@@ -326,9 +327,14 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             var trianglesBuilt = 0L;
 
             for (var index = 0; (index < pending.Count); index++) {
-                geometries[pending[index].Key] = built[index];
-                trianglesBuilt += built[index].Count;
-                Geometry.Share(key: pending[index].Key, geometry: built[index]);
+                // A mesh that read as nothing has no geometry: its key leaves the scene and its draws with it.
+                if (built[index] is not { } geometry) {
+                    _ = geometries.Remove(key: pending[index].Key);
+                    continue;
+                }
+                geometries[pending[index].Key] = geometry;
+                trianglesBuilt += geometry.Count;
+                Geometry.Share(key: pending[index].Key, geometry: geometry);
             }
 
             // The scene's draws go straight into the array it keeps, rented at the static draws' count.
@@ -340,7 +346,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
                 if (!draw.IsStatic) { continue; }
 
-                var geometry = geometries[GeometryKey.Of(error: traceError, mesh: draw.Mesh)];
+                // A draw whose mesh read as nothing when its geometry was built has none, and is left out.
+                if (!geometries.TryGetValue(key: GeometryKey.Of(error: traceError, mesh: draw.Mesh), value: out var geometry)) { continue; }
 
                 if (Instance.TryCreate(draw: in draw, geometry: geometry, instance: out var instance)) {
                     content.Instances[content.InstanceCount++] = instance;
@@ -994,19 +1001,28 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             using var held = Mesh.Hold();
             Corner(e1: out e1, e2: out e2, indices: held.LevelIndices(Level).Span, positions: held.Positions.Span, triangle: Triangles[index], v0: out v0);
         }
-        public static Geometry Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, IAllocator? allocator) {
+        // Null when the mesh's traced level reads as nothing: a level the collapse emptied, or a mesh whose store could
+        // not restore its planes (SdfMesh.Lost), which reads empty through its hold and whose group bakes again. Such a
+        // mesh occludes nothing in this build, and the scene leaves its draws out.
+        public static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, IAllocator? allocator) {
             var storage = MemoryAccount.Shared.CreateOwner(name: "sdf.mesh-gi.trace-scene", memoryClass: MemoryClass.Elastic);
             var copies = new RentedScope(owner: storage, allocator: allocator);
+            Geometry? geometry;
 
-            try { return Build(key, mesh, workspace, storage, copies); }
+            try { geometry = Build(key, mesh, workspace, storage, copies); }
             catch {
                 copies.Dispose();
                 ReleaseStorage(storage);
                 throw;
             }
+            if (geometry is null) {
+                copies.Dispose();
+                ReleaseStorage(storage);
+            }
+            return geometry;
         }
 
-        private static Geometry Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, MemoryAccount.Owner storage, RentedScope copies) {
+        private static Geometry? Build(GeometryKey key, SdfMesh mesh, MemoryAccount.Owner workspace, MemoryAccount.Owner storage, RentedScope copies) {
             var level = key.Level;
             var first = 0;
 
@@ -1019,6 +1035,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             var compact = held.Positions;
             var traced = held.LevelIndices(level);
             var count = (traced.Length / 3);
+
+            if (count == 0) { return null; }
+
             var chunks = count.CeilingDivide(divisor: ParallelPrimitives);
             var pieces = new Pieces?[chunks];
 

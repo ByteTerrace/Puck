@@ -91,8 +91,31 @@ public sealed partial class SdfMeshPathBake {
     private GateScope EnterGate(SdfMeshBakeReport.Gate site) {
         var asked = Stopwatch.GetTimestamp();
         var scope = m_gate.EnterScope();
+        var waited = (Stopwatch.GetTimestamp() - asked);
 
-        return new GateScope(owner: this, scope: scope, site: site, waited: (Stopwatch.GetTimestamp() - asked));
+        if ((waited >= LongGateWait) && (m_gateDepth == 0)) { NoteGateWait(asked: asked, site: site, waited: waited); }
+        return new GateScope(owner: this, scope: scope, site: site, waited: waited);
+    }
+
+    // The outermost holds of the gate most lately released, each with the site it ended at, its thread and its span.
+    // A hold writes its own as it leaves and an entry that waited reads them as it enters, both under the gate, so a
+    // long wait names the holds it stood behind.
+    private readonly (SdfMeshBakeReport.Gate Site, string Thread, long Began, long Ended)[] m_gateHolds = new (SdfMeshBakeReport.Gate, string, long, long)[8];
+    private int m_gateHoldNext;
+    private long m_gateHeldSince;
+    private static readonly long LongGateWait = (Stopwatch.Frequency / 100L);
+
+    private void NoteGateWait(SdfMeshBakeReport.Gate site, long asked, long waited) {
+        var line = new System.Text.StringBuilder(value: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"[sdf.bake] long gate wait {Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: waited).TotalMilliseconds:0.0}ms at={site} on={(Thread.CurrentThread.Name ?? "unnamed")} behind"));
+
+        for (var back = 1; (back <= m_gateHolds.Length); back++) {
+            var hold = m_gateHolds[(((m_gateHoldNext - back) % m_gateHolds.Length) + m_gateHolds.Length) % m_gateHolds.Length];
+
+            if ((hold.Thread is null) || (hold.Ended < asked)) { break; }
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" {hold.Site}/{hold.Thread}/{Stopwatch.GetElapsedTime(startingTimestamp: hold.Began, endingTimestamp: hold.Ended).TotalMilliseconds:0.0}");
+        }
+        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: line.ToString());
     }
 
     // A hold of the bake's gate, which counts its wait and hold into the bake's accounts as it leaves the gate.
@@ -111,7 +134,7 @@ public sealed partial class SdfMeshPathBake {
             m_entered = Stopwatch.GetTimestamp();
             m_nested = owner.m_accounts.GateNestedTicks;
             Waited = waited;
-            owner.m_gateDepth++;
+            if (owner.m_gateDepth++ == 0) { owner.m_gateHeldSince = m_entered; }
             SdfMeshBakeReport.GateEntered();
         }
 
@@ -132,6 +155,10 @@ public sealed partial class SdfMeshPathBake {
             // section that holds the gate may still be rebuilding the group list.
             if (--m_owner.m_gateDepth == 0) { m_owner.SettleCompletion(); }
             m_owner.PublishOwing();
+            if (m_owner.m_gateDepth == 0) {
+                m_owner.m_gateHolds[m_owner.m_gateHoldNext] = (m_site, (Thread.CurrentThread.Name ?? "unnamed"), m_owner.m_gateHeldSince, Stopwatch.GetTimestamp());
+                m_owner.m_gateHoldNext = ((m_owner.m_gateHoldNext + 1) % m_owner.m_gateHolds.Length);
+            }
             m_scope.Dispose();
             SdfMeshBakeReport.GateLeft();
         }

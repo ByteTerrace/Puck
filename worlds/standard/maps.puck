@@ -1,29 +1,73 @@
-// Maps of the world from above, a library: the minimap, a HUD panel over the `worldMap` producer, the map `puck map` and
-// `world.map` draw. It emits no document.
+// Maps of the world from above, a library: the `worldMap` producer's source for a screen or a HUD frame, the minimap
+// panel over it, and the standard's choices for how a map looks. It emits no document.
+//
+// The engine's producer paints a neutral grey relief and marks every live body with a white dot; everything a map
+// looks like is authored in the producer's settings (the engine's `WorldMapSettings`; reference/cli's `puck map`
+// draws a world in the same paint):
+//
+//   paint   the ground: a colour ramp by height (`ramp`, in shares of the heights drawn, or in metres with `metres`),
+//           the colour steep ground leans to (`steep`, `steepShare`), the colour where no ground answers (`void`),
+//           contour lines (`contour` metres apart, 0 for the engine's own spacing, negative for none; `contourShare`)
+//           and how strongly slopes are shaded (`relief`).
+//   dots    the bodies: `colors`, `radius` in image pixels, and optionally `row`, a state row keyed by body index
+//           whose number picks each body's colour (1 the first) and leaves a body off the map at zero. `viewer` marks
+//           the map's own body with an "arrow" or with "none".
+//   level   a flood: ground below the height a state reference gives (`source`) is drawn in `color`, by `share`.
+//   center  a fixed [x, z] centre, for a map of a whole place; without one the map follows its body.
 
-// A HUD panel, for a `hud` section's `panels`, showing the world from above round body `body` (an entity index, 0 the
-// first) in the window's top-right corner: `span` metres across, north up, every other live body a dot and `body` an
-// arrow pointing the way it faces. `size` is the panel's height as a share of the window's; its width keeps it square on
-// a 16:9 window. `marks` adds any of "spawns", "placements" and "routes" over the ground; `top` is the height the
-// ground is read below, so a world of rooms under roofs maps its floors with a top under the roofs. Only the ground
-// round the body is derived, as it moves; ground not derived yet shows dark and fills in nearest the body first. `id` is
-// the panel's.
-function minimapPanel(id, span = 90, size = 0.3, body = 0, marks = [], top = 300) = {
+// The standard's ground: green low ground through a dry yellow-green to pale sand on the heights, steep ground leaning
+// to a blue-grey, and a dark plum where nothing has been derived yet.
+let mapPaint = {
+  ramp [
+    { at: 0, color: "#3E6B48" }
+    { at: 0.5, color: "#A7B46A" }
+    { at: 1, color: "#E8DDBF" }
+  ]
+  steep: "#6E6A78"
+  steepShare: 0.75
+  void: "#1A1620"
+}
+// The standard's dots: every live body in one bright magenta that no ground of the standard's paint comes near.
+let mapDots = { colors ["#E040E0"], radius: 3 }
+
+// A source, for a screen or a HUD frame, of the world from above: `width` by `height` pixels showing `span` metres
+// across, north up, round body `body` (an entity index, 0 the first) or round `center` when one is given. `marks` adds
+// any of "spawns", "placements" and "routes" over the ground; `top` is the height the ground is read below, so a world
+// of rooms under roofs maps its floors with a top under the roofs. Only the ground the image shows is derived, as its
+// centre moves; ground not derived yet shows the paint's void colour and fills in nearest the centre first.
+function mapSource(
+  width = 256,
+  height = 256,
+  span = 90,
+  body = 0,
+  marks = [],
+  top = 300,
+  paint = mapPaint,
+  dots = mapDots,
+  level = null,
+  center = null
+) = let settings = {
+  width: width
+  height: height
+  span: span
+  body: body
+  marks: marks
+  top: top
+  paint: paint
+  dots: dots
+} in
+let flooded = (level == null) ? settings : settings with { level: level } in
+producer(id: "worldMap", settings: (center == null) ? flooded : flooded with { center: center })
+
+// A HUD panel, for a `hud` section's `panels`, showing a map in the window's top-right corner: `source` is the map
+// (`mapSource`, a square one by default), `size` the panel's height as a share of the window's, its width keeping it
+// square on a 16:9 window, and `id` the panel's.
+function minimapPanel(id, source = mapSource(), size = 0.3) = {
   id: id
   rect { x: (0.98 - ((size * 9) / 16)), y: 0.04, width: ((size * 9) / 16), height: size }
   layer: Over
   style: Panel
   elements [
-    {
-      id: "map"
-      kind: Frame
-      rect { x: 0, y: 0, width: 1, height: 1 }
-      style: Primary
-      source: producer(
-        id: "worldMap",
-        settings: { width: 256, height: 256, span: span, body: body, marks: marks, top: top }
-      )
-      radius: 8
-    }
+    { id: "map", kind: Frame, rect { x: 0, y: 0, width: 1, height: 1 }, style: Primary, source: source, radius: 8 }
   ]
 }

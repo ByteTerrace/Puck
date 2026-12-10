@@ -88,7 +88,7 @@ public static class MapCommand {
                 cameras: cameras,
                 definition: definition,
                 field: queryField,
-                request: new WorldMapRequest(Field: field, MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Pixels: pixels, Scatter: scatter, Workers: Environment.ProcessorCount)
+                request: new WorldMapRequest(Field: field, MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Paint: WorldMapProducer.PaintIn(definition: definition), Pixels: pixels, Scatter: scatter, Workers: Environment.ProcessorCount)
             );
         } catch (ArgumentException exception) {
             Console.Error.WriteLine(value: $"map: {exception}");

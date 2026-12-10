@@ -313,6 +313,177 @@ the full text):
   before admission, and a `lease quiet` that cannot hold an MCP-started
   World) are proper-fix work.
 
+**The strategy worlds.** The Steam Machine builds `worlds/hearthlight` (a hex
+turn-based game) and `worlds/ambertide` (a real-time strategy game on a tidal
+shore), each in `.puck` alone; each world's README says how it plays and what
+is open in it.
+
+Where Ambertide stands: a CPU skirmish plays to a winner at 30 Hz, and the
+work in hand is the frame stall at a change of the program, the second item
+below, whose last paragraph names the next step and how to read it again.
+The engine changes made for it (a scatter generator that stands across
+documents, a ground field shared across placement contexts, a kept floor
+drawn at its offset after an adoption, the bake's done line written off its
+gate, a program delta that leads from the programs before it) have run in
+Ambertide and the scatter lab alone: the gallery root and a Direct3D 12
+boot have not. Two questions wait on the owner: whether the Survey's
+machines move further toward the Moth suit's look, and whether a match
+should be shorter (seed 3 runs about twenty minutes).
+
+Ambertide's engine hand-backs, each met while building it:
+
+- **Frame time.** Ambertide reads about 20 ms a frame mid-match on the Steam
+  Machine at 1920×1080, windowed Vulkan, the authority in process, under the
+  quiet lease (`host.frames`: average 20.3, median 20.0, 99th percentile
+  26.0 ms over 600 frames; 16.5 ms of each is the wait on the GPU and 2.9 ms
+  the frame thread's work). The window was stamped partial (a tier still
+  baking) and the world carries no benchmark route, so it is a reading, not a
+  verdict; it wants a route. Settled and quiet, `world.gpu-timing` gives
+  views 4.7 to 7.4 ms (probes 1.2, reflections 1.0 to 1.2, filter 1.4),
+  surface 3.5 to 3.8, resolve 1.6, mesh 1.2 and composite 0.7.
+- **A change of the program stalls the frame.** A structure that rises or
+  falls in Ambertide switches its body's look (`tideDownRig`'s selector,
+  `worlds/ambertide/rules.puck`), the stamp pool admits or releases that
+  look's form (`WorldCreationInstances.ReconcileBodies`), every slot and
+  instance after it moves, and the composition builds its program again: 76
+  times by tick 11,700 of `tide.match 7 normal normal`. Each costs the frame
+  thread 50 to 95 ms on the Steam Machine (quiet lease, 1920×1080, windowed
+  Vulkan, the authority in process). Windows with a fight in them read a
+  99th percentile of 25 to 51 ms, a worst frame of 54 to 71 ms and 2 to 7
+  missed refreshes in 600 frames; windows without one read 24 to 26 ms.
+  The parts of one change, each the same whatever the change touched:
+  - 16 ms on average (33 at most) staging every instance row, in each of
+    two frames (`[sdf.pack] long meshes` with 22,000 then 11,000 records
+    changed). The rows do change: a row's identity is its instance's
+    index in the program (`SdfMeshRows.Owner`) and its frame slot, both
+    positional, and the pool emits its rigid templates, which the scatter
+    copies' rows name, after its articulated bodies
+    (`WorldCreationInstances.DynamicSlotCount`), so one form coming or
+    going moves every template's instance and slot.
+  - 19 ms dressing (`[sdf.dress] long`), of which `Restart` is 10 to 38
+    (its plan 3 to 17) and the walk of every group 8
+    (`SdfMeshPathBake.TouchAll`).
+  - 14 ms on average emitting the program on the frame thread
+    (`SdfCompositionFrameSource.PrepareCapture`). Ambertide's program is
+    4.3 million words for 690 instances.
+  - A collection of 9 to 14 ms over 10 to 13 MB allocated in the frame.
+  Two directions stay open. Fewer changes: a selector cannot keep the look
+  it replaces resident (`WorldRowSelector.Resident` names looks resident
+  beside each other, not "the look this body wore", so Ambertide's
+  `resident ["tide-none"]` keeps nothing). Cheaper changes: the rigid
+  templates take their instances and slots before the articulated bodies,
+  so a body's change moves only the bodies after it, and the emit and the
+  plan take the difference between two programs.
+  The next step is the templates' order: `WorldRigidAssets` takes the
+  first slots and instances of the pool and the articulated registrations
+  follow (`WorldCreationInstances.RootSlotOffset`, `DynamicSlotCount`,
+  `Emit` and every reader of the pool's slot base), and it is done when
+  `[sdf.pack] long meshes` reports only the rows of the bodies after the
+  changed one in place of 22,000, with the gallery's bodies still drawn
+  (`world.patrol`).
+  To read it again: boot `worlds/ambertide/ambertide.puck` windowed on
+  Vulkan at 1920×1080 for measurement and paused, `world.wait bakes`,
+  `tide.match 7 normal normal`, `world.rate resume`, then `world.wait until`
+  ticks 9,330, 9,920, 10,510 and 11,100 with `host.frames` after each. The
+  World's stderr log carries the rest: each `[sdf.mesh-bake] start` is one
+  change of the program, and the `long` lines around it name its steps
+  (`[sdf.capture]`, `[sdf.dress]`, `[sdf.bake] long restart` and
+  `long gate wait`, `[sdf.pack] long begin`, `long program` and
+  `long meshes`). No console write switches a structure's look
+  (`tideStructureDown` is an ephemeral register `body.register` cannot
+  hold), so the match is the trigger.
+- **An edit to the bake's sources bakes a world again.** A change to
+  `SdfMeshPathBake`'s own files moves the bake's code identity, and
+  Ambertide then bakes for three to four minutes from an empty store on the
+  Steam Machine before a match can be read, against the minute the
+  iteration bar asks of the debug world. An edit to `SdfMeshBakeReport`,
+  `SdfWorldResidency` or `SdfWorldTables.ProgramUpload` leaves the store
+  warm. Boot paused and wait for the bake before starting a match: a match
+  that runs during it restarts the bake at every change of the program.
+- **A walker beside relieved rock.** A body apart from every piece of a
+  field collider is proved clear without a solve (`FixedFieldPartition`), and
+  Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a
+  tick for seven to twenty walkers (0.7 ms an advance on its relieved
+  ground, 85 field samples each). A body that does stand in contact reach of
+  a relieved piece still pays the whole solve: one gleaner passing 0.3 m
+  from four columns of a 288-column creation spends 383 field samples and
+  4.6 unproved queries an advance, each sample walking about 120
+  instructions of its region's tape. It is the cost
+  [collision versus drawn mesh](#collision-versus-drawn-mesh) carries for
+  relieved ground, met from the side.
+- **A pattern law fails.**
+  `WorldPatternLawTests.ASortedHandReadsItsAttributeWordAndAStraightMatchesOnlyAfterSorting`
+  (`tests/Puck.World.Server.Tests/WorldPatternLawTests.cs:452`) expects no
+  straight before the hand is sorted and finds one. The rest of the server
+  suite passes (2,661 of 2,664, two skipped). Cause unread.
+- **Mesh memory.** A running match holds about 940 MB in the mesh region for
+  some 8,900 draws (`world.budget`, read at tick 7,600 on the Steam Machine
+  beside a settled timing window), with 4,600 moving slots:
+  every entity of both courts is resident at the detail the play camera asks,
+  the parked reserve included. A strategy view never stands closer than twelve
+  metres, so the detail a body's distance asks for should bound what is
+  resident.
+- **A dealt lattice's children stand at the placement's height.** A `deal`
+  over a `lattice` region gives every child Y zero (`WorldDistribution`), with
+  no authored option to stand each on the ground under it, so Ambertide's
+  amber clusters are sunk and thickened to cover 12 cm of relief instead of
+  following it. Nor can a dealt child be turned by its slot, so every cell of
+  one richness is the same cluster facing the same way.
+- **A feed whose image did not change still uploads it.**
+  `WorldBgraUploadFeed.Write` copies its pixels to the region and stamps a new
+  sequence every frame, whether or not `Paint` changed them, since
+  `FrameRender` has no outcome that says the image was kept. A still
+  256-pixel minimap copies 262 kB a frame and is converted again.
+- **A map's viewer mark and its light are the engine's.** The ring's colour
+  and size and the heading line's length (`WorldMapProducer`'s feed) and the
+  relief light's direction (`WorldMap.Light`) have no authored surface; `dots`
+  and `paint` would carry them. The paint also spells two choices as
+  sentinels: `contour: -1` for no contours, and `metres: true` beside a ramp of
+  bare numbers.
+- **`WorldEditEcho.Actor` is optional**, so an echo that answers a principal's
+  act can leave it unnamed, as the designation echoes did.
+- **`BoardQueries` relaxes a board three ways.** `PathCost` (one source to one
+  target) and `HeapDistances` (a field from goals) are both binary-heap
+  searches over one topology, and `BucketDistances` a third with a bucket
+  queue private to it; a path's cost is the field from its target read at its
+  source, stopped early, so one kernel with the frontier chosen by the cost
+  ceiling answers all three, and the bucket queue belongs beside `BinaryHeap`
+  in `Puck.Maths`.
+- **From a review of the session's engine changes, not yet checked against the
+  code:** `boardDistance` searches on every firing whether or not its rows
+  changed; `BoardNeighbourQuery` carries two prices; the compiler's let memo
+  (`DocumentWritten`) spells `MemberPath` a second time; and a held volume's
+  table entry moves as its neighbours come and go
+  (`SdfWorldTables.SelectVolumes` packs in candidate order), which matters
+  only if anything keeps history by entry.
+- **Seams in a sculpted ground.** `shore-ground` shows straight steps where
+  slabs of different detail meet (a pool's rim and a shoal's edge on the
+  south-east flats), which persist once the bakes settle.
+- **An articulated look removed without a transition** plays no leave and no
+  arrive (`WorldCreationInstances.Transitions`): only the rigid path keeps a
+  remnant. Ambertide switches a fallen unit to a wreck look first to get one.
+- **A placement attached to a body never showed its `respond` prototype**
+  (Ambertide's first pick ring: `attach` to an inhabited placement, `respond`
+  on a state cell). The ring moved into the unit's look; the cause is unread.
+- **A cel material on a single-box dealt variant** draws with its neighbour's
+  material; a plain material draws right.
+- **A superellipsoid exponent outside 2 to 8** is refused with no source
+  location.
+- **`designate` refuses a `cell:row:$each` key**, so a rule cannot aim a body
+  at a cell without computing the cell's point itself.
+- **An inverse board's writes are under-priced** (`WriteEffect.Cost` charges
+  no recompute) and adding or removing a token rebuilds the whole board
+  (`StateArena.RecomputeMembership`).
+- **`ProjectionLawTests.AShippedSourceProjects("hearthlight/hearthlight.puck")`**
+  fails (`rules[12]/locals[1]/expression/instructions[0]/name: kinds differ`).
+- **`LspAttributionAndAuthoringTests.CompletionOffersAuthorLetsTemplatesAndImportAliases`**
+  fails on Linux, alone as in the suite: completion in a document at
+  `file:///probe.puck` that imports a module answers `textDocument/completion
+  failed: The value cannot be an empty string or composed entirely of
+  whitespace. (Parameter 'directory')`, and its diagnosis logs the same. A
+  document at the root of the file system reaches a `directory` argument
+  empty; the throwing site is unread.
+
 **The official world.** `worlds/official` stands alone on the gallery's set
 and composes the gallery package's modules by import
 (`worlds/gallery/building/root.puck`'s `galleryStand`, as the gallery's own

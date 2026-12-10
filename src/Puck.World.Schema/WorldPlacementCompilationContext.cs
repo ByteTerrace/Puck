@@ -1,8 +1,6 @@
 using System.Collections;
-using System.Numerics;
 using Puck.Abstractions;
 using Puck.Maths;
-using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.World.Authoring;
 
@@ -45,8 +43,7 @@ public static partial class WorldPlacementStamp {
         // bound value, so they always carry. A holding-only replacement also carries frames and stamps, each to the row
         // that replaced its row; a move of the section's bound values (moved) resolves the frames again and derives
         // each stamp again through the per-row stamp table, which keeps a stamp whose frame did not move. Ground fields
-        // are not carried: they are only read when a stamp derives again, and an evaluator is not shared between two
-        // contexts' gates.
+        // are not carried here: a context finds the field its inputs already built on its first read (SharedGround).
         private CompilationContext(CompilationContext previous, WorldPlacementsSection section, IReadOnlyDictionary<WorldPlacement, WorldPlacement> replaced, bool moved) {
             m_seed = previous.m_seed; m_revision = previous.m_revision;
             // A holding mask moves no frame, so a holding-only successor starts from the frames resolved before.
@@ -227,16 +224,8 @@ public static partial class WorldPlacementStamp {
         private SdfFieldEvaluator GroundField(WorldPlacementSurface surface, GroundInput[] inputs) {
             if (!m_fields.TryGetValue(key: surface.Targets, value: out var entry)) { entry = new FieldEntry(); m_fields.Add(key: surface.Targets, value: entry); }
             if ((entry.Field is { } field) && SameInputs(a: entry.Inputs, b: inputs)) { return field; }
-            var builder = new SdfProgramBuilder();
-            var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
-
-            foreach (var input in inputs) {
-                WorldSolidContact.Emit(builder: builder, document: input.Document, stamp: input.Stamp, margin: input.Margin, material: material);
-            }
-            // Regional, recording every region on its way: a projection walks the chains near each copy it lands, and the
-            // work it does is a function of the field and the copies alone, as placement compilation needs.
-            field = new SdfFieldEvaluator(program: builder.Build(), reading: SdfFieldReading.Contact, regional: true, recordsRegions: true); entry.Inputs = inputs; entry.Field = field;
-            WorldBootWork.Count(kind: WorldBootWork.SurfaceFields); return field;
+            field = SharedGround(inputs: inputs); entry.Inputs = inputs; entry.Field = field;
+            return field;
         }
         // The ground field a row's surface policy projects onto, compiled once per set of target stamps; null when the row
         // has no valid descriptor or no target emits contact.

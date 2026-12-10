@@ -867,7 +867,9 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <summary>Gets the copy each of <see cref="RigidVolumes"/> stands for, index for index.</summary>
     public IReadOnlyList<object?> RigidVolumeOwners => Rigid.VolumeOwners;
 
-    // Volumes follow the root or motion owner with the authored parent frame composed in. Overflow refuses by name.
+    // Volumes follow the root or motion owner with the authored parent frame composed in. Every one is a candidate: the
+    // residency's volume table holds the ones whose lane is up and the views see nearest (SdfWorldTables.HeldVolumesOf),
+    // reading the lanes each frame, so a lane crossing zero rebuilds nothing here.
     private void AppendVolumes(Registration live, CreationDocument document, float placementScale, int rootSlot, bool[]? hidden) {
         if (document.Volumes is not { Count: > 0 } volumes) {
             return;
@@ -877,7 +879,6 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         for (var position = 0; (position < volumes.Count); position++) {
             if (!WorldShapeIsolation.TryAdmitVolume(
                 creation: document,
-                emitted: m_volumes.Count,
                 hidden: hidden,
                 parentIndex: out var parentIndex,
                 position: position,

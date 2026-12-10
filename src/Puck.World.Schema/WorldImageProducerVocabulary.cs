@@ -323,6 +323,75 @@ public static class WorldImageProducerVocabulary {
                     errors.Add(item: $"{path}.marks names '{mark}', which is none of {string.Join(separator: ", ", values: WorldMapSettings.MarkNames)}.");
                 }
             }
+            if ((settings.Center is { } center) && ((center.Count != 2) || !float.IsFinite(f: center[0]) || !float.IsFinite(f: center[1]))) {
+                errors.Add(item: $"{path}.center must be [x, z], two finite numbers in metres.");
+            }
+            if (settings.Paint is { } paint) { CheckPaint(errors: errors, paint: paint, path: $"{path}.paint"); }
+            if (settings.Dots is { } dots) {
+                if (dots.Row is { Length: 0 }) {
+                    errors.Add(item: $"{path}.dots.row must name a state row keyed by body index, or be left out.");
+                } else if (dots.Row is { } row) {
+                    CheckNumberRow(definition: definition, errors: errors, path: $"{path}.dots.row", reference: row, row: row);
+                }
+                if ((dots.Colors is { } colors) && ((colors.Count == 0) || (colors.Count > WorldMapDots.MaxColors))) {
+                    errors.Add(item: $"{path}.dots.colors must hold 1 to {WorldMapDots.MaxColors} colours.");
+                }
+                foreach (var color in (dots.Colors ?? [])) { CheckColor(color: color, errors: errors, path: $"{path}.dots.colors"); }
+                if (!float.IsFinite(f: dots.Radius) || (dots.Radius <= 0f) || (dots.Radius > 16f)) {
+                    errors.Add(item: $"{path}.dots.radius {dots.Radius} must be a radius in image pixels within (0, 16].");
+                }
+                if ((dots.Viewer != WorldMapDots.Arrow) && (dots.Viewer != WorldMapDots.None)) {
+                    errors.Add(item: $"{path}.dots.viewer '{dots.Viewer}' is neither '{WorldMapDots.Arrow}' nor '{WorldMapDots.None}'.");
+                }
+            }
+            if (settings.Level is { } level) {
+                if (!StateBinding.TryParse(binding: out var source, token: level.Source)) {
+                    errors.Add(item: $"{path}.level.source '{level.Source}' is not a state reference of the form state.<row>[.<key>].");
+                } else {
+                    CheckNumberRow(definition: definition, errors: errors, path: $"{path}.level.source", reference: level.Source, row: source.Row);
+                }
+                CheckColor(color: level.Color, errors: errors, path: $"{path}.level.color");
+                CheckShare(errors: errors, path: $"{path}.level.share", share: level.Share);
+            }
+        }
+        private static void CheckPaint(WorldMapPaint paint, string path, List<string> errors) {
+            if (paint.Ramp is { } ramp) {
+                if ((ramp.Count < 2) || (ramp.Count > WorldMapPaint.MaxStops)) {
+                    errors.Add(item: $"{path}.ramp must hold 2 to {WorldMapPaint.MaxStops} stops.");
+                }
+                for (var index = 0; (index < ramp.Count); index++) {
+                    CheckColor(color: ramp[index].Color, errors: errors, path: $"{path}.ramp[{index}].color");
+                    if (!float.IsFinite(f: ramp[index].At) || ((index > 0) && !(ramp[index].At > ramp[(index - 1)].At))) {
+                        errors.Add(item: $"{path}.ramp[{index}].at {ramp[index].At} must be finite and above the stop before it.");
+                    }
+                    if (!paint.Metres && ((ramp[index].At < 0f) || (ramp[index].At > 1f))) {
+                        errors.Add(item: $"{path}.ramp[{index}].at {ramp[index].At} must be a share within [0, 1]; set metres to place stops by height.");
+                    }
+                }
+            }
+            if (paint.Steep is { } steep) { CheckColor(color: steep, errors: errors, path: $"{path}.steep"); }
+            if (paint.Void is { } empty) { CheckColor(color: empty, errors: errors, path: $"{path}.void"); }
+            CheckShare(errors: errors, path: $"{path}.steepShare", share: paint.SteepShare);
+            CheckShare(errors: errors, path: $"{path}.contourShare", share: paint.ContourShare);
+            CheckShare(errors: errors, path: $"{path}.relief", share: paint.Relief);
+            if (!float.IsFinite(f: paint.Contour)) { errors.Add(item: $"{path}.contour must be a finite height in metres."); }
+        }
+        // A map reads a row as a number: one that names no row, or a row that holds none, would draw nothing and say
+        // nothing.
+        private static void CheckNumberRow(WorldDefinition definition, string row, string reference, string path, List<string> errors) {
+            var named = definition.State.FirstOrDefault(predicate: candidate => (candidate.Name.Value == row));
+
+            if (named is null) {
+                errors.Add(item: $"{path} '{reference}' names no state row '{row}'.");
+            } else if (named.Kind is not (CellKind.Int or CellKind.Fixed or CellKind.Bool)) {
+                errors.Add(item: $"{path} '{reference}' requires an Int, Fixed or Bool row, not {named.Kind}.");
+            }
+        }
+        private static void CheckColor(string? color, string path, List<string> errors) {
+            if (!HexColor.TryParse(color: out _, value: color)) { errors.Add(item: $"{path} '{color}' is not an opaque colour of the form #RRGGBB."); }
+        }
+        private static void CheckShare(float share, string path, List<string> errors) {
+            if (!float.IsFinite(f: share) || (share < 0f) || (share > 1f)) { errors.Add(item: $"{path} {share} must be a share within [0, 1]."); }
         }
     }
     private sealed class TestPatternShape : WorldImageProducerShape<WorldTestPatternSettings> {

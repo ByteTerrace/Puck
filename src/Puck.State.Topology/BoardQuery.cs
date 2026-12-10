@@ -69,6 +69,9 @@ public abstract class BoardQuery {
     /// costs a visit per cell beside <see cref="Visits"/>; a query that reads the cells it needs in place does
     /// not.</summary>
     public virtual bool ReadsWholeBoard => true;
+    /// <summary>Gets the visits one evaluation as a board read costs: <see cref="Visits"/>, and a visit per cell when
+    /// it <see cref="ReadsWholeBoard"/>.</summary>
+    public virtual long ReadVisits => (Visits + (ReadsWholeBoard ? Topology.CellCount : 0L));
 }
 /// <summary>The adjacent cell in a topology-specific direction (<see cref="BoardQueryKind.Neighbour"/>) — also
 /// the carrier for a <c>BoardShift</c>/<c>BoardImage</c> expression token and a pattern's board-ray source, both of
@@ -84,6 +87,12 @@ public sealed class BoardNeighbourQuery : BoardQuery {
 
     /// <summary>Gets the topology-specific direction (or symmetry element) ordinal.</summary>
     public int Direction { get; }
+    /// <inheritdoc/>
+    public override bool ReadsWholeBoard => false;
+    /// <summary>Gets the visits one neighbour read costs: one entry of the adjacency table, and no cell of the board.
+    /// <see cref="BoardQuery.Visits"/> stays the board-wide figure the shift, image and slide tokens this query carries
+    /// are priced by.</summary>
+    public override long ReadVisits => 1L;
 }
 /// <summary>Minimum nonnegative entry cost to a target cell (<see cref="BoardQueryKind.PathCost"/>).</summary>
 public sealed class BoardPathCostQuery : BoardQuery {
@@ -262,6 +271,10 @@ public sealed class BoardOffsetQuery : BoardQuery {
     public int Dx { get; }
     /// <summary>Gets the signed +Z grid step.</summary>
     public int Dz { get; }
+    /// <inheritdoc/>
+    public override bool ReadsWholeBoard => false;
+    /// <summary>Gets the visits one offset read costs: one coordinate lookup, and no cell of the board.</summary>
+    public override long Visits => 1L;
 }
 /// <summary>Whether the key cell is attacked along any of a short authored direction list (<see cref="BoardQueryKind.Attacks"/>).</summary>
 public sealed class BoardAttacksQuery : BoardQuery {

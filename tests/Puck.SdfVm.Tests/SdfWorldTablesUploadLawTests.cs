@@ -298,6 +298,36 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             ).ToArray()
         );
     }
+    // A delta built after another leads from the program before both: its runs for that program name every word the
+    // latest program differs in from it, so tables that never uploaded the program between still upload by the runs
+    // alone. It leads from no program outside its chain.
+    [Fact]
+    public void ADeltaBuiltAfterAnotherLeadsFromTheProgramBeforeBoth() {
+        using var rig = new Rig(slots: 40);
+
+        rig.Warm();
+
+        var between = Program(albedo: new Vector3(x: 0.9f, y: 0.1f, z: 0.2f), radius: 2f);
+        var latest = Program(albedo: new Vector3(x: 0.25f, y: 0.5f, z: 0.75f));
+        var first = SdfProgramDelta.Between(from: rig.LiveProgram, to: between);
+        var delta = SdfProgramDelta.Between(after: first, from: between, to: latest);
+
+        Assert.False(condition: delta.LeadsFrom(program: rig.LiveProgram));
+        Assert.True(condition: delta.TryRunsFrom(program: rig.LiveProgram, runs: out var runs));
+        Assert.False(condition: delta.TryRunsFrom(program: Program(albedo: Vector3.One, radius: 5f), runs: out _));
+        Assert.False(condition: SdfProgramDelta.Between(from: between, to: latest).TryRunsFrom(program: rig.LiveProgram, runs: out _));
+
+        var held = rig.LiveProgram.CopyWords();
+        var next = latest.CopyWords();
+        var differing = 0;
+
+        for (var word = 0; (word < next.Length); word++) {
+            if ((word < held.Length) && (held[word] == next[word])) { continue; }
+            differing++;
+            Assert.True(condition: runs!.Contains(value: word), userMessage: $"word {word} differs and no run names it");
+        }
+        Assert.True(condition: (differing > 0));
+    }
     // A program uploaded with the words it differs in from the program it was built after writes only those words when
     // that program is the live one, and compares itself with the live program when it is not: either way the device
     // holds the new program word for word.
@@ -600,9 +630,10 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             screenIndex: Screen
         ));
     }
-    // A frame's bounded volumes reach the device's volume table, SdfVolume.VectorsPerEntry float4 rows each in list
+    // A frame's live bounded volumes reach the device's volume table, SdfVolume.VectorsPerEntry float4 rows each in list
     // order (shade/shade-volumes.hlsli's layout), every later entry zero. The same list again owes nothing, an emptied list
-    // zeroes the table, and a list past MaxVolumes is refused.
+    // zeroes the table, a medium whose lane reads zero takes no entry, and a list past MaxVolumes holds MaxVolumes and
+    // counts the rest dropped.
     [Fact]
     public void AFramesBoundedVolumesReachTheVolumeTableRowForRow() {
         using var rig = new Rig(slots: 2);
@@ -690,6 +721,8 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         byte[] Table() => rig.Gpu.DeviceLocal(sizeBytes: ((ulong)(table.Length * sizeof(float))));
 
         rig.Warm();
+        // The flow's lane is up: it is there.
+        rig.SetLanes(lanes: new Vector4(x: 0f, y: 0f, z: 1f, w: 0f), slot: 1);
         rig.Render(time: 0f, volumes: [flow, cloud]);
         flowRows.CopyTo(array: table, index: 0);
         cloudRows.CopyTo(array: table, index: EntryFloats);
@@ -707,10 +740,21 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             actual: Table()
         );
 
-        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => rig.Render(
-            time: 0f,
-            volumes: [.. Enumerable.Repeat(count: (SdfWorldTables.MaxVolumes + 1), element: cloud)]
-        ));
+        // The flow's lane falls to zero: it is not there, and the cloud takes the first entry.
+        rig.SetLanes(lanes: Vector4.Zero, slot: 1);
+        rig.Render(time: 0f, volumes: [flow, cloud]);
+        Array.Clear(array: table);
+        cloudRows.CopyTo(array: table, index: 0);
+        Assert.Equal(
+            expected: MemoryMarshal.AsBytes(span: table.AsSpan()).ToArray(),
+            actual: Table()
+        );
+        Assert.Equal(expected: (1, 1, 0), actual: (rig.Engine.HeldVolumes, rig.Engine.IdleVolumes, rig.Engine.DroppedVolumes));
+
+        // More live media than entries: the table holds its entries, with no view to rank them in the list's order, and
+        // counts the rest.
+        rig.Render(time: 0f, volumes: [.. Enumerable.Repeat(count: (SdfWorldTables.MaxVolumes + 1), element: cloud)]);
+        Assert.Equal(expected: (SdfWorldTables.MaxVolumes, 0, 1), actual: (rig.Engine.HeldVolumes, rig.Engine.IdleVolumes, rig.Engine.DroppedVolumes));
     }
     // A relocation that leaves the mesh region holding more than half again what its draws need shrinks it to the need
     // plus an eighth, and the shrunk region holds the words of a region that never grew.
@@ -991,6 +1035,11 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             m_transforms[slot] = transform with {
                 Position = (transform.Position + new Vector3(x: 0f, y: 1f, z: 0f)),
             };
+            m_pendingMoves.Add(item: slot);
+        }
+        // Gives one slot new render lanes, owed on the next rendered frame as a move is.
+        public void SetLanes(int slot, Vector4 lanes) {
+            m_transforms[slot] = m_transforms[slot] with { Lanes = lanes };
             m_pendingMoves.Add(item: slot);
         }
         // Moves one slot as a new owner taking it would: its repack is committed as a reseat.

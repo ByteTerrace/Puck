@@ -635,7 +635,11 @@ as it decides one written in place, and a cell's value in a row of kind Int or
 Fixed folds in that kind. A rule operand evaluates a binding once per kind,
 at the first read of that kind in each evaluation of the declaring scope.
 An element of a compile-time array or record read
-into such a place carries its expression the same way. Every place the document
+into such a place carries its expression the same way. The expression a let
+carries has no kind, so it is closed once per compile and kept beside the let's
+value (`DocumentWritten`): every place of a kind, template expansion and
+importing document that reads the let shares that closing, and a call the let's
+value already evaluated is not evaluated again for it. Every place the document
 itself reads (a size, a range bound, an index) holds a real and keeps the
 document's real arithmetic, so a count computed from real geometry floors a real
 quotient. A let whose real arithmetic has no value is no error until a place

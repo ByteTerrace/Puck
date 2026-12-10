@@ -520,7 +520,7 @@ public sealed partial class WorldRigidAssets {
             var volumeCount = (body.Creation.EngineDocument.Volumes?.Count ?? 0);
 
             for (var volumeIndex = 0; (volumeIndex < volumeCount); volumeIndex++) {
-                if (!WorldShapeIsolation.TryAdmitVolume(creation: body.Creation.EngineDocument, emitted: m_rootVolumes.Count, hidden: hidden, parentIndex: out var parentIndex, position: volumeIndex, volume: out var volume)) { continue; }
+                if (!WorldShapeIsolation.TryAdmitVolume(creation: body.Creation.EngineDocument, hidden: hidden, parentIndex: out var parentIndex, position: volumeIndex, volume: out var volume)) { continue; }
 
                 var parent = ((parentIndex >= 0) ? body.Creation.EngineDocument.Shapes![parentIndex] : null);
 

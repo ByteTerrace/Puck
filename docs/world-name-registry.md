@@ -1302,6 +1302,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
@@ -2076,6 +2079,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
@@ -2850,6 +2856,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
@@ -4377,6 +4386,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `rules[].effects[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `rules[].effects[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `rules[].effects[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `rules[].effects[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `rules[].effects[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `rules[].effects[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `rules[].effects[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `rules[].effects[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
@@ -5169,6 +5181,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `rules[].decision.options[].effects[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `rules[].decision.options[].effects[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `rules[].decision.options[].effects[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `rules[].decision.options[].effects[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `rules[].decision.options[].effects[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `rules[].decision.options[].effects[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `rules[].decision.options[].effects[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `rules[].decision.options[].effects[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
@@ -5984,6 +5999,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `rules[].decision.onNoChoice[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `rules[].decision.onNoChoice[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `rules[].decision.onNoChoice[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `rules[].decision.onNoChoice[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `rules[].decision.onNoChoice[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `rules[].decision.onNoChoice[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `rules[].decision.onNoChoice[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `rules[].decision.onNoChoice[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
@@ -6741,6 +6759,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][transformState].transform[boardCombine].row` | State | Names | Action | `StateTransform.BoardCombine.Row` |
 | `interactions.interactions[].effects[][transformState].transform[boardCombine].left` | Positions | Names | Read | `StateTransform.BoardCombine.Left` |
 | `interactions.interactions[].effects[][transformState].transform[boardCombine].right` | Positions | Names | Read | `StateTransform.BoardCombine.Right` |
+| `interactions.interactions[].effects[][transformState].transform[boardDistance].row` | State | Names | Action | `StateTransform.BoardDistance.Row` |
+| `interactions.interactions[].effects[][transformState].transform[boardDistance].cost` | State | Names | Read | `StateTransform.BoardDistance.Cost` |
+| `interactions.interactions[].effects[][transformState].transform[boardDistance].goals` | Positions | Names | Read | `StateTransform.BoardDistance.Goals` |
 | `interactions.interactions[].effects[][transformState].transform[arrange].row` | Zone | Names | Action | `StateTransform.Arrange.Row` |
 | `interactions.interactions[].effects[][transformState].transform[arrange].from` | State | Names | Read | `StateTransform.Arrange.From` |
 | `interactions.interactions[].effects[][transformState].transform[arrange].fromKey` | State | Key | Read | `StateTransform.Arrange.FromKey` |
