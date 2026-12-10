@@ -2812,6 +2812,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     /// <inheritdoc/>
     public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) => m_composed.ObserveBuilds(built: built);
+    /// <inheritdoc/>
+    public void AdmitBuilds(Func<SdfProgram, bool> admits) => m_composed.AdmitBuilds(admits: admits);
 
     /// <inheritdoc/>
     public SdfGlyphAtlas? GlyphAtlas => m_text.GlyphAtlas;

@@ -43,6 +43,14 @@ public interface ISdfFrameSource {
     /// implementation, for a source that builds nothing in the background, ignores it.</summary>
     /// <param name="built">The callback; the transforms it is handed are the source's to write again once it returns.</param>
     void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) { }
+    /// <summary>Hands the source what to ask, on the frame's thread, before a frame first carries a program a background
+    /// build of its finished: while the answer is <see langword="false"/> the source goes on composing frames of the
+    /// program it holds and asks again at its next capture, so a reader that must first make room for the program (a
+    /// residency growing its tables off the frame's thread) takes it when the room stands. The source's first program is
+    /// never asked about. A later call replaces the earlier. The default implementation, for a source that builds
+    /// nothing in the background, ignores it.</summary>
+    /// <param name="admits">The question; it must not block.</param>
+    void AdmitBuilds(Func<SdfProgram, bool> admits) { }
 
     /// <summary>Screen-surface TRANSFORM providers keyed by the program-declared screen index (see
     /// <see cref="SdfWorldResidency"/>'s <c>screenSurfaceTransforms</c> constructor parameter): a screen riding a dynamic

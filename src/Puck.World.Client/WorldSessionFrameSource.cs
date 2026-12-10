@@ -29,6 +29,8 @@ public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Act
     /// <inheritdoc/>
     public void ObserveBuilds(Action<Puck.SignedDistance.SdfProgram, IReadOnlyList<Puck.SignedDistance.DynamicTransform>> built) => inner.ObserveBuilds(built: built);
     /// <inheritdoc/>
+    public void AdmitBuilds(Func<Puck.SignedDistance.SdfProgram, bool> admits) => inner.AdmitBuilds(admits: admits);
+    /// <inheritdoc/>
     public SdfGlyphAtlas? GlyphAtlas => ((ISdfFrameSource)inner).GlyphAtlas;
     /// <inheritdoc/>
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => ((ISdfFrameSource)inner).ScreenDecals;

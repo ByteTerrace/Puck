@@ -18,7 +18,18 @@ namespace Puck.World.Client;
 // library and its store) and changes only which form is named: no registration comes or goes, the program is not
 // composed again (EmissionRevision stands), the bake starts nothing, and the body draws its old form until the new one's
 // meshes have landed in the mesh region. A switch to a look outside the body's resident sets registers the new form then,
-// and the body draws its old form until the new one's meshes land. Forms that share parts share their meshes too, since a
+// and the body draws its old form until the new one's meshes land, when the old form leaves.
+//
+// What a form coming or going costs the program: its own part and nothing else. Each registration is a segment of the
+// composed program (EmitSegments, SdfProgramSegments), emitted alone when it is admitted or what it emits moves, kept
+// while it stands and dropped when it leaves, and it holds seats nothing else moves: its instance ordinals and material
+// ids in the program, its dynamic slots in the pool (SeatPool). So admitting a form emits that form, releasing one emits
+// nothing, no other registration's instances, materials or slots move, and the program's words go back to what they
+// were once the old form has left. The pool keeps no form the authored resident sets do not name: a form kept dormant
+// stays in the program, a power suit's is about a quarter of a million words, and a switch back costs one form's
+// emission, so which forms are worth their words is the author's to say (WorldRowSelector.Resident).
+//
+// Forms that share parts share their meshes too, since a
 // dynamic group's geometry is its slot's frame and names materials by place: a group whose slot holds the same shapes in
 // two forms is one mesh. A creation a look composes from attachments (WorldBodyStampCensus) is one more form of this
 // kind, and each attachment shape hanging from the base owns a slot (CreationRigWriters.Attached), so a composition holds

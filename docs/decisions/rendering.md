@@ -87,6 +87,65 @@ price what the mesh pipeline costs instead:
   bar](#the-pipeline-foundation) is the worst frame at the highest quality,
   read on a quiet machine with GPU counts beside it.
 
+## A program is composed from segments that keep their seats
+
+A scene's program is one packed stream. Emitting it whole on every change runs
+every emitter on the frame thread, so one body changing form costs the frame
+what the world costs. A program is therefore linked from retained **segments**
+(`SdfProgramSegments`). Each emitter names the
+segments it owns and a revision for each; a segment is emitted alone when its
+revision moves, kept while it stands and dropped when its owner stops naming
+it. The frame thread emits what changed; a worker links the kept segments and
+builds the program (`SdfCompositionFrameSource.StartBuild`).
+
+**A segment holds a seat.** Everything a program addresses by number is
+positional (instance ordinals, material ids, dynamic slots), and other systems
+key by those numbers: the pick map, the mesh rows, the bake's groups, the slot
+histories. A segment therefore keeps the range of ordinals and of ids it was
+emitted at for as long as its sizes stand, and emits against a builder that
+hands out those absolute numbers (`SdfProgramBuilder.BeginSegment`). An
+ordinal nothing holds is a vacant instance and an id nothing holds a neutral
+material. The stamp pool does the same for slots
+(`WorldCreationInstances.SeatPool`). So a segment coming, going or changing
+moves no other segment's numbers. Renumbering at link was rejected: it would
+keep emission proportional and leave every consumer keyed by a number paying
+for the whole program again.
+
+**A build names what it changed.** The link knows which segments only one of
+two programs holds, and `SdfProgramDelta` carries their ordinals, ids and slots
+(`SdfProgramChanges`) beside the words that differ. A reader that holds the
+earlier program takes everything outside them as it stands. A reader that
+cannot use them falls back to treating the whole program as changed, which is
+always correct.
+
+**What the scene emitter names.** Its screens and static placements are one
+segment, each stamp-pool registration one, and the rigid templates one, each
+emitted when a revision component it reads moves (`WorldSceneEmitter.EmitSegments`).
+An emitter that names nothing is one segment, emitted whenever it is asked.
+
+**Holes are bounded.** A segment never seen is emitted at the top of the seats.
+While holes outweigh what is held, the topmost segment is emitted again into
+the lowest hole that fits it, one a pass, and seats that cannot settle start
+over before a ceiling.
+
+**The pool keeps no form an author did not ask for.** A released form's segment
+is dropped at once, so the program's words return to what they were; a form
+kept dormant would stay in the program, and which forms are worth their words
+is authored (`WorldRowSelector.Resident`).
+
+**A program larger than its tables waits for room.** The tables grow at run time,
+and the memory a growth needs is made on the provisioning thread: the source
+asks its reader before a frame first carries a built program
+(`ISdfFrameSource.AdmitBuilds`), the residency reserves the room at its next
+pack (`SdfWorldTables.TryReserveProgram`), and until it stands the frames go on
+carrying the held program with live poses. A refused growth is the reader's
+refusal, never a stall.
+
+The packed stream itself still shifts: its tables are laid out from their
+counts, so a segment that changes size moves the words after it, and the upload
+copies what moved. Giving each segment its own addressed words is [open
+work](../plans/open-items.md).
+
 ## Scene light is converted to display values once, at the end of each view's graph
 
 - **What a value means is correctness, not look.** Shading runs in linear scene

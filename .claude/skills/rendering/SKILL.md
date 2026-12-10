@@ -11,12 +11,23 @@ description: "Maps Puck's SDF renderer, HLSL dispatches, SdfOp, mesh bake, shado
 | Change contouring, bake identity or mesh storage | `SdfMeshPathBake`, `SdfDualContouring`, `SdfMeshStore` and `SdfMeshRegionArena`. [Sampled fields](../../../docs/rendering/sdf/handbook/sampled-fields.md) |
 | Change a frame pass or its resources | `SdfWorldPasses`, `SdfWorldPassRecorder`, `SdfWorldPipelines` and `Assets/Shaders/Sdf/passes` in `Puck.SdfVm`. [Frame rendering](../../../docs/rendering/sdf/handbook/frame-rendering.md) |
 | Change instances, streaming or work admission | `WorldSceneEmitter` and `WorldPlacementStamper` in Client. Follow `SdfWorldTables`, `SdfWorldResidency`, `SdfMeshRegionStore` and `SdfGpuWork` on the GPU side. |
+| Change what a scene emits into its program, or what a program change costs | `SdfCompositionFrameSource` composes; `SdfProgramSegments` holds each emitter's segments and their seats; `ISdfSceneEmitter.EmitSegments` names them (`WorldSceneEmitter`, `WorldCreationInstances.EmitSegments`); `SdfProgramChanges` on `SdfProgramDelta` tells a reader what a build changed. [Composing from segments](#composing-a-program-from-segments) |
 | Change a render graph or authored shader | `RenderGraphRuntime` in Shaders and `SdfShadeProgram` in SignedDistance. [Runtime contracts](references/runtime-contracts.md) |
 | Change irradiance, exposure or probes | `SdfMeshIrradiance`, `SdfMeshProbeTrace` and the views shaders. [Mesh irradiance](references/mesh-gi.md) |
 
 ## Changing the instruction set
 
 Edit the catalogue and shared formula. Derive dispatch and layout from the C# definitions in `SdfIsaHlsl`, `SdfRenderHlsl` and `SdfKernelInterfaces`. Verify the generated declarations with `puck shaders generate --check`. Follow a shape through operand packing, the fixed-point evaluator, the GPU bake and conservative bounds. A marching optimization must preserve the step bound, and a rejected branch must preserve the winning distance and material. [Field correctness](../../../docs/rendering/sdf/reference/lipschitz-and-field-correctness.md)
+
+## Composing a program from segments
+
+A program is linked from retained segments, each emitted alone and kept until the revision its emitter names for it moves ([the decision](../../../docs/decisions/rendering.md#a-program-is-composed-from-segments-that-keep-their-seats)). When you change an emitter or anything that reads a program by number:
+
+- An emitter's segment revision covers everything that segment's emission reads. A segment that reads something its revision leaves out draws stale content with no error. `WorldSceneEmitter.EmitSegments` sorts its revision components by which segments read them; a new component is read by every segment until you place it.
+- An emission may run twice in one pass (a segment that outgrew its seat is emitted again at the top) and may run with nothing changed (a settling segment), so it records beside the program only what it can record again.
+- A segment emits absolute instance ordinals, material ids and dynamic slots. Never store a number relative to the builder's start; ask the builder (`InstanceCount`, `AddMaterial`).
+- A reader keyed by instance ordinal, material id or slot takes `SdfProgramDelta.TryChangesFrom` and touches only what it names; with no answer it treats the whole program as changed. Instruction word offsets still shift between programs, so never keep one across a program change.
+- `world.budget` prints the proof on its render line: emissions (whole, standing), segments emitted, kept, dropped and settled, and the seats with their free runs. One body's form switch reads one segment emitted at admission, one dropped at release, and the whole count standing.
 
 ## Which dispatch owns the code
 

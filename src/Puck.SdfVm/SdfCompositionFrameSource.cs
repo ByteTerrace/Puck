@@ -269,6 +269,17 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         ArgumentNullException.ThrowIfNull(argument: built);
         Volatile.Write(location: ref m_built, value: built);
     }
+    /// <inheritdoc/>
+    public void AdmitBuilds(Func<SdfProgram, bool> admits) {
+        ArgumentNullException.ThrowIfNull(argument: admits);
+        Volatile.Write(location: ref m_admits, value: admits);
+    }
+    // What a finished build's program is asked of before a frame carries it (AdmitBuilds).
+    private Func<SdfProgram, bool>? m_admits;
+
+    /// <summary>Gets the captures that left a finished build unadopted because its reader had no room for the program
+    /// yet (<see cref="AdmitBuilds"/>).</summary>
+    public long AdoptionWaits { get; private set; }
 
     /// <inheritdoc/>
     /// <remarks>The dresser's (<see cref="ISdfFrameDresser.FarDistance"/>).</remarks>
@@ -402,6 +413,13 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // record of the held program in place so the next capture retries. Only offline captures can wait here.
     private bool AdoptBuild(bool waitForBuild) {
         if ((m_building is { } building) && (waitForBuild || building.IsCompleted)) {
+            // A reader still making room for the program leaves the build standing: the frames go on carrying the held
+            // program, live, until the reader takes the new one. An offline capture and the first program do not wait.
+            if (!waitForBuild && (m_program is not null) && building.IsCompletedSuccessfully &&
+                (Volatile.Read(location: ref m_admits) is { } admits) && !admits(arg: building.Result.Program)) {
+                AdoptionWaits++;
+                return false;
+            }
             m_building = null;
             var held = m_program;
             var (built, delta) = building.GetAwaiter().GetResult();

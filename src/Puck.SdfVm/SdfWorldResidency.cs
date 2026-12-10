@@ -211,7 +211,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 transforms: transforms
             );
         });
+        // A program the tables have no room for is wanted, and the pack that follows makes the room without making a
+        // device block on the frame's thread (PrepareTables), so the source hands the program over once it fits.
+        frameSource.AdmitBuilds(admits: program => {
+            if ((m_tables is not { } tables) || tables.FitsProgram(program: program)) { return true; }
+            Volatile.Write(location: ref m_programWanted, value: program);
+            return false;
+        });
     }
+    // The built program the source holds back until the tables have room for it (AdmitBuilds), or null.
+    private SdfProgram? m_programWanted;
+
+    /// <summary>Gets the packs that asked for the room a built program needs and found its memory still being made.</summary>
+    public long ProgramRoomWaits { get; private set; }
 
     // A hot-reload update applied to code the bake runs keys the meshes it bakes and stores from then on apart from the
     // build's (SdfMeshBakeIdentity.UnderRunningCode); an update elsewhere leaves the identity, and the store, as they are.
@@ -963,6 +975,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         var tables = m_tables!;
 
+        if (Volatile.Read(location: ref m_programWanted) is { } wanted) {
+            if (tables.TryReserveProgram(program: wanted)) { Volatile.Write(location: ref m_programWanted, value: null); } else { ProgramRoomWaits++; }
+        }
         ApplyPendingShaderReload();
         tables.ReconcileGlyphAtlas(atlas: m_frameSource.GlyphAtlas);
         tables.DebugMode = m_debugMode;
