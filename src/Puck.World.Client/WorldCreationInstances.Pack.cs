@@ -200,7 +200,8 @@ public sealed partial class WorldCreationInstances {
         m_packVolumesChanged = false;
         m_packPoseMoved = false;
         m_packCount++;
-        ParkUnseated(moved: moved, parkPosition: parkPosition, slotBase: slotBase, slotBaseMoved: slotBaseMoved, transforms: transforms);
+        // Rows no seat holds park before any registration writes its own seat.
+        m_packPoseMoved |= m_seats.ParkUnheld(moved: moved, parkPosition: parkPosition, start: slotBase, startMoved: slotBaseMoved, table: transforms);
         BeginRateCodes(slotBase: slotBase);
 
         var doors = WorldPortalStraddle.Doors(definition: client.Definition);
@@ -297,7 +298,7 @@ public sealed partial class WorldCreationInstances {
 
         var rigidPoseBefore = Rigid.PoseRevision;
 
-        Rigid.Pack(deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, slotBase: (slotBase + m_articulatedCapacity), source: client, transforms: transforms);
+        Rigid.Pack(deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, slotBase: (slotBase + m_seats.Capacity), source: client, transforms: transforms);
         if (m_packPoseMoved || (Rigid.PoseRevision != rigidPoseBefore)) {
             PoseRevision++;
         }
@@ -475,7 +476,7 @@ public sealed partial class WorldCreationInstances {
         ref var step = ref m_steps[index];
         var rootSlot = (slotBase + SeatOf(index: index));
         var live = m_pool[index];
-        // A free entry holds no seat: the slots its last registration left were parked as it left (ParkUnseated).
+        // A free entry holds no seat: the slots its last registration left were parked as it left (WorldSeatRegion.ParkUnheld).
         var slots = (live?.SeatLength ?? 0);
 
         step = new PackStep { RootSlot = rootSlot, Slots = slots };

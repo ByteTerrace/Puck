@@ -44,17 +44,12 @@ public sealed partial class WorldRigidAssets {
         }
     }
 
-    // The catalogue's template slots, as the pool's articulated region holds its registrations' (WorldCreationInstances.
-    // SeatPool): each asset keeps a seat, by creation id, from the reconcile that first uses it to the one that drops it or
-    // changes its slot count, taken first fit from the lowest free run, so an asset coming or going moves no other
-    // asset's template. The capacity grows geometrically when a seat passes it and otherwise stands. Every row no seat
-    // holds reads parked from the first pack after the seats moved (Pack).
-    private readonly Puck.Abstractions.Gpu.GpuRangeAllocator m_slotRuns = new(size: int.MaxValue);
+    // The catalogue's template slots (WorldSeatRegion): each asset keeps a seat, by creation id, from the reconcile that
+    // first uses it to the one that drops it or changes its slot count, so an asset coming or going moves no other
+    // asset's template. Every row no seat holds reads parked from the first pack after the seats moved (Pack).
+    private readonly WorldSeatRegion m_slotSeats = new();
     private readonly Dictionary<string, (int Start, int Count)> m_assetSeats = new(comparer: StringComparer.Ordinal);
     private readonly List<string> m_seatsGone = [];
-    private int m_slotCapacity;
-    private bool m_seatsMoved;
-    private bool[] m_seatHeld = [];
 
     private readonly List<SdfVolume> m_volumes = [];
     private readonly List<object?> m_volumeOwners = [];
@@ -110,19 +105,12 @@ public sealed partial class WorldRigidAssets {
     public bool Incidental { get; init; }
     /// <summary>Gets the template slots the catalogue reserves: its assets' seats and the free runs between them, grown
     /// geometrically when a seat passes it and otherwise standing.</summary>
-    public int SlotCapacity => m_slotCapacity;
+    public int SlotCapacity => m_slotSeats.Capacity;
     /// <summary>Gets the template slots the catalogue's assets hold.</summary>
-    public int SlotsUsed {
-        get {
-            var used = 0;
-
-            foreach (var count in m_assetSlots) { used += count; }
-            return used;
-        }
-    }
+    public int SlotsUsed => m_slotSeats.Used;
     /// <summary>Gets the free runs below <see cref="SlotCapacity"/>: one where the free slots are contiguous, more as
     /// assets leave holes, zero when the catalogue is full.</summary>
-    public int SlotFreeRuns => WorldCreationInstances.FreeRunsBelow(allocator: m_slotRuns, capacity: m_slotCapacity);
+    public int SlotFreeRuns => m_slotSeats.FreeRuns;
     /// <summary>Gets a monotonic revision bumped whenever any rigid copy pose updates or reconciles.</summary>
     public long PoseRevision => m_poseRevision;
     /// <summary>Gets a monotonic revision bumped whenever <see cref="Volumes"/> changes.</summary>
@@ -294,33 +282,18 @@ public sealed partial class WorldRigidAssets {
             if (!m_indices.TryGetValue(key: id, value: out var asset) || (m_assetSlots[asset] != seat.Count)) { m_seatsGone.Add(item: id); }
         }
         foreach (var id in m_seatsGone) {
-            _ = m_slotRuns.Free(start: (ulong)m_assetSeats[id].Start);
+            m_slotSeats.Give(start: m_assetSeats[id].Start);
             _ = m_assetSeats.Remove(key: id);
-            m_seatsMoved = true;
         }
         for (var asset = 0; (asset < m_assets.Count); asset++) {
             var id = m_assets[asset].Id.Value;
 
             if (!m_assetSeats.TryGetValue(key: id, value: out var seat)) {
-                seat = (checked((int)m_slotRuns.Allocate(count: (ulong)m_assetSlots[asset])), m_assetSlots[asset]);
+                seat = (m_slotSeats.Take(count: m_assetSlots[asset]), m_assetSlots[asset]);
                 m_assetSeats.Add(key: id, value: seat);
-                m_seatsMoved = true;
             }
             m_offsets.Add(item: seat.Start);
         }
-        m_slotCapacity = Puck.Abstractions.Memory.ArrayCapacity.Grown(current: m_slotCapacity, required: checked((int)m_slotRuns.LiveEnd));
-    }
-    // Parks every template row no asset's seat holds once the seats or the slot base moved, owing those that held anything
-    // else; a frame that owes the whole table finds the host has parked it already.
-    private void ParkUnseated(Span<DynamicTransform> transforms, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition) {
-        m_seatsMoved = false;
-        if (moved.Everything) { return; }
-
-        var held = Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_seatHeld, required: m_slotCapacity).AsSpan(start: 0, length: m_slotCapacity);
-
-        held.Clear();
-        for (var asset = 0; (asset < m_offsets.Count); asset++) { held.Slice(start: m_offsets[asset], length: m_assetSlots[asset]).Fill(value: true); }
-        _ = WorldTransformOwners.ParkUnheld(held: held, moved: moved, parkPosition: parkPosition, start: slotBase, table: transforms);
     }
 
     /// <summary>Gets whether streamed scatter cells are still being generated or wait for a template
@@ -491,7 +464,7 @@ public sealed partial class WorldRigidAssets {
         var doors = WorldPortalStraddle.Doors(definition: source.Definition);
         var whole = (moved.Everything || m_wakeAll || (slotBase != m_packedSlotBase) || !ReferenceEquals(objA: source, objB: m_packedSource) || !ReferenceEquals(objA: doors, objB: m_packedDoors));
 
-        if (m_seatsMoved || (slotBase != m_packedSlotBase)) { ParkUnseated(moved: moved, parkPosition: parkPosition, slotBase: slotBase, transforms: transforms); }
+        _ = m_slotSeats.ParkUnheld(moved: moved, parkPosition: parkPosition, start: slotBase, startMoved: (slotBase != m_packedSlotBase), table: transforms);
         m_wakeAll = false;
         m_packedSlotBase = slotBase;
         m_packedSource = source;

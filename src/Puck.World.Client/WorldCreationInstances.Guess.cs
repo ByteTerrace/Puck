@@ -78,7 +78,7 @@ public sealed partial class WorldCreationInstances {
     private void PackGuess(Span<DynamicTransform> transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition, float deltaSeconds) {
         GuessOverlay = default;
 
-        var overlaySlot = (slotBase + m_articulatedCapacity + Rigid.SlotCapacity);
+        var overlaySlot = (slotBase + m_seats.Capacity + Rigid.SlotCapacity);
         var packed = m_guessPacked;
 
         m_guessPacked = 0;

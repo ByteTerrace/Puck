@@ -32,7 +32,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <summary>Gets the slots the articulated region reserves: the registrations' seats and the free runs between
     /// them, grown geometrically when a seat passes it and otherwise standing, so the rigid templates, the guess rows
     /// and everything laid out after the pool move only when it grows.</summary>
-    public int ArticulatedSlotCapacity => m_articulatedCapacity;
+    public int ArticulatedSlotCapacity => m_seats.Capacity;
 
     private int m_packedSlotBase = -1;
 
@@ -414,7 +414,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <summary>Gets the whole pool's reserved dynamic-transform slot count: the articulated region's capacity, then the
     /// rigid catalogue's, then the guess layer's. Each region's capacity grows geometrically and otherwise stands, so the
     /// count moves only when one of them grows.</summary>
-    public int DynamicSlotCount => (m_articulatedCapacity + Rigid.SlotCapacity + m_guessCapacity);
+    public int DynamicSlotCount => (m_seats.Capacity + Rigid.SlotCapacity + m_guessCapacity);
     /// <summary>Gets the number of pool entries, live or free, that <see cref="SlotsAt"/> and
     /// <see cref="TryRegistrationSlots"/> accept.</summary>
     public int RegistrationCount => m_poolCount;
@@ -424,36 +424,30 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <returns>The registration's slot count, zero for a free entry.</returns>
     public int SlotsAt(int index) => (m_pool[index]?.Slots ?? 0);
 
-    // The articulated region. Each pool registration holds a seat, a run of slots of exactly its Slots, from the
+    // The articulated region (WorldSeatRegion). Each pool registration holds a seat of exactly its Slots from the
     // reconcile that admits it to the one that releases it or changes its slot count, so a registration coming, going or
-    // resizing moves no other registration's slots. Seats are taken first fit from the lowest address over the region's
-    // free runs, which coalesce as seats are freed: a form released and admitted again at the same size, with nothing
-    // taking its run between, lands where it was. The allocator's span is far past any region, so the region's
-    // capacity is a number of its own, grown when the highest seat passes it.
+    // resizing moves no other registration's slots.
     //
     // The invariant: after every ReconcileSlots, each live pool registration's seat is SeatLength == Slots slots at
     // SeatStart, and no two seats overlap. What enforces it: SeatPool, the last step of ReconcileSlots, which is the only
     // writer of m_pool and of a pool registration's motion plan (Registration.Motion, through LatchLook); Unseat, which
-    // every path that takes a registration out of the pool calls. Every row of the region no seat holds reads parked
-    // from the first pack after the seats moved (ParkUnseated), before any new owner writes its seat.
-    private readonly Puck.Abstractions.Gpu.GpuRangeAllocator m_seats = new(size: int.MaxValue);
-    private int m_articulatedCapacity;
-    private bool m_seatsMoved;
-    private bool[] m_seatHeld = [];
+    // every path that takes a registration out of the pool calls; the region, which hands out no slot twice. Every row of
+    // the region no seat holds reads parked from the first pack after the seats moved, before any registration writes its
+    // own seat (PackTransforms).
+    private readonly WorldSeatRegion m_seats = new();
 
     // The first slot, relative to the pool's slot base, of the seat the registration at a pool index holds; zero for a
     // free entry, which holds none.
     private int SeatOf(int index) => (m_pool[index]?.SeatStart ?? 0);
-    // Frees a registration's seat as it leaves the pool.
+    // Gives a registration's seat back as it leaves the pool.
     private void Unseat(Registration live) {
         if (live.SeatStart < 0) {
             return;
         }
 
-        _ = m_seats.Free(start: (ulong)live.SeatStart);
+        m_seats.Give(start: live.SeatStart);
         live.SeatStart = -1;
         live.SeatLength = 0;
-        m_seatsMoved = true;
     }
     // Seats every pool registration that holds none, or one its slot count no longer matches: those that resized give
     // their seats up first, then every seatless one takes the lowest free run that holds it, in pool order. A registration
@@ -469,35 +463,10 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
                 continue;
             }
 
-            live.SeatStart = checked((int)m_seats.Allocate(count: (ulong)live.Slots));
+            live.SeatStart = m_seats.Take(count: live.Slots);
             live.SeatLength = live.Slots;
             m_packedRegistrations[index] = null;
-            m_seatsMoved = true;
         }
-        m_articulatedCapacity = ArrayCapacity.Grown(current: m_articulatedCapacity, required: checked((int)m_seats.LiveEnd));
-    }
-    // Parks every row of the articulated region no seat holds, owing those that held anything else, once the seats or the
-    // slot base moved, before any registration writes its own seat: so a released form's last pose never lingers on a
-    // row a later owner or the bake could read. A frame that owes the whole table finds the host has parked it already.
-    private void ParkUnseated(Span<DynamicTransform> transforms, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition, bool slotBaseMoved) {
-        if (!m_seatsMoved && !slotBaseMoved) {
-            return;
-        }
-
-        m_seatsMoved = false;
-        if (moved.Everything) {
-            return;
-        }
-
-        var held = ArrayCapacity.EnsureScratch(array: ref m_seatHeld, required: m_articulatedCapacity).AsSpan(start: 0, length: m_articulatedCapacity);
-
-        held.Clear();
-        for (var index = 0; (index < m_poolCount); index++) {
-            if (m_pool[index] is { SeatStart: >= 0 } live) {
-                held.Slice(start: live.SeatStart, length: live.SeatLength).Fill(value: true);
-            }
-        }
-        m_packPoseMoved |= WorldTransformOwners.ParkUnheld(held: held, moved: moved, parkPosition: parkPosition, start: slotBase, table: transforms);
     }
 
     /// <summary>How the pool's dynamic-transform slots are used: each region's slots held against its capacity.</summary>
@@ -515,28 +484,17 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <summary>Reads how the pool's dynamic-transform slots are used: each region's slots held against its
     /// capacity.</summary>
     /// <returns>The slot use.</returns>
-    public SlotUsage ReadSlotUsage() {
-        var articulatedUsed = 0;
-
-        for (var index = 0; (index < m_poolCount); index++) {
-            articulatedUsed += (m_pool[index]?.SeatLength ?? 0);
-        }
-
-        return new SlotUsage(
-            ArticulatedCapacity: m_articulatedCapacity,
-            ArticulatedFreeRuns: FreeRunsBelow(allocator: m_seats, capacity: m_articulatedCapacity),
-            ArticulatedUsed: articulatedUsed,
+    public SlotUsage ReadSlotUsage() =>
+        new(
+            ArticulatedCapacity: m_seats.Capacity,
+            ArticulatedFreeRuns: m_seats.FreeRuns,
+            ArticulatedUsed: m_seats.Used,
             GuessCapacity: m_guessCapacity,
             GuessUsed: (m_guessLayer?.Slots ?? 0),
             RigidCapacity: Rigid.SlotCapacity,
             RigidFreeRuns: Rigid.SlotFreeRuns,
             RigidUsed: Rigid.SlotsUsed
         );
-    }
-    // The free runs a region's allocator holds below its capacity: every run but the one past the highest seat, and that
-    // one too where it starts below the capacity.
-    internal static int FreeRunsBelow(Puck.Abstractions.Gpu.GpuRangeAllocator allocator, int capacity) =>
-        ((allocator.FreeRanges - 1) + ((allocator.LiveEnd < (ulong)capacity) ? 1 : 0));
 
     // The Registration-cached text layout for hasText's (document, scale): a cache hit when the last layout this
     // registration computed still matches the scale being rendered this call, a fresh CreationStampEmitter.LayoutTextRuns
@@ -945,7 +903,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             }
             EmitRegistration(builder: builder, colors: colors, live: live, picks: picks, rootSlot: (slotBase + live.SeatStart), screens: screens, textCatalog: textCatalog);
         }
-        Rigid.Emit(builder, colors, (slotBase + m_articulatedCapacity), textCatalog, (picks ?? new WorldPickMapBuilder()), Isolation);
+        Rigid.Emit(builder, colors, (slotBase + m_seats.Capacity), textCatalog, (picks ?? new WorldPickMapBuilder()), Isolation);
         m_volumesDirty = true;
         // The isolation may have hidden other shapes, which each registration's volumes follow at its next visit.
         m_wakeAll = true;
@@ -987,7 +945,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             m_volumesDirty = true;
             m_wakeAll = true;
         }
-        var rigidSlot = (slotBase + m_articulatedCapacity);
+        var rigidSlot = (slotBase + m_seats.Capacity);
         var rigidSerial = Rigid.TakeEmissionSerial();
 
         if ((rigidSlot != m_rigidStampedSlot) || (rigidSerial != m_rigidStampedSerial)) {
