@@ -1,0 +1,379 @@
+// Sudoku, as rules over a grid of 81 cells. A module library over the standard puzzles (puzzles.puck), needing nothing
+// else: a world plays it as cells alone, or on a game station's glass (station.puck). A world playing it expands
+//
+//   import "../standard/games/sudoku/rules"
+//   state { world { sudokuState(count: n) } }
+//   sudokuGame()                      // a clashing digit written and marked; refusesClashes: true refuses it
+//
+// One set of rules plays every table at once, as the patience games' do: each rule sweeps the tables
+// (`forEach: sudokuTable`, keyed 0, 1, ... by table) or every table's cells (`forEach: sudokuCellOf`, `$member` the
+// table and `$each` the cell), and every table's grid is its member of a family of rows (`sudokuCellOf[$member]`), so a
+// move at one table wakes and costs that table alone.
+//
+// A cell is keyed 0 to 80 by row * 9 + column from the top left, its box (row / 3) * 3 + column / 3, and holds 0 when
+// empty. A table is played through its mailbox: a request names an `action` (1 deal, 2 write `digit` in `cell`, 3 toggle
+// the pencil mark `digit` in `cell`, 4 erase `cell`) and bumps `request`; the door answers `applied` and `result` (1
+// played, -1 refused). A given cell refuses every move. A digit written clears the cell's pencil marks, and a pencil
+// mark goes only in an empty cell; erasing an empty cell clears its marks. With the default clash rule a digit that
+// already stands in the cell's row, column or box is written all the same, and every cell its digit clashes in is marked
+// (`sudokuClashOf`) until one of them changes; with `refusesClashes: true` such a digit is refused, so no clash stands.
+// The game is solved when every cell is filled and none clashes. Three use counters a table (`sudokuRowUseOf`,
+// `sudokuColUseOf`, `sudokuBoxUseOf`, each keyed unit * 9 + digit - 1) count each digit in each unit, so a move's clash
+// and a cell's mark are each read in constant time.
+//
+// A deal lays one stored puzzle of the table's `level` (0 easy, 1 medium, 2 hard) under a seeded scramble that keeps its
+// answer unique: the digits relabelled, the bands and the rows within each band permuted, the stacks and the columns
+// within each stack permuted, and the grid transposed or not. Two draws (`sudokuDrawLabels`, `sudokuDrawLayout`) name
+// the puzzle and every permutation, each a digit of its draw in its own base, read through `arrangementMember`, so each
+// stored puzzle is 9! * 6^8 * 2 layouts with no solver at run time. The deal lays a row a tick, only its given cells;
+// the rest stand cleared. A table whose `scramble` is 0 lays the level's first puzzle as it is stored.
+//
+// A world that wants each deal's answer, and the answer played through the mailbox one cell a tick the way a seated
+// player's moves arrive (`auto` 1), expands `sudokuAnswerState(count)` beside the state, `sudokuGame(answers: true)`,
+// and `sudokuAutoplay()` ahead of the game's rules; the Sudoku lab does, and a world that never plays itself pays for
+// neither.
+import "puzzles"
+
+let sudokuActions = { deal: 1, digit: 2, mark: 3, erase: 4 }
+// A table's status: no game dealt, playing, solved.
+let sudokuStatuses = { none: 0, playing: 1, solved: 2 }
+
+// Each table's mailbox, door and game, one row a field keyed by table, with the value a table starts at.
+let sudokuFields = [
+  { name: "Request", value: 0 }
+  { name: "Applied", value: 0 }
+  { name: "Action", value: 0 }
+  { name: "Cell", value: 0 }
+  { name: "Digit", value: 0 }
+  { name: "Result", value: 0 }
+  { name: "Level", value: 0 }
+  { name: "Scramble", value: 1 }
+  { name: "Puzzle", value: 0 }
+  { name: "Stage", value: 0 }
+  { name: "Status", value: 0 }
+  { name: "Filled", value: 0 }
+  { name: "Clashes", value: 0 }
+  { name: "Moves", value: 0 }
+  { name: "Deals", value: 0 }
+]
+// Each table's grid: its digits, which are given, its pencil marks (bit d - 1 for digit d), which cells clash, and the
+// three use counters.
+let sudokuGrids = [
+  "sudokuCellOf", "sudokuGivenOf", "sudokuMarksOf", "sudokuClashOf", "sudokuRowUseOf", "sudokuColUseOf",
+  "sudokuBoxUseOf"
+]
+// Each scramble rank, the draw it is read from and how many values it takes: the digits' 9! and the puzzle within its
+// level from the labels draw; 3! for each three-way order and the transpose from the layout draw. A rank is its draw's
+// digit in its base (`place` the product of the bases before it in the same draw), and each draw's range is the product
+// of its bases, which a draw's 32-bit range holds.
+let sudokuDrawNames = ["Labels", "Layout"]
+let sudokuRankBases = [
+  { name: "Digits", draw: "Labels", base: 362880 }
+  { name: "Pick", draw: "Labels", base: sudokuLevelSize }
+  { name: "Bands", draw: "Layout", base: 6 }
+  { name: "Rows0", draw: "Layout", base: 6 }
+  { name: "Rows1", draw: "Layout", base: 6 }
+  { name: "Rows2", draw: "Layout", base: 6 }
+  { name: "Stacks", draw: "Layout", base: 6 }
+  { name: "Cols0", draw: "Layout", base: 6 }
+  { name: "Cols1", draw: "Layout", base: 6 }
+  { name: "Cols2", draw: "Layout", base: 6 }
+  { name: "Flip", draw: "Layout", base: 2 }
+]
+let sudokuRanks = map(
+  sudokuRankBases,
+  (rank, i) => rank with {
+    place: reduce(
+      filter(slice(sudokuRankBases, 0, i), before => before.draw == rank.draw),
+      1,
+      (place, before) => place * before.base
+    )
+  }
+)
+let sudokuPick = filter(sudokuRanks, rank => rank.name == "Pick")[0]
+function sudokuDrawRange(draw) = reduce(
+  filter(sudokuRankBases, rank => rank.draw == draw),
+  1,
+  (range, rank) => range * rank.base
+)
+// A deal's stages: 1 draws, 2 reads the ranks, `sudokuLayFirst` to `sudokuLayLast` lay the rows from the top, one a
+// tick, and `sudokuLaid` ends the deal in the tick its last row is laid.
+let sudokuLayFirst = 3
+let sudokuLayLast = (sudokuLayFirst + 8)
+let sudokuLaid = (sudokuLayLast + 1)
+
+function sudokuDigitsOf(text) = map(scalars(text), c => c - 48)
+
+// Sudoku's state for `count` tables, inside the world's `state.world` block: the stored puzzles (each cell's answer and
+// whether it is given, and each puzzle's given count), each table's mailbox and game as one row a field, each table's
+// grid as members of families of rows, the scramble's draw and each table's ranks read from it.
+template sudokuState(count) {
+  table sudokuTable capacity(count) = range(0, count)
+  for field in sudokuFields {
+    table $"sudoku{field.name}" capacity(count) = map(range(0, count), i => field.value)
+  }
+  for grid in sudokuGrids {
+    table $"{grid}"[count] capacity(81) = map(range(0, 81), k => 0)
+  }
+
+  table sudokuIndex capacity(81) = range(0, 81)
+  table sudokuZero capacity(81) = map(range(0, 81), k => 0)
+  table sudokuBankAnswer capacity(81 * length(sudokuPuzzles)) = flatMap(sudokuPuzzles, p => sudokuDigitsOf(p.answer))
+  table sudokuBankGiven capacity(81 * length(sudokuPuzzles)) = flatMap(
+    sudokuPuzzles,
+    p => map(sudokuDigitsOf(p.puzzle), d => (d != 0) ? 1 : 0)
+  )
+  table sudokuBankFilled capacity(length(sudokuPuzzles)) = map(
+    sudokuPuzzles,
+    p => length(filter(sudokuDigitsOf(p.puzzle), d => d != 0))
+  )
+
+  for draw in sudokuDrawNames {
+    slot $"sudokuDraw{draw}": Int draw(
+      generator: {
+        source: UniformRange
+        rangeMin: 0
+        rangeMax: (sudokuDrawRange(draw) - 1)
+      },
+      timing: Event
+    )
+  }
+  for rank in sudokuRanks {
+    table $"sudokuUse{rank.name}" capacity(count) = map(range(0, count), i => 0)
+  }
+  // The deal's lanes, one a column, each holding the stage it last laid at.
+  table sudokuLaneOf[count] capacity(9) = map(range(0, 9), c => 0)
+}
+
+// Each deal's answer (`sudokuGame(answers: true)`) and the answer played through the mailbox (`sudokuAutoplay`), inside
+// the world's `state.world` block beside `sudokuState`: each table's answer, a member of a family keyed by cell, and
+// whether the table plays itself.
+template sudokuAnswerState(count) {
+  table sudokuSolutionOf[count] capacity(81) = map(range(0, 81), k => 0)
+  table sudokuAuto capacity(count) = map(range(0, count), i => 0)
+}
+
+// The stored cell table `$member`'s scramble lays at the cell the rule's local `at` names, as the deal's rules read it:
+// `source`, the stored cell's place in the bank, and `digit`, its answer relabelled; the grid transposed or not, then
+// the band and row, the stack and column, each through its permutation.
+rule template sudokuScrambled() {
+  local r0 = (sudokuUseFlip[$member] == 1) ? floorModulo(at, 9) : floorDivide(at, 9)
+  local c0 = (sudokuUseFlip[$member] == 1) ? floorDivide(at, 9) : floorModulo(at, 9)
+  local band = floorDivide(r0, 3)
+  local stack = floorDivide(c0, 3)
+  local rowRank = (
+    (band == 0) ? sudokuUseRows0[$member] : ((band == 1) ? sudokuUseRows1[$member] : sudokuUseRows2[$member])
+  )
+  local colRank = (
+    (stack == 0) ? sudokuUseCols0[$member] : ((stack == 1) ? sudokuUseCols1[$member] : sudokuUseCols2[$member])
+  )
+  local sr = arrangementMember(3, sudokuUseBands[$member], band) * 3 + arrangementMember(3, rowRank, floorModulo(r0, 3))
+  local sc = (
+    arrangementMember(3, sudokuUseStacks[$member], stack) * 3 + arrangementMember(3, colRank, floorModulo(c0, 3))
+  )
+  local source = sudokuPuzzle[$member] * 81 + sr * 9 + sc
+  local digit = arrangementMember(9, sudokuUseDigits[$member], sudokuBankAnswer[source] - 1) + 1
+}
+
+// The answer played through the mailbox while a table's `sudokuAuto` is 1, the first cell that is empty or wrong a
+// tick: expanded ahead of `sudokuGame(answers: true)`, whose deal lays the answer it reads.
+template sudokuAutoplay() {
+  rule "sudoku-auto" {
+    forEach: sudokuTable
+    local next = argmin(sudokuIndex, i -> (sudokuCellOf[$each][i] != sudokuSolutionOf[$each][i]) ? i : 1000) ?? -1
+    when (sudokuAuto[$each] == 1 and
+      sudokuStatus[$each] == sudokuStatuses.playing and
+      sudokuStage[$each] == 0 and
+      sudokuRequest[$each] == sudokuApplied[$each] and
+      next >= 0 and
+      sudokuCellOf[$each][next] != sudokuSolutionOf[$each][next])
+    sudokuAction[$each] = sudokuActions.digit
+    sudokuCell[$each] = next
+    sudokuDigit[$each] = sudokuSolutionOf[$each][next]
+    sudokuRequest[$each] += 1
+  }
+}
+
+// The rules every table plays, in order: the deal's steps, the mailbox, each cell's clash mark and the verdict.
+// `refusesClashes` refuses a clashing digit instead of writing and marking it; `answers` lays each deal's answer in
+// `sudokuSolutionOf` (`sudokuAnswerState`).
+template sudokuGame(refusesClashes = false, answers = false) {
+  // A deal's draws, and the table's grid, marks, clashes and givens cleared.
+  rule "sudoku-deal-draw" {
+    forEach: sudokuTable
+    when sudokuStage[$each] == 1
+    for draw in sudokuDrawNames {
+      generate(row: $"sudokuDraw{draw}")
+    }
+    transform copyRow(row: sudokuCellOf[$each], from: sudokuZero)
+    transform copyRow(row: sudokuGivenOf[$each], from: sudokuZero)
+    transform copyRow(row: sudokuMarksOf[$each], from: sudokuZero)
+    transform copyRow(row: sudokuClashOf[$each], from: sudokuZero)
+    sudokuClashes[$each] = 0
+    sudokuStatus[$each] = sudokuStatuses.none
+    sudokuStage[$each] = 2
+  }
+
+  // The ranks the scramble reads (the draw's digits, or every permutation the identity), the puzzle it lays and its given
+  // count, and the counters cleared.
+  rule "sudoku-deal-ranks" {
+    forEach: sudokuTable
+    local scrambled = sudokuScramble[$each] == 1
+    local pick = floorModulo(floorDivide(sudokuDrawLabels, sudokuPick.place), sudokuPick.base)
+    local puzzle = (sudokuLevel[$each] * sudokuLevelSize) + (scrambled ? pick : 0)
+    when sudokuStage[$each] == 2
+    for rank in sudokuRanks {
+      $"sudokuUse{rank.name}"[$each] = (
+        scrambled ? floorModulo(floorDivide($"sudokuDraw{rank.draw}", rank.place), rank.base) : 0
+      )
+    }
+    sudokuPuzzle[$each] = puzzle
+    sudokuFilled[$each] = sudokuBankFilled[puzzle]
+    transform copyRow(row: sudokuRowUseOf[$each], from: sudokuZero)
+    transform copyRow(row: sudokuColUseOf[$each], from: sudokuZero)
+    transform copyRow(row: sudokuBoxUseOf[$each], from: sudokuZero)
+    sudokuStage[$each] = sudokuLayFirst
+  }
+
+  // The deal lays a row a tick, from the top: each lane lays its column's cell of the row, a given cell taking the
+  // stored digit its scramble names and counting it in its row, column and box (and with `answers`, every cell its
+  // answer). A lane's firing marks the stage it laid at, closing its gate until the deal moves to the next row, so a
+  // tick's laying is nine firings at most.
+  rule "sudoku-deal-lay" {
+    forEach: sudokuLaneOf
+    local stage = sudokuStage[$member]
+    local r = stage - sudokuLayFirst
+    local c = sudokuIndex[$each]
+    local at = 9 * r + c
+    sudokuScrambled()
+    local b = floorDivide(r, 3) * 3 + floorDivide(c, 3)
+    when stage >= sudokuLayFirst and stage <= sudokuLayLast and sudokuLaneOf[$member][$each] != stage
+    mode: Level
+    sudokuLaneOf[$member][$each] = stage
+    if answers {
+      sudokuSolutionOf[$member][at] = digit
+    }
+    if sudokuBankGiven[source] == 1 {
+      sudokuCellOf[$member][at] = digit
+      sudokuGivenOf[$member][at] = 1
+      sudokuRowUseOf[$member][r * 9 + digit - 1] += 1
+      sudokuColUseOf[$member][c * 9 + digit - 1] += 1
+      sudokuBoxUseOf[$member][b * 9 + digit - 1] += 1
+    }
+  }
+
+  // The deal moves to the next row once a row is laid, and past the last row begins the game.
+  rule "sudoku-deal-next" {
+    forEach: sudokuTable
+    when sudokuStage[$each] >= sudokuLayFirst and sudokuStage[$each] <= sudokuLayLast
+    sudokuStage[$each] += 1
+  }
+  rule "sudoku-deal-done" {
+    forEach: sudokuTable
+    when sudokuStage[$each] == sudokuLaid
+    sudokuStatus[$each] = sudokuStatuses.playing
+    sudokuDeals[$each] += 1
+    sudokuStage[$each] = 0
+  }
+
+  // The door: a deal starts one; a digit, a pencil mark or an erase is played on a cell that is not given while the game
+  // is on. A written digit takes back the old digit's uses, counts its own and clears the cell's marks.
+  rule "sudoku-move" {
+    forEach: sudokuTable
+    local action = sudokuAction[$each]
+    local cell = sudokuCell[$each]
+    local inRange = cell >= 0 and cell < 81
+    local at = inRange ? cell : 0
+    local old = sudokuCellOf[$each][at]
+    local digit = (action == sudokuActions.digit) ? sudokuDigit[$each] : 0
+    local r = floorDivide(at, 9)
+    local c = floorModulo(at, 9)
+    local b = floorDivide(r, 3) * 3 + floorDivide(c, 3)
+    local d = maximum(digit, 1) - 1
+    local clash = (
+      digit != 0 and
+      digit != old and
+      (sudokuRowUseOf[$each][r * 9 + d] + sudokuColUseOf[$each][c * 9 + d] + sudokuBoxUseOf[$each][b * 9 + d]) > 0
+    )
+    local open = (
+      sudokuStatus[$each] == sudokuStatuses.playing and
+      sudokuStage[$each] == 0 and
+      inRange and
+      sudokuGivenOf[$each][at] == 0
+    )
+    local legal = (
+      open and (action == sudokuActions.digit or action == sudokuActions.erase) and digit >= 0 and digit <= 9
+    )
+    if refusesClashes {
+      local writes = legal and not clash
+    } else {
+      local writes = legal
+    }
+    local mark = sudokuDigit[$each]
+    local marks = open and action == sudokuActions.mark and old == 0 and mark >= 1 and mark <= 9
+    local deals = action == sudokuActions.deal and sudokuStage[$each] == 0
+    when sudokuRequest[$each] != sudokuApplied[$each]
+    sudokuApplied[$each] = sudokuRequest[$each]
+    if writes or marks or deals {
+      sudokuResult[$each] = 1
+    } else {
+      sudokuResult[$each] = -1
+    }
+    if deals {
+      sudokuStage[$each] = 1
+    }
+    if writes and old {
+      sudokuRowUseOf[$each][r * 9 + old - 1] -= 1
+      sudokuColUseOf[$each][c * 9 + old - 1] -= 1
+      sudokuBoxUseOf[$each][b * 9 + old - 1] -= 1
+    }
+    if writes and digit {
+      sudokuRowUseOf[$each][r * 9 + d] += 1
+      sudokuColUseOf[$each][c * 9 + d] += 1
+      sudokuBoxUseOf[$each][b * 9 + d] += 1
+    }
+    if writes {
+      sudokuCellOf[$each][at] = digit
+      sudokuMarksOf[$each][at] = 0
+      sudokuFilled[$each] += (digit != 0) - (old != 0)
+      sudokuMoves[$each] += 1
+    }
+    if marks {
+      sudokuMarksOf[$each][at] = sudokuMarksOf[$each][at] ^ (1 << (mark - 1))
+    }
+  }
+
+  // A cell clashes while its digit stands in its row, column or box more than once; the table counts its clashing cells.
+  rule "sudoku-clash" {
+    forEach: sudokuCellOf
+    local at = sudokuIndex[$each]
+    local digit = sudokuCellOf[$member][$each]
+    local r = floorDivide(at, 9)
+    local c = floorModulo(at, 9)
+    local b = floorDivide(r, 3) * 3 + floorDivide(c, 3)
+    local d = maximum(digit, 1) - 1
+    local clash = (
+      digit != 0 and
+      (
+        sudokuRowUseOf[$member][r * 9 + d] > 1 or
+          sudokuColUseOf[$member][c * 9 + d] > 1 or
+          sudokuBoxUseOf[$member][b * 9 + d] > 1
+      )
+    )
+    when sudokuClashOf[$member][$each] != clash
+    mode: Level
+    sudokuClashes[$member] += clash - sudokuClashOf[$member][$each]
+    sudokuClashOf[$member][$each] = clash
+  }
+
+  // The verdict: solved once every cell is filled and none clashes, which the door then holds until the next deal.
+  rule "sudoku-solved" {
+    forEach: sudokuTable
+    local verdict = (
+      (sudokuFilled[$each] == 81 and sudokuClashes[$each] == 0) ? sudokuStatuses.solved : sudokuStatuses.playing
+    )
+    when sudokuStage[$each] == 0 and sudokuStatus[$each] != sudokuStatuses.none and sudokuStatus[$each] != verdict
+    mode: Level
+    sudokuStatus[$each] = verdict
+  }
+}

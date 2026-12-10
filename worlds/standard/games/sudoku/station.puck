@@ -1,0 +1,572 @@
+// Sudoku on a game station (../../game-station.puck): the board and a pad of buttons drawn on the glass, played from
+// either chair by the rules' one set for every station (rules.puck), station i playing table i. A module library: what a
+// world holds per station (its board's creation and placement), what it holds for every station, and the rules, which
+// sweep the stations (`$member` a station's place in the world's list) as the game's own rules sweep their tables.
+//
+//   import "../standard/games/sudoku/station"
+//   prototypes { sudokuStationPrototype(station: s, index: i)  sudokuStationPrototypes() }
+//   placements { sudokuStationBoard(station: s, index: i, game: g) }   // each station's; g the game's place in the catalog
+//   state { world { sudokuStationState(stations: ss) } }
+//   sudokuStationRules(game: g)                                        // after gameStationRules
+//   commands: sudokuCommands(ss)
+//
+// The board is a creation of its own lying a millimetre over the glass, which the station's placement wears while the
+// station shows Sudoku and swaps for a blank one otherwise, so the glass's own panels stay the other games'. Its cells
+// run row by row from the near chair's top left (rules.puck's keys): the near player reads the board upright, the far
+// player upside down, as across a real table. Each cell is three paints: its fill, its digit and its pencil marks, each
+// reading a member of a family a station keyed by cell, which the rules rewrite only when what it shows changes. A digit
+// is cream while given, amber while entered and red while it clashes; a cell lights for a seated chair's cursor (the far
+// chair's in the rival's colour) and, while the near chair is seated, for each cell holding the digit under its cursor.
+//
+// The pad stands at the near player's right: digits 1 to 9, ERASE and PENCIL, and the three levels. A pick on a board
+// cell moves the chair's cursor there, and a pick on the cursor's own cell steps its digit on (1 to 9, then empty). A
+// pick on a digit writes it in the cursor's cell, or toggles it as a pencil mark while PENCIL is lit; ERASE clears the
+// cell; a level deals a new puzzle of that level; NEW GAME deals another of the same. Without a pointer (a pad's stick
+// steps the cursor) a pick steps the cursor cell's digit and the cancel button clears it. The station deals its first
+// puzzle the first time it shows Sudoku. The pad and the pencil mode are the station's, shared by both chairs.
+import "../../game-station"
+import "rules"
+
+// The board's cells, the board's rectangle in the station's frame (from the near player's left edge of the board area,
+// centred away), and the pad's beside it at the near player's right: five rows, digits in three, then ERASE and PENCIL,
+// then the levels.
+let sudokuStationCell = 0.115
+let sudokuStationBoard = {
+  x0: (0.82 - (9 * sudokuStationCell))
+  x1: 0.82
+  z0: (gameStationBoardMid[1] - (4.5 * sudokuStationCell))
+  z1: (gameStationBoardMid[1] + (4.5 * sudokuStationCell))
+}
+let sudokuStationPad = {
+  x0: -0.82
+  x1: (sudokuStationBoard.x0 - 0.06)
+  z0: sudokuStationBoard.z0
+  z1: sudokuStationBoard.z1
+}
+let sudokuStationPadWide = (sudokuStationPad.x1 - sudokuStationPad.x0)
+let sudokuStationPadRow = ((sudokuStationPad.z1 - sudokuStationPad.z0) / 5)
+// The board's panels lie `sudokuStationLift` over the glass, `sudokuStationSkin` thick; the box lines stand over them.
+let sudokuStationSkin = 0.0005
+let sudokuStationLift = (gameStationSurface + 0.0007)
+let sudokuStationTop = (sudokuStationLift + sudokuStationSkin)
+
+// A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them.
+function sudokuStationCellAt(k) = [
+  (sudokuStationBoard.x1 - (sudokuStationCell * ((k % 9) + 0.5))),
+  (sudokuStationBoard.z1 - (sudokuStationCell * (floor(k / 9) + 0.5)))
+]
+
+// The pad's buttons by code: 0 to 8 the digits 1 to 9, 9 ERASE, 10 PENCIL, 11 to 13 the levels. Each spans `of` equal
+// parts of its row and stands in part `from`, counted from the near player's left.
+let sudokuStationButtons = concat(
+  map(range(0, 9), d => { code: d, label: $"{d + 1}", band: floor(d / 3), from: (d % 3), of: 3, em: 0.085 }),
+  [
+    { code: 9, label: "ERASE", band: 3, from: 0, of: 2, em: 0.042 }
+    { code: 10, label: "PENCIL", band: 3, from: 1, of: 2, em: 0.042 }
+    { code: 11, label: "EASY", band: 4, from: 0, of: 3, em: 0.034 }
+    { code: 12, label: "MEDIUM", band: 4, from: 1, of: 3, em: 0.034 }
+    { code: 13, label: "HARD", band: 4, from: 2, of: 3, em: 0.034 }
+  ]
+)
+let sudokuStationGap = 0.012
+function sudokuStationButtonRect(button) = {
+  x0: ((sudokuStationPad.x1 - ((sudokuStationPadWide / button.of) * (button.from + 1))) + sudokuStationGap)
+  x1: ((sudokuStationPad.x1 - ((sudokuStationPadWide / button.of) * button.from)) - sudokuStationGap)
+  z0: ((sudokuStationPad.z1 - (sudokuStationPadRow * (button.band + 1))) + sudokuStationGap)
+  z1: ((sudokuStationPad.z1 - (sudokuStationPadRow * button.band)) - sudokuStationGap)
+}
+
+// The board's look, in the station's family (gameStationLook): a cell's fill at rest in a light box and a dark one, for
+// a cell holding the digit under the near cursor, and for each chair's cursor; a digit given, entered and clashing; the
+// pencil marks; the pad's buttons at rest, lit and for ERASE, and their lettering; and the box lines.
+let sudokuStationLook = {
+  glass: gameStationLook.glass
+  cell: "#143F46"
+  cellAlt: "#0E2C31"
+  peer: "#1E5961"
+  cursor: "#2F7C86"
+  rival: "#7A4466"
+  given: gameStationLook.light
+  entered: gameStationLook.rowLit
+  clash: "#FF7A55"
+  marks: "#7FB2B6"
+  button: gameStationLook.rowDim
+  lit: gameStationLook.rowLit
+  action: gameStationLook.action
+  label: gameStationLook.label
+  lines: gameStationLook.title
+}
+// The ink codes the rules write, which key `sudokuStationInks`: a cell's fills, a digit's inks and a button's.
+let sudokuStationFills = { cell: 0, cellAlt: 1, peer: 2, cursor: 3, rival: 4 }
+let sudokuStationDigitInks = { given: 10, entered: 11, clash: 12 }
+let sudokuStationButtonInks = { rest: 20, lit: 21, action: 22 }
+// Whether a cell's box is a dark one: the boxes alternate as a chequer, the corners and the centre light.
+function sudokuStationAltBox(k) = ((floor(floor(k / 9) / 3) + floor((k % 9) / 3)) % 2)
+function sudokuStationRestFill(k) = ((sudokuStationAltBox(k) == 1) ? sudokuStationFills.cellAlt :
+  sudokuStationFills.cell)
+function sudokuStationButtonRest(code) = ((code == 9) ? sudokuStationButtonInks.action :
+  ((code == 11) ? sudokuStationButtonInks.lit : sudokuStationButtonInks.rest))
+
+// A cell's pencil marks as three lines of three, each mark in its own place and a figure space (as wide as a digit)
+// where a digit is unmarked, so the marks stand in a column whatever is marked.
+let sudokuStationBits = [1, 2, 4, 8, 16, 32, 64, 128, 256]
+function sudokuStationMark(mask, d) = (((floor(mask / sudokuStationBits[d - 1]) % 2) == 1) ? $"{d}" : " ")
+function sudokuStationMarkRow(mask, first) = $"{sudokuStationMark(mask, first)} {sudokuStationMark(mask, first + 1)} {sudokuStationMark(mask, first + 2)}"
+function sudokuStationMarkText(mask) = ((mask == 0) ? "" :
+  $"{sudokuStationMarkRow(mask, 1)}\n{sudokuStationMarkRow(mask, 4)}\n{sudokuStationMarkRow(mask, 7)}")
+let sudokuStationLineTexts = [
+  "SUDOKU  -  EASY", "SUDOKU  -  MEDIUM", "SUDOKU  -  HARD", "SOLVED  -  TAP NEW GAME", "DEALING"
+]
+
+// A cell's three paints on station `index`'s board: its fill, its digit and its pencil marks.
+function sudokuStationCellPaints(index, k, look) = [
+  displayFill(
+    [sudokuStationCellAt(k)[0], sudokuStationTop, sudokuStationCellAt(k)[1]],
+    [((sudokuStationCell / 2) - 0.005), ((sudokuStationCell / 2) - 0.005)],
+    $"state.sudokuFillInkOf{index}.{k}",
+    0.006
+  )
+  displayText(
+    [sudokuStationCellAt(k)[0], sudokuStationTop, sudokuStationCellAt(k)[1]],
+    [((sudokuStationCell / 2) - 0.01), ((sudokuStationCell / 2) - 0.01)],
+    $"{{state.sudokuGlyphOf{index}.{k}}}",
+    $"state.sudokuDigitInkOf{index}.{k}",
+    0.072
+  )
+  faceText(
+    [sudokuStationCellAt(k)[0], sudokuStationTop, sudokuStationCellAt(k)[1]],
+    displayReading,
+    [((sudokuStationCell / 2) - 0.008), ((sudokuStationCell / 2) - 0.008)],
+    $"{{state.sudokuMarkTextOf{index}.{k}}}",
+    look.marks,
+    0.026
+  )
+]
+
+// The pad's paints on station `index`'s board: each button's fill in its ink and its lettering.
+function sudokuStationPadPaints(index, look) = flatMap(
+  sudokuStationButtons,
+  button => [
+    displayFill(
+      [
+        gameStationMid(sudokuStationButtonRect(button))[0]
+        sudokuStationTop
+        gameStationMid(sudokuStationButtonRect(button))[1]
+      ],
+      gameStationHalfOf(sudokuStationButtonRect(button)),
+      $"state.sudokuPadInkOf{index}.{button.code}",
+      0.012
+    )
+    displayText(
+      [
+        gameStationMid(sudokuStationButtonRect(button))[0]
+        sudokuStationTop
+        gameStationMid(sudokuStationButtonRect(button))[1]
+      ],
+      gameStationHalfOf(sudokuStationButtonRect(button)),
+      button.label,
+      look.label,
+      button.em
+    )
+  ]
+)
+
+// Station `index`'s board, `<id>-sudoku`, in the station's own frame: a panel a row of cells, each carrying its 27
+// paints, and the pad's panel, all a millimetre over the glass, and the box lines standing over them.
+template sudokuStationPrototype(station, index, look = sudokuStationLook) {
+  let wide = ((sudokuStationBoard.x1 - sudokuStationBoard.x0) / 2)
+  let midX = ((sudokuStationBoard.x0 + sudokuStationBoard.x1) / 2)
+  let midZ = ((sudokuStationBoard.z0 + sudokuStationBoard.z1) / 2)
+  prototype $"{station.id}-sudoku" {
+    localMaterials: true
+    document {
+      name: $"{station.id}-sudoku"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(
+          range(0, 9),
+          r => (look.glass with {
+            paints: flatMap(range((9 * r), ((9 * r) + 9)), k => sudokuStationCellPaints(index, k, look))
+          })
+        ),
+        [
+          (look.glass with { paints: sudokuStationPadPaints(index, look) })
+          { color: look.lines, roughness: 0.4, specular: 0.2, emissive: 300 }
+        ]
+      )
+      for r in range(0, 9) {
+        shape Box $"row-{r}" {
+          material: r
+          position [midX, sudokuStationLift, (sudokuStationBoard.z1 - (sudokuStationCell * (r + 0.5)))]
+          scale [wide, sudokuStationSkin, (sudokuStationCell / 2)]
+        }
+      }
+      shape Box "pad" {
+        material: 9
+        position [gameStationMid(sudokuStationPad)[0], sudokuStationLift, gameStationMid(sudokuStationPad)[1]]
+        scale [(sudokuStationPadWide / 2), sudokuStationSkin, gameStationHalfOf(sudokuStationPad)[1]]
+      }
+      for (line, i) in [0, 3, 6, 9] {
+        shape Box $"across-{i}" {
+          material: 10
+          position [midX, (sudokuStationTop + 0.0015), (sudokuStationBoard.z1 - (sudokuStationCell * line))]
+          scale [(wide + 0.004), 0.0015, 0.004]
+        }
+        shape Box $"down-{i}" {
+          material: 10
+          position [(sudokuStationBoard.x1 - (sudokuStationCell * line)), (sudokuStationTop + 0.0015), midZ]
+          scale [0.004, 0.0015, ((sudokuStationBoard.z1 - sudokuStationBoard.z0) / 2 + 0.004)]
+        }
+      }
+    }
+  }
+}
+
+template sudokuStationPrototypes() {
+  gameStationTokenBlank(id: "sudokuStationBlank")
+}
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (Sudoku's place in the
+// station's catalog).
+template sudokuStationBoard(station, index, game) {
+  placement $"{station.id}-sudoku" {
+    prototype: "sudokuStationBlank"
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: $"{station.id}-sudoku"
+      }
+    ]
+  }
+}
+
+// What the world holds for the stations' Sudoku, inside its `state.world` block: the game's tables, one a station
+// (rules.puck), and for the glass each station's cursors (keyed `near` and `far`, at the board's centre), pencil mode and
+// status line's last code, and its members of the families the board's paints read (each cell's fill and digit inks,
+// digit and pencil marks; each button's ink) with the codes they were last written for; and the lookups every station's
+// rules copy from.
+template sudokuStationState(stations, look = sudokuStationLook) {
+  let count = length(stations)
+
+  sudokuState(count: count)
+  table sudokuCursorOf[count] capacity(2) {
+    near = 40
+    far = 40
+  }
+  table sudokuPencil capacity(count) = map(range(0, count), s => 0)
+  table sudokuStationStatus capacity(count) = map(range(0, count), s => -1)
+  table sudokuFillCodeOf[count] capacity(81) = map(range(0, 81), k => sudokuStationRestFill(k))
+  table sudokuDigitCodeOf[count] capacity(81) = map(range(0, 81), k => sudokuStationDigitInks.entered)
+  table sudokuDrawnOf[count] capacity(81) = map(range(0, 81), k => 0)
+  table sudokuPadCodeOf[count] capacity(14) = map(range(0, 14), code => sudokuStationButtonRest(code))
+  table sudokuFillInkOf[count] capacity(81) = map(
+    range(0, 81),
+    k => (sudokuStationAltBox(k) == 1) ? look.cellAlt : look.cell
+  )
+  table sudokuDigitInkOf[count] capacity(81) = map(range(0, 81), k => look.entered)
+  table sudokuGlyphOf[count]: Text capacity(81) = map(range(0, 81), k => "")
+  table sudokuMarkTextOf[count]: Text capacity(81) = map(range(0, 81), k => "")
+  table sudokuPadInkOf[count] capacity(14) = map(
+    range(0, 14),
+    code => (sudokuStationButtonRest(code) == sudokuStationButtonInks.action) ? look.action : ((sudokuStationButtonRest(
+      code
+    ) == sudokuStationButtonInks.lit) ? look.lit : look.button)
+  )
+  table sudokuButtonNo capacity(14) = range(0, 14)
+
+  // Keyed by the codes `sudokuStationFills`, `sudokuStationDigitInks` and `sudokuStationButtonInks` name.
+  table sudokuStationInks: Text capacity(11) {
+    "0" = look.cell
+    "1" = look.cellAlt
+    "2" = look.peer
+    "3" = look.cursor
+    "4" = look.rival
+    "10" = look.given
+    "11" = look.entered
+    "12" = look.clash
+    "20" = look.button
+    "21" = look.lit
+    "22" = look.action
+  }
+  table sudokuStationGlyphs: Text capacity(10) = map(range(0, 10), d => (d == 0) ? "" : $"{d}")
+  table sudokuStationMarkTexts: Text capacity(512) = map(range(0, 512), mask => sudokuStationMarkText(mask))
+  table sudokuStationLines: Text capacity(length(sudokuStationLineTexts)) = sudokuStationLineTexts
+}
+
+// A request through a station's mailbox (rules.puck's door): `action`, on `cell` with `digit` where it names them.
+rule template sudokuStationAsk(action, cell = 0, digit = 0) {
+  sudokuAction[$member] = action
+  sudokuCell[$member] = cell
+  sudokuDigit[$member] = digit
+  sudokuRequest[$member] += 1
+}
+
+// The stations' Sudoku, one set for every station after `gameStationRules`: the chairs' presses, then the game's own
+// rules (rules.puck's `sudokuGame`, `refusesClashes` and `answers` its), then the glass, which follows what the game
+// wrote. A chair's press is taken only while the station's mailbox is empty, so no request overwrites one the door has
+// not answered.
+template sudokuStationRules(game, refusesClashes = false, answers = false) {
+  // The first time a station shows Sudoku it deals; NEW GAME deals another of the same level.
+  rule "sudoku-station-first" {
+    when (gameStationGame[$member] == game and
+      sudokuDeals[$member] == 0 and
+      sudokuStage[$member] == 0 and
+      sudokuRequest[$member] == sudokuApplied[$member])
+    mode: Level
+    forEach: gameStationOf
+    sudokuStationAsk(action: sudokuActions.deal)
+  }
+  rule "sudoku-station-new" {
+    when gameStationGame[$member] == game and (gameStationEdgesOf[$member].near & gameStationBits.action) != 0
+    mode: Level
+    forEach: gameStationOf
+    sudokuStationAsk(action: sudokuActions.deal)
+  }
+
+  for chair in gameStationChairs {
+    // A step moves the chair's cursor a cell in its own frame. The step's grid counts from the near chair's right and
+    // nearest row (contexts/tabletop.puck's), the board's cells from its top left, so a cell `k` is the step's `80 - k`.
+    rule $"sudoku-station-step-{chair.name}" {
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      when gameStationGame[$member] == game and (ahead or right)
+      mode: Level
+      forEach: gameStationOf
+      sudokuCursorOf[$member][chair.name] = (
+        80 - seatStepCellOn(chair.side, 80 - sudokuCursorOf[$member][chair.name], 9, 9, ahead, right)
+      )
+    }
+
+    // A pick: on another board cell it moves the cursor there; on the pad it presses the button under the pointer; on
+    // the cursor's own cell, or with no pointer on the board or the pad, it steps the cursor cell's digit on.
+    rule $"sudoku-station-pick-{chair.name}" {
+      local pointed = gameStationPointerOf[$member][chair.name]
+      local bx = sudokuStationBoard.x1 - gameStationCellX(pointed)
+      local bz = sudokuStationBoard.z1 - gameStationCellZ(pointed)
+      local onBoard = (
+        pointed >= 0 and bx >= 0 and bx < 9 * sudokuStationCell and bz >= 0 and bz < 9 * sudokuStationCell
+      )
+      local k = 9 * toInt(bz / sudokuStationCell) + toInt(bx / sudokuStationCell)
+      local px = sudokuStationPad.x1 - gameStationCellX(pointed)
+      local pz = sudokuStationPad.z1 - gameStationCellZ(pointed)
+      local onPad = pointed >= 0 and px >= 0 and px < sudokuStationPadWide and pz >= 0 and pz < 5 * sudokuStationPadRow
+      local band = toInt(pz / sudokuStationPadRow)
+      local third = toInt(3 * px / sudokuStationPadWide)
+      local button = (
+        (band < 3) ? (3 * band + third) : ((band == 3) ? (9 + toInt(2 * px / sudokuStationPadWide)) : (11 + third))
+      )
+      local cursor = sudokuCursorOf[$member][chair.name]
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
+        sudokuRequest[$member] == sudokuApplied[$member])
+      mode: Edge
+      forEach: gameStationOf
+      if onBoard and k != cursor {
+        sudokuCursorOf[$member][chair.name] = k
+      } else if onPad and button < 9 {
+        sudokuStationAsk(
+          action: (sudokuPencil[$member] == 1) ? sudokuActions.mark : sudokuActions.digit,
+          cell: cursor,
+          digit: button + 1
+        )
+      } else if onPad and button == 9 {
+        sudokuStationAsk(action: sudokuActions.erase, cell: cursor)
+      } else if onPad and button == 10 {
+        sudokuPencil[$member] = 1 - sudokuPencil[$member]
+      } else if onPad {
+        sudokuLevel[$member] = button - 11
+        sudokuStationAsk(action: sudokuActions.deal)
+      } else {
+        sudokuStationAsk(
+          action: sudokuActions.digit,
+          cell: cursor,
+          digit: floorModulo(sudokuCellOf[$member][cursor] + 1, 10)
+        )
+      }
+    }
+
+    // The cancel button clears the cursor's cell.
+    rule $"sudoku-station-cancel-{chair.name}" {
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 and
+        sudokuRequest[$member] == sudokuApplied[$member])
+      mode: Edge
+      forEach: gameStationOf
+      sudokuStationAsk(action: sudokuActions.erase, cell: sudokuCursorOf[$member][chair.name])
+    }
+  }
+
+  sudokuGame(refusesClashes: refusesClashes, answers: answers)
+
+  // Each cell's fill, written when what it shows changes: a seated chair's cursor, then (while the near chair is seated)
+  // the near cursor's digit, then the box's rest.
+  rule "sudoku-station-fill" {
+    local at = sudokuIndex[$each]
+    local near = sudokuCursorOf[$member].near
+    local digit = sudokuCellOf[$member][$each]
+    local seated = gameStationChairOf[$member].near != 0
+    local alt = floorModulo(floorDivide(floorDivide(at, 9), 3) + floorDivide(floorModulo(at, 9), 3), 2)
+    local fill = (
+      (seated and near == at) ? sudokuStationFills.cursor :
+      (
+        (gameStationChairOf[$member].far != 0 and sudokuCursorOf[$member].far == at) ? sudokuStationFills.rival :
+        ((seated and digit != 0 and digit == sudokuCellOf[$member][near]) ? sudokuStationFills.peer : alt)
+      )
+    )
+    when sudokuFillCodeOf[$member][$each] != fill
+    mode: Level
+    forEach: sudokuFillCodeOf
+    sudokuFillCodeOf[$member][$each] = fill
+    setState(
+      state: sudokuFillInkOf[$member],
+      key: $each,
+      fromState: sudokuStationInks,
+      fromKey: sudokuFillCodeOf[$member][$each]
+    )
+  }
+
+  // Each cell's digit ink, written when it changes: a clash, then given, then entered.
+  rule "sudoku-station-ink" {
+    local ink = (
+      (sudokuClashOf[$member][$each] == 1) ? sudokuStationDigitInks.clash :
+      ((sudokuGivenOf[$member][$each] == 1) ? sudokuStationDigitInks.given : sudokuStationDigitInks.entered)
+    )
+    when sudokuDigitCodeOf[$member][$each] != ink
+    mode: Level
+    forEach: sudokuDigitCodeOf
+    sudokuDigitCodeOf[$member][$each] = ink
+    setState(
+      state: sudokuDigitInkOf[$member],
+      key: $each,
+      fromState: sudokuStationInks,
+      fromKey: sudokuDigitCodeOf[$member][$each]
+    )
+  }
+
+  // Each cell's digit and pencil marks, written when either changes.
+  rule "sudoku-station-text" {
+    local want = 512 * sudokuCellOf[$member][$each] + sudokuMarksOf[$member][$each]
+    when sudokuDrawnOf[$member][$each] != want
+    mode: Level
+    forEach: sudokuDrawnOf
+    sudokuDrawnOf[$member][$each] = want
+    setState(
+      state: sudokuGlyphOf[$member],
+      key: $each,
+      fromState: sudokuStationGlyphs,
+      fromKey: sudokuCellOf[$member][$each]
+    )
+    setState(
+      state: sudokuMarkTextOf[$member],
+      key: $each,
+      fromState: sudokuStationMarkTexts,
+      fromKey: sudokuMarksOf[$member][$each]
+    )
+  }
+
+  // Each button's ink: a digit lit while the near cursor's cell holds it (while PENCIL is lit, while it is marked there),
+  // PENCIL while it is lit, the level dealt next, and ERASE always in the action's ink.
+  rule "sudoku-station-pad" {
+    local code = sudokuButtonNo[$each]
+    local cell = sudokuCursorOf[$member].near
+    local pencil = sudokuPencil[$member] == 1
+    local held = (
+      pencil ? ((sudokuMarksOf[$member][cell] & (1 << minimum(code, 8))) != 0) :
+      (sudokuCellOf[$member][cell] == code + 1)
+    )
+    local lit = (
+      (code < 9) ? (gameStationChairOf[$member].near != 0 and held) :
+      ((code == 10) ? pencil : (sudokuLevel[$member] == code - 11))
+    )
+    local want = (
+      (code == 9) ? sudokuStationButtonInks.action : (lit ? sudokuStationButtonInks.lit : sudokuStationButtonInks.rest)
+    )
+    when sudokuPadCodeOf[$member][$each] != want
+    mode: Level
+    forEach: sudokuPadCodeOf
+    sudokuPadCodeOf[$member][$each] = want
+    setState(
+      state: sudokuPadInkOf[$member],
+      key: $each,
+      fromState: sudokuStationInks,
+      fromKey: sudokuPadCodeOf[$member][$each]
+    )
+  }
+
+  // The status line while Sudoku is shown: the level, solved, or a deal under way.
+  rule "sudoku-station-status" {
+    local code = (
+      (gameStationGame[$member] != game) ? -1 :
+      (
+        (sudokuStatus[$member] == sudokuStatuses.solved) ? 3 :
+        ((sudokuStatus[$member] == sudokuStatuses.none or sudokuStage[$member] != 0) ? 4 : sudokuLevel[$member])
+      )
+    )
+    when sudokuStationStatus[$member] != code
+    mode: Level
+    forEach: gameStationOf
+    sudokuStationStatus[$member] = code
+    if code >= 0 {
+      setState(
+        state: gameStationStatus,
+        key: $member,
+        fromState: sudokuStationLines,
+        fromKey: sudokuStationStatus[$member]
+      )
+    }
+  }
+}
+
+// The console's commands over every station: `sudoku.deal` deals a level's puzzle, `sudoku.move` writes a digit (0
+// clears), `sudoku.mark` toggles a pencil mark, each through the station's mailbox as a chair's pick does.
+function sudokuCommands(stations) = [
+  {
+    name: "sudoku.deal"
+    help: "Deals a new Sudoku puzzle on a game station: the station's number (0 for the world's first station), then the level, 0 easy, 1 medium or 2 hard."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "level", kind: Choice, values ["0", "1", "2"], default: "0" }
+    ]
+    lines [
+      "world.state.cell.set sudokuLevel {station} {level}"
+      $"world.state.cell.set sudokuAction {{station}} {sudokuActions.deal}"
+      "world.state.cell.set sudokuRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "sudoku.move"
+    help: "Writes a digit in a cell of a game station's Sudoku: the station's number, the cell (row * 9 + column from the near chair's top left) and the digit, 0 to clear it."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "cell", kind: Integer }
+      { name: "digit", kind: Integer }
+    ]
+    lines [
+      $"world.state.cell.set sudokuAction {{station}} {sudokuActions.digit}"
+      "world.state.cell.set sudokuCell {station} {cell}"
+      "world.state.cell.set sudokuDigit {station} {digit}"
+      "world.state.cell.set sudokuRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "sudoku.mark"
+    help: "Toggles a pencil mark in an empty cell of a game station's Sudoku: the station's number, the cell and the digit marked."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "cell", kind: Integer }
+      { name: "digit", kind: Integer }
+    ]
+    lines [
+      $"world.state.cell.set sudokuAction {{station}} {sudokuActions.mark}"
+      "world.state.cell.set sudokuCell {station} {cell}"
+      "world.state.cell.set sudokuDigit {station} {digit}"
+      "world.state.cell.set sudokuRequest {station} 1 add"
+    ]
+  }
+]

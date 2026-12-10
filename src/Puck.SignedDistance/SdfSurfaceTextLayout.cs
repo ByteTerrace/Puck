@@ -21,8 +21,10 @@ namespace Puck.SignedDistance;
 /// a word and eight to an entry). The slot's descriptor carries the glyph count, the run's first entry, the atlas's
 /// distance range and the grid's columns (low sixteen bits) and rows (high sixteen bits).</remarks>
 public static class SdfSurfaceTextLayout {
-    /// <summary>The most surface text slots one program's paints name (<c>SDF_MAX_SURFACE_TEXTS</c>).</summary>
-    public const int MaxTexts = 1024;
+    /// <summary>The most surface text slots one program's paints name (<c>SDF_MAX_SURFACE_TEXTS</c>): a slot is one
+    /// descriptor of four words, and the host writes a slot only when its glyphs change, so the cap costs its
+    /// descriptors and nothing a frame.</summary>
+    public const int MaxTexts = 4096;
     /// <summary>The most glyph quads one slot draws; a longer text draws its first this many. The slots share one pool
     /// (<see cref="PoolEntries"/>), so a slot's run is as long as its text, not this cap.</summary>
     public const int MaxGlyphs = 1024;

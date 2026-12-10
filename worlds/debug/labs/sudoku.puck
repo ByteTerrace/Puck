@@ -1,67 +1,34 @@
-// The Sudoku primitives probe: rules alone, no board drawn yet, proving the state and rule engine already holds what
-// Sudoku needs. Run its verdicts with `puck test worlds/debug/labs/sudoku.puck --reproduce`.
+// The Sudoku lab: one game station showing Sudoku alone (../../standard/games/sudoku/station.puck over the game's rules,
+// rules.puck beside it, and the standard's game station) on the labs' stage, booted alone so a change to the game, its
+// board or its pad bakes and settles in seconds. Boot it with `--world worlds/debug/labs/sudoku.puck`; the seat starts at
+// the station's near chair (`hero`), a second seat at its far chair (`rival`), and the context button sits a seat down
+// at the glass. Run its verdicts with `puck test worlds/debug/labs/sudoku.puck --reproduce`.
 //
-//   - The board is 81 cells keyed 0 to 80 (row * 9 + column), 0 empty. A move names a cell and a digit (0 clears) through
-//     a mailbox; it is refused on a given cell or when the digit already stands in the cell's row, column or box. The
-//     check is O(1): three use counters (`sudokuRowUse`, `sudokuColUse`, `sudokuBoxUse`, each keyed unit * 9 + digit - 1)
-//     that every applied move moves, read and written by computed keys.
-//   - A deal lays one stored puzzle under a seeded scramble that keeps its solution unique: the digits relabelled, the
-//     bands and the rows within each band permuted, the stacks and the columns within each stack permuted, and the grid
-//     transposed or not. Each permutation is one draw of a rank, read through `arrangementMember`, so 9! * 6^8 * 2
-//     layouts come from one stored puzzle with no solver at run time. `sudokuScramble = 0` lays it unscrambled.
-//   - `sudokuAuto = 1` plays the answer through the mailbox one cell a tick, the way a seated player's moves arrive.
-//   - The 4x4 grid (Shidoku) proves `solveFinite`'s count: the same not-equal relations Sudoku's 81 cells would need,
-//     at a size inside the solver's ceilings (64 variables, 256 relations); the 9x9 grid needs 81 and 810.
+// The station deals an easy puzzle the first time it shows Sudoku. The console drives it as a chair's picks do:
+// `sudoku.deal 0 2` deals a hard puzzle, `sudoku.move 0 1 7` writes 7 in the top row's second cell (0 clears it), and
+// `sudoku.mark 0 1 3` toggles the pencil mark 3 there; `world.state.cell.set sudokuAuto 0 1` plays the answer one cell a
+// tick, the way a seated player's moves arrive.
+//
+// The 4x4 grid (Shidoku) proves `solveFinite`'s count over the not-equal relations Sudoku's cells would need, at a size
+// inside the solver's ceilings (64 variables, 256 relations); the 9x9 grid needs 81 and 810.
 
 schema: "puck.world.definition.v1"
 documentId: "lab-sudoku"
 
-import "../stage" defaults
-import "../still-noon"
+import "stage" defaults
 import "lab-standard"
+import "../still-noon"
+import "../../standard/inter"
+import "../../standard/visitors"
+import "../../standard/games/sudoku/station"
 
 metadata {
-  title: "Sudoku probe"
-  description: "Sudoku's board, move legality, seeded scramble and solved verdict as rules, and a 4x4 solver count."
+  title: "Sudoku lab"
+  description: "A game station playing 9x9 Sudoku on its glass, with pencil marks and clashes marked, and a 4x4 solver count."
 }
 
-// The stored puzzle and its answer, row by row.
-let sudokuAnswer = [
-  5, 3, 4, 6, 7, 8, 9, 1, 2,
-  6, 7, 2, 1, 9, 5, 3, 4, 8,
-  1, 9, 8, 3, 4, 2, 5, 6, 7,
-  8, 5, 9, 7, 6, 1, 4, 2, 3,
-  4, 2, 6, 8, 5, 3, 7, 9, 1,
-  7, 1, 3, 9, 2, 4, 8, 5, 6,
-  9, 6, 1, 5, 3, 7, 2, 8, 4,
-  2, 8, 7, 4, 1, 9, 6, 3, 5,
-  3, 4, 5, 2, 8, 6, 1, 7, 9
-]
-let sudokuGivens = [
-  1, 1, 0, 0, 1, 0, 0, 0, 0,
-  1, 0, 0, 1, 1, 1, 0, 0, 0,
-  0, 1, 1, 0, 0, 0, 0, 1, 0,
-  1, 0, 0, 0, 1, 0, 0, 0, 1,
-  1, 0, 0, 1, 0, 1, 0, 0, 1,
-  1, 0, 0, 0, 1, 0, 0, 0, 1,
-  0, 1, 0, 0, 0, 0, 1, 1, 0,
-  0, 0, 0, 1, 1, 1, 0, 0, 1,
-  0, 0, 0, 0, 1, 0, 0, 1, 1
-]
-
-// Each scramble rank and how many values it ranges over: the digits' 9!, then 3! for each three-way order.
-let sudokuRanks = [
-  { name: "Digits", top: 362879 }
-  { name: "Bands", top: 5 }
-  { name: "Rows0", top: 5 }
-  { name: "Rows1", top: 5 }
-  { name: "Rows2", top: 5 }
-  { name: "Stacks", top: 5 }
-  { name: "Cols0", top: 5 }
-  { name: "Cols1", top: 5 }
-  { name: "Cols2", top: 5 }
-  { name: "Flip", top: 1 }
-]
+let sudokuLabStations = [{ id: "station", at [0, -0.5, 0] }]
+let sudokuLabCatalog = [{ id: "sudoku", title: "SUDOKU" }]
 
 // The 4x4 answer, a puzzle with two answers, and the given that makes it one.
 let shidokuAnswer = [1, 2, 3, 4, 3, 4, 1, 2, 2, 1, 4, 3, 4, 3, 2, 1]
@@ -76,49 +43,58 @@ let shidokuPairs = [
 // Value v of the left cell admits every value of the right cell but v.
 let shidokuApart = [14, 13, 11, 7]
 
+bodies {
+  capacity: 12
+  localSeats: gameStationSeats
+  networkPlayers: 8
+  seatSpawns [hero, rival]
+}
+
+// The seats boot at the station's chairs; the station stands on the stage's centre, so the stage's own spawn point goes.
+spawnPoints [
+  {
+    id: "hero"
+    position: gameStationChairAt(sudokuLabStations[0], "near")
+    yawDegrees: gameStationChairYaw(sudokuLabStations[0], "near")
+  }
+  {
+    id: "rival"
+    position: gameStationChairAt(sudokuLabStations[0], "far")
+    yawDegrees: gameStationChairYaw(sudokuLabStations[0], "far")
+  }
+  { id: "stage", $drop: true }
+]
+
+// A remote player sits at the station as a local seat does: its arriving visitors hold Control over the station's table.
+admission [
+  visitorAdmissionRow(domain: "*", controls: gameStationControls(sudokuLabStations))
+]
+
+interText()
+
+commands: concat(gameStationCommands(sudokuLabStations, sudokuLabCatalog), sudokuCommands(sudokuLabStations))
+
+placements {
+  for (station, index) in sudokuLabStations {
+    gameStationPlacement(station: station, index: index)
+    sudokuStationBoard(station: station, index: index, game: 0)
+  }
+}
+
+prototypes {
+  for (station, index) in sudokuLabStations {
+    let surface = (station with { at [0, 0, 0], yaw: 0 })
+    gameStationPrototype(station: surface, index: index, catalog: sudokuLabCatalog)
+    sudokuStationPrototype(station: surface, index: index)
+  }
+  sudokuStationPrototypes()
+}
+
 state {
   world {
-    table sudokuIndex capacity(81) = range(0, 81)
-    table sudokuStoredAnswer capacity(81) = sudokuAnswer
-    table sudokuStoredGiven capacity(81) = sudokuGivens
-    // The board laid out: each cell's digit, whether it is given, and its answer under the deal's scramble.
-    table sudokuCell capacity(81) = map(range(0, 81), k => 0)
-    table sudokuGiven capacity(81) = map(range(0, 81), k => 0)
-    table sudokuSolution capacity(81) = map(range(0, 81), k => 0)
-    // How many times each digit stands in each row, column and box: unit * 9 + digit - 1.
-    for use in ["sudokuRowUse", "sudokuColUse", "sudokuBoxUse"] {
-      table $"{use}" capacity(81) = map(range(0, 81), k => 0)
-    }
-    table sudokuZero capacity(81) = map(range(0, 81), k => 0)
-
-    // The deal: 1 asked, 2 laying, 3 laid. `sudokuScramble` 0 lays the stored puzzle as it stands.
-    slot sudokuDeal = 0
-    slot sudokuScramble = 1
-    for rank in sudokuRanks {
-      slot $"sudokuRank{rank.name}": Int draw(
-        generator: {
-          source: UniformRange
-          rangeMin: 0
-          rangeMax: rank.top
-        },
-        timing: Event
-      )
-      slot $"sudokuUse{rank.name}" = 0
-    }
-
-    // The mailbox: a move names `cell` and `digit` and bumps `request`; the rule answers `applied` and `result`
-    // (1 played, -1 refused).
-    table sudokuMove {
-      request = 0
-      applied = 0
-      cell = 0
-      digit = 0
-      result = 0
-    }
-    slot sudokuFilled = 0
-    slot sudokuSolved = 0
-    slot sudokuMoves = 0
-    slot sudokuAuto = 0
+    gameStationState(stations: sudokuLabStations, catalog: sudokuLabCatalog)
+    sudokuStationState(stations: sudokuLabStations)
+    sudokuAnswerState(count: length(sudokuLabStations))
 
     // The 4x4 solve: each cell's allowed values (bit v admits digit v + 1), its answer, and the count.
     for k in range(0, 16) {
@@ -132,126 +108,9 @@ state {
   }
 }
 
-// The deal's draws, and the board and its counters cleared.
-rule "sudoku-deal-draw" {
-  when sudokuDeal == 1
-  for rank in sudokuRanks {
-    generate(row: $"sudokuRank{rank.name}")
-  }
-  transform copyRow(row: sudokuCell, from: sudokuZero)
-  sudokuFilled = 0
-  sudokuSolved = 0
-  sudokuDeal = 2
-}
-
-// The ranks the scramble reads: the draws, or every permutation the identity.
-rule "sudoku-deal-ranks" {
-  when sudokuDeal == 2
-  for rank in sudokuRanks {
-    $"sudokuUse{rank.name}" = (sudokuScramble == 1) ? $"sudokuRank{rank.name}" : 0
-  }
-  transform copyRow(row: sudokuRowUse, from: sudokuZero)
-  transform copyRow(row: sudokuColUse, from: sudokuZero)
-  transform copyRow(row: sudokuBoxUse, from: sudokuZero)
-  sudokuDeal = 3
-}
-
-// Each cell takes the stored cell its scramble names: the grid transposed or not, then the band and row, the stack and
-// column, each through its permutation, and the digit relabelled.
-rule "sudoku-deal-lay" {
-  forEach: sudokuCell
-  local at = sudokuIndex[$each]
-  local r0 = (sudokuUseFlip == 1) ? floorModulo(at, 9) : floorDivide(at, 9)
-  local c0 = (sudokuUseFlip == 1) ? floorDivide(at, 9) : floorModulo(at, 9)
-  local band = floorDivide(r0, 3)
-  local stack = floorDivide(c0, 3)
-  local rowRank = (band == 0) ? sudokuUseRows0 : ((band == 1) ? sudokuUseRows1 : sudokuUseRows2)
-  local colRank = (stack == 0) ? sudokuUseCols0 : ((stack == 1) ? sudokuUseCols1 : sudokuUseCols2)
-  local sr = arrangementMember(3, sudokuUseBands, band) * 3 + arrangementMember(3, rowRank, floorModulo(r0, 3))
-  local sc = arrangementMember(3, sudokuUseStacks, stack) * 3 + arrangementMember(3, colRank, floorModulo(c0, 3))
-  local source = sr * 9 + sc
-  local digit = arrangementMember(9, sudokuUseDigits, sudokuStoredAnswer[source] - 1) + 1
-  local given = sudokuStoredGiven[source]
-  local r = floorDivide(at, 9)
-  local c = floorModulo(at, 9)
-  local b = floorDivide(r, 3) * 3 + floorDivide(c, 3)
-  when sudokuDeal == 3
-  mode: Edge
-  sudokuSolution[$each] = digit
-  sudokuGiven[$each] = given
-  if given == 1 {
-    sudokuCell[$each] = digit
-    sudokuRowUse[r * 9 + digit - 1] += 1
-    sudokuColUse[c * 9 + digit - 1] += 1
-    sudokuBoxUse[b * 9 + digit - 1] += 1
-  }
-}
-
-rule "sudoku-deal-done" {
-  when sudokuDeal == 3
-  sudokuFilled = count(sudokuCell, v -> v != 0)
-  sudokuDeal = 0
-}
-
-// A move: refused on a given cell, an out-of-range cell or digit, or a digit already in the cell's row, column or box;
-// otherwise the old digit's uses are taken back, the new digit's counted and the cell written.
-rule "sudoku-move" {
-  local cell = sudokuMove.cell
-  local digit = sudokuMove.digit
-  local inRange = cell >= 0 and cell < 81 and digit >= 0 and digit <= 9
-  local at = inRange ? cell : 0
-  local old = sudokuCell[at]
-  local r = floorDivide(at, 9)
-  local c = floorModulo(at, 9)
-  local b = floorDivide(r, 3) * 3 + floorDivide(c, 3)
-  local d = maximum(digit, 1) - 1
-  local clash = (
-    digit != 0 and digit != old and (sudokuRowUse[r * 9 + d] + sudokuColUse[c * 9 + d] + sudokuBoxUse[b * 9 + d]) > 0
-  )
-  local legal = inRange and sudokuGiven[at] == 0 and not clash
-  when sudokuMove.request != sudokuMove.applied
-  sudokuMove.applied = sudokuMove.request
-  sudokuMoves += 1
-  if legal {
-    sudokuMove.result = 1
-  } else {
-    sudokuMove.result = -1
-  }
-  if legal and old {
-    sudokuRowUse[r * 9 + old - 1] -= 1
-    sudokuColUse[c * 9 + old - 1] -= 1
-    sudokuBoxUse[b * 9 + old - 1] -= 1
-  }
-  if legal and digit {
-    sudokuRowUse[r * 9 + d] += 1
-    sudokuColUse[c * 9 + d] += 1
-    sudokuBoxUse[b * 9 + d] += 1
-  }
-  if legal {
-    sudokuCell[at] = digit
-  }
-}
-
-// The verdict: every cell filled, and since no move can place a clash, every row, column and box holds each digit once.
-rule "sudoku-solved" {
-  local filled = count(sudokuCell, v -> v != 0)
-  when filled != sudokuFilled
-  sudokuFilled = filled
-  sudokuSolved = (filled == 81) ? 1 : 0
-}
-
-// The answer played through the mailbox, the first empty cell a tick.
-rule "sudoku-auto" {
-  local next = argmin(sudokuIndex, i -> (sudokuCell[i] == 0) ? i : 1000) ?? -1
-  when (sudokuAuto == 1 and
-    sudokuDeal == 0 and
-    sudokuMove.request == sudokuMove.applied and
-    next >= 0 and
-    sudokuCell[next] == 0)
-  sudokuMove.cell = next
-  sudokuMove.digit = sudokuSolution[next]
-  sudokuMove.request += 1
-}
+gameStationRules(catalog: sudokuLabCatalog)
+sudokuAutoplay()
+sudokuStationRules(game: 0, answers: true)
 
 // The 4x4 solve and its count.
 rule "shidoku-solve" {
@@ -266,86 +125,188 @@ rule "shidoku-solve" {
   shidokuRequest = 0
 }
 
-test "an unscrambled deal lays the stored puzzle's 30 givens" {
+// The easy level's first puzzle, unscrambled, is row by row "200000000 500047200 ..." with the answer
+// "279638451 ...": its top left cell is a given 2 and the cell beside it an empty 7.
+test "the first showing deals the easy level's first puzzle, unscrambled when asked" {
+  given {
+    sudokuScramble[0] = 0
+  }
   when {
-    seat1: world.state.cell.set sudokuScramble $value 0
-    seat1: world.state.cell.set sudokuDeal $value 1
-    ticks 6
+    ticks 12
   }
   expect {
-    sudokuFilled == 30
-    sudokuCell[0] == 5
-    sudokuCell[1] == 3
-    sudokuCell[2] == 0
-    sudokuSolution[2] == 4
-    sudokuRowUse[4] == 1
+    sudokuDeals[0] == 1
+    sudokuStatus[0] == 1
+    sudokuFilled[0] == 38
+    sudokuCellOf0[0] == 2
+    sudokuGivenOf0[0] == 1
+    sudokuCellOf0[1] == 0
+    sudokuSolutionOf0[1] == 7
+    sudokuRowUseOf0[1] == 1
+    sudokuCellOf0[72] == 9
+    sudokuSolutionOf0[80] == 3
+    count(sudokuGivenOf0, g -> g != 0) == 38
+    sudokuGlyphOf0[0] == "2"
+    sudokuDigitInkOf0[0] == "#EFE3C8"
+    gameStationStatus[0] == "SUDOKU  -  EASY"
   }
 }
 
-test "a move into a given cell or onto a clash is refused, a legal one played" {
+test "a hard deal lays the hard level's first puzzle" {
+  given {
+    sudokuScramble[0] = 0
+    sudokuLevel[0] = 2
+  }
   when {
-    seat1: world.state.cell.set sudokuScramble $value 0
-    seat1: world.state.cell.set sudokuDeal $value 1
-    ticks 6
-    seat1: world.state.cell.set sudokuMove cell 0
-    seat1: world.state.cell.set sudokuMove digit 4
-    seat1: world.state.cell.set sudokuMove request 1
-    ticks 2
+    ticks 12
   }
   expect {
-    sudokuMove.result == -1
-    sudokuCell[0] == 5
+    sudokuPuzzle[0] == 24
+    sudokuFilled[0] == 25
+    sudokuCellOf0[7] == 2
+    sudokuSolutionOf0[0] == 8
   }
 }
 
-test "a digit already in the row is refused" {
+test "a digit that clashes is written and marked in every cell it clashes with" {
+  given {
+    sudokuScramble[0] = 0
+  }
   when {
-    seat1: world.state.cell.set sudokuScramble $value 0
-    seat1: world.state.cell.set sudokuDeal $value 1
-    ticks 6
-    seat1: world.state.cell.set sudokuMove cell 2
-    seat1: world.state.cell.set sudokuMove digit 5
-    seat1: world.state.cell.set sudokuMove request 1
+    ticks 12
+    seat1: world.state.cell.set sudokuAction 0 2
+    seat1: world.state.cell.set sudokuCell 0 1
+    seat1: world.state.cell.set sudokuDigit 0 2
+    seat1: world.state.cell.set sudokuRequest 0 1 add
     ticks 2
   }
   expect {
-    sudokuMove.result == -1
-    sudokuCell[2] == 0
+    sudokuResult[0] == 1
+    sudokuCellOf0[1] == 2
+    sudokuFilled[0] == 39
+    sudokuClashOf0[0] == 1
+    sudokuClashOf0[1] == 1
+    sudokuClashes[0] == 2
+    sudokuDigitInkOf0[0] == "#FF7A55"
+    sudokuDigitInkOf0[1] == "#FF7A55"
+    sudokuStatus[0] == 1
   }
 }
 
-test "the right digit is played" {
+test "clearing a clashing digit clears its marks" {
+  given {
+    sudokuScramble[0] = 0
+  }
   when {
-    seat1: world.state.cell.set sudokuScramble $value 0
-    seat1: world.state.cell.set sudokuDeal $value 1
-    ticks 6
-    seat1: world.state.cell.set sudokuMove cell 2
-    seat1: world.state.cell.set sudokuMove digit 4
-    seat1: world.state.cell.set sudokuMove request 1
+    ticks 12
+    seat1: world.state.cell.set sudokuAction 0 2
+    seat1: world.state.cell.set sudokuCell 0 1
+    seat1: world.state.cell.set sudokuDigit 0 2
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set sudokuAction 0 4
+    seat1: world.state.cell.set sudokuRequest 0 1 add
     ticks 2
   }
   expect {
-    sudokuMove.result == 1
-    sudokuCell[2] == 4
-    sudokuRowUse[3] == 1
-    sudokuFilled == 31
+    sudokuResult[0] == 1
+    sudokuCellOf0[1] == 0
+    sudokuFilled[0] == 38
+    sudokuClashes[0] == 0
+    sudokuClashOf0[0] == 0
+    sudokuDigitInkOf0[0] == "#EFE3C8"
+    sudokuGlyphOf0[1] == ""
+  }
+}
+
+test "a given cell refuses every move" {
+  given {
+    sudokuScramble[0] = 0
+  }
+  when {
+    ticks 12
+    seat1: world.state.cell.set sudokuAction 0 2
+    seat1: world.state.cell.set sudokuCell 0 0
+    seat1: world.state.cell.set sudokuDigit 0 4
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sudokuResult[0] == -1
+    sudokuCellOf0[0] == 2
+    sudokuMoves[0] == 0
+  }
+}
+
+test "pencil marks toggle in an empty cell and a written digit clears them" {
+  given {
+    sudokuScramble[0] = 0
+  }
+  when {
+    ticks 12
+    seat1: world.state.cell.set sudokuAction 0 3
+    seat1: world.state.cell.set sudokuCell 0 1
+    seat1: world.state.cell.set sudokuDigit 0 3
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set sudokuDigit 0 5
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set sudokuDigit 0 9
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set sudokuDigit 0 3
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sudokuResult[0] == 1
+    sudokuMarksOf0[1] == 272
+    sudokuDrawnOf0[1] == 272
+    sudokuCellOf0[1] == 0
+  }
+}
+
+test "a written digit clears the cell's pencil marks" {
+  given {
+    sudokuScramble[0] = 0
+  }
+  when {
+    ticks 12
+    seat1: world.state.cell.set sudokuAction 0 3
+    seat1: world.state.cell.set sudokuCell 0 1
+    seat1: world.state.cell.set sudokuDigit 0 7
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set sudokuAction 0 2
+    seat1: world.state.cell.set sudokuRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sudokuCellOf0[1] == 7
+    sudokuMarksOf0[1] == 0
+    sudokuMarkTextOf0[1] == ""
+    sudokuGlyphOf0[1] == "7"
+    sudokuDigitInkOf0[1] == "#FFC46A"
   }
 }
 
 test "a scrambled deal plays through to solved with every unit holding each digit once" {
+  given {
+    sudokuAuto[0] = 1
+  }
   when {
-    seat1: world.state.cell.set sudokuDeal $value 1
-    ticks 6
-    seat1: world.state.cell.set sudokuAuto $value 1
-    ticks 120
+    ticks 70
   }
   expect {
-    sudokuSolved == 1
-    sudokuMoves == 51
-    count(sudokuGiven, g -> g != 0) == 30
-    count(sudokuRowUse, u -> u == 1) == 81
-    count(sudokuColUse, u -> u == 1) == 81
-    count(sudokuBoxUse, u -> u == 1) == 81
+    sudokuStatus[0] == 2
+    sudokuMoves[0] == 43
+    sudokuClashes[0] == 0
+    count(sudokuGivenOf0, g -> g != 0) == 38
+    count(sudokuRowUseOf0, u -> u == 1) == 81
+    count(sudokuColUseOf0, u -> u == 1) == 81
+    count(sudokuBoxUseOf0, u -> u == 1) == 81
+    gameStationStatus[0] == "SOLVED  -  TAP NEW GAME"
   }
 }
 

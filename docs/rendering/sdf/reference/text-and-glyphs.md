@@ -131,9 +131,11 @@ enters the field or the bake. A world document authors it as a palette paint's
 `text` facet (`PalettePaintTextDocument`); a paint parented to a shape rides
 that shape's motion.
 
-The paint names a surface text slot (`SdfPaint.Text`), and the slot's glyphs
-are supplied each frame (`ISdfFrameSource.SurfaceTexts`,
-`SdfWorldTables.SetSurfaceText`): a run of glyph quads laid out by
+The paint names a surface text slot (`SdfPaint.Text`, at most
+`SdfSurfaceTextLayout.MaxTexts` a world), and the slot's glyphs come from the
+frame source's `ISdfSurfaceTexts`, which versions each slot: the tables write
+a slot only when its version moved (`SdfWorldTables.SyncSurfaceTexts`), so a
+frame on which no text changed writes none. The glyphs are a run of glyph quads laid out by
 `Puck.Text.TextLayout` in the paint's bound box, each a rectangle of the box,
 an atlas cell and an ink (`SdfSurfaceTextLayout` states the packing). The slots
 follow the screens' descriptors in the decal buffer, so a text change uploads a
@@ -143,9 +145,11 @@ tests the hit against each quad and samples the one it lies in through the same
 coverage and pixel-footprint antialiasing the decal uses
 (`sdfGlyphInkCoverage`).
 
-`WorldSurfaceTexts` supplies the boot world's slots: it substitutes each
-template's placeholders from the state mirror, lays the text out again only
-when a placeholder's cell moved, and resolves a marked-up text's per-glyph
+`WorldSurfaceTexts` supplies the boot world's slots: it parses each template
+once a document into its literal runs and the mirror slots its placeholders
+read, and when the mirror moves it resolves and lays out again only the slots
+whose placeholders' cells moved, so a move costs the texts it reaches rather
+than the world's texts. It resolves a marked-up text's per-glyph
 channel (`TextGlyphChannel`: offset, scale, coverage and tint) at the
 presentation clock. `WorldPresentationManifest.SurfaceTexts` assigns the slots,
 one per distinct text paint in document order, and both the emitted program and

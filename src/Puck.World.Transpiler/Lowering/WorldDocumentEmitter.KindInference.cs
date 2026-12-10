@@ -12,12 +12,17 @@ namespace Puck.World.Transpiler.Lowering;
 // document member.
 public static partial class WorldDocumentEmitter {
     // A table's cells decide its kind wherever they came from: each written cell in the scope its loop left it, and
-    // each value of its `= value` initializer as the initializer evaluated it.
+    // each value of its `= value` initializer as the initializer evaluated it. An initializer's element written as its
+    // own expression is judged by that expression's arithmetic too (InferredValueKind); any other cell's source is the
+    // whole initializer, a collection and never arithmetic, so its value alone says its kind, and the initializer is
+    // not evaluated again for each of its cells.
     private static string InferTableKind(StateTableDeclarationNode table, IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> written, List<InitialCell> initial, DocumentScope scope) {
         return InferRowKind(
             kinds: [
                 .. written.Select(selector: static cell => ValueKind(scope: cell.Scope, value: cell.Cell.Value)),
-                .. initial.Select(selector: static cell => InferredValueKind(expr: cell.Source, scope: cell.SourceScope, value: cell.Value)),
+                .. initial.Select(selector: static cell => (cell.Written
+                    ? InferredValueKind(expr: cell.Source, scope: cell.SourceScope, value: cell.Value)
+                    : ResolvedValueKind(expr: cell.Source, value: cell.Value))),
                 // A loop over an empty list writes no cell, so a cell its body spells Fixed (a fraction or a
                 // `toFixed` call) counts as written.
                 .. (table.Cells.Any(predicate: SpellsFractionalCell) ? ["Fixed"] : Array.Empty<string?>()),

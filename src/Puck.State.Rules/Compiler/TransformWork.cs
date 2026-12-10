@@ -15,8 +15,9 @@ public static class TransformWork {
     /// <summary>One arena cell door beyond the journal entries it records: the row layout, the admission of the
     /// value, the enum lookup, and the presence read.</summary>
     public const long Door = 4L;
-    /// <summary>The flat price a generate effect's one emission carries, whatever its source walks.</summary>
-    public const long GeneratorFiring = 4_096L;
+    /// <summary>The flat price a Markov source's one emission carries: a walk of up to its bound's tokens, each a
+    /// weighted draw, joined into text.</summary>
+    public const long MarkovEmission = 4_096L;
     /// <summary>The register operations a constraint solver performs (a mask test, a compare, an add, a queue step) that
     /// one element operation's price covers. A solver's inner loop touches no arena cell or journal, so it is counted
     /// in these operations and converted, rounding up; <c>ConstraintSolvers</c> in <c>puck bench kernels</c> measures
@@ -195,6 +196,18 @@ public static class TransformWork {
 
         return (edges + Seek) + (samples * Sample);
     }
+    /// <summary>Returns the work one emission of a draw site's source costs, beyond the generate effect's door: a Markov
+    /// walk's flat <see cref="MarkovEmission"/>, and for a numeric source the draws of its one sample (<see cref="Draws"/>),
+    /// two words for a weighted outcome, an orbit node or a plane point and one for any other.</summary>
+    /// <param name="context">The compile context the site's row resolves against.</param>
+    /// <param name="rowOrdinal">The draw site row's catalog ordinal.</param>
+    /// <param name="source">The site's resolved source.</param>
+    /// <returns>The work units.</returns>
+    public static long Emission(RuleCompileContext context, int rowOrdinal, GeneratorSource source) => source switch {
+        GeneratorSource.Markov => MarkovEmission,
+        GeneratorSource.WeightedNumeric or GeneratorSource.SymmetryOrbit or GeneratorSource.UniformPlane => Draws(context: context, rowOrdinal: rowOrdinal, samples: 2L),
+        _ => Draws(context: context, rowOrdinal: rowOrdinal, samples: 1L),
+    };
     /// <summary>Returns the work one step of a compiled pattern costs: a binary search of its letter cuts and one
     /// transition.</summary>
     /// <param name="pattern">The compiled pattern.</param>

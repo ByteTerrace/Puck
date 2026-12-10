@@ -100,10 +100,16 @@ public sealed class GenerateEffect : RuleEffect, IStateAddressedEffect {
     /// <param name="rowOrdinal">The draw site row's catalog ordinal.</param>
     /// <param name="key">The row's slot cell key.</param>
     /// <param name="describe">The authored spelling, for the rules read-back.</param>
-    public GenerateEffect(int rowOrdinal, CellKey key, string describe) : base(describe: describe) {
+    /// <param name="work">The work one firing costs: the effect's door and its source's emission
+    /// (<see cref="TransformWork.Emission"/>).</param>
+    public GenerateEffect(int rowOrdinal, CellKey key, string describe, long work) : base(describe: describe) {
         Key = key;
         RowOrdinal = rowOrdinal;
+        Work = work;
     }
+
+    /// <summary>Gets the work one firing costs: the effect's door and its source's emission.</summary>
+    public long Work { get; }
 
     /// <inheritdoc/>
     public CellKey Key { get; }
@@ -123,7 +129,9 @@ public sealed class GenerateEffect : RuleEffect, IStateAddressedEffect {
         ));
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => TransformWork.GeneratorFiring;
+    public override RuleWork Cost(IRuleCostContext context) => Work;
+    /// <inheritdoc/>
+    public override long Doors(IRuleCostContext context) => 1L;
 }
 /// <summary>Removes an addressed state cell.</summary>
 public sealed class RemoveStateCellEffect : RuleEffect, IStateAddressedEffect {

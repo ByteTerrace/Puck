@@ -53,11 +53,14 @@ let fcFields = [
   { name: "MoveReady", value: 0 }
 ]
 
+// Whether table `$each` is playing, holds a request its door has not answered, and stands between deals and moves: the
+// gate every request's first rule opens on.
 function freecellIdle() = (freecellTable[$each] == 1 and
   freecellRequest[$each] != freecellApplied[$each] and
   freecellStage[$each] == 0 and
   freecellBusy[$each] == 0)
 
+// Whether table `$each` is idle, its game is on, and its request asks for the action `kind` (1 deal, 2 move).
 function freecellAsked(kind) = freecellIdle() and freecellStatus[$each] == 1 and freecellAction[$each] == kind
 
 // FreeCell's state for `count` tables, inside the world's `state.world` block beside the deck's (cardDeckState): the

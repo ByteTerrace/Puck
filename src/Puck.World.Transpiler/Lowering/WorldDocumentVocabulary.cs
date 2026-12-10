@@ -112,6 +112,10 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
         (member.Position is WorldMemberPosition.Modifier or WorldMemberPosition.Cell)
     );
     /// <inheritdoc />
+    /// <remarks>Data no schema position governs lowers by its field's name only for a material row's <c>shade</c>, which
+    /// holds a program when it is written in a program's own form.</remarks>
+    public bool LowersByField(string fieldKey) => string.Equals(a: fieldKey, b: "shade", comparisonType: StringComparison.Ordinal);
+    /// <inheritdoc />
     public bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out System.Text.Json.Nodes.JsonNode? value) {
         // A program member held null clears what a basis brings, as any member held null does, so it is no program to lower.
         var held = (expression is LiteralExpressionNode { Value: null });

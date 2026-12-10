@@ -960,15 +960,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
             BindScreenDecal(frame: decal, screenIndex: screenIndex, tables: tables);
         }
 
-        // Surface texts (text paints): every slot is asked each frame, so a slot whose text went away clears.
+        // Surface texts (text paints): the slots whose glyphs changed since the tables last wrote them.
         if (m_frameSource.SurfaceTexts is { } surfaceTexts) {
-            for (var slot = 0; (slot < SdfSurfaceTextLayout.MaxTexts); slot++) {
-                if (surfaceTexts(arg: slot) is { } text) {
-                    tables.SetSurfaceText(distanceRange: text.DistanceRange, glyphWords: text.Glyphs.Span, slot: slot);
-                } else {
-                    tables.ClearSurfaceText(slot: slot);
-                }
-            }
+            surfaceTexts.Refresh();
+            tables.SyncSurfaceTexts(source: surfaceTexts);
         }
 
         if (!ReferenceEquals(
