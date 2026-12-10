@@ -971,6 +971,14 @@ public static partial class WorldPlacementStamp {
             mirror: mirror,
             ceiling: ceiling
         ),
+            WorldDistributionRegion.Hex hex => WithMirror(
+            copies: Math.Min(
+                val1: (((hex.Radius >= 0) && (hex.Radius <= HexagonalIndex.MaxRadius)) ? HexagonalIndex.DiskCount(radius: hex.Radius) : long.MaxValue),
+                val2: ceiling
+            ),
+            mirror: mirror,
+            ceiling: ceiling
+        ),
             _ => CreationStampLattice.MaterializedCopyCount(
             pattern: PatternFor(placement: placement),
             sampledCount: null,
@@ -1027,12 +1035,14 @@ public static partial class WorldPlacementStamp {
         StepB: lattice.StepB,
         CountB: lattice.CountB
     );
-    /// <summary>Resolves a Noise distribution's placement-local offsets in fixed point — the deterministic,
-    /// Q48.16-only instance decision (see <see cref="CreationStampSampling"/>). <see langword="null"/> when the
-    /// placement carries no distribution or a Lattice/none region (<see cref="PatternFor"/> governs those instead).</summary>
+    /// <summary>Resolves a Noise or Hex distribution's placement-local offsets in fixed point — the deterministic,
+    /// Q48.16-only instance decision (see <see cref="CreationStampSampling"/>, <see cref="WorldDistributionRegion.Hex.FixedOffsets"/>).
+    /// <see langword="null"/> when the placement carries no distribution or a Lattice/none region
+    /// (<see cref="PatternFor"/> governs those instead).</summary>
     /// <param name="placement">The placement row.</param>
     /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>).</param>
     public static IReadOnlyList<FixedVector3>? SampledFixedOffsetsFor(WorldPlacement placement, ulong worldSeed) => placement.Distribution?.Region switch {
+        WorldDistributionRegion.Hex hex => hex.FixedOffsets(),
         WorldDistributionRegion.Noise noise => CreationStampSampling.ResolveNoise(
         cellSize: FixedQ4816.FromDouble(value: noise.CellSize),
         width: noise.Width,

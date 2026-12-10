@@ -8302,6 +8302,11 @@ export type WorldCurveRow = {
   alpha?: number | null;
 };
 
+/**
+ * Which slot of its template's region a dealt cell's child stands at.
+ */
+export type WorldDealSlots = "Free" | "Key";
+
 export type WorldDecision = {
   /**
    * One to 32 uniquely named options, in deterministic tie-break order.
@@ -8532,7 +8537,7 @@ export type WorldDistribution = {
 /**
  * A closed spatial region vocabulary consumed by WorldDistribution.
  */
-export type WorldDistributionRegion = WorldDistributionRegionDisc | WorldDistributionRegionPoints | WorldDistributionRegionLattice | WorldDistributionRegionNoise | null;
+export type WorldDistributionRegion = WorldDistributionRegionDisc | WorldDistributionRegionPoints | WorldDistributionRegionLattice | WorldDistributionRegionNoise | WorldDistributionRegionHex | null;
 
 /**
  * A planar disc centered on the consumer's origin.
@@ -8547,6 +8552,25 @@ export type WorldDistributionRegionDisc = {
    * The radial fill count, or null to use the consumer's requested count.
    */
   sampleCount?: number | null;
+};
+
+/**
+ * A hexagonal disk of instances on the placement's local X/Z plane, one at the centre of every cell within Radius rings of the placement's origin, in HexagonalIndex order: instance i stands where a hex topology of the same radius and cell size centres its cell i (PlanarCentre), so a deal over a board keyed by cell ordinal stands each child on its own cell.
+ */
+export type WorldDistributionRegionHex = {
+  $type?: "hex";
+  /**
+   * The distance between neighbouring centres, in metres.
+   */
+  cellSize: number;
+  /**
+   * The ring count around the centre cell.
+   */
+  radius: number;
+  /**
+   * Gets the number of instances the disk holds: DiskCount of its radius.
+   */
+  count?: number;
 };
 
 /**
@@ -12643,6 +12667,10 @@ export type WorldPlacementDeal = {
    * Optional bounded rearrangement policy. Requires instance-owned transforms and a footprint.
    */
   reflow?: WorldPlacementReflow | null;
+  /**
+   * Which slot a cell's child stands at: the lowest free one (Free, the default) or the one its key names (Key).
+   */
+  slots?: WorldDealSlots;
 };
 
 /**

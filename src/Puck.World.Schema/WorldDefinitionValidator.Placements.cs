@@ -1876,7 +1876,7 @@ public static partial class WorldDefinitionValidator {
                 ValidateDistribution(
                     allowDisc: false,
                     allowLattice: true,
-                    allowNoise: true,
+                    allowSampled: true,
                     allowPoints: false,
                     allowZeroDisc: false,
                     distribution: distribution,
@@ -2245,6 +2245,9 @@ public static partial class WorldDefinitionValidator {
         var dealPath = $"{path}.deal";
 
         if (deal.Reflow is { } reflow) {
+            if (deal.Slots == WorldDealSlots.Key) {
+                errors.Add(item: $"{dealPath}.reflow rearranges slots, which key slots fix to each cell's key.");
+            }
             if ((deal.Preserve?.Transform != true) || !HasOccupationSpatial(placement: placement)) {
                 errors.Add(item: $"{dealPath}.reflow requires preserve.transform and an occupation spatial volume.");
             }
@@ -2289,7 +2292,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{dealPath} requires {path}.distribution — the region is what lays the dealt children out.");
 
                 break;
-            case WorldDistributionRegion.Lattice or WorldDistributionRegion.Noise:
+            case WorldDistributionRegion.Lattice or WorldDistributionRegion.Noise or WorldDistributionRegion.Hex:
                 instanceCount = WorldPlacementDeal.InstanceCount(
                     template: placement,
                     worldSeed: (definition.Generation?.WorldSeed ?? 0UL)

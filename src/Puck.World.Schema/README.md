@@ -741,10 +741,20 @@ attached row.
 `Deal` (`WorldPlacementDeal`) makes the row a template whose instances are
 dealt from a keyed `state.world` row of any cell kind: one child placement per
 cell, named `<template>/<cellKey>`, parented to the template at an offset of
-the template's own `Distribution` region (Lattice or Noise—a Disc
+the template's own `Distribution` region (Lattice, Noise or Hex—a Disc
 or Points region is refused by name; the region must materialize at least the
 row's capacity, refused quoting both), carrying the template's prototype,
-`Solid`, `Grip`, `Region`, and `Emission`. `deal.variants` names a second keyed
+`Solid`, `Grip`, `Region`, and `Emission`. A `hex(cellSize, radius)` region
+(`WorldDistributionRegion.Hex`) lays its instances on a hex disk in
+`HexagonalIndex` order, instance `i` where a `hex` topology of the same radius
+and cell size centres cell `i` (both through `HexagonalCoordinate.PlanarCentre`).
+`deal.slots` (`WorldDealSlots`) says where a cell's child stands: `Free`, the
+default, takes the lowest free slot and keeps it while the cell stays; `Key`
+stands it at the slot its key names as a decimal ordinal, so a board keyed by
+cell ordinal over a hex region stands each child on its own cell whichever cells
+are present, a key past the region deals nothing (counted as overflow), and a
+reader shown fewer cells sees the rest at the same slots, with no placeholder
+back for a withheld cell. `Key` is refused beside `reflow`. `deal.variants` names a second keyed
 row read at the same key and maps its cell's text (an integer cell spelled as
 text) to the prototype the child shows; every map value must resolve to a
 declared, non-animated creation. The template renders nothing and collides

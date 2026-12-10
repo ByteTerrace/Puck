@@ -698,17 +698,23 @@ public static class WorldStateDisclosure {
         // observation shows it; a reader the row's own policy excludes is shown nothing of it.
         var rowReadable = observer.Allows(policy: row.Visibility);
         var placeholder = rowReadable && (row.Visibility?.Hidden == HiddenCells.Placeholder);
+        // Under key slots each shown cell stands at the slot its key names and a withheld one is a gap: the key is shown
+        // with the cell, so the slot discloses nothing more, and a back at a withheld cell's slot would name its key.
+        var keyed = (template.Deal!.Slots == WorldDealSlots.Key);
         var slot = 0;
         var cursor = 0;
 
-        while ((slot < slots) && arena.TryNextCell(cursor: ref cursor, key: out var cell, rowOrdinal: rowOrdinal)) {
+        while ((keyed || (slot < slots)) && arena.TryNextCell(cursor: ref cursor, key: out var cell, rowOrdinal: rowOrdinal)) {
             if (!arena.TryRead(key: cell, rowOrdinal: rowOrdinal, value: out _)) { continue; }
             if (rowReadable && observer.CanRead(key: cell, row: row, rowOrdinal: rowOrdinal)) {
                 var key = arena.Keys[key: cell].Value;
+                var at = (keyed ? WorldPlacementDeal.SlotOfKey(key: key, slots: slots) : slot);
 
-                if ((children is not null) && children.TryGetValue(key: key, value: out var child)) {
-                    result.Add(item: Shown(arena: arena, child: child, key: key, slot: slot, template: template, withheld: withheld));
+                if ((at >= 0) && (children is not null) && children.TryGetValue(key: key, value: out var child)) {
+                    result.Add(item: Shown(arena: arena, child: child, key: key, slot: at, template: template, withheld: withheld));
                 }
+            } else if (keyed) {
+                continue;
             } else if (placeholder) {
                 result.Add(item: WorldPlacementDeal.Child(
                     id: WorldPlacementDeal.PlaceholderId(template: template.Id, slot: slot),

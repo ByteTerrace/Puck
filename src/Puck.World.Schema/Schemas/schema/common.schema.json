@@ -5728,6 +5728,32 @@
       "additionalProperties": false,
       "title": "WorldDistributionRegionNoise"
     },
+    "WorldDistributionRegionHex": {
+      "description": "A hexagonal disk of instances on the placement\u0027s local X/Z plane, one at the centre of every cell within Radius rings of the placement\u0027s origin, in HexagonalIndex order: instance i stands where a hex topology of the same radius and cell size centres its cell i (PlanarCentre), so a deal over a board keyed by cell ordinal stands each child on its own cell.",
+      "properties": {
+        "$type": {
+          "const": "hex"
+        },
+        "cellSize": {
+          "description": "The distance between neighbouring centres, in metres.",
+          "type": "number"
+        },
+        "radius": {
+          "description": "The ring count around the centre cell.",
+          "type": "integer"
+        },
+        "count": {
+          "description": "Gets the number of instances the disk holds: DiskCount of its radius.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cellSize",
+        "radius"
+      ],
+      "additionalProperties": false,
+      "title": "WorldDistributionRegionHex"
+    },
     "WorldDistributionRegion": {
       "description": "A closed spatial region vocabulary consumed by WorldDistribution.",
       "type": "object",
@@ -5746,6 +5772,9 @@
         },
         {
           "$ref": "#/$defs/WorldDistributionRegionNoise"
+        },
+        {
+          "$ref": "#/$defs/WorldDistributionRegionHex"
         }
       ],
       "title": "WorldDistributionRegion"
@@ -10974,6 +11003,18 @@
       "additionalProperties": false,
       "title": "WorldPlacementReflow"
     },
+    "WorldDealSlots": {
+      "description": "Which slot of its template\u0027s region a dealt cell\u0027s child stands at.",
+      "enum": [
+        "Free",
+        "Key"
+      ],
+      "title": "WorldDealSlots",
+      "x-enumDescriptions": {
+        "Free": "The lowest slot free when the cell is first dealt, kept while the cell stays: a hand or a court whose cells come and go fills its region from the front and moves no sibling when one leaves.",
+        "Key": "The slot the cell\u0027s key names as a decimal ordinal: a board keyed by cell ordinal over a region laid out as the board\u0027s cells (a hex region over a hex board) stands each child on its own cell whichever cells are present. A key that is no ordinal below the region\u0027s count deals nothing and counts as overflow. A reader shown fewer cells than the authority holds sees each at the same slot, so a withheld cell is a gap and never moves a sibling, and no placeholder back is dealt for it."
+      }
+    },
     "WorldPlacementDeal": {
       "description": "A placement\u0027s deal facet: the row is a template whose instances are dealt from a keyed state row, one child placement per cell, laid out over the template\u0027s own Distribution region in cell order. The template itself renders nothing and collides with nothing; its prototype, its Scale and its Solid/Grip/Region/ Emission facets are what every child is stamped with. The region\u0027s offsets are metres in the template\u0027s frame, never scaled by it. A child is an ordinary placement row named \u003Ctemplate\u003E/\u003CcellKey\u003E (ChildId) with Parent naming the template and DealSlot its slot. Its Position is its displacement from that slot, so its local frame is the slot\u0027s fixed-point offset (SlotOffset) plus that displacement, composed by WorldPlacementFrameCompilation, and moving a child to another slot moves it with its displacement. It is installed by the per-tick sweep (Server.WorldTick.SweepPlacementDeals) through the shared placement projection install, which refreshes colliders and delivery. The source cells journal, undo and replay; their derived children are reprojected without adding declaration edits to the journal.",
       "type": [
@@ -10999,6 +11040,11 @@
           "$ref": "#/$defs/WorldPlacementReflow",
           "description": "Optional bounded rearrangement policy. Requires instance-owned transforms and a footprint.",
           "default": null
+        },
+        "slots": {
+          "$ref": "#/$defs/WorldDealSlots",
+          "description": "Which slot a cell\u0027s child stands at: the lowest free one (Free, the default) or the one its key names (Key).",
+          "default": "Free"
         }
       },
       "required": [

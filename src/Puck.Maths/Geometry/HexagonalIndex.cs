@@ -59,6 +59,20 @@ public readonly record struct HexagonalIndex
     /// <summary>Gets the ring-ordered index of this cell.</summary>
     public long Value { get; }
 
+    /// <summary>Returns the number of cells in the disk through <paramref name="radius"/>: <c>1 + 3r(r + 1)</c>, so the
+    /// disk is exactly the indices below it.</summary>
+    /// <param name="radius">The disk's radius, in rings, in <c>[0, MaxRadius]</c>.</param>
+    /// <returns>The cell count.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="radius"/> lies outside <c>[0, MaxRadius]</c>.</exception>
+    public static long DiskCount(int radius) {
+        ArgumentRange.ThrowIfNotThrough(
+            maximum: MaxRadius,
+            value: radius
+        );
+
+        return (1L + ((3L * radius) * (radius + 1L)));
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static HexagonalCoordinate Decode(long radius, long offset) {
         // Undo the ring's starting offset before decoding its six geometric edges.
