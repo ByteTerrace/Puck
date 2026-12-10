@@ -39,11 +39,11 @@ let wLens = 4
 // glass and the beam is not there.
 let dialLane = 4
 
-// Old bronze gone deep teal: rough, with worn brass and then bright metal on convex edges and a paler verdigris on what
+// Old bronze gone teal, light enough that a made thing reads at once against the stone's shade: rough, with worn brass and then bright metal on convex edges and a paler verdigris on what
 // faces up. `floor: 1` keeps the masks live on scenery, which has no render lane to drive them.
 let worksBronze = celPaint(
   {
-    color: "#1F5C60"
+    color: "#3A938D"
     roughness: 0.66
     specular: 0.08
     metal: 0.3
@@ -53,7 +53,7 @@ let worksBronze = celPaint(
       floor: 1
       seed: 71
       settle: 0.55
-      deposit { color: "#5FA394", roughness: 0.9, metal: 0 }
+      deposit { color: "#8FD0BE", roughness: 0.9, metal: 0 }
       under [
         { threshold: 0.3, surface { color: "#8B6A36", roughness: 0.5, metal: 0.7 } }
         { threshold: 0.65, surface { color: "#D2AC62", roughness: 0.3, metal: 1 } }
@@ -292,7 +292,8 @@ let mantleRow = celPaint(
 let mantlePalette = [
   mantleRow
   celPaint({ color: "#5E3B7C", roughness: 0.95, specular: 0.02 }, rockStyle)
-  celPaint({ color: mantleCream, roughness: 0.95, specular: 0.02 }, rockStyle)
+  // The eyespots' centres glow the night-bloom's cold green (flora.puck).
+  { color: "#9AF5E4", roughness: 0.5, emissive: 1100, bleed: "#000000" }
 ]
 
 template worksPieces() {
@@ -766,5 +767,9 @@ template worksPieces() {
         }
       ]
     }
+    // The mantle is the roost's one cold light: its eyespots glow and light the stone about it, until it is taken.
+    lights [
+      point(name: "glow", position: [0, 1.05, 0.5], color: "#8FF0E0", power: 150)
+    ]
   }
 }

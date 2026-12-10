@@ -47,7 +47,13 @@ shade template bedding(pale, dark, dust, thickness, wander, seed, grain = 0.18, 
     let seam = (1 - smoothstep(0, 0.045, abs(beds))) * shadeFade(rate * 4)
     let value = smoothstep(0.18, 0.82, pile)
     let level = smoothstep(0.55, 0.9, surface.normal.y)
-    albedo: mix(mix(dark, pale, value) * (1 - parting * seam), dust, level * 0.85)
+    // The dust lies in drifts a stride or two across, so a level top shows its beds between them.
+    let drift = 0.5 + 0.5 * lattice([p.x * 0.42, 0.2, p.z * 0.42], seed + uint(4))
+    albedo: mix(
+      mix(dark, pale, value) * (1 - parting * seam),
+      dust,
+      level * (0.3 + 0.62 * smoothstep(0.25, 0.8, drift))
+    )
   }
 }
 
@@ -64,14 +70,16 @@ function sandstone(pale, dark, dust, thickness = 0.5, wander = 3, seed = 41) = c
 
 // The canyon's stone where the lane runs; the same stone a value down and cooler for the wall behind it; and paler
 // and bluer again, in thicker beds, for what stands in the middle distance.
-let stonePale = "#E2B595"
-let stoneDark = "#8A4B46"
+let stonePale = "#EDB78A"
+let stoneDark = "#733639"
 let stoneDust = "#EBD2B4"
 let laneStone = sandstone(stonePale, stoneDark, stoneDust)
 let backStone = sandstone("#D0A08E", "#74434E", "#D8BEA8", thickness: 0.7, wander: 4, seed: 57)
 let midStone = sandstone("#BFA2A6", "#77587A", "#C6B4B4", thickness: 1.6, wander: 7, seed: 91)
 // What stands in front of the lane is seen against the light: near black, with a little of the stone's warmth.
 let lipStone = celPaint({ color: "#1E1727", roughness: 0.95, specular: 0.01 }, rockStyle)
+// Drifted sand: the dust alone, with no bedding.
+let driftSand = celPaint({ color: "#E3C6A6", roughness: 0.96, specular: 0.01 }, rockStyle)
 // The far rim: flat masses the air has already taken most of.
 let rimStone = celPaint({ color: "#6A5C86", roughness: 0.95, specular: 0.01 }, rockStyle)
 
@@ -89,9 +97,32 @@ function rockDraw(k, seed) = fraction(sine((k * 12.9898) + (seed * 78.233)) * 43
 // straight, 0.5 halves it), `lean` slides each bed that far along the lane past the one under it, and `ridge` is the
 // height of the fine ridging the weather cut along each bed's edge. The beds melt into each other over `smooth`
 // metres, which leaves a groove where two meet.
-function bedPile(label, x, foot, z, half, depth, rise, count, seed, taper = 0, lean = 0, ridge = 0.16, smooth = 0.28) = map(
+//
+// A pile that faces something exact (the footing a body stands on) is laid to cover it: `edge`, when it is given, is
+// how far a bed may stand out past `half` either way, in metres, so no bed is narrower than the pile; `slide` is the
+// share of `half` a bed slides along the lane; and `turn` is the most a bed is turned, in degrees, which a long bed
+// keeps small so its ends stay in line.
+function bedPile(
+  label,
+  x,
+  foot,
+  z,
+  half,
+  depth,
+  rise,
+  count,
+  seed,
+  taper = 0,
+  lean = 0,
+  ridge = 0.16,
+  smooth = 0.28,
+  edge = null,
+  slide = 0.2,
+  turn = 14
+) = map(
   range(0, count),
-  i => let wide = half * (1 - (taper * (i / count))) * (0.84 + (0.3 * rockDraw((i * 7) + 4, seed))) in
+  i => let wide = (edge == null) ? (half * (1 - (taper * (i / count))) * (0.84 + (0.3 * rockDraw((i * 7) + 4, seed)))) :
+    (half + (edge * rockDraw((i * 7) + 4, seed))) in
   let deep = depth * (1 - (taper * (i / count))) * (0.84 + (0.3 * rockDraw((i * 7) + 6, seed))) in
   {
     type: "Box"
@@ -100,11 +131,11 @@ function bedPile(label, x, foot, z, half, depth, rise, count, seed, taper = 0, l
     blend: "SmoothUnion"
     smooth: smooth
     position [
-      x + (lean * i) + (half * 0.2 * (rockDraw((i * 7) + 1, seed) - 0.5)),
+      x + (lean * i) + (half * slide * (rockDraw((i * 7) + 1, seed) - 0.5)),
       foot + (rise * (i + 0.5)),
       z + (depth * 0.28 * (rockDraw((i * 7) + 2, seed) - 0.5))
     ]
-    rotation: rotate([0, 1, 0], 14 * (rockDraw((i * 7) + 3, seed) - 0.5))
+    rotation: rotate([0, 1, 0], turn * (rockDraw((i * 7) + 3, seed) - 0.5))
     scale [wide, (rise / 2) * (0.94 + (0.22 * rockDraw((i * 7) + 5, seed))), deep]
     // An edge is worn as round as the bed's thickness and its least width allow.
     rounding: minimum(minimum(0.5, rise * 0.32), minimum(wide, deep) * 0.8)
@@ -218,17 +249,40 @@ template rockPieces() {
       )
     }
   }
-  // What lies in front of the lane along the picture's foot: a dark pile 9 m along the lane and 4 m high over its
-  // origin, seen against the light.
+  // What lies in front of the lane along the picture's foot, seen against the light: a low dark shelf 8 m along the
+  // lane with two spires of thin beds leaning off it, the taller 5 m over its origin, so its outline is a broken one
+  // and never a mound.
   prototype "rock-lip" {
     document {
       name: "rock-lip"
       schema: "puck.creation.v2"
       palette [lipStone]
       shapes: concat(
-        bedPile("pile-a", -1.6, -1, 0, 3.4, 1.4, 1.6, 2, 163, 0.3, 0, 0.1),
-        bedPile("pile-b", 2.6, -1, 0.2, 1.8, 1.2, 1.5, 3, 167, 0.35, 0, 0.1)
+        bedPile("shelf", -0.4, -1.2, 0, 3.6, 1.2, 1.1, 2, 163, 0.3, 0, 0.1),
+        bedPile("spire-a", -2.1, 0.8, 0, 0.85, 0.7, 0.85, 5, 165, 0.62, 0.14, 0.08, 0.2),
+        bedPile("spire-b", 1.8, 0.7, 0.2, 0.62, 0.55, 0.75, 3, 167, 0.5, -0.12, 0.08, 0.2)
       )
+    }
+  }
+  // Sand the wind left where a floor meets a wall or another floor: a low drift 5 m along the lane, the height of an
+  // ankle, in the dust's colour.
+  prototype "rock-drift" {
+    document {
+      name: "rock-drift"
+      schema: "puck.creation.v2"
+      palette [driftSand]
+      shape Superellipsoid "drift" {
+        material: 0
+        position [0, 0, 0]
+        scale [2.5, 0.2, 1.9]
+      }
+      shape Superellipsoid "tail" {
+        material: 0
+        blend: SmoothUnion
+        smooth: 0.3
+        position [1.6, 0, 0.5]
+        scale [1.4, 0.12, 1.1]
+      }
     }
   }
   // What stands in front of the lane across the picture: a dark column of beds a stride and a half across and 26 m
@@ -241,14 +295,19 @@ template rockPieces() {
       shapes: bedPile("pillar", 0, 0, 0, 0.7, 0.7, 2.2, 12, 197, 0.15, 0, 0.1)
     }
   }
-  // What hangs in front of the lane from above the picture: a dark tooth of beds 4 m across that reaches 7 m down
-  // from its origin, narrowing as it goes.
+  // What hangs in front of the lane from above the picture: three dark teeth of thin beds under one root, the longest
+  // reaching 7 m down from its origin, each narrowing to a point.
   prototype "rock-hang" {
     document {
       name: "rock-hang"
       schema: "puck.creation.v2"
       palette [lipStone]
-      shapes: map(bedPile("tooth", 0, -7, 0, 0.9, 0.8, 1.4, 5, 179, -1.2, 0, 0.1), bed => bed)
+      shapes: concat(
+        bedPile("root", 0, -0.7, 0, 3.2, 1, 1, 2, 177, 0.1, 0, 0.1),
+        bedPile("tooth-a", -1.6, -4.2, 0, 0.3, 0.3, 0.7, 6, 179, -2.6, 0, 0.06, 0.2),
+        bedPile("tooth-b", 0.1, -7, 0.1, 0.34, 0.34, 1, 7, 181, -3, 0, 0.06, 0.2),
+        bedPile("tooth-c", 1.7, -4.8, -0.1, 0.28, 0.28, 0.8, 6, 183, -2.4, 0, 0.06, 0.2)
+      )
     }
   }
   // What hangs under a length of the lane's footing and ties it into the wall: beds of the lane's stone 12 m along

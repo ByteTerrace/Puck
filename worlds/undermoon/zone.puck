@@ -22,8 +22,9 @@
 import "rock"
 import "../standard/styles"
 
-// The works' metal: old bronze gone deep teal, which marks every piece of the instrument.
-let worksMetal = celPaint({ color: "#2C7872", roughness: 0.5, specular: 0.25, metal: 0.55 }, rockStyle)
+// The works' metal where a body stands on it: old bronze gone teal, a value above the instrument's own
+// (works.puck), so a deck reads as footing against the machinery behind it.
+let worksMetal = celPaint({ color: "#5DB8AB", roughness: 0.5, specular: 0.25, metal: 0.55 }, rockStyle)
 
 let zonePieces = [
   // The slot.
@@ -42,9 +43,9 @@ let zonePieces = [
   { id: "works-gallery-east", x0: 74, x1: 92.5, y0: -9.2, y1: -8, kind: "stone", grip: false }
   { id: "works-shaft-west", x0: 92.5, x1: 94, y0: -5, y1: 12, kind: "stone", grip: false }
   { id: "works-stub", x0: 97, x1: 99, y0: -20, y1: -14.4, kind: "stone", grip: false }
-  { id: "works-shaft-east", x0: 102, x1: 104, y0: -11, y1: 8, kind: "stone", grip: false }
+  { id: "works-shaft-east", x0: 102, x1: 104, y0: -11, y1: 6.8, kind: "stone", grip: false }
   { id: "works-east-floor", x0: 102, x1: 116, y0: -17, y1: -14, kind: "stone", grip: false, foot: 7 }
-  { id: "works-rim", x0: 104, x1: 122, y0: 6.8, y1: 8, kind: "stone", grip: false }
+  { id: "works-rim", x0: 102, x1: 122, y0: 6.8, y1: 8, kind: "stone", grip: false }
   { id: "works-rim-east", x0: 122, x1: 126, y0: 6.8, y1: 22, kind: "stone", grip: false }
   // The roost.
   { id: "roost-floor", x0: 116, x1: 146, y0: -19, y1: -16, kind: "stone", grip: false, foot: 5 }
@@ -65,17 +66,18 @@ let zoneDepths = -26
 let zoneView = { x0: 3, x1: 138, y0: -12.5, y1: 10.5 }
 
 // How a stone piece's face is drawn. The piece itself is a plain slab, so that its top and its ends are exactly where
-// a body meets them; over the side of it toward the viewer lies a facing, a pile of beds (rock.puck's `bedPile`) that
-// stops a little under the slab's top, so the slab's own edge caps it as the pile's last bed. The facing is scenery:
-// it stands in front of where a body can be. Its beds are about `facingRise` thick, and it stands `facingOut` proud of
-// the slab's face.
+// a body meets them; over the side of it toward the viewer lies a facing, a pile of beds (rock.puck's `bedPile`) laid
+// to cover it: no bed is narrower than the slab, and the top bed stands `facingOver` above the slab's top, so the
+// picture shows a worn lip of stone and never the slab's own straight edge. The facing is scenery: it stands in front
+// of where a body can be, and its lip is lower than the line from the view to a body's feet. Its beds are about
+// `facingRise` thick, and it stands `facingOut` proud of the slab's face.
 //
 // A piece's `foot` is how far its facing goes on under it, metres: a floor's facing runs down out of the picture, so
 // the floor reads as the top of the ground and not as a slab in the air.
 let facingRise = 1.5
 let facingOut = 0.45
-let facingUnder = 0.35
-function facingHeight(piece) = (piece.y1 - piece.y0 - facingUnder) + (piece.foot ?? 0)
+let facingOver = 0.07
+function facingHeight(piece) = (piece.y1 - piece.y0 + facingOver) + (piece.foot ?? 0)
 function facingBeds(piece) = maximum(1, round(facingHeight(piece) / facingRise))
 
 // The pieces' prototype rows: a world expands it inside its `prototypes`.
@@ -105,12 +107,15 @@ template zonePrototypes() {
             0,
             0,
             0,
-            ((piece.x1 - piece.x0) / 2) - 0.12,
+            (piece.x1 - piece.x0) / 2,
             facingOut,
             facingHeight(piece) / facingBeds(piece),
             facingBeds(piece),
             211 + (index * 13),
-            ridge: 0.14
+            ridge: 0.14,
+            edge: 0.3,
+            slide: 0,
+            turn: 1.2
           )
         }
       }

@@ -10,6 +10,7 @@ import "rock"
 import "zone"
 import "scenery"
 import "works"
+import "flora"
 import "play"
 import "moth/player"
 import "../standard/place"
@@ -40,7 +41,8 @@ spawnPoints [
 ]
 
 sideOnInputs()
-sideOnCamera(distance: 14, height: 1.9, fieldOfView: 0.8, bounds: zoneView)
+// The picture's middle stands well above her head, so the lane lies in its lower quarter and the canyon stands over it.
+sideOnCamera(distance: 14, height: 2.6, fieldOfView: 0.8, bounds: zoneView)
 bindingOverlays [sideOnControls()]
 
 undermoonPlay()
@@ -84,6 +86,7 @@ prototypes {
   rockPieces()
   zonePrototypes()
   worksPieces()
+  floraPieces()
 }
 
 placements {
