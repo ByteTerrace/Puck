@@ -253,7 +253,7 @@ test "Klondike turns the waste over once the stock is spent" {
   }
 }
 
-test "Klondike recycles the waste into the stock in the order it was drawn" {
+test "Klondike recycles the waste into the stock" {
   when {
     seat1: world.state.cell.set klondikeOption 0 3
     seat1: world.state.cell.set klondikeAsk 0 1 add
@@ -283,6 +283,96 @@ test "Klondike recycles the waste into the stock in the order it was drawn" {
     klondikePasses[0] == 1
     klondikeMoves[0] == 9
     klondikeAct1Of0.result == 1
+  }
+}
+
+// The foundations hold every card but the king of spades, which goes up from its column: the game is won.
+test "Klondike is won when the foundations hold every card" {
+  given {
+    klondikeStage[0] = 3
+    klondikePile2Of0[12] = true
+    klondikePile10Of0[0] = true
+    klondikePile10Of0[1] = true
+    klondikePile10Of0[2] = true
+    klondikePile10Of0[3] = true
+    klondikePile10Of0[4] = true
+    klondikePile10Of0[5] = true
+    klondikePile10Of0[6] = true
+    klondikePile10Of0[7] = true
+    klondikePile10Of0[8] = true
+    klondikePile10Of0[9] = true
+    klondikePile10Of0[10] = true
+    klondikePile10Of0[11] = true
+    klondikePile11Of0[13] = true
+    klondikePile11Of0[14] = true
+    klondikePile11Of0[15] = true
+    klondikePile11Of0[16] = true
+    klondikePile11Of0[17] = true
+    klondikePile11Of0[18] = true
+    klondikePile11Of0[19] = true
+    klondikePile11Of0[20] = true
+    klondikePile11Of0[21] = true
+    klondikePile11Of0[22] = true
+    klondikePile11Of0[23] = true
+    klondikePile11Of0[24] = true
+    klondikePile11Of0[25] = true
+    klondikePile12Of0[26] = true
+    klondikePile12Of0[27] = true
+    klondikePile12Of0[28] = true
+    klondikePile12Of0[29] = true
+    klondikePile12Of0[30] = true
+    klondikePile12Of0[31] = true
+    klondikePile12Of0[32] = true
+    klondikePile12Of0[33] = true
+    klondikePile12Of0[34] = true
+    klondikePile12Of0[35] = true
+    klondikePile12Of0[36] = true
+    klondikePile12Of0[37] = true
+    klondikePile12Of0[38] = true
+    klondikePile13Of0[39] = true
+    klondikePile13Of0[40] = true
+    klondikePile13Of0[41] = true
+    klondikePile13Of0[42] = true
+    klondikePile13Of0[43] = true
+    klondikePile13Of0[44] = true
+    klondikePile13Of0[45] = true
+    klondikePile13Of0[46] = true
+    klondikePile13Of0[47] = true
+    klondikePile13Of0[48] = true
+    klondikePile13Of0[49] = true
+    klondikePile13Of0[50] = true
+    klondikePile13Of0[51] = true
+  }
+  when {
+    seat1: world.state.cell.set klondikeAct1Of0 card 12
+    seat1: world.state.cell.set klondikeAct1Of0 from 2
+    seat1: world.state.cell.set klondikeAct1Of0 to 10
+    ticks 3
+  }
+  expect {
+    klondikeAct1Of0.result == 1
+    klondikeStage[0] == 4
+    klondikeWinners[0] == 1
+    count(klondikePile10Of0) == 13
+  }
+}
+
+// A won game takes the next deal asked for, which starts a new match.
+test "a won Klondike deals a new game when asked" {
+  given {
+    klondikeStage[0] = 4
+    klondikeWinners[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set klondikeAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    klondikeAskResult[0] == 1
+    klondikeStage[0] == 3
+    klondikeHandNo[0] == 1
+    klondikeWinners[0] == 0
+    count(klondikeStockOf0) == 24
   }
 }
 

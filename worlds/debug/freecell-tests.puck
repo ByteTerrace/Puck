@@ -78,3 +78,80 @@ test "a game at one station never touches another" {
     freecellAct1Of1.taken == 0
   }
 }
+
+// Seat 1 sits at the first station's near chair with the context button and plays with the pointer straight down onto the
+// glass at y = 0.95. The layout's eight columns stand 0.195 apart from x = 0.6825 (column 1) to x = -0.6825 (column 8),
+// the top row's line (the four free cells, then the four foundations) at z = 0.704 and the tableau's first card at
+// z = 0.446, a column fanning 0.044 a card toward the player; column 1's seventh card is at z = 0.182.
+
+// The pick over a column's last card lifts it; a pick over a foundation then asks the game to play it there, which the game
+// answers either way (the deal's cards decide whether it plays) while the run is put down.
+test "a pick lifts a column's last card" {
+  given {
+    gameStationGame[0] = 2
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6825 3 0.182
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    freecellMarkerShown["0"] == 1
+    freecellStationSeatZone[0] == 8
+    freecellStationSeatHeldZone[0] == 8
+    freecellStationSeatHeldCard[0] == freecellStationSeatCard[0]
+  }
+}
+
+test "a pick on a foundation asks for the lifted card and is answered" {
+  given {
+    gameStationGame[0] = 2
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6825 3 0.182
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: source.pointer.origin -0.0975 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    freecellStationSeatZone[0] == 4
+    freecellStationSeatHeldZone[0] == -1
+    freecellAct1Of0.taken == 1
+  }
+}
+
+// A foundation gives up no card: the pick over an empty one lifts nothing.
+test "a pick on a foundation with nothing lifted lifts nothing" {
+  given {
+    gameStationGame[0] = 2
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin -0.0975 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    freecellStationSeatZone[0] == 4
+    freecellStationSeatHeldZone[0] == -1
+  }
+}

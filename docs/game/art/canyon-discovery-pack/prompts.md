@@ -123,7 +123,7 @@ Scene: ONE wide elevated three-quarter interior of B's social BOARD GAME COMMONS
 3 Rear-left: REVERSI, a green or dark-teal square gridded board with broad two-sided black/white discs and side trays.
 4 Foreground/right: ALCHEMY DISCOVERY WORKBENCH, a broad ochre/wood table with a small brass cauldron, TWO clearly visible ingredient wells, tidy rows of brass/ivory element medallions and a modest angled recipe-book screen. It reads as playful scientific discovery, not a magical bar or potion shop.
 5 Mid-right: GRANARY RESOURCE BOARD, a physical 4-by-4 tabletop grid with small timber-store models, blue water channels/providers and ochre power-provider icons, plus a small readout lectern. Show a tidy living miniature system, no giant warehouses in the room.
-6 Rear-right: PATIENCE/SOLITAIRE TABLE, a rectangular felt surface with seven visibly separated fanned columns of playing cards and four foundation piles, a small stock/waste area and ONE seated player. This is Klondike/FreeCell, not a round poker table or dealer table. No poker chips.
+6 Rear-right: SOLITAIRE TABLE, a rectangular felt surface with seven visibly separated fanned columns of playing cards and four foundation piles, a small stock/waste area and ONE seated player. This is Klondike/FreeCell, not a round poker table or dealer table. No poker chips.
 B's cream rounded walls, dark-teal load-bearing ribs, ochre fan shades outside window bays and terracotta paving remain coherent. Neat physical trays and reset controls on each table; tables supported with full bases and chairs placed naturally. Players are secondary; games are the important forms. No readable tiny card ranks required, no labels, no inset vignettes.
 ```
 

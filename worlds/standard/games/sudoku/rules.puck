@@ -5,7 +5,7 @@
 //   state { world { sudokuState(count: n) } }
 //   sudokuGame()                      // a clashing digit written and marked; refusesClashes: true refuses it
 //
-// One set of rules plays every table at once, as the patience games' do: each rule sweeps the tables
+// One set of rules plays every table at once, as the solitaire games' do: each rule sweeps the tables
 // (`forEach: sudokuTable`, keyed 0, 1, ... by table) or every table's cells (`forEach: sudokuCellOf`, `$member` the
 // table and `$each` the cell), and every table's grid is its member of a family of rows (`sudokuCellOf[$member]`), so a
 // move at one table wakes and costs that table alone.

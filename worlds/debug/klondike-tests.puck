@@ -115,3 +115,148 @@ test "while Klondike is shown every card stands in its slot and no piece does" {
     holodeckAt["station-card0"] >= 0
   }
 }
+
+// Seat 1 sits at the near chair with the context button and plays with the pointer straight down onto the glass at
+// y = 0.95. The layout's columns stand 0.2 apart from x = 0.6 (column 1) to x = -0.6 (column 7), the top row's line at
+// z = 0.704 (the stock over column 1, the waste beside it) and the tableau's first card at z = 0.446, a column fanning
+// 0.044 a card toward the player; a pointer at z = 0.5 is over a one-card column's card.
+
+// The cursor starts on the first column, the keys step across to the next, and the markers stand with the game.
+test "a seated player's cursor starts on the first column and the keys step across" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 10
+    seat1: body.press strafe 1 0.1 0
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    klondikeStationSeatCol[0] == 1
+    klondikeStationSeatZone[0] == 3
+    klondikeMarkerShown["0"] == 1
+    gameStationStatus[0] == "KLONDIKE"
+  }
+}
+
+// The pick over the stock draws a card to the waste.
+test "a pick on the stock draws" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatZone[0] == 0
+    klondikeAct1Of0.result == 1
+    count(klondikeStockOf0) == 23
+    count(klondikeWasteOf0) == 1
+  }
+}
+
+// The pick over a column's face-up card lifts it, and a second pick on the same column puts it back.
+test "a pick lifts a column's card" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatZone[0] == 2
+    klondikeStationSeatHeldZone[0] == 2
+    klondikeStationSeatHeldCard[0] == klondikeStationSeatCard[0]
+    klondikeStationSeatCard[0] >= 0
+  }
+}
+
+test "a second pick on the lifted column puts the card back" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatHeldZone[0] == -1
+    klondikeAct1Of0.taken == 0
+  }
+}
+
+// A pick on another column asks the game to play the lifted card there: the game answers either way (the deal's cards
+// decide whether it plays), the run is put down and the request is spent.
+test "a pick on another column asks the game to play the lifted card" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: source.pointer.origin 0.4 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    klondikeStationSeatHeldZone[0] == -1
+    klondikeAct1Of0.taken == 1
+    klondikeAct1Of0.card == -1
+  }
+}
+
+// Standing up puts a lifted card back.
+test "standing up puts the lifted card back" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.6 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press interact
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 0
+    klondikeStationSeatHeldZone[0] == -1
+  }
+}

@@ -5483,13 +5483,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   reader; hidden hands deal them as backs, for a local view as for a remote one,
   which needs [the per-seat local disclosure](#a-multi-seat-client).
 - [high] Physical cards on the holodeck: the 52 cards are a pool
-  (`cardStationPool`, the station's deck patience and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
+  (`cardStationPool`, the station's deck Klondike, FreeCell and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
   graph. Make them rigid card bodies that stack, are picked up, flipped, set
   down and knocked, read through the same tabletop primitive: each settled
-  card's slot from the `patienceSlots` graph and its face from its attitude (a
+  card's slot from the `klondikeSlots` graph and its face from its attitude (a
   card-sized `fromCreation` collider, a `cellOf` over a graph topology, which
   today resolves only a `Grid`), a reading that differs from the piles turned
-  into the door's move request (`klondikeAction 2`, `freecellAction 2`), and an
+  into a move in the seat's inbox (`klondikeAct1Of`, `freecellAct1Of`), and an
   illegal move put back as chess does. Checks: a dealt pile stacks and rests,
   a legal physical move is accepted, an illegal one refused and put back, under
   `--reproduce`.
@@ -5504,8 +5504,8 @@ geometry, the holodeck pool and the station shell are each usable alone.
   chosen by its code.
 - [medium] What the rules sheet still charges past what the evaluator runs
   ([analysis](../reference/state/analysis.md#the-realistic-tick)): press lines
-  whose Level gate is a one-tick edge another rule clears (`patience-pick`,
-  `patience-step`, `chess-station-step-*`, `chess-station-cancel-*`; an edge
+  whose Level gate is a one-tick edge another rule clears (`klondike-pick`,
+  `klondike-step`, `chess-station-step-*`, `chess-station-cancel-*`; an edge
   read from input events in `worlds/standard/game-station.puck`, or a
   one-tick-pulse proof); `maxFirings`-bounded sweeps opening 32 pieces
   (`chess-ai-relocate-*`, `chess-station-hover-*`, `chess-ai-request`,
@@ -5531,8 +5531,8 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- Spider as the table's game switch (`worlds/standard/games/cards/solitaire.puck`), a third game over the deck's
-  library (`deck.puck`, two decks' cards): 104 cards need 52 more
+- Spider as a third solitaire game, its layout data (`worlds/standard/games/cards/solitaire-station.puck`) and its rules
+  over the card tables (`table.puck`), over two decks' cards: 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, each hidden hand read by
   whoever holds its seat's chair as Crazy Eights' station reads its hands

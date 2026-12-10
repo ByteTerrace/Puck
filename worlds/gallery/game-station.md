@@ -47,7 +47,7 @@ that anchors them), and the pieces and cards its games stand on it.
   retire as the owner migrates them
   ([the decision](../../docs/decisions/play.md#tabletop)).
 - **Two seats for chess.** A player in the far chair plays the other side; with
-  no one there the computer plays it. Anyone else watches. Patience stays one
+  no one there the computer plays it. Anyone else watches. Klondike and FreeCell stay one
   player's.
 - **Crazy Eights is played on the standard holo table, as chess is.** Its hidden
   hands lie flat on the glass, each read by whoever holds the seat's chair: a
@@ -99,16 +99,14 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   the standard's chess rules' `chessGameState`,
   [`../standard/games/chess/rules.puck`](../standard/games/chess/rules.puck)), its play at
   the glass ([`../standard/games/chess/station.puck`](../standard/games/chess/station.puck)'s
-  `chessStationState`) and its patience tables.
+  `chessStationState`) and its Klondike and FreeCell tables.
 - **The rules**, one set at the world's top level: the station's deck standing while
   a card game is shown (`cardStationRules`,
-  [`station-deck.puck`](../standard/games/cards/station-deck.puck)), the patience collection
-  ([`solitaire.puck`](../standard/games/cards/solitaire.puck)), Klondike
+  [`card-station.puck`](../standard/games/cards/card-station.puck)), Klondike
   ([`klondike.puck`](../standard/games/cards/klondike.puck)), FreeCell
-  ([`freecell.puck`](../standard/games/cards/freecell.puck)), the patience layout
-  (`patienceSetRules`) and Crazy Eights
+  ([`freecell.puck`](../standard/games/cards/freecell.puck)) and Crazy Eights
   ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)), which sweep the stations' tables
-  (`forEach: solitaireTable`, and each game its own, `klondikeTable`, `freecellTable` and `crazyEightsTable`, each
+  (`forEach:` each game its own, `klondikeTable`, `freecellTable` and `crazyEightsTable`, each
   playing while the station shows that game) or a family whose member `i` is station `i`'s
   (`forEach: cardStationCardOf`); then the chairs, each station's touches (one
   sweep a station, `forEach: contacts(<id>-table)`) and the chooser
@@ -116,7 +114,8 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   play, holodeck and glass, which sweep the stations (`forEach: gameStationOf`,
   one cell a station) or every station's pieces (`forEach: chessPieceCodeOf`,
   the piece bound to `$each` and the station to `$member`); and the rules
-  that read the chairs (`patienceStationRules`, Sudoku's, `crazyEightsStationRules`,
+  that read the chairs (`klondikeStationRules` and `freecellStationRules`, the
+  solitaire station's own ([`solitaire-station.puck`](../standard/games/cards/solitaire-station.puck)), Sudoku's, `crazyEightsStationRules`,
   `tictactoeStationRules` and `checkersStationRules`, over tic-tac-toe's and
   checkers' own rules,
   [`../standard/games/tictactoe/rules.puck`](../standard/games/tictactoe/rules.puck) and
@@ -277,7 +276,7 @@ While choosing, ‹ and › browse, and so do a swipe across the glass (toward y
 left for the next game), a tap on a pip and the left and right keys; PLAY, a tap
 on the ring and Space, Enter or South play the game browsed. Any seated player
 chooses. While a game is shown, GAMES goes back to choosing and NEW GAME starts
-the game shown afresh (chess sets every piece back, patience deals again), from
+the game shown afresh (chess sets every piece back, a solitaire deals again), from
 any seated player's console. A two-player game seats the near and far places; a
 player at the left or right place watches it and works its console. In chess, on your
 side's turn with the board at rest, a pick on your piece lifts its body, which
@@ -289,7 +288,7 @@ set-down or a piece knocked over alike, is put back as the last legal one stood,
 every body standing on its square again. The computer plays the side whose
 chair stands empty (Black when no one sits at all, neither when both chairs are
 taken), and its move stands its piece's body on the new square to settle and be
-judged like yours. In patience, the
+judged like yours. In Klondike and FreeCell, the
 pointer reaches any card of a fan and the keys stand on a column's last card;
 a pick on a face-up card lifts it and every card after it, and a pick on
 another pile plays the run there.
@@ -341,10 +340,10 @@ is decided a pick anywhere on the board starts the next.
 | Read a station's turns played | `world.state chessStationPlies<i>`, `chessStationGames<i>` (games a self-playing station set up afresh) |
 | Move in a station's chess | `station.chess <i> 11 27` (e2 to e4) |
 | Start a station's chess afresh | `world.state.cell.set chessFreshOf<i> request 1` |
-| Deal or move in patience | `klondike.deal <i> 1`, `klondike.draw <i>`, `klondike.move <i> <from> <to> <card>`, `freecell.deal <i>`, `freecell.move <i> <from> <to> <card>` (each takes the station's number, 0 for the first) |
-| Read a station's Klondike | `world.state klondikeRequest`, `klondikeStatus`, `klondikeDeals` (one cell a station), `world.state klondikePile2Of<i>`, `klondikeDown2Of<i>` (a column's face-down part), `klondikeFaceDownOf<i>` (a card's face: 1 down) |
-| Read a station's FreeCell | `world.state freecellRequest`, `freecellStatus`, `freecellDeals` (one cell a station), `world.state freecellPile8Of<i>` |
-| Read where each card lies | `world.state patienceSlotOf<i>` (a card's slot), `patienceCardAtOf<i>` (a slot's card), `patienceSeatZone` and the other `patienceSeat…` rows (one cell a station) |
+| Deal or move in Klondike or FreeCell | `klondike.deal <i> 1`, `klondike.draw <i>`, `klondike.move <i> <from> <to> <card>`, `freecell.deal <i>`, `freecell.move <i> <from> <to> <card>` (each takes the station's number, 0 for the first) |
+| Read a station's Klondike | `world.state klondikeStage` (0 waiting, 1 gathering, 2 dealing, 3 playing, 4 won), `klondikeHandNo`, `klondikeScore1` (one cell a station), `klondikeAct1Of<i>` (the seat's inbox: `result` 1 played, -1 refused, and `taken`), `world.state klondikePile2Of<i>`, `klondikeDown2Of<i>` (a column's face-down part; a card lies face down exactly when it is in `klondikeStockOf<i>` or a face-down part) |
+| Read a station's FreeCell | `world.state freecellStage`, `freecellHandNo` (one cell a station), `freecellAct1Of<i>`, `world.state freecellPile8Of<i>` |
+| Read where each card lies | `world.state klondikeStationSlotOf<i>` (a card's slot: twice the layout's slot, one more face down), `klondikeStationCardAtOf<i>` (a slot's card), `klondikeStationSeatZone` and the other `klondikeStationSeat…` rows (one cell a station); FreeCell's are `freecellStation…` |
 | Deal or move in Sudoku | `sudoku.deal <i> <level>` (0 easy, 1 medium, 2 hard), `sudoku.move <i> <cell> <digit>` (cell row * 9 + column from the near chair's top left; digit 0 clears), `sudoku.mark <i> <cell> <digit>` |
 | Read a station's Sudoku | `world.state sudokuStatus`, `sudokuLevel`, `sudokuFilled`, `sudokuClashes`, `sudokuResult` (one cell a station), `world.state sudokuCellOf<i>`, `sudokuGivenOf<i>`, `sudokuMarksOf<i>`, `sudokuClashOf<i>`, `sudokuCursorOf<i>` |
 | Play a station's Crazy Eights | `eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `eights.suit <i> <seat> <suit>`, `eights.draw <i> <seat>`, `eights.pass <i> <seat>`, `eights.deal <i>`, `eights.match <i>` |
@@ -401,7 +400,7 @@ rules are judged by change, so at rest they do no work.
 ## Tests
 
 [`klondike-tests.puck`](../debug/klondike-tests.puck) and
-[`freecell-tests.puck`](../debug/freecell-tests.puck) hold the patience scenarios on
+[`freecell-tests.puck`](../debug/freecell-tests.puck) hold the Klondike and FreeCell scenarios on
 stations of their own, reading only what every seeded deal shares;
 `freecell-tests.puck` also stands two stations and claims a game at one never
 touches the other; `klondike-tests.puck` also claims the cards stand while
