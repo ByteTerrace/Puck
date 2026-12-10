@@ -1,4 +1,3 @@
-using Puck.SignedDistance;
 using Puck.World.Authoring;
 
 namespace Puck.World.Client;
@@ -128,13 +127,14 @@ public sealed class WorldShapeIsolation {
     /// <param name="creation">The creation whose <see cref="CreationDocument.Volumes"/> holds the volume.</param>
     /// <param name="position">The index of the volume in <see cref="CreationDocument.Volumes"/>.</param>
     /// <param name="hidden">The hidden mask over the creation's shapes, or <see langword="null"/> for none.</param>
-    /// <param name="emitted">The number of volumes the caller's frame already holds.</param>
     /// <param name="volume">The volume at <paramref name="position"/>.</param>
     /// <param name="parentIndex">The index in <see cref="CreationDocument.Shapes"/> of the first shape the volume names as
     /// its parent, or -1 when it parents to the creation root or names a shape none carries.</param>
-    /// <returns><see langword="true"/> when the volume is to be emitted.</returns>
-    /// <exception cref="InvalidOperationException">The volume would exceed <see cref="SdfProgramBuilder.MaxVolumes"/>.</exception>
-    public static bool TryAdmitVolume(CreationDocument creation, int position, bool[]? hidden, int emitted, out VolumeDocument volume, out int parentIndex) {
+    /// <returns><see langword="true"/> when the volume is to be emitted. Every emitted volume is a candidate for the
+    /// frame's volume table, which holds the ones the views need (<c>Puck.SdfVm.SdfWorldTables.HeldVolumesOf</c>), so no
+    /// count refuses one.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="creation"/> is <see langword="null"/>.</exception>
+    public static bool TryAdmitVolume(CreationDocument creation, int position, bool[]? hidden, out VolumeDocument volume, out int parentIndex) {
         ArgumentNullException.ThrowIfNull(argument: creation);
 
         volume = creation.Volumes![position];
@@ -158,10 +158,6 @@ public sealed class WorldShapeIsolation {
             if ((hidden is not null) && (parentIndex >= 0) && (parentIndex < hidden.Length) && hidden[parentIndex]) {
                 return false;
             }
-        }
-
-        if (emitted >= SdfProgramBuilder.MaxVolumes) {
-            throw new InvalidOperationException(message: $"Creation '{creation.Name}' exceeds the {SdfProgramBuilder.MaxVolumes} bounded-volume frame capacity.");
         }
 
         return true;

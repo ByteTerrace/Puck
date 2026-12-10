@@ -600,9 +600,10 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             screenIndex: Screen
         ));
     }
-    // A frame's bounded volumes reach the device's volume table, SdfVolume.VectorsPerEntry float4 rows each in list
+    // A frame's live bounded volumes reach the device's volume table, SdfVolume.VectorsPerEntry float4 rows each in list
     // order (shade/shade-volumes.hlsli's layout), every later entry zero. The same list again owes nothing, an emptied list
-    // zeroes the table, and a list past MaxVolumes is refused.
+    // zeroes the table, a medium whose lane reads zero takes no entry, and a list past MaxVolumes holds MaxVolumes and
+    // counts the rest dropped.
     [Fact]
     public void AFramesBoundedVolumesReachTheVolumeTableRowForRow() {
         using var rig = new Rig(slots: 2);
@@ -690,6 +691,8 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         byte[] Table() => rig.Gpu.DeviceLocal(sizeBytes: ((ulong)(table.Length * sizeof(float))));
 
         rig.Warm();
+        // The flow's lane is up: it is there.
+        rig.SetLanes(lanes: new Vector4(x: 0f, y: 0f, z: 1f, w: 0f), slot: 1);
         rig.Render(time: 0f, volumes: [flow, cloud]);
         flowRows.CopyTo(array: table, index: 0);
         cloudRows.CopyTo(array: table, index: EntryFloats);
@@ -707,10 +710,21 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             actual: Table()
         );
 
-        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => rig.Render(
-            time: 0f,
-            volumes: [.. Enumerable.Repeat(count: (SdfWorldTables.MaxVolumes + 1), element: cloud)]
-        ));
+        // The flow's lane falls to zero: it is not there, and the cloud takes the first entry.
+        rig.SetLanes(lanes: Vector4.Zero, slot: 1);
+        rig.Render(time: 0f, volumes: [flow, cloud]);
+        Array.Clear(array: table);
+        cloudRows.CopyTo(array: table, index: 0);
+        Assert.Equal(
+            expected: MemoryMarshal.AsBytes(span: table.AsSpan()).ToArray(),
+            actual: Table()
+        );
+        Assert.Equal(expected: (1, 1, 0), actual: (rig.Engine.HeldVolumes, rig.Engine.IdleVolumes, rig.Engine.DroppedVolumes));
+
+        // More live media than entries: the table holds its entries, with no view to rank them in the list's order, and
+        // counts the rest.
+        rig.Render(time: 0f, volumes: [.. Enumerable.Repeat(count: (SdfWorldTables.MaxVolumes + 1), element: cloud)]);
+        Assert.Equal(expected: (SdfWorldTables.MaxVolumes, 0, 1), actual: (rig.Engine.HeldVolumes, rig.Engine.IdleVolumes, rig.Engine.DroppedVolumes));
     }
     // A relocation that leaves the mesh region holding more than half again what its draws need shrinks it to the need
     // plus an eighth, and the shrunk region holds the words of a region that never grew.
@@ -991,6 +1005,11 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             m_transforms[slot] = transform with {
                 Position = (transform.Position + new Vector3(x: 0f, y: 1f, z: 0f)),
             };
+            m_pendingMoves.Add(item: slot);
+        }
+        // Gives one slot new render lanes, owed on the next rendered frame as a move is.
+        public void SetLanes(int slot, Vector4 lanes) {
+            m_transforms[slot] = m_transforms[slot] with { Lanes = lanes };
             m_pendingMoves.Add(item: slot);
         }
         // Moves one slot as a new owner taking it would: its repack is committed as a reseat.

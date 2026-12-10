@@ -257,8 +257,9 @@ public sealed partial class SdfWorldTables {
                 m_frameReaders.Add(item: new(Center: light.Direction, Half: new(value: (SdfLightSelection.ReachOf(light: in light) + (0.5f * light.LineLength))), Reader: "light", Slot: light.DynamicSlot, Turn: Quaternion.Identity));
             }
         }
-        for (var index = 0; (index < frame.Volumes.Count); index++) {
-            var volume = frame.Volumes[index];
+        // Only the media the volume table holds are shaded (SelectVolumes).
+        for (var index = 0; (index < m_heldCount); index++) {
+            var volume = frame.Volumes[m_heldVolumes[index]];
 
             if (volume.DynamicSlot >= 0) {
                 var turn = Quaternion.Normalize(value: volume.Rotation);

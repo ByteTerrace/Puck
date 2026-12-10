@@ -34,7 +34,9 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 
 ## Volumes
 
-A creation's `volumes` are up to `SdfProgramBuilder.MaxVolumes` bounded media: emissive `flow` media and `cloud` density volumes, lit by the scene. They are presentation only, with no field and no collider. `VolumeDocument` holds each field's meaning and default, and `CreationCanonicalizer.ValidateVolumes` refuses by name every value outside the table below, so a shipped creation never reaches the shader with a value it would clamp silently.
+A creation's `volumes` are any number of bounded media: emissive `flow` media and `cloud` density volumes, lit by the scene. They are presentation only, with no field and no collider. `VolumeDocument` holds each field's meaning and default, and `CreationCanonicalizer.ValidateVolumes` refuses by name every value outside the table below, so a shipped creation never reaches the shader with a value it would clamp silently.
+
+Every placement's and body's volumes are candidates for one frame's volume table of `SdfProgramBuilder.MaxVolumes` entries (`SdfWorldTables.HeldVolumesOf`). A volume whose `intensityLane` reads zero or below takes no entry, so smoke gated by damage and a flash gated by firing cost nothing until they show. When more are live than the table holds, it keeps the ones the views see nearest, a holder ranked as though nearer (`SdfMeshDemand.HeldShare`) so a crowd does not trade entries frame by frame, and the rest are not drawn. `world.budget` prints `volumes held/entries (idle, dropped)`.
 
 | Field | Admitted | When absent |
 |---|---|---|

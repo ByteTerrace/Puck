@@ -46,7 +46,8 @@ public sealed partial class SdfMeshIrradiance {
 
     // Enqueue after dropping the volume gate: service admission takes its own gate before reading this volume.
     // A converged frame also awaits its final camera sample, so its lighting never depends on asynchronous progress.
-    private void ScheduleGpuCameraSamples(SdfFrame frame, SdfDisplayDemand demand) {
+    // The media are the indices of the frame's bounded media whose centres are sampled beside the cameras.
+    private void ScheduleGpuCameraSamples(SdfFrame frame, SdfDisplayDemand demand, ReadOnlySpan<int> media) {
         SdfMeshProbeGpuWork gpu;
         Snapshot snapshot;
         Vector3[] positions;
@@ -80,7 +81,7 @@ public sealed partial class SdfMeshIrradiance {
             // The distinct positions and each view's row are composed in scratch, and copied out only for a sample that is
             // scheduled: a frame that asks nothing new allocates nothing.
             var scratchRows = ArrayCapacity.EnsureScratch(ref m_gpuCameraSampleRows, count);
-            var scratchPositions = ArrayCapacity.EnsureScratch(ref m_gpuCameraSamplePositions, (count + frame.Volumes.Count));
+            var scratchPositions = ArrayCapacity.EnsureScratch(ref m_gpuCameraSamplePositions, (count + media.Length));
             var distinct = 0;
             for (var view = 0; view < count; view++) {
                 var position = m_gpuCameraSampleViewPositions[view];
@@ -88,9 +89,9 @@ public sealed partial class SdfMeshIrradiance {
                 if (row < 0) { row = distinct++; scratchPositions[row] = position; }
                 scratchRows[view] = row;
             }
-            // Each bounded medium's centre is sampled beside the cameras: the light it scatters is the light measured there
+            // Each held medium's centre is sampled beside the cameras: the light it scatters is the light measured there
             // (SdfVolumeLight), read through TrySampleCamera by its position.
-            for (var volume = 0; (volume < frame.Volumes.Count); volume++) {
+            foreach (var volume in media) {
                 if (frame.Volumes[volume].PosedBy(transforms: frame.DynamicTransforms) is not { } posed) { continue; }
                 if (Array.IndexOf(array: scratchPositions, value: posed.Center, startIndex: 0, count: distinct) < 0) { scratchPositions[distinct++] = posed.Center; }
             }

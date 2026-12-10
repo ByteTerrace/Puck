@@ -44,11 +44,12 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// (a cut moving to another wall, a zoom narrowing), at the camera it is heading to. They render nothing and are
     /// demand points alone (<see cref="SdfMeshDemand"/>). Empty when the cameras have reached their targets.</summary>
     public IReadOnlyList<SdfViewSnapshot> AnticipatedViews { get; init; } = [];
-    /// <summary>The frame's bounded flow and cloud volumes, at most
-    /// <see cref="SdfWorldTables.MaxVolumes"/>; submission refuses a list beyond that capacity.
-    /// Packed into its own structured buffer (never <c>sdfScreenLights</c>) and shaded by <c>shade-volumes.hlsli</c>'s
-    /// one call site at the end of the views stage (<c>sdfViewsStage</c>), after the surface color is final. Empty (the default) uploads an
-    /// all-zero table whose first bound ends the shader's scan.</summary>
+    /// <summary>The frame's bounded flow and cloud volumes, any number of them: the candidates a residency's volume table
+    /// selects from (<see cref="SdfWorldTables.HeldVolumesOf"/>), every live one while they fit in
+    /// <see cref="SdfWorldTables.MaxVolumes"/> entries, else the ones its views see nearest, the rest counted dropped and
+    /// not drawn; a medium whose lane gain is zero or below takes no entry. The held ones are packed into their own
+    /// structured buffer (never <c>sdfScreenLights</c>) and integrated by the composite pass (<c>shade-volumes.hlsli</c>)
+    /// after the surface colour is final. Empty (the default) uploads an all-zero table.</summary>
     public IReadOnlyList<SdfVolume> Volumes { get; init; } = [];
     /// <summary>The host identity each of <see cref="Volumes"/> stands for, index for index, or a shorter list (empty by
     /// default) whose missing and <see langword="null"/> entries name nothing. Presentation-only: a pick reads it to name a

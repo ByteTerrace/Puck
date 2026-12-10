@@ -334,15 +334,6 @@ public sealed class VolumeLawTests {
             needle: "volumes[0]"
         );
     [Fact]
-    public void MoreVolumesThanTheEngineCeilingAreRefusedByName() =>
-        AssertRefusesNaming(
-            document: Document([.. Enumerable.Repeat(
-                    element: Flow(),
-                    count: (SdfProgramBuilder.MaxVolumes + 1)
-                )]),
-            needle: "volumes"
-        );
-    [Fact]
     public void SixteenJetsSurviveAnimatedEmissionAndDisabledVolumesUseNoSlot() {
         var creation = CreationDomainParentLawTests.Prototype(document: Document([
             Flow() with { Enabled = false },

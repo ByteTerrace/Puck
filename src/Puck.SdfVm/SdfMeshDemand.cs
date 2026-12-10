@@ -14,7 +14,7 @@ namespace Puck.SdfVm;
 /// The demand points one residency's presentation orders its mesh residency by: the eye of every view its latest frame
 /// renders (each seat's camera, the operator's, every layout slot's, every camera filmed for a screen), each with the
 /// pixels a metre covers one metre in front of it. Everything whose box projects past a pixel at a demand point is
-/// demanded, the nearest first by the pixels a metre covers there (<see cref="Priority"/>), so the room a seat stands in
+/// demanded, the nearest first by the pixels a metre covers there (<see cref="Priority(Vector3, Vector3)"/>), so the room a seat stands in
 /// lands before the rest and a coarse camera's surroundings rank below a fine view's at the same distance; the bake takes
 /// lattices and its off-thread work (<see cref="SdfMeshPathBake"/>) and the mesh region its owed meshes
 /// (<see cref="SdfWorldTables"/>) in that order.
@@ -443,6 +443,23 @@ public sealed class SdfMeshDemand {
     /// <returns>The priority: past one for a demanded box, below one for another.</returns>
     public float Priority(Vector3 center, Vector3 half) {
         return PriorityOf(pixel: PixelAt(center: center, half: half), half: half);
+    }
+    /// <summary>The share finer than it is seen a box that holds one of a fixed number of slots is ranked at when it
+    /// competes for them again (<see cref="Priority(Vector3, Vector3, bool)"/>): a holder ranks as though it stood at four
+    /// fifths of its distance, so a box that only matches it, or edges past it as both move, takes no slot from it, and a
+    /// population that crowds a budget keeps its holders frame after frame rather than trading slots at the boundary.</summary>
+    public const float HeldShare = 1.25f;
+
+    /// <summary>Returns a box's priority (<see cref="Priority(Vector3, Vector3)"/>) as a candidate for one of a fixed
+    /// number of slots: a box that holds one already ranks as though <see cref="HeldShare"/> times finer, the hysteresis
+    /// every budget a residency fills by nearness shares (the screen slots, the bounded media's table).</summary>
+    /// <param name="center">The box's center, in world space.</param>
+    /// <param name="half">The box's half extents along the world axes, none negative.</param>
+    /// <param name="held">Whether the box holds a slot of the budget now.</param>
+    /// <returns>The priority, past one for a demanded box, below one for another; zero with no demand point that may see
+    /// the box, held or not.</returns>
+    public float Priority(Vector3 center, Vector3 half, bool held) {
+        return PriorityOf(pixel: (PixelAt(center: center, half: half) / (held ? HeldShare : 1f)), half: half);
     }
     internal static float PriorityOf(float pixel, Vector3 half) {
         var density = 1f / pixel;

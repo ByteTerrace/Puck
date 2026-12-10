@@ -297,7 +297,6 @@ public static partial class WorldPlacementStamper {
         for (var position = 0; (position < authored.Count); position++) {
             if (!WorldShapeIsolation.TryAdmitVolume(
                 creation: creation,
-                emitted: volumes.Count,
                 hidden: hidden,
                 parentIndex: out var parentIndex,
                 position: position,
@@ -1047,11 +1046,8 @@ public static partial class WorldPlacementStamper {
 
             if (retain && registered.Emissions.TryGetValue(key: placement, value: out var held) && (held.Key == key) && builder.CanAppendEmission(emission: held.Program)) {
                 builder.AppendEmission(emission: held.Program);
-                foreach (var volume in held.Volumes) {
-                    if (volumes is not null) {
-                        if (volumes.Count >= SdfProgramBuilder.MaxVolumes) { throw new InvalidOperationException(message: $"A world frame holds at most {SdfProgramBuilder.MaxVolumes} bounded volumes."); }
-                        volumes.Add(item: volume);
-                    }
+                if (volumes is not null) {
+                    foreach (var volume in held.Volumes) { volumes.Add(item: volume); }
                 }
                 foreach (var draw in held.Draws) { meshDraws?.Add(item: draw); }
             } else {
@@ -1081,11 +1077,8 @@ public static partial class WorldPlacementStamper {
                     firstMesh: (retain ? 0 : firstMesh),
                     hidden: hidden
                 );
-                foreach (var volume in (emittedVolumes ?? [])) {
-                    if (volumes is not null) {
-                        if (volumes.Count >= SdfProgramBuilder.MaxVolumes) { throw new InvalidOperationException(message: $"A world frame holds at most {SdfProgramBuilder.MaxVolumes} bounded volumes."); }
-                        volumes.Add(item: volume);
-                    }
+                if ((volumes is not null) && (emittedVolumes is not null)) {
+                    foreach (var volume in emittedVolumes) { volumes.Add(item: volume); }
                 }
                 if (emittedDraws is not null) {
                     foreach (var draw in emittedDraws) { meshDraws!.Add(item: draw); }
