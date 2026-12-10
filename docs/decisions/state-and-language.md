@@ -549,6 +549,16 @@ host binds only what the outer document explicitly names in its own `exports`
   `export` inside templates removes the intra-document boilerplate without
   weakening the cross-import boundary.
 
+**One export rule for `use` and imports (owner).** The owner's ruling:
+"Enforce for both: one rule for `use` and imports. A module that writes no
+`exports` becomes private. Instances that read unexported names must add them
+to the kit's `exports`, and the refusal names which ones." A `use … as`
+instance's host reads only what the module exports, exactly as a document
+import's host does, and a module without `exports` exposes nothing to either.
+Today the `use` expansion (`WorldDocumentEmitter`) validates a module's exports
+against its declarations and strips them without enforcing them on the host;
+the build is open in [module ownership and contracts](../plans/open-items.md#module-ownership-and-contracts).
+
 Author-facing work belongs to the existing language packages. Their remaining
 cross-host and scenario gaps live in [the state and language plan](../plans/state-and-language.md).
 

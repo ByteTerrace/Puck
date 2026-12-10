@@ -1557,10 +1557,14 @@ resolves each reference in its own namespace (`WorldModuleExports`, the same
 - `[high]` **`use … as` does not enforce exports.** The expander
   (`WorldDocumentEmitter`, the `use` expansion) validates a module's exports
   against its declarations, strips them, and merges the instance. A host can
-  then read `a.secret`, which the kit never exported, and it validates. This
-  needs the owner's ruling before it is built: under `use`, does a module
-  that declares no `exports` stay transparent, or become private as under
-  document imports?
+  then read `a.secret`, which the kit never exported, and it validates. The
+  owner ruled one export rule for `use` and imports
+  ([decision](../decisions/state-and-language.md#the-language)).
+  - Next: a `use` instance enforces its module's exports as an import does,
+    so a module that writes no `exports` is private; every instance in
+    today's worlds that reads an unexported name gets that name added to its
+    kit's `exports`; and the refusal names each unexported name the host
+    read.
 - `[medium]` **A module parameter's contract cannot promise a readable row.**
   `Module exporting score` (`WorldModuleExports.Provides`) is satisfied by an
   export of any facet and any kind (an exported placement `score` passes),
