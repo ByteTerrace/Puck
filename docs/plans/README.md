@@ -47,9 +47,10 @@ Decisions: [state and language](../decisions/state-and-language.md).
   consensus and the state review.
 - [A body's state behind one write door](body-state-door.md): versioned body
   continuation sections and followers (step D5).
-- [Disclosure](disclosure.md): what a recipient may learn, the write
-  transaction and its declarations-only door (D0–D3), writable scopes
-  (D4–D7), the noninterference harness and the presentation side; its
+- [Disclosure](disclosure.md): a local screen drawing as its seats, the
+  write transaction and its declarations-only door (D0–D3), writable scopes
+  (D4–D7), the harness's remaining principals, the red team and the
+  presentation side; its
   [withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) closes what
   a revoked viewer was already shown.
 
