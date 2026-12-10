@@ -272,6 +272,10 @@ let tideShotHeights = [1.3, 1.3 + shoreTop, tideAirHeight - 0.3]
 let tideMade = filter(tideKinds, kind => tideIsUnit(kind.code))
 // How many ticks a standing keep takes to yield one piece of amber.
 let tideKeepYieldTicks = 30
+// The way back for a court that has lost its economy: while it has no gleaner standing and cannot make one (no works
+// standing, or not the amber to pay), a standing keep fields a gleaner, free, this many ticks after its last gleaner
+// fell and as often again; 0 turns it off. A gleaner fielded can be struck down like any other, so the foe can deny it.
+let tideKeepFieldTicks = 1800
 // How many units a works' line holds at once.
 let tideLineLength = 5
 // A court's supply cap: what its mills feed, up to every unit its pool holds.
@@ -1121,6 +1125,10 @@ template tideState(player = 1) {
   // round.
   slot tideReadAt = 0 bounds(0..1000000000)
   slot tideYieldAt = 0 bounds(0..1000000000)
+  // The tick each court's keep next fields a gleaner if it still has none (`tideKeepFieldTicks`), and the seat's way
+  // back in words for the screen (empty while it has a gleaner).
+  table tideKeepFieldAt capacity(3) bounds(0..1000000000) = [0, 0, 0]
+  slot tideRecoverText: Text = ""
   table tideSightAt capacity(3) bounds(0..1000000000) = [0, 0, 6]
   // An order waiting to be taken: the cell it names, how far its cells spread about that cell, whom it is for (an
   // entity's number, or 0 for everything the seat has picked), how it is to go (`stance`: 1 move, 2 advance and fight
@@ -1338,6 +1346,7 @@ template tideRules(player = 1) {
       tideAttacked[court] = 0
       tideDeployAsk[court] = 0
       tideDeployed[court] = 0
+      tideKeepFieldAt[court] = $tick + tideKeepFieldTicks
       tideRally[court] = tideMusterCell(court)
       tideRallied[court] = -1
       $"tideIncomeWindow{court}" = 0
@@ -1655,8 +1664,46 @@ template tideRules(player = 1) {
       tideStock[f] += tideStanding(f, 1)
     }
   }
+  // A court with no gleaner standing that cannot make one (`tideKeepFieldTicks`): a keep fields one at a free cell of
+  // the ring about it, its first keep's ring before its second's.
+  for f in tideCourts {
+    let first = tideMembers(f, 1)[0]
+    let second = tideMembers(f, 1)[1]
+    rule $"tide-keep-fields-{f}" {
+      local door0 = reduce(
+        reverse(tideKeepRingCells(f)),
+        0 - 1,
+        (found, c) => (tideWalkable(c) and (tideUnitAt[c] == 0)) ? c : found
+      )
+      local door1 = reduce(
+        reverse(tideKeepRing),
+        0 - 1,
+        (found, step) => (
+          (tideAt[second] >= 0) and
+          tideWalkable(minimum(maximum(tideAt[second] + step[1] * tideSize + step[0], 0), tideCells - 1)) and
+          (tideUnitAt[minimum(maximum(tideAt[second] + step[1] * tideSize + step[0], 0), tideCells - 1)] == 0)
+        ) ?
+            tideAt[second] + step[1] * tideSize + step[0] :
+          found
+      )
+      local door = ((tideAlive[first] == 1) and (door0 >= 0)) ? door0 : (tideAlive[second] == 1) ? door1 : -1
+      when (tidePhase == 3 and
+        tideKeepFieldTicks > 0 and
+        $tick >= tideKeepFieldAt[f] and
+        tideStanding(f, 11) == 0 and
+        (tideStanding(f, 4) == 0 or tideStock[f] < tideCostOf[11]) and
+        tideRoll.pending == 0)
+      tideKeepFieldAt[f] = $tick + tideKeepFieldTicks
+      if door >= 0 and tideFree(f, 11) > 0 {
+        tideRoll.entity = tideFree(f, 11)
+        tideRoll.cell = door
+        tideRoll.pending = 1
+      }
+    }
+  }
   // The match's clock and the screen's rolling reads, twice a second: the clock, each court's income over the last
-  // minute and whether its headland was struck in the last ten seconds, and how far its works is with the unit it makes.
+  // minute and whether its headland was struck in the last ten seconds, and how far its works is with the unit it makes;
+  // and each court's way back, set off again while it has a gleaner, with the seat's in words.
   rule "tide-read" {
     when tidePhase == 3 and $tick >= tideReadAt
     tideReadAt = $tick + 15
@@ -1676,6 +1723,14 @@ template tideRules(player = 1) {
           ) :
         0
       )
+      if tideStanding(f, 11) > 0 {
+        tideKeepFieldAt[f] = $tick + tideKeepFieldTicks
+      }
+    }
+    if tideStanding(player, 11) > 0 or tideKeepFieldTicks == 0 {
+      tideRecoverText = ""
+    } else {
+      tideRecoverText = $"No gleaner standing: a keep fields one every {tideKeepFieldTicks / 30} s"
     }
   }
 
@@ -2629,10 +2684,11 @@ template tideRules(player = 1) {
     local at = tideAt[$each]
     local court = tideCourt[$each]
     local depot = (court == 1) ? tideMembers(1, 3)[0] : tideMembers(2, 3)[0]
+    local keep = (court == 1) ? tideMembers(1, 1)[0] : tideMembers(2, 1)[0]
     local left = maximum(0, tideCarry[$each] - 1)
     when (tidePhase == 3 and
       tideAlive[$each] == 1 and
-      tideAlive[depot] == 1 and
+      (tideAlive[depot] == 1 or tideAlive[keep] == 1) and
       tideIs[$each] == 11 and
       tideJob[$each] == 3 and
       tideGoal[$each] == 0 and
@@ -2931,6 +2987,19 @@ template tideRules(player = 1) {
       if kind.code == 2 {
         tideMills[tideCourt[$each]] += -1
       }
+      if kind.code == 3 {
+        // A court that loses its depot unloads at its first keep, the ring about it its dock, until a depot rises again.
+        for f in tideCourts {
+          if tideCourt[$each] == f {
+            transform boardCombine(row: tideGoals[tideHomeField + f], operation: Clear)
+            for cell in tideKeepRingCells(f) {
+              tideGoals[tideHomeField + f][cell] = 1
+            }
+            tideFieldUsed[tideHomeField + f] = 1
+            tideFieldDirty[tideHomeField + f] = 1
+          }
+        }
+      }
       if tideIsUnit(kind.code) {
         // A unit is left where it fell as its wreck, which its look flies apart, and is put away once that has played. It
         // gives up its cell of the layer it held.
@@ -3228,14 +3297,17 @@ template tideCourtPlans() {
         if wantSentinel and $"tideMind{f}".raise5 == 0 {
           $"tideMind{f}".raise5 = $tick + rebuild
         }
-        if $"tideRaising{f}".pending == 0 {
-          if wantWorks and $tick >= $"tideMind{f}".raise4 and worksSite >= 0 and tideStock[f] >= tideCostOf[4] {
+        // Without a works the court can make nothing, so it saves for one before anything else.
+        if $"tideRaising{f}".pending == 0 and wantWorks and worksSite >= 0 {
+          if $tick >= $"tideMind{f}".raise4 and tideStock[f] >= tideCostOf[4] {
             $"tideRaising{f}".entity = tideFree(f, 4)
             $"tideRaising{f}".cell = worksSite
             $"tideRaising{f}".pending = 4
             tideStock[f] += 0 - tideCostOf[4]
             $"tideMind{f}".raise4 = 0
-          } else if wantDepot and $tick >= $"tideMind{f}".raise3 and depotSite >= 0 and tideStock[f] >= tideCostOf[3] {
+          }
+        } else if $"tideRaising{f}".pending == 0 {
+          if wantDepot and $tick >= $"tideMind{f}".raise3 and depotSite >= 0 and tideStock[f] >= tideCostOf[3] {
             $"tideRaising{f}".entity = tideFree(f, 3)
             $"tideRaising{f}".cell = depotSite
             $"tideRaising{f}".pending = 3
@@ -3430,8 +3502,11 @@ template tideCourtPlans() {
           (tideCount >= tideByLevel(tidePilot[f], l => l.grace)) and
           ($"tideMind{f}".pushed != tideCount) and
           (tideStage == tideEbb or tideStage == tideFalling) and
-          // It wants fewer soldiers for each tide the match runs past its grace, down to three, so a long match ends.
-          (soldiersHome >= maximum(3, tideByLevel(tidePilot[f], l => l.push) + tideByLevel(tidePilot[f], l => l.grace) - tideCount)) and
+          // It wants two soldiers fewer for each tide the match runs past its grace, down to three, so a long match ends.
+          (soldiersHome >= maximum(
+            3,
+            tideByLevel(tidePilot[f], l => l.push) - 2 * (tideCount - tideByLevel(tidePilot[f], l => l.grace))
+          )) and
           open
         )
         local strength = tideSoldierSum(f, e => (tideSquad[e] == 2) ? tideHealth[e] : 0)
@@ -3901,7 +3976,8 @@ template tideMarkPrototypes() {
 
 // The status panel's rows, top to bottom: the seat's court with its amber and its income over the last minute; its
 // supply against its cap; the tide; the match's clock and phase (and at the end, who won); its works' line and how far
-// the unit in hand is; the picked count with the order the next send gives; where it was last struck; and the keys.
+// the unit in hand is; the picked count with the order the next send gives; where it was last struck; its way back when
+// it has no gleaner; and the keys.
 let tideStatusRows = [
   {
     id: "court"
@@ -3926,6 +4002,7 @@ let tideStatusRows = [
     text: "Picked {state.tidePicks}    advance {state.tideSeat.advance}    cut off {state.tideCut}"
   }
   { id: "alert", style: Accent, text: "{state.tideAlertText}" }
+  { id: "recover", style: Accent, text: "{state.tideRecoverText}" }
   {
     id: "keys"
     style: Dim
