@@ -259,6 +259,9 @@ public sealed partial class DocumentKeptEvaluations {
                 break;
             case ReadKind.Write:
                 return ((DocumentCatalog.IWrite)read.Position!).WritePersisted(writer: writer);
+            case ReadKind.Program:
+                writer.Write(value: (string)read.Position!);
+                break;
             case ReadKind.Expansion:
                 var child = (ChildExpansion)read.Position!;
                 var index = ChildSites.Of(declaration: declaration).Index(call: child.Call);
@@ -330,6 +333,9 @@ public sealed partial class DocumentKeptEvaluations {
                 break;
             case ReadKind.Declaration or ReadKind.Absent or ReadKind.Template:
                 position = null;
+                break;
+            case ReadKind.Program:
+                position = reader.ReadString();
                 break;
             default:
                 throw new InvalidDataException(message: "Unknown kept read kind.");
