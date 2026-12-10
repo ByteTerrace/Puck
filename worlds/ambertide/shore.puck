@@ -536,14 +536,15 @@ let shoreBands = [
     altitude: [0 - terrainOpen, -0.05],
     altitudeWidth: 0.016
   )
-  // The rim of dried crust that stands white round whatever is damp: the line the last tide left.
+  // The strand line: the dark wrack high water leaves along every rise, a hand's width of it at the height the flood
+  // reaches, so the ground that stays dry at high water is drawn on the shore itself.
   terrainBand(
-    "#FAF7F2",
-    amount: 0.95,
-    slope: [0 - terrainOpen, 18],
+    "#6E4B55",
+    amount: 0.6,
+    slope: [0 - terrainOpen, 30],
     slopeWidth: 4,
-    altitude: [-0.05, 0.005],
-    altitudeWidth: 0.014
+    altitude: [shoreHighWater - 0.004, shoreHighWater + 0.004],
+    altitudeWidth: 0.004
   )
   terrainBand(
     "#D9C0BA",
@@ -576,7 +577,7 @@ let shoreScarpBands = [
 ]
 // The bands' edges wander by a thumb's width, so a tide line is a line; a wider wander smears the damp into stains.
 let shoreBreakup = { scale: 0.09, jitter [3, 0.02, 0.01], variation: 0.1, seed: 6203 }
-// One program of four bands paints the whole ground: the damp low salt, its white rim, the basalt cap and the scarps.
+// One program of four bands paints the whole ground: the damp low salt, the strand line, the basalt cap and the scarps.
 // The ground fills the view, so every program it wears is paid for at every pixel of the frame. The marsh round a
 // headland takes no band: the pan stays one white mass, and the glasswort growing on it marks the marsh.
 let shoreGroundBase = terrainMaterial(
@@ -585,11 +586,29 @@ let shoreGroundBase = terrainMaterial(
   breakup: shoreBreakup,
   world: 1
 )
-// Over the bands the ground cracks into polygons a few metres across, each its own shade of its colour with a darker
-// joint between: the salt crust's raised rims on the pan, and the ends of the columns on a headland's top.
+// The rills the ebb drains along: meandering damp lines on the flats, drawn where a slow noise over the plan crosses
+// its middle, so they run as a tide flat's do, in long loops that never cross. `frequency` is the noise's cells a
+// metre, `width` how far either side of the middle a line reaches (a larger share is a wider line), and the lines
+// keep off ground steeper than `flat` degrees or higher than `top` metres.
+shade template shoreRills(color, frequency, seed, width, amount = 1, flat = 14, top = 0.6) {
+  surface {
+    let level = 1 - smoothstep(flat, flat + 6, acos(clamp(surface.normal.y, -1, 1)) * 57.29578)
+    let low = 1 - smoothstep(top, top + 0.2, surface.position.y)
+    let drift = lattice([surface.position.x, 0.5, surface.position.z] * frequency, seed)
+    let line = 1 - smoothstep(width * 0.5, width, abs(drift - 0.5))
+    albedo: mix(material.albedo, color, amount * level * low * line)
+  }
+}
+// Over the bands run the rills, and over them the ground cracks into polygons a stride or two across, each its own
+// shade of its colour with a darker joint between: the salt crust's raised rims on the pan, and the ends of the columns
+// on a headland's top.
 let shoreGroundRow = celPaint(
   shoreGroundBase with {
-    shade [shoreGroundBase.shade, terrainJoints(2.6, 9311, joint: 0.3, variation: 0.07, line: 0.14, steep: 0)]
+    shade [
+      shoreGroundBase.shade
+      shoreRills("#A8747F", 0.085, 7717, 0.05, amount: 1)
+      terrainJoints(1.7, 9311, joint: 0.22, variation: 0.06, line: 0.09, steep: 0)
+    ]
   },
   shoreStyle
 )

@@ -27,8 +27,14 @@ look value itself, in its own set (`set.puck`), its own treatment and ink (`shor
 that floods it is brine, rose-pink as a salt works' evaporation ponds run, with pale foam drifting on it. The high
 ground is blue-black basalt, standing in six-sided columns at every scarp and shedding lengths of column onto the
 pan, capped with rust-red glasswort where it lies flat. Nothing green grows here and the sea is never blue. Halite
-grows on the pan in tumbled cubes, and the amber the ebb leaves is honey-gold and lit from within: the brightest
-thing on the map, as a resource should be.
+grows on the pan in tumbled cubes. The flats carry the rills the ebb drains along, and a dark strand line stands at
+the height the flood reaches, so the ground that stays dry at high water is drawn on the shore itself.
+
+**Amber lies in fields.** A field is a stain of honey on the white pan, deepest where the amber is thickest, under
+pointed six-sided crystals lit from within: the brightest thing on the map, as a resource should be. At its heart
+stands its lode, a split boulder of dark resin under a crown of tall crystals, which the field grows back from. A
+gleaner at work shows it: a gold plume of amber dust off its drum, its work lamps lit, and the amber rising in its
+bed.
 
 Big masses first, at the distance the game is played from: white pan, pink brine, black rock, red cap. A dark or
 saturated thing reads on the pan and a pale one vanishes, so both courts are built in dark and saturated masses.
@@ -170,7 +176,8 @@ Everything is `.puck`: there is no engine code for this game.
 |---|---|
 | `shore.puck` | The shore as one sculpted creation (headlands, ramps, channel, pools, stacks), its paint and cover, the sea as a sheet the tide's level drives, and the grid the rules play on, derived from the same landform data. |
 | `rules.puck` | The game: the match and its seed, the tide's clock, the flow fields units follow (`boardDistance`), what each court can reach on foot (a `Reach` flood), what each sees and remembers (`observe`), picking and orders, steps, harvesting and the gleaner assignment (`solveFinite`), production, supply and placing, fighting, the court plans, and the status panel. |
-| `court-units.puck`, `court-structures.puck` | The two courts' units and structures as rigged creations, with their looks' drivers reading the game's rows (`tideLoad`, `tideWork`, `tideHurt`, `tideAim`). |
+| `amber.puck` | The amber's looks: the cluster a cell of a field wears at each richness, and the lode a field grows from. |
+| `court-units.puck`, `court-structures.puck` | The two courts' units (each court's four, and its ark) and structures as rigged creations, with their looks' drivers reading the game's rows (`tideLoad`, `tideWork`, `tideHurt`, `tideAim`, `tidePicked`, `tideBrace`). |
 | `sheet-units.puck`, `sheet-structures.puck` | Model sheets: each look standing, moving and in the second court's livery, for judging the art alone. |
 
 Every unit and structure is an engine body wearing its look. A structure assembles as it rises and sheds its pieces

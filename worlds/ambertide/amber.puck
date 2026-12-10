@@ -42,7 +42,7 @@ function tideAmberPalette(stain) = [
   tideAmberLit(tideAmberResin, 160)
 ]
 
-// A crystal: a six-sided shaft that narrows a little, under a point. `at` is where its foot meets the pan, `radius` its
+// A crystal: a six-sided shaft under a point. `at` is where its foot meets the pan, `radius` its
 // thickness, `height` its length, `yaw` and `lean` (degrees) how it is turned and tipped. Its foot is sunk a sixth of
 // its length, so it stands out of whatever relief the flats have.
 template tideAmberCrystal(name, at, radius, height, yaw, lean, material) {
@@ -62,21 +62,16 @@ template tideAmberCrystal(name, at, radius, height, yaw, lean, material) {
       kind: "Polygon"
       sides: 6
     }
-    taper: 0.8
     position: (foot + (along * (shaft / 2)))
     rotation: turn
     scale [radius, radius, shaft / 2]
   }
-  shape Prism $"{name}-point" {
+  // The point: a cone, which runs along its own Y, on the shaft's end.
+  shape Cone $"{name}-point" {
     material: material
-    profile {
-      kind: "Polygon"
-      sides: 6
-    }
-    taper: 0.04
     position: (foot + (along * (shaft + (point / 2))))
-    rotation: turn
-    scale [radius * 0.8, radius * 0.8, point / 2]
+    rotation: compose(rotate([0, 1, 0], yaw), rotate([0, 0, 1], lean))
+    scale [radius * 0.9, point / 2, radius * 0.9]
   }
 }
 
