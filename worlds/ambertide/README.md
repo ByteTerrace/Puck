@@ -84,4 +84,3 @@ as it falls; a fallen unit flies apart as a wreck.
 - Kites are built and rigged but have no orders yet, so nothing flies.
 - No fog of war, minimap or sound.
 - The status panel is text; a command bar with the makes and the places as buttons is owed.
-- Units carry no smoke or muzzle volumes until the frame's volume table holds a population's worth.
