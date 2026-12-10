@@ -879,6 +879,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
             try {
                 built.Pack();
+                built.ValidateIsa();
                 Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
                 var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition)), from: held, to: built)));
 

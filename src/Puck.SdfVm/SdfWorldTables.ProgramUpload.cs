@@ -25,7 +25,11 @@ public sealed partial class SdfWorldTables {
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         var geometryChanged = true;
         var programChanged = true;
+        // What the program changes of the one held, where its delta leads from that one; read before the held one is
+        // exchanged.
+        SdfProgramChanges? changes = null;
 
+        _ = delta?.TryChangesFrom(program: m_liveProgram, changes: out changes);
         if (m_liveProgram is { } previous) {
             geometryChanged = !SameProgramGeometry(current: program, previous: previous);
             programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
@@ -68,11 +72,23 @@ public sealed partial class SdfWorldTables {
             // program's slots start a new history: their previous rows are seeded and the draws riding them cut. The
             // rows past them (rigid copies' roots, which no program names) keep theirs; a copy seated on another root
             // carries another identity, which cuts its draws' history itself (SdfMeshHistory.Observe).
+            //
+            // A program composed from segments names the slots its changed segments read (SdfProgramChanges.Slots): every
+            // other slot is read by the same instances as before, so it keeps its history.
             var slots = program.RequiredDynamicTransformCapacity;
 
-            if (slots > 0) {
+            if ((changes is not null) && ReferenceEquals(objA: delta?.To, objB: program)) {
+                foreach (var (first, end) in changes.Slots) {
+                    var length = (Math.Min(val1: end, val2: slots) - first);
+
+                    if (length > 0) {
+                        m_reseatedTransforms.Add(length: length, start: first);
+                        m_programSlotCuts.Add(length: length, start: first);
+                    }
+                }
+            } else if (slots > 0) {
                 m_reseatedTransforms.Add(length: slots, start: 0);
-                m_programSlotCut = Math.Max(val1: m_programSlotCut, val2: slots);
+                m_programSlotCuts.Add(length: slots, start: 0);
             }
         }
         marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();

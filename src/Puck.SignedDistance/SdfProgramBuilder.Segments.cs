@@ -17,7 +17,31 @@ public sealed partial class SdfProgramBuilder {
     /// (<see cref="BeginSegment"/>). It is immutable and holds no reference to the builder that emitted it, so any
     /// builder links it, on any thread, into any number of programs (<see cref="AppendSegment"/>).</summary>
     public sealed class Segment {
+        private (int First, int End)[]? m_slots;
+
         internal Segment() { }
+
+        // The dynamic-transform slots the segment reads, by its dynamic instances and its TransformDynamic instructions,
+        // as ascending half-open ranges; found on first use, which the build worker makes.
+        internal (int First, int End)[] Slots {
+            get {
+                if (m_slots is { } known) { return known; }
+
+                var slots = new List<(int First, int End)>();
+
+                foreach (var instance in Instances) {
+                    if (instance.IsDynamic) { slots.Add(item: (instance.Slot, (instance.Slot + 1))); }
+                }
+                foreach (var instruction in Instructions) {
+                    if (instruction.Op == SdfOp.TransformDynamic) {
+                        var slot = ((int)instruction.Data0.X);
+
+                        slots.Add(item: (slot, (slot + 1)));
+                    }
+                }
+                return (m_slots = SdfProgramChanges.Coalesce(ranges: slots));
+            }
+        }
 
         internal SdfSweepCurve[] Curves { get; init; } = [];
         internal SdfScreenSurface[] EmitterFaces { get; init; } = [];
