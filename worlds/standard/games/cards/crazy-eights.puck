@@ -114,10 +114,13 @@ template crazyEightsState(
     game: crazyEightsNames,
     count: count,
     seats: seats,
-    fields: concat(crazyEightsFields, [
-      { name: "HandSize", value: (handSize > 0) ? handSize : ((seats == 2) ? 7 : 5) }
-      { name: "DrawLimit", value: drawLimit }
-    ]),
+    fields: concat(
+      crazyEightsFields,
+      [
+        { name: "HandSize", value: (handSize > 0) ? handSize : ((seats == 2) ? 7 : 5) }
+        { name: "DrawLimit", value: drawLimit }
+      ]
+    ),
     seatFields: crazyEightsSeatFields,
     inbox: ["play", "suit", "draw", "pass"],
     stock: "counted",
@@ -166,8 +169,8 @@ template crazyEightsGame(seats = 4) {
   cardTableAsk(
     game: crazyEightsNames,
     seats: seats,
-    between: (t) => crazyEightsStage[t] == 0 or crazyEightsStage[t] == 5,
-    over: (t) => crazyEightsStage[t] == 6,
+    between: t => crazyEightsStage[t] == 0 or crazyEightsStage[t] == 5,
+    over: t => crazyEightsStage[t] == 6,
     onDeal: crazyEightsDealReset
   )
 
@@ -177,8 +180,8 @@ template crazyEightsGame(seats = 4) {
     game: crazyEightsNames,
     stock: "counted",
     sources: concat(
-      [{ pile: "crazyEightsDiscardOf", also: [] }],
-      map(range(1, seats + 1), s => { pile: $"crazyEightsHand{s}Of", also: [$"crazyEightsHeld{s}Of"] })
+      [{ pile: "crazyEightsDiscardOf", also [] }],
+      map(range(1, seats + 1), s => { pile: $"crazyEightsHand{s}Of", also [$"crazyEightsHeld{s}Of"] })
     )
   )
   cardTableShuffle(game: crazyEightsNames, seats: seats, onShuffle: crazyEightsShuffleReset)
@@ -188,7 +191,7 @@ template crazyEightsGame(seats = 4) {
     game: crazyEightsNames,
     stock: "counted",
     destinations: map(range(1, seats + 1), s => [$"crazyEightsHeld{s}Of", $"crazyEightsHand{s}Of"]),
-    total: (t) => seats * crazyEightsHandSize[t],
+    total: t => seats * crazyEightsHandSize[t],
     to: (t, dealt) => (crazyEightsDealer[t] + dealt) % seats
   )
 
@@ -217,7 +220,7 @@ template crazyEightsGame(seats = 4) {
   }
 
   // A hand in play is kept in order (cardSeatSort); once counted, the shown hand itself, which every reader reads whole.
-  cardSeatSort(game: crazyEightsNames, seats: seats, sorting: (t) => crazyEightsStage[t] == 3)
+  cardSeatSort(game: crazyEightsNames, seats: seats, sorting: t => crazyEightsStage[t] == 3)
   for s in range(1, seats + 1) {
     rule $"crazy-eights-sort-shown-{s}" {
       forEach: crazyEightsTable
@@ -440,7 +443,7 @@ template crazyEightsGame(seats = 4) {
     game: crazyEightsNames,
     seats: seats,
     fields: ["play", "suit", "draw", "pass"],
-    open: (t) => crazyEightsStage[t] == 3
+    open: t => crazyEightsStage[t] == 3
   )
   cardTableClock(game: crazyEightsNames)
 }
@@ -459,7 +462,8 @@ function crazyEightsComputerActs(s, t) = ($"crazyEightsComputer{s}"[t] == 1 and
 
 // How much the computer wants to play `card`: the costliest card that is not an eight, and an eight only when nothing
 // else plays.
-function crazyEightsWorth(s, card, t) = ((cardRank[card] ?? 0) == crazyEightsEight) ? 1 : (100 + crazyEightsValue[card])
+function crazyEightsWorth(s, card, t) = ((cardRank[card] ?? 0) == crazyEightsEight) ? 1 : (100 +
+  crazyEightsValue[card])
 
 // The computer's request: the suit it holds most of for an eight it has to name, else the card it chose with that suit,
 // else a draw while the stock and the turn's draws allow, else a pass.
@@ -473,8 +477,7 @@ rule template crazyEightsComputerAsk(s, t) {
     ((hearts >= clubs and hearts >= diamonds) ? 1 : ((clubs >= diamonds) ? 2 : 3))
   )
   local draws = (
-    count(crazyEightsStockOf[t]) > 0 and
-    (crazyEightsDrawLimit[t] == 0 or crazyEightsDrawn[t] < crazyEightsDrawLimit[t])
+    count(crazyEightsStockOf[t]) > 0 and (crazyEightsDrawLimit[t] == 0 or crazyEightsDrawn[t] < crazyEightsDrawLimit[t])
   )
   if crazyEightsNaming[t] == s {
     $"crazyEightsAct{s}Of"[t].suit = named

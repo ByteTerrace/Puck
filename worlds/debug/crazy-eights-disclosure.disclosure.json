@@ -86,10 +86,6 @@
     },
     {
       "at": 121,
-      "run": "world.state crazyEightsRackFaced1Of0"
-    },
-    {
-      "at": 121,
       "run": "world.state crazyEightsStockOf0"
     },
     {
@@ -129,7 +125,6 @@
       "crazyEightsHand1Of0",
       "crazyEightsHeld1Of0",
       "crazyEightsRackFace1Of0",
-      "crazyEightsRackFaced1Of0",
       "crazyEightsAct1Of0",
       "crazyEightsRack1Of0",
       "play",

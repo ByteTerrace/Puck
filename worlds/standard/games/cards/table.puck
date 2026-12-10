@@ -62,8 +62,7 @@ let cardSeatFields = ["Score", "Sorted"]
 function cardSeatPlayer(players, t, s) = (length(players) > t) ? players[t][s - 1] : ""
 
 // A hook that adds nothing, the default of every hook. A hook takes the table (`t`) and the table's seat count (`seats`).
-rule template cardTableUnchanged(t, seats) {
-}
+rule template cardTableUnchanged(t, seats) {}
 
 // A game's state for `count` tables of `seats` seats, inside the world's `state.world` block beside the deck's
 // (cardDeckState): the tables, each playing from the start unless `playing` is 0; the shared fields and the game's own
@@ -127,7 +126,9 @@ template cardTableState(
       pile $"{game.rows}Held{s}Of"[count] as t of $"{game.rows}CardsOf{t}" capacity(hand) visibility(
         readersFrom: $"{game.rows}Seat{s}Of{t}"
       )
-      pile $"{game.rows}Hand{s}Of"[count] as t of $"{game.rows}CardsOf{t}" capacity(hand) visibility(hidden: Placeholder)
+      pile $"{game.rows}Hand{s}Of"[count] as t of $"{game.rows}CardsOf{t}" capacity(hand) visibility(
+        hidden: Placeholder
+      )
     }
     if length(inbox) > 0 {
       sealedInboxes(
@@ -145,7 +146,10 @@ template cardTableState(
 function cardTablePlaying(game, t) = $"{game.rows}Table"[t] == 1
 
 // The piles holding the stock's cards: the stock, and beside a counted stock the pile every reader counts.
-function cardTableStockPiles(game, stock) = concat([$"{game.rows}StockOf"], (stock == "counted") ? [$"{game.rows}StockShownOf"] : [])
+function cardTableStockPiles(game, stock) = concat(
+  [$"{game.rows}StockOf"],
+  (stock == "counted") ? [$"{game.rows}StockShownOf"] : []
+)
 
 // A new deal and a new match. The next deal is asked for by bumping `<game>Ask` (answered in `<game>Answered`, with
 // `<game>AskResult` 1 dealt or -1 refused) and is dealt while the table stands between deals (`between`) or its match is
@@ -153,14 +157,7 @@ function cardTableStockPiles(game, stock) = concat([$"{game.rows}StockOf"], (sto
 // new match is asked for by bumping `<game>MatchAsk` and starts at any stage, abandoning the deal in play; a match over
 // starts a new one too. A new match puts every seat's score, the hand's number and the winners back to 0 and adds
 // `onMatch`; every new deal sends the table gathering and adds `onDeal`.
-template cardTableAsk(
-  game,
-  seats,
-  between,
-  over = (t) => 0,
-  onMatch = cardTableUnchanged,
-  onDeal = cardTableUnchanged
-) {
+template cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUnchanged, onDeal = cardTableUnchanged) {
   rule $"{game.rules}-new-deal" {
     forEach: $"{game.rows}Table"
     local asked = $"{game.rows}Ask"[$each] != $"{game.rows}Answered"[$each]
@@ -254,10 +251,9 @@ template cardTableDeal(game, destinations, total, to, stock = "public") {
   for (piles, k) in destinations {
     rule $"{game.rules}-deal-{k}" {
       forEach: $"{game.rows}Table"
-      when (cardTablePlaying(game, $each) and
-        $"{game.rows}Stage"[$each] == 2 and
-        $"{game.rows}Dealt"[$each] < total($each) and
-        to($each, $"{game.rows}Dealt"[$each]) == k)
+      when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 2 and $"{game.rows}Dealt"[$each] < total(
+          $each
+        ) and to($each, $"{game.rows}Dealt"[$each]) == k
       for pile in piles {
         $"{pile}"[$each][zone($"{game.rows}StockOf"[$each], first)] = true
       }
@@ -298,13 +294,13 @@ template cardSeatSort(game, seats, sorting) {
 
 // A request the table does not take now is answered and refused rather than left waiting: any field of `fields` in a
 // seat's inbox still set (0 or more) while `open(t)` is not, after the game's own rules have taken what they take.
-template cardSeatStale(game, seats, fields, open = (t) => 0) {
+template cardSeatStale(game, seats, fields, open = t => 0) {
   for s in range(1, seats + 1) {
     rule $"{game.rules}-stale-{s}" {
       forEach: $"{game.rows}Table"
       when cardTablePlaying(game, $each) and not open($each) and any(
           fields,
-          field => $"{game.rows}Act{s}Of"[$each][$"{field}"] >= 0
+          field -> $"{game.rows}Act{s}Of"[$each][$"{field}"] >= 0
         )
       for field in fields {
         $"{game.rows}Act{s}Of"[$each][$"{field}"] = -1

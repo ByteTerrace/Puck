@@ -19,6 +19,7 @@
 //   chessJudge(settleTicks: 9)  …  chessStationPlay(game: 0, settleTicks: 9)
 //   chessPutDown(settleTicks: 9)  chessPutJudged(settleTicks: 9, restoresCells: true)  chessFreshGame()
 //   chessStationHolodeck(game: 0)  chessPutSettled()  chessStationGlass(game: 0)
+//   commands: chessCommands(ss)
 //
 // The game's cells are the truth and the bodies follow them, so the order of the rules matters: the judge reads the
 // settled bodies into the cells, the play and the doors write the cells, and the holodeck runs after every writer of a
@@ -360,7 +361,7 @@ template chessStationState(stations, autoplay = null) {
 // doors take nothing and the judge reads no body.
 //
 // With `autoplay`, the computer plays both sides from each station's own start (chessStationState's `autoplay`): it opens
-// with White's move through the move door the console's `station.chess` uses, once the board has first rested and the
+// with White's move through the move door the console's `chess.move` uses, once the board has first rested and the
 // station's start has passed, then hands each side to the computer as its turn comes. A game that passes no turn for the
 // station's stall (a draw limit, a mate) is set up afresh.
 template chessStationPlay(game, settleTicks, autoplay = false) {
@@ -402,10 +403,12 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
     }
 
     rule "chess-station-self-side" {
-      when search(ply) == 0 and chessStationSelfOf[$member].opened == 1 and chessAiSide[$member] != chessTurn[$member]
+      when (search(ply) == 0 and
+        chessStationSelfOf[$member].opened == 1 and
+        chessComputerSide[$member] != chessTurn[$member])
       mode: Level
       forEach: gameStationOf
-      chessAiSide[$member] = chessTurn[$member]
+      chessComputerSide[$member] = chessTurn[$member]
     }
 
     rule "chess-station-self-stalled" {
@@ -417,7 +420,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       chessStationGames[$member] += 1
       chessStationSelfOf[$member].opened = 0
       chessStationSelfOf[$member].turn = 0
-      chessAiSide[$member] = 1
+      chessComputerSide[$member] = 1
     }
   } else {
     // The computer plays the side whose chair stands empty: Black with both empty, neither with both taken.
@@ -425,10 +428,10 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       local white = gameStationChairOf[$member].near != 0
       local black = gameStationChairOf[$member].far != 0
       local side = white ? (black ? -1 : 1) : (black ? 0 : 1)
-      when search(ply) == 0 and chessAiSide[$member] != side
+      when search(ply) == 0 and chessComputerSide[$member] != side
       mode: Level
       forEach: gameStationOf
-      chessAiSide[$member] = side
+      chessComputerSide[$member] = side
     }
 
     // The turns played, counted across fresh games.
@@ -521,7 +524,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
 
     // On its side's turn, a pick lifts a piece of that side off a board at rest, lifts another in its place, puts the
     // lifted piece back on its own square, or sets it down on the cursor's square: the game's apply path relocates the
-    // move (rules.puck's `chessAiOf` cells) and the settled board is judged against what the set-down saved
+    // move (rules.puck's `chessComputerOf` cells) and the settled board is judged against what the set-down saved
     // (`chessPutDownOf`). The pick's edge holds for the one tick its press goes past half way, and a press needs a
     // release first, so the gate never holds two ticks running and a crossing is each pick.
     rule $"chess-station-pick-{chair.name}" {
@@ -531,8 +534,8 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       local own = (chessBoard[$member][cursor] * (1 - 2 * turn)) > 0
       local ours = (
         (turn == chair.turn) and
-        (chessAiSide[$member] != turn) and
-        (chessAiOf[$member].pending == 0) and
+        (chessComputerSide[$member] != turn) and
+        (chessComputerOf[$member].pending == 0) and
         (chessPutDownOf[$member].judging == 0)
       )
       when (search(ply) == 0 and
@@ -549,10 +552,10 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
       } else if own and ours {
         chessStationPickedOf[$member][chair.name] = cursor
       } else if ours {
-        chessAiOf[$member].from = picked
-        chessAiOf[$member].to = cursor
-        chessAiOf[$member].mover = chessBoard[$member][picked]
-        chessAiOf[$member].pending = 1
+        chessComputerOf[$member].from = picked
+        chessComputerOf[$member].to = cursor
+        chessComputerOf[$member].mover = chessBoard[$member][picked]
+        chessComputerOf[$member].pending = 1
         chessPutDownOf[$member].judging = 1
         chessStationPickedOf[$member][chair.name] = -1
       }
@@ -727,7 +730,7 @@ template chessStationGlass(game) {
     local code = (
       (gameStationGame[$member] != game) ? -1 :
       ((chessHalfmoveClock[$member] >= 150) or (chessRepetitionCount[$member] >= 5)) ? 5 :
-      (chessAiSide[$member] == turn) ? 4 :
+      (chessComputerSide[$member] == turn) ? 4 :
       (chessInCheckOf[$member][turn] == 1) ? (2 + turn) :
       turn
     )
@@ -745,3 +748,23 @@ template chessStationGlass(game) {
     }
   }
 }
+
+// The console's commands over every station: `chess.move` requests a move through the game's move door, which the
+// game's apply and judge take as they take a seated player's: the station's number (0 for the world's first), then the
+// cells from and to, counting 8 * rank + 7 - file from a1.
+function chessCommands(stations) = [
+  {
+    name: "chess.move"
+    help: "Requests a chess move on a game station through its game's apply and judge: the station's number (0 for the world's first station), then the cells from and to, counting 8 * rank + 7 - file from a1."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set chessInputOf{station} from {from}"
+      "world.state.cell.set chessInputOf{station} to {to}"
+      "world.state.cell.set chessInputOf{station} request 1"
+    ]
+  }
+]

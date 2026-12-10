@@ -1,0 +1,284 @@
+// Tic-tac-toe, as rules over a box of cells: `size` cells a side and `layers` deep, two players, X and O, taking turns to
+// claim an empty cell, the first to claim a whole line of `size` cells winning. A module library needing nothing else: a
+// world plays it as cells alone, or on a game station's glass (station.puck). The classic game is `size: 3` on one layer;
+// the cube game the prior art played is `size: 4` on four layers, where a line runs along any of thirteen directions.
+//
+//   import "../standard/games/tic-tac-toe/rules"
+//   state { world { ticTacToeState(count: n) } }           // size: 3, layers: 1 unless given, alike in all three
+//   ticTacToeGame()
+//   ticTacToeComputer()                                    // the computer at the marks it plays; optional
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: ticTacToeTable`, keyed 0, 1, ... by
+// table), every table's cells (`forEach: ticTacToeBoardOf`) or every table's lines (`forEach: ticTacToeLineOf`), each
+// table's board and line counts its member of a family, so a move at one table wakes and costs that table alone.
+//
+// A cell is keyed layer * size * size + row * size + column and holds 0 empty, 1 X or 2 O. Every line of the box is
+// listed once when the world compiles (`ticTacToeLines`): a run of `size` cells along an axis, a diagonal of a plane, or
+// a diagonal of the cube, each crossing the whole box. A table counts each line's X and O (`ticTacToeXOf`,
+// `ticTacToeOOf`), so a line won is a count of `size` and the computer weighs a cell by the lines through it.
+//
+// A table is played through its mailbox: a request names the `mark` moving (1 X, 2 O) and the `cell` it claims, and bumps
+// `request`; the door answers `applied` and `result` (1 played, -1 refused). A move is refused once the game is decided,
+// out of turn, or on a claimed cell. Bumping `ask` starts a new game, the other mark moving first. `ticTacToeWinner` is 0
+// while the game goes on, 1 or 2 the mark that won (`ticTacToeWonLine` its line) and 3 a draw; each table counts X's
+// wins, O's and the draws.
+
+// The thirteen directions a line runs along in a box, one of each opposite pair: x across, y away, z up a layer.
+let ticTacToeDirections = [
+  [1, 0, 0]
+  [0, 1, 0]
+  [1, 1, 0]
+  [1, -1, 0]
+  [0, 0, 1]
+  [1, 0, 1]
+  [1, 0, -1]
+  [0, 1, 1]
+  [0, 1, -1]
+  [1, 1, 1]
+  [1, 1, -1]
+  [1, -1, 1]
+  [1, -1, -1]
+]
+
+// A cell's coordinates in a box `size` a side, and whether coordinates lie in a box `layers` deep.
+function ticTacToeAt(cell, size) = [
+  cell % size
+  ((cell - cell % size) / size) % size
+  (cell - cell % (size * size)) / (size * size)
+]
+function ticTacToeInBox(p, size, layers) = (p[0] >= 0) and
+  (p[0] < size) and
+  (p[1] >= 0) and
+  (p[1] < size) and
+  (p[2] >= 0) and
+  (p[2] < layers)
+function ticTacToeCellOf(p, size) = p[2] * size * size + p[1] * size + p[0]
+// Every line of the box, each a list of its `size` cells from the end a direction starts at: a line starts at a cell
+// whose step back leaves the box and whose `size - 1` steps on stay in it.
+function ticTacToeLines(size, layers) = flatMap(
+  ticTacToeDirections,
+  d => flatMap(
+    range(0, size * size * layers),
+    s => (ticTacToeInBox(ticTacToeAt(s, size) - d, size, layers) == false and
+      ticTacToeInBox(ticTacToeAt(s, size) + d * (size - 1), size, layers)) ? [
+      map(range(0, size), k => ticTacToeCellOf(ticTacToeAt(s, size) + d * k, size))
+    ] : []
+  )
+)
+// The lines through each cell, padded with -1 to the most any cell lies on.
+function ticTacToeThrough(lines, cell) = filter(range(0, length(lines)), l => contains(lines[l], cell))
+function ticTacToeMostThrough(lines, cells) = maximum(map(range(0, cells), c => length(ticTacToeThrough(lines, c))))
+
+// Each table's mailbox, door and game, one row a field keyed by table, with the value a table starts at.
+let ticTacToeFields = [
+  { name: "Request", value: 0 }
+  { name: "Applied", value: 0 }
+  { name: "Mark", value: 0 }
+  { name: "Cell", value: -1 }
+  { name: "Result", value: 0 }
+  { name: "Ask", value: 0 }
+  { name: "Answered", value: 0 }
+  { name: "Turn", value: 1 }
+  { name: "Starter", value: 1 }
+  { name: "Moves", value: 0 }
+  { name: "Winner", value: 0 }
+  { name: "WonLine", value: -1 }
+  { name: "Games", value: 0 }
+  { name: "XWins", value: 0 }
+  { name: "OWins", value: 0 }
+  { name: "Draws", value: 0 }
+  { name: "Clearing", value: 0 }
+  { name: "Clock", value: 0 }
+  { name: "Best", value: -1 }
+  { name: "Choice", value: -1 }
+]
+
+// Tic-tac-toe's state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
+// unless `playing` is 0; each table's state as one row a field; each table's board and line counts; the lines' cells and
+// the lines through each cell, which every table shares; and whether the computer plays X or O at a table (`computers`,
+// the marks it plays everywhere) and the ticks it waits before it moves (`pace`).
+template ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, playing = 1) {
+  let cells = size * size * layers
+  let lines = ticTacToeLines(size, layers)
+  let most = ticTacToeMostThrough(lines, cells)
+
+  table ticTacToeTable capacity(count) = map(range(0, count), t => playing)
+  for field in ticTacToeFields {
+    table $"ticTacToe{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  table ticTacToeComputerX capacity(count) = map(range(0, count), t => contains(computers, 1) ? 1 : 0)
+  table ticTacToeComputerO capacity(count) = map(range(0, count), t => contains(computers, 2) ? 1 : 0)
+  table ticTacToePace capacity(count) = map(range(0, count), t => pace)
+
+  table ticTacToeBoardOf[count] capacity(cells) = map(range(0, cells), c => 0)
+  table ticTacToeCellNo capacity(cells) = range(0, cells)
+  table ticTacToeLineOf[count] capacity(length(lines)) = range(0, length(lines))
+  table ticTacToeXOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
+  table ticTacToeOOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
+  for k in range(0, size) {
+    table $"ticTacToeLineCell{k}" capacity(length(lines)) = map(lines, line => line[k])
+  }
+  for j in range(0, most) {
+    table $"ticTacToeThrough{j}" capacity(cells) = map(
+      range(0, cells),
+      c => (length(ticTacToeThrough(lines, c)) > j) ? ticTacToeThrough(lines, c)[j] : -1
+    )
+  }
+}
+
+// The game's rules for boxes of `size` and `layers`, once in the world whatever the number of tables, in the order a tick
+// runs them: a rule reads what the rules before it wrote this tick.
+template ticTacToeGame(size = 3, layers = 1) {
+  let cells = size * size * layers
+
+  // A new game asked for: the board clears in the same tick, and the mark that did not start the last game starts.
+  rule "tic-tac-toe-new" {
+    forEach: ticTacToeTable
+    when ticTacToeTable[$each] == 1 and ticTacToeAsk[$each] != ticTacToeAnswered[$each]
+    ticTacToeAnswered[$each] = ticTacToeAsk[$each]
+    ticTacToeClearing[$each] = 1
+  }
+  rule "tic-tac-toe-clear" {
+    forEach: ticTacToeBoardOf
+    when ticTacToeClearing[$member] == 1 and ticTacToeBoardOf[$member][$each]
+    ticTacToeBoardOf[$member][$each] = 0
+  }
+  rule "tic-tac-toe-cleared" {
+    forEach: ticTacToeTable
+    when ticTacToeClearing[$each] == 1
+    ticTacToeClearing[$each] = 0
+    ticTacToeStarter[$each] = 3 - ticTacToeStarter[$each]
+    ticTacToeTurn[$each] = ticTacToeStarter[$each]
+    ticTacToeMoves[$each] = 0
+    ticTacToeWinner[$each] = 0
+    ticTacToeWonLine[$each] = -1
+    ticTacToeClock[$each] = 0
+    ticTacToeGames[$each] += 1
+  }
+
+  // The door: a move claims an empty cell for the mark whose turn it is while the game goes on, and passes the turn.
+  rule "tic-tac-toe-move" {
+    forEach: ticTacToeTable
+    local cell = ticTacToeCell[$each]
+    local legal = (
+      ticTacToeWinner[$each] == 0 and
+      ticTacToeMark[$each] == ticTacToeTurn[$each] and
+      cell >= 0 and
+      cell < cells and
+      (ticTacToeBoardOf[$each][cell] ?? 1) == 0
+    )
+    when ticTacToeTable[$each] == 1 and ticTacToeRequest[$each] != ticTacToeApplied[$each]
+    if legal {
+      ticTacToeBoardOf[$each][cell] = ticTacToeMark[$each]
+      ticTacToeMoves[$each] += 1
+      ticTacToeTurn[$each] = 3 - ticTacToeTurn[$each]
+      ticTacToeClock[$each] = 0
+    }
+    ticTacToeApplied[$each] = ticTacToeRequest[$each]
+    ticTacToeResult[$each] = legal ? 1 : -1
+  }
+
+  // Each line's X and O, counted again whenever one of its cells changes.
+  rule "tic-tac-toe-count" {
+    forEach: ticTacToeLineOf
+    local x = sum(range(0, size), k -> (ticTacToeBoardOf[$member][$"ticTacToeLineCell{k}"[$each]] == 1))
+    local o = sum(range(0, size), k -> (ticTacToeBoardOf[$member][$"ticTacToeLineCell{k}"[$each]] == 2))
+    when ticTacToeXOf[$member][$each] != x or ticTacToeOOf[$member][$each] != o
+    ticTacToeXOf[$member][$each] = x
+    ticTacToeOOf[$member][$each] = o
+  }
+
+  // A line one mark holds whole wins the game for that mark; a full board with no line won is a draw.
+  rule "tic-tac-toe-won" {
+    forEach: ticTacToeLineOf
+    local mark = (ticTacToeXOf[$member][$each] == size) ? 1 : ((ticTacToeOOf[$member][$each] == size) ? 2 : 0)
+    when ticTacToeTable[$member] == 1 and ticTacToeWinner[$member] == 0 and mark > 0
+    ticTacToeWinner[$member] = mark
+    ticTacToeWonLine[$member] = ticTacToeLineOf[$member][$each]
+    ticTacToeXWins[$member] += (mark == 1)
+    ticTacToeOWins[$member] += (mark == 2)
+  }
+  rule "tic-tac-toe-drawn" {
+    forEach: ticTacToeTable
+    when ticTacToeTable[$each] == 1 and ticTacToeWinner[$each] == 0 and ticTacToeMoves[$each] >= cells
+    ticTacToeWinner[$each] = 3
+    ticTacToeDraws[$each] += 1
+  }
+
+  rule "tic-tac-toe-clock" {
+    forEach: ticTacToeTable
+    when ticTacToeTable[$each] == 1 and ticTacToeClock[$each] < ticTacToePace[$each]
+    ticTacToeClock[$each] += 1
+  }
+}
+
+// What a line is worth to the computer playing `mark` on a cell of it: a line both marks hold is worth nothing; a line
+// only `mark` holds is worth more the more it holds, most of all one cell from won; a line only the other mark holds is
+// worth blocking, most of all one cell from lost, a little less than winning.
+function ticTacToeWorth(own, other, size) = (own > 0 and other > 0) ? 0 : ((own == size - 1) ? 100000 : ((other ==
+  size - 1) ? 50000 : (own * own * 10 + other * other * 8 + 1)))
+
+// The computer's play at the marks `ticTacToeComputerX` and `ticTacToeComputerO` name, expanded at the world's top level
+// after the game's rules. Once the table's pace has passed on its turn, it weighs each empty cell by the lines through it
+// (ticTacToeWorth, read from the lines' counts) and claims the one worth most, the lowest cell on a tie, through the
+// table's mailbox as a player does.
+template ticTacToeComputer(size = 3, layers = 1) {
+  let cells = size * size * layers
+  let most = ticTacToeMostThrough(ticTacToeLines(size, layers), cells)
+
+  for mark in [1, 2] {
+    let plays = (mark == 1) ? "ticTacToeComputerX" : "ticTacToeComputerO"
+    let own = (mark == 1) ? "ticTacToeXOf" : "ticTacToeOOf"
+    let other = (mark == 1) ? "ticTacToeOOf" : "ticTacToeXOf"
+
+    rule $"tic-tac-toe-computer-reset-{mark}" {
+      forEach: ticTacToeTable
+      when (ticTacToeTable[$each] == 1 and
+        $"{plays}"[$each] == 1 and
+        ticTacToeWinner[$each] == 0 and
+        ticTacToeTurn[$each] == mark and
+        ticTacToeClock[$each] >= ticTacToePace[$each] and
+        ticTacToeRequest[$each] == ticTacToeApplied[$each])
+      ticTacToeBest[$each] = -1
+      ticTacToeChoice[$each] = -1
+    }
+    rule $"tic-tac-toe-computer-weigh-{mark}" {
+      forEach: ticTacToeBoardOf
+      local worth = sum(
+        range(0, most),
+        j -> (
+          ($"ticTacToeThrough{j}"[$each] >= 0) *
+          ticTacToeWorth(
+            $"{own}"[$member][$"ticTacToeThrough{j}"[$each]] ?? 0,
+            $"{other}"[$member][$"ticTacToeThrough{j}"[$each]] ?? 0,
+            size
+          )
+        )
+      )
+      when (ticTacToeTable[$member] == 1 and
+        $"{plays}"[$member] == 1 and
+        ticTacToeWinner[$member] == 0 and
+        ticTacToeTurn[$member] == mark and
+        ticTacToeClock[$member] >= ticTacToePace[$member] and
+        ticTacToeRequest[$member] == ticTacToeApplied[$member] and
+        ticTacToeBoardOf[$member][$each] == 0 and
+        worth > ticTacToeBest[$member])
+      ticTacToeBest[$member] = worth
+      ticTacToeChoice[$member] = ticTacToeCellNo[$each]
+    }
+    rule $"tic-tac-toe-computer-move-{mark}" {
+      forEach: ticTacToeTable
+      when (ticTacToeTable[$each] == 1 and
+        $"{plays}"[$each] == 1 and
+        ticTacToeWinner[$each] == 0 and
+        ticTacToeTurn[$each] == mark and
+        ticTacToeClock[$each] >= ticTacToePace[$each] and
+        ticTacToeRequest[$each] == ticTacToeApplied[$each] and
+        ticTacToeChoice[$each] >= 0)
+      ticTacToeMark[$each] = mark
+      ticTacToeCell[$each] = ticTacToeChoice[$each]
+      ticTacToeRequest[$each] += 1
+      ticTacToeChoice[$each] = -1
+    }
+  }
+}

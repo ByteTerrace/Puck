@@ -79,7 +79,8 @@ function heartsPoints(card) = ((cardSuit[card] ?? -1) == heartsHeartSuit) + ((ca
 // Whether seat s's hand at table t holds no card but hearts (and the queen of spades, with `queen` 1); and how many
 // cards of the suit led it holds.
 function heartsOnlyPoints(s, t, queen) = (count($"heartsHeld{s}Of"[t]) ==
-  count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{heartsHeartSuit}") + (queen * ($"heartsHeld{s}Of"[t][heartsQueenOfSpades] ?? 0)))
+  count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{heartsHeartSuit}") +
+    (queen * ($"heartsHeld{s}Of"[t][heartsQueenOfSpades] ?? 0)))
 function heartsHoldsLed(s, t) = sum(
   range(0, 4),
   x => (heartsLedSuit[t] == x) * count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{x}")
@@ -91,7 +92,8 @@ function heartsHoldsLed(s, t) = sum(
 function heartsMayPlay(s, card, t) = (heartsTurn[t] == s and
   heartsInTrick[t] < 4 and
   ($"heartsHeld{s}Of"[t][card] ?? 0) == 1 and
-  ((heartsInTrick[t] == 0) ? ((heartsTrickNo[t] == 0) ? (card == heartsTwoOfClubs) : ((cardSuit[card] ?? -1) != heartsHeartSuit or
+  ((heartsInTrick[t] == 0) ? ((heartsTrickNo[t] == 0) ? (card == heartsTwoOfClubs) : ((cardSuit[card] ?? -1) !=
+    heartsHeartSuit or
     heartsBroken[t] == 1 or
     heartsOnlyPoints(s, t, 0))) : ((cardSuit[card] ?? -1) == heartsLedSuit[t] or heartsHoldsLed(s, t) == 0)) and
   (heartsTrickNo[t] != 0 or heartsPoints(card) == 0 or heartsOnlyPoints(s, t, 1)))
@@ -119,7 +121,9 @@ template heartsState(count, players = [], computers = [], target = 100, pace = 3
     target: target
   )
   for s in heartsSeatRange {
-    pile $"heartsPass{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(3) visibility(readersFrom: $"heartsSeat{s}Of{t}")
+    pile $"heartsPass{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(3) visibility(
+      readersFrom: $"heartsSeat{s}Of{t}"
+    )
     pile $"heartsTray{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(3) visibility(hidden: Placeholder)
     pile $"heartsWon{s}Of"[count] as t of $"heartsCardsOf{t}" capacity(52)
   }
@@ -147,8 +151,8 @@ template heartsGame() {
   cardTableAsk(
     game: heartsNames,
     seats: 4,
-    between: (t) => heartsStage[t] == 0 or heartsStage[t] == 5,
-    over: (t) => heartsStage[t] == 6
+    between: t => heartsStage[t] == 0 or heartsStage[t] == 5,
+    over: t => heartsStage[t] == 6
   )
 
   // Gathering: every card back into the stock, four a tick from each pile: the hands and passes a new match abandons,
@@ -157,10 +161,10 @@ template heartsGame() {
     game: heartsNames,
     stock: "sealed",
     sources: concat(
-      map(heartsSeatRange, s => { pile: $"heartsHand{s}Of", also: [$"heartsHeld{s}Of"] }),
-      map(heartsSeatRange, s => { pile: $"heartsTray{s}Of", also: [$"heartsPass{s}Of"] }),
-      [{ pile: "heartsTrickOf", also: [] }],
-      map(heartsSeatRange, s => { pile: $"heartsWon{s}Of", also: [] })
+      map(heartsSeatRange, s => { pile: $"heartsHand{s}Of", also [$"heartsHeld{s}Of"] }),
+      map(heartsSeatRange, s => { pile: $"heartsTray{s}Of", also [$"heartsPass{s}Of"] }),
+      [{ pile: "heartsTrickOf", also [] }],
+      map(heartsSeatRange, s => { pile: $"heartsWon{s}Of", also [] })
     )
   )
   cardTableShuffle(game: heartsNames, seats: 4, onShuffle: heartsDealReset)
@@ -170,7 +174,7 @@ template heartsGame() {
     game: heartsNames,
     stock: "sealed",
     destinations: map(heartsSeatRange, s => [$"heartsHeld{s}Of", $"heartsHand{s}Of"]),
-    total: (t) => 52,
+    total: t => 52,
     to: (t, dealt) => (heartsDealer[t] + dealt) % 4
   )
 
@@ -345,7 +349,7 @@ template heartsGame() {
     heartsWinners[$each] = sum(heartsSeatRange, s => ($"heartsScore{s}"[$each] == low) * (1 << (s - 1)))
   }
 
-  cardSeatSort(game: heartsNames, seats: 4, sorting: (t) => heartsStage[t] == 3 or heartsStage[t] == 4)
+  cardSeatSort(game: heartsNames, seats: 4, sorting: t => heartsStage[t] == 3 or heartsStage[t] == 4)
   // A pick or play the stage does not take is answered and refused rather than left waiting.
   cardSeatStale(game: heartsNames, seats: 4, fields: ["pass", "play"])
   cardTableClock(game: heartsNames)
@@ -364,21 +368,14 @@ function heartsComputerActs(s, t) = ($"heartsComputer{s}"[t] == 1 and
 // throws its most dangerous card; one that can ducks under the trick's best card with its highest card that does, takes
 // a pointless last trick with its highest, and otherwise plays its least dangerous card.
 function heartsWorth(s, card, t) = let suit = cardSuit[card] ?? -1 in
-  let high = heartsHigh(card) in
-  let points = heartsPoints(card) in
-  let danger = (points * 30) + (high * 2) + (((suit == 0) and (high > 11)) ? ((high - 11) * 25) : 0) in
-  let length = sum(range(0, 4), x => (suit == x) * count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{x}")) in
-  (heartsStage[t] == 3) ? (danger + ((13 - length) * 5)) :
-  (
-    (heartsInTrick[t] == 0) ? (0 - high) :
-    (
-      (suit != heartsLedSuit[t]) ? (1000 + danger) :
-      (
-        (high < heartsBestRank[t]) ? (500 + high) :
-        (((heartsInTrick[t] == 3) and (heartsTrickPoints[t] == 0) and (points == 0)) ? (200 + high) : (0 - danger))
-      )
-    )
-  )
+let high = heartsHigh(card) in
+let points = heartsPoints(card) in
+let danger = (points * 30) + (high * 2) + (((suit == 0) and (high > 11)) ? ((high - 11) * 25) : 0) in
+let length = sum(range(0, 4), x => (suit == x) * count($"heartsHeld{s}Of"[t], where: $"cardOfSuit{x}")) in
+(heartsStage[t] == 3) ? (danger + ((13 - length) * 5)) : ((heartsInTrick[t] == 0) ? (0 - high) : ((suit !=
+  heartsLedSuit[t]) ? (1000 + danger) : ((high < heartsBestRank[t]) ? (500 + high) : (((heartsInTrick[t] == 3) and
+  (heartsTrickPoints[t] == 0) and
+  (points == 0)) ? (200 + high) : (0 - danger)))))
 
 // The computer's request: the card it chose, as a pick while passing and as a play otherwise.
 rule template heartsComputerAsk(s, t) {

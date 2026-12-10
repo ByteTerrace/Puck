@@ -707,6 +707,10 @@ template wear(item, colourway) {
 }
 ```
 
+A rule template is held the same way, and a rule body that calls the binding splices the template it holds: a
+library's shared rule takes the caller's effects as a hook (`worlds/standard/games/cards/table.puck`'s
+`cardTableShuffle(onShuffle: heartsDealReset)` splices `heartsDealReset(t: $each, seats: seats)` into its shuffle).
+
 The reference names the declaration, so an import's rename rewrites it with every other read of the name: a selective
 or aliased import keeps it working, and `puck lint` and `puck symbol --uses` count it as a use of the declaration. It
 resolves where it is called, as the name written there would. A lambda is not held this way; pass it as an argument. A reference is never a

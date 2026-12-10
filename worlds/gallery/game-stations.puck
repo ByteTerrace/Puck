@@ -6,15 +6,15 @@
 //
 // Every station is a game table that swaps games through its chooser, the way a display station swaps shapes, and holds
 // its own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass
-// as real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards patience and Crazy Eights share,
-// ../standard/games/cards/station-deck.puck; checkers' men, ../standard/games/checkers/station.puck) and the station
+// as real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards every card game shares,
+// ../standard/games/cards/card-station.puck; checkers' men, ../standard/games/checkers/station.puck) and the station
 // releases them when it shows another; Sudoku draws its board
 // and pad on a board creation the station wears while it shows Sudoku (../standard/games/sudoku/station.puck), and Crazy
-// Eights deals its hidden hands as placements each reader is shown as it may read them
-// (../standard/games/cards/crazy-eights-station.puck). Every station plays one set of rules: each rule sweeps the
+// Eights and Hearts deal their hidden hands as placements each reader is shown as it may read them
+// (../standard/games/cards/card-station.puck's racks). Every station plays one set of rules: each rule sweeps the
 // stations, `$member` (or a patience rule's `$each`) a station's place in the world's list, and each station's state is
 // a cell under its place or its member of a family of rows, so a move at one station wakes and costs that station alone,
-// its computer's search (`chessAI-<id>`) judges its own game alone, and twelve stations price as one set and each
+// its computer's search (`chessComputerSearch-<id>`) judges its own game alone, and twelve stations price as one set and each
 // station's change. A world stands its stations by
 //
 //   - expanding the world's part over its list of stations, `gameStationSet(stations: …)` at its top level where its
@@ -24,18 +24,19 @@
 //   - and sizing its population for every body its stations may stand at once: `gameStationBodies` a station.
 //
 // The console names a station by its place in the list, 0 for the first: `station.game 0 klondike`,
-// `station.chess 0 11 27`, `klondike.deal 0`, `sudoku.move 0 1 7`, `eights.play 0 1 38`.
+// `chess.move 0 11 27`, `klondike.deal 0`, `sudoku.move 0 1 7`, `crazy-eights.play 0 1 38`, `hearts.play 0 1 27`.
 import "../standard/game-station"
 import "../standard/inter"
 import "../standard/games/chess/station"
 import "../standard/games/cards/station"
 import "../standard/games/cards/crazy-eights-station"
+import "../standard/games/cards/hearts-station"
 import "../standard/games/sudoku/station"
-import "../standard/games/tictactoe/station"
+import "../standard/games/tic-tac-toe/station"
 import "../standard/games/checkers/station"
 
-// The catalog, in the order the chooser browses it: chess, the two patience games, Sudoku, Crazy Eights, tic-tac-toe and
-// checkers, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
+// The catalog, in the order the chooser browses it: chess, the two patience games, Sudoku, Crazy Eights, tic-tac-toe,
+// checkers and Hearts, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
 // chooser shows each seated player, broken where its two lines read best, and the hologram it turns.
 let gameStationCatalog = [
   {
@@ -69,10 +70,10 @@ let gameStationCatalog = [
     emblem: "crazyEightsEmblem"
   }
   {
-    id: "tictactoe"
+    id: "tic-tac-toe"
     title: "TIC-TAC-TOE"
     description: "Take turns marking the grid. The first to line up three\nin a row, across, down or corner to corner, wins."
-    emblem: "tictactoeEmblem"
+    emblem: "ticTacToeEmblem"
   }
   {
     id: "checkers"
@@ -80,20 +81,27 @@ let gameStationCatalog = [
     description: "Move diagonally and jump your opponent's pieces to capture them.\nReach the far side to crown a king."
     emblem: "checkersEmblem"
   }
+  {
+    id: "hearts"
+    title: "HEARTS"
+    description: "Pass three cards, then follow suit and duck the tricks that hold hearts\nand the queen of spades. The lowest score wins."
+    emblem: "heartsEmblem"
+  }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4
-let gameStationTictactoe = 5
+let gameStationTicTacToe = 5
 let gameStationCheckers = 6
+let gameStationHearts = 7
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
 
 // A station's bodies at most: patience's cursor and held outlines, which stand always, and its largest token game's
-// bodies, Crazy Eights' 52 cards (the station's deck, ../standard/games/cards/station-deck.puck) with its stock and
+// bodies, Crazy Eights' 52 cards (the station's deck, ../standard/games/cards/card-station.puck) with its stock and
 // cursor markers (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a
-// time (patience's 52 cards, chess's 32 pieces, ../standard/games/chess/station.puck, and checkers' 24 men with their 24
-// crowns are fewer).
+// time (patience's and Hearts' 52 cards, chess's 32 pieces, ../standard/games/chess/station.puck, and checkers' 24 men
+// with their 24 crowns are fewer).
 let gameStationBodies = 56
 let gameStationChessBodies = 32
 
@@ -121,6 +129,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
     patienceStationMarkers(station: station)
   }
   crazyEightsStationSet(stations: stations)
+  heartsStationSet(stations: stations)
   chessStationSet(stations: stations)
   checkersStationSet()
 
@@ -130,7 +139,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       chessStationBoard(station: station, index: index)
       patienceStationSpots(station: station, index: index)
       sudokuStationBoard(station: station, index: index, game: gameStationSudoku)
-      tictactoeStationBoard(station: station, index: index, game: gameStationTictactoe)
+      ticTacToeStationBoard(station: station, index: index, game: gameStationTicTacToe)
       checkersStationBoard(station: station, index: index, game: gameStationCheckers)
     }
   }
@@ -144,18 +153,22 @@ template gameStationSet(stations, autoplay = null, start = null) {
         catalog: gameStationCatalog,
         boardPanels: gameStationBoardPanels(
           chessStationBands,
-          concat(chessStationPaints(surface, index), crazyEightsStationPaints(surface, index))
+          concat(
+            chessStationPaints(surface, index),
+            crazyEightsStationPaints(surface, index),
+            heartsStationPaints(surface, index)
+          )
         )
       )
       sudokuStationPrototype(station: surface, index: index)
-      tictactoeStationPrototype(station: surface, index: index)
+      ticTacToeStationPrototype(station: surface, index: index)
       checkersStationPrototype(station: surface, index: index)
     }
     gameStationPrototypes()
     chessStationPrototypes()
     patienceStationPrototypes()
     sudokuStationPrototypes()
-    tictactoeStationPrototypes()
+    ticTacToeStationPrototypes()
     checkersStationPrototypes()
   }
 
@@ -163,6 +176,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
     chessStationGrids(count: length(stations))
     patienceSlotsGraph()
     crazyEightsSlotsGraph()
+    heartsSlotsGraph()
     world {
       gameStationState(stations: stations, catalog: gameStationCatalog, start: first)
       chessGameState(
@@ -177,20 +191,23 @@ template gameStationSet(stations, autoplay = null, start = null) {
       solitaireState(count: length(stations))
       sudokuStationState(stations: stations)
       crazyEightsStationState(stations: stations)
-      tictactoeStationState(stations: stations)
+      heartsStationState(stations: stations)
+      ticTacToeStationState(stations: stations)
       checkersStationState(stations: stations)
     }
   }
 
   for (station, index) in stations {
-    chessSearch(name: $"chessAI-{station.id}", index: index)
+    chessSearch(name: $"chessComputerSearch-{station.id}", index: index)
   }
 
-  cardStationRules(games: [1, 2, gameStationCrazyEights])
+  cardStationRules(games: [1, 2, gameStationCrazyEights, gameStationHearts])
   solitaireGame()
   patienceSetRules()
   crazyEightsGame(seats: 4)
   crazyEightsComputer(seats: 4)
+  heartsGame()
+  heartsComputer()
 
   gameStationRules(stations: stations, catalog: gameStationCatalog)
 
@@ -209,7 +226,8 @@ template gameStationSet(stations, autoplay = null, start = null) {
   patienceStationRules(klondike: 1, freecell: 2)
   sudokuStationRules(game: gameStationSudoku)
   crazyEightsStationRules(game: gameStationCrazyEights)
-  tictactoeStationRules(game: gameStationTictactoe)
+  heartsStationRules(game: gameStationHearts)
+  ticTacToeStationRules(game: gameStationTicTacToe)
   checkersStationRules(game: gameStationCheckers)
 }
 
@@ -282,25 +300,11 @@ template gameStationRoom(
 // and moves, and Sudoku's, Crazy Eights' and tic-tac-toe's.
 function gameStationSetCommands(stations) = concat(
   gameStationCommands(stations, gameStationCatalog),
-  [
-    {
-      name: "station.chess"
-      help: "Requests a chess move on a game station through its game's apply and judge: the station's number (0 for the world's first station), then the cells from and to, counting 8 * rank + 7 - file from a1."
-      parameters [
-        { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
-        { name: "from", kind: Integer }
-        { name: "to", kind: Integer }
-      ]
-      lines [
-        "world.state.cell.set chessInputOf{station} from {from}"
-        "world.state.cell.set chessInputOf{station} to {to}"
-        "world.state.cell.set chessInputOf{station} request 1"
-      ]
-    }
-  ],
+  chessCommands(stations),
   patienceCommands(stations),
   sudokuCommands(stations),
-  crazyEightsStationCommands(stations),
-  tictactoeCommands(stations),
+  crazyEightsCommands(stations),
+  heartsCommands(stations),
+  ticTacToeCommands(stations),
   checkersCommands(stations)
 )

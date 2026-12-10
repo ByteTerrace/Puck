@@ -57,6 +57,8 @@ and spelling-equivalence pair land.
 | A placement turned about +Y alone, so a deal's cards could only stand on their ends: hidden hands are deals (a card body would show its face to every reader), and a deal's children take the template's frame | `worlds/standard/games/cards/crazy-eights-station.puck` (the racks) | A placement takes `pitchDegrees` and `rollDegrees`, composed through its frame (`CompiledPlacementFrame.FixedTilt`, `Ry(yaw)·Rx(pitch)·Rz(roll)`), so a rack pitched -90 lays its cards flat. A tilted row and every row under it carry only the members whose readers compose the whole rotation (`WorldPlacement.TiltedMembers`); a collider, region, board or face under a tilt is refused until its reader composes it too (Open). |
 | A hiding deal inside a module's `presenting` block was refused: the block stamps a presentation frame on every placement, which the deal disclosure guard did not admit | the gallery's game stations | A presentation frame names one placement for a template and every child whatever its slot, so it joins the disclosing members (`WorldPlacementDeal.UndisclosingMembers`). |
 | A reload that changed any placement stood every posed card upright: the population rebuild re-selected each body's kit from the population's assignment before the inhabit reconcile bound the card kit back, and each kit swap re-levelled the body's attitude | Klondike and Crazy Eights on a gallery station, reloaded | The rebuild keeps an inhabitant on its placement's kit (`WorldPopulation.RebuildCore`), so its program and its posed pitch survive. |
+| A rule body could not call a rule template a parameter held (`onShuffle(t: $each, seats: seats)` answered PUCK041, "names the value"), though a document template held the same way expanded | `worlds/standard/games/cards/table.puck` (a shared card-table rule taking a game's effects as a hook) | `DocumentLowering.ExpandBody` resolves a held template reference (`TryHeldReference`) before the older string indirection, as `BindTemplate` does, so the rule template the binding holds splices. |
+| `shuffle`, `draw` and `deal` refused a family's member named through a computed row name (`shuffle $"{game}StockOf"[$each] with …` answered PUCK003, one cell) though the member spelled by name was a whole row | `worlds/standard/games/cards/table.puck` | `WorldDocumentEmitter.ResolveEffectTarget`, for a whole-row effect, takes a computed name that binds to a family's member as the member the family's own name selects. |
 | Early S11 walls: `function`, `with { }`, `rule template`, `let` record values at typed positions, `flatMap`, `range`/`map`, compile-time `for` in rule bodies, compound assignment (`-=`), shade CSE/DCE/structural folding | Shipped games, debug world, standard package | Closed in [state and language](../plans/state-and-language.md) with pairs in `tests/Puck.World.Transpiler.Tests/SpellingEquivalence/`. |
 
 ## Open
@@ -74,6 +76,16 @@ and the [`sdf-authoring` evals](../../.claude/skills/sdf-authoring/SKILL.md):
   (`cardFaceVariants`). Give `ObjectExpressionNode` the block body's items (property, computed member, `for`, `if`,
   `let`) so the two spellings lower alike.
 
+- **A string-valued template parameter reads as a row name inside a rule body**: `if stock == "counted" { … }` in a
+  rule body never folds at compile time, since `stock` is taken as the row its text names (PUCK030, `'sealed'` names
+  no row), so a library chooses by compile-time lists (`let shown = (stock == "counted") ? [row] : []`, then
+  `for pile in shown { … }`; `worlds/standard/games/cards/table.puck`). A comparison of a name-bound parameter with a
+  text literal reads the text, and folds where its operands are all compile-time.
+- **A rule-body fold's binder member does not interpolate**: `sum(places, place => $"x{place.side}Of"[$member])`
+  refuses (PUCK048, `place` names no compile-time binding) though `place.side` outside the interpolated name folds, so
+  a library precomputes each place's names as record members (`crazyEightsPlaceKeys`) or writes one rule a place.
+  The fold writes each element out in place of the binder; an interpolated name in the body should be spelled per
+  element as the rest of the body is.
 - **Cross-representation cost corpus**: pairs whose two spellings cannot share
   one JSON document (static placements vs one creation, `wall - opening` vs box
   tiling, mirrored pair vs `symmetry` fold, union shape order, `x += 3` vs
