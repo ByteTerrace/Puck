@@ -403,7 +403,9 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
     }
 
     rule "chess-station-self-side" {
-      when search(ply) == 0 and chessStationSelfOf[$member].opened == 1 and chessComputerSide[$member] != chessTurn[$member]
+      when (search(ply) == 0 and
+        chessStationSelfOf[$member].opened == 1 and
+        chessComputerSide[$member] != chessTurn[$member])
       mode: Level
       forEach: gameStationOf
       chessComputerSide[$member] = chessTurn[$member]

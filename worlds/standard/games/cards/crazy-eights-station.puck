@@ -344,8 +344,8 @@ template crazyEightsStationRules(game) {
     game: crazyEightsNames,
     rack: crazyEightsShownRack,
     seats: 4,
-    shown: (s) => $"crazyEightsHand{s}Of",
-    faces: (s) => $"crazyEightsHand{s}Of",
+    shown: s => $"crazyEightsHand{s}Of",
+    faces: s => $"crazyEightsHand{s}Of",
     laid: (m, s, p) => crazyEightsShown(m, s),
     facing: crazyEightsShown
   )
@@ -356,7 +356,9 @@ template crazyEightsStationRules(game) {
   rule "crazy-eights-pose" {
     local card = cardStationCardOf[$member][$each]
     local discarded = (crazyEightsDiscardOf[$member][card] ?? 0) == 1
-    local slot = discarded ? minimum(reduce(position, crazyEightsDiscardOf[$member])[card] ?? 0, 51) : crazyEightsAwaySlot
+    local slot = (
+      discarded ? minimum(reduce(position, crazyEightsDiscardOf[$member])[card] ?? 0, 51) : crazyEightsAwaySlot
+    )
     local posed = cardStationMark($member, slot)
     when crazyEightsTable[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
     mode: Level
@@ -383,12 +385,17 @@ template crazyEightsStationRules(game) {
   }
   rule "crazy-eights-markers" {
     local stocked = count(crazyEightsStockShownOf[$member]) > 0
-    local marking = crazyEightsStage[$member] == 3 and sum(
-      crazyEightsPlaceKeys,
-      keys => (crazyEightsTurn[$member] == keys.seat and
-        gameStationChairOf[$member][keys.chair] == 1 and
-        crazyEightsPlacesOf[$member][keys.middle] == 1)
-    ) > 0
+    local marking = (
+      crazyEightsStage[$member] == 3 and
+      sum(
+        crazyEightsPlaceKeys,
+        keys => (
+          crazyEightsTurn[$member] == keys.seat and
+          gameStationChairOf[$member][keys.chair] == 1 and
+          crazyEightsPlacesOf[$member][keys.middle] == 1
+        )
+      ) > 0
+    )
     local slot = (
       (crazyEightsMarkerOf[$member][$each] == 0) ? (stocked ? crazyEightsStockSlot : crazyEightsAwaySlot) :
       (marking ? crazyEightsMarkSlot : crazyEightsAwaySlot)
@@ -457,16 +464,17 @@ template crazyEightsStationRules(game) {
     rule $"crazy-eights-name-step-{place.name}" {
       local edges = gameStationEdgesOf[$member][place.name]
       local across = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when crazyEightsTable[$member] == 1 and crazyEightsNaming[$member] == s and across != 0
+      when crazyEightsTable[$member] == 1 and crazyEightsNaming[$member] == s and across
       mode: Level
       forEach: gameStationOf
-      crazyEightsPlacesOf[$member][$"{place.name}Name"] = (crazyEightsPlacesOf[$member][$"{place.name}Name"] + across + 4) % 4
+      crazyEightsPlacesOf[$member][$"{place.name}Name"] = (
+        crazyEightsPlacesOf[$member][$"{place.name}Name"] + across + 4
+      ) % 4
     }
     rule $"crazy-eights-name-pick-{place.name}" {
-      when (crazyEightsTable[$member] == 1 and
-        crazyEightsStage[$member] == 3 and
-        crazyEightsNaming[$member] == s and
-        (gameStationEdgesOf[$member][place.name] & gameStationBits.pick) != 0)
+      when crazyEightsTable[$member] == 1 and crazyEightsStage[$member] == 3 and crazyEightsNaming[$member] == s and (
+          gameStationEdgesOf[$member][place.name] & gameStationBits.pick
+        ) != 0
       mode: Level
       forEach: gameStationOf
       $"crazyEightsAct{s}Of"[$member].suit = crazyEightsPlacesOf[$member][$"{place.name}Name"]
@@ -481,13 +489,9 @@ template crazyEightsStationRules(game) {
 // The status line's code at station t: dealing, the seat to play and the suit to follow, a seat naming a suit (the one
 // its place offers), the discard pile being shuffled, the hands shown, the hand's winner, or the match's.
 function crazyEightsStatusCode(t) = let stage = crazyEightsStage[t] in
-  let naming = crazyEightsNaming[t] in
-  let offer = sum(crazyEightsPlaceKeys, keys => (keys.seat == naming) * crazyEightsPlacesOf[t][keys.name]) in
-  (stage <= 2) ? 0 :
-  (
-    (stage == 3) ? (
-      (naming > 0) ? (17 + 4 * (naming - 1) + offer) :
-      ((crazyEightsReshuffling[t] == 1) ? 33 : (1 + 4 * (crazyEightsTurn[t] - 1) + clamp(crazyEightsSuit[t], 0, 3)))
-    ) :
-    ((stage == 4) ? 34 : ((stage == 5) ? (34 + crazyEightsWinner[t]) : (38 + crazyEightsWinner[t])))
-  )
+let naming = crazyEightsNaming[t] in
+let offer = sum(crazyEightsPlaceKeys, keys => (keys.seat == naming) * crazyEightsPlacesOf[t][keys.name]) in
+(stage <= 2) ? 0 : ((stage == 3) ? ((naming > 0) ? (17 + 4 * (naming - 1) + offer) :
+  ((crazyEightsReshuffling[t] == 1) ? 33 : (1 + 4 * (crazyEightsTurn[t] - 1) + clamp(crazyEightsSuit[t], 0, 3)))) : ((stage ==
+  4) ? 34 :
+  ((stage == 5) ? (34 + crazyEightsWinner[t]) : (38 + crazyEightsWinner[t]))))

@@ -1153,11 +1153,12 @@ template chessMoveDoor(settleTicks) {
     chessPieceCellOf[$member][$each] = -1
   }
   rule "chess-computer-relocate-castle" {
-    when chessComputerOf[$member].pending == 1 and absolute(chessComputerOf[$member].mover) == PieceKind.King and absolute(
-        chessComputerOf[$member].to - chessComputerOf[$member].from
-      ) == 2 and chessPieceCellOf[$member][$each] == (
+    when (chessComputerOf[$member].pending == 1 and
+      absolute(chessComputerOf[$member].mover) == PieceKind.King and
+      absolute(chessComputerOf[$member].to - chessComputerOf[$member].from) == 2 and
+      chessPieceCellOf[$member][$each] == (
         (chessComputerOf[$member].from & 56) + (chessComputerOf[$member].to > chessComputerOf[$member].from ? 7 : 0)
-      )
+      ))
     mode: Level
     forEach: chessPieceCodeOf
     maxFirings: 1

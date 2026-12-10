@@ -195,7 +195,8 @@ function cardRackKey(p, n) = p * cardRackPlaces + cardRackPlace(p, n)
 // it and toward the seat.
 function cardRackOrigin(rack, out = cardRackOut) = (rack.seatward * out) +
   rotatePoint(rotate([0, 1, 0], rack.yaw), [0 - cardRackHalf, 0, 0])
-function cardRackLiftOrigin(rack, out = cardRackOut) = cardRackOrigin(rack, out) + [0, cardRackLiftRise, 0] +
+function cardRackLiftOrigin(rack, out = cardRackOut) = cardRackOrigin(rack, out) +
+  [0, cardRackLiftRise, 0] +
   rack.seatward * cardRackLiftToward
 
 // Where a pick cell lies for the player at a place: `along` its places from the left end of a rack, and how far toward
@@ -361,7 +362,7 @@ template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, f
   // The raised rack's name in a list of none or one, so a rule reads it only where the rack has one.
   let raisedRacks = lifted ? [$"{rows}Lift"] : []
   rule $"{game.rules}-{rack.rules}-count" {
-    when sum(range(1, seats + 1), s => ($"{rows}Of"[$member][$"count{s}"] != count($"{shown(s)}"[$member]))) > 0
+    when sum(range(1, seats + 1), s -> ($"{rows}Of"[$member][$"count{s}"] != count($"{shown(s)}"[$member]))) > 0
     mode: Level
     forEach: gameStationOf
     for s in range(1, seats + 1) {
@@ -392,7 +393,9 @@ template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, f
     for s in range(1, seats + 1) {
       rule $"{game.rules}-{rack.rules}-lift-{s}" {
         local lift = $"{rows}Of"[$member][$"lift{s}"]
-        local key = (cardTablePlaying(game, $member) and lift >= 0) ? cardRackKey(lift, $"{rows}Of"[$member][$"count{s}"]) : -1
+        local key = (
+          (cardTablePlaying(game, $member) and lift >= 0) ? cardRackKey(lift, $"{rows}Of"[$member][$"count{s}"]) : -1
+        )
         local was = $"{rows}Of"[$member][$"liftKey{s}"]
         when was != key
         mode: Level
@@ -528,8 +531,8 @@ template cardStationHands(game, seats, racked = (m, s) => 1, lifting = (m, s) =>
     game: game,
     rack: cardHandRack,
     seats: seats,
-    shown: (s) => $"{game.rows}Hand{s}Of",
-    faces: (s) => $"{game.rows}Held{s}Of",
+    shown: s => $"{game.rows}Hand{s}Of",
+    faces: s => $"{game.rows}Held{s}Of",
     laid: (m, s, p) => racked(m, s),
     lifted: true
   )
@@ -619,10 +622,10 @@ template cardStationPlay(
 
     // The pick between deals asks for the next.
     rule $"{game.rules}-pick-deal-{place.name}" {
-      when (cardTablePlaying(game, $member) and
-        (gameStationEdgesOf[$member][place.name] & pick) != 0 and
-        not steering($member, s) and
-        between($member))
+      when cardTablePlaying(game, $member) and (gameStationEdgesOf[$member][place.name] & pick) != 0 and not steering(
+          $member,
+          s
+        ) and between($member)
       mode: Level
       forEach: gameStationOf
       $"{game.rows}Ask"[$member] += 1
@@ -632,11 +635,10 @@ template cardStationPlay(
     if chose != null {
       rule $"{game.rules}-pick-middle-{place.name}" {
         local middle = $"{game.rows}PlacesOf"[$member][$"{place.name}Middle"]
-        when (cardTablePlaying(game, $member) and
-          (gameStationEdgesOf[$member][place.name] & pick) != 0 and
-          not steering($member, s) and
-          not between($member) and
-          middle > 0)
+        when cardTablePlaying(game, $member) and (gameStationEdgesOf[$member][place.name] & pick) != 0 and not steering(
+            $member,
+            s
+          ) and not between($member) and middle > 0
         mode: Level
         forEach: gameStationOf
         chose(m: $member, s: s, place: place.name, k: middle)
@@ -647,16 +649,13 @@ template cardStationPlay(
     if picked != null {
       rule $"{game.rules}-pick-card-{place.name}" {
         local n = $"{game.rows}RackOf"[$member][$"count{s}"]
-        when (cardTablePlaying(game, $member) and
-          (gameStationEdgesOf[$member][place.name] & pick) != 0 and
-          not steering($member, s) and
-          not between($member) and
-          $"{game.rows}PlacesOf"[$member][$"{place.name}Middle"] == 0 and
-          reduce(position, $"{game.rows}Held{s}Of"[$member])[$each] == clamp(
-            $"{game.rows}PlacesOf"[$member][$"{place.name}Cursor"],
-            0,
-            n - 1
-          ))
+        when cardTablePlaying(game, $member) and (gameStationEdgesOf[$member][place.name] & pick) != 0 and not steering(
+            $member,
+            s
+          ) and not between($member) and $"{game.rows}PlacesOf"[$member][$"{place.name}Middle"] == 0 and reduce(
+            position,
+            $"{game.rows}Held{s}Of"[$member]
+          )[$each] == clamp($"{game.rows}PlacesOf"[$member][$"{place.name}Cursor"], 0, n - 1)
         mode: Level
         forEach: $"{game.rows}Held{s}Of"
         picked(m: $member, s: s, place: place.name, card: cardDeck[$each])
@@ -710,7 +709,12 @@ template cardStationStatus(game, code) {
     forEach: $"{game.rows}Table"
     $"{game.rows}StatusShownOf"[$each] = $"{game.rows}StatusCodeOf"[$each]
     if $"{game.rows}StatusCodeOf"[$each] >= 0 {
-      setState(state: gameStationStatus, key: $each, fromState: $"{game.rows}Lines", fromKey: $"{game.rows}StatusCodeOf"[$each])
+      setState(
+        state: gameStationStatus,
+        key: $each,
+        fromState: $"{game.rows}Lines",
+        fromKey: $"{game.rows}StatusCodeOf"[$each]
+      )
     }
   }
 }

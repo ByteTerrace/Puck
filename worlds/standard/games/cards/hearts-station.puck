@@ -65,11 +65,11 @@ let heartsLineTexts = concat(
   map(range(1, 16), winners => heartsWinnersLine(winners))
 )
 function heartsWinnersLine(winners) = let names = filter(
-    map(range(0, 4), s => (floor(winners / [1, 2, 4, 8][s]) % 2 == 1) ? cardStationSeatNames[s] : ""),
-    name => name != ""
-  ) in
-  let together = join(names, " AND ") in
-  (length(names) == 1) ? $"{together} WINS THE MATCH  -  NEW GAME" : $"{together} SHARE THE MATCH  -  NEW GAME"
+  map(range(0, 4), s => (floor(winners / [1, 2, 4, 8][s]) % 2 == 1) ? cardStationSeatNames[s] : ""),
+  name => name != ""
+) in
+let together = join(names, " AND ") in
+(length(names) == 1) ? $"{together} WINS THE MATCH  -  NEW GAME" : $"{together} SHARE THE MATCH  -  NEW GAME"
 
 // The hologram the station's chooser turns for Hearts (`heartsEmblem`, game-station.puck's): two cards fanned behind a
 // heart, two rings over a pip turned to its point.
@@ -261,11 +261,8 @@ function heartsOnPass(m, s, x, z) = (cardRackCount(heartsNames, heartsPassRack, 
   absolute(cardRackToward(s - 1, x, z) - heartsPassOut) <= cardRackHalfTall + cardRackReach and
   absolute(gameStationAlong(s - 1, x, z)) <= cardRackHalf + cardRackHalfWide)
 function heartsPassPointed(m, s, x, z) = let picked = cardRackCount(heartsNames, heartsPassRack, m, s) in
-  1 + clamp(
-    toInt((cardRackAlong(s - 1, x, z) - cardRackStartFor[picked]) / cardRackSpreadFor[picked] + 0.5),
-    0,
-    picked - 1
-  )
+1 +
+  clamp(toInt((cardRackAlong(s - 1, x, z) - cardRackStartFor[picked]) / cardRackSpreadFor[picked] + 0.5), 0, picked - 1)
 
 // The stations' own Hearts rules, one set for every station at the world's top level after the game's: each sweeps the
 // stations (`forEach: gameStationOf` or the game's tables, `$member` or `$each` a station's place in the list) or a
@@ -286,7 +283,9 @@ template heartsStationRules(game) {
     let s = place.side + 1
     rule $"hearts-pass-lift-at-{place.name}" {
       local middle = heartsPlacesOf[$member][$"{place.name}Middle"]
-      local lift = (gameStationChairOf[$member][place.name] == 1 and heartsStage[$member] == 3 and middle > 0) ? (middle - 1) : -1
+      local lift = (
+        (gameStationChairOf[$member][place.name] == 1 and heartsStage[$member] == 3 and middle > 0) ? (middle - 1) : -1
+      )
       when heartsPassRackOf[$member][$"lift{s}"] != lift
       mode: Level
       forEach: gameStationOf
@@ -297,8 +296,8 @@ template heartsStationRules(game) {
     game: heartsNames,
     rack: heartsPassRack,
     seats: 4,
-    shown: (s) => $"heartsTray{s}Of",
-    faces: (s) => $"heartsPass{s}Of",
+    shown: s => $"heartsTray{s}Of",
+    faces: s => $"heartsPass{s}Of",
     lifted: true
   )
 
@@ -311,8 +310,14 @@ template heartsStationRules(game) {
     local tricked = (heartsTrickOf[$member][card] ?? 0) == 1
     local playedBy = ((heartsLeader[$member] + 3 + (reduce(position, heartsTrickOf[$member])[card] ?? 0)) % 4) + 1
     local takenBy = sum(range(1, 5), w => w * ($"heartsWon{w}Of"[$member][card] ?? 0))
-    local layer = sum(range(1, 5), w => ($"heartsWon{w}Of"[$member][card] ?? 0) * (reduce(position, $"heartsWon{w}Of"[$member])[card] ?? 0))
-    local slot = tricked ? (playedBy - 1) : ((takenBy > 0) ? (heartsWonSlot + 52 * (takenBy - 1) + minimum(layer, 51)) : heartsAwaySlot)
+    local layer = sum(
+      range(1, 5),
+      w => ($"heartsWon{w}Of"[$member][card] ?? 0) * (reduce(position, $"heartsWon{w}Of"[$member])[card] ?? 0)
+    )
+    local slot = (
+      tricked ? (playedBy - 1) :
+      ((takenBy > 0) ? (heartsWonSlot + 52 * (takenBy - 1) + minimum(layer, 51)) : heartsAwaySlot)
+    )
     local down = takenBy > 0
     local posed = cardStationMark($member, slot * 2 + down)
     when heartsTable[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
@@ -358,7 +363,7 @@ template heartsStationRules(game) {
         heartsStage[$member] == 3 and
         (gameStationEdgesOf[$member][place.name] & gameStationBits.pick) != 0 and
         heartsPlacesOf[$member][$"{place.name}Middle"] > 0 and
-        reduce(position, $"heartsPass{s}Of"[$member])[$each] == heartsPlacesOf[$member][$"{place.name}Middle"] - 1)
+        reduce(position, $"heartsPass{s}Of"[$member])[$each] == (heartsPlacesOf[$member][$"{place.name}Middle"] - 1))
       mode: Level
       forEach: $"heartsPass{s}Of"
       $"heartsAct{s}Of"[$member].pass = cardDeck[$each]
@@ -373,14 +378,8 @@ template heartsStationRules(game) {
 // The status line's code at station t: dealing; the pass, while any seat has picks to make; the seat to lead an empty
 // trick, or to play and the suit led; the seat taking a full trick; the hand over, or its moon; the match's winners.
 function heartsStatusCode(t) = let stage = heartsStage[t] in
-  (stage <= 2) ? 0 :
-  (
-    (stage == 3) ? maximum(heartsPassBy[t], 1) :
-    (
-      (stage == 4) ? (
-        (heartsInTrick[t] == 4) ? (23 + heartsBestSeat[t]) :
-        ((heartsInTrick[t] == 0) ? (3 + heartsTurn[t]) : (8 + 4 * (heartsTurn[t] - 1) + clamp(heartsLedSuit[t], 0, 3)))
-      ) :
-      ((stage == 5) ? ((heartsMoon[t] > 0) ? (27 + heartsMoon[t]) : 32) : (32 + heartsWinners[t]))
-    )
-  )
+(stage <= 2) ? 0 : ((stage == 3) ? maximum(heartsPassBy[t], 1) : ((stage == 4) ? ((heartsInTrick[t] == 4) ? (23 +
+  heartsBestSeat[t]) : ((heartsInTrick[t] == 0) ? (3 + heartsTurn[t]) : (8 +
+  4 * (heartsTurn[t] - 1) +
+  clamp(heartsLedSuit[t], 0, 3)))) : ((stage == 5) ? ((heartsMoon[t] > 0) ? (27 + heartsMoon[t]) : 32) : (32 +
+  heartsWinners[t]))))
