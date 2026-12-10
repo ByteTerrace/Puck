@@ -843,7 +843,7 @@ Values: `crazyEightsNames`, `crazyEightsFields`, `crazyEightsSeatFields`, `crazy
 |---|---|
 | `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
 | `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), each card's rank and suit keyed by the card, and one filter a suit ('cardOfSuit0' to 'cardOfSuit3', 1 at that suit's cards), so a game counts a pile's cards of one suit as 'count(hand, where: cardOfSuit1)'. |
-| `cardTableDecks(name, count)` | One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as 'cardDeck''s. |
+| `cardTableDecks(name, count)` | One physical deck a table: a family whose member t holds table t's 52 cards under 'cardDeck''s own keys. |
 | `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
 
 ## games/cards/faces.puck
