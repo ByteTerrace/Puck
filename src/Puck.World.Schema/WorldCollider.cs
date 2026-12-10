@@ -251,6 +251,17 @@ public readonly struct FixedWorldCollider : IEquatable<FixedWorldCollider> {
     /// when the collider is compiled; both zero for a default collider.</summary>
     public (FixedQ4816 Radius, FixedQ4816 Top) Girth => (m_compiled?.Girth ?? default);
 
+    /// <summary>Returns the girth cylinder at a live scale as presentation floats: how high its midpoint stands above the
+    /// foot and its radius. Presentation only; nothing here feeds simulation.</summary>
+    /// <param name="scale">The body's live scale; a scale that is not a positive finite number reads as one.</param>
+    /// <returns>The midpoint's height above the foot and the radius, both in metres.</returns>
+    public (float Lift, float Radius) Cylinder(float scale) {
+        var (radius, top) = Girth;
+        var factor = ((float.IsFinite(f: scale) && (scale > 0f)) ? scale : 1f);
+
+        return ((((float)top) * 0.5f * factor), (((float)radius) * factor));
+    }
+
     /// <summary>Compiles every kit's collider, one entry a kit row.</summary>
     /// <param name="kits">The kit rows.</param>
     /// <param name="creations">The creation rows a <see cref="WorldCollider.FromCreation"/> collider names.</param>

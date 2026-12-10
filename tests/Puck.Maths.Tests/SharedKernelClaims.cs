@@ -95,6 +95,22 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+    /// <summary>ToDegrees over two radian raws: each equals the raw the 256-bit π enclosure rounds the exact
+    /// <c>radians · 180 / π</c> to, clamped to the carrier, as do the raws of π, π/2 and −τ.</summary>
+    /// <param name="left">A radian raw in its first lane.</param>
+    /// <param name="right">A second radian raw in its first lane, narrowed to the authoring band of a few turns.</param>
+    public static string? ToDegreesVsExactRational(long[] left, long[] right) {
+        foreach (var raw in (ReadOnlySpan<long>)[left[0], (right[0] % (16L * RawOne)), FixedQ4816.Pi.Value, FixedQ4816.HalfPi.Value, -FixedQ4816.Tau.Value]) {
+            if (!Oracles.TryRadiansToDegreesRaw(radiansRaw: raw, raw: out var expected)) { return $"the enclosure does not decide radians raw {raw}"; }
+
+            var expectedRaw = ((expected > long.MaxValue) ? long.MaxValue : ((expected < long.MinValue) ? long.MinValue : ((long)expected)));
+            var result = FixedQ4816.ToDegrees(radians: Raw(value: raw)).Value;
+
+            if (result != expectedRaw) { return $"ToDegrees(raw {raw}) = {result}, expected {expectedRaw}"; }
+        }
+
+        return null;
+    }
     /// <summary>FromDegrees over a fixed-point degree raw and over the same value as a double: both equal the raw the
     /// 256-bit π enclosure rounds to, and the two overloads agree with each other where the double is exact.</summary>
     /// <param name="deep">Whether to add the whole-and-half-degree ladder over four turns, both overloads.</param>

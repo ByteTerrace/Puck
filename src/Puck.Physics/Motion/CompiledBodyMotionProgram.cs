@@ -165,7 +165,7 @@ public sealed class CompiledBodyMotionProgram {
         BodyMotionOp.CommitPose => BodyProgramAdmission.Pose,
         BodyMotionOp.SetVerticalVelocity or BodyMotionOp.ScaleVerticalVelocity or BodyMotionOp.PlanarImpulse => BodyProgramAdmission.Velocity,
         BodyMotionOp.TimedMove => (BodyProgramAdmission.Pose | BodyProgramAdmission.Velocity),
-        BodyMotionOp.SetState or BodyMotionOp.AddState or BodyMotionOp.StartTimer or BodyMotionOp.Designate or BodyMotionOp.Generate => BodyProgramAdmission.ActionState,
+        BodyMotionOp.SetState or BodyMotionOp.AddState or BodyMotionOp.StartTimer or BodyMotionOp.Designate or BodyMotionOp.Generate or BodyMotionOp.Strike => BodyProgramAdmission.ActionState,
         _ => (BodyProgramAdmission.Channels | BodyProgramAdmission.Pose | BodyProgramAdmission.Velocity | BodyProgramAdmission.ActionState | BodyProgramAdmission.Sensors),
     };
 

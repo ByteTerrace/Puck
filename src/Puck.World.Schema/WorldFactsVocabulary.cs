@@ -22,7 +22,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
 
     /// <summary>The spelling a refusal quotes for one body reference.</summary>
     public static readonly string BodyRefVocabulary =
-        (("a 'body:<n>', 'argmax:<row>'/'argmin:<row>', 'cell:<row>:<key>', 'chair:<boardRow>:<side>', 'placement:<id>'/'placement:$each', or a bound " +
+        (("a 'body:<n>', 'argmax:<row>'/'argmin:<row>', 'cell:<row>:<key>', 'chair:<boardRow>:<side>', 'placement:<id>'/'placement:$each', 'strike:striker'/'strike:struck' inside 'forEach: strikes()', or a bound " +
         string.Join(
         separator: '/',
         values: RuleBindingTokens.Bindings.Select(selector: static entry => $"'{RuleBindingTokens.ReferenceTokenOf(keyToken: entry.KeyToken)}'")
@@ -122,6 +122,13 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                 Subject: subject,
                 Surface: surface
             );
+        }
+        if (reference.Call is { Channel: WorldStrikeIteration.Channel } strikes) {
+            if (strikes.Count != 0) {
+                throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'forEach' sweeps '{reference.Spelling}', which does not spell 'strikes()'");
+            }
+            Needs.Add(facet: FacetRef.Of<IWorldStrikes>());
+            return new WorldStrikeIteration();
         }
         if (reference.Call is not { Channel: "inputEvents" } call) { return null; }
         if (call.Count < 1) { throw new RuleException(WorldRuleRefusal.ChannelMalformed, ruleName, "inputEvents expects one input owner"); }
@@ -549,8 +556,9 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
 
         // A body reference names the body as the key: the `bodyIndex` read compiled as the expression key of that one
         // read (the `$expr:` spelling's program), resolved at every firing, so a placement's inhabitant is the body
-        // the census seats now and -1 (no body) while it has none.
-        if (reference.Call is { Channel: BodyIndexChannel }) {
+        // the census seats now and -1 (no body) while it has none. A strike meeting's striker or struck body
+        // (`key: strike(each, struck)`) is the same: the read compiled as the key, resolved at every firing.
+        if (reference.Call is { Channel: BodyIndexChannel or WorldStrikes.ReadChannel }) {
             return (-1, default, RuleCompiler.CompileKeyExpression(
                 context: this,
                 expression: new Puck.State.ExpressionProgram([Puck.State.Instruction.Operand(name: reference)]),
@@ -769,6 +777,23 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                     Kind: CompiledBodyRefKind.Placement,
                     Row: null
                 );
+            case WorldStrikes.BodyReference: {
+                    StrikeParty? party = value switch {
+                        "striker" => StrikeParty.Striker,
+                        "struck" => StrikeParty.Struck,
+                        _ => null,
+                    };
+
+                    if ((party is null) || (Iteration is not WorldStrikeIteration)) {
+                        throw new RuleException(
+                            detail: $"'{channel}' names 'strike:{value}' — spell 'strike:striker' or 'strike:struck' inside 'forEach: strikes()'",
+                            refusal: WorldRuleRefusal.StrikeMalformed,
+                            ruleName: ruleName
+                        );
+                    }
+
+                    return new CompiledBodyRef(Index: ((int)party.Value), Kind: CompiledBodyRefKind.Strike, Row: null);
+                }
             default:
                 throw new RuleException(
                     detail: $"'{channel}' names body-reference token '{kind}:{value}' — expected {BodyRefVocabulary}",
@@ -822,6 +847,7 @@ public static partial class WorldFactsVocabulary {
             BodyMotionArm<WorldEffect.ScaleVerticalVelocity>(discriminator: "scaleVerticalVelocity"),
             BodyMotionArm<WorldEffect.PlanarImpulse>(discriminator: "planarImpulse"),
             BodyMotionArm<WorldEffect.TimedMove>(discriminator: "timedMove"),
+            BodyProgramArm<WorldEffect.Strike>(discriminator: WorldStrikes.EffectDiscriminator),
             BodyProgramArm<WorldEffect.StartTimer>(discriminator: "startTimer"),
             BodyMotionArm<WorldEffect.Designate>(discriminator: "designate"),
             new WorldFactsEffectArm(

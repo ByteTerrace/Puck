@@ -37,6 +37,7 @@ public sealed partial class WorldScreenBinder {
             var row = registration.Row;
             var pose = registration.Framer.Resolve(
                 anchors: registration.Anchors,
+                aspect: (((float)row.RenderWidth) / row.RenderHeight),
                 camera: row,
                 client: m_client,
                 definition: m_client.Definition,

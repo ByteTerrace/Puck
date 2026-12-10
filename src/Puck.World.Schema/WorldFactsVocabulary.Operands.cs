@@ -635,6 +635,37 @@ public static partial class WorldFactsVocabulary {
                 fact = BodyFact(contact.ValueKind, world, default, default, -1, 1L, read => read.Read(operand: contact), name, WorldDisclosureReach.Bodies, payload: contact);
                 return true;
             }
+            if (call is { Channel: WorldStrikes.ReadChannel }) {
+                RuleCompiler.RefuseKeyOnReservedChannel(cell, site.KeyFieldLabel, name, ruleName);
+
+                StrikeFacet? facet = (call.Count switch {
+                    2 => call.Text(index: 1) switch {
+                        "striker" => StrikeFacet.Striker,
+                        "struck" => StrikeFacet.Struck,
+                        "tick" => StrikeFacet.Tick,
+                        "time" => StrikeFacet.Time,
+                        "angle" => StrikeFacet.Angle,
+                        "speed" => StrikeFacet.Speed,
+                        _ => null,
+                    },
+                    3 => ((call.Text(index: 1) == "name") ? StrikeFacet.Name : null),
+                    _ => null,
+                });
+
+                if ((facet is null) || (call.Text(index: 0) is not ("each" or "$each")) || (world.Iteration is not WorldStrikeIteration)) {
+                    throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'{name}' does not spell 'strike(each, striker|struck|tick|time|angle|speed)' or 'strike(each, name, <strike>)' inside 'forEach: strikes()'");
+                }
+                var strikeName = ((facet == StrikeFacet.Name) ? call.Text(index: 2) : null);
+
+                if ((strikeName is not null) && !WorldStrikes.Declares(definition: world.Definition, name: strikeName)) {
+                    throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'{name}' names strike '{strikeName}', which no kit's action starts");
+                }
+
+                var strike = new StrikeOperand(facet: facet.Value, name: strikeName);
+
+                fact = BodyFact(strike.ValueKind, world, default, default, -1, 1L, read => read.Read(operand: strike), name, WorldDisclosureReach.Bodies, payload: strike);
+                return true;
+            }
             if (call is {
                 Channel: "inputEdge" or "inputTime" or "inputAge" or "inputValue" or "inputTick" or "inputHeldSince" or "inputHeldPress" or
                 "inputMatch" or "inputMatchFirst" or "inputMatchLast" or "inputMatchFirstTime" or "inputMatchLastTime" or "inputMatchFirstTick" or "inputMatchLastTick"

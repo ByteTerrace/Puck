@@ -98,6 +98,7 @@ public abstract record WorldCameraSubject {
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.SelectProgram), typeDiscriminator: "selectProgram")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.FirstPerson), typeDiscriminator: "firstPerson")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.Clearance), typeDiscriminator: "clearance")]
+[System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.FitGroup), typeDiscriminator: "fitGroup")]
 [System.Text.Json.Serialization.JsonDerivedType(typeof(WorldCameraProgramOp.Cut), typeDiscriminator: "cut")]
 [System.Text.Json.Serialization.JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldCameraProgramOp {
@@ -115,6 +116,7 @@ public abstract record WorldCameraProgramOp {
         Dynamics => "dynamics",
         FieldOfView => "fieldOfView",
         FirstPerson => "firstPerson",
+        FitGroup => "fitGroup",
         LookAt => "lookAt",
         Offset => "offset",
         Orbit => "orbit",
@@ -141,10 +143,41 @@ public abstract record WorldCameraProgramOp {
     /// <summary>Places the eye at an offset from the current subject's pose.</summary>
     /// <param name="Value">The offset.</param>
     /// <param name="WorldAxes">Whether <paramref name="Value"/> uses world axes rather than the subject's own.</param>
-    /// <param name="SpreadPullback">The group-spread multiplier applied to the offset — meaningful only when the
-    /// program's OWN externally supplied reference is a <see cref="WorldAnchor.Group"/> establishing shot (zero, and
-    /// thus inert, everywhere else).</param>
-    public sealed record Offset(DocumentVector3 Value, bool WorldAxes = false, float SpreadPullback = 0f) : WorldCameraProgramOp;
+    public sealed record Offset(DocumentVector3 Value, bool WorldAxes = false) : WorldCameraProgramOp;
+    /// <summary>
+    /// <para>Fits the view to the group the camera is anchored on (<see cref="WorldAnchor.Group"/>) so every member's
+    /// body stays inside the frame: the caller places the eye on the view axis the program chose, at the smallest
+    /// distance from its aim point at which each active member's bounding sphere (its position plus its collision
+    /// extent at its live scale, widened by <paramref name="Margin"/>) lies inside the frustum at the view's aspect. The
+    /// fit is closed form each frame, from the members' positions as the frame draws them. The frame opens at once,
+    /// so a member never waits outside the view, and closes at <paramref name="CloseRate"/>, so it does not pump as
+    /// fighters pass one another. The program picks the orientation (an offset or orbit places the eye in the direction it
+    /// should look from, and a look-at aims it); the distance those ops author is replaced by the fit. At most one per
+    /// program; inert for a camera not anchored on a group.</para>
+    /// <para>The fit holds a member in view while the distance stays within <paramref name="MaximumDistance"/> and, when
+    /// <paramref name="MaximumFieldOfView"/> is authored, the lens within it; a group wider than both allow leaves its
+    /// outermost members outside the view.</para>
+    /// </summary>
+    /// <param name="Margin">The metres added to every member's radius, so the frame leaves that much room round each
+    /// body.</param>
+    /// <param name="MinimumDistance">The nearest the eye stands to the aim point, so a lone or close group is not framed
+    /// tighter than this.</param>
+    /// <param name="MaximumDistance">The farthest the eye stands from the aim point; absent, no limit.</param>
+    /// <param name="MaximumFieldOfView">The widest vertical field of view the fit may open the lens to once the eye stands
+    /// at <paramref name="MaximumDistance"/>; absent, the lens stays the program's own.</param>
+    /// <param name="CloseRate">The fastest the frame closes, as the fraction of its current size it sheds each second;
+    /// absent, it closes at once.</param>
+    /// <param name="Centre">Whether the aim point slides across the view to the middle of the group's extent, so a lone
+    /// outlier is framed with the others rather than at the edge; false keeps the aim point the program chose. The slide
+    /// eases at the group anchor's own smoothing rate.</param>
+    public sealed record FitGroup(
+        [property: DocumentUnit("m")] float Margin = 0f,
+        [property: DocumentUnit("m")] float MinimumDistance = 0f,
+        [property: DocumentUnit("m"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] float? MaximumDistance = null,
+        [property: DocumentUnit("rad"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] float? MaximumFieldOfView = null,
+        [property: DocumentUnit("hz"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] float? CloseRate = null,
+        bool Centre = false
+    ) : WorldCameraProgramOp;
     /// <summary>Sets the aim target.</summary>
     /// <param name="Subject">The subject to look at, or <see langword="null"/> to look along the current subject's
     /// own forward axis from the eye, at <paramref name="FocusDistance"/>.</param>
@@ -354,7 +387,7 @@ public enum WorldCameraHistory {
 /// <param name="HalfLife">The seconds in which that share halves.</param>
 public sealed record WorldCameraTrail(float Strength, float HalfLife);
 /// <summary>The clock a camera program moves on over time (<see cref="WorldCameraProgram.Clock"/>): the boom its
-/// <see cref="WorldCameraProgramOp.Dynamics"/> row eases and a group subject's spread settle on it.</summary>
+/// <see cref="WorldCameraProgramOp.Dynamics"/> row eases and a group anchor's centroid and group fit settle on it.</summary>
 [System.Text.Json.Serialization.JsonConverter(typeof(StrictEnumConverter<WorldCameraClock>))]
 public enum WorldCameraClock {
     /// <summary>The presentation time of the world the program frames (<c>WorldSessionMirror.PresentationSecondsAt</c>):

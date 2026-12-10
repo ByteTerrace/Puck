@@ -116,6 +116,37 @@ public static class WorldEffect {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? TowardOffset = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldContactTarget? Contact = null
     ) : ActionEffect;
+    /// <summary>Starts a strike: what the body's action reaches with, a sphere of <paramref name="Radius"/> whose centre
+    /// moves in the body's own frame from <paramref name="From"/> to <paramref name="To"/> over
+    /// <paramref name="ActiveSeconds"/> after <paramref name="StartupSeconds"/>, along a timed move's curve, arc and yaw.
+    /// Each tick the window is open, the authority reports where the sphere first meets another body, and a world rule
+    /// reads those meetings with <c>forEach: strikes()</c>; what a meeting does is the rule's. A body holds one strike at a
+    /// time: a new strike replaces the one it holds, and a strike meets each body once. A kit's action's only; the
+    /// default kit strikes nothing.</summary>
+    /// <param name="Name">The strike's name, which a rule's <c>strike(each, name, &lt;name&gt;)</c> reads.</param>
+    /// <param name="Radius">The sphere's radius, in body-sized world units, positive.</param>
+    /// <param name="From">The centre where the window opens, in the body's frame (<c>+X</c> right, <c>+Y</c> up,
+    /// <c>−Z</c> forward), in body-sized world units.</param>
+    /// <param name="To">The centre where the window closes, before the turn, in the same frame and units.</param>
+    /// <param name="ActiveSeconds">How long the window stays open, a positive exact whole number of engine ticks.</param>
+    /// <param name="StartupSeconds">How long after the strike starts its window opens, a non-negative exact whole number
+    /// of engine ticks.</param>
+    /// <param name="Arc">The offset the centre's path stands off the straight line at its middle, in the body's frame
+    /// and body-sized units: the path is a parabola that leaves and arrives on the line.</param>
+    /// <param name="YawDegrees">The signed turn the centre's path makes about the body's up over the window, in Puck's
+    /// yaw convention: a swing round the body.</param>
+    /// <param name="Curve">How the centre's progress runs over the window.</param>
+    public sealed record Strike(
+        [property: DocumentText("a strike name")] string Name,
+        decimal Radius,
+        [property: DocumentUnit("m")] DocumentVector3 From,
+        [property: DocumentUnit("m")] DocumentVector3 To,
+        [property: DocumentUnit("s")] decimal ActiveSeconds,
+        [property: DocumentUnit("s")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] decimal StartupSeconds = 0m,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Arc = null,
+        [property: DocumentUnit("deg")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] decimal YawDegrees = 0m,
+        BodyMotionCurve Curve = BodyMotionCurve.Linear
+    ) : ActionEffect;
     /// <summary>Starts a named timer slot with an authored duration.</summary>
     public sealed record StartTimer(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string State,

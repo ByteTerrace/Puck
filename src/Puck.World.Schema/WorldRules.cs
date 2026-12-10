@@ -78,6 +78,9 @@ public enum CompiledBodyRefKind : byte {
     /// control application holds that chair's port, a local seat's or a remote peer's alike, or none while it stands
     /// empty.</summary>
     Chair,
+    /// <summary>A party to the strike meeting a <c>forEach: strikes()</c> sweep binds (<c>strike:striker</c> or
+    /// <c>strike:struck</c>): <see cref="CompiledBodyRef.Index"/> is a <see cref="StrikeParty"/>.</summary>
+    Strike,
 }
 /// <summary>One compiled body reference.</summary>
 /// <param name="Kind">How the reference resolves.</param>
@@ -193,6 +196,8 @@ public enum WorldRuleRefusal : byte {
     NetMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$curvePoint:', '$curveDirection:', '$curveLength:' or '$curveStation:' channel does not name a declared curves row that compiles, a point or direction does not spell an axis of x, y or z and a distance expression, or a station does not name one of the curve's points by number", kind: RefusalKind.Verdict)]
     CurveMalformed,
+    [Refusal(door: "world.rule.compile", condition: "a 'strike(...)' read, a 'strike:' body reference or a 'strikes()' sweep is spelled outside its shape: the read must be 'strike(each, striker|struck|tick|time|angle|speed)' or 'strike(each, name, <strike>)' naming a strike some kit's action starts, inside 'forEach: strikes()'", kind: RefusalKind.Verdict)]
+    StrikeMalformed,
 }
 /// <summary>The runtime refusals only a world-owned effect arm can draw; the state-neutral ones are
 /// <see cref="RuleEffectRefusal"/>'s, and both share the evaluator's ledger.</summary>
