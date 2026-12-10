@@ -112,8 +112,10 @@ a player's play and the app reads it, and the app grants what a world then redee
 | 7. Every game | Klondike, FreeCell, Sudoku, tic-tac-toe, checkers and chess as table worlds with phone presentations | Each played from a phone, and with an engine player where the game seats two or more |
 
 Step 1 depends on the bodiless seat the finder foundation names ([play](play.md#dormant-packages-after-fundamentals)).
-Step 2 depends on the UI tree ([the UI plan](ui.md), steps 3 and 4). Step 3 depends on the guest identity
-[the hub plan](hub-and-saves.md) designs. Step 5 depends on watching without a body, which
+Step 2 depends on the UI tree ([the UI plan](ui.md), steps 3 and 4). Step 3 builds the guest identity, which no plan
+designs yet: a guest key minted in the browser and vouched for by a guest sign-in provider
+([the transport and identity research](web-and-phone/research-transport-and-identity.md#identity)). Step 5 depends on
+watching without a body, which
 [replication](replication.md)'s interest step designs as an unembodied spectator, and on the coordination world.
 
 ## Open decisions
