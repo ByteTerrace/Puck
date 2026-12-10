@@ -328,6 +328,12 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   their shapes held about 750 MB, baking 235,000 to 942,000 triangles each. A
   strategy view never stands closer than twelve metres, so the detail a body's
   distance asks for should bound what is resident.
+- **A dealt lattice's children stand at the placement's height.** A `deal`
+  over a `lattice` region gives every child Y zero (`WorldDistribution`), with
+  no authored option to stand each on the ground under it, so Ambertide's
+  amber clusters are sunk and thickened to cover 12 cm of relief instead of
+  following it. Nor can a dealt child be turned by its slot, so every cell of
+  one richness is the same cluster facing the same way.
 - **A feed whose image did not change still uploads it.**
   `WorldBgraUploadFeed.Write` copies its pixels to the region and stamps a new
   sequence every frame, whether or not `Paint` changed them, since
