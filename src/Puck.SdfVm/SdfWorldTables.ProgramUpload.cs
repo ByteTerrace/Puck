@@ -6,6 +6,12 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfWorldTables {
+    /// <summary>Gets the number of programs the tables have uploaded.</summary>
+    public long ProgramUploads { get; private set; }
+    /// <summary>Gets the words those uploads wrote on the calling thread: the runs of an upload made by its delta, and
+    /// every word of one that compared the whole program with what the tables held.</summary>
+    public long ProgramWordsWritten { get; private set; }
+
     /// <summary>Re-uploads the scene program (the host's <c>ProgramChanged</c> path — e.g. a rebuilt overworld scene).
     /// The program region and instance capacity grow on demand without waiting for the device. Persistent images,
     /// screen bindings and pipelines remain in place. Palette-value edits keep geometry signatures; the surface pass's
@@ -46,15 +52,21 @@ public sealed partial class SdfWorldTables {
         Puck.Abstractions.Gpu.GpuUploadRuns? runs = null;
         var byDelta = ((delta is { } known) && ReferenceEquals(objA: known.To, objB: program) && known.TryRunsFrom(program: m_liveProgram, runs: out runs));
 
+        var copied = 0L;
+
         if (byDelta) {
             _ = m_programRegion.WriteRuns(
                 head: program.FieldWords,
                 runs: runs!,
                 tail: program.ShadingWords
             );
+            for (var run = 0; (run < runs!.Count); run++) { copied += runs.Length(index: run); }
         } else {
             WriteProgramWords(program: program);
+            copied = program.WordCount;
         }
+        ProgramUploads++;
+        ProgramWordsWritten += copied;
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_liveInstanceMaskWordCount = program.InstanceMaskWordCount;
         SdfProgram.Exchange(held: ref m_liveProgram, next: program);
