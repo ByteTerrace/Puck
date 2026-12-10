@@ -96,11 +96,11 @@ inside it, facing in. Its tables stand in two rows.
 | Table | Page |
 |---|---|
 | Chess, Go, Reversi, Alchemy and the granary board, along the projecting wing's windows | [`game-station.md`](game-station.md), [Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md), [Alchemy](../../experimental/debug-world/alchemy.md), [`granaries.md`](../debug/granaries.md) |
-| The game station (its glass plays chess, Klondike or FreeCell), the auction, the shedding game, social deduction and the fog-of-war skirmish, toward the balustrade | [`game-station.md`](game-station.md), [`auction.puck`](../debug/auction.puck), [`shedding.puck`](../debug/shedding.puck), [`deduction.puck`](../debug/deduction.puck), [`skirmish.puck`](../debug/skirmish.puck) |
+| The game station (its glass plays chess, Klondike, FreeCell, Sudoku or Crazy Eights), the auction, social deduction and the fog-of-war skirmish, toward the balustrade | [`game-station.md`](game-station.md), [`auction.puck`](../debug/auction.puck), [`deduction.puck`](../debug/deduction.puck), [`skirmish.puck`](../debug/skirmish.puck) |
 
 Each table's document holds its position (`chessTable` and its fellows) and a
 place of its own for `debug.go`: `chess`, `go`, `reversi`, `alchemy`,
-`granaries`, `cards`, `auction`, `shedding`, `deduction` and `skirmish`.
+`granaries`, `cards`, `auction`, `deduction` and `skirmish`.
 
 Every table is a tabletop: walk within 2.5 m of its board and press the context
 button (E, or RB on a pad) to sit down, the camera easing to the board from the

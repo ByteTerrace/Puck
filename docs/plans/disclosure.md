@@ -2120,7 +2120,7 @@ Where it stops:
   whole and nothing else declares over, collected by the authority's own rule
   into the row the withheld declaration names: the standard package's
   `sealedInbox` and `collectSealed` (`worlds/standard/sealed.puck`), which the
-  auction, deduction, shedding and skirmish games use. A rule is a program, not
+  auction, deduction and skirmish games and the standard's Hearts and Crazy Eights use. A rule is a program, not
   a declaration, so the inbox's footprint is the inbox alone. D4's writable
   scope makes that closure structural (the validator refuses an outside
   declaration over a scope row), and D6 migrates these inboxes to scopes.
@@ -2148,16 +2148,16 @@ and D7's rebuild preservation, none of which exists yet.
    - *Step 4 — Mirror per span & holder per route:* keep presentation mirrors scoped per access span and hold active content together with its entitlement token per route so rate-held, paused or standing views (`SdfWorldPasses.Refresh`) immediately drop withdrawn pixels without evicting other entitled viewers.
    - *Step 5 — Presenter owed replacement:* bind permitted or authored fallback output immediately when access narrows inside `disclosed` or revokes entirely, verified on a held-refresh frame with an in-flight GPU job.
 2. **Shared derived-product fetches.** Admit cross-process/shared-store mesh fetches only for publications whose analytic source program the viewer may observe; verify against tampered products (removed part, swapped material id, flipped normals) alongside [iteration](iteration.md#3-cold-bake-checks--candidates).
-3. **Light across portal openings.** Gate destination-published pre-exposure portal light (both directional samples and averages — coarse averages still leak private deals) per viewer on the destination authority; fall back to local light on revocation. Verify by extending `WorldDisclosureRun` on `worlds/debug/shedding-disclosure.puck`.
+3. **Light across portal openings.** Gate destination-published pre-exposure portal light (both directional samples and averages — coarse averages still leak private deals) per viewer on the destination authority; fall back to local light on revocation. Verify by extending `WorldDisclosureRun` on `worlds/debug/crazy-eights-disclosure.puck`.
 
 ## Open items
 
-- **Shedding's late swap reaches the presentation session:** `puck disclosure worlds/debug/shedding-disclosure.puck`
-  fails its `late-swap` pair (a key renamed in seat 3's hidden hand and the deck at tick 70): at tick 86, when seat 2
-  shows a card, `session:presentation` receives a body `deliver.snapshot` before its `deliver.state` in one world and
-  after it in the other. It reproduces at the integration tip with the same fixture, so it predates the card games'
-  move. Trace which hidden change orders the presentation stream's doors, and fix the stream so its order is a
-  function of the recipient's view alone.
+- **A reveal may order the presentation stream by a hidden change:** the retired shedding fixture's `late-swap` pair
+  (a key renamed in a hidden hand and the deck) failed when a seat showed a card (a held card turned public):
+  `session:presentation` received a body `deliver.snapshot` before its `deliver.state` in one world and after it in
+  the other. The Crazy Eights fixture (`worlds/debug/crazy-eights-disclosure.puck`, passing) reaches no reveal yet:
+  extend it through a hand's end, where every hand is shown, trace which hidden change orders the presentation
+  stream's doors, and fix the stream so its order is a function of the recipient's view alone.
 - **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
 - **Growth reservation leak:** a growth's price (`ArenaReservation.Price`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
 - **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).

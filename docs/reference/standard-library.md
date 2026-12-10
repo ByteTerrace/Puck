@@ -548,6 +548,7 @@ Values: `freeCameraBodies`.
 | `gameStationLabels(catalog, labelSlot, titleSlot)` | The menu's fixed lettering, in the table's own frame: GAMES at the menu's left in 'titleSlot', and each button's title and NEW GAME in 'labelSlot', embossed a millimetre and a half proud of the glass and read from the near chair, each line of capitals centred on its box ('capMiddle'). |
 | `gameStationTable(panels, catalog, base = 0)` | The table: a thick cream cap bevelled at its rim with the glass set in it, a glowing line in the shadow under the cap's lip, an ochre apron with a teal seam, a brass rail along each chair's edge where a hand rests, and a cream column on a teal foot, as the display plinth is built. |
 | `gameStationPanels(station, index, catalog, look, boardPanels)` | The glass's panels: the near strip (the menu and the status line), the far strip (the far chair's status line), then the board area split along +Z so no panel carries more paints than a palette slot draws. |
+| `gameStationBoardPanels(edges, paints)` | The board area's panels for every game a station shows: the board area split along +Z at 'edges' (its near edge first, its far edge last), each band a panel across the glass's whole width holding the paints whose centre lies in it. |
 | `gameStationPrototype(station, index, catalog, boardPanels = [], look = gameStationLook)` | The station's prototype, '<id>-table': the table with its glass. |
 | `gameStationPlacement(station, index)` | The station's placement: the table, solid, carrying its pick grid (its member of 'gameStationCells', at its place in the list, 'index') as a board two chairs sit at. |
 | `gameStationState(stations, catalog, look = gameStationLook)` | The stations' state, inside the world's 'state.world' block: what their paints, the console and their rules read, every row a cell a station or a family a member a station, each at the station's place in 'stations'. |
@@ -557,6 +558,28 @@ Values: `freeCameraBodies`.
 | `gameStationCommands(stations, catalog)` | 'station.game <station> <game>' shows a game on a station, as a tap on its menu does: the station is its place in the world's list, 0 for the first, as every station command names it. |
 
 Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationGlass`, `gameStationMenu`, `gameStationMenuLabel`, `gameStationGap`, `gameStationMenuEm`, `gameStationStatusLine`, `gameStationFarLine`, `gameStationStatusEm`, `gameStationBoard`, `gameStationBoardMid`, `gameStationCell`, `gameStationColumns`, `gameStationRows`, `gameStationButtonsX1`, `gameStationBits`, `gameStationChairs`, `gameStationSeats`, `gameStationLook`, `gameStationChairOut`, `gameStationChairSetback`, `displayReading`, `displayReadingFar`.
+
+## games/cards/crazy-eights-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `eightsSpread(n)` | The places a hand of 'n' cards stands at: 'eightsSpread(n)' places apart, so a hand of up to 13 stands four places apart and one of 52 at every place, centred on the rack's 52; card 'p' of the hand (0 at the seat's left) stands at 'eightsPlace(p, n)'. |
+| `eightsStart(n)` |  |
+| `eightsPlace(p, n)` | Rules read the layout from two tables indexed by the hand's count ('eightsStartFor', 'eightsSpreadFor', in crazyEightsStationState), one lookup each. |
+| `eightsKey(p, n)` | The slot card 'p' of a hand of 'n' lies at: its own layer, at its place. |
+| `eightsRackOrigin(rack)` | A rack's first place in the station's frame: its middle less half its length along the rack's own +X, which runs from the seat's left; the raised rack's lies over it and toward the seat. |
+| `eightsLiftOrigin(rack)` |  |
+| `eightsMarkers(station)` |  |
+| `eightsRackDeal(station, id, rack, origin, row, faces)` | One rack of a station: a deal of the slots in 'row', each card the face 'faces' names at its slot (cardFaceVariants), or a back for a reader 'faces' withholds from; 'origin' its first place in the station's frame. |
+| `crazyEightsStationSet(stations)` | What the world holds for every station, at its top level where its body order wants the markers: each station's racks (a hidden one and a shown one a seat, and a raised one for each chair's seat) and its markers' pool. |
+| `crazyEightsSlotsGraph()` | Every slot a body lies at in the middle of a station's glass, in the frame of the placement that put it down (a card's or a marker's, at cardStationHome), inside the world's 'state' block. |
+| `crazyEightsStationState(stations, look = gameStationLook)` | The stations' state, inside the world's 'state.world' block beside the station's deck's and the card deck's: the game at one table a station, none playing until its station shows it, the computer at WEST and EAST; the racks' slots (their piles' domain) and each station's card places in a hand (the family the racks are laid by, card 'p' keyed 'p'); each seat's racks, faces and the slot each card was last laid at, in the hidden rack, the shown one, and (read by the hand's holder alone) the faces; each chair's cursor (a place in its seat's hand), whether it stands on the stock, the pointer cell it last followed and the suit it offers while its seat names one, and the slot its raised card was last laid at; the status line's code and the code it last showed; the score lines' ink; and the markers' pool. |
+| `crazyEightsStationPaints(station, index)` | The score lines on station 'index''s glass, one along each chair's edge between its rack and the glass's edge, read from that chair, lit while the station shows Crazy Eights. |
+| `eightsScoreLine(index)` |  |
+| `crazyEightsStationCommands(stations)` | The console's commands over every station's game: a seat's play, suit, draw and pass, the next hand and a new match. |
+| `crazyEightsStationRules(game)` | The stations' own Crazy Eights rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
+
+Values: `eightsSeatNames`, `eightsSuitNames`, `eightsChairs`, `eightsRacks`, `eightsRackScale`, `eightsRackHalfTall`, `eightsRackRise`, `eightsLayer`, `eightsPlaces`, `eightsPlaceStep`, `eightsRackHalf`, `eightsLiftRise`, `eightsLiftToward`, `eightsKeys`, `eightsReach`, `eightsDiscardAt`, `eightsStockAt`, `eightsStockSlot`, `eightsMarkSlot`, `eightsAwaySlot`, `eightsLineTexts`, `eightsHoloRows`.
 
 ## games/cards/crazy-eights.puck
 
@@ -676,27 +699,37 @@ Values: `kdFields`, `kdColumns`, `kdFoundations`, `kdDown`, `kdDealTo`, `kdZones
 | `solitaireGame()` | The deck's patterns and every game's rules, once in the world, each game switched on at the tables that show it ahead of its rules, so a table's game plays the tick it is shown. |
 | `patienceCommands(stations)` | The console's lines into the tables' games, the same requests a seat makes through each game's mailbox. |
 
+## games/cards/station-deck.puck
+
+| Declaration | What it does |
+|---|---|
+| `cardStationPool(station)` | One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands. |
+| `cardStationHome(station)` | Where every card body of a station is placed: at the station's centre, just under its glass, turned with it. |
+| `cardStationLocal(x, z)` | A point of the glass in a card body's home frame: 'x' across and 'z' away on the glass. |
+| `cardStationMark(index, code)` | The mark a game's pose of the card under '$each' at station 'index' leaves in 'holodeckAt': the game's own code (under 65536) with the catalog row the station shows folded in, which a catalog of at most 16 games keeps apart. |
+| `cardStationDeck()` | The deck, once a world: its faces, its back and the two outlines as prototypes and looks, and the kit every card body wears. |
+| `cardStationOutline(name, color)` | A card's outline, four flat bars round a card lying on the glass. |
+| `cardStationCards(station, index)` | One station's cards, a holodeck pool keyed by the station's place in the list, 'index'. |
+| `cardStationState(stations)` | The cards' state, inside the world's 'state.world' block: each station's member of the family keying its card bodies by placement with their card numbers, and the holodeck pool rows, a pool a station keyed by its place in the list. |
+| `cardStationRules(games)` | The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one of 'games' (rows of its catalog), one write a station, and are released while it shows anything else. |
+
+Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardStationLayer`, `cardStationSurface`, `cardStationFaceUp`, `cardStationFaceDown`.
+
 ## games/cards/station.puck
 
 | Declaration | What it does |
 |---|---|
-| `patienceBodies(station)` | A station's bodies, in order: the cursor outline, the 52 cards and the held-run outline. |
-| `patienceDeck()` | The deck, once a world: its faces and the two outlines as prototypes and looks, and the kit every card body wears. |
-| `patienceStationPool(station)` | One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands. |
-| `patienceHome(station)` | Where every body of a station is placed: at the station's centre, just under its glass, turned with it. |
-| `patienceStationCards(station, index = 0, holodeck = true)` | One station's bodies: its cursor and held outlines, which stand always and lie inside its table's cap while no patience game is shown there, and its cards, a holodeck pool keyed by the station's place in the list, 'index' (or, with 'holodeck: false', standing always as the outlines do). |
-| `patienceOutline(name, color)` | A card's outline, four flat bars round a card. |
+| `patienceStationMarkers(station)` | One station's outlines, the cursor's and the held run's: inhabitants at a fixed count that stand always, at the station's centre under its glass like its cards (cardStationHome), lying inside its table's cap while no patience game is shown there, so a world expands this where its body order wants them. |
 | `patienceSpot(name, depth)` | A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not. |
 | `patienceStationPrototypes()` |  |
 | `patienceStationSpots(station, index)` | Each pile's outline on the glass of station 'index' (its place in the world's list): Klondike's thirteen and FreeCell's sixteen, each shown while its game is. |
-| `patienceLocal(x, z)` | A point of the glass in a card body's home frame: every body of a station is placed at the station's centre, just under the glass (patienceStationCards), so 'x' across and 'z' away on the glass lie here. |
 | `patienceSlotsGraph()` | Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's 'state' block: one graph serves every station, since a pose reads it in the posed body's own placement's frame (poseCell's 'frame: 'placement:$each''). |
-| `patienceDisplayState(stations, holodeck = true)` | The layout's state, once a world inside its 'state.world' block: the tables every station's rules read (each pile's first slot, Klondike's and FreeCell's; the deepest slot a Klondike pile's cursor reaches, its last or for the stock the 24th layer the glass draws; the top row's piles by column; the status lines), each station's fields, and each station's member of the families: its cards' numbers and its outlines' bodies keyed by placement (the poses sweep them and name each body by its key), the slot each card lies in as the glass last read it and the card each slot holds; and the cards' holodeck pool, whose 'holodeckAt' holds the slot and face each card was last posed at. |
+| `patienceDisplayState(stations)` | The layout's state, once a world inside its 'state.world' block: the tables every station's rules read (each pile's first slot, Klondike's and FreeCell's; the deepest slot a Klondike pile's cursor reaches, its last or for the stock the 24th layer the glass draws; the top row's piles by column; the status lines), each station's fields, and each station's member of the families: its outlines' bodies keyed by placement (the poses sweep them and name each body by its key), the slot each card lies in as the glass last read it and the card each slot holds. |
 | `patienceRead(game, turn, base, pile, under)` | Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile 'under' it in the same column (a Klondike column's face-down part, "" for none). |
-| `patienceSetRules(holodeck = true)` | The layout's rules, one set for every station at the world's top level, after the patience games' (solitaireGame): a rule about a station sweeps the stations' tables ('forEach: solitaireTable', '$each' the station's place in the list) and a rule about a station's cards sweeps a family ('$member' the station's place, '$each' the card), so a change at one station wakes and costs that station's bindings alone. |
+| `patienceSetRules()` | The layout's rules, one set for every station at the world's top level, after the patience games' (solitaireGame): a rule about a station sweeps the stations' tables ('forEach: solitaireTable', '$each' the station's place in the list) and a rule about a station's cards sweeps a family ('$member' the station's place, '$each' the card), so a change at one station wakes and costs that station's bindings alone. |
 | `patienceStationRules(klondike, freecell)` | The stations' own patience rules, one set for every station at the world's top level, each sweeping the stations' tables ('forEach: solitaireTable', '$each' a station's place in the list): what reads a station's chairs (the standard's gameStationRules) and writes its menu's status line. |
 
-Values: `patienceCardScale`, `patienceCardHalfWide`, `patienceCardHalfTall`, `patienceCardLayer`, `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `patienceSurface`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceFaceUp`, `patienceFaceDown`, `patienceLineTexts`, `patienceFields`.
+Values: `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceLineTexts`, `patienceFields`.
 
 ## games/chess/pieces.puck
 
@@ -739,7 +772,7 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 | `chessStationSet(stations)` | What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's pawns', which 'holodeckLook' names) and the kit every piece body moves under. |
 | `chessStationPawnLooks(stations)` |  |
 | `chessStationSquarePaints(station, index, cell)` | A square's two paints on station 'index''s glass: its fill in the station's board ink and its ring in its own. |
-| `chessStationPanels(station, index)` | The board area's panels for a station's prototype: two ranks a panel, from the board area's near edge to its far edge, so each carries 32 paints. |
+| `chessStationPaints(station, index)` | The board's paints on station 'index''s glass, and the bands of the board area its panels split at (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's 16 paints and leaves room for another game's. |
 | `chessStationPrototypes()` |  |
 | `chessStationDisplayState(stations, look = gameStationLook)` | What the world holds for the stations' boards: each station's square rings' inks (a member a station keyed by cell) and its two square inks, the inks and status lines every station's rules copy from, the creation each piece code wears (keyed by the code), and the pawns' looks. |
 | `chessStationBoard(station, index)` | Station 'index''s board: a placement at the station that anchors its chess board's grid (rules.puck's 'chessBoard<index>', which a settled piece's square is read against and a pose stands a body on), and the holodeck's 32 piece bodies, its pool keyed by the station's place. |
@@ -749,7 +782,7 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 | `chessStationHolodeck(game)` | The holodeck, one set for every station after every writer of a piece's cell (the judge, the doors, the put-down's revert and the fresh game) and ahead of rules.puck's 'chessPutSettled'. |
 | `chessStationGlass(game)` | The glass, one set for every station after the holodeck: the board's fills, the squares' rings and the status line. |
 
-Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`.
+Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationBands`.
 
 ## games/sudoku/puzzles.puck
 

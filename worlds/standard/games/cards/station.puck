@@ -174,8 +174,10 @@ template patienceSlotsGraph() {
             range(0, kCaps[z]),
             j => {
               id: $"z{z}-{j}",
-              centre: cardStationLocal(kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
-                [0, cardStationSurface + cardStationLayer * j, 0]
+              centre: cardStationLocal(
+                kSlotX[z],
+                (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)
+              ) + [0, cardStationSurface + cardStationLayer * j, 0]
             }
           )
         ),
@@ -367,11 +369,10 @@ template patienceSetRules() {
       (solitaireTable[$member] == 1) ? klondikeFaceDownOf[$member][card] : (freecellDeckOf[$member][card] ?? 0)
     )
     local slot = (
-      (solitaireTable[$member] == 1) ? klondikeSlot :
-      (down ? (fDeckBase + card % 24) : patienceSlotOf[$member][card])
+      (solitaireTable[$member] == 1) ? klondikeSlot : (down ? (fDeckBase + card % 24) : patienceSlotOf[$member][card])
     )
     local posed = cardStationMark($member, slot * 2 + down)
-    when solitaireTable[$member] != 0 and holodeckAt[$each] != posed and holodeckStands($member)
+    when solitaireTable[$member] and holodeckAt[$each] != posed and holodeckStands($member)
     mode: Level
     forEach: cardStationCardOf
     if down {

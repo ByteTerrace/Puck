@@ -64,7 +64,10 @@ template cardStationDeck() {
   }
 
   looks: concat(
-    map(stillLooks(concat(cardFaces, ["card-back"]), cardStationScale), look => look with { transition: holodeckTransition }),
+    map(
+      stillLooks(concat(cardFaces, ["card-back"]), cardStationScale),
+      look => look with { transition: holodeckTransition }
+    ),
     stillLooks(["cardStationCursor", "cardStationHeld"])
   )
 
@@ -118,12 +121,7 @@ template cardStationOutline(name, color) {
 // One station's cards, a holodeck pool keyed by the station's place in the list, `index`.
 template cardStationCards(station, index) {
   placements {
-    holodeckPool(
-      bodies: cardStationPool(station),
-      kit: "cardSlab",
-      pool: $"{index}",
-      parent: (station.parent ?? null)
-    )
+    holodeckPool(bodies: cardStationPool(station), kit: "cardSlab", pool: $"{index}", parent: (station.parent ?? null))
   }
 }
 
@@ -137,7 +135,10 @@ template cardStationState(stations) {
       $"{stations[s].id}-card{k}" = k
     }
   }
-  holodeckState(bodies: flatMap(stations, station => cardStationPool(station)), pools: map(range(0, count), s => $"{s}"))
+  holodeckState(
+    bodies: flatMap(stations, station => cardStationPool(station)),
+    pools: map(range(0, count), s => $"{s}")
+  )
 }
 
 // The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one

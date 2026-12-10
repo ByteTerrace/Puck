@@ -2357,9 +2357,10 @@ beside it.
   stated slack (`host.memory`'s native row and residual). If live blocks pin
   empty pages, give mesh payloads and the irradiance volume their own heap.
 - [high] Measure the session-residency fix on the 4070: a cold debug-world
-  boot built 55 residencies and the device pool held 15.5 GB. Boot sessions
-  cannot share the boot world's residency because `sheddingCards` withholds
-  from them (`WorldFramePresenter.AttachSharedWindow` is the sharing path).
+  boot built 55 residencies and the device pool held 15.5 GB. A boot session
+  cannot share the boot world's residency while a row its scene reads withholds
+  from it, as a hiding deal's face rows do (`WorldFramePresenter.AttachSharedWindow`
+  is the sharing path).
   Read the residency count, the pool's
   held and peak bytes and the cascade families at the spawn and in the
   painting wing.
@@ -3817,10 +3818,9 @@ Companions, beside the protocol's steps:
 Player state, beside [the hub plan](hub-and-saves.md#build-order)'s durable
 images (H7), battery saves (H8) and minimal identities:
 
-- [medium] `world.save` refuses on the debug world (it names the
-  loop-generated `sheddingRack1` as a parent, which `shedding.puck` does not
-  export), and when it succeeds it writes the world's source, so it is never
-  run as a read against a working tree.
+- [medium] `world.save` writes the world's source when it succeeds, so it is
+  never run as a read against a working tree; check that it saves a world whose
+  loop-generated placements (a deal template's racks) a module does not export.
 
 Guests seen in the look-tuning lab with a joined guest World:
 
@@ -5322,13 +5322,14 @@ geometry, the holodeck pool and the station shell are each usable alone.
 - Spider as the table's game switch (`worlds/standard/games/cards/solitaire.puck`), a third game over the deck's
   library (`deck.puck`, two decks' cards): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
-- Poker: seats, computer players and the hand judge, whose hidden hands read
-  right only through per-seat sessions.
-- The [disclosure plan](disclosure.md#the-build-order)'s four fixture games
-  stand at their own tables (`debug.go auction`, `shedding`, `deduction`,
-  `skirmish`). Owed: the windowed look, the shedding racks' card orientation,
-  physical units on the skirmish board; their language walls are
-  [state and language](state-and-language.md)'s G17.
+- Poker: seats, computer players and the hand judge, each hidden hand read by
+  whoever holds its seat's chair as Crazy Eights' station reads its hands
+  (`chairPrincipal` into the seat's audience row, the faces a deal's hidden
+  variant row).
+- The [disclosure plan](disclosure.md#the-build-order)'s three remaining fixture
+  games stand at their own tables (`debug.go auction`, `deduction`,
+  `skirmish`). Owed: the windowed look and physical units on the skirmish board;
+  their language walls are [state and language](state-and-language.md)'s G17.
 - [high, a server specialist's step] Per-seat table sessions
   ([decision](../decisions/worlds-and-federation.md#the-tables)): a screen in a
   room observes a nested destination as the room's authority

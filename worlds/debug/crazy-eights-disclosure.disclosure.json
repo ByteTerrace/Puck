@@ -1,0 +1,147 @@
+{
+  "schema": "puck.disclosure.fixture.v1",
+  "observer": "seat2",
+  "sessions": [
+    "replica",
+    "presentation",
+    "editor"
+  ],
+  "variants": [
+    {
+      "name": "dealt",
+      "steps": []
+    },
+    {
+      "name": "swapped",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state crazyEightsHeld1Of0 cells[key=42].key \"4\""
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state crazyEightsHand1Of0 cells[key=42].key \"4\""
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state crazyEightsSealedOf0 cells[key=4].key \"42\""
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state crazyEightsStockOf0 cells[key=4].key \"42\""
+        }
+      ]
+    },
+    {
+      "name": "reordered",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state crazyEightsHeld1Of0 cells [{\"key\":\"42\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"38\",\"value\":true},{\"key\":\"13\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state crazyEightsHand1Of0 cells [{\"key\":\"42\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"38\",\"value\":true},{\"key\":\"13\",\"value\":true}]"
+        }
+      ]
+    },
+    {
+      "name": "late-swap",
+      "steps": [
+        {
+          "at": 130,
+          "run": "world.row.set state crazyEightsHeld1Of0 cells[key=13].key \"0\""
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state crazyEightsHand1Of0 cells[key=13].key \"0\""
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state crazyEightsSealedOf0 cells[key=0].key \"13\""
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state crazyEightsStockOf0 cells[key=0].key \"13\""
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "at": 121,
+      "run": "world.budget"
+    },
+    {
+      "at": 121,
+      "run": "world.placements"
+    },
+    {
+      "at": 121,
+      "run": "world.state crazyEightsHand1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.state eightsFace1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.state eightsFaced1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.state crazyEightsSealedOf0"
+    },
+    {
+      "at": 121,
+      "run": "world.row state crazyEightsHand1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.projection"
+    },
+    {
+      "at": 121,
+      "run": "world.identify"
+    },
+    {
+      "at": 145,
+      "run": "world.placements"
+    },
+    {
+      "at": 145,
+      "run": "world.state eightsRack1Of0"
+    },
+    {
+      "at": 145,
+      "run": "world.budget"
+    }
+  ],
+  "fuzz": {
+    "seed": 1,
+    "lines": 64,
+    "actions": 48,
+    "from": 122,
+    "until": 148,
+    "words": [
+      "crazyEightsSealedOf0",
+      "crazyEightsStockOf0",
+      "crazyEightsHand1Of0",
+      "crazyEightsHeld1Of0",
+      "eightsFace1Of0",
+      "eightsFaced1Of0",
+      "crazyEightsAct1Of0",
+      "eightsRack1Of0",
+      "play",
+      "draw",
+      "4",
+      "13",
+      "17",
+      "42",
+      "99",
+      "true",
+      "{state.eightsFace1Of0.73}",
+      "station-eights-rack1/73"
+    ]
+  }
+}

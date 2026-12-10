@@ -171,7 +171,10 @@ function chessStationSquarePaints(station, index, cell) = [
 // The board's paints on station `index`'s glass, and the bands of the board area its panels split at
 // (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's
 // 16 paints and leaves room for another game's.
-function chessStationPaints(station, index) = flatMap(range(0, 64), cell => chessStationSquarePaints(station, index, cell))
+function chessStationPaints(station, index) = flatMap(
+  range(0, 64),
+  cell => chessStationSquarePaints(station, index, cell)
+)
 let chessStationBands = concat(
   [gameStationBoard.z0],
   map(range(1, 8), rank => (chessStationZ0 + (chessStationSquare * rank))),

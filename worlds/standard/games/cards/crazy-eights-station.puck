@@ -94,7 +94,8 @@ function eightsKey(p, n) = p * eightsPlaces + eightsPlace(p, n)
 
 // A rack's first place in the station's frame: its middle less half its length along the rack's own +X, which runs from
 // the seat's left; the raised rack's lies over it and toward the seat.
-function eightsRackOrigin(rack) = [rack.x, 0, rack.z] + rotatePoint(rotate([0, 1, 0], rack.yaw), [0 - eightsRackHalf, 0, 0])
+function eightsRackOrigin(rack) = [rack.x, 0, rack.z] +
+  rotatePoint(rotate([0, 1, 0], rack.yaw), [0 - eightsRackHalf, 0, 0])
 function eightsLiftOrigin(rack) = eightsRackOrigin(rack) + [0, eightsLiftRise, 0] + rack.seatward * eightsLiftToward
 
 // The status lines, one a code: dealing; a seat to play and the suit to follow (1 + 4 (seat - 1) + suit); SOUTH or NORTH
@@ -111,7 +112,12 @@ let eightsLineTexts = concat(
 
 // A station's two markers, a holodeck pool in rows of its own standing while the station shows Crazy Eights: the stock's
 // back and the cursor's outline, each placed where the station's cards are (cardStationHome).
-let eightsHoloRows = { live: "eightsMarkerLive", at: "eightsMarkerAt", shown: "eightsMarkerShown", since: "eightsMarkerSince" }
+let eightsHoloRows = {
+  live: "eightsMarkerLive"
+  at: "eightsMarkerAt"
+  shown: "eightsMarkerShown"
+  since: "eightsMarkerSince"
+}
 function eightsMarkers(station) = [
   {
     id: $"{station.id}-eights-stock"
@@ -229,7 +235,10 @@ template crazyEightsSlotsGraph() {
         ),
         [
           { id: "stock", centre: cardStationLocal(eightsStockAt[0], eightsStockAt[1]) + [0, cardStationSurface, 0] }
-          { id: "mark", centre: cardStationLocal(eightsStockAt[0], eightsStockAt[1]) + [0, cardStationSurface + 0.006, 0] }
+          {
+            id: "mark"
+            centre: cardStationLocal(eightsStockAt[0], eightsStockAt[1]) + [0, cardStationSurface + 0.006, 0]
+          }
           { id: "away", centre: cardStationLocal(0, 0) + [0, -0.03, 0] }
         ]
       ),
@@ -258,8 +267,8 @@ template crazyEightsStationState(stations, look = gameStationLook) {
   for s in range(1, 5) {
     pile $"eightsRack{s}Of"[count] of eightsSlots capacity(52)
     pile $"eightsShown{s}Of"[count] of eightsSlots capacity(52)
-    table $"eightsFace{s}Of"[count] as t: Int capacity(52) visibility(readersFrom: $"crazyEightsSeat{s}Of{t}") {}
-    table $"eightsShownFace{s}Of"[count]: Int capacity(52) {}
+    table $"eightsFace{s}Of"[count] as t: Int capacity(52) visibility(readersFrom: $"crazyEightsSeat{s}Of{t}")
+    table $"eightsShownFace{s}Of"[count]: Int capacity(52)
     table $"eightsLaid{s}Of"[count] capacity(52) = map(range(0, 52), p => -1)
     table $"eightsLaidShown{s}Of"[count] capacity(52) = map(range(0, 52), p => -1)
     table $"eightsFaced{s}Of"[count] as t capacity(52) visibility(readersFrom: $"crazyEightsSeat{s}Of{t}") = map(
@@ -473,10 +482,14 @@ template crazyEightsStationRules(game) {
     rule $"eights-lift-at-{chair.name}" {
       local n = count($"crazyEightsHand{chair.seat}Of"[$member])
       local lift = (
-        (gameStationChairOf[$member][chair.name] == 1 and
+        (
+          gameStationChairOf[$member][chair.name] == 1 and
           crazyEightsStage[$member] == 3 and
           eightsAtStockOf[$member][chair.name] == 0 and
-          n > 0) ? clamp(eightsCursorOf[$member][chair.name], 0, n - 1) : -1
+          n > 0
+        ) ?
+          clamp(eightsCursorOf[$member][chair.name], 0, n - 1) :
+        -1
       )
       when eightsLiftAtOf[$member][chair.seat - 1] != lift
       mode: Level
@@ -537,7 +550,9 @@ template crazyEightsStationRules(game) {
       // The card a chair's cursor raises lies at its slot in the raised rack.
       rule $"eights-lift-{s}" {
         local lift = eightsLiftAtOf[$member][s - 1]
-        local key = (crazyEightsTable[$member] == 1 and lift >= 0) ? eightsKey(lift, count($"crazyEightsHand{s}Of"[$member])) : -1
+        local key = (
+          (crazyEightsTable[$member] == 1 and lift >= 0) ? eightsKey(lift, count($"crazyEightsHand{s}Of"[$member])) : -1
+        )
         local was = eightsLiftKeyOf[$member][s - 1]
         when was != key
         mode: Level
@@ -558,7 +573,8 @@ template crazyEightsStationRules(game) {
       local p = reduce(position, $"crazyEightsHeld{s}Of"[$member])[$each]
       local key = eightsKey(p, eightsCountOf[$member][s - 1])
       local was = $"eightsFaced{s}Of"[$member][p]
-      when crazyEightsTable[$member] == 1 and (was != key or ($"eightsFace{s}Of"[$member][key] ?? -1) != cardDeck[$each])
+      when crazyEightsTable[$member] == 1 and (was != key or
+          ($"eightsFace{s}Of"[$member][key] ?? -1) != cardDeck[$each])
       mode: Level
       forEach: $"crazyEightsHeld{s}Of"
       if was >= 0 and was != key {
@@ -625,19 +641,25 @@ template crazyEightsStationRules(game) {
   }
   rule "eights-markers" {
     local stocked = count(crazyEightsStockOf[$member]) > 0
-    local marking = crazyEightsStage[$member] == 3 and ((crazyEightsTurn[$member] == 1 and
-          gameStationChairOf[$member].near == 1 and
-          eightsAtStockOf[$member].near == 1) or (crazyEightsTurn[$member] == 3 and
-          gameStationChairOf[$member].far == 1 and
-          eightsAtStockOf[$member].far == 1))
+    local marking = (
+      crazyEightsStage[$member] == 3 and
+      (
+        (crazyEightsTurn[$member] == 1 and gameStationChairOf[$member].near == 1 and eightsAtStockOf[$member].near == 1) or
+          (crazyEightsTurn[$member] == 3 and gameStationChairOf[$member].far == 1 and eightsAtStockOf[$member].far == 1)
+      )
+    )
     local slot = (
       (eightsMarkerOf[$member][$each] == 0) ? (stocked ? eightsStockSlot : eightsAwaySlot) :
       (marking ? eightsMarkSlot : eightsAwaySlot)
     )
     local posed = holodeckMark($member, slot, eightsMarkerSince)
-    when (crazyEightsTable[$member] == 1 and
-      eightsMarkerAt[$each] != posed and
-      holodeckStands($member, eightsMarkerLive, eightsMarkerAt, eightsMarkerShown, eightsMarkerSince))
+    when crazyEightsTable[$member] == 1 and eightsMarkerAt[$each] != posed and holodeckStands(
+        $member,
+        eightsMarkerLive,
+        eightsMarkerAt,
+        eightsMarkerShown,
+        eightsMarkerSince
+      )
     mode: Level
     forEach: eightsMarkerOf
     if eightsMarkerOf[$member][$each] == 0 {
@@ -650,7 +672,13 @@ template crazyEightsStationRules(game) {
         frame: `placement:$each`
       )
     } else {
-      poseCell(key: `placement:$each`, topology: eightsSlots, expression: slot, offset: [0, 0, 0], frame: `placement:$each`)
+      poseCell(
+        key: `placement:$each`,
+        topology: eightsSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        frame: `placement:$each`
+      )
     }
     eightsMarkerAt[$each] = posed
   }
@@ -669,12 +697,16 @@ template crazyEightsStationRules(game) {
       local n = count($"crazyEightsHand{s}Of"[$member])
       local along = (eightsRackHalf - chair.flip * x) / eightsPlaceStep
       local p = clamp(toInt((along - eightsStartFor[n]) / eightsSpreadFor[n] + 0.5), 0, maximum(n - 1, 0))
-      local onRack = (pointed >= 0 and
+      local onRack = (
+        pointed >= 0 and
         absolute(z - rack.z) <= eightsRackHalfTall + eightsReach and
-        absolute(x - rack.x) <= eightsRackHalf + (0.88 * eightsRackScale))
-      local onStock = (pointed >= 0 and
+        absolute(x - rack.x) <= eightsRackHalf + (0.88 * eightsRackScale)
+      )
+      local onStock = (
+        pointed >= 0 and
         absolute(x - eightsStockAt[0]) <= cardStationHalfWide + 0.02 and
-        absolute(z - eightsStockAt[1]) <= cardStationHalfTall + 0.02)
+        absolute(z - eightsStockAt[1]) <= cardStationHalfTall + 0.02
+      )
       when crazyEightsTable[$member] == 1 and pointed != eightsPointerOf[$member][chair.name]
       mode: Level
       forEach: gameStationOf
@@ -696,7 +728,7 @@ template crazyEightsStationRules(game) {
       local behind = (edges & gameStationBits.behind) != 0
       local n = count($"crazyEightsHand{s}Of"[$member])
       local atStock = eightsAtStockOf[$member][chair.name] == 1
-      when crazyEightsTable[$member] == 1 and (across != 0 or ahead or behind)
+      when crazyEightsTable[$member] == 1 and (across or ahead or behind)
       mode: Level
       forEach: gameStationOf
       if crazyEightsNaming[$member] == s {
@@ -731,14 +763,18 @@ template crazyEightsStationRules(game) {
     rule $"eights-pick-{chair.name}" {
       local picked = (gameStationEdgesOf[$member][chair.name] & pick) != 0
       local stage = crazyEightsStage[$member]
-      local spent = (count(crazyEightsStockOf[$member]) == 0 and
+      local spent = (
+        count(crazyEightsStockOf[$member]) == 0 and
         count(crazyEightsDiscardOf[$member]) <= 1 and
-        crazyEightsReshuffling[$member] == 0)
+        crazyEightsReshuffling[$member] == 0
+      )
       local capped = crazyEightsDrawLimit[$member] > 0 and crazyEightsDrawn[$member] >= crazyEightsDrawLimit[$member]
-      local drawing = (stage == 3 and
+      local drawing = (
+        stage == 3 and
         crazyEightsTurn[$member] == s and
         crazyEightsNaming[$member] == 0 and
-        eightsAtStockOf[$member][chair.name] == 1)
+        eightsAtStockOf[$member][chair.name] == 1
+      )
       when crazyEightsTable[$member] == 1 and picked
       mode: Level
       forEach: gameStationOf
@@ -811,7 +847,10 @@ template crazyEightsStationRules(game) {
     local offer = (naming == 3) ? eightsNameOf[$each].far : eightsNameOf[$each].near
     local playing = (
       (naming > 0) ? (17 + 4 * (naming == 3) + offer) :
-      ((crazyEightsReshuffling[$each] == 1) ? 25 : (1 + 4 * (crazyEightsTurn[$each] - 1) + clamp(crazyEightsSuit[$each], 0, 3)))
+      (
+        (crazyEightsReshuffling[$each] == 1) ? 25 :
+        (1 + 4 * (crazyEightsTurn[$each] - 1) + clamp(crazyEightsSuit[$each], 0, 3))
+      )
     )
     local code = (
       (crazyEightsTable[$each] != 1) ? -1 :

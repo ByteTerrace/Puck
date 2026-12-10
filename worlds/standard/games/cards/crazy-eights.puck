@@ -333,9 +333,9 @@ template crazyEightsGame(players = 4) {
     }
     rule $"crazy-eights-sort-shown-{s}" {
       forEach: crazyEightsTable
-      when crazyEightsTable[$each] == 1 and crazyEightsCounted[$each] == 1 and $"crazyEightsSortedShown{s}"[$each] != count(
-          $"crazyEightsHand{s}Of"[$each]
-        )
+      when (crazyEightsTable[$each] == 1 and
+        crazyEightsCounted[$each] == 1 and
+        $"crazyEightsSortedShown{s}"[$each] != count($"crazyEightsHand{s}Of"[$each]))
       transform sort(row: $"crazyEightsHand{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
       $"crazyEightsSortedShown{s}"[$each] = count($"crazyEightsHand{s}Of"[$each])
     }

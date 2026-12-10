@@ -844,11 +844,11 @@ case-insensitively: two files whose document names differ only in case
 
 The `documents` list holds every document that workspace authors, anywhere
 under the worlds directory. A document is named by its document name, the
-spelling an `imports[].document` uses: `games/shedding`, `puck`,
+spelling an `imports[].document` uses: `games/auction`, `puck`,
 `standard`, `shards/quilt-ne`. `sources` is the only list whose names are
 files. Each document carries its JSON (a source's compiled output, or a
 sourceless document's own bytes), and its `source` names the `sources` file
-that authors it: `games/shedding.puck`, or `shards/quilt-ne.world.json` for a
+that authors it: `games/auction.puck`, or `shards/quilt-ne.world.json` for a
 document with no `.puck` source. A composition source that declares several
 worlds authors one document for each, named beside the source by its declared
 world name (`beacons/beacons.puck` authors `beacons/north` and

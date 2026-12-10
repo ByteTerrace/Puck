@@ -1062,7 +1062,7 @@ session: it compares the content identity of the session's scene inputs
 scene reads, `WorldSceneInputs` and the rows the placements read, whether the session reads it whole
 and otherwise its image) with an operator's, and requires an observer disclosure that redacts no body.
 A row no scene reads, such as a sealed inbox, never refuses sharing; a row the scene does read, such
-as the card row the shedding table deals its faces from, does. The proof covers a range of the
+as the face row a Crazy Eights station deals a hidden hand's faces from, does. The proof covers a range of the
 authority's deliveries and closes at the first delivery that differs or when the session stops
 observing, at a cut or when a checkpoint is restored. It holds from the last record the session's stream was handed
 and from the record of the authority's own fan-out it was settled in, whose records are numbered as a spanned stream's

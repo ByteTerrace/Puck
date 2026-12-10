@@ -4,6 +4,16 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
+- **Whose view the local screen draws.** The shared screen draws the operator's view (the disclosure plan's decision 2,
+  [a recipient is anyone the authority is not](disclosure.md#2-a-recipient-is-anyone-the-authority-is-not)), so a
+  player alone at a local game station sees every Crazy Eights hand face up, the computers' included; a player joined
+  from another machine is dealt backs for every hand but their own.
+  - **The question:** should a local screen draw as its local seats see the world (for one seat, that seat's
+    disclosed view), so hidden information stays hidden from a couch player as from a remote one? Or should the
+    shared screen stay the operator's, as decided?
+  - **The lead recommends** drawing a local screen as the recipient its seats are, one seat being the common case:
+    a hidden-hand game is otherwise only playable remotely. It routes the boot client's placements through
+    `WorldStateDisclosure.PlacementProjection` for that recipient, with the operator's view kept for the operator.
 - **Exports under `use … as`.** A document import binds only what a module exports, and a module that writes no `exports` keeps every name private. A `use kit as a()` instance enforces nothing: the host can read `a.secret`, which the kit never exported ([module ownership and contracts](open-items.md#module-ownership-and-contracts)).
   - **The question:** should `use` enforce exports as imports do, with a module that writes none becoming private? Or should a module that writes no `exports` stay transparent under `use`, with only one that declares a surface getting it checked?
   - **The lead recommends** enforcing exports alike for `use` and imports, so one rule answers what a caller may depend on. Today's instances that read unexported names then name what they read in the kit's `exports`, and the refusal says which. The transparent option keeps quick inline modules frictionless, at the cost of two meanings for one module.
