@@ -193,12 +193,11 @@ public sealed partial class WorldCreationInstances {
         m_wakeAll = false;
         var volumesNeedRebuild = m_volumesDirty;
         if (m_hasAnyVolumes && (m_volumeActive.Length < m_poolCount)) {
-            m_volumeActive = new bool[m_poolCount];
-            m_volumeScale = new float[m_poolCount];
-            m_volumeHidden = new bool[]?[m_poolCount];
+            // The entries past the old length are new to the pool, so every one of them is awake and holds no volumes yet.
+            Array.Resize(array: ref m_volumeActive, newSize: m_pool.Length);
+            Array.Resize(array: ref m_volumeScale, newSize: m_pool.Length);
+            Array.Resize(array: ref m_volumeHidden, newSize: m_pool.Length);
             volumesNeedRebuild = true;
-            // The new arrays hold no registration's volumes until it is visited.
-            everything = true;
         }
         m_packVolumesChanged = false;
         m_packPoseMoved = false;

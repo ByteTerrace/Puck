@@ -51,8 +51,22 @@ public static class WorldCreationWork {
     /// <summary>Static occurrences a reconcile placed anew: those of rows it had not met, or whose compiled stamp or
     /// asset moved. A row met again with its stamp standing keeps its occurrences and counts none.</summary>
     public static WorkKind StaticCopiesRebuilt { get; } = new(name: "sdf.creations.static.copies-rebuilt", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Reconciles of every placement, body and registration, which a document delivery, another source or a
+    /// journal that cannot name the bodies owes.</summary>
+    public static WorkKind ReconcilesWhole { get; } = new(name: "sdf.creations.reconciles.whole", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Reconciles of the bodies something named alone (a body's look, cases, scale, occupant or activity, or its
+    /// forms' drawn state), which visit no placement and no other body.</summary>
+    public static WorkKind ReconcilesBodies { get; } = new(name: "sdf.creations.reconciles.bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Placement rows a reconcile visited: the static roster's and the pool's row-rooted registrations'.</summary>
+    public static WorkKind ReconciledPlacements { get; } = new(name: "sdf.creations.reconciled.placements", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Bodies a reconcile resolved the stamp of, or reconciled the forms or rigid copy of.</summary>
+    public static WorkKind ReconciledBodies { get; } = new(name: "sdf.creations.reconciled.bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Pool registrations a reconcile visited: those of the bodies and rows it reconciled, and their indexes.</summary>
+    public static WorkKind ReconciledRegistrations { get; } = new(name: "sdf.creations.reconciled.registrations", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Rigid templates (creations the rigid catalogue may copy) a reconcile visited.</summary>
+    public static WorkKind ReconciledTemplates { get; } = new(name: "sdf.creations.reconciled.templates", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Process totals; read twice to measure a window. Posed, retained and the visited share of rate-held
     /// partition visited registrations; the bodies and placements among the posed and held count in
     /// <see cref="Puck.SdfVm.SdfUpdateRateCounts"/>.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs, ReconcilesWhole, ReconcilesBodies, ReconciledPlacements, ReconciledBodies, ReconciledRegistrations, ReconciledTemplates]);
 }

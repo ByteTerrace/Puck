@@ -151,18 +151,4 @@ public sealed partial class WorldRigidAssets {
             BeginPlay(arriving: true, body: body.BodyIndex, creation: body.Creation, effect: arrive, remnant: null);
         }
     }
-    // Leaves a remnant of each body the census no longer holds whose look plays a leave effect, from its copy as the last
-    // pack wrote it, and forgets the plays begun on those bodies. Called by Reconcile before it lays the copies out again.
-    private void LeaveRetired(Func<int, bool> stays) {
-        foreach (var (body, at) in m_bodyAt) {
-            if (stays(body) || (at >= m_bodies.Count) || (at >= m_copies.Count)) { continue; }
-
-            var stamp = m_bodies[at];
-
-            _ = m_formPlays.RemoveAll(match: play => (play.Body == body));
-            if (stamp.Look.Transition?.Leave is { } leave) {
-                LeaveRemnant(body: body, creation: stamp.Creation, held: m_copies[at], leave: leave);
-            }
-        }
-    }
 }

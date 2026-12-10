@@ -163,6 +163,7 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
                 seatRouter: routes
             );
             m_client.DeliverDefinition(definition: definition, version: new WorldDocumentVersion(Activation: m_activation, Sequence: m_sequence), stream: default);
+            ClientFixtures.PrepareForms(definition: m_client.Definition);
             m_emitter = new WorldSceneEmitter(
                 animator: Pool,
                 client: m_client,
@@ -185,10 +186,13 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
         public WorldCreationInstances Pool { get; } = new();
 
         // Delivers the creation's edit the way a mutation's definition delivery reaches the client.
-        public void Edit(WorldPrototype creation) => m_client.DeliverDefinition(
-            definition: CreationDomainParentLawTests.Definition(creation: creation),
-            version: new WorldDocumentVersion(Activation: m_activation, Sequence: ++m_sequence), stream: default
-        );
+        public void Edit(WorldPrototype creation) {
+            m_client.DeliverDefinition(
+                definition: CreationDomainParentLawTests.Definition(creation: creation),
+                version: new WorldDocumentVersion(Activation: m_activation, Sequence: ++m_sequence), stream: default
+            );
+            ClientFixtures.PrepareForms(definition: m_client.Definition);
+        }
         // Runs two seconds of frames and returns the slot's furthest travel from where the first of them drew it. A
         // background composition films nothing until its first program lands, so the frames start once one is filmed.
         public float Travel(int slot) {
