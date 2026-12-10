@@ -133,10 +133,11 @@ shaft rides the rising air to the rim.
 
 ## What is open
 
-- **The Moth's wings and glide.** She plays the place in her own body ([moth/](moth/moth.puck)), pale against the
-  stone with a lamp at her hip. The wing-mantle opens as flat panels on stalks and she hangs upright under it: the
-  wings are to be a moth's (a broad forewing over a hindwing, one swept shape) and the glide a body laid forward
-  into the air.
+- **The Moth's wings and glide are not judged in a World yet.** She plays the place in her own body
+  ([moth/](moth/moth.puck)), pale against the stone in a hood with a moth's antennae, a lamp at her hip. The
+  wing-mantle ([moth/pieces.puck](moth/pieces.puck)) folds down her back as a short mantle and opens as a moth's
+  forewing over hindwing raised behind her, and her glide lays her body forward into the air; both are seen so far
+  only in still previews, without their paints or the motion between.
 - **A look critic failed the first milestone** on five things: footing that read as plaster plinths, a pastel dusk
   for a night, foreground shapes that read as holes, a Moth with nothing of a moth about her, and too little that is
   strange. The footing now wears a worn lip and drifted dust, the night is dark with stars, the foreground is spires,
