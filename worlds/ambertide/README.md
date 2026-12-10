@@ -65,34 +65,81 @@ from; other games are a benchmark for how much reads at once, never a source of 
 
 ## How it plays
 
-The seat is the Duskwing Survey, on the south-west headland; the second court, played by the world's own rules, holds
-the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gleaners, lancers, bulwarks and a kite.
+A match is a skirmish against the world's own player. The seat is the Duskwing Survey, on the south-west headland; the
+second court holds the north-east and is played by a plan written in the rules, by the same rules and costs as the
+seat. Each starts with a keep, a mill, a depot, a works, two sentinels, two gleaners, four lancers, two bulwarks, a
+kite and 400 amber. Whoever loses its keep loses the match.
 
 | Input | What it does |
 |---|---|
 | Move (left stick, WASD) | Pans the view over the shore; the view's zoom is the seat's own. |
 | Left mouse button, south face button | Picks the unit under the cursor; held and dragged, every unit of the court in the box. |
 | Right mouse button, east face button | Sends what is picked to the cell under the cursor. A unit sent onto a foe fights it. |
-| Z, X, C, F | Asks the works for a gleaner, a lancer, a bulwark or a kite, paid in amber (on the pad: the west, north and right shoulder buttons and the right trigger). |
-| V, B, then the left button | Places a sentinel or a mill on the cell under the cursor, where the frame shows green. |
+| Q (left trigger), then the right button | Advance: what is picked goes to the cell and fights what it meets on the way. |
+| G, H | Stop: what is picked lets its order go. Hold: it stands its ground, and neither chases nor gives way. |
+| T, then the left button | Sets the works' rally ground, where what it makes goes. |
+| Z, X, C, F | Asks the works for a gleaner, a lancer, a bulwark or a kite (on the pad: the west, north and right shoulder buttons and the right trigger). |
+| V, B, N, M, then the left button | Places a sentinel, a mill, a depot or a works on the cells from the cursor east and south, where the frame shows green. |
+
+The console says the same in words: `tide.match <seed> [easy|normal|hard] [seat|easy|normal|hard]` starts a fresh
+match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.rally`, `tide.make` and `tide.place`
+give the seat's orders, and `help tide` lists them.
+
+- **The match.** `tide.match` clears every row the last match wrote and stands both openings. Everything a match draws
+  (the amber drifts, the second court's opening) comes from its seed, so a seed replays the same match under the same
+  orders; seed 0 draws one. The second word picks the second court's level. The third gives the seat's court to a
+  plan as well, so two plans play a whole match against each other. For the first two minutes (the grace) no push
+  sets out and no scout flies; then the match runs until a keep falls, and everything stops where it stands.
+- **The status panel** reads the court's amber and its income over the last minute, its supply against its cap, the
+  tide, the match's clock and phase (and who won), the works' line and how far the unit in hand is, what is picked,
+  where the court was last struck, and the keys. The fog (`tideSeen1`, the cells the seat's court sees now) is in the
+  state for a view to draw.
 
 - **The tide.** The status panel names the tide's stage and counts down to the next. A cell floods when the water
   stands over its ground, so the flats close from the channels outward; a unit caught standing in the sea is hurt
   until it leaves. Shoals stand on the flats a hand or two high: the lower go under at an ordinary high water, and
   the tallest stay islands until a king tide.
-- **Amber.** The ebb leaves amber in six fields: one off each court's ramp, one on each court's own far flats, and two
-  on the flats between. A gleaner drives to the nearest, loads, and hauls it to its court's depot; the works spends
-  it.
+- **Amber.** The ebb leaves amber in six fields the shore draws from its seed: one off each court's ramp, and two pairs
+  on the pan between. A gleaner drives to its field (or the nearest amber), loads, and hauls it to its court's depot;
+  the works spends it. A gleaner that sees an armed foe near hauls home what it has. A standing keep yields a piece
+  of amber a second besides, so a court that has lost every gleaner can make another.
+- **Supply.** Each unit standing counts against its court's supply; the cap is 8 and 6 more for each mill standing, up
+  to the 20 units a court's pool holds. The works waits while supply is full, so a lost mill is a slower court.
+- **The works** makes what its line holds, in the order asked, up to five; it waits for the amber, and a unit rolls out
+  to the rally ground. Every structure a court can lose (a mill, a depot, a works, a sentinel) can be placed again on
+  clear headland at its cost, and is in use once its building time is up.
+- **Orders.** A move order goes where it is sent and ignores what it passes. An advance stops to fight whatever comes in
+  reach and goes on a moment after its last blow. A unit standing idle, or advancing, that is hurt by a foe out of its
+  reach closes on it, but no more than seven cells from where it stood before it walks back. A held unit never moves.
+  A unit on foot that the tide cuts off from the cell it is sent to stays where it is, and the panel counts it.
 - **Picking.** A picked unit shows a band in its court's mark colour round its feet, or under its belly if it flies.
-- **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it, and a kite flies.
-  Each shot is a body that flies to its mark. A court whose keep falls has lost.
+- **Fighting.** Each armed body strikes within its reach: the foe it struck last while that one is still in reach, else
+  the nearest armed foe, else the nearest foe of any kind, and never one already struck down that tick. The blow's
+  strength is one table's (`tideVersus`): each kind's damage against light units (gleaners, lancers), heavy (bulwarks),
+  air (kites) and structures. Each shot is a body that flies from the striker's layer to its mark's.
+- **Counters**, in three lines:
+  - Lancers swarm kites; kites break bulwarks, which cannot strike the air.
+  - Bulwarks crush lancers and structures; sentinels hold a ramp against light units and kites.
+  - Gleaners cannot fight, and the second court hunts them first.
 - **Flying.** A kite holds its height over everything: the sea, the scarps and every structure are nothing to it, and it
   never blocks or is blocked by a unit on the ground. Two kites never share a cell of the air, so a flight sent to one
   cell settles in a cluster about it. It is fast and fragile, and it strikes anything on the ground, a bulwark hardest,
   since a bulwark cannot strike what flies. Lancers and sentinels can, and three lancers or a sentinel bring a kite down.
-- **The second court** gathers, builds its force and raids on an ebb once it has the soldiers for it. At high water,
-  when its soldiers cannot cross, it sends its kites at the seat's gleaners and depot, and they fly home when the water
-  falls or one is badly hurt.
+- **The second court's plan** thinks a few times a second and knows only what its court has seen: every cell within six
+  of one of its entities, and where it last saw each foe (an `observe` knowledge row). It plays an opening of six
+  steps put in an order drawn from the seed (a gleaner, a mill, a sentinel, a lancer, a bulwark, a kite), then keeps
+  its gleaners up to its level's count and sends them by a minimum-cost assignment to the amber fields it can reach on
+  foot at the present tide, two to a field at most, fields on its own side of the pan first, none where it sees a foe. It raises again any structure it loses
+  after its level's delay, a mill when supply runs short, and sentinels to three at the ramp nearer a foe it sees. It
+  keeps its works busy with what counters what it has seen. When its headland is struck its soldiers at home advance
+  on the place, and walk back once it has been quiet. Once the grace and its level's tides have passed, it pushes on
+  a slack or falling tide when it has the soldiers (one fewer for each tide the match runs on, down to three) and its
+  court can walk from its rally ground to the target: the seat's gleaners it has seen, else the depot, else the keep. It breaks off when the push has lost too much of its strength or the
+  turn is called. At high water it raids with its kites at the gleaners and depot it knows of, and they fly home when
+  the water falls or one is badly hurt; between raids one kite scouts the amber fields and the seat's ramps.
+- **Levels** differ only in pace and waste (`tideLevels`): easy thinks every two seconds, keeps three gleaners, pushes
+  with ten after two tides and fights a push nearly to the last, builds no counters and never raids with kites; hard
+  thinks every half second, pushes with seven after one tide, breaks off at half strength and rebuilds at once.
 
 ## How it is built
 
@@ -101,7 +148,7 @@ Everything is `.puck`: there is no engine code for this game.
 | File | What it holds |
 |---|---|
 | `shore.puck` | The shore as one sculpted creation (headlands, ramps, channel, pools, stacks), its paint and cover, the sea as a sheet the tide's level drives, and the grid the rules play on, derived from the same landform data. |
-| `rules.puck` | The game: the tide's clock, the flow fields units follow (`boardDistance`), picking and orders, steps, harvesting, production, placing, fighting, the second court, and the status panel. |
+| `rules.puck` | The game: the match and its seed, the tide's clock, the flow fields units follow (`boardDistance`), what each court can reach on foot (a `Reach` flood), what each sees and remembers (`observe`), picking and orders, steps, harvesting and the gleaner assignment (`solveFinite`), production, supply and placing, fighting, the court plans, and the status panel. |
 | `court-units.puck`, `court-structures.puck` | The two courts' units and structures as rigged creations, with their looks' drivers reading the game's rows (`tideLoad`, `tideWork`, `tideHurt`, `tideAim`). |
 | `sheet-units.puck`, `sheet-structures.puck` | Model sheets: each look standing, moving and in the second court's livery, for judging the art alone. |
 
@@ -110,5 +157,7 @@ as it falls; a fallen unit flies apart as a wreck.
 
 ## What is open
 
-- No fog of war, minimap or sound.
-- The status panel is text; a command bar with the makes and the places as buttons is owed.
+- The fog is in the state (`tideSeen1`) but nothing draws it yet, and the minimap shows every body.
+- A push goes straight at its target by the shortest way; choosing the weaker of the seat's two ramps (fewer
+  sentinels seen) and routing through it is not built.
+- Sight is one range for every kind, counted as steps on the grid, and nothing blocks it.
