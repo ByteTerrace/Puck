@@ -819,6 +819,17 @@ the user ever has." The phone is one more perspective on the table, as
 [one world, many perspectives](#the-game) rules, and the seamless move between
 the web, the phone and the engine is the experience being built.
 
+**Both clients are first class, and the move between them is seamless both ways
+(the owner's ruling).** A player at a table in a browser and a player at a
+station in the engine each get a quality game: neither client is a reduced copy
+of the other, and each is judged on its own devices (the engine on the frame
+bars, the browser on the Pixel line). Seamless runs in both directions. A web
+player and an engine player sit at the same table and see each other's play as
+it happens, and a game moves between the clients either way: a hand begun on a
+phone continues at a gallery station, and a game begun at a station continues
+on the phone. The owner's words: "Make sure both web browser users and in-engine
+users have a quality game experience; seamless in both directions."
+
 **Stations show live games (the owner's ruling).** A station nobody is using may
 show other players' games in progress as its idle play, wherever those players
 sit, when its author wants that.
