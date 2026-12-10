@@ -79,7 +79,7 @@ hop that forwards a stream; a relay forwards every record in order or cuts the
 stream, which step 3 confirms for `WorldTravelerProjection` before it removes
 the acknowledgement. A dirty-mask design set by writes is rejected: a bit set
 by a write the recipient cannot see would shape what it is sent
-([disclosure decision 5](disclosure.md#5-a-delta-is-a-difference-of-views-owned-by-the-stream)).
+([disclosure's delta decision](../decisions/state-and-language.md#a-delta-is-a-difference-of-views-owned-by-the-stream)).
 
 ### Decision 5: what a sample holds
 

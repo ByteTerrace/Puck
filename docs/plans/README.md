@@ -47,9 +47,10 @@ Decisions: [state and language](../decisions/state-and-language.md).
   consensus and the state review.
 - [A body's state behind one write door](body-state-door.md): versioned body
   continuation sections and followers (step D5).
-- [Disclosure](disclosure.md): what a recipient may learn, the write
-  transaction and its declarations-only door (D0–D3), writable scopes
-  (D4–D7), the noninterference harness and the presentation side; its
+- [Disclosure](disclosure.md): a local screen drawing as its seats, the
+  write transaction and its declarations-only door (D0–D3), writable scopes
+  (D4–D7), the harness's remaining principals, the red team and the
+  presentation side; its
   [withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) closes what
   a revoked viewer was already shown.
 
@@ -191,9 +192,9 @@ Decisions: [UI](../decisions/ui.md),
   constructs awaiting owner review.
 - [Editor](editor.md): in-world editing, live `.puck` console expressions and
   debugger tools.
-- [The change record](change-record.md): one answer to "what changed since my
-  endpoint", rows and boxes each written at one door, and what each system
-  that kept its own answer became.
+- [The change record](change-record.md): the indirect light reading the box
+  door, an edit's reach as one function, and the authority's install narrowed
+  to what an edit changed.
 - [Construction](construction.md): building on grids and sockets, digging and
   filling terrain in play, and what an edit costs the bake, renderer and
   contact.

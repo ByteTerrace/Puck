@@ -741,7 +741,7 @@ count and sizes are functions of its own view.
 
 **Evidence.** [Replication and the wire, decision 3](../plans/replication.md#decision-3-the-transport-lane)
 and [decision 4](../plans/replication.md#decision-4-what-a-delta-is-a-difference-against),
-with the sources read for them; [disclosure, decision 5](../plans/disclosure.md#5-a-delta-is-a-difference-of-views-owned-by-the-stream).
+with the sources read for them; [disclosure's delta decision](state-and-language.md#a-delta-is-a-difference-of-views-owned-by-the-stream).
 
 ## Reading and acting across worlds
 

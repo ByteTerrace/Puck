@@ -1567,10 +1567,14 @@ resolves each reference in its own namespace (`WorldModuleExports`, the same
 - `[high]` **`use … as` does not enforce exports.** The expander
   (`WorldDocumentEmitter`, the `use` expansion) validates a module's exports
   against its declarations, strips them, and merges the instance. A host can
-  then read `a.secret`, which the kit never exported, and it validates. This
-  needs the owner's ruling before it is built: under `use`, does a module
-  that declares no `exports` stay transparent, or become private as under
-  document imports?
+  then read `a.secret`, which the kit never exported, and it validates. The
+  owner ruled one export rule for `use` and imports
+  ([decision](../decisions/state-and-language.md#the-language)).
+  - Next: a `use` instance enforces its module's exports as an import does,
+    so a module that writes no `exports` is private; every instance in
+    today's worlds that reads an unexported name gets that name added to its
+    kit's `exports`; and the refusal names each unexported name the host
+    read.
 - `[medium]` **A module parameter's contract cannot promise a readable row.**
   `Module exporting score` (`WorldModuleExports.Provides`) is satisfied by an
   export of any facet and any kind (an exported placement `score` passes),
@@ -3856,8 +3860,8 @@ decision 3a. Then the researcher brief's priorities
   read, the cut reaches the viewer in order with the content, and content
   travels with the right to show it as one value. The lease after a lost
   connection is open (the lane that next works remote observation builds it);
-  step 3's and step 6's offscreen checks
-  are not yet run, and the session cut lab stages them. Next: step 4.
+  step 3's and step 6's offscreen checks and step 5's windowed check are not
+  yet run, and the session cut lab stages them. Next: step 4.
 - [medium] The authority's population revision crosses to recipients whose
   view hides bodies (`WorldSessionSink`, `WorldPeerHost` stamp
   `Population.Revision`), leaking a bit per hidden change; a recipient is shown
@@ -3880,12 +3884,23 @@ decision 3a. Then the researcher brief's priorities
 - [medium] Player and spectator replay needs a recording of the observations
   delivered to each recipient (the disclosure lane's): verify with two seats
   that receive different hidden hands and replay only what each saw.
-- [high, D0b1 incomplete] D0b1's acquisition wall is partly built
-  ([checkpoint](disclosure.md#d0b1-implementation-checkpoint)). Unfinished:
-  migrating all preparation reads, the compiler and the evaluator onto the
-  wall, removing raw and lazy acquisition, DISC001 and the complete
-  public-surface law. The admission predicates stay until then, and D0b2 to
-  D0b4 do not start from this checkpoint.
+- [high] Hidden state is still distinguishable from absent state where the
+  door-by-door fixes and the derived write footprint stop, and a recipient
+  still cannot declare state of its own. [The disclosure plan's build order](disclosure.md#the-build-order)
+  owns the whole queue, each step with its checks and a trust-boundary
+  review: D0b1's acquisition wall, which is partly built
+  ([checkpoint](disclosure.md#d0b1-implementation-checkpoint)), then D0b2 to
+  D0b4; D0a's witnesses (H1's board and search forms among them); D0d for
+  `world.parked` and `world.hud.template`; D2 and D3; the closed scopes of
+  [decision 3a](disclosure.md#3a-a-declaration-is-judged-inside-a-scope-its-declarer-reads-whole)
+  (D4, D5 and D7, then D6 and D0c); step 6; step 0b's principals; and step
+  7's red team. What the derived footprint still reads past its declared
+  relation, including declarations a recipient below `Replica` is not
+  delivered, is listed where each checkpoint stops
+  ([write door](disclosure.md#write-door-footprint-checkpoint),
+  [bound writes](disclosure.md#bound-write-validation-checkpoint)), and a
+  write it refuses has
+  [its route back](disclosure.md#routes-back-for-the-writers-the-derived-footprint-refuses).
 - [low, D2/F12; before state-fed membership] Operator-source protection
   rejects any dependency writable through a recipient's seeded Edit/all, and
   `Allows` denies Edit/all wholesale when an operator source exists
@@ -3896,41 +3911,14 @@ decision 3a. Then the researcher brief's priorities
   list-bearing groups (`WorldGrants.Authority.cs`), so an equivalent separately
   materialized group refuses conservatively: use canonical structural
   equality, proving independent materialization and a real membership change.
-- [high] Ordinary recipient declarations still need the closed-scope and
-  acquisition-wall work of
-  [decision 3a](disclosure.md#3a-a-declaration-is-judged-inside-a-scope-its-declarer-reads-whole):
-  D0b1 owns the wall; D0b2 to D0b4 the partitioning, host preparation and
-  authority maintenance; D4, D5 and D7 build closed scopes, D6 migrates
-  private and default-tier input, then D0c switches the remaining routes, each
-  with its checks and a trust-boundary review.
-- [medium] The write footprint reads declarations a recipient below `Replica`
-  is not delivered, so a `Frames` or `Presentation` session holding Edit
-  learns a withheld declaration sits in a write's footprint.
-  [The structural write footprint](disclosure.md#the-structural-write-footprint)
-  chooses declaration entitlement for general writes and closed scopes below;
-  nothing enforces it yet.
-- [high] The write door's footprint is derived from the name registry
-  ([checkpoint](disclosure.md#write-door-footprint-checkpoint)), closing the
-  per-field leaks at the declared level, and a recipient's state write is
-  validated only as far as its rows reach
-  ([checkpoint](disclosure.md#bound-write-validation-checkpoint)). What remains
-  reads past the declared relation and only decision 3a's restricted
-  transaction closes it: whole-document validation in a recipient's document
-  write and identity-bound cell write, shared ceilings and the key table,
-  input selection, and `world.parked` and `world.hud.template` (D0d); H1's
-  board and search forms remain for D0a. A write into a row a withheld
-  declaration names is refused; its route back is an inbox a rule collects
-  ([routes back](disclosure.md#routes-back-for-the-writers-the-derived-footprint-refuses)).
-- [high] Hidden state is distinguishable from absent state at doors the
-  door-by-door fixes did not reach. [The disclosure plan](disclosure.md#the-build-order)
-  is the structural fix and owns the queue: D0b1 to D0b4 and step 6, step 0's
-  fuzzer, step 0b's principals and step 7's red-team extension.
-- [medium] The deployed debug world hands its whole document to every
-  authenticated authority (`debug.puck`, `garden.puck`, `night.puck` author a
-  `FederatedAuthority` row with domain `"*"` and `disclosure: Replica`, hidden
-  draw secrets included; inference). Decide whether a returning traveller's
-  window needs `Replica`, and narrow the row to the world's own authorities if
-  it stays.
+- [medium] The deployed worlds hand their whole disclosed document to every
+  authenticated authority: `sessionAdmissionRow` (`worlds/standard/visitors.puck`)
+  defaults to a `FederatedAuthority` row with domain `"*"` and
+  `disclosure: Replica`, and the debug, official, gallery and moon worlds use
+  it so. Draw secrets no longer travel in a replica
+  (`WorldStateDisclosure.DiscloseRow` strips `Draw.Secret`). Decide whether a
+  returning traveller's window needs `Replica`, and narrow the row to the
+  world's own authorities if it stays.
 - [medium] Bound aggregate retained bytes across worlds, guests and compiled
   modules, and give a native WAT conversion or compilation a CPU deadline or
   peak-workspace bound
@@ -4042,12 +4030,12 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
 
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
-  a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
-  the catalog count for its write key (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1499`).
+  a later, unchanged template's proof miss. `RecordPoolBinding` keys each
+  recorded binding by the catalog's count (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1525`).
   Key the binding by its authored path, span and alias, preserving the diagnostics
   for distinct template invocations that expand the same rule.
 - [low] Inserting a comment above a template and call moves both spans and makes
-  the unchanged expansion miss (`src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:1327`).
+  the unchanged expansion miss (`DocumentKeptEvaluations.Keep`, `src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:1325`).
   Use relative spans in both digests and relocate the kept entries and member
   origins on replay.
 - [medium] Cost pairs two documents cannot share (static placements against
@@ -4095,9 +4083,9 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   count position (`range(0, 3m)`), and let `puck eval` print a value with a
   unit. Check: `p12_26`-style shared lets stay linear, and every world compiles
   to the same document.
-- [medium] The authoring-time creation store `WorldPrototype`'s remarks name
-  has no implementation: build it when a creation-library step needs it, or
-  delete the remark.
+- [medium] The authoring-time import/export creation store (the CAS)
+  `WorldPrototype`'s summary names has no implementation: build it when a
+  creation-library step needs it, or delete the remark.
 - [low] The work sheet over-prices a non-literal write key (every pinned cell
   of its row in `CountWriters`) and a transfer between piles a live zone table
   picks (by the square of the piles).

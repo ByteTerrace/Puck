@@ -621,8 +621,10 @@ absent. `world.match` walks the caller's disclosed rows and dependencies through
 the same pattern evaluator; its answer cannot reveal omitted membership. The evaluation
 diagnostics (`world.rule.trace`, `world.rule.failures`, `world.search`,
 `world.decisions`, `world.responses`, `world.rules`, `world.verdicts`) print values
-the rules computed, so they answer the console alone. The local HUD is not filtered:
-it draws the one shared screen, and the world's author chooses what it shows. The
+the rules computed, so they answer the console alone. The local HUD is not filtered
+yet: it draws the operator's view of the local screen. The owner ruled that a local
+screen draws as its seats see the world, with the operator keeping the full view
+([decision](../../decisions/state-and-language.md#a-recipient-is-anyone-the-authority-is-not)). The
 [World guide](../../../src/Puck.World/README.md) covers running a world and
 scripting it through stdin.
 

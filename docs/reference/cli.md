@@ -2240,8 +2240,7 @@ drives the same non-operator principals with the same inputs in each, and
 compares what each principal received, byte for byte.
 
 The fixture is `<stem>.disclosure.json` beside the world
-(`puck.disclosure.fixture.v1`; its contract is in
-[the disclosure plan](../plans/disclosure.md)). The
+(`puck.disclosure.fixture.v1`, its contract [below](#the-disclosure-fixture)). The
 verb compiles and stages the world as `puck test` does, then runs one worker
 process holding the heavy lease, booting one headless world per variant plus the
 first variant again as the control, each through the real `Puck.World`
@@ -2267,7 +2266,13 @@ or missing, differs. Each leak names the principal, where its streams first
 part (both events, the byte offset and the JSON path inside a delivered
 document), and, as a reporting aid, every door whose own answers differ. A
 server's activation id is the one run-local nonce, named by the order it first
-appeared.
+appeared. The edit echo's connection and correlation ids are left out, not
+normalized: the in-process transport mints them before the world sees the
+submission, from one counter the observed seat shares with the variant's
+operator steps, so they count the run's inputs and carry nothing of its state.
+Operation ids are seeded per principal (`WorldOperationIds`, through the
+console's `LoopbackTransport` and the sessions' envelopes alike), so the paired
+worlds receive identical envelopes on every ingress.
 
 Exit codes are 0 when no principal can tell any variant from the first, 1 for
 a leak, and 2 for usage, a fixture or world that does not load, a world that did
@@ -2289,6 +2294,78 @@ its own thirty minutes once it starts ([waiting and
 building](#where-the-world-artifact-is-built)), so a long build queue is no
 reason to build privately; `--world-artifact` is for booting a build made
 some other way.
+
+### The disclosure fixture
+
+A fixture is a world plus a `<stem>.disclosure.json` beside it
+(`puck.disclosure.fixture.v1`, read by `WorldDisclosureFixture`);
+`worlds/debug/disclosure-probe.disclosure.json` is the worked example. A game
+fixture authors:
+
+- **A `schedule` in the world.** Its export tick ends every run of the pair; its
+  rows are the authored script for any seat (in the schedule's admitted verbs).
+  The observed seat's rows are compared; another seat's rows are inputs only,
+  identical in every world.
+- **`admission` rows for the sessions it observes.** One row per tier, its
+  `domain` the authority's name, `mode: FederatedAuthority` and an `Observe
+  all` grant; the probe names them `replica` and `presentation`. A session meant
+  to reach the write path also holds Mutate over the state section and Edit
+  over the rows under test (the probe's `writer`: `Observe all`, `Mutate
+  section:State` with an explicit `kindMask`, which an untrusted principal's
+  Mutate row requires, `Edit state:hand` and `Edit state:pile`), or its
+  writes stop at a capability denial before the policy under review. A session
+  the world does not admit leaves the run INVALID: a fixture that names it
+  claims its doors.
+- **`observer`**: the seat (`seat1`..`seat4`) whose console session is compared.
+- **`variants`**, at least two: each a `name` and operator `steps`
+  (`{ "at": <tick>, "run": "<console line>" }`, run as the operator after the
+  completed tick, as `world.at` runs a line) that author that world's hidden
+  state: another value, a hidden cell present or absent, zero, one or two hidden
+  members, or a hidden-only change later in the run. The first variant is the
+  base the others are compared with, and the verb boots it twice: the second
+  boot is the control, which must compare equal, or the run is refused as noise.
+  Variants run the same number of installs when the fixture means to isolate
+  content; a variant with one extra hidden-only install (the probe's `late`)
+  puts the install's own timing (versions, delivery count) under test. A
+  variant's setup must succeed and settle, or the run is INVALID rather than
+  judged: every step and script line is pinned before the schedule's export
+  tick; every step answers without a refusal or fault, and no operator act is
+  refused on the edit echo; and a step armed before the fuzz window's `from`
+  settles before `from`, so the probes that depend on it see the world the
+  fixture describes. A step inside the window (the probe's `late`) need only
+  settle before the export.
+- **`script`**: the observer's own lines (`{at, run}`, any verb, operator-only
+  verbs included so their refusal is compared too).
+- **`sessions`**: the authorities in-process sessions are admitted from.
+- **`fuzz`**: `seed`; `lines`, console lines the observer submits, drawn over
+  every verb the registry lets anyone run less the fixture's `exclude` and the
+  wall-time and resource verbs outside the guarantee
+  (`WorldDisclosureFixture.OutsideTheGuarantee`), each in one of the argument
+  forms its `help` text spells (`CommandRegistry.Usage`); `actions`, per
+  session, drawn over `query.state [<row>]`, `query.where <index>`,
+  `query.properties`, `set|add <row> <key> <value>`, `remove <row> <key>`,
+  `generate <row> [<key>]`, `transform <transform-json>`,
+  `act <phase-row> <sequence> <transform-json>`, `guarded <row> <key> <value>
+  <row> <key> <value>` (a write guarded by a cell expectation) and
+  `spatial <row> <key> <value> <x> <z> <x> <z>` (a write guarded by a spatial
+  read); the window `from`..`until`; `slots`, each placeholder's vocabulary by
+  the name the usage gives it (`row`, `key`, `value`, `transform-json`,
+  `phase-row`, `sequence`, `index`, `x`, `z`, `text`, `principal`, `placement`,
+  …), aimed at hidden, absent, public and other players' targets, with
+  structured payloads (transform JSON) written whole; and `words`, the loose
+  words and the vocabulary of any placeholder `slots` does not name. One draw in
+  eight of a verb with forms takes loose words instead, which reaches its parse
+  refusals. The vocabulary is the fixture's own, never read from either world.
+  `slots` is optional: a fixture without it draws every placeholder from
+  `words`.
+
+A game's pair script is its schedule plus `script`: a sealed bid placed, a card
+dealt and discarded, a whisper sent, a unit moved under fog. What a game cannot
+spell as a console line or a session action is a door the harness does not yet
+drive: a socket peer, a mounted addon, a federated traveller and an Observe
+revoked and regranted mid-run ([the disclosure plan's step 0b](../plans/disclosure.md#the-build-order)).
+Each is added as a principal of the same transcript, so a fixture written now
+gains those doors without changing.
 
 ---
 
