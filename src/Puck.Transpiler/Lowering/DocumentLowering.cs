@@ -402,7 +402,9 @@ public static partial class DocumentLowering {
                     return Refuse(code: PuckDiagnosticCodes.InvalidValue, message: $"'{ident.Name}' has no compile-time binding in scope.", scope: scope, span: ident.Span);
                 }
 
-                return JsonValue.Create(value: ident.Name);
+                // A bare word is its own text, and a backquoted name (`attach-figure`) the name it quotes, in every
+                // position, so a name the printer backquotes reads back as the name it printed.
+                return JsonValue.Create(value: (((ident.Name.Length >= 2) && (ident.Name[0] == '`') && (ident.Name[^1] == '`')) ? ident.Name[1..^1] : ident.Name));
 
             case MemberAccessExpressionNode:
                 return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
