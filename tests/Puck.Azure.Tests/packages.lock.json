@@ -200,8 +200,8 @@
       },
       "Microsoft.AspNetCore.Authentication.JwtBearer": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "iWIWAOw3TGa8OxAForwBWlkp/VCelVTYbSc633I6E8zfpjG456xOtSMGIiSEU2E6rdSfJS1vf+EySP19efab8g==",
+        "resolved": "11.0.1",
+        "contentHash": "1n4TdS4No+kiXZVdsMvHFiotNBy0AowH7udkVm8yz43S4pcQdDq9LF2vjBrCASTvcToG9avxFWvynYJ/0oXx1g==",
         "dependencies": {
           "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
         }
@@ -343,8 +343,8 @@
       },
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
+        "resolved": "11.0.1",
+        "contentHash": "FC0dFwWQH1P+oaCaHLT0pBYqzkHxEK0O7Ad1faVKx480/BFVw1t3a7q5pmWPVH/DqOsV8F+G+/BViy4oisbTAg=="
       },
       "Microsoft.Bcl.HashCode": {
         "type": "Transitive",
@@ -368,21 +368,21 @@
       },
       "Microsoft.Extensions.Caching.Hybrid": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "U1I093qKyPJpYTJ7ifgEarejzWFLNIwjeBev5ccsAhYqutLceKDeLhaLi6PgaThxV+Uoca6PaFrGCj0+ZLGxMQ==",
+        "resolved": "11.1.0",
+        "contentHash": "iqXossFtHaAlBZeLehL+9daQSw3XPe5GyqNEZ0FDqp6i+znuyUS9wQftrVEeJBosZlE6JVXrSmWp21nYSbqqew==",
         "dependencies": {
-          "Microsoft.Extensions.Caching.Memory": "11.0.0"
+          "Microsoft.Extensions.Caching.Memory": "11.0.1"
         }
       },
       "Microsoft.Extensions.Caching.Memory": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "w0nn5qRLxZC2T3sSmXj5PhrBFpGFCSFxg7E/zBi4lne0wZcZPY8of3qQDowqGobMZ3PW5qJnM1Q8fmGjL2B6Iw=="
+        "resolved": "11.0.1",
+        "contentHash": "l0+sfyZZaxfG4W+2Sg7czwF0tui9FWGGh9/PtCfS3drwZS6AOWGaD2ryykclNgf81sAxrB6lWr3/lefPcV3Mgw=="
       },
       "Microsoft.Extensions.Caching.StackExchangeRedis": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "pLOYsJmqt/jx4dbEojwnz1MsRTz8lDBceXMcKpnpjxPiOxtXUUVqw4f7aDmpJbDnCE3K5yMvnW3ZXzeFLoGmaw==",
+        "resolved": "11.0.1",
+        "contentHash": "8lXcDmsCOj+J+p/AvB5OdAi69eHh3k4+Y+V0mqkwZ5mV6YRNs1oQiRHIU6TlmF3fBG4IavYoaDBAeo9HGXAbxg==",
         "dependencies": {
           "StackExchange.Redis": "2.7.27"
         }
@@ -889,8 +889,8 @@
       },
       "System.Formats.Cbor": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "2ULEPU67LRt4YVwBnCk1OhjsJspIBzg1JlDkN2hnZm9im3fC9bSbVQorLraOIcLMlA6/8eWQG1fjTpurHkIFZw=="
+        "resolved": "11.0.1",
+        "contentHash": "8trLF3kGan4H65o4+Rim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c+UvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "Transitive",
@@ -903,8 +903,8 @@
       },
       "System.IO.Hashing": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "System.Memory.Data": {
         "type": "Transitive",
@@ -1038,6 +1038,7 @@
           "Microsoft.Azure.Functions.Worker.Extensions.Storage.Blobs": "[6.*, 7.0.0)",
           "Microsoft.Azure.Functions.Worker.OpenTelemetry": "[1.*, 2.0.0)",
           "Microsoft.Azure.StackExchangeRedis": "[3.*, 4.0.0)",
+          "Microsoft.Bcl.Cryptography": "[11.*, 12.0.0)",
           "Microsoft.Extensions.Caching.Hybrid": "[11.*, 12.0.0)",
           "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.*, 12.0.0)",
           "Microsoft.FeatureManagement": "[4.*, 5.0.0)",

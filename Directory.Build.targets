@@ -25,7 +25,7 @@
     <!-- The run-directory policy removes a directory through Puck.Confinement (iterative, link-refusing), so every project
          that compiles it references that BCL-only leaf; a project that already reaches it through another reference
          is not given the reference twice. -->
-    <ItemGroup Condition="('$(PuckKind)' == 'Test' OR '$(PuckKind)' == 'Validation' OR ('$(PuckKind)' == 'Tool' AND $(MSBuildProjectName.StartsWith('Puck.Cli')))) AND ('@(ProjectReference)' == '' OR !$([System.String]::Copy('@(ProjectReference)').Contains('Puck.Confinement.csproj')))">
+    <ItemGroup Condition="('$(PuckKind)' == 'Test' OR '$(PuckKind)' == 'Validation' OR ('$(PuckKind)' == 'Tool' AND $(MSBuildProjectName.StartsWith('Puck.Cli')))) AND '@(ProjectReference->AnyHaveMetadataValue(`Filename`, `Puck.Confinement`))' != 'true'">
         <ProjectReference Include="$(MSBuildThisFileDirectory)src/Puck.Confinement/Puck.Confinement.csproj" />
     </ItemGroup>
     <!-- Every law that needs a directory under the temporary root takes a TemporaryDirectory, whose verdict-bound
@@ -51,6 +51,12 @@
         <RunCommand Condition="'$(DOTNET_HOST_PATH)' == ''">dotnet</RunCommand>
         <RunArguments>exec &quot;$(TargetPath)&quot;</RunArguments>
     </PropertyGroup>
+    <!-- The IdentityModel token libraries, which the JWT bearer handler brings, ask only for Microsoft.Bcl.Cryptography
+         10.0.2, which carries a high-severity advisory; a project that references either takes the serviced package, and
+         a project referencing that one inherits it. -->
+    <ItemGroup Condition="'@(PackageReference->AnyHaveMetadataValue(`Identity`, `Microsoft.AspNetCore.Authentication.JwtBearer`))' == 'true' OR '@(PackageReference->AnyHaveMetadataValue(`Identity`, `Microsoft.IdentityModel.JsonWebTokens`))' == 'true' OR '@(PackageReference->AnyHaveMetadataValue(`Identity`, `Microsoft.IdentityModel.Protocols.OpenIdConnect`))' == 'true'">
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="[11.*,12.0)" />
+    </ItemGroup>
     <ItemGroup Condition="'$(PuckKind)' == 'Test'">
         <PackageReference Include="Microsoft.Testing.Extensions.HangDump" Version="[2.*, )" />
         <PackageReference Include="xunit.v3" Version="[4.*, )" />
