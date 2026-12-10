@@ -61,6 +61,7 @@ let tideUnitPalette = {
   accentLamp: "#FF4A10"
   recess: "#121110"
   mark: "#FF9A00"
+  glint: "#FFE6AE"
   soot: "#2F2926"
   scorch: "#5B534D"
 }
@@ -81,6 +82,7 @@ let tideUnitFoePalette = tideUnitPalette with {
   accentLamp: "#12B8E0"
   recess: "#0E1114"
   mark: "#19D3FF"
+  glint: "#D4FAFF"
 }
 // The wreck both courts leave: burnt metal of no court's colour, so a wreck reads as nobody's.
 let tideUnitWreckScheme = tideUnitPalette with {
@@ -109,6 +111,7 @@ let tideUnitMuzzle = 10
 let tideUnitAccentLamp = 11
 let tideUnitRecess = 12
 let tideUnitMark = 13
+let tideUnitGlint = 14
 
 // The look's lanes.
 let tideUnitHurtLane = 0
@@ -203,13 +206,15 @@ function tideUnitRows(scheme, marks = tideUnitNoMarks) = [
   tideUnitPlain(scheme.steel, roughness: 0.3, specular: 0.4, metal: 1)
   tideUnitLit(scheme.visor, 700)
   tideUnitLit(scheme.lamp, 1500)
-  { color: scheme.amber, roughness: 0.7, specular: 0.03, emissive: 1000, emissiveLane: tideUnitLoadLane }
+  { color: scheme.amber, roughness: 0.7, specular: 0.03, emissive: 2400, emissiveLane: tideUnitLoadLane }
   // A muzzle is dark metal until its unit fires: a light's colour is its surface's, so the surface is a dark shade of
   // the flash and the work lane lights it brightly.
   { color: scheme.muzzle, roughness: 0.4, emissive: 60000, emissiveLane: tideUnitWorkLane, bleed: "#000000" }
   tideUnitLit(scheme.accentLamp, 1200)
   tideUnitPlain(scheme.recess, roughness: 0.9, specular: 0.02)
   tideUnitLit(scheme.mark, 500)
+  // The hot core of a lens: near white, tinted to its court.
+  tideUnitLit(scheme.glint, 5200)
 ]
 
 // The smoke a damaged unit trails from `at` (in the creation frame): a grey column rising and widening, lit by the
@@ -233,9 +238,9 @@ function tideUnitSmoke(at, seed, width = 0.11) = {
   scatter: 0.9
   intensityLane: tideUnitSmokeLane
   ramp [
-    { density: 0, color: "#3B3734" }
-    { density: 0.5, color: "#5E5853" }
-    { density: 1, color: "#8B847D" }
+    { density: 0, color: "#3A3532" }
+    { density: 0.5, color: "#2B2725" }
+    { density: 1, color: "#1D1A19" }
   ]
 }
 // The colours of each court's flash, from its thin edge to its core.
@@ -418,8 +423,19 @@ template tideUnitPickRing(radius, rest = 0.9, rise = 1.04) {
     ]
   }
 }
-// A lens: a lit disc in a dark rim, set into the part `parent` and facing along `turn`'s up.
-template tideUnitLens(name, parent, group, at, turn, radius, lamp) {
+// A lens: a dark rim, a lit ring in the lamp's colour and a hot core, set into the part `parent` and facing along
+// `turn`'s up. A lamp that is dark until something lights it takes no core.
+template tideUnitLens(name, parent, group, at, turn, radius, lamp, core = true) {
+  if core {
+    shape Cylinder $"{name}-core" {
+      material: tideUnitGlint
+      group: group
+      parent: parent
+      position: at
+      rotation: turn
+      scale [radius * 0.5, 0.052, radius * 0.5]
+    }
+  }
   shape Cylinder $"{name}-rim" {
     material: tideUnitRecess
     group: group
@@ -435,6 +451,32 @@ template tideUnitLens(name, parent, group, at, turn, radius, lamp) {
     position: at
     rotation: turn
     scale [radius, 0.045, radius]
+  }
+}
+// A lift rotor in a duct `radius` across: a dark hub that spins on the `fan` driver, `spin` the way it turns, carrying
+// three swept blades.
+template tideUnitRotor(name, parent, group, at, radius, spin) {
+  shape Cylinder $"{name}" {
+    material: tideUnitFrame
+    group: group
+    parent: parent
+    position: at
+    scale [radius * 0.26, 0.03, radius * 0.26]
+    swings [
+      swing("fan", [0, spin, 0], 1, at) with { wave: "linear" }
+    ]
+  }
+  for (turn, i) in [0, 120, 240] {
+    shape Box $"{name}-blade-{i}" {
+      material: tideUnitAccent
+      group: group
+      parent: $"{name}"
+      position: (at + [radius * 0.56 * cosine(turn * 1deg), 0, 0 - (radius * 0.56 * sine(turn * 1deg))])
+      // Turned along its arm and a little past it, so the blades sweep.
+      rotation: rotate([0, 1, 0], turn + 18)
+      scale [radius * 0.42, 0.012, radius * 0.14]
+      rounding: 0.008
+    }
   }
 }
 // A pair of vent slots, one over the other, cut dark into the face of the part `parent`: `half` is one slot's
@@ -668,6 +710,23 @@ template tideUnitLancerShapes() {
       position [side.sx * 0.43, 1.12, 0]
       scale [0.075, 0.075, 0.075]
     }
+    // The arm: a dark upper arm from the shoulder to the elbow, and a forearm shell from it to what the hand holds.
+    shape Box $"upper-arm-{side.key}" {
+      material: tideUnitFrame
+      group: 4
+      parent: "torso"
+      position [side.sx * 0.43, 1.2, 0]
+      scale [0.05, 0.07, 0.05]
+      rounding: 0.02
+    }
+    shape Box $"forearm-{side.key}" {
+      material: tideUnitHull
+      group: 4
+      parent: "torso"
+      position [side.sx * 0.455, 1.04, -0.05]
+      scale [0.075, 0.065, 0.11]
+      rounding: 0.035
+    }
     shape Box $"pack-{side.key}" {
       material: tideUnitArmour
       group: 4
@@ -735,9 +794,9 @@ let tideUnitLancerVolumes = [
 // ---- The second court's lancer ----
 //
 // A strider: a broad six-sided pod carried between two thin legs with faceted greaves and wedge feet that stay level,
-// one great lens in its face, two long guns out from under its chin and a six-sided mast on its back. The pod turns
+// one great lens in its face, a long gun along each flank and a six-sided mast on its back. The pod turns
 // to aim.
-let tideUnitFoeLancerGunAt = [0, 0.8, -0.22]
+let tideUnitFoeLancerGunAt = [0, 0.98, -0.08]
 template tideUnitFoeLancerShapes() {
   tideUnitPickRing(0.95)
   for side in tideUnitSides {
@@ -850,7 +909,7 @@ template tideUnitFoeLancerShapes() {
     group: 5
     parent: "torso"
     position: tideUnitFoeLancerGunAt
-    scale [0.22, 0.06, 0.17]
+    scale [0.6, 0.055, 0.1]
     rounding: 0.03
     slides [
       { driver: "recoil", axis [0, 0, 1], amplitude: 0.06, wave: "sine" }
@@ -861,15 +920,15 @@ template tideUnitFoeLancerShapes() {
       material: tideUnitGunmetal
       group: 5
       parent: "lance"
-      position: (tideUnitFoeLancerGunAt + [side.sx * 0.12, 0, -0.42])
+      position: (tideUnitFoeLancerGunAt + [side.sx * 0.56, 0, -0.34])
       rotation: tideUnitAlongZ
-      scale [0.04, 0.26, 0.04]
+      scale [0.045, 0.32, 0.045]
     }
     shape Cylinder $"muzzle-{side.key}" {
       material: tideUnitMuzzle
       group: 5
       parent: "lance"
-      position: (tideUnitFoeLancerGunAt + [side.sx * 0.12, 0, -0.7])
+      position: (tideUnitFoeLancerGunAt + [side.sx * 0.56, 0, -0.68])
       rotation: tideUnitAlongZ
       scale [0.055, 0.03, 0.055]
     }
@@ -877,7 +936,8 @@ template tideUnitFoeLancerShapes() {
 }
 let tideUnitFoeLancerVolumes = [
   tideUnitSmoke([0, 1.2, 0.1], 7135)
-  tideUnitFlash("lance", [0, 0, -0.74], 7137, ramp: tideUnitFoeFlashRamp, size: 1.2)
+  tideUnitFlash("lance", [-0.56, 0, -0.72], 7137, ramp: tideUnitFoeFlashRamp)
+  tideUnitFlash("lance", [0.56, 0, -0.72], 7139, ramp: tideUnitFoeFlashRamp)
 ]
 
 // ---- The Survey's bulwark ----
@@ -1096,13 +1156,13 @@ template tideUnitFoeBulwarkShapes() {
       sides: 6
     }
     rounding: 0.04
-    position [0, 0.56, 0]
+    position [0, 0.6, 0]
     rotation: tideUnitUpright
-    scale [0.86, 0.86, 0.12]
+    scale [0.86, 0.86, 0.085]
     slides [
       { driver: "idle", axis [0, 1, 0], amplitude: 0.035, wave: "sine" }
       // Braced, it settles onto the pan.
-      { driver: "brace", axis [0, -1, 0], amplitude: 0.4, wave: "sine" }
+      { driver: "brace", axis [0, -1, 0], amplitude: 0.46, wave: "sine" }
     ]
   }
   for (turn, i) in [0, 120, 240] {
@@ -1110,7 +1170,7 @@ template tideUnitFoeBulwarkShapes() {
       $"lift-{i}",
       "hull",
       1,
-      [0.5 * sine(turn * 1deg), 0.43, 0.5 * cosine(turn * 1deg)],
+      [0.5 * sine(turn * 1deg), 0.5, 0.5 * cosine(turn * 1deg)],
       tideUnitLevel,
       0.2,
       tideUnitAccentLamp
@@ -1124,9 +1184,21 @@ template tideUnitFoeBulwarkShapes() {
       kind: "Polygon"
       sides: 6
     }
-    position [0, 0.452, 0]
+    position [0, 0.5, 0]
     rotation: tideUnitUpright
     scale [0.9, 0.9, 0.014]
+  }
+  // The light its lift throws on the pan: it stays on the ground while the hull rides over it.
+  shape Prism "lift-pool" {
+    material: tideUnitMark
+    group: 10
+    profile {
+      kind: "Polygon"
+      sides: 6
+    }
+    position [0, 0.02, 0]
+    rotation: tideUnitUpright
+    scale [0.9, 0.9, 0.012]
   }
   shape Prism "casemate" {
     material: tideUnitHull
@@ -1416,7 +1488,8 @@ template tideUnitGleanerShapes() {
       [side.sx * 0.42, 0.5, -0.83],
       tideUnitAlongZ,
       0.055,
-      tideUnitMuzzle
+      tideUnitMuzzle,
+      core: false
     )
   }
   shape Cylinder "rake" {
@@ -1587,7 +1660,8 @@ template tideUnitFoeGleanerShapes() {
       [side.sx * 0.32, 0.5, -0.535],
       tideUnitAlongZ,
       0.05,
-      tideUnitMuzzle
+      tideUnitMuzzle,
+      core: false
     )
   }
   shape Box "maw" {
@@ -1782,25 +1856,7 @@ template tideUnitKiteShapes() {
       position [side.sx * 0.78, 0.17, 0.02]
       scale [0.2, 0.02, 0.2]
     }
-    shape Box $"fan-{side.key}" {
-      material: tideUnitAccent
-      group: side.group
-      parent: "hull"
-      position [side.sx * 0.78, 0.35, 0.02]
-      scale [0.22, 0.012, 0.045]
-      rounding: 0.008
-      swings [
-        swing("fan", [0, side.sx, 0], 1, [side.sx * 0.78, 0.35, 0.02]) with { wave: "linear" }
-      ]
-    }
-    shape Box $"fan-cross-{side.key}" {
-      material: tideUnitAccent
-      group: side.group
-      parent: $"fan-{side.key}"
-      position [side.sx * 0.78, 0.35, 0.02]
-      scale [0.045, 0.012, 0.22]
-      rounding: 0.008
-    }
+    tideUnitRotor($"fan-{side.key}", "hull", side.group, [side.sx * 0.78, 0.35, 0.02], 0.23, side.sx)
   }
   shape Box "guns" {
     material: tideUnitArmour
@@ -1847,13 +1903,13 @@ let tideUnitKiteVolumes = [
 // A dart: one thick cobalt delta, its point forward and its trailing edge notched, with a six-sided ridge along its
 // back from a lens in its nose, pale steel along its leading edges, a fin standing on each tip, an engine housing
 // round the lift fan sunk in its tail, and a gun under each leading edge.
-let tideUnitFoeKiteGunAt = [0, 0.15, -0.28]
+let tideUnitFoeKiteGunAt = [0, 0.12, -0.28]
 // The delta's outline in plan after its point, as shares of its half-span and half-length; the plate turns its +Y
 // forward.
 let tideUnitFoeKiteOutline = [[0.98, -0.72], [0.34, -0.5], [0, -0.8], [-0.34, -0.5], [-0.98, -0.72], [0, 1]]
 // How far a leading edge leans off the body's length, in degrees.
 let tideUnitFoeKiteSweep = 33
-let tideUnitFoeKiteFanAt = [0, 0.385, 0.42]
+let tideUnitFoeKiteFanAt = [0, 0.41, 0.42]
 template tideUnitFoeKiteShapes() {
   tideUnitPickRing(1.1, rest: 4.4, rise: 4)
   shape Prism "hull" {
@@ -1871,7 +1927,7 @@ template tideUnitFoeKiteShapes() {
     }
     position [0, 0.24, 0.02]
     rotation: tideUnitUpright
-    scale [0.95, 0.84, 0.075]
+    scale [0.95, 0.84, 0.1]
     slides [
       { driver: "idle", axis [0, 1, 0], amplitude: 0.05, wave: "sine" }
     ]
@@ -1885,27 +1941,27 @@ template tideUnitFoeKiteShapes() {
       sides: 6
     }
     rounding: 0.02
-    position [0, 0.34, -0.14]
-    scale [0.15, 0.1, 0.5]
+    position [0, 0.37, -0.27]
+    scale [0.16, 0.11, 0.37]
   }
   shape Box "ridge-cap" {
     material: tideUnitAccent
     group: 1
     parent: "hull"
-    position [0, 0.44, -0.02]
-    scale [0.05, 0.02, 0.3]
+    position [0, 0.48, -0.2]
+    scale [0.05, 0.02, 0.22]
     rounding: 0.015
   }
   shape Box "canopy" {
     material: tideUnitVisor
     group: 1
     parent: "hull"
-    position [0, 0.41, -0.5]
+    position [0, 0.45, -0.52]
     rotation: rotate([1, 0, 0], 16)
     scale [0.08, 0.03, 0.12]
     rounding: 0.02
   }
-  tideUnitLens("eye", "hull", 1, [0, 0.33, -0.65], tideUnitAlongZ, 0.07, tideUnitLamp)
+  tideUnitLens("eye", "hull", 1, [0, 0.36, -0.65], tideUnitAlongZ, 0.07, tideUnitLamp)
   for side in tideUnitSides {
     shape Box $"edge-{side.key}" {
       material: tideUnitAccent
@@ -1914,7 +1970,7 @@ template tideUnitFoeKiteShapes() {
       position [side.sx * 0.5, 0.24, 0.043]
       rotation: rotate([0, 1, 0], side.sx * tideUnitFoeKiteSweep)
       // Proud of the plate by more than a bake cell above and below, so its lip bakes clean.
-      scale [0.055, 0.115, 0.56]
+      scale [0.055, 0.14, 0.56]
       rounding: 0.035
     }
     shape Box $"tip-{side.key}" {
@@ -1930,7 +1986,7 @@ template tideUnitFoeKiteShapes() {
       material: tideUnitMark
       group: 1
       parent: "hull"
-      position [side.sx * 0.3, 0.318, 0.2]
+      position [side.sx * 0.3, 0.343, 0.2]
       rotation: rotate([0, 1, 0], side.sx * tideUnitFoeKiteSweep)
       scale [0.012, 0.008, 0.3]
     }
@@ -1940,41 +1996,23 @@ template tideUnitFoeKiteShapes() {
     group: 1
     parent: "hull"
     position [0, 0.26, 0.42]
-    scale [0.27, 0.11, 0.27]
+    scale [0.27, 0.14, 0.27]
   }
   shape Cylinder "well" {
     material: tideUnitRecess
     group: 1
     parent: "hull"
-    position [0, 0.275, 0.42]
-    scale [0.21, 0.1, 0.21]
+    position [0, 0.29, 0.42]
+    scale [0.21, 0.115, 0.21]
   }
   shape Cylinder "lift" {
     material: tideUnitAccentLamp
     group: 1
     parent: "hull"
-    position [0, 0.145, 0.42]
+    position [0, 0.115, 0.42]
     scale [0.18, 0.02, 0.18]
   }
-  shape Box "fan" {
-    material: tideUnitAccent
-    group: 2
-    parent: "hull"
-    position: tideUnitFoeKiteFanAt
-    scale [0.19, 0.012, 0.04]
-    rounding: 0.008
-    swings [
-      swing("fan", [0, 1, 0], 1, tideUnitFoeKiteFanAt) with { wave: "linear" }
-    ]
-  }
-  shape Box "fan-cross" {
-    material: tideUnitAccent
-    group: 2
-    parent: "fan"
-    position: tideUnitFoeKiteFanAt
-    scale [0.04, 0.012, 0.19]
-    rounding: 0.008
-  }
+  tideUnitRotor("fan", "hull", 2, tideUnitFoeKiteFanAt, 0.2, 1)
   shape Box "guns" {
     material: tideUnitArmour
     group: 5
