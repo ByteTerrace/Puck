@@ -1627,20 +1627,6 @@ template tidePlacements(player = 1) {
       ) : pointInhabit(kit: "tide-structure", look: look, source: "Idle")
     }
   }
-  // The ring under each of the seat's units while it is picked: it rides the unit's body.
-  for e in filter(range(1, tideEntities + 1), e => tideCourtOf(e) == player and tideIsUnit(tideKindOf(e))) {
-    placement $"tide-ring-{e}" {
-      prototype: "tide-none"
-      position [0, 0, 0]
-      attach {
-        placement: $"tide-entity-{e}"
-        localOffset [0, 0.06, 0]
-      }
-      respond [
-        { when: state(state: tidePicked, key: $"{e}", comparison: Equal, value: 1), prototypeId: "tide-ring" }
-      ]
-    }
-  }
 }
 
 // A drift of amber: a cluster of six-sided crystals standing out of the sand, lit from within. Each shard is where it
@@ -1748,26 +1734,6 @@ template tideMarkPrototypes() {
         material: 0
         position [0, -0.5, 0]
         scale [0.004, 0.004, 0.004]
-      }
-    }
-  }
-  prototype "tide-ring" {
-    document {
-      name: "tide-ring"
-      schema: "puck.creation.v2"
-      palette [{ color: "#7CF0C8", roughness: 0.4, emissive: 220, castsShadow: false }]
-      shape Cylinder "ring" {
-        material: 0
-        group: 1
-        position [0, 0.02, 0]
-        scale [0.95, 0.02, 0.95]
-      }
-      shape Cylinder "hole" {
-        blend: Subtraction
-        material: 0
-        group: 1
-        position [0, 0.02, 0]
-        scale [0.84, 0.08, 0.84]
       }
     }
   }

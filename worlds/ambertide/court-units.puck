@@ -199,6 +199,21 @@ template tideUnitRig() {
   }
 }
 
+// The hoop a picked unit shows: a flat band in the court's mark colour `radius` out round its feet, which rests under the ground and rises over
+// the turf while the game's `tidePicked[body]` row reads 1. Every unit's drivers carry `tideUnitPickedDriver`, so a
+// world that wears these looks declares that row with the other four.
+let tideUnitPickedDriver = { name: "picked", signal: "state.tidePicked.$body", cadence: pi / 2, when ["always"] }
+template tideUnitPickRing(radius) {
+  shape Torus "pick-ring" {
+    material: tideUnitCoral
+    position [0, -0.9, 0]
+    scale [radius, 0.04, radius]
+    slides [
+      { driver: "picked", axis [0, 1, 0], amplitude: 1.26, wave: "sine" }
+    ]
+  }
+}
+
 let tideUnitAlongX = rotate([0, 0, 1], 90)
 let tideUnitAlongZ = rotate([1, 0, 0], 90)
 // A side profile (local X forward, local Y up) extruded across the unit: the prism turned so its extrusion runs along
@@ -288,6 +303,7 @@ template tideUnitGleanerAxle(i) {
 }
 
 template tideUnitGleanerShapes() {
+  tideUnitPickRing(1.25)
   for i in range(0, 3) {
     tideUnitGleanerAxle(i)
   }
@@ -764,6 +780,7 @@ function tideUnitGleanerPaints(mark) = {
 }
 
 let tideUnitGleanerDrivers = [
+  tideUnitPickedDriver
   // The wheels roll with the body's planar travel, a radian per wheel radius of it.
   { name: "roll", signal: "planarTravel", cadence: 1 / tideUnitGleanerWheelRadius, when ["always"] }
   // The drum turns about one and a half times a second while the body works, and runs down when it stops.
@@ -981,6 +998,7 @@ template tideUnitBulwarkLeg(key, sx, sz, phase, base) {
 }
 
 template tideUnitBulwarkShapes() {
+  tideUnitPickRing(1.3)
   // ---- The legs ----
   // The trot's diagonal pairs: front right with rear left, front left with rear right.
   tideUnitBulwarkLeg(key: "fr", sx: 1, sz: -1, phase: 0, base: 20)
@@ -1320,6 +1338,7 @@ template tideUnitBulwarkShapes() {
 }
 
 let tideUnitBulwarkDrivers = [
+  tideUnitPickedDriver
   // One trot cycle per `tideUnitBulwarkStride` metres of planar travel, its swings easing in as the body moves and out as it
   // stops.
   {
@@ -1523,6 +1542,7 @@ template tideUnitLancerLeg(key, s, phase, base) {
 }
 
 template tideUnitLancerShapes() {
+  tideUnitPickRing(0.85)
   // ---- The pelvis ----
   shape Superellipsoid "pelvis" {
     material: tideUnitTealDeep
@@ -1692,6 +1712,7 @@ template tideUnitLancerShapes() {
 }
 
 let tideUnitLancerDrivers = [
+  tideUnitPickedDriver
   {
     name: "gait"
     signal: "planarTravel"
@@ -1788,6 +1809,7 @@ template tideUnitKiteFan(key, s, spin) {
 }
 
 template tideUnitKiteShapes() {
+  tideUnitPickRing(1.1)
   // ---- The pod and wing ----
   shape Superellipsoid "pod" {
     material: tideUnitCream
@@ -2037,6 +2059,7 @@ template tideUnitKiteShapes() {
 }
 
 let tideUnitKiteDrivers = [
+  tideUnitPickedDriver
   // The fans turn about three times a second, always.
   { name: "fan", signal: "time", cadence: 18, when ["always"] }
   // The pod banks into a turn by its sideways acceleration and pitches by its forward one, eased by the signals' own

@@ -154,6 +154,10 @@ state {
       "1" = 0.8
       "5" = 0
     }
+    // The standing lancer is picked, so its hoop shows.
+    table tidePicked: Int {
+      "2" = 1
+    }
     table tideWork: Fixed {
       "1" = 1
       "2" = 0
