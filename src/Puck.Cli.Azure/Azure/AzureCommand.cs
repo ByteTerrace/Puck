@@ -382,18 +382,14 @@ public static partial class AzureCommand {
             ),
             value: configuration
         );
-        var browserEngine = RepositoryPaths.Resolve(relativePath: "src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot");
+        // CI's payload is copied to where this checkout's own publish writes it, where the portal's tests below read it too;
+        // without runtime artifacts, official build publishes this checkout's engine there itself (puck official engine,
+        // admitted under the heavy lease).
+        string[] engine = [];
 
-        if (runtimeArtifacts is null) {
-            await RunAsync(
-                arguments: ["restore", CliOptions.NoNodeReuse, "--disable-build-servers", "src/Puck.World.Browser", "--locked-mode"],
-                executable: "dotnet"
-            );
-            await RunAsync(
-                arguments: ["publish", CliOptions.NoNodeReuse, "--disable-build-servers", "src/Puck.World.Browser", "-c", "Release", "--no-restore"],
-                executable: "dotnet"
-            );
-        } else {
+        if (runtimeArtifacts is not null) {
+            var browserEngine = RepositoryPaths.Resolve(relativePath: OfficialEngineCommand.AppBundleRelativePath);
+
             CliFiles.CopyDirectory(
                 destination: browserEngine,
                 source: Path.Combine(
@@ -401,21 +397,23 @@ public static partial class AzureCommand {
                     path2: "browser"
                 )
             );
+            engine = ["--engine", browserEngine];
         }
         await PuckAsync(
-            "official",
-            "build",
-            "--tree",
-            Path.Combine(
-                path1: output,
-                path2: "official"
-            ),
-            "--channel",
-            "stable",
-            "--engine",
-            browserEngine,
-            "--worlds",
-            RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld)
+            [
+                "official",
+                "build",
+                "--tree",
+                Path.Combine(
+                    path1: output,
+                    path2: "official"
+                ),
+                "--channel",
+                "stable",
+                .. engine,
+                "--worlds",
+                RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld),
+            ]
         );
         await PuckAsync(
             "official",

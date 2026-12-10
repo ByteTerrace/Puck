@@ -30,8 +30,14 @@ wwwroot/main.mjs  The one entry point the studio and the Node harness both impor
 
 ```bash
 dotnet build src/Puck.World.Browser -c Release
-dotnet publish src/Puck.World.Browser -c Release
+puck official engine
 ```
+
+`puck official engine` runs `dotnet publish src/Puck.World.Browser -c Release`
+(after a locked restore, as CI's `browser.yml` does) under the heavy lease,
+admitted at the publish's measured peak: `wasm-opt` holds the whole linked
+module at once, about 15 GB of commit
+([the verb](../../docs/reference/cli.md#puck-officialthe-local-official-tree-producer)).
 
 The project uses `Microsoft.NET.Sdk.WebAssembly`, the one SDK on .NET 11 that
 lays out a bootable browser payload: it converts the trimmed assemblies to
@@ -49,7 +55,7 @@ The SDK sets the project's `browser-wasm` runtime identifier. Do not add a
 command-line `-r`: that global property reaches every referenced library and
 changes its NuGet lock graph, breaking the next ordinary desktop restore.
 
-Both commands fail on a machine whose `C_INCLUDE_PATH` environment variable
+The build and the publish fail on a machine whose `C_INCLUDE_PATH` environment variable
 names a Cosmocc toolchain's include directory: that path leaks into every
 `clang`/emscripten invocation this build shells out to and collides with
 emscripten's own libc headers (`COSMOPOLITAN_C_START_` redefinitions, `bool32`
@@ -139,7 +145,7 @@ session lives behind an opaque decimal-string handle in
 `BrowserRegistry<T>` between calls.
 
 ```csharp
-string Version();                                                          // {schemaVersion, engine, commit}
+string Version();                                                          // {schemaVersion, schemaIdentity, engine, commit}
 string Parse(string json);                                                 // {ok, document, deferred[]} | {ok:false, errors:[{path,message}], deferred[]}
 string ParseFragment(string fragmentJson, string hostJson, string alias);  // same shape as Parse, alias-stripped errors
 string Canonicalize(string json);                                          // same shape as Parse

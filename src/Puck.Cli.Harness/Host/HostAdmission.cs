@@ -49,6 +49,7 @@ public static class HostAdmission {
             HostStartKind.HeavySuite => "heavy suite",
             HostStartKind.ReproduceReplica => "test-batch replica",
             HostStartKind.OfflineBake => "offline bake",
+            HostStartKind.EnginePublish => "browser engine publish",
             _ => "step",
         };
     }

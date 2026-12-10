@@ -15,9 +15,9 @@
 // engineBoot.ts under `require.extensions['.ts']`'s CommonJS transpile. The dynamic import defers
 // that cost to an actual `'worker'`-mode boot, which only ever happens in a real browser tab
 // anyway (Node has no `Worker` global either).
-import { generatorCommit, type OfficialLoad } from "../official/officialClient";
+import { generatorCommit, schemaBundleIdentity, type OfficialLoad } from "../official/officialClient";
 import { OfficialRefusal } from "../official/verify";
-import type { WorldEngine } from "./engineTypes";
+import type { EngineVersion, WorldEngine } from "./engineTypes";
 import { bootEngineFromOfficialFiles, type FetchLike } from "./workerBoot";
 import { createInlineWorldEngine, dynamicImport, nodeFileUrl } from "./inlineHost";
 import { withLanguageServer } from "./languagePump";
@@ -35,11 +35,13 @@ export interface EngineBootOptions {
   wasmModule?: WebAssembly.Module;
 }
 
-function refuseVersionMismatch(official: OfficialLoad, version: { schemaVersion: string; commit: string }): never {
+// The commits are provenance: they say which builds disagree, and never decide whether they do.
+function refuseVersionMismatch(official: OfficialLoad, version: EngineVersion): never {
   throw new OfficialRefusal(
-    `official refusal: the booted engine reports schemaVersion '${version.schemaVersion}' commit ` +
-      `'${version.commit}', but the official manifest's build names schemaVersion ` +
-      `'${official.build.worldSchema}' and its world schema bundle was generated at commit '${generatorCommit(official)}'.`,
+    `official refusal: the booted engine reports schemaVersion '${version.schemaVersion}' and world schema identity ` +
+      `'${version.schemaIdentity ?? "(none)"}' (built at commit '${version.commit}'), but the official manifest's build ` +
+      `names schemaVersion '${official.build.worldSchema}' and its world schema bundle carries identity ` +
+      `'${schemaBundleIdentity(official) ?? "(none)"}' (generated at commit '${generatorCommit(official)}').`,
   );
 }
 
@@ -47,10 +49,11 @@ function refuseVersionMismatch(official: OfficialLoad, version: { schemaVersion:
  * Boots Puck.World.Browser from the official tree `official` names: every engine file is fetched
  * by its manifest object URL, hash-verified, and stored in the byte store before dotnet's own
  * runtime ever runs (see workerBoot.ts's `bootEngineFromOfficialFiles`). After boot, in both
- * modes, `engine.version()` must report `official.build.worldSchema` and the commit its world
- * schema bundle was generated at (`generatorCommit`) exactly — a mismatch disposes the engine and
- * throws an `OfficialRefusal` naming both. `official.build.commit` names the worlds tree the
- * manifest was built from, not an engine build, so it takes no part.
+ * modes, `engine.version()` must report `official.build.worldSchema` and the content identity of
+ * the world schema its bundle describes (`schemaBundleIdentity`, the bundle's `x-puck.identity`)
+ * exactly — a mismatch, or an engine or bundle that names no identity, disposes the engine and
+ * throws an `OfficialRefusal` naming both. Commits are provenance and take no part: two builds
+ * whose schemas agree interoperate whatever commits they were made at.
  */
 export async function bootEngineFromOfficial(official: OfficialLoad, options: EngineBootOptions): Promise<WorldEngine> {
   const engine =
@@ -62,7 +65,8 @@ export async function bootEngineFromOfficial(official: OfficialLoad, options: En
     options.signal?.throwIfAborted();
     const version = await engine.version();
     options.signal?.throwIfAborted();
-    if (version.schemaVersion !== official.build.worldSchema || version.commit !== generatorCommit(official)) {
+    const identity = schemaBundleIdentity(official);
+    if (version.schemaVersion !== official.build.worldSchema || identity === null || version.schemaIdentity !== identity) {
       refuseVersionMismatch(official, version);
     }
     return engine;

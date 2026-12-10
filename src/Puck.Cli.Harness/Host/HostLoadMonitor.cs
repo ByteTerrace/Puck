@@ -134,6 +134,14 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
     /// 14 GB resident of 20.4 GB private).</summary>
     public const double ResidentFraction = 0.7;
 
+    /// <summary>Returns the share of a kind's expected commit peak assumed privately resident until this machine has measured
+    /// it: <see cref="ResidentFraction"/>, except the engine publish's whole peak, since wasm-opt touches every page of the
+    /// module it holds and mirrors no device memory (a sampled publish took 17.4 GB of free memory as it charged its
+    /// commit).</summary>
+    /// <param name="kind">The start's profile.</param>
+    /// <returns>The share, from zero to one.</returns>
+    public static double ResidentShareOf(HostStartProfile kind) => ((kind.Kind == HostStartKind.EnginePublish) ? 1.0 : ResidentFraction);
+
     /// <summary>Gets the commit, in gigabytes, the reserve keeps unclaimed in a reading.</summary>
     /// <param name="reading">The reading, whose commit limit the reserve is a share of.</param>
     /// <returns>The reserve, or zero when none is judged or the platform reports no commit limit.</returns>
@@ -168,6 +176,10 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
     /// a gallery root grew to about 8 GB resident on a 15 GB machine). Holds are not observed into a window, so this
     /// figure, held to the machine, is what such a verb is judged by.</summary>
     public const double OfflineBakePeakGb = 10;
+    /// <summary>The commit, in gigabytes, the browser engine's ahead-of-time publish is expected to reach: its process tree's
+    /// peak is <c>wasm-opt</c> holding the whole linked module (15.4 GB of commit in one sampled publish on the lead machine)
+    /// beside the build that started it.</summary>
+    public const double EnginePublishPeakGb = 17;
     /// <summary>The commit, in gigabytes, an ordinary step (a build, a verb that boots no World) is expected to reach.</summary>
     public const double StepPeakGb = 2;
 
@@ -178,7 +190,8 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
     /// machine (<see cref="Puck.Hosting.Jobs.MemoryAccount.AuthoringMarginOf"/>), the bake being the work that sets a
     /// session's peak. That is five eighths of the machine, 10 GB of a 16 GB machine, where a World read 8 to 10 GB private,
     /// and above every profile's own figure from 32 GB up, where a 64 GB machine reads 12 to 18 GB; judging the small
-    /// machine by the large one's figure refuses a start that fits.</summary>
+    /// machine by the large one's figure refuses a start that fits. The engine publish's figure is never held: its peak is
+    /// the size of the module it optimizes, the same on every machine.</summary>
     /// <param name="kind">The start's profile: its kind, and for a windowed World whether its mesh store is cold.</param>
     /// <param name="installedRamGb">The machine's installed memory, in gigabytes, or <see langword="null"/> to judge by the
     /// profile's figure alone.</param>
@@ -191,10 +204,13 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
             { Kind: HostStartKind.HeavySuite } => HeavySuitePeakGb,
             { Kind: HostStartKind.ReproduceReplica } => ReproduceReplicaPeakGb,
             { Kind: HostStartKind.OfflineBake } => OfflineBakePeakGb,
+            { Kind: HostStartKind.EnginePublish } => EnginePublishPeakGb,
             _ => StepPeakGb,
         };
 
-        if (!((installedRamGb is { } installed) && double.IsFinite(d: installed) && (installed > 0))) { return peak; }
+        // The engine publish's peak is wasm-opt holding the linked module, whose size no machine budget changes, so a small
+        // machine's share would only admit it into an out-of-memory failure.
+        if ((kind.Kind == HostStartKind.EnginePublish) || !((installedRamGb is { } installed) && double.IsFinite(d: installed) && (installed > 0))) { return peak; }
 
         var bytes = (long)(installed * 1073741824.0);
 

@@ -62,7 +62,7 @@ function overBudgetDraftText() {
 }
 
 if (!fs.existsSync(mainMjs)) {
-  test(`native (SKIPPED: no AppBundle at ${appBundleDir} — run 'dotnet publish src/Puck.World.Browser -c Release')`, { skip: true }, () => {});
+  test(`native (SKIPPED: no AppBundle at ${appBundleDir} — run 'puck official engine')`, { skip: true }, () => {});
 } else {
   test('costs reads the shared report through the real WASM export', async () => {
     const engine = await bootEngineFromLocalBundle(appBundleDir);

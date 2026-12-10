@@ -90,7 +90,8 @@ them.
   (`mesh audit`, `mesh preview`, `mesh scene`) hold it through their work,
   sized from their selection (one creation group is a `Step`, anything more a
   `OfflineBake`, judged by its own peak, never a measured test suite's), and take `--wait` like `puck lease heavy`, defaulting to two
-  hours. None of these is wrapped by hand. A child of a process that already
+  hours. The browser engine's publish (`official engine`) holds it as an
+  `EnginePublish`, judged by its own process tree's measured peak. None of these is wrapped by hand. A child of a process that already
   holds a lease is admitted beside its parent's slot, so a run does not wait
   on itself.
 - A GPU lease does not reserve CPU or memory. Parallel headless replay workers

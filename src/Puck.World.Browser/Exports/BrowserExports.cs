@@ -35,7 +35,7 @@ public static partial class BrowserExports {
             : new BrowserCostsResult(false, null, NoSuchHandle(handle: handle))),
         info: BrowserExportsJsonContext.Default.BrowserCostsResult
     );
-    /// <summary>Returns the engine identity: <c>{"schemaVersion","engine","commit"}</c>.</summary>
+    /// <summary>Returns the engine identity: <c>{"schemaVersion","schemaIdentity","engine","commit"}</c>.</summary>
     [JSExport]
     public static string Version() => Write(
         value: BrowserEngineInfo.Describe(),
