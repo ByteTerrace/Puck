@@ -48,7 +48,6 @@ spawnPoints [
 ]
 
 overheadSeat(distance: 34, nearest: 12, farthest: 90, pitch: 0.95, fieldOfView: 0.55)
-bindingOverlays [overheadControls(actions: [])]
 
 state {
   tideLattice()
@@ -65,11 +64,13 @@ tidePlay()
 for kind in tideKinds {
   markerBody($"tide-{kind.name}", tideIsUnit(kind.code) ? "#E8735A" : "#2B7A78")
 }
-floorSlab("shore-reserve", 24, 16, [0, shoreReserve, 0])
+floorSlab("shore-reserve", shoreHalf + 4, shoreHalf + 4, [0, shoreReserve, 0])
 
 prototypes {
   shorePrototypes()
   shoreCoverPrototypes()
+  tideMarkPrototypes()
+  tideAmberPrototypes()
 }
 
 placements {
