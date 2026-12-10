@@ -319,6 +319,116 @@ public static class BoardQueries {
             rightSecondary: y.Cell
         );
     }
+    /// <summary>Writes every cell's cheapest path cost to the nearest goal, under the entry-cost model of the
+    /// <c>pathCost</c> query: a step enters a neighbour along any direction of the topology, a path costs the sum of the
+    /// entry costs of the cells it steps onto (its origin's own cost is not paid), and a cell of negative cost is never
+    /// entered. So each cell's answer is the least <c>pathCost</c> from it to any goal with <paramref name="limit"/> as
+    /// the greatest cost and the whole board as the visit budget: a goal reads 0 whatever its own cost, an impassable
+    /// cell that is no goal reads the cheapest step off it, and a cell no goal is reachable from within the limit reads
+    /// <paramref name="unreached"/>.</summary>
+    /// <remarks>One reverse multi-source Dijkstra from the goals over a binary heap, relaxing from each settled cell to
+    /// the cells that step onto it (<see cref="CompiledTopology.Predecessors"/>), so a one-way graph edge is followed
+    /// only the way it points. Each cell settles once, and every push is a goal or one incoming step, so the heap holds
+    /// at most <see cref="CompiledTopology.CellCount"/> plus <see cref="CompiledTopology.StepCount"/> entries
+    /// (<see cref="DistancesWork"/>). The distances are a function of the costs, goals and limit alone, whatever the
+    /// settle order, and use integer arithmetic only: a relaxation past the limit is skipped before it is added, so
+    /// nothing overflows.</remarks>
+    /// <param name="topology">The compiled topology.</param>
+    /// <param name="costs">The entry cost of each cell, at least <see cref="CompiledTopology.CellCount"/> values; a
+    /// negative cost is impassable.</param>
+    /// <param name="goals">The goal cells, a cell a bit (<see cref="BitWords"/>), at least
+    /// <see cref="CompiledTopology.CellWords"/> words.</param>
+    /// <param name="limit">The greatest distance written, zero or more.</param>
+    /// <param name="unreached">The value written to a cell no goal is reachable from within the limit.</param>
+    /// <param name="distances">The answer, one value per cell, at least <see cref="CompiledTopology.CellCount"/>
+    /// long.</param>
+    /// <param name="scratch">The working storage the search borrows its heap and settled marks from.</param>
+    /// <returns>How many cells reached a goal within the limit.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="topology"/> or <paramref name="scratch"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">A span is shorter than the topology needs.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> is negative.</exception>
+    public static int Distances(CompiledTopology topology, ReadOnlySpan<long> costs, ReadOnlySpan<ulong> goals, long limit, long unreached, Span<long> distances, ArenaScratch scratch) {
+        ArgumentNullException.ThrowIfNull(argument: topology);
+        ArgumentNullException.ThrowIfNull(argument: scratch);
+        ArgumentOutOfRangeException.ThrowIfNegative(value: limit);
+
+        var count = topology.CellCount;
+        var words = topology.CellWords;
+
+        if ((costs.Length < count) || (goals.Length < words) || (distances.Length < count)) {
+            throw new ArgumentException(message: $"a distance field over {count} cells needs {count} costs, {words} goal words and {count} distances");
+        }
+
+        using var heapLease = scratch.Rent<PathEntry>(length: (count + topology.StepCount));
+        using var settledLease = scratch.Rent<ulong>(length: words);
+        var heap = heapLease.Span;
+        var settled = settledLease.Span;
+        var order = default(PathEntryOrder);
+        var size = 0;
+        var reached = 0;
+        var field = distances[..count];
+
+        field.Fill(value: long.MaxValue);
+        foreach (var goal in BitWords.Members(words: goals[..words])) {
+            if (goal >= count) {
+                break;
+            }
+            field[goal] = 0L;
+            BinaryHeap.Push(count: ref size, heap: heap, item: new PathEntry(Cell: goal, Distance: 0L), order: order);
+        }
+        while (size > 0) {
+            var (distance, cell) = BinaryHeap.Pop(count: ref size, heap: heap, order: order);
+
+            if (BitWords.Contains(index: cell, words: settled) || (distance != field[cell])) {
+                continue;
+            }
+            BitWords.Add(index: cell, words: settled);
+            reached++;
+
+            // A step onto this cell pays its cost; an impassable cell is never stepped onto, and a step past the limit
+            // is never taken.
+            var cost = costs[cell];
+
+            if ((cost < 0L) || (cost > (limit - distance))) {
+                continue;
+            }
+
+            var relaxed = (distance + cost);
+
+            foreach (var origin in topology.Predecessors(cell: cell)) {
+                if ((origin >= 0) && (relaxed < field[origin]) && !BitWords.Contains(index: origin, words: settled)) {
+                    field[origin] = relaxed;
+                    BinaryHeap.Push(count: ref size, heap: heap, item: new PathEntry(Cell: origin, Distance: relaxed), order: order);
+                }
+            }
+        }
+        if (reached < count) {
+            foreach (ref var value in field) {
+                if (value == long.MaxValue) {
+                    value = unreached;
+                }
+            }
+        }
+
+        return reached;
+    }
+    /// <summary>Returns the most element operations one <see cref="Distances"/> costs, read from the topology alone: the
+    /// field's fill and final pass, the heap and settled marks it borrows, a push and a pop of every entry the heap can
+    /// hold (each a sift over at most that many entries), and two tests of every predecessor entry of every settled
+    /// cell, at most one per direction of each cell.</summary>
+    /// <param name="topology">The compiled topology.</param>
+    /// <returns>The element operations.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="topology"/> is <see langword="null"/>.</exception>
+    public static long DistancesWork(CompiledTopology topology) {
+        ArgumentNullException.ThrowIfNull(argument: topology);
+
+        var count = (long)topology.CellCount;
+        var entries = (count + topology.StepCount);
+        var sift = (System.Numerics.BitOperations.Log2(value: (ulong)Math.Max(val1: 1L, val2: entries)) + 1L);
+
+        return (((((2L * count) + entries) + (2L * topology.CellWords)) + ((2L * entries) * sift)) + (2L * (count * topology.DirectionCount)));
+    }
 
     /// <summary>Finds groups beside a filled cell that have no boundary cells, and sets their members in
     /// <paramref name="cleared"/>, a cell a bit (<see cref="BitWords"/>), so a caller reads them in ascending order

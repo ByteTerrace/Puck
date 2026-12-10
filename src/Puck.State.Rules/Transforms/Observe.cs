@@ -36,19 +36,16 @@ public static partial class ArenaTransforms {
         var visible = visibleLease.Span;
 
         if (!TrySourceBoard(
+            code: TransformRefusal.ObserveSources,
             context: in context,
             empty: out _,
             refusal: out refusal,
             rowOrdinal: observe.MaskRowOrdinal,
             topology: topology,
-            values: visible
+            values: visible,
+            verb: "observe"
         )
         ) {
-            refusal = EffectRefusal.Of(
-                code: TransformRefusal.ObserveSources,
-                reason: refusal.Reason
-            );
-
             return false;
         }
 
@@ -59,14 +56,15 @@ public static partial class ArenaTransforms {
             var values = valuesLease.Span;
 
             if (!TrySourceBoard(
+                code: TransformRefusal.ObserveSources,
                 context: in context,
                 empty: out _,
                 refusal: out refusal,
                 rowOrdinal: observe.SourceRowOrdinal,
                 topology: topology,
-                values: values
+                values: values,
+                verb: "observe"
             )) {
-                refusal = EffectRefusal.Of(code: TransformRefusal.ObserveSources, reason: refusal.Reason);
                 return false;
             }
             for (var cell = 0; (cell < topology.CellCount); cell++) {

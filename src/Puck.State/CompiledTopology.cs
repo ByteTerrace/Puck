@@ -37,6 +37,8 @@ public sealed partial class CompiledTopology {
 
     // Each direction's longest ray, measured on first use; every measurement is the same, so a race only repeats it.
     private int[]? m_longestRays;
+    // The cells stepping onto each cell, derived on first use (Predecessors).
+    private ReverseAdjacency? m_reverse;
 
     internal CompiledTopology(LatticeTopology source, TopologyKind kind, int count, int directions, int[] neighbours, int[] opposite,
         int width, int depth, int radius, TopologyWrap wrap, FixedVector3 origin, FixedQ4816 cellSize, FixedQ4816 band,
@@ -72,6 +74,7 @@ public sealed partial class CompiledTopology {
             m_names[cell] = CellName.Parse(candidate: m_keys[cell]);
         }
         CellWords = BitWords.WordsFor(members: count);
+        StepCount = (neighbours.Length - neighbours.AsSpan().Count(value: -1));
         if (directions > 0) {
             var steps = new int[directions];
             var landings = new ulong[(directions * CellWords)];
@@ -111,6 +114,10 @@ public sealed partial class CompiledTopology {
     public int CellCount { get; }
     /// <summary>Gets the number of directions at each cell.</summary>
     public int DirectionCount { get; }
+    /// <summary>Gets how many (cell, direction) slots hold a neighbour: the directed steps of the adjacency, at most
+    /// <see cref="CellCount"/> times <see cref="DirectionCount"/>, and the total length of every
+    /// <see cref="Predecessors"/> span less its -1 entries.</summary>
+    public int StepCount { get; }
     /// <summary>Gets the anchored origin <see cref="CellCentre"/> and <see cref="TryCellOf"/> resolve against, in
     /// world units: a grid or box's minimum corner, a hex's origin-cell lattice point, and the point a graph's or
     /// tiling's authored centres are relative to. The board's own axes turn about it by <see cref="Heading"/>.</summary>
@@ -489,6 +496,70 @@ public sealed partial class CompiledTopology {
         ? m_opposite[direction]
         : -1
     );
+    /// <summary>Reads the cells that step onto a cell: every cell <c>v</c> with <c>Neighbour(v, d) == cell</c> for some
+    /// direction <c>d</c>, once per such direction, in no promised order. An entry of -1 names no cell and is skipped.
+    /// Over a symmetric adjacency, where every step followed back along its <see cref="Opposite"/> returns to its
+    /// origin (every lattice kind, and a graph without one-way edges), these are the cell's own neighbours; otherwise
+    /// they come from an incoming-step table derived once, on first use, from the immutable neighbour table.</summary>
+    /// <param name="cell">The cell ordinal.</param>
+    /// <returns>The predecessors, valid for the topology's lifetime; their non-negative entries number at most
+    /// <see cref="StepCount"/> over every cell together.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell"/> is not a cell of the topology.</exception>
+    public ReadOnlySpan<int> Predecessors(int cell) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: ((uint)cell), other: ((uint)CellCount));
+
+        var reverse = (m_reverse ??= ReverseAdjacency.Of(topology: this));
+
+        return ((reverse.Starts is { } starts)
+            ? reverse.Cells.AsSpan(start: starts[cell], length: (starts[(cell + 1)] - starts[cell]))
+            : m_neighbours.AsSpan(start: (cell * DirectionCount), length: DirectionCount));
+    }
+    // The incoming steps of an asymmetric adjacency, grouped by the cell they land on (Starts[c]..Starts[c + 1] of
+    // Cells); a symmetric adjacency keeps no table (Starts null), since its neighbour rows already answer. Derived from
+    // the neighbour table alone, so a race between two first uses only derives it twice.
+    private sealed class ReverseAdjacency(int[]? starts, int[] cells) {
+        public int[]? Starts { get; } = starts;
+        public int[] Cells { get; } = cells;
+
+        public static ReverseAdjacency Of(CompiledTopology topology) {
+            var count = topology.CellCount;
+            var directions = topology.DirectionCount;
+            var neighbours = topology.m_neighbours;
+            var symmetric = true;
+
+            for (var slot = 0; (symmetric && (slot < neighbours.Length)); slot++) {
+                var neighbour = neighbours[slot];
+                var back = topology.m_opposite[(slot % directions)];
+
+                symmetric = ((neighbour < 0) || ((back >= 0) && (neighbours[((neighbour * directions) + back)] == (slot / directions))));
+            }
+            if (symmetric) {
+                return new ReverseAdjacency(cells: [], starts: null);
+            }
+
+            var starts = new int[(count + 1)];
+
+            foreach (var neighbour in neighbours) {
+                if (neighbour >= 0) {
+                    starts[(neighbour + 1)]++;
+                }
+            }
+            for (var cell = 0; (cell < count); cell++) {
+                starts[(cell + 1)] += starts[cell];
+            }
+
+            var cells = new int[starts[count]];
+            var fill = starts.AsSpan(start: 0, length: count).ToArray();
+
+            for (var slot = 0; (slot < neighbours.Length); slot++) {
+                if (neighbours[slot] >= 0) {
+                    cells[fill[neighbours[slot]]++] = (slot / directions);
+                }
+            }
+
+            return new ReverseAdjacency(cells: cells, starts: starts);
+        }
+    }
     /// <summary>Returns a precompiled canonical cell key.</summary>
     /// <param name="cell">The cell ordinal.</param>
     /// <returns>The decimal key.</returns>

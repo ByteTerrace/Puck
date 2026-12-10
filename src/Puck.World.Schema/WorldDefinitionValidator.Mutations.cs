@@ -221,6 +221,16 @@ public static partial class WorldDefinitionValidator {
                 );
 
                 break;
+            case StateTransform.BoardDistance distance:
+                names.Add(item: distance.Row.Spelling);
+                names.Add(item: distance.Cost.Spelling);
+                AddPositionSource(
+                    definition: definition,
+                    names: names,
+                    source: distance.Goals
+                );
+
+                break;
             case StateTransform.Observe or StateTransform.Transfer or StateTransform.SetRay or StateTransform.Shuffle or
                  StateTransform.Sort or StateTransform.Arrange or StateTransform.CopyRow or StateTransform.ClearEnclosed or StateTransform.Mix or
                  StateTransform.Mean or StateTransform.Nearest or StateTransform.Remember or StateTransform.SolveFinite or StateTransform.Components:

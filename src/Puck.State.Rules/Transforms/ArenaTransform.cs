@@ -76,6 +76,17 @@ public abstract record ArenaTransform {
     /// <paramref name="RightRowOrdinal"/>; <see langword="null"/> otherwise.</param>
     public sealed record BoardCombine(int RowOrdinal, BoardCombineOp Operation, int LeftRowOrdinal, int RightRowOrdinal, int Direction, int Element, long Value,
         CellSetRow? LeftSet = null, CellSetRow? RightSet = null) : ArenaTransform;
+    /// <summary>Writes into an integer board every cell's cheapest path cost to the nearest goal
+    /// (<see cref="StateTransform.BoardDistance"/>).</summary>
+    /// <param name="RowOrdinal">The integer board written.</param>
+    /// <param name="CostRowOrdinal">The integer board of entry costs.</param>
+    /// <param name="GoalsRowOrdinal">The board whose members are the goals, or <c>-1</c> when
+    /// <paramref name="GoalsSet"/> names them.</param>
+    /// <param name="Limit">The authored greatest distance, or <see cref="long.MaxValue"/> for none; the written row's
+    /// declared upper bound limits it further.</param>
+    /// <param name="Unreached">The value a cell with no goal within the limit reads.</param>
+    /// <param name="GoalsSet">The goals when they are a declared cell set; <see langword="null"/> otherwise.</param>
+    public sealed record BoardDistance(int RowOrdinal, int CostRowOrdinal, int GoalsRowOrdinal, long Limit, long Unreached, CellSetRow? GoalsSet = null) : ArenaTransform;
     /// <summary>Clears every enclosed group beside one board cell, writing the board's empty value over its
     /// members.</summary>
     /// <param name="RowOrdinal">The board's catalog ordinal.</param>

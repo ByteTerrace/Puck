@@ -111,8 +111,8 @@ analysis, scheduling, and work budgets](analysis.md) explains the budget.
 
 ## The scalar transforms
 
-There are twelve authored scalar transforms. `sort` resolves to one of two
-kernels, so the arena applies thirteen. Appending to a history ring is not a
+There are thirteen authored scalar transforms. `sort` resolves to one of two
+kernels, so the arena applies fourteen. Appending to a history ring is not a
 transform: it's the `pushState` effect, spelled `push row = value` (see
 [Rules and firing](rules.md)).
 
@@ -126,6 +126,7 @@ transform: it's the `pushState` effect, spelled `push row = value` (see
 | `components` | `transform components(members:, from:, to:, labels:, …)` | Publish the connected components of a graph keyed rows hold, each member's component and each component's sums, doing only the work its rows' changes call for. |
 | `writeSet` | `transform writeSet(…)` | Write one value into the board cells a 64-bit mask or a declared set selects. |
 | `boardCombine` | `transform boardCombine(…)` | Rewrite a board from set operations over boards and declared sets. |
+| `boardDistance` | `transform boardDistance(row:, cost:, goals:, …)` | Write every cell's cheapest path cost to the nearest goal: a flow field, an influence map or a nearest-goal field. |
 | `setRay` | `transform setRay(…)` | Write over the longest run a pattern accepts along a ray. |
 | `clearEnclosed` | `transform clearEnclosed(…)` | Clear groups of cells with no liberty in the boundary range. |
 | `pushRay` | `transform pushRay(…)` | Move a pool token and the tokens ahead of it one cell. |
@@ -519,6 +520,63 @@ set](topologies.md#read-a-declared-set).
 [Topologies and boards](topologies.md) covers membership and point-group
 elements.
 
+### boardDistance
+
+`boardDistance` writes into an `Int` board every cell's cheapest path cost to
+the nearest of a set of goal cells, in one firing. It's the whole-board form of
+the `pathCost` query: where `board(pathCost, …)` answers one origin and one
+target, one `boardDistance` firing answers every origin at once. A strategy
+game keeps one field per order and lets every unit read its own cell and step
+downhill, instead of running one search per unit per step. The same field
+serves an influence map or any "how far to the nearest X" question.
+
+```puck
+rule "march" {
+  mode: Level
+  transform boardDistance(row: field, cost: terrain, goals: rally, limit: 4000, unreached: -1)
+}
+```
+
+| Member | Needs | Meaning |
+|---|---|---|
+| `row` | required | The `Int` board written. It may be a live row (a family member the binding selects), as `boardCombine`'s `row` may. |
+| `cost` | required | An `Int` board over the same lattice holding each cell's entry cost. |
+| `goals` | required | A board whose members (cells whose value differs from its empty value) are the goals, or a declared cell set. A goal board may be a live row too. |
+| `limit` | optional | The greatest distance written, zero or more. Absent means no limit beyond the row's own upper bound. |
+| `unreached` | optional, default `-1` | What a cell reads when no goal is reachable from it within the limit. |
+
+The cost model is `pathCost`'s, so a field and a query never disagree. A step
+moves to a neighbor along any direction of the topology, a grid's diagonals
+included. A path costs the sum of the `cost` values of the cells it steps onto,
+and the cell it starts from costs nothing. A cell with a negative cost is never
+stepped onto. Each cell's value is the least `pathCost` from it to any goal,
+with the limit as `maxCost` and the whole board as the visit budget. That fixes
+the edge cases:
+
+- A goal reads 0, whatever its own cost.
+- An impassable cell that isn't a goal still reads a distance, the cheapest
+  step off it, so a piece standing on one can leave.
+- An impassable goal is never stepped onto, so its neighbors don't reach it.
+  To walk to the cells beside a blocked target, mark those cells as goals.
+- With no goals, every cell reads `unreached`.
+
+The row's declared upper bound limits the field as `limit` does: a distance the
+row can't hold reads `unreached` rather than being clamped. Every row the
+transform can write must admit 0 and the `unreached` value, and `unreached`
+must be negative or greater than every distance written. So the default `-1`
+needs a row whose bounds start at `-1` or lower, and a positive `unreached`
+needs a `limit` below the row's upper bound. The compiler refuses any other
+combination with `EffectKindInadmissible`.
+
+The search is one multi-source Dijkstra run backwards from the goals over a
+binary heap (`BoardQueries.Distances`), so each cell settles once. On a graph
+with one-way edges the search follows each edge only the way it points
+(`CompiledTopology.Predecessors`). The firing compares the field with the row
+and writes, journals and wakes readers only for the cells whose value changes.
+Its price comes from the topology alone (`BoardQueries.DistancesWork`): the
+cells, the steps between them, a heap push and pop for every entry the heap can
+hold, and a store of every cell.
+
 ### setRay
 
 `setRay` walks outward from an origin cell along one direction, excluding the
@@ -754,6 +812,7 @@ Each group of kernel refusals belongs to one transform:
 | `sort` | `SortZoneShape`, `SortZoneAttribute`, `SortKeyedShape` |
 | `writeSet` | `WriteSetBoard`, `WriteSetSource`, `WriteSetValueInadmissible` |
 | `boardCombine` | `BoardCombineBoard`, `BoardCombineOperands` |
+| `boardDistance` | `BoardDistanceBoard`, `BoardDistanceOperands` |
 | `arrange` | `ArrangeShape`, `ArrangeRankSource`, `ArrangeRankRange` |
 | `copyRow` | `CopyRowShape` |
 | `components` | `ComponentsPublication` |
@@ -819,4 +878,4 @@ codes of `Puck.State` instead of `TransformRefusal`.
 - [Generators and draw sites](generators.md): declare the stream draw a shuffle
   or random transfer consumes.
 - [Topologies and boards](topologies.md): understand the boards that `writeSet`,
-  `boardCombine`, `setRay`, and `clearEnclosed` rewrite.
+  `boardCombine`, `boardDistance`, `setRay`, and `clearEnclosed` rewrite.

@@ -8238,6 +8238,46 @@
       "additionalProperties": false,
       "title": "StateTransformBoardCombine"
     },
+    "StateTransformBoardDistance": {
+      "description": "Writes into an integer board every cell\u0027s cheapest path cost to the nearest goal, in one journaled mutation: the whole-board answer the pathCost board query gives for one origin and one target, for a flow field, an influence map or a nearest-goal field every unit reads a cell at a time. A path steps to a neighbour along any direction of the topology and costs the sum of the Cost values of the cells it steps onto; a cell of negative cost is never stepped onto. A goal reads 0 whatever its own cost, an impassable cell that is no goal reads the cheapest step off it, and a cell from which no goal is reachable within the limit reads Unreached. Only cells whose value changes are written.",
+      "properties": {
+        "$type": {
+          "const": "boardDistance"
+        },
+        "row": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The integer board written. Its declared upper bound limits the distances it holds as Limit does, and it admits 0 and Unreached."
+        },
+        "cost": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The integer board of entry costs, over the same topology."
+        },
+        "goals": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The goals: the members of a board over the same topology (cells whose value differs from that board\u0027s empty value), or a declared cell set."
+        },
+        "limit": {
+          "description": "The greatest distance written, zero or more; absent for none beyond the row\u0027s upper bound.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "unreached": {
+          "description": "The value a cell with no goal within the limit reads: negative, or greater than the greatest distance written, so no distance reads as it.",
+          "type": "integer",
+          "default": -1
+        }
+      },
+      "required": [
+        "row",
+        "cost",
+        "goals"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformBoardDistance"
+    },
     "StateTransformArrange": {
       "description": "Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell \u2014 the inverse of $reduce:arrangementRank: rank 0 is the token domain\u0027s own order, and a rank at or past k! refuses.",
       "properties": {
@@ -8656,6 +8696,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformBoardCombine"
+        },
+        {
+          "$ref": "#/$defs/StateTransformBoardDistance"
         },
         {
           "$ref": "#/$defs/StateTransformArrange"

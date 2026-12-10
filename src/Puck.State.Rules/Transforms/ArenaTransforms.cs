@@ -46,6 +46,13 @@ public static partial class ArenaTransforms {
             moved: out moved,
             refusal: out refusal
         ),
+            ArenaTransform.BoardDistance distance => TryBoardDistance(
+            binding: in binding,
+            context: in context,
+            distance: distance,
+            moved: out moved,
+            refusal: out refusal
+        ),
             ArenaTransform.ClearEnclosed enclosed => TryClearEnclosed(
             binding: in binding,
             context: in context,

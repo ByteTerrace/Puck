@@ -59,6 +59,7 @@ public enum BoardCombineOp : byte {
 [JsonDerivedType(typeof(StateTransform.SolveFinite), "solveFinite")]
 [JsonDerivedType(typeof(StateTransform.WriteSet), "writeSet")]
 [JsonDerivedType(typeof(StateTransform.BoardCombine), "boardCombine")]
+[JsonDerivedType(typeof(StateTransform.BoardDistance), "boardDistance")]
 [JsonDerivedType(typeof(StateTransform.Arrange), "arrange")]
 [JsonDerivedType(typeof(StateTransform.CopyRow), "copyRow")]
 [JsonDerivedType(typeof(StateTransform.Components), "components")]
@@ -330,6 +331,35 @@ public abstract record StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             reads: [.. Named(name: Left?.Spelling), .. Named(name: Right?.Spelling)],
+            writes: [Row.Spelling]
+        );
+    }
+    /// <summary>Writes into an integer board every cell's cheapest path cost to the nearest goal, in one journaled
+    /// mutation: the whole-board answer the <c>pathCost</c> board query gives for one origin and one target, for a
+    /// flow field, an influence map or a nearest-goal field every unit reads a cell at a time. A path steps to a
+    /// neighbour along any direction of the topology and costs the sum of the <see cref="Cost"/> values of the cells
+    /// it steps onto; a cell of negative cost is never stepped onto. A goal reads 0 whatever its own cost, an
+    /// impassable cell that is no goal reads the cheapest step off it, and a cell from which no goal is reachable within
+    /// the limit reads <see cref="Unreached"/>. Only cells whose value changes are written.</summary>
+    /// <param name="Row">The integer board written. Its declared upper bound limits the distances it holds as
+    /// <see cref="Limit"/> does, and it admits 0 and <see cref="Unreached"/>.</param>
+    /// <param name="Cost">The integer board of entry costs, over the same topology.</param>
+    /// <param name="Goals">The goals: the members of a board over the same topology (cells whose value differs from
+    /// that board's empty value), or a declared cell set.</param>
+    /// <param name="Limit">The greatest distance written, zero or more; absent for none beyond the row's upper
+    /// bound.</param>
+    /// <param name="Unreached">The value a cell with no goal within the limit reads: negative, or greater than the
+    /// greatest distance written, so no distance reads as it.</param>
+    public sealed record BoardDistance(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Row,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef Cost,
+        [property: DocumentName(WorldNameKind.Positions, WorldNameRole.Names)] StateChannelRef Goals,
+        long? Limit = null,
+        long Unreached = -1
+    ) : StateTransform {
+        /// <inheritdoc/>
+        public override IReadOnlyList<StateSubject> Subjects() => Addressing(
+            reads: [Cost.Spelling, Goals.Spelling],
             writes: [Row.Spelling]
         );
     }
