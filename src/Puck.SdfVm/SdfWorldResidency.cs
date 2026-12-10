@@ -799,7 +799,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_pack != PackStage.None) { return false; }
         // The ledger publishes an upload once a frame finds its fence signaled, standing frames included, so the one
         // upload a still view renders from is read back even though no later upload follows it.
+        Span<long> marks = stackalloc long[(BeginPackSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_work.Poll();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!PrepareTables(context: in context, device: out var device, frame: out var frame)) {
             m_renders = false;
             // A preparation that finds the residency standing parked builds nothing and settles nothing, so a render the
@@ -807,11 +811,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
             if (!StandsParked) { m_pack = PackStage.Ran; }
             return false;
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_packExchanged = MeshPathBake.ExchangeAhead(m_tables!, m_meshDresser);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_packExchanged) {
             MeshPathBake.JoinDemandMeasure();
             DressCaptured(frame);
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_packDevice = device;
         m_packFrame = frame;
         m_packContext = context;
@@ -819,8 +826,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // Before any view of the frame binds the World set: shared lighting reduced from a withdrawn source binds neutral.
         m_tables.SettleLightingPublications(latch: (context.Latch.IsLatched ? context.Latch : DeliveryLatch.Capture()));
         m_pack = PackStage.Begun;
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: BeginPackSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long begin");
         return true;
     }
+
+    // The steps a long preparation's diagnostic line names, in the order BeginPack runs them: publishing the uploads
+    // whose fences signaled, preparing the tables (a changed program's upload among it), exchanging the products that
+    // wait ahead of the draws, dressing again after an exchange, and settling the lighting publications.
+    private static readonly string[] BeginPackSteps = ["poll", "tables", "exchange", "dress", "settle"];
     /// <summary>Packs the frame <see cref="BeginPack"/> left into the tables and stages its meshes, shading, lighting
     /// and exposure. It runs on one thread, which need not be the frame thread, and touches only the residency's own
     /// state. A pack already running beside the frame thread (<see cref="PackAhead"/>) is joined instead.</summary>
