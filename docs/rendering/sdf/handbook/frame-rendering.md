@@ -662,6 +662,33 @@ but a disc.
   front draws nothing. Its streak ends at the landing, and the burst leaves
   along the normal of the pixel's visibility record. A landing no view can
   see throws no burst anyone could see.
+- A particle's place is exact. Its speed is the emitter's plus one of 256
+  steps of its spread, so after `n` whole crossings of its cell and a share
+  `φ` of one more it stands at `home + (n + φ)(1 + m/256)` cells, with `n`
+  known only modulo 65,536; the host integrates the drift at the presented
+  tick with `PresentedTick.Integrate`, whose rounding does not grow with the
+  run. Each crossing of the emitter's fastest axis takes a new place on the
+  other two. With no emitter nothing is drawn, and an emitter's defaults are
+  a white unlit disc of one unit that does not move. A view's budget is shared
+  out by need: an emitter that wants no more than an even share of what is
+  left takes what it wants and the rest split the remainder, and one held to
+  less keeps its density in a smaller cell or, anchored, keeps its cell at a
+  lower density.
+- Behind glass the particle light has two layers a texel: what is seen
+  directly, and what lies behind the glass the pixel shows. A step past the
+  distance where the pixel's glass starts adds into the second. The glass
+  pass writes, for every pixel it shades, where its glass starts along the
+  ray, where its refraction sends the ray, how wide its frost blurs and what
+  share it passes (`sdfGlassThroughPack`, two words a pixel of the glass
+  image), and the composite reads the behind layer there, over the frost's
+  disc, tinted by that share (`sdfCompositeParticlesBehind`). A streak behind
+  a pane is refracted, frosted and tinted with what else shows through it.
+- Particles add through a fixed-point buffer rather than a blended draw
+  because a graphics pass can only replace its target (the pipeline compiler
+  admits only `ShaderPipelineBlend.Opaque`), and the motes already added
+  their light this way. The price is the buffer's grid: at two output pixels
+  a texel a streak is at least two pixels wide and soft, and at one the
+  buffer and its atomics are four times as many, which each tier chooses.
 - An emitter that lands and whose cell follows the views draws the world's
   shelter: the cover entry of the shadow solution (`SdfMeshShadowCascades.CoverEntry`,
   `SdfWorldShadows`), a depth layer drawn along the emitter's velocity over a
@@ -677,7 +704,9 @@ but a disc.
   the frame's listener (`SdfKernel.ShadowWindow`, `SdfListenerShelter`) and
   reads back the share of its texels that hold a caster in front of the
   listener, which a speaker's feed follows (`listener.sheltered`). An anchored
-  emitter takes no shelter.
+  emitter takes no shelter. With no landing emitter no layer is drawn, a
+  particle lands on nothing, and `surface.sheltered` and `listener.sheltered`
+  read zero (open).
 
 With no authored sky layers, the sky supplies zero radiance. Import
 `worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.
