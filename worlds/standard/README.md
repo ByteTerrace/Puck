@@ -330,6 +330,13 @@ Crazy Eights do, since a card is hidden wherever any pile holding it is hidden (
 ([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck),
 [`../debug/crazy-eights-disclosure.puck`](../debug/crazy-eights-disclosure.puck) at a station).
 
+A card table also stands as a world of its own, with no place and no bodies, which a browser tab or a hosted
+authority runs so the website, a phone and the engine play one game alike
+([`games/table-world.puck`](games/table-world.puck)): `crazyEightsTableWorld` expands one Crazy Eights table and the
+grants each seated principal needs over its own inbox and the deal and match requests (`cardTableWorldGrants`). The
+website's table ([`../official/tables/crazy-eights.puck`](../official/tables/crazy-eights.puck)) and the card table lab
+([`../debug/labs/card-table.puck`](../debug/labs/card-table.puck)) both expand it.
+
 Tic-tac-toe ([`games/tic-tac-toe/`](games/tic-tac-toe/)) is two:
 
 | Library | What it hands a world |
