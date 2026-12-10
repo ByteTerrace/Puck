@@ -34,27 +34,27 @@ function tileRing(prefix, centre, y, radius, target) = map(
   )
 )
 
-cameras: concat(
-  // Eight cameras round the jetpack alone, framed on her hovering 2 m above the hero spawn (body.pose 48 2 -48 0 0 0 in
-  // flight mode, then view.isolate moth pod* nozzle*), tiled by the pods-hero layout: rear, rear-low, top, below, both
-  // sides, the body-facing front and a rear three-quarter.
-  [
-    tileCamera("pods-rear", [48, 3.12, -45.4], [48, 3.12, -47.8])
-    tileCamera("pods-rear-low", [48, 1.4229, -46.1029], [48, 3.12, -47.8])
-    tileCamera("pods-top", [48, 5.4025, -47.0584], [48, 3.12, -47.8])
-    tileCamera("pods-below", [48, 0.8375, -47.0584], [48, 3.12, -47.8])
-    tileCamera("pods-side-left", [45.6, 3.12, -47.8], [48, 3.12, -47.8])
-    tileCamera("pods-side-right", [50.4, 3.12, -47.8], [48, 3.12, -47.8])
-    tileCamera("pods-front", [48, 3.12, -50.2], [48, 3.12, -47.8])
-    tileCamera("pods-rear-three-quarter", [49.4901, 2.4988, -46.0241], [48, 3.12, -47.8])
-  ],
-  // Eight hero cameras round the shoulders at the hero spawn, at 45-degree steps from the front, tiled by the
-  // shoulders-hero layout; each looks down 24 degrees so its frame shows only plain ground behind her.
-  tileRing("shoulders", [48, -48], 2.4885, 2.4, [48, 1.42, -48]),
-  // Eight hero cameras round the lower legs at the hero spawn, at 45-degree steps from the front, tiled by the legs-hero
-  // layout. Each looks down about 20 degrees, so its frame tops out just under the horizon and shows only plain ground.
-  tileRing("legs", [48, -48], 1.05, 2, [48, 0.36, -48])
-)
+// Eight cameras round the jetpack alone, framed on her hovering 2 m above the hero spawn (body.pose 48 2 -48 0 0 0 in
+// flight mode, then view.isolate moth pod* nozzle*): rear, rear-low, top, below, both sides, the body-facing front and a
+// rear three-quarter.
+let podsCameras = [
+  tileCamera("pods-rear", [48, 3.12, -45.4], [48, 3.12, -47.8])
+  tileCamera("pods-rear-low", [48, 1.4229, -46.1029], [48, 3.12, -47.8])
+  tileCamera("pods-top", [48, 5.4025, -47.0584], [48, 3.12, -47.8])
+  tileCamera("pods-below", [48, 0.8375, -47.0584], [48, 3.12, -47.8])
+  tileCamera("pods-side-left", [45.6, 3.12, -47.8], [48, 3.12, -47.8])
+  tileCamera("pods-side-right", [50.4, 3.12, -47.8], [48, 3.12, -47.8])
+  tileCamera("pods-front", [48, 3.12, -50.2], [48, 3.12, -47.8])
+  tileCamera("pods-rear-three-quarter", [49.4901, 2.4988, -46.0241], [48, 3.12, -47.8])
+]
+// Eight hero cameras round the shoulders at the hero spawn, at 45-degree steps from the front; each looks down 24
+// degrees so its frame shows only plain ground behind her.
+let shouldersCameras = tileRing("shoulders", [48, -48], 2.4885, 2.4, [48, 1.42, -48])
+// Eight hero cameras round the lower legs at the hero spawn, at 45-degree steps from the front. Each looks down about
+// 20 degrees, so its frame tops out just under the horizon and shows only plain ground.
+let legsCameras = tileRing("legs", [48, -48], 1.05, 2, [48, 0.36, -48])
+
+cameras: concat(podsCameras, shouldersCameras, legsCameras)
 
 spawnPoints [
   // A clean stage for inspection shots, 68 m clear of the debug world's test room, cubes, axis markers and portal.
@@ -65,194 +65,10 @@ spawnPoints [
   }
 ]
 
-// Three layouts that tile eight of the hero studio's cameras at once, after the labs' stage's inspection layouts.
+// Three layouts that tile each ring of eight hero studio cameras four across, after the labs' stage's inspection
+// layouts: the legs (for judging the greaves and boots against the model sheet), the shoulders and the jetpack.
 views {
-  // The legs from eight sides at once, for judging the greaves and boots against the model sheet.
-  layout "legs-hero" {
-    seatCount: 0
-    slots [
-      {
-        camera: "legs-front"
-        height: 0.5
-        width: 0.25
-        x: 0
-        y: 0
-      }
-      {
-        camera: "legs-front-left"
-        height: 0.5
-        width: 0.25
-        x: 0.25
-        y: 0
-      }
-      {
-        camera: "legs-left"
-        height: 0.5
-        width: 0.25
-        x: 0.5
-        y: 0
-      }
-      {
-        camera: "legs-back-left"
-        height: 0.5
-        width: 0.25
-        x: 0.75
-        y: 0
-      }
-      {
-        camera: "legs-back"
-        height: 0.5
-        width: 0.25
-        x: 0
-        y: 0.5
-      }
-      {
-        camera: "legs-back-right"
-        height: 0.5
-        width: 0.25
-        x: 0.25
-        y: 0.5
-      }
-      {
-        camera: "legs-right"
-        height: 0.5
-        width: 0.25
-        x: 0.5
-        y: 0.5
-      }
-      {
-        camera: "legs-front-right"
-        height: 0.5
-        width: 0.25
-        x: 0.75
-        y: 0.5
-      }
-    ]
-  }
-
-  // The shoulders from eight sides at once.
-  layout "shoulders-hero" {
-    seatCount: 0
-    slots [
-      {
-        camera: "shoulders-front"
-        height: 0.5
-        width: 0.25
-        x: 0
-        y: 0
-      }
-      {
-        camera: "shoulders-front-left"
-        height: 0.5
-        width: 0.25
-        x: 0.25
-        y: 0
-      }
-      {
-        camera: "shoulders-left"
-        height: 0.5
-        width: 0.25
-        x: 0.5
-        y: 0
-      }
-      {
-        camera: "shoulders-back-left"
-        height: 0.5
-        width: 0.25
-        x: 0.75
-        y: 0
-      }
-      {
-        camera: "shoulders-back"
-        height: 0.5
-        width: 0.25
-        x: 0
-        y: 0.5
-      }
-      {
-        camera: "shoulders-back-right"
-        height: 0.5
-        width: 0.25
-        x: 0.25
-        y: 0.5
-      }
-      {
-        camera: "shoulders-right"
-        height: 0.5
-        width: 0.25
-        x: 0.5
-        y: 0.5
-      }
-      {
-        camera: "shoulders-front-right"
-        height: 0.5
-        width: 0.25
-        x: 0.75
-        y: 0.5
-      }
-    ]
-  }
-
-  // The jetpack from eight sides at once.
-  layout "pods-hero" {
-    seatCount: 0
-    slots [
-      {
-        camera: "pods-rear"
-        height: 0.5
-        width: 0.25
-        x: 0
-        y: 0
-      }
-      {
-        camera: "pods-rear-low"
-        height: 0.5
-        width: 0.25
-        x: 0.25
-        y: 0
-      }
-      {
-        camera: "pods-top"
-        height: 0.5
-        width: 0.25
-        x: 0.5
-        y: 0
-      }
-      {
-        camera: "pods-below"
-        height: 0.5
-        width: 0.25
-        x: 0.75
-        y: 0
-      }
-      {
-        camera: "pods-side-left"
-        height: 0.5
-        width: 0.25
-        x: 0
-        y: 0.5
-      }
-      {
-        camera: "pods-side-right"
-        height: 0.5
-        width: 0.25
-        x: 0.25
-        y: 0.5
-      }
-      {
-        camera: "pods-front"
-        height: 0.5
-        width: 0.25
-        x: 0.5
-        y: 0.5
-      }
-      {
-        camera: "pods-rear-three-quarter"
-        height: 0.5
-        width: 0.25
-        x: 0.75
-        y: 0.5
-      }
-    ]
-  }
+  cameraGridLayout(name: "legs-hero", cameras: map(legsCameras, camera => camera.name), columns: 4)
+  cameraGridLayout(name: "shoulders-hero", cameras: map(shouldersCameras, camera => camera.name), columns: 4)
+  cameraGridLayout(name: "pods-hero", cameras: map(podsCameras, camera => camera.name), columns: 4)
 }

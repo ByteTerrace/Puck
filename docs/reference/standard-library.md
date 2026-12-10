@@ -117,7 +117,7 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `cameraPod(name = "camera-pod", size = 1)` | A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at 'size' 1. |
 | `cameraOperatorResponse(frequency = 1.4, damping = 0.8)` | The 'camera-operator' response a 'ridingCamera' eases on: a filming hand's lag, slower than the chase camera's boom and a little under-damped, so the shot trails a turn and settles just past it. |
 | `cameraLayout(name, camera = name)` | A 'views' layout that shows one fixed camera of a 'cameras' section across the whole window, for inspecting a creation or framing a place from the same eye every time: 'name' is the layout's, 'camera' the camera's (the same by default). |
-| `cameraQuadLayout(name, cameras)` | A 'views' layout that tiles four cameras of a 'cameras' section two by two, in reading order (top left, top right, bottom left, bottom right), for judging one subject from four sides at once. |
+| `cameraGridLayout(name, cameras, columns = 2)` | A 'views' layout that tiles cameras of a 'cameras' section 'columns' across, in reading order (left to right, then top to bottom), each tile an equal share of the view, for judging one subject from several sides at once; two columns of four cameras is the two-by-two quad. |
 | `wallFraming(distance = 5.4, pitch = -0.12, pivotOffset = [0, 1.8, 0], frequency = 1, damping = 1)` | A chase camera's framing of a body on a face it cannot stand on, for 'chaseCamera(wall:)': 'distance' metres of boom at 'pitch' radians of elevation (negative looks up from below the pivot) about 'pivotOffset' in the body's frame, and the response the blend eases on: 'frequency' hertz, 'damping' ratio (1 never overshoots). |
 | `focusFraming(left, right, distance = 1.9, pitch = 0.45, pivotOffset = [-0.2, 1.35, -0.3])` | A chase camera's framing of something a body holds before it to read (a screen on its arm, a map in its hands), for 'chaseCamera(focus:)': 'distance' metres of boom at 'pitch' radians of elevation about 'pivotOffset' in the body's frame (+X the body's right, as a creation's frame has it), whose x leans toward the body's left (negative); the same framing mirrored leans toward its right. |
 | `cameraResponse()` | The shared look feel and the 'camera-boom' response a chase rig eases on. |
@@ -1179,6 +1179,15 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 
 Values: `travelCurves`.
 
+## route-steps.puck
+
+| Declaration | What it does |
+|---|---|
+| `stand(seconds)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): stand still, stand turned onto a heading, travel to a point at a pace, and press an action. |
+| `face(heading, seconds)` |  |
+| `goTo(point, pace, within = 0.5, direct = false)` |  |
+| `press(action, seconds)` |  |
+
 ## scatter.puck
 
 | Declaration | What it does |
@@ -1463,6 +1472,15 @@ Values: `daylightExposure`, `exposureAdaptation`, `localReflectance`, `standardB
 | `typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, steps = 10, lives = 3, perWave = 6, streakCap = 10, heats = [ 3, 6 ], respawnSeconds = 1.5, overSeconds = 6, missSeconds = 0.3, keysPerStep = 8, leaveSources = ["gamepad.buttonEast"], restEffect = "caret", missEffect = "shake")` | 'words' is the tiers of the word list, easiest first, every tier the same length and every word lower-case letters no longer than 'typingSpan'. |
 
 Values: `typingSpan`.
+
+## utilities.puck
+
+| Declaration | What it does |
+|---|---|
+| `utilityGrid(name, ports, from, to, supply, demand, capacity, active = null)` | The grid's derived rows and the rule that keeps them. |
+| `shareSupply(grid)` | Serves each port its share of its group's supply: all it demands while the group supplies enough, otherwise its demand scaled by supply over demand, rounded down, so a shortage dims every port of the group alike. |
+| `serveAllOrNothing(grid)` | Serves each port all it demands while its group supplies enough for every port, and nothing otherwise. |
+| `linkReach(from, to, switched, radio, x, y, z, reach, active)` | Switches each link: on while its 'switched' cell is on, and for a radio link (its 'radio' cell on) only while one end's 'reach' covers the other end's position ('x', 'y', 'z'), all in millimetres, the boundary included. |
 
 ## vehicle.puck
 
