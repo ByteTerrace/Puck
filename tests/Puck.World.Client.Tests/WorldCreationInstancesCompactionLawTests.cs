@@ -369,9 +369,24 @@ public sealed class WorldCreationInstancesCompactionLawTests {
             group.Slot
         );
     }
-    // A small creation takes a compact registration and a creation past the compact shape count a full one, after every
-    // compact range; once every compact registration is taken a small creation takes a full one too; and a body whose
-    // creation grows past the compact shape count leaves its compact registration for a full one.
+    // A body leaving moves no other body's slots and lays nothing out again, and a body of the same size coming back
+    // takes the slots it left.
+    [Fact]
+    public void ABodyLeavingOrComingMovesNoOtherBodysSlots() {
+        var pool = new WorldCreationInstances();
+        var mover = Shape(id: 1, group: 7);
+        var creation = MovedByAFrame(mover: mover, position: new Vector3(x: 2f, y: 0f, z: 0f), Shape(id: 0, group: 7), mover);
 
+        Reconcile(pool, creation, 0, 1, 2);
+        var all = Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).ToArray();
+        var reserved = pool.DynamicSlotCount;
 
+        Assert.Equal(expected: 3, actual: all.Distinct().Count());
+        Reconcile(pool, creation, 0, 2);
+        Assert.Equal(expected: [all[0], all[2]], actual: Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).ToArray());
+        Assert.Equal(expected: reserved, actual: pool.DynamicSlotCount);
+        Reconcile(pool, creation, 0, 1, 2);
+        Assert.Equal(expected: all.Order().ToArray(), actual: Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).Order().ToArray());
+        Assert.Equal(expected: reserved, actual: pool.DynamicSlotCount);
+    }
 }

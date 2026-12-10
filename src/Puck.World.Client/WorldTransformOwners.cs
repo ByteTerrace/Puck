@@ -129,4 +129,35 @@ public sealed class WorldTransformOwners {
             start: start
         );
     }
+    /// <summary>Parks every row of a region its owners do not hold, owing each run of rows that held anything else.</summary>
+    /// <param name="table">The whole shared dynamic-transform table.</param>
+    /// <param name="start">The region's first slot.</param>
+    /// <param name="held">Whether an owner holds each row of the region, one entry a row.</param>
+    /// <param name="moved">The frame's moved set.</param>
+    /// <param name="parkPosition">Where a hidden slot parks.</param>
+    /// <returns><see langword="true"/> when any row changed.</returns>
+    public static bool ParkUnheld(Span<DynamicTransform> table, int start, ReadOnlySpan<bool> held, SdfMovedTransforms moved, Vector3 parkPosition) {
+        ArgumentNullException.ThrowIfNull(argument: moved);
+
+        var parked = new DynamicTransform(
+            Orientation: Quaternion.Identity,
+            Position: parkPosition
+        );
+        var runStart = -1;
+        var any = false;
+
+        for (var row = 0; (row <= held.Length); row++) {
+            var changed = ((row < held.Length) && !held[row] && SdfMovedTransforms.Write(slot: (start + row), table: table, value: parked));
+
+            if (changed) {
+                any = true;
+                if (runStart < 0) { runStart = row; }
+            } else if (runStart >= 0) {
+                moved.Owe(count: (row - runStart), start: (start + runStart));
+                runStart = -1;
+            }
+        }
+
+        return any;
+    }
 }

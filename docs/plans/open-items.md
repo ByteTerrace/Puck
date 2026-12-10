@@ -344,8 +344,8 @@ Ambertide's engine hand-backs, each met while building it:
 - **A change of the program stalls the frame.** A structure that rises or
   falls in Ambertide switches its body's look (`tideDownRig`'s selector,
   `worlds/ambertide/rules.puck`), the stamp pool admits or releases that
-  look's form (`WorldCreationInstances.ReconcileBodies`), every slot and
-  instance after it moves, and the composition builds its program again: 76
+  look's form (`WorldCreationInstances.ReconcileBodies`), every instance
+  after it moves, and the composition builds its program again: 76
   times by tick 11,700 of `tide.match 7 normal normal`. Each costs the frame
   thread 50 to 95 ms on the Steam Machine (quiet lease, 1920×1080, windowed
   Vulkan, the authority in process). Windows with a fight in them read a
@@ -357,9 +357,8 @@ Ambertide's engine hand-backs, each met while building it:
     changed). The rows do change: a row's identity is its instance's
     index in the program (`SdfMeshRows.Owner`) and its frame slot, both
     positional, and the pool emits its rigid templates, which the scatter
-    copies' rows name, after its articulated bodies
-    (`WorldCreationInstances.DynamicSlotCount`), so one form coming or
-    going moves every template's instance and slot.
+    copies' rows name, after its articulated bodies, so one form coming or
+    going moves every template's instance.
   - 19 ms dressing (`[sdf.dress] long`), of which `Restart` is 10 to 38
     (its plan 3 to 17) and the walk of every group 8
     (`SdfMeshPathBake.TouchAll`).
@@ -370,16 +369,16 @@ Ambertide's engine hand-backs, each met while building it:
   Two directions stay open. Fewer changes: a selector cannot keep the look
   it replaces resident (`WorldRowSelector.Resident` names looks resident
   beside each other, not "the look this body wore", so Ambertide's
-  `resident ["tide-none"]` keeps nothing). Cheaper changes: the rigid
-  templates take their instances and slots before the articulated bodies,
-  so a body's change moves only the bodies after it, and the emit and the
-  plan take the difference between two programs.
-  The next step is the templates' order: `WorldRigidAssets` takes the
-  first slots and instances of the pool and the articulated registrations
-  follow (`WorldCreationInstances.RootSlotOffset`, `DynamicSlotCount`,
-  `Emit` and every reader of the pool's slot base), and it is done when
-  `[sdf.pack] long meshes` reports only the rows of the bodies after the
-  changed one in place of 22,000, with the gallery's bodies still drawn
+  `resident ["tide-none"]` keeps nothing). Cheaper changes: the emit and
+  the plan take the difference between two programs. Slots stand: each
+  registration keeps a seat in the pool's articulated region and each
+  rigid asset one in the catalogue's (`WorldCreationInstances.SeatPool`,
+  `WorldRigidAssets.SeatAssets`), and the regions' capacities grow only
+  geometrically, so a form coming or going moves no other slot and lays
+  out nothing again unless a region grows. Instance indices still move, so
+  the step left is emitting each registration once and keeping it, and it
+  is done when `[sdf.pack] long meshes` reports only the changed body's
+  rows in place of 22,000, with the gallery's bodies still drawn
   (`world.patrol`).
   To read it again: boot `worlds/ambertide/ambertide.puck` windowed on
   Vulkan at 1920×1080 for measurement and paused, `world.wait bakes`,

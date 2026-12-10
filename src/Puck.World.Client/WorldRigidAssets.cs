@@ -17,7 +17,10 @@ public sealed partial class WorldRigidAssets {
     private readonly List<WorldPrototype> m_assets = [];
     private readonly Dictionary<string, int> m_indices = new(comparer: StringComparer.Ordinal);
     private readonly List<int> m_slots = [];
+    // Each asset's seat in the catalogue's slots, index for index with m_assets: its first slot, relative to the
+    // catalogue's slot base, and its slot count.
     private readonly List<int> m_offsets = [];
+    private readonly List<int> m_assetSlots = [];
     private readonly List<int> m_materials = [];
     private readonly List<float> m_reaches = [];
     // The largest scale any live body of each asset draws at, zero for an asset no body draws (PackTemplates writes it
@@ -41,8 +44,17 @@ public sealed partial class WorldRigidAssets {
         }
     }
 
-    private int m_slotCount;
-    private int m_bodySlotCount;
+    // The catalogue's template slots, as the pool's articulated region holds its registrations' (WorldCreationInstances.
+    // SeatPool): each asset keeps a seat, by creation id, from the reconcile that first uses it to the one that drops it or
+    // changes its slot count, taken first fit from the lowest free run, so an asset coming or going moves no other
+    // asset's template. The capacity grows geometrically when a seat passes it and otherwise stands. Every row no seat
+    // holds reads parked from the first pack after the seats moved (Pack).
+    private readonly Puck.Abstractions.Gpu.GpuRangeAllocator m_slotRuns = new(size: int.MaxValue);
+    private readonly Dictionary<string, (int Start, int Count)> m_assetSeats = new(comparer: StringComparer.Ordinal);
+    private readonly List<string> m_seatsGone = [];
+    private int m_slotCapacity;
+    private bool m_seatsMoved;
+    private bool[] m_seatHeld = [];
 
     private readonly List<SdfVolume> m_volumes = [];
     private readonly List<object?> m_volumeOwners = [];
@@ -96,8 +108,21 @@ public sealed partial class WorldRigidAssets {
     /// (<see cref="SdfMeshInstance.Incidental"/>): a catalog of a neighbour's rows projected across a seam. Default
     /// <see langword="false"/>, a catalog of the world's own rows, whose scatter copies alone are incidental.</summary>
     public bool Incidental { get; init; }
-    /// <summary>Gets the number of template slots held by this world's definitions.</summary>
-    public int SlotCount => m_slotCount;
+    /// <summary>Gets the template slots the catalogue reserves: its assets' seats and the free runs between them, grown
+    /// geometrically when a seat passes it and otherwise standing.</summary>
+    public int SlotCapacity => m_slotCapacity;
+    /// <summary>Gets the template slots the catalogue's assets hold.</summary>
+    public int SlotsUsed {
+        get {
+            var used = 0;
+
+            foreach (var count in m_assetSlots) { used += count; }
+            return used;
+        }
+    }
+    /// <summary>Gets the free runs below <see cref="SlotCapacity"/>: one where the free slots are contiguous, more as
+    /// assets leave holes, zero when the catalogue is full.</summary>
+    public int SlotFreeRuns => WorldCreationInstances.FreeRunsBelow(allocator: m_slotRuns, capacity: m_slotCapacity);
     /// <summary>Gets a monotonic revision bumped whenever any rigid copy pose updates or reconciles.</summary>
     public long PoseRevision => m_poseRevision;
     /// <summary>Gets a monotonic revision bumped whenever <see cref="Volumes"/> changes.</summary>
@@ -204,9 +229,9 @@ public sealed partial class WorldRigidAssets {
         m_assets.Clear();
         m_indices.Clear();
         m_offsets.Clear();
+        m_assetSlots.Clear();
         m_reaches.Clear();
         m_drawnScales.Clear();
-        m_slotCount = 0;
         foreach (var creation in creations) {
             if (!used.Contains(item: creation.Id) || !IsRigid(creation)) { continue; }
             m_indices.Add(key: creation.Id, value: m_assets.Count);
@@ -215,9 +240,9 @@ public sealed partial class WorldRigidAssets {
 
             m_reaches.Add(item: metadata.Reach);
             m_drawnScales.Add(item: 0f);
-            m_offsets.Add(item: m_slotCount);
-            m_slotCount += metadata.Slots;
+            m_assetSlots.Add(item: metadata.Slots);
         }
+        SeatAssets();
         // A body the census no longer holds leaves a remnant playing its leave effect, from its copy as it last stood.
         var census = new HashSet<int>(collection: bodies.Select(selector: static body => body.BodyIndex));
 
@@ -246,8 +271,6 @@ public sealed partial class WorldRigidAssets {
         m_volumesDirty = true;
         m_poseRevision++;
         foreach (var retired in m_motion.Keys.Where(predicate: body => !ContainsBody(body: body)).ToArray()) { m_motion[retired].Reads.Release(); m_motion.Remove(key: retired); m_targets.Remove(key: retired); }
-        // PrepareFrame reads this count before the first pack sizes the root table.
-        m_bodySlotCount = m_slotCount;
         var copyCount = (m_bodies.Count + m_staticCopies.Count);
 
         // The tail (remnants + streamed procedural copies) comes off first so no body or static copy sits on a tail row.
@@ -261,6 +284,43 @@ public sealed partial class WorldRigidAssets {
         while (m_copies.Count < copyCount) { m_copies.Add(item: new SdfMeshInstance(0, new object(), new DynamicTransform(Position: Vector3.Zero, Orientation: Quaternion.Identity), 1, IsDynamic: true) { Incidental = Incidental }); }
         if (m_copies.Count > copyCount) { m_copies.RemoveRange(copyCount, (m_copies.Count - copyCount)); }
         SeatTail();
+    }
+
+    // Seats the reconciled assets: an asset that left, or whose slot count changed, gives its seat up first, then every
+    // asset without one takes the lowest free run that holds it, in catalogue order, and m_offsets takes each seat.
+    private void SeatAssets() {
+        m_seatsGone.Clear();
+        foreach (var (id, seat) in m_assetSeats) {
+            if (!m_indices.TryGetValue(key: id, value: out var asset) || (m_assetSlots[asset] != seat.Count)) { m_seatsGone.Add(item: id); }
+        }
+        foreach (var id in m_seatsGone) {
+            _ = m_slotRuns.Free(start: (ulong)m_assetSeats[id].Start);
+            _ = m_assetSeats.Remove(key: id);
+            m_seatsMoved = true;
+        }
+        for (var asset = 0; (asset < m_assets.Count); asset++) {
+            var id = m_assets[asset].Id.Value;
+
+            if (!m_assetSeats.TryGetValue(key: id, value: out var seat)) {
+                seat = (checked((int)m_slotRuns.Allocate(count: (ulong)m_assetSlots[asset])), m_assetSlots[asset]);
+                m_assetSeats.Add(key: id, value: seat);
+                m_seatsMoved = true;
+            }
+            m_offsets.Add(item: seat.Start);
+        }
+        m_slotCapacity = Puck.Abstractions.Memory.ArrayCapacity.Grown(current: m_slotCapacity, required: checked((int)m_slotRuns.LiveEnd));
+    }
+    // Parks every template row no asset's seat holds once the seats or the slot base moved, owing those that held anything
+    // else; a frame that owes the whole table finds the host has parked it already.
+    private void ParkUnseated(Span<DynamicTransform> transforms, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition) {
+        m_seatsMoved = false;
+        if (moved.Everything) { return; }
+
+        var held = Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_seatHeld, required: m_slotCapacity).AsSpan(start: 0, length: m_slotCapacity);
+
+        held.Clear();
+        for (var asset = 0; (asset < m_offsets.Count); asset++) { held.Slice(start: m_offsets[asset], length: m_assetSlots[asset]).Fill(value: true); }
+        _ = WorldTransformOwners.ParkUnheld(held: held, moved: moved, parkPosition: parkPosition, start: slotBase, table: transforms);
     }
 
     /// <summary>Gets whether streamed scatter cells are still being generated or wait for a template
@@ -397,13 +457,18 @@ public sealed partial class WorldRigidAssets {
     /// <param name="transforms">The whole shared dynamic-transform table.</param>
     /// <param name="source">The world the bodies' poses, lanes and doors are read from.</param>
     /// <param name="slotBase">The table slot the first template's range starts at.</param>
+    /// <param name="moved">The frame's moved set: one owing the whole table has every template row and body written
+    /// again, and any other is owed each template row this pack changes.</param>
+    /// <param name="parkPosition">Where a template row no asset holds parks (<see cref="SdfEmitContext.ParkPosition"/>).</param>
     /// <param name="deltaSeconds">The seconds the frame advances each body's root follower by.</param>
-    /// <param name="everything">Whether the frame owes the whole table, so every template row and body is written
-    /// again.</param>
-    public void Pack(Span<DynamicTransform> transforms, IWorldStampSource source, int slotBase, float deltaSeconds = 0, bool everything = true) {
-        var doors = WorldPortalStraddle.Doors(definition: source.Definition);
-        var whole = (everything || m_wakeAll || (slotBase != m_packedSlotBase) || !ReferenceEquals(objA: source, objB: m_packedSource) || !ReferenceEquals(objA: doors, objB: m_packedDoors));
+    /// <exception cref="ArgumentNullException"><paramref name="moved"/> is <see langword="null"/>.</exception>
+    public void Pack(Span<DynamicTransform> transforms, IWorldStampSource source, int slotBase, SdfMovedTransforms moved, Vector3 parkPosition, float deltaSeconds = 0) {
+        ArgumentNullException.ThrowIfNull(argument: moved);
 
+        var doors = WorldPortalStraddle.Doors(definition: source.Definition);
+        var whole = (moved.Everything || m_wakeAll || (slotBase != m_packedSlotBase) || !ReferenceEquals(objA: source, objB: m_packedSource) || !ReferenceEquals(objA: doors, objB: m_packedDoors));
+
+        if (m_seatsMoved || (slotBase != m_packedSlotBase)) { ParkUnseated(moved: moved, parkPosition: parkPosition, slotBase: slotBase, transforms: transforms); }
         m_wakeAll = false;
         m_packedSlotBase = slotBase;
         m_packedSource = source;
@@ -427,7 +492,7 @@ public sealed partial class WorldRigidAssets {
                 m_rootVolumes.Clear();
                 m_volumesDirty = true;
             }
-            PackTemplates(slotBase: slotBase, transforms: transforms);
+            PackTemplates(moved: moved, slotBase: slotBase, transforms: transforms);
             m_awake.Clear();
             for (var index = 0; (index < m_bodies.Count); index++) {
                 anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, slotBase: slotBase, source: source, volumes: true);
@@ -492,7 +557,7 @@ public sealed partial class WorldRigidAssets {
         var asset = m_indices[body.Creation.Id];
         var hidden = m_isolation?.HiddenFor(body.Creation.Id, body.Creation.EngineDocument);
         var firstSlot = (slotBase + m_offsets[asset]);
-        var endSlot = (slotBase + (((asset + 1) < m_offsets.Count) ? m_offsets[(asset + 1)] : m_bodySlotCount));
+        var endSlot = (firstSlot + m_assetSlots[asset]);
         var previous = m_copies[index];
         var addressKey = source.EntityAddress(index: body.BodyIndex);
 

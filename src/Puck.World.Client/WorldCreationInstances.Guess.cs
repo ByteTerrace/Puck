@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 
@@ -22,11 +23,14 @@ namespace Puck.World.Client;
 // for the frames the guess lasts.
 public sealed partial class WorldCreationInstances {
     // The layer, the pool registration it poses again, the guess it reads this frame, the rows it reserves past the pool's
-    // own, the presentation clock its leads age on, and whether its rows are new this frame (no motion history yet).
+    // own (grown when a layer needs more and kept once had, so a guess coming and going moves no slot after it), the rows
+    // its last pack wrote (parked again once no layer writes them), the presentation clock its leads age on, and whether
+    // its rows are new this frame (no motion history yet).
     private Registration? m_guessLayer;
     private Registration? m_guessOf;
     private IWorldSeatGuess? m_guess;
-    private int m_guessRows;
+    private int m_guessCapacity;
+    private int m_guessPacked;
     private float m_guessClock;
     private bool m_guessFresh;
 
@@ -67,18 +71,31 @@ public sealed partial class WorldCreationInstances {
         }
 
         m_guess = guess;
-        m_guessRows = layer.Slots;
+        m_guessCapacity = ArrayCapacity.Grown(current: m_guessCapacity, required: layer.Slots);
     }
     // Packs the guess layer into its rows, after the pool and the rigid copies, and publishes the overlay that reads them.
+    // Rows its last pack wrote that this one does not are parked again, so no departed guess lingers in them.
     private void PackGuess(Span<DynamicTransform> transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition, float deltaSeconds) {
         GuessOverlay = default;
-        if ((m_guessLayer is not { } layer) || (m_guessOf is not { } live)) { return; }
 
+        var overlaySlot = (slotBase + m_articulatedCapacity + Rigid.SlotCapacity);
+        var packed = m_guessPacked;
+
+        m_guessPacked = 0;
+        if ((m_guessLayer is { } layer) && (m_guessOf is { } live)) {
+            m_guessClock += deltaSeconds;
+            PackGuess(client: client, deltaSeconds: deltaSeconds, layer: layer, live: live, moved: moved, overlaySlot: overlaySlot, parkPosition: parkPosition, slotBase: slotBase, transforms: transforms);
+        }
+        if (!moved.Everything && (packed > m_guessPacked)) {
+            // A layer that writes the rows again starts their history again.
+            m_guessFresh = true;
+            WorldTransformOwners.Park(count: Math.Min(val1: (packed - m_guessPacked), val2: (transforms.Length - (overlaySlot + m_guessPacked))), moved: moved, parkPosition: parkPosition, start: (overlaySlot + m_guessPacked), table: transforms);
+        }
+    }
+    private void PackGuess(Span<DynamicTransform> transforms, IWorldStampSource client, SdfMovedTransforms moved, Registration layer, Registration live, int slotBase, int overlaySlot, Vector3 parkPosition, float deltaSeconds) {
         // The registration may have left the pool since PrepareGuess; the body's slot then names another or none.
         var poolIndex = ((live.BodyIndex is { } body) && TryFindBody(bodyIndex: body, live: out var held, poolIndex: out var slot) && ReferenceEquals(objA: held, objB: live)) ? slot : -1;
-        var overlaySlot = (slotBase + ArticulatedSlotCount + Rigid.SlotCount);
 
-        m_guessClock += deltaSeconds;
         if ((poolIndex < 0) || !ReferenceEquals(objA: m_packedRegistrations[poolIndex], objB: live) || ((overlaySlot + layer.Slots) > transforms.Length)) { return; }
 
         var (rootPosition, rootRotation, placementScale) = RootPose(client: client, live: layer);
@@ -109,7 +126,8 @@ public sealed partial class WorldCreationInstances {
         // New rows have no motion history, so their first frame is a cut the reprojection does not read as motion.
         _ = moved.Commit(count: layer.Slots, moved: slotsMoved, reseat: m_guessFresh, start: overlaySlot);
         m_guessFresh = false;
-        GuessOverlay = new SdfPoseOverlay(FirstSlot: (slotBase + RootSlotOffset(index: poolIndex)), OverlaySlot: overlaySlot, SlotCount: layer.Slots);
+        m_guessPacked = layer.Slots;
+        GuessOverlay = new SdfPoseOverlay(FirstSlot: (slotBase + live.SeatStart), OverlaySlot: overlaySlot, SlotCount: layer.Slots);
     }
     /// <summary>Reads the guess layer's last packed rig state for a body, beside <see cref="TryBodyRig"/>'s shared pose:
     /// the drivers as the seat's own view drew them, each led driver naming whether it read the seat's guess.</summary>
@@ -133,7 +151,6 @@ public sealed partial class WorldCreationInstances {
         m_guessLayer = null;
         m_guessOf = null;
         m_guess = null;
-        m_guessRows = 0;
         GuessOverlay = default;
     }
     private static bool Leads(Puck.World.Authoring.CreationRig rig) {
