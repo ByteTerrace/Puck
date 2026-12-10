@@ -211,7 +211,8 @@ public sealed partial class SdfProgram {
             for (var span = 0; (span < spans.Length); span++) {
                 var seat = spans[span];
 
-                if ((seat.InstanceBase + seat.InstanceCount) > instances.Length) {
+                // A segment of no instances holds no ordinal; its base is only where the top stood when it was emitted.
+                if ((seat.InstanceCount > 0) && ((seat.InstanceBase + seat.InstanceCount) > instances.Length)) {
                     throw new InvalidOperationException(message: $"Segment {span}'s instances [{seat.InstanceBase}, {seat.InstanceBase + seat.InstanceCount}) lie past the program's {instances.Length}.");
                 }
                 for (var instance = seat.InstanceBase; (instance < (seat.InstanceBase + seat.InstanceCount)); instance++) {
