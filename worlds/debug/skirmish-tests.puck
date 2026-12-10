@@ -108,7 +108,7 @@ test "search evidence A: red's first unit in the fog on cell 1" {
     ticks 3
     seat2: world.state.cell.set skirmishSharpOn $value 1
     seat2: world.state.cell.set skirmishFairOn $value 1
-    seat2 refused "not disclosed": world.row.set state {"name":"skirmishSharpBest","kind":"Int","capacity":4,"cells":[{"key":"token","value":-1},{"key":"to","value":-1},{"key":"score","value":0},{"key":"revision","value":-1}]}
+    seat2 refused "not disclosed": world.row.set state {{"name":"skirmishSharpBest","kind":"Int","capacity":4,"cells":[{{"key":"token","value":-1}},{{"key":"to","value":-1}},{{"key":"score","value":0}},{{"key":"revision","value":-1}}]}}
     ticks 90
     seat2 refused "no such cell": world.state skirmishSharpBest to
   }
@@ -133,7 +133,7 @@ test "search evidence B: red's first unit in the fog on cell 5" {
     ticks 3
     seat2: world.state.cell.set skirmishSharpOn $value 1
     seat2: world.state.cell.set skirmishFairOn $value 1
-    seat2 refused "not disclosed": world.row.set state {"name":"skirmishSharpBest","kind":"Int","capacity":4,"cells":[{"key":"token","value":-1},{"key":"to","value":-1},{"key":"score","value":0},{"key":"revision","value":-1}]}
+    seat2 refused "not disclosed": world.row.set state {{"name":"skirmishSharpBest","kind":"Int","capacity":4,"cells":[{{"key":"token","value":-1}},{{"key":"to","value":-1}},{{"key":"score","value":0}},{{"key":"revision","value":-1}}]}}
     ticks 90
     seat2 refused "no such cell": world.state skirmishSharpBest to
   }

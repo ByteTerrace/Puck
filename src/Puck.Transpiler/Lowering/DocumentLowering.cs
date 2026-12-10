@@ -876,9 +876,13 @@ public static partial class DocumentLowering {
             return refused;
         }
         if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteExpansion(declaration: function); }
+        var profile = scope.Budget.Profile;
+
+        profile?.Enter(declaration: function, name: name, work: scope.Budget.Work);
         try {
             return expand();
         } finally {
+            profile?.Exit(work: scope.Budget.Work);
             calling.Remove(item: function);
         }
     }
@@ -1653,6 +1657,17 @@ public static partial class DocumentLowering {
         if (IsRefusedRead(value: operand)) { return operand; }
         if (@operator == "not") { return JsonValue.Create(value: (IsTruthy(node: operand) ? 0L : 1L)); }
         operand = TruthAsNumber(value: operand);
+        // A sign applies to every element of a numeric array, as arithmetic does (EvaluateArrayBinary), so `-p` is the
+        // point opposite `p`; nested arrays recurse.
+        if ((@operator is "-" or "+") && (operand is JsonArray elements)) {
+            scope.Budget.Collection(count: elements.Count, span: span);
+            var signed = new JsonArray();
+
+            foreach (var element in elements) {
+                signed.AppendNode(item: ApplyUnary(operand: element, @operator: @operator, span: span, scope: scope));
+            }
+            return signed;
+        }
 
         if (@operator == "~") {
             if (

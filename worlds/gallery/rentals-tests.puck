@@ -135,29 +135,21 @@ rule "probe-cartridge-returned" {
 
 test "a rented brick runs while held and stops back in its cubby, and a rented cartridge runs in a deck" {
   when {
-    for pose in [rentalTestDevicePose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {rentalTestDevicePose}
     ticks 30
     seat1: body.press interact 1 0.2 0
     ticks 40
-    for pose in [rentalTestTrayPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {rentalTestTrayPose}
     ticks 10
     seat1: body.press interact 1 0.2 0
     ticks 30
     seat1: world.state.cell.set wonderpass 0 2
     ticks 2
-    for pose in [rentalTestRackPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {rentalTestRackPose}
     ticks 28
     seat1: body.press interact 1 0.2 0
     ticks 20
-    for pose in [rentalTestConsolePose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {rentalTestConsolePose}
     ticks 10
     for screen in [toyboxScreen] {
       seat1: body.engage {screen}
@@ -169,9 +161,7 @@ test "a rented brick runs while held and stops back in its cubby, and a rented c
     ticks 40
     seat1: body.disengage
     ticks 5
-    for pose in [rentalTestRackTrayPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {rentalTestRackTrayPose}
     ticks 10
     seat1: body.press interact 1 0.2 0
     ticks 20

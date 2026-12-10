@@ -228,13 +228,6 @@ interText()
 // Wide enough that no station's overview frame reaches its edge: the camera station's corridor stands at x 152.
 labFloor(halfX: 185, halfZ: 85, color: "#777777")
 
-// The basis's own floor is dropped for the grey card the stage stands on.
-placements {
-  placement "floor" {
-    $drop: true
-  }
-}
-
 // ---- Shared looks and marks ----
 
 // The palette every course shares: stone for what she stands on and walks into, then two accents that tell a below-limit

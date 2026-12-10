@@ -62,16 +62,21 @@ the owner. When the owner asks a question, the lead answers, adjusts and
 carries on.
 
 **Roles.**
-- **The lead machine (RTX 4070) is the only writer.** It changes code,
+- **The lead machine (RTX 4070) writes the campaign's code.** It changes code,
   builds, tests, reads its own hardware first, and lands on
   `pair-integration`. It develops on `pair-desktop-4070` and fast-forwards
   `pair-integration` to it before asking for a reading, so every request
   names a pushed integration commit.
-- **The partners (RTX 2060, Steam Machine) are read-only researchers.** They
-  change no tracked file, commit and push nothing, and start no lanes or
-  subagents. They build only what a request needs and run only what a
-  request names, so nothing of theirs can taint a reading. Between requests
-  they read the code and their own reports and send findings.
+- **The RTX 2060 deduplicates the worlds' `.puck` code (owner).** On
+  `pair-desktop-2060` it abstracts designs repeated across the worlds into
+  standard library modules where they belong and optimizes the `.puck` code,
+  and the lead merges that branch like any other. It still answers benchmark
+  requests, with its own work set aside while a reading runs.
+- **The Steam Machine is a read-only researcher.** It changes no tracked file,
+  commits and pushes nothing, and starts no lanes or subagents. It builds only
+  what a request needs and runs only what a request names, so nothing of its
+  own can taint a reading. Between requests it reads the code and its own
+  reports and sends findings.
 - **No player installs this session.** The partners measure Release builds
   from source at the requested commit, labelled developer builds.
 - **The Steam Machine builds Hearthlight (owner).** The owner gave that
@@ -394,5 +399,10 @@ Next, a diagnosis rather than a fourth design round: attribute every native allo
 | health | An author edit rebuilds whole categories: one prototype change rebuilt the world's solids, add-ons, population and input (`WorldDocument.Products`). An edit rebuilds only what it changes, measured as an edit's time to show | unassigned | nothing |
 | health | The upstream reports are the lead's (owner): every page under [upstream bugs](../upstream/README.md) made ready to file, with its version, hardware and the smallest reproduction (the NVIDIA Vulkan page has none of the three yet), each checked again on current drivers. Filing stays the owner's | lead | nothing |
 | feature | The construction lab stands (`worlds/debug/labs/construction.puck`): placing on sockets, cutting and filling, undo and redo through the authority, and per-product install timings on `[world.products]`. Modules on different sockets refuse an overlap when their socket asks for clearance. Remaining: a held module's ghost needs a seat-local presentation placement the engine lacks (the lab shows the target lattice instead); the edit-cost readings split by consumer, taken by the lead in a quiet window; a remote seat placing and digging through the lab's visitor grants, and `world.undo` from a peer (Steam Machine) | lead machine | nothing |
+| health | A function a library declares under a builtin's name captures that builtin in another library's template body expanded beside it: `route-steps.puck` declaring `cross` bound `rainfall.puck`'s shade `cross(face, down)` in the waystation lab, which imports both, and refused its arguments. A template's or function's body should resolve names where it is declared (or a declaration should refuse a builtin's name), so no import can change what another library's body calls | unassigned | nothing |
+| health | A channel argument takes only a literal or a name (`ExpressionSpelling.ArgumentWord`), so a closed integer expression refuses: `board(mask, row, 6 * check.sign, 6 * check.sign)` under a `for` that binds `check` says "a channel takes names and numbers here". Fold a closed integer expression to its literal before the channel spells it; chess's check rules list each side's codes until then | unassigned | nothing |
+| perf | A compile that records kept evaluations costs about four times one that does not: ten thousand `celMaterial` rows compiled in 17.7 s with 2.1 GB allocated while recording, against 4.2 s and 345 MB with `--profile` (no kept evaluations), on the RTX 2060 machine. Every edit re-records what it reaches, so the recording's cost is the edit loop's. Find what recording allocates (the binding notes, the digests, the record encoding) and cut it at its cause | unassigned | nothing |
+| perf | `puck compile --profile` on the official world puts 23 % of its 30.4 M evaluation work in the cel look: 2,875 `celMaterial` calls from `galleryCel`, each about 2,450 units in `celPaint` and `inked` themselves, though their two shade templates expand only once and the row stores only a program key. Read what each call pays (the shade lowering's cache key, `WorldShadeLowering.CacheKeyOf`, evaluates every argument of each program call) and make a repeated material cost what it means | unassigned | nothing |
+| perf | A `let` is evaluated once for every field it is read in: the binding memo's key (`DocumentBindingKey`) holds the reading field and its unit destination, so a template's `let panels` read in a palette, a document and a text run is evaluated three times (`gameStationPanels`, 36 calls for 12 stations, 3.0 M of the official world's work; a two-field case reproduces it). Key the memo by field only for a value whose lowering reads its destination's unit, so a value the field cannot change is evaluated once. `puck compile --profile` lists only functions: templates should enter the profile too | unassigned | nothing |
 | later | Expand the Sudoku lab (`worlds/debug/labs/sudoku.puck`, a rules-only probe whose 7 verdicts pass) into a played table | lead | the owner says how |
 | later | Portals from the gallery to the labs (the owner's ruling) | the owner, pairing with agents | world linking |

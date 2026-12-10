@@ -11,52 +11,32 @@ import "frame"
 // Paints contributed by Chest C (#08 chest bevels/rivets, clavicle seams, sternum bevel, golden pauldron panel traces).
 function chestCPaints(colors) = suitNoPaints with {
   chest: concat(
-    [
-      {
-        parent: "chestYoke"
-        type: "Box"
-        position [-0.128, 0.01, 0.14]
-        rotation: rotate([0, 0, 1], 24)
-        scale [0.0034, 0.1, 0.12]
-        color: colors.ivorySeam
-      }
-      {
-        parent: "chestYoke"
-        type: "Box"
-        position [0.128, 0.01, 0.14]
-        rotation: rotate([0, 0, 1], -24)
-        scale [0.0034, 0.1, 0.12]
-        color: colors.ivorySeam
-      }
-      {
-        parent: "chestYoke"
-        type: "Sphere"
-        position [-0.104, 0.042, 0.155]
-        scale [0.0055, 0.0055, 0.04]
-        color: colors.ivorySeam
-      }
-      {
-        parent: "chestYoke"
-        type: "Sphere"
-        position [0.104, 0.042, 0.155]
-        scale [0.0055, 0.0055, 0.04]
-        color: colors.ivorySeam
-      }
-      {
-        parent: "chestYoke"
-        type: "Sphere"
-        position [-0.114, -0.042, 0.155]
-        scale [0.0055, 0.0055, 0.04]
-        color: colors.ivorySeam
-      }
-      {
-        parent: "chestYoke"
-        type: "Sphere"
-        position [0.114, -0.042, 0.155]
-        scale [0.0055, 0.0055, 0.04]
-        color: colors.ivorySeam
-      }
-    ],
+    mirroredRows(
+      [
+        {
+          parent: "chestYoke"
+          type: "Box"
+          position [-0.128, 0.01, 0.14]
+          rotation: rotate([0, 0, 1], 24)
+          scale [0.0034, 0.1, 0.12]
+          color: colors.ivorySeam
+        }
+        {
+          parent: "chestYoke"
+          type: "Sphere"
+          position [-0.104, 0.042, 0.155]
+          scale [0.0055, 0.0055, 0.04]
+          color: colors.ivorySeam
+        }
+        {
+          parent: "chestYoke"
+          type: "Sphere"
+          position [-0.114, -0.042, 0.155]
+          scale [0.0055, 0.0055, 0.04]
+          color: colors.ivorySeam
+        }
+      ]
+    ),
     flatMap(
       ["left", "right"],
       side => [
@@ -101,54 +81,34 @@ function chestCPaints(colors) = suitNoPaints with {
       color: colors.lavenderSeam
     }
   ]
-  pauldronLeft [
-    // Subtle top cap seam + #08 etched golden circuit panel seams on Tier 2 & Tier 3
-    {
-      parent: "pauldronCap-left"
-      type: "Box"
-      position [0.02, 0, 0]
-      scale [0.115, 0.0028, 0.115]
-      color: colors.lavenderSeam
-    }
-    {
-      parent: "pauldronMid-left"
-      type: "Box"
-      position [0.02, 0, 0]
-      scale [0.12, 0.0032, 0.12]
-      color: colors.brass
-    }
-    {
-      parent: "pauldronLow-left"
-      type: "Box"
-      position [0.02, 0, 0]
-      scale [0.115, 0.0032, 0.115]
-      color: colors.brass
-    }
-  ]
-  pauldronRight [
-    {
-      parent: "pauldronCap-right"
-      type: "Box"
-      position [-0.02, 0, 0]
-      scale [0.115, 0.0028, 0.115]
-      color: colors.lavenderSeam
-    }
-    {
-      parent: "pauldronMid-right"
-      type: "Box"
-      position [-0.02, 0, 0]
-      scale [0.12, 0.0032, 0.12]
-      color: colors.brass
-    }
-    {
-      parent: "pauldronLow-right"
-      type: "Box"
-      position [-0.02, 0, 0]
-      scale [0.115, 0.0032, 0.115]
-      color: colors.brass
-    }
-  ]
+  pauldronLeft: chestCPauldronPaints(colors, "left", 0)
+  pauldronRight: chestCPauldronPaints(colors, "right", 1)
 }
+
+// A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers.
+function chestCPauldronPaints(colors, side, second) = [
+  {
+    parent: $"pauldronCap-{side}"
+    type: "Box"
+    position: mirrorX(second, [0.02, 0, 0])
+    scale [0.115, 0.0028, 0.115]
+    color: colors.lavenderSeam
+  }
+  {
+    parent: $"pauldronMid-{side}"
+    type: "Box"
+    position: mirrorX(second, [0.02, 0, 0])
+    scale [0.12, 0.0032, 0.12]
+    color: colors.brass
+  }
+  {
+    parent: $"pauldronLow-{side}"
+    type: "Box"
+    position: mirrorX(second, [0.02, 0, 0])
+    scale [0.115, 0.0032, 0.115]
+    color: colors.brass
+  }
+]
 
 template chestCShapes() {
   suitTorsoFrame()

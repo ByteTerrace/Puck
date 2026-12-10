@@ -1,0 +1,19 @@
+// The walker test worlds' pad, a library: `walkerPad` writes a test world's bodies, spawn points and gravity, and the
+// test stands its own floor (`floorSlab`, ../standard/bounds.puck) and bodies (`markerBody` and `pointInhabit`,
+// ../standard/kits.puck).
+import "../standard/gravity"
+
+// `capacity` bodies, `seats` of them local seats booting at the `start` spawn point (`start` its position, facing -Z)
+// and then at each of `spawns` (spawn point rows) in order, with the standard's level-ground gravity.
+template walkerPad(capacity, start, seats = 1, spawns = []) {
+  bodies {
+    capacity: capacity
+    localSeats: seats
+    networkPlayers: 0
+    reconnectGraceSeconds: 0
+    seatSpawns: concat(["start"], map(spawns, spawn => spawn.id))
+    sleepAfterSeconds: 0s
+  }
+  spawnPoints: concat([{ id: "start", position: start, yawDegrees: 0 }], spawns)
+  gravity: uniformGravity()
+}

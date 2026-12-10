@@ -121,20 +121,7 @@ template galleryLiftCar(frame, car) {
     parent: "gallery"
     position [car.x, liftRoot, car.z]
     yawDegrees: car.yaw
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "lift"
-      look: "lift-car"
-      source: "Idle"
-    }
+    inhabit: pointInhabit(kit: "lift", look: "lift-car", source: "Idle")
   }
   placement $"lift-platform-{car.id}" {
     prototype: "lift-platform"

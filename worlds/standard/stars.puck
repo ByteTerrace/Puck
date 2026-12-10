@@ -24,6 +24,7 @@
 // viewer stands, so the star is one thing from a valley floor, from a ship climbing toward it and from beside it. The
 // world the star's body is in rides a body on the same rail (`starRail`'s `body`), wears `starSurface` on it and
 // authors its dangers with `starHeat`. Nothing about the star is sent between worlds but the clock.
+import "gravity"
 
 // A sun for a world that stands alone: the directional light named `key` (the standard's name for a world's sun, so a
 // world over a basis that authors one restyles that light rather than adding a second), from `direction`, at
@@ -192,15 +193,16 @@ function starTide(of, rail = null, scale = null) = {
 }
 
 // The star's own pull, in the world it is a place in: toward `placement` (a placement attached to the body that rides
-// the rail), the star's surface pull at its surface and falling with the square of the distance out to `reach`.
-function starPull(of, placement, reach, blend = 0, priority = 1) = {
-  placementId: placement
-  priority: priority
-  mode: Replace
-  bounds: sphere(radius: reach)
-  acceleration: point(surfaceGravity: of.pull, referenceRadius: of.radius)
-  blend: blend
-}
+// the rail), the star's surface pull at its surface and falling with the square of the distance out to `reach`, the
+// pull of a ball (gravity.puck's `ballPull`) of the star's radius.
+function starPull(of, placement, reach, blend = 0, priority = 1) = ballPull(
+  placement,
+  reach,
+  of.pull,
+  of.radius,
+  blend,
+  priority
+)
 
 // The star's body, a creation document: one ball of the star's radius whose surface shines by its own light, with
 // darker cells that drift across it. Expand it inside a prototype's `document`, and attach a placement of that

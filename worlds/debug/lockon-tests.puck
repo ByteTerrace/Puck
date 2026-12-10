@@ -6,34 +6,15 @@
 schema: "puck.world.definition.v1"
 documentId: "lockon-tests"
 
+import "walker-pad"
 import "../standard/walker"
 import "../standard/lockon"
 import "../standard/kits"
+import "../standard/bounds"
 
 lockOn(targets: [2, 3, 4])
 
-bodies {
-  capacity: 5
-  localSeats: 2
-  networkPlayers: 0
-  reconnectGraceSeconds: 0
-  seatSpawns [start, beside]
-  sleepAfterSeconds: 0s
-}
-
-spawnPoints [
-  { id: "start", position [0, 0, 0], yawDegrees: 0 }
-  { id: "beside", position [-6, 0, 4], yawDegrees: 0 }
-]
-
-gravity {
-  attractors []
-  gravitationalConstant: 0
-  isActive: true
-  softeningLength: 0.5
-  solver: Pairwise
-  uniform [0, -18, 0]
-}
+walkerPad(capacity: 5, start: [0, 0, 0], seats: 2, spawns: [{ id: "beside", position [-6, 0, 4], yawDegrees: 0 }])
 
 kits [
   {
@@ -45,76 +26,22 @@ kits [
   }
 ]
 
-looks [
-  {
-    name: "post"
-    scale: 1
-    source: creation(prototypeId: post)
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-    }
-  }
-]
+markerBody("post", color: "#B5651D")
+floorSlab("lockon-floor", 40, 40)
 
-prototypes {
-  prototype "post" {
-    document {
-      name: "post"
-      schema: "puck.creation.v2"
-      palette [{ color: "#B5651D", roughness: 0.6 }]
-      shape Capsule "body" {
-        material: 0
-        position [0, 0.3, 0]
-        scale [0.3, 2.2, 0.3]
-      }
-    }
-  }
-  prototype "lockon-floor" {
-    document {
-      name: "lockon-floor"
-      schema: "puck.creation.v2"
-      palette [{ color: "#ADA69F", roughness: 0.85 }]
-      shape Box {
-        material: 0
-        position [0, -0.2, 0]
-        scale [40, 0.2, 40]
-      }
-    }
-  }
-}
-
-// One post, standing at `at`, which the population numbers from the top down.
-template lockonPost(id, at) {
-  placement $"{id}" {
-    prototype: "post"
-    position: at
-    inhabit {
-      count: 1
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "post"
-      look: "post"
-      source: "Idle"
-    }
-  }
-}
-
+// The posts, which the population numbers from the top down.
 placements {
-  placement "lockon-floor" {
-    prototype: "lockon-floor"
-    position [0, 0, 0]
-    solid
+  for post in [
+    { id: "post-left", at [-3, 0, -8] }
+    { id: "post-ahead", at [0, 0, -6] }
+    { id: "post-right", at [3, 0, -8] }
+  ] {
+    placement $"{post.id}" {
+      prototype: "post"
+      position: post.at
+      inhabit: pointInhabit(kit: "post", look: "post", source: "Idle")
+    }
   }
-  lockonPost(id: "post-left", at: [-3, 0, -8])
-  lockonPost(id: "post-ahead", at: [0, 0, -6])
-  lockonPost(id: "post-right", at: [3, 0, -8])
 }
 
 // The cosine between where body 0 faces and the way to its target, planar: 1 when it faces it exactly.

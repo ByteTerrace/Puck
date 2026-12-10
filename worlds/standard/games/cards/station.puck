@@ -180,20 +180,7 @@ template patienceStationCards(station, index = 0, holodeck = true) {
     ) {
       placement $"{body.id}" {
         prototype: body.look
-        inhabit {
-          count: 1
-          distribution {
-            fill {
-              name: "additive"
-              offset: 0
-              step: 0.001
-            }
-            region: disc(radius: 0.01)
-          }
-          kit: "cardSlab"
-          look: body.look
-          source: "Idle"
-        }
+        inhabit: pointInhabit(kit: "cardSlab", look: body.look, source: "Idle")
         if not isAbsent(station.parent) {
           parent: station.parent
         }

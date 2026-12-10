@@ -318,6 +318,10 @@ public class RuleCompileContext : IRuleCostContext {
     private ProgramGraph? m_programs;
 
     internal ProgramGraph Programs => m_programs ??= new();
+    private TransformWork.Boards? m_derivedBoards;
+    // The boards each row's stores and membership changes recompute, derived once from the rows (TransformWork prices
+    // every keyed store and membership change by them).
+    internal TransformWork.Boards DerivedBoards => m_derivedBoards ??= new(context: this);
 
     /// <summary>Resets the per-compile scope between rules.</summary>
     public void ClearScope() {

@@ -96,6 +96,7 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `boundsHalf(box)` |  |
 | `boundsCut(box, hole)` | The plan of a box '{ id, x0, x1, z0, z1 }' with an opening '{ x0, x1, z0, z1 }' cut through it, as the boxes left round the opening: the full-width strips south and north of it and the pieces west and east of it between them, each keeping the box's other members and its id with a side's suffix. |
 | `boundsCutAll(boxes, holes)` |  |
+| `floorSlab(id, halfX, halfZ, at = [0, 0, 0], thickness = 0.2, material = { color: "#ADA69F", roughness: 0.85 }, shape = null)` | A floor on its own: the solid placement 'id' at 'at', whose creation (the prototype 'id') is one slab 'halfX' by 'halfZ' metres either way and 'thickness' deep, its top at the placement's height, in 'material'. |
 | `boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0)` | One box given its bounds in the creation's frame, which are world bounds for a creation standing at the origin with no yaw. |
 | `wallClear(a0, openings)` | One storey of wall from 'a0' to 'a1' along its run and 'y0' to 'y1' up it, as the pieces left round its openings, each '{ name, a0, a1, y0, y1 }': each opening '{ a0, a1, y0, y1 }' spans 'a0 .. |
 | `wallRun(name, from, to, y0, y1)` |  |
@@ -117,7 +118,7 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `cameraPod(name = "camera-pod", size = 1)` | A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at 'size' 1. |
 | `cameraOperatorResponse(frequency = 1.4, damping = 0.8)` | The 'camera-operator' response a 'ridingCamera' eases on: a filming hand's lag, slower than the chase camera's boom and a little under-damped, so the shot trails a turn and settles just past it. |
 | `cameraLayout(name, camera = name)` | A 'views' layout that shows one fixed camera of a 'cameras' section across the whole window, for inspecting a creation or framing a place from the same eye every time: 'name' is the layout's, 'camera' the camera's (the same by default). |
-| `cameraQuadLayout(name, cameras)` | A 'views' layout that tiles four cameras of a 'cameras' section two by two, in reading order (top left, top right, bottom left, bottom right), for judging one subject from four sides at once. |
+| `cameraGridLayout(name, cameras, columns = 2)` | A 'views' layout that tiles cameras of a 'cameras' section 'columns' across, in reading order (left to right, then top to bottom), each tile an equal share of the view, for judging one subject from several sides at once; two columns of four cameras is the two-by-two quad. |
 | `wallFraming(distance = 5.4, pitch = -0.12, pivotOffset = [0, 1.8, 0], frequency = 1, damping = 1)` | A chase camera's framing of a body on a face it cannot stand on, for 'chaseCamera(wall:)': 'distance' metres of boom at 'pitch' radians of elevation (negative looks up from below the pivot) about 'pivotOffset' in the body's frame, and the response the blend eases on: 'frequency' hertz, 'damping' ratio (1 never overshoots). |
 | `focusFraming(left, right, distance = 1.9, pitch = 0.45, pivotOffset = [-0.2, 1.35, -0.3])` | A chase camera's framing of something a body holds before it to read (a screen on its arm, a map in its hands), for 'chaseCamera(focus:)': 'distance' metres of boom at 'pitch' radians of elevation about 'pivotOffset' in the body's frame (+X the body's right, as a creation's frame has it), whose x leans toward the body's left (negative); the same framing mirrored leans toward its right. |
 | `cameraResponse()` | The shared look feel and the 'camera-boom' response a chase rig eases on. |
@@ -125,6 +126,47 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0], cutawayCloseTarget = [0, 1.55, 0], eyePoint = [ 0, 1.75, 0.22 ], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body", jump = "Keep")` | A seated body's chase camera. |
 
 Values: `cameraBoom`.
+
+## cards.puck
+
+| Declaration | What it does |
+|---|---|
+| `courtRound(depth, cap)` | A figure layer's edge rounding: 0.9 of the layer's depth (courtRelief plus courtStep for each depth it stands in front of the shapes behind), never past 'cap', the most the layer's own outline can round. |
+| `courtMirrored(isLower, p)` | A court figure is two halves, the upper written out and the lower derived from it with 'isLower' 0 or 1 ('mirror.puck'): the Jack's lower half is the upper reflected across Y = 0, the Queen's and the King's the upper turned half way about Z, and each shape's rotation, a half turn about an axis in the plane, takes the axis a quarter turn about Z. |
+| `courtTurned(isLower, p)` |  |
+| `courtHalfRotation(isLower, q)` |  |
+| `frameRing(name, outer, inner, z, depth, material)` |  |
+| `cardFaceBorder()` |  |
+| `cardFaceOrnaments()` |  |
+| `courtField()` | The court field: the plate each court figure's layers stand on. |
+| `courtFaceBorder()` |  |
+| `cardBase(backMat)` |  |
+| `pathRim(name, contour, x, y, frame, flipped, z, depth, material)` | The rim of a mark drawn from a closed path: its outline stroked by the rim width, whose inner half the core covers. |
+| `pathCore(name, contour, x, y, frame, flipped, z, depth, material)` |  |
+| `clubMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` | A pip is drawn mirrored across x when upright (the path suits' [0, 1, 0, 0] turn) and turned half-way when flipped, so the bow keeps the same hand in both orientations. |
+| `spadeMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` |  |
+| `pathMark(name, suit, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat)` | Hearts and diamonds are one closed path each, with their aspect baked into the outline. |
+| `suitMark(name, suit, x, y, size, flipped = 0, rimZ = -0.0215, coreZ = -0.0235, rimDepth = 0.0045, coreDepth = 0.0075, rimMat = 2)` |  |
+| `cardIndices(rankPath, suit)` |  |
+| `courtRect(cornerRadius)` |  |
+| `courtFraction(row)` |  |
+| `courtBlend(row)` |  |
+| `courtSmooth(row)` |  |
+| `courtRowRotation(isLower, row)` |  |
+| `courtRowRound(row)` |  |
+| `courtLayers(half, isLower, turned, rows)` | The layers of one half, in order. |
+| `courtJack()` |  |
+| `courtQueen(suit)` |  |
+| `courtKing()` |  |
+| `makeAce(id, pal, backMat, suit)` |  |
+| `makePipCard(id, pal, backMat, rankGlyph, suit, pips)` |  |
+| `makeJack(id, pal, backMat, suit)` |  |
+| `makeQueen(id, pal, backMat, suit)` |  |
+| `makeKing(id, pal, backMat, suit)` |  |
+| `makeBack(id, pal, backMat)` |  |
+| `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
+
+Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
 
 ## chance-tables.puck
 
@@ -148,6 +190,17 @@ Values: `cameraBoom`.
 | `fractionDisplayTableState(prefix)` | State rows for readable table odds fractions ("1 in 6", "5 to 1") derived from exact 'odds(...)' and 'bagOdds(...)'. |
 
 Values: `chanceTableWood`, `chanceTableBrass`, `chanceBagCards`.
+
+## chess-pieces.puck
+
+| Declaration | What it does |
+|---|---|
+| `chessPieceFoot()` | The foot every piece stands on: a rim in the trim, and a step in the body over it. |
+| `chessPieceCollar(name, y, r)` | A collar in the trim at 'y', 'r' across. |
+| `chessPieceShapes(kind)` |  |
+| `chessPiecePrototypes(prefix, sides)` |  |
+
+Values: `chessPieceKinds`.
 
 ## cinematic.puck
 
@@ -349,7 +402,7 @@ Values: `groundRouteDistance`.
 | `seatRowStepOn(chairSide, aheadStep, rightStep)` |  |
 | `seatStepCellOn(chairSide, fromCell, gridColumns, gridRows, aheadStep, rightStep)` | The cell a step from a chair on side 'chairSide' moves a cursor to from 'fromCell' on a grid 'gridColumns' wide and 'gridRows' deep, held at its edges; 'seatStepCell' steps seat 1 from whichever chair it sits in. |
 | `seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rightStep)` |  |
-| `tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, seats = [ { yawDegrees: 180 } { yawDegrees: 0 } { yawDegrees: 90 } { yawDegrees: 270 } ])` |  |
+| `tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [ { yawDegrees: 180 } { yawDegrees: 0 } { yawDegrees: 90 } { yawDegrees: 270 } ])` |  |
 
 Values: `seatSteps`, `seatButtons`.
 
@@ -556,187 +609,11 @@ Values: `freeCameraBodies`.
 
 Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationGlass`, `gameStationMenu`, `gameStationMenuLabel`, `gameStationGap`, `gameStationMenuEm`, `gameStationStatusLine`, `gameStationFarLine`, `gameStationStatusEm`, `gameStationBoard`, `gameStationBoardMid`, `gameStationCell`, `gameStationColumns`, `gameStationRows`, `gameStationButtonsX1`, `gameStationBits`, `gameStationChairs`, `gameStationSeats`, `gameStationLook`, `gameStationChairOut`, `gameStationChairSetback`, `displayReading`, `displayReadingFar`.
 
-## games/cards/deck.puck
-
-| Declaration | What it does |
-|---|---|
-| `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
-| `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), each card's rank and suit keyed by the card, and one filter a suit ('cardOfSuit0' to 'cardOfSuit3', 1 at that suit's cards), so a game counts a pile's cards of one suit as 'count(hand, where: cardOfSuit1)'. |
-| `cardTableDecks(name, count)` | One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as 'cardDeck''s. |
-| `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
-
-## games/cards/faces.puck
-
-| Declaration | What it does |
-|---|---|
-| `courtRound(depth, cap)` | A figure layer's edge rounding: 0.9 of the layer's depth (courtRelief plus courtStep for each depth it stands in front of the shapes behind), never past 'cap', the most the layer's own outline can round. |
-| `courtMirrored(isLower, p)` | A court figure is two halves, the upper written out and the lower derived from it with 'isLower' 0 or 1 ('mirror.puck'): the Jack's lower half is the upper reflected across Y = 0, the Queen's and the King's the upper turned half way about Z, and each shape's rotation, a half turn about an axis in the plane, takes the axis a quarter turn about Z. |
-| `courtTurned(isLower, p)` |  |
-| `courtHalfRotation(isLower, q)` |  |
-| `frameRing(name, outer, inner, z, depth, material)` |  |
-| `cardFaceBorder()` |  |
-| `cardFaceOrnaments()` |  |
-| `courtField()` | The court field: the plate each court figure's layers stand on. |
-| `courtFaceBorder()` |  |
-| `cardBase(backMat)` |  |
-| `pathRim(name, contour, x, y, frame, flipped, z, depth, material)` | The rim of a mark drawn from a closed path: its outline stroked by the rim width, whose inner half the core covers. |
-| `pathCore(name, contour, x, y, frame, flipped, z, depth, material)` |  |
-| `clubMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` | A pip is drawn mirrored across x when upright (the path suits' [0, 1, 0, 0] turn) and turned half-way when flipped, so the bow keeps the same hand in both orientations. |
-| `spadeMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` |  |
-| `pathMark(name, suit, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat)` | Hearts and diamonds are one closed path each, with their aspect baked into the outline. |
-| `suitMark(name, suit, x, y, size, flipped = 0, rimZ = -0.0215, coreZ = -0.0235, rimDepth = 0.0045, coreDepth = 0.0075, rimMat = 2)` |  |
-| `cardIndices(rankPath, suit)` |  |
-| `courtRect(cornerRadius)` |  |
-| `courtFraction(row)` |  |
-| `courtBlend(row)` |  |
-| `courtSmooth(row)` |  |
-| `courtRowRotation(isLower, row)` |  |
-| `courtRowRound(row)` |  |
-| `courtLayers(half, isLower, turned, rows)` | The layers of one half, in order. |
-| `courtJack()` |  |
-| `courtQueen(suit)` |  |
-| `courtKing()` |  |
-| `makeAce(id, pal, backMat, suit)` |  |
-| `makePipCard(id, pal, backMat, rankGlyph, suit, pips)` |  |
-| `makeJack(id, pal, backMat, suit)` |  |
-| `makeQueen(id, pal, backMat, suit)` |  |
-| `makeKing(id, pal, backMat, suit)` |  |
-| `makeBack(id, pal, backMat)` |  |
-| `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
-
-Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
-
-## games/cards/freecell.puck
-
-| Declaration | What it does |
-|---|---|
-| `fcZonesOf(keep)` |  |
-| `freecellIdle()` |  |
-| `freecellAsked(kind)` |  |
-| `freecellState(count, playing = 1)` | FreeCell's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's deck and sixteen piles as pile families. |
-| `freecellGame()` | The game's rules, once in the world whatever the number of tables. |
-
-Values: `fcPowers`, `fcZones`, `fcFields`.
-
-## games/cards/hearts.puck
-
-| Declaration | What it does |
-|---|---|
-| `hrNext(s, by)` | The seat 'by' places on from seat s; hand n's pass goes 1 (left), 3 (right), 2 (across) or 0 (kept) seats on. |
-| `hrPassBy(hand)` |  |
-| `hrHigh(card)` | A card's rank with the ace high (2 to 14), and the points it costs its taker. |
-| `hrPoints(card)` |  |
-| `hrSeatToken(seats, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'seats', or no one past its end. |
-| `heartsOnlyPoints(s, t, queen)` | Whether seat s's hand at table t holds no card but hearts (and the queen of spades, with 'queen' 1); and how many cards of the suit led it holds. |
-| `heartsHoldsLed(s, t)` |  |
-| `heartsMayPlay(s, card, t)` | Whether seat s may play 'card' at table t now: its turn in a trick still open, a card it holds, the two of clubs to open the hand, the suit led when it holds one, hearts led only once broken, and no points on the first trick, each unless its hand holds nothing else. |
-| `heartsState(count, seats = [], computers = [], target = 100, pace = 30, auto = 0, playing = 1)` | Hearts' state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each seat's player, rows, piles and inbox; and the deck every table deals from. |
-| `heartsGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
-| `heartsComputerActs(s, t)` | Whether the computer is to act for seat s at table t: a pick while the seat has picks to make, or a play on its turn once the table's pace has passed, with no request of the seat's waiting. |
-| `heartsComputer()` | The computer's play at the seats 'heartsComputer<s>' names, expanded at the world's top level after the game's rules. |
-
-Values: `hrFields`, `hrSeatFields`, `hrSeats`, `hrHearts`, `hrQueen`, `hrTwoOfClubs`.
-
-## games/cards/klondike.puck
-
-| Declaration | What it does |
-|---|---|
-| `kdZonesOf(keep)` | The zone table of the piles in 'keep' alone: a transfer or a match between piles a table picks live is priced by the dearest pile the table holds, so each rule names only the piles it can choose. |
-| `klondikeIdle()` |  |
-| `klondikeAsked(kind)` |  |
-| `klondikeState(count, playing = 1)` | Klondike's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's piles as pile families. |
-| `klondikeReveal(z)` | A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over. |
-| `klondikeGame()` | The game's rules, once in the world whatever the number of tables. |
-
-Values: `kdFields`, `kdColumns`, `kdFoundations`, `kdDown`, `kdDealTo`, `kdZones`, `kdGather`, `kdGatherLast`, `kdDowns`.
-
-## games/cards/solitaire.puck
-
-| Declaration | What it does |
-|---|---|
-| `solitaireState(count)` | The collection's state for 'count' tables: the deck's rows once, the game each table shows, and each game's own state, its tables off until shown. |
-| `solitaireGame()` | The deck's patterns and every game's rules, once in the world, each game switched on at the tables that show it ahead of its rules, so a table's game plays the tick it is shown. |
-| `patienceCommands(stations)` | The console's lines into the tables' games, the same requests a seat makes through each game's mailbox. |
-
-## games/cards/station.puck
-
-| Declaration | What it does |
-|---|---|
-| `patienceBodies(station)` | A station's bodies, in order: the cursor outline, the 52 cards and the held-run outline. |
-| `patienceDeck()` | The deck, once a world: its faces and the two outlines as prototypes and looks, and the kit every card body wears. |
-| `patienceStationPool(station)` | One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands. |
-| `patienceHome(station)` | Where every body of a station is placed: at the station's centre, just under its glass, turned with it. |
-| `patienceStationCards(station, index = 0, holodeck = true)` | One station's bodies: its cursor and held outlines, which stand always and lie inside its table's cap while no patience game is shown there, and its cards, a holodeck pool keyed by the station's place in the list, 'index' (or, with 'holodeck: false', standing always as the outlines do). |
-| `patienceOutline(name, color)` | A card's outline, four flat bars round a card. |
-| `patienceSpot(name, depth)` | A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not. |
-| `patienceStationPrototypes()` |  |
-| `patienceStationSpots(station, index)` | Each pile's outline on the glass of station 'index' (its place in the world's list): Klondike's thirteen and FreeCell's sixteen, each shown while its game is. |
-| `patienceLocal(x, z)` | A point of the glass in a card body's home frame: every body of a station is placed at the station's centre, just under the glass (patienceStationCards), so 'x' across and 'z' away on the glass lie here. |
-| `patienceSlotsGraph()` | Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's 'state' block: one graph serves every station, since a pose reads it in the posed body's own placement's frame (poseCell's 'frame: 'placement:$each''). |
-| `patienceDisplayState(stations, holodeck = true)` | The layout's state, once a world inside its 'state.world' block: the tables every station's rules read (each pile's first slot, Klondike's and FreeCell's; the deepest slot a Klondike pile's cursor reaches, its last or for the stock the 24th layer the glass draws; the top row's piles by column; the status lines), each station's fields, and each station's member of the families: its cards' numbers and its outlines' bodies keyed by placement (the poses sweep them and name each body by its key), the slot each card lies in as the glass last read it and the card each slot holds; and the cards' holodeck pool, whose 'holodeckAt' holds the slot and face each card was last posed at. |
-| `patienceRead(game, turn, base, pile, under)` | Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile 'under' it in the same column (a Klondike column's face-down part, "" for none). |
-| `patienceSetRules(holodeck = true)` | The layout's rules, one set for every station at the world's top level, after the patience games' (solitaireGame): a rule about a station sweeps the stations' tables ('forEach: solitaireTable', '$each' the station's place in the list) and a rule about a station's cards sweeps a family ('$member' the station's place, '$each' the card), so a change at one station wakes and costs that station's bindings alone. |
-| `patienceStationRules(klondike, freecell)` | The stations' own patience rules, one set for every station at the world's top level, each sweeping the stations' tables ('forEach: solitaireTable', '$each' a station's place in the list): what reads a station's chairs (the standard's gameStationRules) and writes its menu's status line. |
-
-Values: `patienceCardScale`, `patienceCardHalfWide`, `patienceCardHalfTall`, `patienceCardLayer`, `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `patienceSurface`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceSuits`, `patienceRanks`, `patienceFaces`, `patienceFaceUp`, `patienceFaceDown`, `patienceLineTexts`, `patienceFields`.
-
-## games/chess/pieces.puck
-
-| Declaration | What it does |
-|---|---|
-| `chessPieceFoot()` | The foot every piece stands on: a rim in the trim, and a step in the body over it. |
-| `chessPieceCollar(name, y, r)` | A collar in the trim at 'y', 'r' across. |
-| `chessPieceShapes(kind)` |  |
-| `chessPiecePrototypes(prefix, sides)` |  |
-
-Values: `chessPieceKinds`.
-
-## games/chess/rules.puck
-
-| Declaration | What it does |
-|---|---|
-| `chessEnPassantFrom(source, occupied)` | Whether the pawn of the side to move on 'source' can take en passant: it stands on the victim's rank, and no rook, bishop or queen of the other side reaches the king along a ray over 'occupied', the occupancy once it has taken. |
-| `chessBoardGrids(count, cellSize, origin, band)` | Every game's board grid, expanded inside the world's 'state' block: game i's 'chessBoard<i>', 'cellSize' one square in metres, 'origin' the grid's corner in the frame of the placement that anchors it and 'band' how far above a square a piece still counts as standing on it; and the families of each game's boards ('chessBoard', 'chessLastLegal') and repetition tallies ('chessPositionCounts') whose members chessGameState declares. |
-| `chessGameState(keys, settleTicks, placed = false)` | Every game's state rows, expanded inside the world's 'state.world' block: 'keys' lists each game's 32 piece keys in piece order (the names of its piece placements), game i at place i. |
-| `chessSearch(name, index)` | Game 'index''s computer opponent, searching the same rules over its own game's rows alone: its judge binds every rule to the game's member ('member'), so a move at another game never restarts it. |
-| `chessJudge(settleTicks, digital = false)` | The settled-board judge: once a game's board has rested 'settleTicks' ticks, the rules read the arrangement off the board and judge it against the last legal position. |
-| `chessComputer(settleTicks)` | The computer opponent's evaluation and the revision that names the settled position its answer belongs to. |
-| `chessMoveDoor(settleTicks)` | The move door: a computer answer or a 'chessInputOf' request becomes one relocation of the pieces' cells, which the table then poses. |
-| `chessMoveDone()` | Closes a relocation once the table has posed it, and restarts the settle hold. |
-| `chessPutDown(settleTicks)` | The put-down path a move takes when a player makes it rather than the computer: the display door, through which a presentation of the game away from its board asks for a move (a game station's glass), and the capture of what the move is judged against. |
-| `chessPutJudged(settleTicks, restoresCells = false)` | The verdict on a put-down: an illegal arrangement is put back as it stood before it. |
-| `chessPutSettled()` |  |
-| `chessFreshGame()` | The fresh-game door of a drawn board: a request sets every piece on its starting square with its starting code and the game's turn, rights, clocks and doors as they stood at the start, then the judge reads the board again as at boot ('chessGameStarted' 0 takes the starting position as the last legal one once the board has settled). |
-
-Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`, `initialPieceCodes`, `orthogonalSteps`, `diagonalSteps`, `knightSteps`, `kingSteps`, `chessMoves`.
-
-## games/chess/station.puck
-
-| Declaration | What it does |
-|---|---|
-| `chessStationSquareAt(cell)` | A square's centre in the station's frame, [x, z], and whether it is light (row + column even: column 0 of rank 1 is h1, so a1 is dark at the near chair's left). |
-| `chessStationPrototypeOf(code)` | The creation a piece code wears: White's codes positive, Black's negative, 0 none. |
-| `chessStationKeys(station)` | A station's piece keys, in piece order: the names of its piece placements, which key its cells in rules.puck's rows. |
-| `chessStationBodies(station)` | The holodeck's bodies for one station: piece 'n' is '<station>-piece<n>', spawning over its starting square in the board's frame. |
-| `chessStationSet(stations)` | What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's pawns', which 'holodeckLook' names) and the kit every piece body moves under. |
-| `chessStationPawnLooks(stations)` |  |
-| `chessStationSquarePaints(station, index, cell)` | A square's two paints on station 'index''s glass: its fill in the station's board ink and its ring in its own. |
-| `chessStationPanels(station, index)` | The board area's panels for a station's prototype: two ranks a panel, from the board area's near edge to its far edge, so each carries 32 paints. |
-| `chessStationPrototypes()` |  |
-| `chessStationDisplayState(stations, look = gameStationLook)` | What the world holds for the stations' boards: each station's square rings' inks (a member a station keyed by cell) and its two square inks, the inks and status lines every station's rules copy from, the creation each piece code wears (keyed by the code), and the pawns' looks. |
-| `chessStationBoard(station, index)` | Station 'index''s board: a placement at the station that anchors its chess board's grid (rules.puck's 'chessBoard<index>', which a settled piece's square is read against and a pose stands a body on), and the holodeck's 32 piece bodies, its pool keyed by the station's place. |
-| `chessStationGrids(count)` | Every station's board grid, inside the world's 'state' block: 15 cm squares on the glass, in the frame of the board placement that anchors it, so a pose and a settled read both land in it with no 'frame:' of their own. |
-| `chessStationState(stations, autoplay = null)` | The stations' chess state, inside the world's 'state.world' block, a member a station of each family: each chair's cursor, lifted square (-1 for none) and last pointed pick cell, whether the board was last drawn shown and the status line's last code; each square's ring code, keyed by cell ('chessStationCellNo' reads a key's cell); the code each piece's body was last materialized wearing; the turn and start the last legal arrangement was saved at and a fresh game's request to stand every body again; a station that plays itself its opening, the turn it last counted and the tick its game stalls at ('autoplay': each station's '{ start, stall, opening }', or null when none plays itself); the turns played ('chessStationPlies', counted across fresh games) and games set up afresh ('chessStationGames'); and the pieces' holodeck rows. |
-| `chessStationPlay(game, settleTicks, autoplay = false)` | The chairs' play and the game's upkeep, one set for every station after the judge and the doors and ahead of rules.puck's put-down templates. |
-| `chessStationHolodeck(game)` | The holodeck, one set for every station after every writer of a piece's cell (the judge, the doors, the put-down's revert and the fresh game) and ahead of rules.puck's 'chessPutSettled'. |
-| `chessStationGlass(game)` | The glass, one set for every station after the holodeck: the board's fills, the squares' rings and the status line. |
-
-Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`.
-
 ## gravity.puck
 
 | Declaration | What it does |
 |---|---|
+| `uniformGravity(acceleration = 18)` | A world's 'gravity' section for level ground: every body falls straight down at 'acceleration' metres a second squared, with no attracting body and no areas ('gravity: uniformGravity()'). |
 | `ballPull(placement, reach, pull, radius, blend = 0, priority = 1)` | The pull of a ball: toward 'placement', 'pull' metres a second squared at 'radius' from it, falling with the square of the distance beyond that and in proportion to it inside, out to 'reach'. |
 | `shapePull(placement, reach, pull, blend = 0, priority = 1)` | The pull of a shape: toward the nearest solid surface within 'reach' of 'placement', so a body walks on a ring, a cube or a strip as it does on a ball. |
 | `axisPull(placement, halfExtents, pull, axis = [0, 1, 0], blend = 0, priority = 1)` | The pull of a log or the hold of a pipe: toward the line through 'placement' along 'axis', or away from it when 'pull' is negative, inside a box of 'halfExtents'. |
@@ -823,6 +700,8 @@ Values: `interAscii`, `interFormulas`.
 | `pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002)` | A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays. |
 | `stillLook(name, source, scale = 1)` | A look that plays no motion: 'source' (a creation) shown at 'scale', under 'name'. |
 | `stillLooks(names, scale = 1)` | The still looks of creations, one row per prototype name: each creation itself at 'scale', under its own name, as a piece, a token or a cursor wears it. |
+| `markerBody(name, color = "#5B7DB1")` | A placeholder body for a world whose characters have no model yet: the prototype 'name', a 'color' capsule 2.2 m tall, and its still look under the same name. |
+| `pointInhabit(kit, look, source, count = 1)` | A placement's 'inhabit' for bodies standing at its point: 'count' bodies under 'kit', wearing 'look', moved by 'source', filled outward from the placement's position a millimetre apart. |
 | `rigidPiece(id, prototype, kit, at, look = prototype, yaw = 0, parent = null)` | One piece standing in the world, inside a 'placements' block: a placement 'id' of 'prototype' inhabited by a single body under 'kit' (a 'pieceKit'), wearing 'look', spawning at 'at' turned 'yaw' degrees, in 'parent''s frame when one is named. |
 | `heldKit(name)` | A cursor: volumeless and overlapping, so it touches no piece, and posed by the rules every tick. |
 
@@ -975,6 +854,11 @@ Values: `menuGlass`, `menuLook`, `menuPages`.
 | `mirrorX(second, p)` | A point reflected across the plane X = 0. |
 | `mirrorRotation(second, q)` | A rotation quaternion (x, y, z, w) conjugated by that reflection. |
 | `mirrorTurnRotation(second, q)` | A reflected rotation that also turns half way about Y: the quaternion's components cycle two places. |
+| `mirrorX2(second, p)` | A profile's point '[x, y]' reflected across x = 0. |
+| `mirrorContour(second, contour)` | A path profile's contour reflected across x = 0: its start and every point of its segments (the end, the curve's controls and an arc's centre). |
+| `symmetricOutline(rightHalf)` | A symmetric outline from its right half: '[x, y]' pairs from the top down on the side x >= 0, preceded by their reflections in reverse order, so a clockwise half gives a clockwise whole (a lathed limb's or a bell's Convex profile). |
+| `mirrorRow(second, row)` | A placed row (a paint or a shape row: its 'position', any 'rotation', and the rest) reflected across X = 0: its position mirrored and its rotation conjugated, everything else kept. |
+| `mirroredRows(rows)` | Each row of 'rows' followed by its reflection, for features written on one side of a part that stands on both. |
 
 ## motion-watch.puck
 
@@ -992,13 +876,6 @@ Values: `menuGlass`, `menuLook`, `menuPages`.
 ## occlusion.puck
 
 Values: `bodyOcclusion`, `propOcclusion`.
-
-## overhead.puck
-
-| Declaration | What it does |
-|---|---|
-| `overheadSeat(rig = "overhead-camera", kit = "overhead-focus", look = "overhead-focus", distance = 30, nearest = 10, farthest = 70, zoomStep = 3, pitch = 0.95, minPitch = 0.5, maxPitch = 1.45, fieldOfView = 0.6, panSpeed = 16, runMultiplier = 2.5)` |  |
-| `overheadControls(actions = [])` | The overhead seat's controls, a binding overlay row: the resting page of the default group. |
 
 ## pad-kit.puck
 
@@ -1315,10 +1192,16 @@ Values: `travelCurves`.
 
 | Declaration | What it does |
 |---|---|
-| `stand(seconds)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): stand still, stand turned onto a heading, travel to a point at a pace, and press an action. |
+| `spawnAt(spawn)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): pose at a spawn point or at a point turned 'yaw' degrees, stand still (looking at a point, or turned onto a heading), travel to a point at a pace, fly to one, press an action, and run a console line, such as a tap of a channel. |
+| `poseAt(point, yaw)` |  |
+| `stand(seconds, lookAt = null)` |  |
 | `face(heading, seconds)` |  |
 | `goTo(point, pace, within = 0.5, direct = false)` |  |
+| `crossing(heading, pace, metres, until = null)` | A crossing of 'metres' on the compass 'heading' at 'pace' (over a face or through a net), done early on entering the placement 'until' names. |
+| `fly(point, pace, within = null, lands = false)` | A flight to 'point' at 'pace', done within 'within' metres of it, or once the body lands ('lands'). |
 | `press(action, seconds)` |  |
+| `consoleLine(text)` |  |
+| `tap(channel, seconds = 0.1)` | A console press of 'channel' at full strength for 'seconds', as a pad's button press is. |
 
 ## scatter.puck
 
@@ -1337,7 +1220,6 @@ Values: `travelCurves`.
 
 | Declaration | What it does |
 |---|---|
-| `sealedInboxes(name, count, audience, fields, empty = 0)` | One seat's inbox at each of 'count' tables, a family whose member 't' is the inbox at table t: its readers are whoever the audience row '<audience><t>' names (a keyed Text row, as a chair writes the principal who holds it), so the seat's player changes with who sits there. |
 | `sealedInbox(name, seats, fields, empty = 0, texts = [])` |  |
 | `receiveSealed(inbox, field = "bid", empty = 0)` | The game's rule chooses when an offer is valid and where it goes. |
 | `collectSealed(inbox, destination, key, field = "bid", empty = 0)` |  |

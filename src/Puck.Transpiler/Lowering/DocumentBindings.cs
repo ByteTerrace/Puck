@@ -67,7 +67,10 @@ public sealed class DocumentBindings<TValue> {
         var oldest = long.MaxValue;
 
         for (var frame = m_top; (frame is not null); frame = frame.Parent) {
-            if (frame.TryGetValue(name: key, value: out value)) {
+            ref var found = ref frame.Find(name: key);
+
+            if (!System.Runtime.CompilerServices.Unsafe.IsNullRef(source: ref found)) {
+                value = found;
                 serial = frame.Serial;
                 if (DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
                     DocumentKeptEvaluations.NoteBinding(bindings: this, found: true, name: key, role: Role, serial: serial, value: value);
@@ -229,24 +232,23 @@ public sealed class DocumentBindings<TValue> {
             }
             return m_flattened;
         }
-        public bool TryGetValue(string name, out TValue value) {
+        // The slot binding `name` in this frame, or a null reference when the frame does not bind it: a lookup walks
+        // every frame of a chain, so a miss writes nothing (a value holding references written through a by-ref costs a
+        // write-barriered copy) and only the frame that answers is read.
+        public ref TValue Find(string name) {
             if (string.Equals(a: m_firstName, b: name, comparisonType: StringComparison.Ordinal)) {
-                value = m_firstValue;
-                return true;
+                return ref m_firstValue;
             }
             if (string.Equals(a: m_secondName, b: name, comparisonType: StringComparison.Ordinal)) {
-                value = m_secondValue;
-                return true;
+                return ref m_secondValue;
             }
             if (m_more is not null) {
-                return m_more.TryGetValue(key: name, value: out value!);
+                return ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrNullRef(dictionary: m_more, key: name);
             }
             if (Listed(name: name) is var at and >= 0) {
-                value = m_moreValues![at];
-                return true;
+                return ref m_moreValues![at];
             }
-            value = default!;
-            return false;
+            return ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
         }
         public void Set(string name, TValue value) {
             if ((m_firstName is null) || string.Equals(a: m_firstName, b: name, comparisonType: StringComparison.Ordinal)) {

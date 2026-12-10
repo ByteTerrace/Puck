@@ -18,6 +18,7 @@ documentId: "rule-faults-tests"
 
 import "stage" defaults
 import "stand-in"
+import "../standard/kits"
 
 let faultAlphabet = [
   { name: "one", min: 1, max: 1 }
@@ -243,20 +244,7 @@ template standIns(name, at, count) {
   placement name {
     prototype: "standIn"
     position: at
-    inhabit {
-      count: count
-      distribution {
-        fill {
-          name: "additive"
-          offset: 0
-          step: 0.001
-        }
-        region: disc(radius: 0.01)
-      }
-      kit: "walker"
-      look: "standIn"
-      source: "Idle"
-    }
+    inhabit: pointInhabit(kit: "walker", look: "standIn", source: "Idle", count: count)
   }
 }
 

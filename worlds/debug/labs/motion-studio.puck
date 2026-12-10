@@ -70,8 +70,8 @@ let motionStudioAxes = [
 // The studio, its centre at `at`: its two layouts, the room, the grid and poles, the contact course and the axes.
 template motionStudio(at) {
   views {
-    cameraQuadLayout(name: "motion", cameras: ["motion-profile", "motion-front", "motion-feet", "motion-turn"])
-    cameraQuadLayout(name: "motion-course", cameras: ["motion-profile", "motion-rear", "motion-feet", "motion-turn"])
+    cameraGridLayout(name: "motion", cameras: ["motion-profile", "motion-front", "motion-feet", "motion-turn"])
+    cameraGridLayout(name: "motion-course", cameras: ["motion-profile", "motion-rear", "motion-feet", "motion-turn"])
   }
 
   prototypes {

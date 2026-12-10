@@ -251,9 +251,16 @@ internal static class WorldCompiler {
 
         var declaration = WorldSourceDeclaration.Of(document: document);
         var walkedImports = false;
-        // One budget for the whole compile: the import walk charges it first and the lowering goes on charging it.
+        // One budget for the whole compile: the import walk charges it first and the lowering goes on charging it. A
+        // profiled compile is served no kept evaluation, so every expansion's work is charged where it is spent.
         using var kept = session.OpenKept(vocabulary: vocabulary);
-        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken, Kept = session.Kept, KeptPersistence = kept };
+        var profile = DocumentEvaluationProfile.Active;
+        var budget = new DocumentEvaluationBudget {
+            CancellationToken = cancellationToken,
+            Kept = ((profile is null) ? session.Kept : null),
+            KeptPersistence = ((profile is null) ? kept : null),
+            Profile = profile,
+        };
 
         if (effectiveImports == ImportHandling.Validate) {
             var withModules = ModuleResolver.ImportModules(

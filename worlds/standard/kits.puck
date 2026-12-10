@@ -184,6 +184,39 @@ function stillLook(name, source, scale = 1) = {
 // piece, a token or a cursor wears it.
 function stillLooks(names, scale = 1) = map(names, name => stillLook(name, creation(prototypeId: name), scale))
 
+// A placeholder body for a world whose characters have no model yet: the prototype `name`, a `color` capsule 2.2 m
+// tall, and its still look under the same name.
+template markerBody(name, color = "#5B7DB1") {
+  looks [stillLook(name, creation(prototypeId: name))]
+  prototypes {
+    prototype $"{name}" {
+      document {
+        name: name
+        schema: "puck.creation.v2"
+        palette [{ color: color, roughness: 0.6 }]
+        shape Capsule "body" {
+          material: 0
+          position [0, 0.3, 0]
+          scale [0.3, 2.2, 0.3]
+        }
+      }
+    }
+  }
+}
+
+// A placement's `inhabit` for bodies standing at its point: `count` bodies under `kit`, wearing `look`, moved by
+// `source`, filled outward from the placement's position a millimetre apart.
+function pointInhabit(kit, look, source, count = 1) = {
+  count: count
+  distribution {
+    fill { name: "additive", offset: 0, step: 0.001 }
+    region: disc(radius: 0.01)
+  }
+  kit: kit
+  look: look
+  source: source
+}
+
 // One piece standing in the world, inside a `placements` block: a placement `id` of `prototype` inhabited by a single body
 // under `kit` (a `pieceKit`), wearing `look`, spawning at `at` turned `yaw` degrees, in `parent`'s frame when one is
 // named. It falls from where it is placed and settles.

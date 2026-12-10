@@ -50,12 +50,6 @@ bodies {
 
 labFloor(halfX: 48, halfZ: 30)
 
-placements {
-  placement "floor" {
-    $drop: true
-  }
-}
-
 // Where the walker's courses begin: their shared foot line, 4 m north of the hero spawn.
 let physicsCourseAt = [0, 0, -4]
 let physicsStepHeights = [0.1, 0.2, 0.3, 0.35, 0.4, 0.5]
@@ -379,9 +373,7 @@ let physicsStairsPose = $"{physicsStairs[0].x} 0 {physicsCourseAt[2] + 1} 0 0 0 
 test "a walker steps up the low flight of stairs" {
   when {
     ticks 10
-    for pose in [physicsStairsPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {physicsStairsPose}
     ticks 10
     seat1: body.fly 1 0 0 0 0 0 0.9
     ticks 90

@@ -199,14 +199,22 @@ template cameraLayout(name, camera = name) {
   }
 }
 
-// A `views` layout that tiles four cameras of a `cameras` section two by two, in reading order (top left, top right,
-// bottom left, bottom right), for judging one subject from four sides at once.
-template cameraQuadLayout(name, cameras) {
+// A `views` layout that tiles cameras of a `cameras` section `columns` across, in reading order (left to right, then
+// top to bottom), each tile an equal share of the view, for judging one subject from several sides at once; two
+// columns of four cameras is the two-by-two quad.
+template cameraGridLayout(name, cameras, columns = 2) {
+  let rows = ceiling(length(cameras) / columns)
   layout name {
     seatCount: 0
     slots: map(
       cameras,
-      (camera, i) => { x: ((i % 2) * 0.5), y: (floor(i / 2) * 0.5), width: 0.5, height: 0.5, camera: camera }
+      (camera, i) => {
+        x: ((i % columns) / columns)
+        y: (floor(i / columns) / rows)
+        width: (1 / columns)
+        height: (1 / rows)
+        camera: camera
+      }
     )
   }
 }

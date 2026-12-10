@@ -16,13 +16,6 @@ let suitDiagonal = 0.7071068
 let suitHalfTurn = rotate([0, 1, 0], 180)
 let suitVentSlot = "#1C1A22"
 
-// Mirrors a 2D [x, y] point across x = 0 when isRight == 1 (for symmetric Path/Convex contours).
-function mirror2(isRight, pt) = [isRight ? (0 - pt[0]) : pt[0], pt[1]]
-
-// Builds a strictly clockwise symmetric Convex profile from half-profile pairs [r, y] ordered top-to-bottom.
-// Ideal for solid `lift: "Revolve"` lathed limbs, bell greaves, gauntlets, and thruster bells.
-function latheProfile(rightSide) = concat(map(reverse(rightSide), p => [0 - p[0], p[1]]), rightSide)
-
 // The head's face stands at the same place on every suit: its scale and placement, and the dome the hood is sculpted about.
 let suitHeadScale = 0.74
 let suitHeadAt = [0, 1.715, -0.172]
@@ -42,7 +35,6 @@ let suitDamageLane = 0
 let grpPelvis = 2
 let grpTorso = 3
 let grpHood = 4
-let grpBraid = 5
 let grpChestArmor = 10 // sculpted cream chest yoke riding torso
 let grpChestShield = 15 // sculpted lavender sternum shield riding torso
 let grpCollar = 16 // fitted lavender neck collar riding torso (isolated so collarLipCut never gouges neckColumn)
@@ -51,7 +43,6 @@ let grpHelmetCheeks = 18 // 3D concentric stepped jawline cheek guards riding he
 let grpAbPlates = 19 // the stepped waist plates, each a piece, so no cut shares their group
 let grpWaist = 14 // the belt and its clasp, a piece of its own so the clasp's notch cuts only the belt
 let grpHoodShell = 13 // the hood's shell and every cut into it, riding the helmetShell piece (the helmet bone stays when it leaves)
-let grpArmorShell = 11 // sculpted rear upper-back carapace riding torso
 let grpBackArmor = 11 // sculpted rear upper-back carapace riding torso
 let grpPelvisArmor = 12 // sculpted V-pelvis & rear hip shell riding pelvis
 // The suited leg's joints on her left side, in her body's coordinates: the hip, the knee and the ankle. The knee stands on
