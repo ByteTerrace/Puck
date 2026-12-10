@@ -318,14 +318,39 @@ turn-based game) and `worlds/ambertide` (a real-time strategy game on a tidal
 shore), each in `.puck` alone; each world's README says how it plays and what
 is open in it. Ambertide's engine hand-backs, each met while building it:
 
-- **Frame time.** Ambertide's GPU queue reads 21 to 23 ms a frame on the Steam
-  Machine at 1920×1080 with the authority in process (views, surface and mesh
-  lead), over the 16.7 ms bar; every reading so far was taken with lanes
-  building, so none is a verdict. It wants a quiet-lease reading through the
-  benchmark route.
-- **Mesh memory.** A running match holds about 700 MB in the mesh region for
-  some 9,200 draws (`world.budget`, read mid-match on the Steam Machine while
-  detail was still baking, so not a settled figure), with 9,400 moving slots:
+- **Frame time.** Ambertide reads about 20 ms a frame mid-match on the Steam
+  Machine at 1920×1080, windowed Vulkan, the authority in process, under the
+  quiet lease (`host.frames`: average 20.3, median 20.0, 99th percentile
+  26.0 ms over 600 frames; 16.5 ms of each is the wait on the GPU and 2.9 ms
+  the frame thread's work). The window was stamped partial (a tier still
+  baking) and the world carries no benchmark route, so it is a reading, not a
+  verdict; it wants a route. Settled and quiet, `world.gpu-timing` gives
+  views 4.7 to 7.4 ms (probes 1.2, reflections 1.0 to 1.2, filter 1.4),
+  surface 3.5 to 3.8, resolve 1.6, mesh 1.2 and composite 0.7.
+- **A fight stalls the frame.** While one court's push meets the other's
+  field, the same reading is 23.1 ms on average with a 99th percentile of
+  110 ms and a worst frame of 190 ms of frame-thread work: 68 collections
+  pausing 629 ms in 600 frames, 34 missed refreshes. Nothing yet says what
+  allocates; read the frame thread's allocation by part through a push.
+- **A walker beside relieved rock.** A body apart from every piece of a
+  field collider is proved clear without a solve (`FixedFieldPartition`), and
+  Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a
+  tick for seven to twenty walkers (0.7 ms an advance on its relieved
+  ground, 85 field samples each). A body that does stand in contact reach of
+  a relieved piece still pays the whole solve: one gleaner passing 0.3 m
+  from four columns of a 288-column creation spends 383 field samples and
+  4.6 unproved queries an advance, each sample walking about 120
+  instructions of its region's tape. It is the cost
+  [collision versus drawn mesh](#collision-versus-drawn-mesh) carries for
+  relieved ground, met from the side.
+- **A pattern law fails.**
+  `WorldPatternLawTests.ASortedHandReadsItsAttributeWordAndAStraightMatchesOnlyAfterSorting`
+  (`tests/Puck.World.Server.Tests/WorldPatternLawTests.cs:452`) expects no
+  straight before the hand is sorted and finds one. The rest of the server
+  suite passes (2,661 of 2,664, two skipped). Cause unread.
+- **Mesh memory.** A running match holds about 940 MB in the mesh region for
+  some 8,900 draws (`world.budget`, read at tick 7,600 on the Steam Machine
+  beside a settled timing window), with 4,600 moving slots:
   every entity of both courts is resident at the detail the play camera asks,
   the parked reserve included. A strategy view never stands closer than twelve
   metres, so the detail a body's distance asks for should bound what is

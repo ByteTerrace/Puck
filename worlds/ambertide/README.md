@@ -103,6 +103,9 @@ match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.b
   where the court was last struck, and the keys. The fog (`tideSeen1`, the cells the seat's court sees now) is in the
   state for a view to draw.
 
+- **The ground.** A unit walks from the middle of one two-metre cell to the middle of the next, straight or on the
+  diagonal. A cell is closed where the ground falls too steeply, under a stack, and wherever a column of rock stands
+  within a body's width of a way through it (`shoreOutcropCells`), so nothing brushes the rock as it goes by.
 - **The tide.** The status panel names the tide's stage and counts down to the next. A cell floods when the water
   stands over its ground, so the flats close from the channels outward; a unit caught standing in the sea is hurt
   until it leaves. Shoals stand on the flats a hand or two high: the lower go under at an ordinary high water, and

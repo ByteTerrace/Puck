@@ -486,14 +486,21 @@ let shoreCellBlocks = map(
   range(0, shoreCells * shoreCells),
   c => ((shoreCellWet[c] == 1) or shoreRockAt(shoreCellX(c), shoreCellZ(c)) or (shoreCellDrop(c) > shoreSteep)) ? 1 : 0
 )
-// The cells a headland's outcrops stand in, which are blocked too: the cell under each rock's middle and each cell
-// beside it whose centre the rock's plan reaches. A game blocks these as it sets up, since asking every cell about
-// every rock costs the compile more than these few cells are worth.
-function shoreOutcropCellsOf(rock) = let reach = (maximum(rock.half[0], rock.half[2]) + 0.2) in
+// The cells a headland's rock keeps a walker out of, which are blocked too. A walker goes from a cell's middle straight
+// to a neighbour's, the diagonal ones included, so it passes clear of a rock when both middles stand farther from the
+// rock's than the clearance and half a diagonal step make together: `shoreRockClear` past the rock's plan is a walker's
+// own half-width turned corner on, the rock's relief and a hand's breadth, so no body brushes a column on its way by.
+// A game blocks these as it sets up, since asking every cell about every rock costs the compile more than these cells
+// are worth.
+let shoreRockClear = 0.95
+function shoreOutcropCellsOf(rock) = let reach = hypotenuse(
+  (maximum(rock.half[0], rock.half[2]) + shoreRockClear),
+  (shoreCell / squareRoot(2))
+) in
 let x = floor((rock.at[0] + shoreHalf) / shoreCell) in
 let z = floor((rock.at[1] + shoreHalf) / shoreCell) in
 filter(
-  flatMap(range(-1, 2), dz => map(range(-1, 2), dx => [(x + dx), (z + dz)])),
+  flatMap(range(-2, 3), dz => map(range(-2, 3), dx => [(x + dx), (z + dz)])),
   at => (at[0] >= 0) and
     (at[0] < shoreCells) and
     (at[1] >= 0) and
