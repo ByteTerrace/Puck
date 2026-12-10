@@ -29,7 +29,9 @@ namespace Puck.World;
 /// accessories from; absent in a headless host or off Windows.</param>
 /// <param name="authority">The console's resolver of a trailing <c>instance:&lt;name&gt;</c> token; absent, the token
 /// names no instance.</param>
-public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServer server, IServerLink link, WorldRenderProbe? renderProbe = null, GamepadManager? gamepads = null, IWorldConsoleAuthority? authority = null) : ICommandModule {
+/// <param name="stamps">The world's creation-stamp pool, whose dynamic slots <c>world.budget</c> reports as used against
+/// capacity; absent, the line says so.</param>
+public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServer server, IServerLink link, WorldRenderProbe? renderProbe = null, GamepadManager? gamepads = null, IWorldConsoleAuthority? authority = null, WorldCreationInstances? stamps = null) : ICommandModule {
     private WorldPopulation Population => server.Population;
 
     private static readonly CommandForms WorldPopulationForms = CommandForms.Of(verb: "world.population", "[count] [idle|producer:<name>]");
@@ -364,7 +366,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         if (composition is null) { return string.Empty; }
         var segments = composition.Segments;
 
-        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s)), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
+        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s)), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped, {segments.SegmentsSettled} settled), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
     }
     private string DescribeBudget(CommandContext context) {
         if (context.Principal.Kind != PrincipalKind.Console) {
@@ -375,7 +377,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         }
         var (visibilityBytes, meshAttachmentBytes, glassBytes) = WorldViewBytes();
         var render = ((renderProbe?.Residency is { } node)
-            ? $"program {node.LiveProgramWords}/{node.ProgramWordCapacity} word(s), {node.LiveProgramInstances} instance(s), {node.LiveProgramMaterials} material(s), {node.LiveDynamicTransforms} dynamic slot(s), {node.LiveEmitterFaces} emitter face(s), screen slots {node.ScreenSlots.Resident} resident ({node.ScreenSlots.Emitters} emitter(s), {node.ScreenSlots.Degraded} degraded), {(renderProbe.ProgramBuildsSource?.Invoke() ?? 0)} program build(s){DescribeEmissions(composition: renderProbe.Composition)}, queryStepScale{node.LiveProgramStepScale.ToString(
+            ? $"program {node.LiveProgramWords}/{node.ProgramWordCapacity} word(s), {node.LiveProgramInstances} instance(s), {node.LiveProgramMaterials} material(s), {node.LiveDynamicTransforms} dynamic slot(s), {node.LiveEmitterFaces} emitter face(s), screen slots {node.ScreenSlots.Resident} resident ({node.ScreenSlots.Emitters} emitter(s), {node.ScreenSlots.Degraded} degraded), {(renderProbe.ProgramBuildsSource?.Invoke() ?? 0)} program build(s){DescribeEmissions(composition: renderProbe.Composition)}, queryStepScale {node.LiveProgramStepScale.ToString(
                 format: "G6",
                 provider: CultureInfo.InvariantCulture
             )}{((node.LiveProgramStepScale is > 0f and < 1f)
@@ -442,8 +444,11 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 );
             }
         }
+        var slotUse = ((stamps?.ReadSlotUsage() is { } slots)
+            ? string.Create(CultureInfo.InvariantCulture, $"stamp dynamic slots: articulated {slots.ArticulatedUsed}/{slots.ArticulatedCapacity} ({slots.ArticulatedFreeRuns} free run(s)), rigid templates {slots.RigidUsed}/{slots.RigidCapacity} ({slots.RigidFreeRuns} free run(s)), guess {slots.GuessUsed}/{slots.GuessCapacity}")
+            : "stamp dynamic slots unavailable: no stamp pool");
         var stampPool = string.Create(CultureInfo.InvariantCulture,
-            $"geometry assets shared; transforms and draws allocated from the live scene; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
+            $"geometry assets shared; transforms and draws allocated from the live scene; {slotUse}; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
         var farDistance = WorldRenderFarDistance.Resolve(defaults: server.Definition.Render);
         // A keyed fog is judged at its thinnest key, where the most of the far plane shows through.
         var atmosphere = server.Definition.Render.Atmosphere;
@@ -804,7 +809,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.budget",
-            description: "Prints the immediate compose-time cost sheet, one line per section (and per field region, live instance and infinity root, so the answer narrows by line): rendering (the live program's words, instances, step scale, the indirect volume's probes per level, bytes a probe, budget and lighting age, volumes, scoped clamps and segments), the creation-stamp pool's per-stamp shape ceiling and worst-case instance draw, far-distance, fields, gravity, placements (static instances, rows, and the offsets every dealt template reserves), state/rules, curves, bounded navigation, local flock perception work, and every views.graphs instance with its extent ceiling, rate and planned passes against the scheduler's pass-pixel budget, the live infinity plans with each root's count against its cap and named fallbacks, then the live budget: every instance the render graph runtime scheduled in its latest frame, with what it decided, its extent, frame divisor, passes and pass-pixels, and the passes, dispatches and draws its newest completed submission counted (counts, never timing). Rendering and the live budget read 'not built yet' under a headless host; authoritative costs remain available.",
+            description: "Prints the immediate compose-time cost sheet, one line per section (and per field region, live instance and infinity root, so the answer narrows by line): rendering (the live program's words, instances, step scale, the indirect volume's probes per level, bytes a probe, budget and lighting age, volumes, scoped clamps and segments), the creation-stamp pool's per-stamp shape ceiling and worst-case instance draw and its dynamic slots (articulated seats, rigid templates and guess rows, each used against capacity, with the free runs below it), far-distance, fields, gravity, placements (static instances, rows, and the offsets every dealt template reserves), state/rules, curves, bounded navigation, local flock perception work, and every views.graphs instance with its extent ceiling, rate and planned passes against the scheduler's pass-pixel budget, the live infinity plans with each root's count against its cap and named fallbacks, then the live budget: every instance the render graph runtime scheduled in its latest frame, with what it decided, its extent, frame divisor, passes and pass-pixels, and the passes, dispatches and draws its newest completed submission counted (counts, never timing). Rendering and the live budget read 'not built yet' under a headless host; authoritative costs remain available.",
             handler: (context, args) => ((CommandResult.RequireNoArguments(
                 args: args,
                 verb: "world.budget"

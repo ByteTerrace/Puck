@@ -132,43 +132,76 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // The segment key of the scene's screens and static placements (EmitScene); the pool's keys are its own
     // (WorldCreationInstances.EmitSegments).
     private const long SceneSegment = -2L;
-    // The revision components the pool's forms alone move: a form admitted, released or restyled, and a reconcile the
-    // forms asked for. Any other component moves what every segment reads.
+    // The revision components by what reads them (WriteRevision writes them in this order). The pool's forms alone move
+    // the pool's and the forms': a form admitted, released or restyled, and a reconcile the forms asked for. The seat
+    // routes, the placements' responses and the continuum's presentation are read by the static placements alone. The
+    // holdings and the static templates are read by the rigid templates, and by the static placements, which leave out
+    // what a template draws. Every other component (the definition, the baked colours, the isolation, the carried
+    // screens) is read by every segment.
     private const int PoolComponent = 0;
+    private const int RouteComponent = 1;
+    private const int ResponseComponent = 3;
+    private const int ContinuumComponent = (WorldClient.RevisionComponentCount + 1);
+    private const int HoldingComponent = (WorldClient.RevisionComponentCount + 4);
+    private const int TemplateComponent = (WorldClient.RevisionComponentCount + 5);
     private const int FormsComponent = (WorldClient.RevisionComponentCount + 6);
 
     // The components WriteRevision last wrote and the ones the segments were last emitted from; the count of emissions
-    // that read other scene inputs than the one before; and the stamp of the scene segment, which also moves with the
-    // slot its screens begin at.
+    // that read other inputs every segment reads than the one before, and of those that read other holdings or
+    // templates; and the stamp of the scene segment, which also moves with the slot its screens begin at.
     private readonly int[] m_writtenRevision = new int[(WorldClient.RevisionComponentCount + 7)];
     private readonly int[] m_emittedRevision = new int[(WorldClient.RevisionComponentCount + 7)];
     private int m_sceneRevision;
+    private int m_templateRevision;
     private long m_sceneStamp;
     private int m_sceneScreenSlot = -1;
 
     /// <inheritdoc/>
     /// <remarks>The scene's screens and static placements are one segment, each stamp-pool registration one, and the
-    /// rigid catalogue's templates one. A body's form coming, going or restyling moves only the pool's components, so it
-    /// emits that form's segment and nothing else; any other component moves what every segment reads (the definition,
-    /// the isolation, the baked colours, the carried screens, the templates), so every segment is emitted again.</remarks>
+    /// rigid catalogue's templates one, and each is emitted when a component it reads moved. A body's form coming, going
+    /// or restyling emits that form's segment and nothing else. A placement's response, a seat's route or the continuum's
+    /// presentation emits the static placements; a holding or a static template those and the rigid templates. The
+    /// definition, the isolation, the baked colours and the carried screens are read by every segment, so each is emitted
+    /// again.</remarks>
     public void EmitSegments(SdfProgramSegments segments, in SdfEmitContext context) {
         ArgumentNullException.ThrowIfNull(argument: segments);
 
-        var scene = segments.Invalidated;
+        var everything = segments.Invalidated;
+        var statics = false;
+        var templates = false;
 
         for (var component = 0; (component < m_writtenRevision.Length); component++) {
-            if ((component != PoolComponent) && (component != FormsComponent) && (m_writtenRevision[component] != m_emittedRevision[component])) { scene = true; }
+            if (m_writtenRevision[component] == m_emittedRevision[component]) { continue; }
+            switch (component) {
+                case PoolComponent:
+                case FormsComponent:
+                    break;
+                case RouteComponent:
+                case ResponseComponent:
+                case ContinuumComponent:
+                    statics = true;
+                    break;
+                case HoldingComponent:
+                case TemplateComponent:
+                    statics = true;
+                    templates = true;
+                    break;
+                default:
+                    everything = true;
+                    break;
+            }
         }
         m_writtenRevision.AsSpan().CopyTo(destination: m_emittedRevision);
-        if (scene) {
+        if (everything) {
             m_sceneRevision++;
             m_picks.Clear();
             m_bakedColors.Begin();
         }
+        if (templates) { m_templateRevision++; }
         var definition = m_client.PresentationDefinition;
         var screenSlot = (context.SlotBase + m_animator.DynamicSlotCount);
 
-        if (scene || (screenSlot != m_sceneScreenSlot)) {
+        if (everything || statics || (screenSlot != m_sceneScreenSlot)) {
             m_sceneScreenSlot = screenSlot;
             m_sceneStamp++;
         }
@@ -186,6 +219,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             screens: definition.ScreenFrames,
             segments: segments,
             slotBase: context.SlotBase,
+            templates: m_templateRevision,
             textCatalog: m_text.Catalog
         );
     }

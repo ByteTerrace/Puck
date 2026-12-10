@@ -91,7 +91,7 @@ public sealed partial class WorldCreationInstances {
             }
             if (drawn is null) { continue; }
             if (m_formDrawn.TryGetValue(key: body, value: out var before) && !ReferenceEquals(objA: before, objB: drawn)) {
-                if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: (slotBase + RootSlotOffset(index: drawnIndex))); }
+                if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: (slotBase + drawn.SeatStart)); }
                 // The form drawn before is one the body still keeps while it lingers.
                 var bodyForms = m_bodyForms[body];
                 var beforeIndex = -1;
@@ -104,7 +104,7 @@ public sealed partial class WorldCreationInstances {
                 }
 
                 if ((beforeIndex >= 0) && before.FormLingers && (before.Look?.Transition?.LeaveTo(look: drawn.Look?.Name.Value) is { } leave) && ReferenceEquals(objA: m_pool[beforeIndex], objB: before)) {
-                    BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: (slotBase + RootSlotOffset(index: beforeIndex)));
+                    BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: (slotBase + before.SeatStart));
                 }
             }
             m_formDrawn[body] = drawn;
@@ -130,14 +130,14 @@ public sealed partial class WorldCreationInstances {
             }
 
             var elapsed = play.Play.Elapsed(clock: m_formClock);
-            var rootSlot = (slotBase + RootSlotOffset(index: play.Index));
+            var rootSlot = (slotBase + live.SeatStart);
             var root = transforms[rootSlot];
 
             if (play.Pieces is { } pieces) {
                 pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: client.StaticField, firstSlot: rootSlot, moved: moved, root: in root, table: transforms);
                 if (elapsed > pieces.Length) { m_formEnded.Add(item: live); }
             } else {
-                m_bandScratch.Add(item: play.Play.Band(clock: m_formClock, firstSlot: rootSlot, slotCount: SlotsAt(index: play.Index), origin: root.Position, rotation: root.Orientation, scale: root.Scale));
+                m_bandScratch.Add(item: play.Play.Band(clock: m_formClock, firstSlot: rootSlot, slotCount: live.SeatLength, origin: root.Position, rotation: root.Orientation, scale: root.Scale));
                 if (play.Play.Ended(clock: m_formClock)) { m_formEnded.Add(item: live); }
             }
         }

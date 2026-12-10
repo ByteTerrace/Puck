@@ -492,7 +492,7 @@ public sealed partial class WorldCreationInstances {
                 m_bodyReadings.Add(item: new SdfUpdateRateReadings.Reading(Hertz: hertz, Name: live.RateName, Size: pixelsPerMetre));
             }
             if (m_writesRateCodes) {
-                m_slotRateCodes.AsSpan(length: live.Slots, start: (slotBase + RootSlotOffset(index: index))).Fill(value: ((byte)SdfUpdateRateTiers.CodeOf(hertz: hertz, updated: (live.PosedPack == m_packCount))));
+                m_slotRateCodes.AsSpan(length: live.SeatLength, start: (slotBase + live.SeatStart)).Fill(value: ((byte)SdfUpdateRateTiers.CodeOf(hertz: hertz, updated: (live.PosedPack == m_packCount))));
             }
         }
 

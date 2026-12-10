@@ -431,6 +431,11 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var code = CodeComponent;
         var codeMoved = (m_pendingRevisions[code] != m_emittedRevisions[code]);
 
+        // Seats too sparse to settle and near the ceiling start over; otherwise the owner of a segment that would settle
+        // is asked whatever its revisions say, which moves that one segment down.
+        if (m_segments.MustReseat) { m_segments.Reseat(); }
+        var settling = m_segments.SettlingOwner;
+
         m_segments.BeginPass();
         try {
             for (var index = 0; (index < m_emitters.Count); index++) {
@@ -439,7 +444,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 var length = (m_revisionOffsets[(index + 1)] - start);
                 var based = (m_emittedSlotBases[index] == m_slotBases[index]);
 
-                if (based && !codeMoved && m_pendingRevisions.AsSpan(length: length, start: start).SequenceEqual(other: m_emittedRevisions.AsSpan(length: length, start: start))) {
+                if (based && !codeMoved && (index != settling) && m_pendingRevisions.AsSpan(length: length, start: start).SequenceEqual(other: m_emittedRevisions.AsSpan(length: length, start: start))) {
                     m_segments.KeepOwner(owner: index);
                     continue;
                 }
@@ -1007,7 +1012,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var fits = ((m_program is not null) && (m_programLayout == m_layout));
 
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        if ((m_building is null) && (!fits || moved)) {
+        if ((m_building is null) && (!fits || moved || (m_segments.SettlingOwner >= 0) || m_segments.MustReseat)) {
             var emitted = marks[3];
             var pass = EmitSegments(
                 context: new SdfEmitContext(

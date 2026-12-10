@@ -64,9 +64,23 @@ public sealed class SdfProgramSegments {
     private sealed class Seats {
         private readonly List<(int Start, int Length)> m_free = [];
 
+        public int FreeCount { get; private set; }
         public int FreeRuns => m_free.Count;
         public int Top { get; private set; }
+        // Whether the holes outweigh what is held, past a floor a few comings and goings leave.
+        public bool Sparse => (FreeCount > Math.Max(val1: SparseFloor, val2: (Top - FreeCount)));
 
+        // Whether a free range below the top holds count.
+        public bool Fits(int count) {
+            for (var index = 0; (index < m_free.Count); index++) {
+                if (m_free[index].Length >= count) { return true; }
+            }
+            return false;
+        }
+        public void Clear() {
+            m_free.Clear();
+            (FreeCount, Top) = (0, 0);
+        }
         // The lowest free range that holds count, or the top.
         public int Take(int count) {
             if (count == 0) { return Top; }
@@ -75,6 +89,7 @@ public sealed class SdfProgramSegments {
 
                 if (length < count) { continue; }
                 if (length == count) { m_free.RemoveAt(index: index); } else { m_free[index] = ((start + count), (length - count)); }
+                FreeCount -= count;
                 return start;
             }
             var top = Top;
@@ -89,12 +104,14 @@ public sealed class SdfProgramSegments {
                 Top = start;
                 if ((m_free.Count > 0) && ((m_free[^1].Start + m_free[^1].Length) == Top)) {
                     Top = m_free[^1].Start;
+                    FreeCount -= m_free[^1].Length;
                     m_free.RemoveAt(index: (m_free.Count - 1));
                 }
                 return;
             }
             var at = 0;
 
+            FreeCount += count;
             while ((at < m_free.Count) && (m_free[at].Start < start)) { at++; }
             if ((at > 0) && ((m_free[(at - 1)].Start + m_free[(at - 1)].Length) == start)) {
                 at--;
@@ -112,6 +129,11 @@ public sealed class SdfProgramSegments {
 
     // The most segment sizes remembered for keys the composition no longer holds.
     private const int RememberedSizes = 4096;
+    // The free ordinals or ids a range space holds before its holes count as sparse (Seats.Sparse).
+    private const int SparseFloor = 1024;
+    // The top past which sparse seats that cannot settle are given up for a whole emission (MustReseat): three quarters of
+    // the least ceiling a program holds its instance ordinals and material ids under.
+    private static readonly int ReseatTop = ((3 * Math.Min(val1: SdfProgramBuilder.MaxInstances, val2: SdfProgramBuilder.ScreenMaterialId)) / 4);
 
     private readonly Dictionary<(int Owner, long Key), Held> m_held = [];
     private readonly Dictionary<(int Owner, long Key), (int Instances, int Materials)> m_sizes = [];
@@ -130,6 +152,7 @@ public sealed class SdfProgramSegments {
     private bool m_emitting;
     private long m_sequence;
     private int m_passEmitted;
+    private bool m_passSettled;
 
     /// <summary>Gets the number of segments held.</summary>
     public int Count => m_held.Count;
@@ -154,6 +177,41 @@ public sealed class SdfProgramSegments {
     public long SegmentsKept { get; private set; }
     /// <summary>Gets the segments dropped over every pass.</summary>
     public long SegmentsDropped { get; private set; }
+    /// <summary>Gets the segments emitted again to move them into a lower seat, over every pass; each is counted among
+    /// <see cref="SegmentsEmitted"/> too.</summary>
+    public long SegmentsSettled { get; private set; }
+    /// <summary>Gets the owner of a segment that would settle if its owner were asked now: the topmost segment of a
+    /// range space whose holes outweigh what it holds, when a hole below fits it. Negative when none would. A composer
+    /// asks that owner in its next pass whatever its revisions say, so the seats' top comes down a segment a pass.</summary>
+    public int SettlingOwner {
+        get {
+            if (!m_instances.Sparse && !m_materials.Sparse) { return -1; }
+            foreach (var held in m_held.Values) {
+                if (Settles(content: held.Content)) { return held.Owner; }
+            }
+            return -1;
+        }
+    }
+    /// <summary>Gets whether the seats are sparse, no segment can settle and a top nears the most a program holds: the
+    /// composer then starts the seats over (<see cref="Reseat"/>), which costs one emission of everything, before an
+    /// emission at the top would pass the ceiling.</summary>
+    public bool MustReseat => ((m_instances.Sparse || m_materials.Sparse) && (Math.Max(val1: m_instances.Top, val2: m_materials.Top) > ReseatTop) && (SettlingOwner < 0));
+
+    /// <summary>Lets go of every segment and every seat, so the next pass emits each segment it names at the lowest seats.</summary>
+    /// <exception cref="InvalidOperationException">A pass is open.</exception>
+    public void Reseat() {
+        if (m_owner != -1) { throw new InvalidOperationException(message: "Reseat was called with a pass open."); }
+        m_held.Clear();
+        m_sizes.Clear();
+        m_instances.Clear();
+        m_materials.Clear();
+        m_composition = null;
+        for (var owner = 0; (owner < m_ownerEpochs.Count); owner++) { m_ownerEpochs[owner]++; }
+    }
+    // Whether a held segment is the topmost of a sparse range space and a hole below fits it.
+    private bool Settles(SdfProgramBuilder.Segment content) =>
+        ((m_instances.Sparse && (content.InstanceCount > 0) && ((content.InstanceBase + content.InstanceCount) == m_instances.Top) && m_instances.Fits(count: content.InstanceCount)) ||
+        (m_materials.Sparse && (content.MaterialCount > 0) && ((content.MaterialBase + content.MaterialCount) == m_materials.Top) && m_materials.Fits(count: content.MaterialCount)));
 
     /// <summary>Begins an emission pass. Every owner is then either kept (<see cref="KeepOwner"/>) or asked for its
     /// segments (<see cref="BeginOwner"/>) before <see cref="EndPass"/>.</summary>
@@ -163,6 +221,7 @@ public sealed class SdfProgramSegments {
         m_pass++;
         m_owner = -2;
         m_passEmitted = 0;
+        m_passSettled = false;
     }
     /// <summary>Keeps every segment of an owner as it stands, without asking the owner.</summary>
     /// <param name="owner">The owner's index.</param>
@@ -214,16 +273,28 @@ public sealed class SdfProgramSegments {
         var known = m_held.TryGetValue(key: id, value: out var held);
 
         if (known && (held!.Pass == m_pass)) { throw new InvalidOperationException(message: $"Owner {m_owner} named segment {key} twice in one pass."); }
-        if (known && (held!.Revision == revision) && (held.Epoch == m_ownerEpochs[m_owner])) {
+        // One segment a pass settles: the topmost of a sparse range space moves into a hole that fits it, so the top
+        // comes down as holes are left, a segment's emission at a time.
+        var settles = (known && !m_passSettled && Settles(content: held!.Content));
+
+        if (known && !settles && (held!.Revision == revision) && (held.Epoch == m_ownerEpochs[m_owner])) {
             held.Pass = m_pass;
             return false;
         }
-        // A segment held keeps its seat while it fits; one remembered takes the lowest range its remembered sizes fit;
-        // one never seen is emitted at the top, where anything fits.
+        // A segment held keeps its seat while it fits; one remembered, or one that settles, takes the lowest range its
+        // sizes fit; one never seen is emitted at the top, where anything fits.
         var seated = true;
         int instances, materials, instanceBase, materialBase;
 
-        if (known) {
+        if (settles) {
+            m_passSettled = true;
+            SegmentsSettled++;
+            (instances, materials) = (held!.Content.InstanceCount, held.Content.MaterialCount);
+            m_instances.Free(count: instances, start: held.Content.InstanceBase);
+            m_materials.Free(count: materials, start: held.Content.MaterialBase);
+            instanceBase = m_instances.Take(count: instances);
+            materialBase = m_materials.Take(count: materials);
+        } else if (known) {
             (instances, materials, instanceBase, materialBase) = (held!.Content.InstanceCount, held.Content.MaterialCount, held.Content.InstanceBase, held.Content.MaterialBase);
         } else if (m_sizes.TryGetValue(key: id, value: out var size)) {
             (instances, materials) = size;
