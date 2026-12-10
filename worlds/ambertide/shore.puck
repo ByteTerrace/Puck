@@ -47,17 +47,48 @@ let shoreStyle = celStyle with {
 
 // ---- The landforms ----
 
+// A landform with what every cell asks of it worked out once: its turn's cosine and sine, and `reach`, the farthest its
+// outline lies from its centre along either axis of the ground.
+function shoreTurned(land) = land with {
+  cos: cosine(land.turn * pi / 180 * 1rad)
+  sin: sine(land.turn * pi / 180 * 1rad)
+  reach: hypotenuse(land.half[0], land.half[1])
+}
 // A headland: a mesa of turf with a rounded shoulder and a steep scarp, as a high-exponent superellipsoid (flat across
 // its middle, round at its edge). `at` is its centre on the ground, `half` its half-extents east and south, `turn` its
 // turn about up in degrees.
-let shoreHeadlands = [
-  { label: "home", at [-27, 27], half [15.5, 12.5], turn: 0, top: shoreTop }
-  { label: "home-spur", at [-37, 13], half [8.5, 9], turn: 12, top: shoreTop }
-  { label: "foe", at [27, -27], half [15.5, 12.5], turn: 0, top: shoreTop }
-  { label: "foe-spur", at [37, -13], half [8.5, 9], turn: 12, top: shoreTop }
-]
+let shoreHeadlands = map(
+  [
+    { label: "home", at [-27, 27], half [15.5, 12.5], turn: 0, top: shoreTop }
+    { label: "home-spur", at [-37, 13], half [8.5, 9], turn: 12, top: shoreTop }
+    { label: "foe", at [27, -27], half [15.5, 12.5], turn: 0, top: shoreTop }
+    { label: "foe-spur", at [37, -13], half [8.5, 9], turn: 12, top: shoreTop }
+  ],
+  land => shoreTurned(land)
+)
 // The bar: a low dune island in the middle of the flats, high enough to stand dry at high water.
-let shoreBar = { label: "bar", at [1, 2], half [8, 5.5], turn: -24, top: 1.25 }
+let shoreBar = shoreTurned({ label: "bar", at [1, 2], half [8, 5.5], turn: -24, top: 1.25 })
+// The shoals: low sandbars on the flats, each the crown of a flattened dome `shoreShoalDeep` deep. The tide closes
+// round a shoal before it covers it, so the waterline runs in curves and a shoal stands as an island for part of the
+// flood; the tallest stay dry at an ordinary high water and only the king tide takes them.
+let shoreShoalDeep = 1.2
+let shoreShoals = map(
+  [
+    { label: "shoal-1", at [30, 36], half [9, 5], turn: 20, top: 0.42 }
+    { label: "shoal-2", at [14, 40], half [7, 4], turn: -15, top: 0.3 }
+    { label: "shoal-3", at [40, 20], half [6, 8], turn: 10, top: 0.34 }
+    { label: "shoal-4", at [20, 14], half [8, 4.5], turn: 35, top: 0.4 }
+    { label: "shoal-5", at [6, 24], half [6, 3.5], turn: 50, top: 0.28 }
+    { label: "shoal-6", at [38, 42], half [5, 3], turn: -40, top: 0.24 }
+    { label: "shoal-7", at [-30, -36], half [9, 5], turn: 20, top: 0.42 }
+    { label: "shoal-8", at [-14, -40], half [7, 4], turn: -15, top: 0.3 }
+    { label: "shoal-9", at [-40, -20], half [6, 8], turn: 10, top: 0.34 }
+    { label: "shoal-10", at [-26, -22], half [8, 4.5], turn: 35, top: 0.4 }
+    { label: "shoal-11", at [8, -14], half [6, 3.5], turn: 50, top: 0.28 }
+    { label: "shoal-12", at [-38, -42], half [5, 3], turn: -40, top: 0.24 }
+  ],
+  shoal => shoreTurned(shoal)
+)
 // The ways up: each a graded ramp from a point on a headland's top down to a point on the flats, `halfWidth` to each
 // side.
 let shoreRamps = [
@@ -247,11 +278,10 @@ function shoreCellX(c) = (floorModulo(c, shoreCells) + 0.5) * shoreCell - shoreH
 function shoreCellZ(c) = (floorDivide(c, shoreCells) + 0.5) * shoreCell - shoreHalf
 // A point's place in a landform's own frame, as shares of its half-extents, and the superellipse value there: under one
 // inside the landform's outline.
-function shoreShare(land, half, exponent, x, z) = let turn = (land.turn * pi / 180) in
-let dx = (x - land.at[0]) in
+function shoreShare(land, half, exponent, x, z) = let dx = (x - land.at[0]) in
 let dz = (z - land.at[1]) in
-(power(absolute(((dx * cosine(turn * 1rad)) - (dz * sine(turn * 1rad))) / half[0]), exponent) +
-  power(absolute(((dx * sine(turn * 1rad)) + (dz * cosine(turn * 1rad))) / half[1]), exponent))
+(power(absolute(((dx * land.cos) - (dz * land.sin)) / half[0]), exponent) +
+  power(absolute(((dx * land.sin) + (dz * land.cos)) / half[1]), exponent))
 // The height of a superellipsoid mass's top over a point: its crown `top`, its vertical half-extent `deep`.
 function shoreDome(share, top, deep, exponent) = (share >= 1) ? -1000 : (top -
   deep +
@@ -284,7 +314,15 @@ function shoreLandOver(x, z) = maximum(
       shoreApronOver(shoreBar, x, z)
     )
   ),
-  reduce(shoreRamps, -1000, (h, ramp) => maximum(h, shoreRampOver(ramp, x, z)))
+  maximum(
+    reduce(shoreRamps, -1000, (h, ramp) => maximum(h, shoreRampOver(ramp, x, z))),
+    reduce(
+      shoreShoals,
+      -1000,
+      (h, shoal) => ((absolute(x - shoal.at[0]) > shoal.reach) or (absolute(z - shoal.at[1]) > shoal.reach)) ? h :
+        maximum(h, shoreDome(shoreShare(shoal, shoal.half, 2, x, z), shoal.top, shoreShoalDeep, 2))
+    )
+  )
 )
 // Whether a point lies in the channel or a pool, or under the sea's fall at the shore's west and north edges.
 function shoreWetAt(x, z) = (any(
@@ -509,6 +547,17 @@ template shorePrototypes(gauge = "tideWater") {
         position [shoreBar.at[0], (shoreBar.top - 3), shoreBar.at[1]]
         scale [shoreBar.half[0], 3, shoreBar.half[1]]
         rotation: rotate([0, 1, 0], shoreBar.turn)
+      }
+      for shoal in shoreShoals {
+        shape Superellipsoid $"{shoal.label}" {
+          material: 0
+          blend: SmoothUnion
+          smooth: 0.4
+          exponent: 2
+          position [shoal.at[0], (shoal.top - shoreShoalDeep), shoal.at[1]]
+          scale [shoal.half[0], shoreShoalDeep, shoal.half[1]]
+          rotation: rotate([0, 1, 0], shoal.turn)
+        }
       }
       for slab in shoreRampSlabs {
         shape Superellipsoid $"{slab.label}" {
