@@ -2438,15 +2438,23 @@ Exit codes: 0 written, 1 the World or the document could not be read or no still
 `puck map <world>` draws a world from above as a PNG and prints one legend line for each mark, headless and
 deterministically from the world's own documents, so a person, a test or an agent can read what is where without a
 screenshot. A running World draws the same map with its live bodies (`world.map`), and the `worldMap` image producer
-shows it round a body on a screen or in a HUD panel (the standard's `minimapPanel`, in `maps.puck`).
+shows it on a screen or in a HUD panel, round a body or a fixed centre (the standard's `mapSource` and `minimapPanel`,
+in `maps.puck`).
 
 ```sh
 puck map worlds/debug/labs/highland.puck --output .claude/scratch/highland.png --field moisture
 ```
 
 - **The ground** is the world's presentation query field (the solid scene a camera, a probe and a pick ask), as its
-  ground query answers it, shaded by height with a light from the north-west and contour lines, and greyed where it
-  is too steep to walk.
+  ground query answers it, coloured by height, shaded by a light from the north-west, lined with contours and leant
+  to a steep colour where it is too steep to walk. The colours are a paint (`WorldMapPaint`): the tools draw a world
+  in the paint of the first map it shows itself (a `worldMap` source's `paint` setting), and a world that shows none
+  in the engine's neutral grey relief.
+- **The producer's settings** carry the rest of a map's look, each with a neutral default: `paint` (the ramp by
+  height in shares or metres, the steep and void colours, contours, relief), `dots` (the bodies' colours and radius,
+  and a state row keyed by body index that picks each body's colour or leaves it off the map), `level` (a state
+  reference whose height floods the ground below it in a colour) and `center` (a fixed centre in place of a body).
+  The image is painted again only when what it shows changed.
 - **Over it** lie a field lattice row as a wash (`--field <row>`), every scatter copy the world's generator places at
   the fields' authored values as a dot coloured by prototype (dense cover as a faint wash; `--no-scatter` leaves them
   out), each other placement's origin, the routes' paths, the fixed cameras' view wedges and the spawn points.

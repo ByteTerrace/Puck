@@ -37,8 +37,10 @@ public readonly record struct WorldMapBody(string Label, Vector3 Position, float
 /// frame keeps its cores.</param>
 /// <param name="Marks">Which of the placements, routes and spawn points are marked; every one by default, as a tool
 /// reads them.</param>
+/// <param name="Paint">How the ground is painted, or <see langword="null"/> for the neutral grey relief
+/// (<see cref="WorldMapPaint.Neutral"/>).</param>
 public sealed record WorldMapRequest(float MinX, float MinZ, float MaxX, float MaxZ, int Pixels = 512, float Top = 300f, float Bottom = -100f,
-    string? Field = null, bool Scatter = true, int Workers = 2, WorldMapMarks Marks = WorldMapMarks.All);
+    string? Field = null, bool Scatter = true, int Workers = 2, WorldMapMarks Marks = WorldMapMarks.All, WorldMapPaint? Paint = null);
 /// <summary>What a map marks over its ground besides the bodies and cameras its caller hands it.</summary>
 [Flags]
 public enum WorldMapMarks {
@@ -206,8 +208,8 @@ public sealed class WorldMap {
     /// <param name="request">What the map draws over the ground: its field tint, scatter and marks.</param>
     /// <param name="cameras">The fixed cameras to draw.</param>
     /// <param name="bodies">The live bodies to draw, or none.</param>
-    /// <param name="ramp">The heights the ground's colour runs from green to sand across, or <see langword="null"/> for
-    /// the lowest and highest heights drawn.</param>
+    /// <param name="ramp">The heights a paint's ramp in shares runs across, or <see langword="null"/> for the lowest
+    /// and highest heights drawn.</param>
     /// <returns>The map.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static WorldMap Draw(WorldDefinition definition, WorldGroundHeights ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null, (float Low, float High)? ramp = null) {
@@ -222,7 +224,7 @@ public sealed class WorldMap {
         var canvas = new Canvas(height: height, width: width);
         var legend = new List<string>();
 
-        Relief(canvas: canvas, cell: cell, heights: heights, ramp: ramp);
+        Relief(canvas: canvas, cell: cell, heights: heights, palette: new GroundPaint(paint: (request.Paint ?? WorldMapPaint.Neutral)), ramp: ramp);
         if (request.Field is { } field) { TintByField(canvas: canvas, definition: definition, field: field, grid: ground.Grid, heights: heights, legend: legend); }
 
         var map = new WorldMap(cell: cell, ground: ground, height: height, legend: legend, request: request, rgba: canvas.Pixels, width: width);
@@ -288,12 +290,18 @@ public sealed class WorldMap {
         return (float.IsInfinity(f: low) ? null : (low, high));
     }
 
-    // The ground's paint: green low to sand high across the ramp, lit from the north-west, greyed where too steep to walk,
-    // with a contour every 2 m (5 m once the range passes 40 m) and the void where no ground answers.
-    private static void Relief(Canvas canvas, float[] heights, float cell, (float Low, float High)? ramp) {
+    // The ground's paint (WorldMapPaint): its ramp's colour at each column's height, leant to the steep colour where too
+    // steep to walk, shaded by its slope to a light from the north-west, darkened along each contour, and the void
+    // colour where no ground answers.
+    private static void Relief(Canvas canvas, float[] heights, float cell, (float Low, float High)? ramp, GroundPaint palette) {
         var (low, high) = (ramp ?? (RampOf(heights: heights) ?? (0f, 1f)));
         var range = MathF.Max(x: (high - low), y: 0.001f);
-        var step = ((range > 40f) ? 5f : 2f);
+        var step = ((palette.Contour > 0f) ? palette.Contour : ((range > 40f) ? 5f : 2f));
+        var contours = (palette.Contour >= 0f);
+        // A slope past the walkable angle is a normal whose rise is under that angle's cosine: no arc cosine a column.
+        var walkable = MathF.Cos(x: float.DegreesToRadians(degrees: WalkableDegrees));
+        var (ambient, lit) = ((1f - (0.75f * palette.Relief)), palette.Relief);
+        var contour = (1f - palette.ContourShare);
 
         var (width, height) = (canvas.Width, canvas.Height);
 
@@ -301,19 +309,17 @@ public sealed class WorldMap {
             for (var column = 0; (column < width); column++) {
                 var h = heights[((row * width) + column)];
 
-                if (float.IsNaN(f: h)) { canvas.Set(color: 0xFF1A1620u, column: column, row: row); continue; }
+                if (float.IsNaN(f: h)) { canvas.Set(color: palette.Void, column: column, row: row); continue; }
                 var east = At(column: Math.Min(val1: (column + 1), val2: (width - 1)), row: row);
                 var west = At(column: Math.Max(val1: (column - 1), val2: 0), row: row);
                 var south = At(column: column, row: Math.Min(val1: (row + 1), val2: (height - 1)));
                 var north = At(column: column, row: Math.Max(val1: (row - 1), val2: 0));
                 var normal = Vector3.Normalize(value: new Vector3(x: ((west - east) / (2f * cell)), y: 1f, z: ((north - south) / (2f * cell))));
-                var slope = float.RadiansToDegrees(radians: MathF.Acos(x: Math.Clamp(max: 1f, min: -1f, value: normal.Y)));
-                var t = Math.Clamp(max: 1f, min: 0f, value: ((h - low) / range));
-                var color = ((t < 0.5f) ? Vector3.Lerp(value1: Rgb(rgb: 0x3E6B48u), value2: Rgb(rgb: 0xA7B46Au), amount: (t * 2f)) : Vector3.Lerp(value1: Rgb(rgb: 0xA7B46Au), value2: Rgb(rgb: 0xE8DDBFu), amount: ((t * 2f) - 1f)));
+                var color = palette.At(value: (palette.Metres ? h : ((h - low) / range)));
 
-                if (slope > WalkableDegrees) { color = Vector3.Lerp(value1: color, value2: Rgb(rgb: 0x6E6A78u), amount: 0.75f); }
-                color *= (0.55f + (0.6f * MathF.Max(x: 0f, y: Vector3.Dot(vector1: normal, vector2: Light))));
-                if ((MathF.Floor(x: (h / step)) != MathF.Floor(x: (east / step))) || (MathF.Floor(x: (h / step)) != MathF.Floor(x: (south / step)))) { color *= 0.72f; }
+                if (normal.Y < walkable) { color = Vector3.Lerp(value1: color, value2: palette.Steep, amount: palette.SteepShare); }
+                color *= (ambient + (lit * MathF.Max(x: 0f, y: Vector3.Dot(vector1: normal, vector2: Light))));
+                if (contours && ((MathF.Floor(x: (h / step)) != MathF.Floor(x: (east / step))) || (MathF.Floor(x: (h / step)) != MathF.Floor(x: (south / step))))) { color *= contour; }
                 canvas.Set(column: column, row: row, color: Pack(color: color));
             }
         }
@@ -322,6 +328,50 @@ public sealed class WorldMap {
             var value = heights[((row * canvas.Width) + column)];
 
             return (float.IsNaN(f: value) ? low : value);
+        }
+    }
+    // A paint with its colours parsed once for a drawing. The document's validator has refused a colour that does not
+    // parse, so one met here takes its neutral value rather than stopping a frame.
+    private readonly struct GroundPaint {
+        private readonly float[] m_at;
+        private readonly Vector3[] m_colors;
+
+        public GroundPaint(WorldMapPaint paint) {
+            var ramp = ((paint.Ramp is { Count: >= 2 } authored) ? authored : WorldMapPaint.NeutralRamp);
+
+            m_at = new float[ramp.Count];
+            m_colors = new Vector3[ramp.Count];
+            for (var index = 0; (index < ramp.Count); index++) { (m_at[index], m_colors[index]) = (ramp[index].At, ColorOf(fallback: WorldMapPaint.NeutralRamp[0].Color, value: ramp[index].Color)); }
+            Metres = paint.Metres;
+            Steep = ColorOf(fallback: WorldMapPaint.NeutralSteep, value: paint.Steep);
+            SteepShare = paint.SteepShare;
+            Void = Pack(color: ColorOf(fallback: WorldMapPaint.NeutralVoid, value: paint.Void));
+            Contour = paint.Contour;
+            ContourShare = paint.ContourShare;
+            Relief = paint.Relief;
+        }
+
+        public bool Metres { get; }
+        public Vector3 Steep { get; }
+        public float SteepShare { get; }
+        public uint Void { get; }
+        public float Contour { get; }
+        public float ContourShare { get; }
+        public float Relief { get; }
+
+        // The ramp's colour at a value: the first stop's under it, the last stop's over it, blended between.
+        public Vector3 At(float value) {
+            if (!(value > m_at[0])) { return m_colors[0]; }
+            for (var index = 1; (index < m_at.Length); index++) {
+                if (value <= m_at[index]) { return Vector3.Lerp(value1: m_colors[(index - 1)], value2: m_colors[index], amount: ((value - m_at[(index - 1)]) / (m_at[index] - m_at[(index - 1)]))); }
+            }
+
+            return m_colors[^1];
+        }
+        private static Vector3 ColorOf(string? value, string fallback) {
+            var color = HexColor.Parse(fallback: HexColor.Parse(fallback: default, value: fallback), value: value).Rgba;
+
+            return new(x: color.X, y: color.Y, z: color.Z);
         }
     }
     // A field lattice row as a blue wash over the relief: none where it reads zero, deep where it reads one.
@@ -433,7 +483,6 @@ public sealed class WorldMap {
         }
     }
     private static ParallelOptions Workers(WorldMapRequest request) => new() { MaxDegreeOfParallelism = Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount) };
-    private static Vector3 Rgb(uint rgb) => new(x: (((rgb >> 16) & 0xFFu) / 255f), y: (((rgb >> 8) & 0xFFu) / 255f), z: ((rgb & 0xFFu) / 255f));
     // A colour as the canvas takes it, 0xFFRRGGBB.
     private static uint Pack(Vector3 color) {
         var c = (Vector3.Clamp(value1: color, min: Vector3.Zero, max: Vector3.One) * 255f);

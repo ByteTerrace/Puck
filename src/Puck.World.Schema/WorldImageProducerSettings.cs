@@ -10,9 +10,68 @@ namespace Puck.World;
 /// <param name="Width">The pattern framebuffer width in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 /// <param name="Height">The pattern framebuffer height in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 public sealed record WorldTestPatternSettings(int Width, int Height);
-/// <summary>The settings of the <c>worldMap</c> producer: the world from above round a body, north up, the ground shaded
-/// as <c>puck map</c> shades it, with the live bodies marked over it each frame; a player's minimap. Only the ground round
-/// the body is derived, as the body moves.</summary>
+/// <summary>One stop of a world map's ground ramp (<see cref="WorldMapPaint.Ramp"/>).</summary>
+/// <param name="At">Where the stop stands: a share of the way from the lowest ground drawn to the highest, 0 to 1, or
+/// a height in metres when the paint says so (<see cref="WorldMapPaint.Metres"/>).</param>
+/// <param name="Color">The ground's colour there, as <c>#RRGGBB</c>.</param>
+public sealed record WorldMapStop(float At, string Color);
+/// <summary>How a world map paints its ground. Every member has a neutral default, so a map with no paint is a plain
+/// grey relief; a world or a library sets the look.</summary>
+/// <param name="Ramp">The ground's colour by height: two to eight stops in rising order, blended between. Two greys by
+/// default.</param>
+/// <param name="Metres">Whether the ramp's stops stand at heights in metres rather than at shares of the heights
+/// drawn. A ramp in shares runs across the first ground the map fills; a ramp in metres means the same everywhere.</param>
+/// <param name="Steep">The colour ground too steep to walk leans to, as <c>#RRGGBB</c>; a mid grey by default.</param>
+/// <param name="SteepShare">How far steep ground leans to it, 0 to 1.</param>
+/// <param name="Void">The colour where no ground answers, as <c>#RRGGBB</c>; near black by default.</param>
+/// <param name="Contour">The height between contour lines, in metres. Zero, the default, takes 2 m, or 5 m once the
+/// heights drawn span more than 40 m; a negative value draws none.</param>
+/// <param name="ContourShare">How far a contour line darkens the ground under it, 0 to 1.</param>
+/// <param name="Relief">How strongly the ground is shaded by its slope to the light, 0 (flat colour) to 1.</param>
+public sealed record WorldMapPaint(IReadOnlyList<WorldMapStop>? Ramp = null, bool Metres = false, string? Steep = null, float SteepShare = 0.75f, string? Void = null,
+    float Contour = 0f, float ContourShare = 0.28f, float Relief = 0.6f) {
+    /// <summary>The most stops a ramp holds.</summary>
+    public const int MaxStops = 8;
+    /// <summary>The paint a map with none takes.</summary>
+    public static WorldMapPaint Neutral { get; } = new();
+    /// <summary>The ramp a paint with none takes: dark grey low to light grey high.</summary>
+    public static IReadOnlyList<WorldMapStop> NeutralRamp { get; } = [new(At: 0f, Color: "#4C4C4C"), new(At: 1f, Color: "#D6D6D6")];
+    /// <summary>The steep colour a paint with none takes.</summary>
+    public const string NeutralSteep = "#6C6C6C";
+    /// <summary>The void colour a paint with none takes.</summary>
+    public const string NeutralVoid = "#18181A";
+}
+/// <summary>How a world map marks the live bodies over its ground.</summary>
+/// <param name="Row">A state row keyed by body index whose number sorts each body: zero or less (or no cell) leaves the
+/// body off the map, and one or more picks the body's colour from <paramref name="Colors"/>, the last colour for any
+/// number past the list. With no row, every live body is marked in the first colour.</param>
+/// <param name="Colors">The dots' colours, each as <c>#RRGGBB</c>; white by default.</param>
+/// <param name="Radius">A dot's radius in image pixels, within (0, 16].</param>
+/// <param name="Viewer">How the map's own body (<see cref="WorldMapSettings.Body"/>) is marked: <c>arrow</c>, a ringed
+/// dot with a line the way it faces, by default, or <c>none</c>.</param>
+public sealed record WorldMapDots(string? Row = null, IReadOnlyList<string>? Colors = null, float Radius = 3f, string Viewer = WorldMapDots.Arrow) {
+    /// <summary>The viewer mark that draws a ringed dot and its heading.</summary>
+    public const string Arrow = "arrow";
+    /// <summary>The viewer mark that draws nothing.</summary>
+    public const string None = "none";
+    /// <summary>The most colours a map's dots choose among.</summary>
+    public const int MaxColors = 16;
+    /// <summary>The colour a dot takes when none is authored.</summary>
+    public const string NeutralColor = "#FFFFFF";
+    /// <summary>The marks a map's dots take when none are authored: every live body, white, with the viewer's arrow.</summary>
+    public static WorldMapDots Neutral { get; } = new();
+}
+/// <summary>A level that floods a world map: ground below it is drawn in the level's colour, as a sea or a lake a
+/// state value raises and lowers.</summary>
+/// <param name="Source">The level's height in metres, as an authored <c>state.&lt;row&gt;[.&lt;key&gt;]</c>
+/// reference read each time the map is painted.</param>
+/// <param name="Color">The flooded ground's colour, as <c>#RRGGBB</c>.</param>
+/// <param name="Share">How far flooded ground leans to the colour, 0 to 1; wholly by default.</param>
+public sealed record WorldMapLevel(string Source, string Color, float Share = 1f);
+/// <summary>The settings of the <c>worldMap</c> producer: the world from above, north up, round a body or a fixed
+/// centre, its ground painted by height and slope (<see cref="WorldMapPaint"/>), optionally flooded to a level a state
+/// value sets, with the live bodies marked over it; a player's minimap. Only the ground the image shows is derived, as
+/// its centre moves.</summary>
 /// <param name="Width">The image width in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 /// <param name="Height">The image height in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 /// <param name="Span">How many metres the image's width shows, within (0, 4000].</param>
@@ -24,7 +83,13 @@ public sealed record WorldTestPatternSettings(int Width, int Height);
 /// so a world of rooms under roofs maps its floors with a top under the roofs. 300 by default.</param>
 /// <param name="Marks">What the map marks over the ground besides the live bodies, any of <c>spawns</c>,
 /// <c>placements</c> and <c>routes</c>; none by default.</param>
-public sealed record WorldMapSettings(int Width, int Height, float Span = 80f, int Body = 0, float Cell = 0f, float Top = 300f, IReadOnlyList<string>? Marks = null) {
+/// <param name="Center">A fixed centre for the image, as <c>[x, z]</c> in metres, for a map of a whole place; by
+/// default the image follows <paramref name="Body"/>.</param>
+/// <param name="Paint">How the ground is painted; the neutral grey relief by default.</param>
+/// <param name="Dots">How the live bodies are marked; every one a white dot by default.</param>
+/// <param name="Level">A level that floods the ground below it, or none.</param>
+public sealed record WorldMapSettings(int Width, int Height, float Span = 80f, int Body = 0, float Cell = 0f, float Top = 300f, IReadOnlyList<string>? Marks = null,
+    IReadOnlyList<float>? Center = null, WorldMapPaint? Paint = null, WorldMapDots? Dots = null, WorldMapLevel? Level = null) {
     /// <summary>The marks a map may draw (<see cref="Marks"/>).</summary>
     public static IReadOnlyList<string> MarkNames { get; } = ["spawns", "placements", "routes"];
 
