@@ -451,6 +451,23 @@ template's parameters and a compile-time loop's variables are inner to the
 rule's locals, so a template body reads its parameters first, then the
 calling rule's locals, then document constants (`DocumentScope.RuleBinders`).
 
+**P4b — Where a binding's text stands decides what it is.** Templates pass a
+row to their rules by its name, so a compile-time binding holding text names a
+row in a rule. The same binding also carries plain choices (`stock: "sealed"`),
+and the rule reads which one it is from the place it is read: compared by `==`
+or `!=` with a text literal, or written to a `Text` row, it is its text, and the
+comparison folds at compile time; read anywhere else (bare, indexed, folded, as
+an effect's row, or compared with a number) it names the row its text spells.
+An interpolated string in a comparison stays a computed name, so the row a
+binding names is still reachable there (`$"{mood}" == "calm"`). The rows a
+world declares never decide the reading: a template's rows carry computed
+names known only once the whole world has lowered, so a rule asking which rows
+exist would read one way or the other depending on where its call stands, and
+would change meaning when an unrelated row of the same name appeared. The text
+literal is what makes the comparison one of text, as the destination's kind
+makes an assignment one, so the two readings follow one principle
+([the reference](../reference/dsl.md#a-binding-that-holds-text-in-a-rule)).
+
 **P5 — One door.** Every consumer that compiles a source calls the same entry
 point with the same options; a harness that compiles a source differently
 from `puck compile` hides the difference until a game uses the construct it

@@ -817,7 +817,7 @@ Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardS
 | `crazyEightsStationRules(game)` | The stations' own Crazy Eights rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
 | `crazyEightsStatusCode(t)` | The status line's code at station t: dealing, the seat to play and the suit to follow, a seat naming a suit (the one its place offers), the discard pile being shuffled, the hands shown, the hand's winner, or the match's. |
 
-Values: `crazyEightsShownRack`, `crazyEightsDiscardAt`, `crazyEightsStockAt`, `crazyEightsStockSlot`, `crazyEightsMarkSlot`, `crazyEightsAwaySlot`, `crazyEightsLineTexts`, `crazyEightsMarkerRows`, `crazyEightsPlaceKeys`.
+Values: `crazyEightsShownRack`, `crazyEightsDiscardAt`, `crazyEightsStockAt`, `crazyEightsStockSlot`, `crazyEightsMarkSlot`, `crazyEightsAwaySlot`, `crazyEightsLineTexts`, `crazyEightsMarkerRows`.
 
 ## games/cards/crazy-eights.puck
 
@@ -843,7 +843,7 @@ Values: `crazyEightsNames`, `crazyEightsFields`, `crazyEightsSeatFields`, `crazy
 |---|---|
 | `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
 | `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), each card's rank and suit keyed by the card, and one filter a suit ('cardOfSuit0' to 'cardOfSuit3', 1 at that suit's cards), so a game counts a pile's cards of one suit as 'count(hand, where: cardOfSuit1)'. |
-| `cardTableDecks(name, count)` | One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as 'cardDeck''s. |
+| `cardTableDecks(name, count)` | One physical deck a table: a family whose member t holds table t's 52 cards under 'cardDeck''s own keys. |
 | `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
 
 ## games/cards/faces.puck
@@ -1025,7 +1025,6 @@ Values: `solitaireFan`, `solitaireCentreX`, `solitaireTopRowZ`, `solitaireTablea
 | `cardTableUnchanged(t, seats)` | A hook that adds nothing, the default of every hook. |
 | `cardTableState(game, count, seats = 1, fields = [], seatFields = [], inbox = [], stock = "public", hand = 52, players = [], computer = true, computers = [], playing = 1, pace = 30, auto = 0, target = 100)` | A game's state for 'count' tables of 'seats' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; the shared fields and the game's own ('fields', each '{ name, value }'); the pace ('pace', the ticks a computer or a finished trick waits), whether each hand deals itself ('auto') and the score that ends a match ('target'); each table's deck and stock ('stock': "public", "sealed" or "counted"); and each seat's player ('players', each table's principals, "" for none), rows ('seatFields' beside the shared ones), computer ('computers', the seats it plays at every table, and the rows it works in, none when 'computer' is false), hand of up to 'hand' cards (none when 0, which leaves out the rows that sort one) and inbox ('inbox', its fields beside 'result', none when empty). |
 | `cardTablePlaying(game, t)` | Whether table t is playing. |
-| `cardTableStockPiles(game, stock)` | The piles holding the stock's cards: the stock, and beside a counted stock the pile every reader counts. |
 | `cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUnchanged, onDeal = cardTableUnchanged)` | A new deal and a new match. |
 | `cardTableGather(game, sources, stock = "public", perTick = 4)` | Gathering: while the table gathers (stage 1), 'perTick' cards a tick from each pile of 'sources' back into the stock, hidden again where the stock is sealed. |
 | `cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = true)` | Every card gathered: the stock is shuffled with the table's seeded stream and the deal opens (stage 2), the next hand's number counted, nothing dealt yet, no seat's turn and, for a game with hands ('hands'), every hand unsorted; 'onShuffle' adds the game's own. |
