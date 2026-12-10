@@ -401,7 +401,7 @@ Values: `groundRouteDistance`.
 | `seatRowStepOn(chairSide, aheadStep, rightStep)` |  |
 | `seatStepCellOn(chairSide, fromCell, gridColumns, gridRows, aheadStep, rightStep)` | The cell a step from a chair on side 'chairSide' moves a cursor to from 'fromCell' on a grid 'gridColumns' wide and 'gridRows' deep, held at its edges; 'seatStepCell' steps seat 1 from whichever chair it sits in. |
 | `seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rightStep)` |  |
-| `tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [ { yawDegrees: 180 } { yawDegrees: 0 } { yawDegrees: 90 } { yawDegrees: 270 } ])` |  |
+| `tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, seats = [ { yawDegrees: 180 } { yawDegrees: 0 } { yawDegrees: 90 } { yawDegrees: 270 } ])` |  |
 
 Values: `seatSteps`, `seatButtons`.
 
@@ -868,6 +868,13 @@ Values: `menuGlass`, `menuLook`, `menuPages`.
 
 Values: `bodyOcclusion`, `propOcclusion`.
 
+## overhead.puck
+
+| Declaration | What it does |
+|---|---|
+| `overheadSeat(rig = "overhead-camera", kit = "overhead-focus", look = "overhead-focus", distance = 30, nearest = 10, farthest = 70, zoomStep = 3, pitch = 0.95, minPitch = 0.5, maxPitch = 1.45, fieldOfView = 0.6, panSpeed = 16, runMultiplier = 2.5)` |  |
+| `overheadControls(actions = [])` | The overhead seat's controls, a binding overlay row: the resting page of the default group. |
+
 ## pad-kit.puck
 
 | Declaration | What it does |
@@ -1179,6 +1186,15 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 
 Values: `travelCurves`.
 
+## route-steps.puck
+
+| Declaration | What it does |
+|---|---|
+| `stand(seconds)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): stand still, stand turned onto a heading, travel to a point at a pace, and press an action. |
+| `face(heading, seconds)` |  |
+| `goTo(point, pace, within = 0.5, direct = false)` |  |
+| `press(action, seconds)` |  |
+
 ## scatter.puck
 
 | Declaration | What it does |
@@ -1463,6 +1479,15 @@ Values: `daylightExposure`, `exposureAdaptation`, `localReflectance`, `standardB
 | `typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, steps = 10, lives = 3, perWave = 6, streakCap = 10, heats = [ 3, 6 ], respawnSeconds = 1.5, overSeconds = 6, missSeconds = 0.3, keysPerStep = 8, leaveSources = ["gamepad.buttonEast"], restEffect = "caret", missEffect = "shake")` | 'words' is the tiers of the word list, easiest first, every tier the same length and every word lower-case letters no longer than 'typingSpan'. |
 
 Values: `typingSpan`.
+
+## utilities.puck
+
+| Declaration | What it does |
+|---|---|
+| `utilityGrid(name, ports, from, to, supply, demand, capacity, active = null)` | The grid's derived rows and the rule that keeps them. |
+| `shareSupply(grid)` | Serves each port its share of its group's supply: all it demands while the group supplies enough, otherwise its demand scaled by supply over demand, rounded down, so a shortage dims every port of the group alike. |
+| `serveAllOrNothing(grid)` | Serves each port all it demands while its group supplies enough for every port, and nothing otherwise. |
+| `linkReach(from, to, switched, radio, x, y, z, reach, active)` | Switches each link: on while its 'switched' cell is on, and for a radio link (its 'radio' cell on) only while one end's 'reach' covers the other end's position ('x', 'y', 'z'), all in millimetres, the boundary included. |
 
 ## vehicle.puck
 

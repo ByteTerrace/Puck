@@ -74,6 +74,15 @@ carries on.
   they read the code and their own reports and send findings.
 - **No player installs this session.** The partners measure Release builds
   from source at the requested commit, labelled developer builds.
+- **The Steam Machine builds Hearthlight (owner).** The owner gave that
+  machine's session its own work beside the campaign: a hex strategy game as a
+  dedicated world, in `.puck` alone, with Civilization as the benchmark to
+  measure against and an identity wholly its own
+  ([worlds/hearthlight](../../worlds/hearthlight/README.md)). It writes on
+  `pair-steam-machine`, engine fixes the world needs included, and the lead
+  merges it as any pair branch. A benchmark request still comes first: the
+  session stops its Worlds and takes the reading at the requested commit in a
+  clean worktree.
 
 **A benchmark request** comes from the lead by message: an id (`perf-<n>`),
 one or two commits on `pair-integration`, the exact command, and what the
