@@ -280,6 +280,13 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <summary>Gets the captures that left a finished build unadopted because its reader had no room for the program
     /// yet (<see cref="AdmitBuilds"/>).</summary>
     public long AdoptionWaits { get; private set; }
+    /// <summary>Gets the captures that filmed nothing because the held program was emitted under another layout than the
+    /// emitters hold (<see cref="LayoutWaiting"/>): each is a frame the residency went on showing its last complete
+    /// frame.</summary>
+    public long LayoutWaits { get; private set; }
+    /// <summary>Gets the most captures in a row that waited for one layout's program (<see cref="LayoutWaits"/>).</summary>
+    public long LongestLayoutWait { get; private set; }
+    private long m_layoutWaitRun;
 
     /// <inheritdoc/>
     /// <remarks>The dresser's (<see cref="ISdfFrameDresser.FarDistance"/>).</remarks>
@@ -1079,9 +1086,14 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         // its successor can present all three with the program that addresses them.
         if (!fits || (m_building is not null && m_templateLayoutChanged)) {
             Waiting = ((m_program is null) ? FirstProgramWaiting : LayoutWaiting);
+            if (m_program is not null) {
+                LayoutWaits++;
+                LongestLayoutWait = Math.Max(val1: LongestLayoutWait, val2: ++m_layoutWaitRun);
+            }
 
             return false;
         }
+        m_layoutWaitRun = 0;
 
         Waiting = ((WaitsForBuild && (m_building is not null)) ? LockedWaiting : null);
         return true;

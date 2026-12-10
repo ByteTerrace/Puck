@@ -1919,6 +1919,7 @@ public sealed class MemoryAccount {
             var excess = Excess;
 
             m_reservationPeak = peak;
+            m_reserves = ((m_slot >= 0) || (peak != 0L));
 
             var change = (Promise - before);
 
@@ -2018,7 +2019,17 @@ public sealed class MemoryAccount {
         // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none; whether
         // its last finishing ask was refused while it held one (MemoryAccount.SetDoorWaitingLocked); and whether it holds
         // its slot for jobs rather than running one (TryReserveStanding). Under the account's lock.
-        internal int Slot = -1;
+        internal int Slot {
+            get => m_slot;
+            set {
+                m_slot = value;
+                m_reserves = ((value >= 0) || (m_reservationPeak != 0L));
+            }
+        }
+        private int m_slot = -1;
+        // Whether the owner holds a reservation, a slot or a peak: written under the account's lock where either moves
+        // (Slot, SetPeak) and read without it, so releasing an owner that reserved nothing takes no lock.
+        private volatile bool m_reserves;
         internal bool DoorWaiting;
         internal bool Standing;
         /// <summary>Reserves a slot of the authoring pool as <see cref="TryReserve(long)"/> does, for storage held for as
@@ -2079,6 +2090,7 @@ public sealed class MemoryAccount {
         }
         /// <summary>Releases the future promise after work ends; any still-owned storage remains accounted.</summary>
         public void ReleaseReservation() {
+            if (!m_reserves) { return; }
             RefreshBeforeRelease();
             lock (m_account.m_gate) { ReleaseReservationLocked(); }
         }
