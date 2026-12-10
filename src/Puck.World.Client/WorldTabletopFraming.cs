@@ -29,7 +29,9 @@ public sealed class WorldTabletopFraming {
     /// of the chair nearest <paramref name="seatPosition"/>, at the authored elevation, far enough that a sphere around the
     /// board's footprint (grown by the authored margin) fills the viewport's limiting axis.</summary>
     /// <param name="topology">The board's anchored topology.</param>
-    /// <param name="engage">The board's engage block, which authors the elevation, margin, playing surface and chairs.</param>
+    /// <param name="engage">The board's engage block, which authors the elevation, margin and chairs.</param>
+    /// <param name="surface">The board's playing surface, in world units above its topology's origin, which the eye
+    /// looks at the centre of.</param>
     /// <param name="seatPosition">The seated body's position, in world units, which picks the chair.</param>
     /// <param name="fieldOfViewRadians">The camera's vertical field of view, in radians; must be in (0, pi).</param>
     /// <param name="aspectRatio">The viewport's width over its height; must be positive.</param>
@@ -40,7 +42,7 @@ public sealed class WorldTabletopFraming {
     /// <returns><see langword="false"/> when the field of view or aspect is out of range; the outputs are then zero.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="topology"/> or <paramref name="engage"/> is
     /// <see langword="null"/>.</exception>
-    public static bool TryFrame(CompiledTopology topology, WorldTabletopEngage engage, Vector3 seatPosition, float fieldOfViewRadians, float aspectRatio, out Vector3 eye, out Vector3 target, out float near) {
+    public static bool TryFrame(CompiledTopology topology, WorldTabletopEngage engage, double surface, Vector3 seatPosition, float fieldOfViewRadians, float aspectRatio, out Vector3 eye, out Vector3 target, out float near) {
         ArgumentNullException.ThrowIfNull(argument: topology);
         ArgumentNullException.ThrowIfNull(argument: engage);
 
@@ -68,7 +70,7 @@ public sealed class WorldTabletopFraming {
         var halfZ = ((high.Z - low.Z) * 0.5f);
         var radius = (MathF.Sqrt(x: ((halfX * halfX) + (halfZ * halfZ))) + ((float)engage.Margin));
 
-        target = (WorldTabletopFrame.Centre(topology: topology).ToVector3() + new Vector3(x: 0f, y: ((float)engage.Surface), z: 0f));
+        target = (WorldTabletopFrame.Centre(topology: topology).ToVector3() + new Vector3(x: 0f, y: ((float)surface), z: 0f));
 
         var toward = WorldTabletopFrame.Outward(topology, side).ToVector3();
         var pitch = MathF.Min(
@@ -117,6 +119,7 @@ public sealed class WorldTabletopFraming {
             definition: definition,
             engage: out var engage,
             placementId: placementId,
+            surface: out var surface,
             topology: out var topology
         ) &&
             TryFrame(
@@ -126,6 +129,7 @@ public sealed class WorldTabletopFraming {
             fieldOfViewRadians: fieldOfViewRadians,
             near: out var frameNear,
             seatPosition: seatPosition,
+            surface: surface,
             target: out var frameTarget,
             topology: topology
         )

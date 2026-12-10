@@ -12612,9 +12612,13 @@ export type WorldPlacementBoard = {
    */
   accept?: number;
   /**
-   * How a seat sits down at the table, or null for a table no seat engages: the context button that engages and leaves it, how near a seat must stand, the board view its camera eases to, and the surface the seat's pointer meets.
+   * How a seat sits down at the table, or null for a table no seat engages: the context button that engages and leaves it, how near a seat must stand and the board view its camera eases to.
    */
   engage?: WorldTabletopEngage | null;
+  /**
+   * The height above the topology's origin, in world units, of the plane a pointer ray meets when it picks a cell (board(pointer, …)): the playing surface, so a cell under the pointer is the cell the eye sees. Any player's ray picks on it, seated at the board or looking at it through a camera of its own. Non-negative.
+   */
+  surface?: number;
 };
 
 /**
@@ -18279,10 +18283,6 @@ export type WorldTabletopEngage = {
    * World units of room the board view leaves around the board's footprint. Non-negative.
    */
   margin?: number;
-  /**
-   * The height above the topology's origin, in world units, of the plane a pointer ray meets when it picks a cell: the playing surface, so a cell under the pointer is the cell the eye sees. Non-negative.
-   */
-  surface?: number;
   /**
    * The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands. Omission supplies no chairs.
    */

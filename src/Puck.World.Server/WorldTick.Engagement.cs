@@ -100,6 +100,7 @@ public sealed partial class WorldTick {
             definition: Host.Document.Definition,
             engage: out var engage,
             placementId: placementId,
+            surface: out _,
             topology: out var topology
         )) {
             reason = (describe ? $"placement '{placementId}' carries no engageable tabletop" : string.Empty);

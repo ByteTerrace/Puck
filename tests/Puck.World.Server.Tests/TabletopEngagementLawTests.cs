@@ -29,7 +29,7 @@ public sealed class TabletopEngagementLawTests {
 
     // A 4 by 1 strip of 2 m cells from the origin (its footprint x 0..8, z 0..2, centred on (4, 0, 1)), anchored by a
     // table engaged on the context channel within 3 m, and three rules copying the seat's reads into slots.
-    private static WorldDefinition Document(WorldTabletopEngage? engage = null, bool engageable = true, int seat = 1) {
+    private static WorldDefinition Document(WorldTabletopEngage? engage = null, bool engageable = true, int seat = 1, double surface = 0d) {
         var creation = CreationFixtures.Sphere(id: "table", scale: 0.2f);
         var definition = Fixtures.BuildDocument();
 
@@ -56,7 +56,8 @@ public sealed class TabletopEngagementLawTests {
                             Distance: new(new DocumentVector3(0, 1, 0)),
                             Radius: 3d,
                             Seats: [new(180d), new(0d), new(90d), new(270d)]
-                        )))
+                        ))),
+                        Surface: surface
                     )
                 )]
             ),
@@ -297,9 +298,8 @@ public sealed class TabletopEngagementLawTests {
                 Interaction: new(Enter: "wave"),
                 Margin: -1d,
                 Pitch: 0d,
-                Radius: 0d,
-                Surface: double.NaN
-            )),
+                Radius: 0d
+            ), surface: double.NaN),
             neighbours: null,
             reason: out var reason
         ));
@@ -309,7 +309,7 @@ public sealed class TabletopEngagementLawTests {
             "board.engage.radius must be a finite positive distance",
             "board.engage.pitch must be in (0, 90] degrees",
             "board.engage.margin must be a finite non-negative distance",
-            "board.engage.surface must be a finite non-negative height",
+            "board.surface must be a finite non-negative height",
         }) {
             Assert.Contains(actualString: reason, expectedSubstring: expected);
         }

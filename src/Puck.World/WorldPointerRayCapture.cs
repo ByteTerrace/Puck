@@ -6,7 +6,7 @@ using Puck.World.Client;
 namespace Puck.World;
 
 /// <summary>
-/// Produces the pointer ray a <c>Simulation</c> screen and a tabletop's rules read: once per host frame, before the frame's ticks are
+/// Produces the pointer ray a <c>Simulation</c> screen and a board's rules read: once per host frame, before the frame's ticks are
 /// snapshotted, it casts the OS pointer through the camera of the seat whose mouse moved it
 /// (<see cref="SourceRay.Through"/> over the view <see cref="WorldSeatViewports"/> published for the frame on screen)
 /// and sustains the ray on that seat's lane as the <see cref="SourcePointerCommands.Origin"/> and
@@ -15,7 +15,7 @@ namespace Puck.World;
 /// points: the ray ends when that mouse leaves the seat or the position names no mouse (a platform that reports only
 /// the aggregate cursor, or a gamepad-only seat), when the pointer leaves the seat's view or the window
 /// (<see cref="WorldPointer.ForgetPosition"/>), or when the world declares no <c>Simulation</c> screen, no placement
-/// pointer surface and no engageable tabletop; the server then reads <c>on</c> 0 and no pointed cell. A seat whose view
+/// pointer surface and no board; the server then reads <c>on</c> 0 and no pointed cell. A seat whose view
 /// draws from its own first-person eye (<see cref="WorldSeatView.AimsByEye"/>) aims by it: its ray and its mouse's
 /// contacts cast through the view's centre, the reticle, since the mouse steers that view and the OS cursor rests where
 /// the view's drag locked it, or reports no position at all. A view another camera took over (a terminal's desk view, an
@@ -148,7 +148,7 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
             var placements = definition.Placements;
 
             for (var index = 0; (!declares && (index < placements.Count)); index++) {
-                declares = (placements[index].Board?.Engage is not null);
+                declares = (placements[index].Board is not null);
             }
 
             m_declaresPointerTarget = declares;
@@ -157,7 +157,7 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         return m_surfaces;
     }
     // Whether anything in the world reads a pointer ray: a Simulation screen, a placement's pointer surface, or a
-    // tabletop a seat may sit at, whose rules read the cell the ray meets (board(pointer, …)).
+    // board, whose rules read the cell the ray meets on its playing surface (board(pointer, …)).
     private bool DeclaresPointerTarget(WorldDefinition definition) {
         _ = Surfaces(definition: definition);
 

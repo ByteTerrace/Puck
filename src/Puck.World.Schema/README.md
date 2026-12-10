@@ -126,7 +126,7 @@ Rule operands accept these bounded channels:
 | `$board:fingerprint:<row>` | The 64-bit fingerprint of the whole board's values through the identity alone: the canonical fold's identity term, so a mirror image reads a different value. Go's ko check pushes it into a history ring to tell an exact position apart |
 | `$board:cellOf:<row>:<bodyRef>` | The Grid cell a body's resolved world position falls in, or -1 |
 | `$board:engaged:<row>:<player>` | 1 while the player sits at the tabletop whose board facet anchors the row's topology (its control applications name that placement), 0 otherwise; `board(engaged, <row>, <player>)`. `<player>` is a 1-based local seat or any body reference, `chair:<row>:<side>` naming whoever holds that chair, a local seat or a remote peer alike; a body no human occupies reads 0 |
-| `$board:pointer:<row>:<player>` | The cell the player's pointer ray (`PlayerIntent.SourceRay`) meets on the tabletop's playing surface, in fixed point, or -1 for no player, no ray or a miss; `board(pointer, <row>, <player>)` |
+| `$board:pointer:<row>:<player>` | The cell the player's pointer ray (`PlayerIntent.SourceRay`) meets on the board's playing surface (its board facet's `surface`), in fixed point, or -1 for no player, no ray or a miss; `board(pointer, <row>, <player>)`. The player need not sit at the board: an engagement is asked of `engaged` and `side` alone |
 | `$board:side:<row>:<player>` | The side of the board the player plays from: the chair it holds, else the edge of the authored chair nearest its body (`engage.seats`; every edge when absent): 0 its -Z edge, 1 +X, 2 +Z, 3 -X (`WorldTabletopFrame.SeatSide`), or -1 for no player; `board(side, <row>, <player>)`. The standard seat library's `seatStepCell` turns a player's ahead and right presses into a cell step by it |
 | `$board:offset:<row>:<dx>:<dz>` | The cell reached by an arbitrary (dx, dz) grid step from the key cell, or -1 |
 | `$board:component:<row>:<min>:<max>:<maxVisits>` | The size of the connected component (along the topology's directions) of cells whose value lies in min..max that contains the key cell; 0 when the key cell is outside the range, -2 when the budget of settled cells runs out |
@@ -419,8 +419,15 @@ the last `verdict` it saw per board binding to detect it, so the remembered
 value folds into the state hash and the checkpoint. `return` requires both
 `move` and `verdict` to be authored (validated).
 
+**Pointing at a board.** A board facet's `surface` is the height above its
+topology's origin of the plane a pointer ray picks a cell on. Any player's ray
+picks on it (`board(pointer, <row>, <player>)`), seated at the board or looking
+at it through a camera of its own, as an overhead seat does
+([`overhead.puck`](../../worlds/standard/overhead.puck)); a world with a board
+is a world whose seats send their pointer rays.
+
 **Sitting down at a tabletop.** A board facet's optional `engage` block
-(`WorldTabletopEngage`: `channel`, `radius`, `pitch`, `margin`, `surface`,
+(`WorldTabletopEngage`: `channel`, `radius`, `pitch`, `margin`,
 `seats`) makes the table engageable like a device. The seat's context button (`channel`,
 a declared channel, the debug world's `interact`) within `radius` of the
 board's centre composes a capturing `control placement:<id>` application, so the
@@ -435,8 +442,8 @@ at `pitch` degrees above the horizontal with `margin` metres around it, and the
 seat's binding context family `engagement` reads `tabletop`, so a world's
 context row can give it the table's controls. The game stays rules: they read
 the seat's channels and the three `$board:` seat operands above
-(`engaged`, `pointer`, `side`), the pointer meeting the plane `surface` metres
-above the topology origin, all in fixed point from the document, the seat's
+(`engaged`, `pointer`, `side`), the pointer meeting the board's `surface`
+plane, all in fixed point from the document, the seat's
 application set, its body and its ray (`WorldTabletopFrame`). A game station's
 holodeck chess is the worked game ([`game-station.md`](../../worlds/gallery/game-station.md)). The shipped
 `body.carry` facet (`WorldCarry`) is a
