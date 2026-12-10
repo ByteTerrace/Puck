@@ -1,0 +1,28 @@
+// A transfer's ends name a zone the rule's table selects by a family member's cell (`$zones[askOf[$each].from]`)
+// as `draw` names its rows: the call's selectors bind as the statement's do.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table seats capacity(1) = [1]
+    table cards capacity(8) = range(0, 8)
+    pile leftOf[1] of cards capacity(8) = map(range(0, 8), k => $"{k}")
+    pile rightOf[1] of cards capacity(8)
+    table askOf[1] capacity(3) {
+      from = 0
+      to = 1
+      done = 0
+    }
+  }
+}
+
+rule "move" {
+  forEach: seats
+  zones: [leftOf, rightOf]
+  when askOf[$each].done == 0
+  transaction {
+    transform transfer(from: $zones[askOf[$each].from], to: $zones[askOf[$each].to], selector: First)
+    askOf[$each].done = 1
+  }
+}

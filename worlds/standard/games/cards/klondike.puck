@@ -253,10 +253,11 @@ template klondikeGame() {
     forEach: klondikeTable
     local source = klondikeAct1Of[$each].from
     local target = klondikeAct1Of[$each].to
+    local card = klondikeAct1Of[$each].card
     zones: klondikeZonesOf(concat([1], klondikeColumns, klondikeFoundations))
     when klondikeMoveReady[$each] == 1 and klondikeMoving()
     transaction {
-      transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: klondikeAct1Of[$each].card)
+      transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: card)
       klondikeMoves[$each] += 1
       klondikeScore1[$each] = maximum(
         0,
