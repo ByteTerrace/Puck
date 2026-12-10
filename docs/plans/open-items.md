@@ -313,6 +313,41 @@ the full text):
   before admission, and a `lease quiet` that cannot hold an MCP-started
   World) are proper-fix work.
 
+**The strategy worlds.** The Steam Machine builds `worlds/hearthlight` (a hex
+turn-based game) and `worlds/ambertide` (a real-time strategy game on a tidal
+shore), each in `.puck` alone; each world's README says how it plays and what
+is open in it. Ambertide's engine hand-backs, each met while building it:
+
+- **Frame time.** Ambertide's GPU queue reads 21 to 23 ms a frame on the Steam
+  Machine at 1920×1080 with the authority in process (views, surface and mesh
+  lead), over the 16.7 ms bar; every reading so far was taken with lanes
+  building, so none is a verdict. It wants a quiet-lease reading through the
+  benchmark route.
+- **Mesh memory.** With every unit at its final detail the mesh region holds
+  about 750 MB (`world.budget`), from rigged units that bake 235,000 to 942,000
+  triangles each. A strategy view never stands closer than twelve metres, so
+  the detail a body's distance asks for should bound what is resident.
+- **Seams in a sculpted ground.** `shore-ground` shows straight steps where
+  slabs of different detail meet (a pool's rim and a shoal's edge on the
+  south-east flats), which persist once the bakes settle.
+- **An articulated look removed without a transition** plays no leave and no
+  arrive (`WorldCreationInstances.Transitions`): only the rigid path keeps a
+  remnant. Ambertide switches a fallen unit to a wreck look first to get one.
+- **A placement attached to a body never showed its `respond` prototype**
+  (Ambertide's first pick ring: `attach` to an inhabited placement, `respond`
+  on a state cell). The ring moved into the unit's look; the cause is unread.
+- **A cel material on a single-box dealt variant** draws with its neighbour's
+  material; a plain material draws right.
+- **A superellipsoid exponent outside 2 to 8** is refused with no source
+  location.
+- **`designate` refuses a `cell:row:$each` key**, so a rule cannot aim a body
+  at a cell without computing the cell's point itself.
+- **An inverse board's writes are under-priced** (`WriteEffect.Cost` charges
+  no recompute) and adding or removing a token rebuilds the whole board
+  (`StateArena.RecomputeMembership`).
+- **`ProjectionLawTests.AShippedSourceProjects("hearthlight/hearthlight.puck")`**
+  fails (`rules[12]/locals[1]/expression/instructions[0]/name: kinds differ`).
+
 **The official world.** `worlds/official` stands alone on the gallery's set
 and composes the gallery package's modules by import
 (`worlds/gallery/building/root.puck`'s `galleryStand`, as the gallery's own

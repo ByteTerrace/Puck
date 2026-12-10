@@ -46,10 +46,26 @@ function tideMembers(court, kind) = filter(
   e => tideCourtOf(e) == court and tideKindOf(e) == kind
 )
 // What a kind is, by its code: its name, the cells a structure stands on (east by south), its strength, how fast it
-// walks in metres a second, how far it strikes in metres, how hard and how often (in ticks).
+// walks in metres a second, how far it strikes in metres over the ground (`reach`) and over the air (`air`, 0 for a
+// kind that cannot strike what flies), how hard and how often (in ticks), and whether it `flies`: a flier holds the air
+// layer (`tideAirAt`) instead of the ground's (`tideUnitAt`) and ignores the ground's cost altogether.
 // A unit's `cost` is the amber its court pays to make it and `time` the ticks its works takes.
 let tideKinds = [
-  { code: 1, name: "keep", wide: 3, deep: 3, health: 2400, speed: 0, reach: 0, damage: 0, reload: 0, cost: 0, time: 0 }
+  {
+    code: 1
+    name: "keep"
+    wide: 3
+    deep: 3
+    health: 2400
+    speed: 0
+    reach: 0
+    air: 0
+    damage: 0
+    reload: 0
+    flies: 0
+    cost: 0
+    time: 0
+  }
   {
     code: 2
     name: "mill"
@@ -58,8 +74,10 @@ let tideKinds = [
     health: 700
     speed: 0
     reach: 0
+    air: 0
     damage: 0
     reload: 0
+    flies: 0
     cost: 150
     time: 300
   }
@@ -71,8 +89,10 @@ let tideKinds = [
     health: 900
     speed: 0
     reach: 0
+    air: 0
     damage: 0
     reload: 0
+    flies: 0
     cost: 250
     time: 450
   }
@@ -84,8 +104,10 @@ let tideKinds = [
     health: 1100
     speed: 0
     reach: 0
+    air: 0
     damage: 0
     reload: 0
+    flies: 0
     cost: 300
     time: 600
   }
@@ -97,8 +119,10 @@ let tideKinds = [
     health: 560
     speed: 0
     reach: 12
+    air: 11
     damage: 18
     reload: 20
+    flies: 0
     cost: 120
     time: 300
   }
@@ -110,8 +134,10 @@ let tideKinds = [
     health: 200
     speed: 3
     reach: 0
+    air: 0
     damage: 0
     reload: 0
+    flies: 0
     cost: 100
     time: 240
   }
@@ -123,8 +149,10 @@ let tideKinds = [
     health: 100
     speed: 4.6
     reach: 7
+    air: 7
     damage: 6
     reload: 20
+    flies: 0
     cost: 60
     time: 150
   }
@@ -136,8 +164,10 @@ let tideKinds = [
     health: 340
     speed: 2.8
     reach: 8
+    air: 0
     damage: 24
     reload: 54
+    flies: 0
     cost: 150
     time: 330
   }
@@ -148,13 +178,21 @@ let tideKinds = [
     deep: 1
     health: 110
     speed: 6.5
-    reach: 6
-    damage: 12
-    reload: 30
+    reach: 7
+    air: 6
+    damage: 14
+    reload: 24
+    flies: 1
     cost: 140
     time: 300
   }
 ]
+// How high a flier holds, in metres: over the headlands' tops, where it clears every scarp, rock and structure.
+let tideAirHeight = shoreTop + 1.4
+// The row that holds each layer's occupants, by a kind's `flies`.
+let tideHeldRows = ["tideUnitAt", "tideAirAt"]
+// What the two layers' foe rows are called, by a kind's `flies`.
+let tideLayerNames = ["Ground", "Air"]
 // How many cells a works runs south: its door opens onto the cell past the middle of that side.
 let tideWorksDeep = filter(tideKinds, kind => kind.code == 4)[0].deep
 // The kinds the seat places: the ones its pool holds more of than its opening base stands.
@@ -171,8 +209,15 @@ let tideRuinTicks = 70
 // The shots: how many bodies fly them, and how many ticks one flies before it is put away.
 let tideShots = 10
 let tideShotTicks = 11
-// The kinds a works makes: every unit that walks.
-let tideMade = filter(tideKinds, kind => kind.code >= 11 and kind.code <= 13)
+// How high a shot leaves from, by where its striker stands: over the flats, over a headland, in the air.
+let tideShotHeights = [1.3, 1.3 + shoreTop, tideAirHeight - 0.3]
+// The kinds a works makes: every unit.
+let tideMade = filter(tideKinds, kind => tideIsUnit(kind.code))
+// A court's units, the entities the seat can pick and order: the gleaners, lancers, bulwarks and kites it holds.
+function tideCrew(court) = filter(
+  range(1, tideEntities + 1),
+  e => tideCourtOf(e) == court and tideIsUnit(tideKindOf(e))
+)
 // A court's free entity of a kind, the lowest numbered, or 0 when every one stands.
 function tideFree(court, code) = reduce(
   map(
@@ -187,6 +232,22 @@ function tideStanding(court, code) = reduce(tideMembers(court, code), 0, (n, e) 
 function tideKind(code) = filter(tideKinds, kind => kind.code == code)[0]
 function tideOf(e) = tideKind(tideKindOf(e))
 let tideArmed = filter(tideKinds, kind => kind.damage > 0)
+// The entities that fly, the kites of both courts.
+let tideKites = filter(range(1, tideEntities + 1), e => tideOf(e).flies == 1)
+// The units that walk: every unit that does not fly.
+let tideWalkers = filter(range(1, tideEntities + 1), e => tideIsUnit(tideKindOf(e)) and tideOf(e).flies == 0)
+// Every blow a kind can strike: over the ground at its `reach`, and over the air at its `air` where it has one. Each is one
+// rule per court, which reads that layer's foes: a bulwark cannot strike a kite, a kite strikes both.
+let tideStrikes = flatMap(
+  tideArmed,
+  kind => filter(
+    [
+      { code: kind.code, name: kind.name, layer: 0, reach: kind.reach }
+      { code: kind.code, name: $"{kind.name}-air", layer: 1, reach: kind.air }
+    ],
+    strike => strike.reach > 0
+  )
+)
 
 // One entity row: a table keyed by entity number, each cell the value `values` holds at that number.
 template tideEntityRow(name, low, high, values) {
@@ -223,6 +284,7 @@ let tideOpening = [
   { kind: 12, nth: 3, x: 10, z: 41 }
   { kind: 13, nth: 0, x: 11, z: 41 }
   { kind: 13, nth: 1, x: 12, z: 41 }
+  { kind: 14, nth: 0, x: 7, z: 37 }
 ]
 // The north-west cell of the opening piece `piece` for `court`.
 function tideOpeningCell(piece, court) = let kind = tideKind(piece.kind) in
@@ -286,7 +348,17 @@ let tideHaul = 4
 let tideGleanTicks = 36
 let tideAmberWorth = 25
 let tideDriftTries = 40
-function tideDriftCell(i) = floorModulo(hash(tideSeed, tideCount, i), tideCells)
+// The amber fields: the cells each ebb leaves its drifts round, as [x, z] on the grid, and how many cells a drift may
+// lie from its field's middle. One field lies off each court's ramp, one on each court's own far flats, and two out on
+// the flats between, where both courts' gleaners meet.
+let tideAmberSites = [[14, 24], [30, 42], [34, 22], [16, 6], [44, 28], [4, 18]]
+let tideAmberReach = 3
+let tideAmberSpan = (2 * tideAmberReach) + 1
+// The cell at a try's field's near corner, and how far the try strays from it along each axis this tide.
+function tideDriftCorner(i) = let site = tideAmberSites[floorModulo(i, length(tideAmberSites))] in
+(((site[1] - tideAmberReach) * tideSize) + site[0] - tideAmberReach)
+function tideDriftStray(i, salt) = floorModulo(hash(tideSeed + salt, tideCount, i), tideAmberSpan)
+function tideDriftCell(i) = tideDriftCorner(i) + tideDriftStray(i, 0) * tideSize + tideDriftStray(i, 7919)
 // How far a field reaches, in steps: past the longest way across the shore.
 let tideFieldLimit = 4000
 // How far an order's cells spread about the cell it names, in steps, for the most units it can gather.
@@ -314,6 +386,13 @@ function tideStepWorth(k, n, from) = ((not tideWalkable(n)) or (n == from)) ? ti
 // would take were nothing standing in its way.
 function tidePastWorth(k, n, level) = ((not tideWalkable(n)) or (tideField[k][n] < 0) or (tideField[k][n] >= level)) ? tideNoStep :
   tideField[k][n] * 4096 + n
+
+// How far cell `a` is from cell `b` for a flier, as the square of the straight line between them in cells.
+function tideSpan(a, b) = (tideX(a) - tideX(b)) * (tideX(a) - tideX(b)) + (tideZ(a) - tideZ(b)) * (tideZ(a) - tideZ(b))
+// A flier's step worth onto the cell `n` toward the cell `goal`: the cell's span from the goal with its ordinal packed
+// under it, so the least names its cell, or a worth past any span's where the cell is off the shore or another kite holds
+// it. Nothing but another kite stands in the air: ground, water, scarps and structures are no matter.
+function tideAirWorth(n, goal) = (n < 0) ? tideNoStep : (tideAirAt[n] > 0) ? tideNoStep : tideSpan(n, goal) * 4096 + n
 
 template tideLattice() {
   lattices [
@@ -346,6 +425,9 @@ template tideState(player = 1) {
   table tideBuilt capacity(tideCells) bounds(0..tideEntities) = map(range(0, tideCells), c => 0)
   // Which unit holds each cell, by entity number; 0 where none does. The rules that move a unit keep it.
   table tideUnitAt: Int capacity(tideCells) bounds(0..tideEntities) domain(cellsOf(topology: tideGrid))
+  // Which kite holds each cell of the air, by entity number; 0 where none does. A kite never holds a cell of the ground's
+  // board and a ground unit never holds one of this, so neither blocks the other.
+  table tideAirAt: Int capacity(tideCells) bounds(0..tideEntities) domain(cellsOf(topology: tideGrid))
 
   // The game's phase: 0 a new game asked for, 3 play, 9 over; and the court that won.
   slot tidePhase = 0 bounds(0..9)
@@ -396,10 +478,44 @@ template tideState(player = 1) {
   tideEntityRow("tideReady", 0, 1000000000, tideEach(0))
   tideEntityRow("tideFoe", -1, tideEntities, tideEach(-1))
   tideEntityRow("tideStruck", 0, 1000000000, tideEach(0))
-  // Whom each court may strike: 1 on every standing entity of the other court. The target query reads these.
+  // Whom each court may strike: 1 on every standing entity of the other court, in one row for the ones on the ground and
+  // one for the ones in the air. The target query reads these.
   for f in tideCourts {
-    tideEntityRow($"tideFoeOf{f}", 0, 1, tideEach(0))
+    for layer in tideLayerNames {
+      tideEntityRow($"tide{layer}Of{f}", 0, 1, tideEach(0))
+    }
   }
+  // Whether each flies (1) or walks (0).
+  tideEntityRow("tideAir", 0, 1, tideOfEach(e => tideOf(e).flies))
+  // The cell a flier is making for (-1 for none): a flier needs no field, only its goal. `tideGoal` is non-zero for as long
+  // as it is under an order. The kites alone are swept by the rules that move them.
+  tideEntityRow("tideDest", -1, tideCells - 1, tideEach(-1))
+  table tideWing: Int capacity(length(tideKites)) bounds(0..1) {
+    for e in tideKites {
+      $"{e}" = 1
+    }
+  }
+  // The units that walk, the entities the ground's step rule sweeps.
+  table tideFoot: Int capacity(length(tideWalkers)) bounds(0..1) {
+    for e in tideWalkers {
+      $"{e}" = 1
+    }
+  }
+  // The armed entities of each court and kind, one row a pair, so a rule about one pair sweeps only its own.
+  for f in tideCourts {
+    for kind in tideArmed {
+      table $"tideArms{f}x{kind.code}": Int capacity(length(tideMembers(f, kind.code))) bounds(0..1) {
+        for e in tideMembers(f, kind.code) {
+          $"{e}" = 1
+        }
+      }
+    }
+  }
+  // Whether the second court's kite is on the raid (1) or has been called home.
+  tideEntityRow("tideRaiding", 0, 1, tideEach(0))
+  // The ebb-tide count of the high water the second court's kites last raided on, and the cell they are set on.
+  slot tideKiteRaided = -1 bounds(-1..100000)
+  slot tideKiteMark = -1 bounds(-1..100000)
   // Whether the seat has it picked.
   tideEntityRow("tidePicked", 0, 1, tideEach(0))
   // What each one's look shows, each from 0 to 1 but the aim, in radians about up from its own front: the load it
@@ -486,6 +602,7 @@ template tideState(player = 1) {
     make11 = 0
     make12 = 0
     make13 = 0
+    make14 = 0
   }
   // What the seat's screen reads: the tide in words, the seconds until it changes, and how many units are picked.
   slot tideCall: Text = "The ebb"
@@ -521,21 +638,28 @@ template tideState(player = 1) {
   }
 }
 
-// Stands unit `e` of `court` on `cell` at full strength. It is set down from just over the headlands' height and lands
-// on whatever ground the cell has.
+// Stands unit `e` of `court` on `cell` at full strength. A walker is set down from just over the headlands' height and
+// lands on whatever ground the cell has; a flier is set in the air at its height, over the cell.
 rule template tideStand(e, court, cell) {
   tideAlive[e] = 1
   tideHealth[e] = tideHealthMax[e]
   tideAt[e] = cell
-  tideUnitAt[cell] = e
   tideGoal[e] = 0
   tideWait[e] = 0
   tideFrom[e] = -1
   tideStray[e] = 0
   tideHurt[e] = 0
   tideFoe[e] = -1
-  $"tideFoeOf{3 - court}"[e] = 1
-  poseCell(key: $"body:{e}", topology: tideGrid, expression: cell, offset: [0, shoreTop + 0.4, 0])
+  tideDest[e] = -1
+  $"tideGroundOf{3 - court}"[e] = 1 - tideAir[e]
+  $"tideAirOf{3 - court}"[e] = tideAir[e]
+  if tideAir[e] == 1 {
+    tideAirAt[cell] = e
+    poseCell(key: $"body:{e}", topology: tideGrid, expression: cell, offset: [0, tideAirHeight, 0])
+  } else {
+    tideUnitAt[cell] = e
+    poseCell(key: $"body:{e}", topology: tideGrid, expression: cell, offset: [0, shoreTop + 0.4, 0])
+  }
 }
 // Raises structure `e` of `court` with its north-west cell on `cell`, `wide` cells east by `deep` south, at full
 // strength: its cells are built on, and it stands at their middle on a headland's top.
@@ -545,7 +669,7 @@ rule template tideRaise(e, court, cell, wide, deep) {
   tideAt[e] = cell
   tideHurt[e] = 0
   tideFoe[e] = -1
-  $"tideFoeOf{3 - court}"[e] = 1
+  $"tideGroundOf{3 - court}"[e] = 1
   for dz in range(0, deep) {
     for dx in range(0, wide) {
       tideBuilt[cell + dz * tideSize + dx] = e
@@ -803,11 +927,7 @@ template tideRules(player = 1) {
   rule "tide-order" {
     local held = channel(1, "cancel") >= 0.5
     local hover = tideSeat.hover
-    local picked = (
-      reduce(tideMembers(player, 11), 0, (n, e) => n + tidePicked[e]) +
-      reduce(tideMembers(player, 12), 0, (n, e) => n + tidePicked[e]) +
-      reduce(tideMembers(player, 13), 0, (n, e) => n + tidePicked[e])
-    )
+    local picked = reduce(tideCrew(player), 0, (n, e) => n + tidePicked[e])
     when held != tideSeat.orderDown
     tideSeat.orderDown = held
     if held and tideSeat.placing > 0 {
@@ -875,7 +995,7 @@ template tideRules(player = 1) {
       tideHurt[$each] = 0
       tideFoe[$each] = -1
       tideReady[$each] = $tick + kind.time
-      $"tideFoeOf{3 - player}"[$each] = 1
+      $"tideGroundOf{3 - player}"[$each] = 1
       setBodyState(key: $each, state: "tideStructureDown", expression: 1)
       tideRiseAt[$each] = $tick + 6
       for dz in range(0, kind.deep) {
@@ -915,11 +1035,7 @@ template tideRules(player = 1) {
   }
   // What the seat's screen reads.
   rule "tide-screen" {
-    local picks = (
-      reduce(tideMembers(player, 11), 0, (n, e) => n + tidePicked[e]) +
-      reduce(tideMembers(player, 12), 0, (n, e) => n + tidePicked[e]) +
-      reduce(tideMembers(player, 13), 0, (n, e) => n + tidePicked[e])
-    )
+    local picks = reduce(tideCrew(player), 0, (n, e) => n + tidePicked[e])
     local seconds = (
       (tideStage == tideEbb or tideStage == tideTurning or tideStage == tideHigh) ?
         maximum(0, floorDivide(tideStageUntil - $tick, 30)) :
@@ -958,6 +1074,7 @@ template tideRules(player = 1) {
     when tideAssign > 0 and tideAlive[$each] == 1 and tideIs[$each] >= 11 and (tideAsk.entity == tideNumber[$each] or
         (tideAsk.entity == 0 and tidePicked[$each] == 1))
     tideGoal[$each] = tideAssign
+    tideDest[$each] = tideAsk.cell
     tideWait[$each] = 0
     tideFrom[$each] = -1
     tideStray[$each] = 0
@@ -972,7 +1089,7 @@ template tideRules(player = 1) {
   // walks there under its own kit. With no step open it waits, and a unit that has waited long enough where it stands
   // lets the order go; so does one that stands on a cell the order names.
   rule "tide-step" {
-    forEach: tideAt
+    forEach: tideFoot
     local k = tideGoal[$each]
     local at = tideAt[$each]
     local here = board(cellOf, tidePick, each)
@@ -1058,6 +1175,56 @@ template tideRules(player = 1) {
       tideFrom[$each] = -1
     } else {
       tideWait[$each] += 1
+    }
+  }
+
+  // A kite under an order, over the cell it holds, takes the neighbour nearest its goal that no other kite holds, if that is
+  // nearer than where it is: it holds the cell from the moment it chooses it and flies there under its own kit. When the
+  // nearest is held it takes the next nearest that is still nearer than its own, so a flight of kites sent to one cell
+  // settles in a cluster about it. A kite with no nearer cell open, or over its goal, has arrived and lets the order go.
+  rule "tide-fly" {
+    forEach: tideWing
+    local at = tideAt[$each]
+    local goal = tideDest[$each]
+    local here = board(cellOf, tidePick, each)
+    local north = tideNeighbour(at, 0, -1)
+    local east = tideNeighbour(at, 1, 0)
+    local south = tideNeighbour(at, 0, 1)
+    local west = tideNeighbour(at, -1, 0)
+    local northEast = tideNeighbour(at, 1, -1)
+    local southEast = tideNeighbour(at, 1, 1)
+    local southWest = tideNeighbour(at, -1, 1)
+    local northWest = tideNeighbour(at, -1, -1)
+    local worth = minimum(
+      minimum(
+        minimum(tideAirWorth(north, goal), tideAirWorth(east, goal)),
+        minimum(tideAirWorth(south, goal), tideAirWorth(west, goal))
+      ),
+      minimum(
+        minimum(tideAirWorth(northEast, goal), tideAirWorth(southEast, goal)),
+        minimum(tideAirWorth(southWest, goal), tideAirWorth(northWest, goal))
+      )
+    )
+    local next = worth % 4096
+    local nearer = (goal >= 0) and (worth < tideNoStep) and (floorDivide(worth, 4096) < tideSpan(at, goal))
+    when tidePhase == 3 and tideAlive[$each] == 1 and tideGoal[$each] > 0 and at >= 0 and here == at
+    maxFirings: 6
+    if nearer {
+      tideAirAt[at] = 0
+      tideAirAt[next] = tideNumber[$each]
+      tideAt[$each] = next
+      tideFrom[$each] = at
+      designate(
+        key: $each,
+        kind: Point,
+        register: "order",
+        pointX: tideCentreX(next),
+        pointY: tideAirHeight,
+        pointZ: tideCentreZ(next)
+      )
+    } else {
+      tideGoal[$each] = 0
+      tideFrom[$each] = -1
     }
   }
 
@@ -1226,7 +1393,7 @@ template tideRules(player = 1) {
           tideMaking[works] == kind.code and
           $tick >= tideMadeAt[works] and
           tideFree(f, kind.code) > 0 and
-          tideUnitAt[door] == 0 and
+          $"{tideHeldRows[kind.flies]}"[door] == 0 and
           tideRoll.pending == 0)
         tideRoll.entity = tideFree(f, kind.code)
         tideRoll.cell = door
@@ -1245,8 +1412,8 @@ template tideRules(player = 1) {
     tideAlive[$each] = 1
     tideHealth[$each] = tideHealthMax[$each]
     tideAt[$each] = cell
-    tideUnitAt[cell] = tideNumber[$each]
     tideGoal[$each] = (tideIs[$each] == 11) ? 0 : tideMusterField + court
+    tideDest[$each] = (court == 1) ? tideMusterCell(1) : tideMusterCell(2)
     tideWait[$each] = 0
     tideFrom[$each] = -1
     tideStray[$each] = 0
@@ -1255,9 +1422,18 @@ template tideRules(player = 1) {
     tideCarry[$each] = 0
     tideLoad[$each] = 0
     tideJob[$each] = 0
-    tideFoeOf1[$each] = (court == 2) ? 1 : 0
-    tideFoeOf2[$each] = (court == 1) ? 1 : 0
-    poseCell(key: `each`, topology: tideGrid, expression: cell, offset: [0, shoreTop + 0.4, 0])
+    tideRaiding[$each] = 0
+    tideGroundOf1[$each] = (court == 2) ? 1 - tideAir[$each] : 0
+    tideGroundOf2[$each] = (court == 1) ? 1 - tideAir[$each] : 0
+    tideAirOf1[$each] = (court == 2) ? tideAir[$each] : 0
+    tideAirOf2[$each] = (court == 1) ? tideAir[$each] : 0
+    if tideAir[$each] == 1 {
+      tideAirAt[cell] = tideNumber[$each]
+      poseCell(key: `each`, topology: tideGrid, expression: cell, offset: [0, tideAirHeight, 0])
+    } else {
+      tideUnitAt[cell] = tideNumber[$each]
+      poseCell(key: `each`, topology: tideGrid, expression: cell, offset: [0, shoreTop + 0.4, 0])
+    }
     tideRoll.pending = 0
   }
 
@@ -1272,6 +1448,8 @@ template tideRules(player = 1) {
       tideQueue2[12] += 1
     } else if (tideStanding(2, 13) + tideQueue2[13]) < 3 {
       tideQueue2[13] += 1
+    } else if (tideStanding(2, 14) + tideQueue2[14]) < 3 {
+      tideQueue2[14] += 1
     }
   }
   rule "tide-foe-raid" {
@@ -1288,7 +1466,11 @@ template tideRules(player = 1) {
   }
   rule "tide-foe-ordered" {
     forEach: tideAt
-    when tideFoeOrder > 0 and tideAlive[$each] == 1 and tideCourt[$each] == 2 and tideIs[$each] >= 12
+    when (tideFoeOrder > 0 and
+      tideAlive[$each] == 1 and
+      tideCourt[$each] == 2 and
+      tideIs[$each] >= 12 and
+      tideAir[$each] == 0)
     tideGoal[$each] = tideFoeOrder
     tideWait[$each] = 0
     tideFrom[$each] = -1
@@ -1299,20 +1481,58 @@ template tideRules(player = 1) {
     tideFoeOrder = 0
   }
 
+  // The second court's kites raid at high water, when its soldiers cannot cross. Each high water they set out once, if two
+  // stand, at the first court's gleaners (the first that stands) or, with none, its depot or keep, and follow that mark as
+  // it moves. They fly home when the water falls, or when a kite is hurt past half.
+  rule "tide-kite-mark" {
+    local gleaner = reduce(
+      tideMembers(1, 11),
+      0 - 1,
+      (found, e) => ((tideAlive[e] == 1) and (found < 0)) ? tideAt[e] : found
+    )
+    local depot = tideMembers(1, 3)[0]
+    local keep = tideMembers(1, 1)[0]
+    local mark = (
+      (gleaner >= 0) ? gleaner : (tideAlive[depot] == 1) ? tideAt[depot] + tideSize + 1 : tideAt[keep] + tideSize + 1
+    )
+    when tidePhase == 3 and tideKiteMark != mark
+    tideKiteMark = mark
+  }
+  rule "tide-kite-raid" {
+    when tidePhase == 3 and tideStage == tideHigh and tideKiteRaided != tideCount and tideStanding(2, 14) >= 2
+    tideKiteRaided = tideCount
+  }
+  rule "tide-kite-hunt" {
+    forEach: tideArms2x14
+    when (tidePhase == 3 and
+      tideStage == tideHigh and
+      tideKiteRaided == tideCount and
+      tideKiteMark >= 0 and
+      tideAlive[$each] == 1 and
+      tideHurt[$each] < 0.5 and
+      tideDest[$each] != tideKiteMark)
+    tideRaiding[$each] = 1
+    tideDest[$each] = tideKiteMark
+    tideGoal[$each] = tideRaidField
+  }
+  rule "tide-kite-home" {
+    forEach: tideArms2x14
+    when tideAlive[$each] == 1 and tideRaiding[$each] == 1 and (tideStage != tideHigh or tideHurt[$each] >= 0.5)
+    tideRaiding[$each] = 0
+    tideDest[$each] = tideMusterCell(2)
+    tideGoal[$each] = tideRetreatField
+  }
+
   // The fight. Each armed body, once its weapon is ready, strikes the foe the target query picks within its reach: the
   // foe loses the blow's strength, and the striker's look is told that it fired and where its turret points.
   for f in tideCourts {
-    for kind in tideArmed {
-      rule $"tide-strike-{f}-{kind.name}" {
-        forEach: tideAt
-        local foe = target(each, $"tideFoeOf{f}", kind.reach, 180)
+    for strike in tideStrikes {
+      let kind = tideKind(strike.code)
+      rule $"tide-strike-{f}-{strike.name}" {
+        forEach: $"tideArms{f}x{kind.code}"
+        local foe = target(each, $"tide{tideLayerNames[strike.layer]}Of{f}", strike.reach, 180)
         local left = maximum(0, tideHealth[foe] - kind.damage)
-        when (tidePhase == 3 and
-          tideAlive[$each] == 1 and
-          tideCourt[$each] == f and
-          tideIs[$each] == kind.code and
-          $tick >= tideReady[$each] and
-          foe >= 0)
+        when tidePhase == 3 and tideAlive[$each] == 1 and $tick >= tideReady[$each] and foe >= 0
         maxFirings: 6
         tideHealth[foe] = left
         tideHurt[foe] = 1 - (left * 1.0) / tideHealthMax[foe]
@@ -1334,17 +1554,17 @@ template tideRules(player = 1) {
       ) == $tick and at >= 0
     maxFirings: 1
     tideShot.from = at
-    tideShot.high = (tideGround[at] > 90) ? 1 : 0
+    tideShot.high = (tideAir[$each] == 1) ? 2 : (tideGround[at] > 90) ? 1 : 0
     tideShotTo.x = bodyPosition(cell, tideFoe, $each, x)
     tideShotTo.y = bodyPosition(cell, tideFoe, $each, y) + 0.9
     tideShotTo.z = bodyPosition(cell, tideFoe, $each, z)
     tideShot.pending = 1
   }
-  for high in [0, 1] {
+  for (height, high) in tideShotHeights {
     rule $"tide-shot-off-{high}" {
       forEach: $bodies
       when tideShot.pending == 1 and tideShot.high == high and bodyIndex(each) == tideShot.next
-      poseCell(key: `each`, topology: tideGrid, expression: tideShot.from, offset: [0, 1.3 + high * shoreTop, 0])
+      poseCell(key: `each`, topology: tideGrid, expression: tideShot.from, offset: [0, height, 0])
       designate(
         key: $each,
         kind: Point,
@@ -1395,12 +1615,17 @@ template tideRules(player = 1) {
       tideGoal[$each] = 0
       tideFoe[$each] = -1
       tideWork[$each] = 0
+      tideDest[$each] = -1
+      tideRaiding[$each] = 0
       for f in tideCourts {
-        $"tideFoeOf{f}"[$each] = 0
+        for layer in tideLayerNames {
+          $"tide{layer}Of{f}"[$each] = 0
+        }
       }
       if tideIsUnit(kind.code) {
-        // A unit is left where it fell as its wreck, which its look flies apart, and is put away once that has played.
-        tideUnitAt[at] = 0
+        // A unit is left where it fell as its wreck, which its look flies apart, and is put away once that has played. It
+        // gives up its cell of the layer it held.
+        $"{tideHeldRows[kind.flies]}"[at] = 0
         tideFell[$each] = at
         tideGoneAt[$each] = $tick + tideWreckTicks
         setBodyState(key: $each, state: "tideUnitWrecked", expression: 1)
@@ -1472,8 +1697,52 @@ template tideKits() {
   ]
   looks [stillLook("tide-shot", creation(prototypeId: "tide-shot"))]
   kits: concat(
+    // A flier hovers where it is and holds its height over everything: the sea, the scarps and every structure are
+    // nothing to it, and it climbs or sinks toward the height of the point it is sent to.
     map(
-      filter(tideKinds, kind => kind.speed > 0),
+      filter(tideKinds, kind => kind.flies == 1),
+      kind => {
+        name: $"tide-{kind.name}"
+        bodyContact: Overlap
+        bodyMotionProgram: "walk"
+        collider: capsule(endpoint: [0, 0.1, 0], radius: 0.5)
+        motion {
+          upTurn: floatTurn
+          holds [
+            {
+              name: "hover"
+              bond: Free
+              hold: Lift
+              forward: Heading
+              lift: 1
+              speed: kind.speed
+              gravity: standardGravity
+              thrust: 1
+            }
+          ]
+          moveFrame: World
+          shaping [{ along { engage: 12, release: 16 }, turnScale: 1 }]
+          speed { value: kind.speed }
+          stepHeight: 0
+          turn { falloff: 1, maxPitch: 0.3, pitchRate: 0, rate: 2.5 }
+        }
+        producers {
+          tideMarch {
+            channels {}
+            scalars {
+              approach: 1
+              approachAltitudeGain: 1
+              standoffRadius: 0.5
+              orbit: 0
+              inwardGain: 3
+              turnScale: 3
+            }
+          }
+        }
+      }
+    ),
+    map(
+      filter(tideKinds, kind => kind.speed > 0 and kind.flies == 0),
       kind => {
         name: $"tide-{kind.name}"
         bodyContact: Overlap
@@ -1642,6 +1911,8 @@ let tideShards = [
   { from: 3, x: -0.5, z: 0.3, r: 0.13, h: 0.46, yaw: 35, tip: 20, material: 1 }
   { from: 3, x: 0.3, z: 0.46, r: 0.1, h: 0.3, yaw: 65, tip: -22, material: 0 }
 ]
+// How large a cluster stands: the shards above are a cluster half a metre across, and a drift fills most of its cell.
+let tideShardScale = 1.7
 template tideAmberPrototypes() {
   for n in [1, 2, 3] {
     prototype $"tide-amber-{n}" {
@@ -1649,8 +1920,8 @@ template tideAmberPrototypes() {
         name: $"tide-amber-{n}"
         schema: "puck.creation.v2"
         palette [
-          { color: "#FFBE4A", roughness: 0.2, specular: 0.55, emissive: 340, bleed: "#FFB13B" }
-          { color: "#E0892A", roughness: 0.3, specular: 0.4, emissive: 130, bleed: "#E0892A" }
+          { color: "#FFBE4A", roughness: 0.2, specular: 0.55, emissive: 620, bleed: "#FFB13B" }
+          { color: "#E0892A", roughness: 0.3, specular: 0.4, emissive: 240, bleed: "#E0892A" }
         ]
         for (shard, i) in filter(tideShards, shard => shard.from <= n) {
           shape Prism $"shard-{i}" {
@@ -1661,9 +1932,9 @@ template tideAmberPrototypes() {
             }
             rounding: 0.012
             // Sunk a third of its height in the sand, so it stands out of whatever relief the flats have.
-            position [shard.x, shard.h / 6, shard.z]
+            position [shard.x * tideShardScale, shard.h * tideShardScale / 6, shard.z * tideShardScale]
             rotation: compose(rotate([0, 1, 0], shard.yaw), rotate([0, 0, 1], shard.tip), rotate([1, 0, 0], -90))
-            scale [shard.r, shard.r, shard.h / 2]
+            scale [shard.r * tideShardScale, shard.r * tideShardScale, shard.h * tideShardScale / 2]
           }
         }
       }
@@ -1721,9 +1992,10 @@ template tideShotPrototype() {
 
 // The marks the seat draws: its cursors, its shots, the ring under a picked unit, and the nothing it shows otherwise.
 template tideMarkPrototypes() {
-  tideCursorPrototype("tide-cursor", "#F4EBCB", 60)
-  tideCursorPrototype("tide-cursor-yes", "#7CF0A0", 260)
-  tideCursorPrototype("tide-cursor-no", "#FF6B5A", 260)
+  // Saffron reads on the white pan and on dark basalt alike; nothing green stands on this coast, so green is yes.
+  tideCursorPrototype("tide-cursor", "#E8960C", 160)
+  tideCursorPrototype("tide-cursor-yes", "#2FBF71", 320)
+  tideCursorPrototype("tide-cursor-no", "#E5383B", 320)
   tideShotPrototype()
   prototype "tide-none" {
     document {
@@ -1764,6 +2036,13 @@ let tideActions = [
     scale: 1
     sources ["keyboard.c", "gamepad.rightShoulder"]
   }
+  {
+    channel: "tideMake14"
+    id: "make-kite"
+    label: "Kite"
+    scale: 1
+    sources ["keyboard.f", "gamepad.rightTrigger"]
+  }
   { channel: "tidePlace2", id: "place-mill", label: "Mill", scale: 1, sources ["keyboard.b"] }
   {
     channel: "tidePlace5"
@@ -1784,9 +2063,9 @@ template tidePlay() {
   commands [
     {
       name: "tide.make"
-      help: "Asks the seat's works for one more unit of a kind: 11 a gleaner, 12 a lancer, 13 a bulwark."
+      help: "Asks the seat's works for one more unit of a kind: 11 a gleaner, 12 a lancer, 13 a bulwark, 14 a kite."
       parameters [
-        { name: "kind", kind: Choice, values ["11", "12", "13"] }
+        { name: "kind", kind: Choice, values ["11", "12", "13", "14"] }
       ]
       lines [
         "world.state.cell.set tideSeat want {kind}"
@@ -1821,7 +2100,7 @@ template tidePlay() {
     panels [
       {
         id: "tide-status"
-        rect { x: 0.012, y: 0.02, width: 0.27, height: 0.16 }
+        rect { x: 0.012, y: 0.02, width: 0.29, height: 0.235 }
         layer: Over
         style: Panel
         elements [
@@ -1829,35 +2108,42 @@ template tidePlay() {
             id: "court"
             kind: Text
             style: Primary
-            rect { x: 0.04, y: 0.06, width: 0.92, height: 0.14 }
+            rect { x: 0.04, y: 0.045, width: 0.92, height: 0.097 }
             template: $"{tideCourtNames[1]}    amber {{state.tideStock.1}}"
           }
           {
             id: "tide"
             kind: Text
             style: Accent
-            rect { x: 0.04, y: 0.25, width: 0.92, height: 0.14 }
+            rect { x: 0.04, y: 0.2, width: 0.92, height: 0.097 }
             template: "{state.tideCall}    {state.tideCountdown} s"
           }
           {
             id: "picked"
             kind: Text
             style: Primary
-            rect { x: 0.04, y: 0.44, width: 0.92, height: 0.14 }
+            rect { x: 0.04, y: 0.355, width: 0.92, height: 0.097 }
             template: "Picked {state.tidePicks}"
           }
           {
             id: "works"
             kind: Text
             style: Dim
-            rect { x: 0.04, y: 0.62, width: 0.92, height: 0.14 }
+            rect { x: 0.04, y: 0.51, width: 0.92, height: 0.097 }
             template: "Z gleaner {state.tideQueue1.11}   X lancer {state.tideQueue1.12}   C bulwark {state.tideQueue1.13}"
+          }
+          {
+            id: "wings"
+            kind: Text
+            style: Dim
+            rect { x: 0.04, y: 0.665, width: 0.92, height: 0.097 }
+            template: "F kite {state.tideQueue1.14}"
           }
           {
             id: "sites"
             kind: Text
             style: Dim
-            rect { x: 0.04, y: 0.81, width: 0.92, height: 0.14 }
+            rect { x: 0.04, y: 0.82, width: 0.92, height: 0.097 }
             template: "V sentinel 120   B mill 150   then pick a clear site"
           }
         ]

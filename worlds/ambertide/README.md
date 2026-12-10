@@ -18,52 +18,81 @@ the economy breathes with the water, and an attack is timed against it.
 
 ## Look intent
 
-The gallery's painterly treatment (The Wind Waker, quality toon animation) in the gallery's accent family (cream,
-ochre, coral orange, deep teal), on a place of its own: a broad estuary shore in warm light. Big value masses first:
-pale wet sand, a dark teal sea, a golden-green headland, slate rock. Then clumped detail: marram grass on the dunes,
-thrift and samphire on the saltmarsh, a wrack line, pools left in the sand. The tech is bright and chunky, set in the
-land rather than laid on it, in the spirit of Mega Man Legends' ruins and Firefall's thumpers, and it uses the
-gallery's architectural language (cream and ochre modules, deep teal frames, rounded openings, orange fan shades) for
-the player's court, with a second court that reads as other hands at a glance.
+The game has a direction of its own. Nothing in it is taken from another world of this repository: other worlds'
+`.puck` is read to learn how a mechanism is written, and no shape, palette, style record or motif is copied or
+restyled from one. The world imports the standard's mechanisms (terrain bands, scatter, rigs, kits) and sets every
+look value itself, in its own set (`set.puck`), its own treatment and ink (`shore.puck`) and its own cover.
 
-Everything is seen from a strategy camera 25 to 60 m away, so the bar is read at that distance: a unit is told from
-any other by its silhouette, a court by its colour, and a structure by what it does (a wheel that turns is power, a
-vat that glows is a refinery). A unit that fights shows it: a turret that tracks, a shot that travels, a hit that
-lands. Nothing on screen is a placeholder.
+**The place is a salt coast.** A white pan of cracked salt runs to the horizon under a thin bright haze. The tide
+that floods it is brine, rose-pink as a salt works' evaporation ponds run, with pale foam drifting on it. The high
+ground is blue-black basalt, standing in six-sided columns at every scarp and shedding lengths of column onto the
+pan, capped with rust-red glasswort where it lies flat. Nothing green grows here and the sea is never blue. Halite
+grows on the pan in tumbled cubes, and the amber the ebb leaves is honey-gold and lit from within: the brightest
+thing on the map, as a resource should be.
 
-**References** (other people's work, kept out of the repository; each named by its source):
+Big masses first, at the distance the game is played from: white pan, pink brine, black rock, red cap. A dark or
+saturated thing reads on the pan and a pale one vanishes, so both courts are built in dark and saturated masses.
+
+**Two courts, told apart by silhouette before colour.**
+
+- *The Duskwing Survey* (the seat's) are salt-wrights. Their works stand on piles so the tide runs under them, with
+  lattice masts and guy lines, tensile canopies of bone canvas, and their machinery in the open: rake wheels, drums,
+  winches, booms. Tall, spindly at the top and asymmetrical, in charcoal tar, saffron panels and raw copper going
+  green, lit by warm sodium lamps.
+- *The second court* builds low faceted casemates, wedges and six-sided prisms that echo the basalt, with glazed
+  plates over a pale core, no masts, and its machinery behind shutters with light leaking at the seams. Heavy and
+  symmetrical, in cobalt glaze and ivory, lit cold cyan.
+
+Everything is seen from a strategy camera 12 to 90 m away, so the bar is read at that distance: a unit is told from
+any other by its silhouette, a court by its shape and then its colour, and a structure by what it does (a wheel that
+turns is power, a vat that glows is a refinery). A unit that fights shows it: a turret that tracks, a shot that
+travels, a hit that lands. Nothing on screen is a placeholder.
+
+**References** (the world outside the repository; each named by its source). Places and working things are taken
+from; other games are a benchmark for how much reads at once, never a source of looks.
 
 | Reference | Traits to take |
 |---|---|
-| The Wadden Sea and Morecambe Bay at low water (photographs) | Ripple-marked sand to the horizon, winding channels that hold water, a sheen where the sand is wet, the tide coming in as a thin fast sheet. |
+| Salar de Uyuni and the Bonneville flats (photographs) | A white pan to the horizon, salt cracked into polygons with raised rims, a hard glare and a pale sky. |
+| Lake Hillier, Las Coloradas and the Camargue salt ponds | Brine that runs rose to magenta, white crust at its edge, the colour deepest where the water is deepest. |
+| The Giant's Causeway, Fingal's Cave, Svartifoss | Basalt in six-sided columns: stepped tops, sheer organ-pipe faces, broken lengths at the foot. |
+| Glasswort (salicornia) marsh in autumn | A low red mat of jointed succulent fingers, brightest at the tips, in drifts and never as a lawn. |
+| Halite crystals | Cubes grown into one another, white to faintly rose, glinting. |
+| Salt works, tide mills, stilt fishing platforms, dredgers | Light working structures on piles over water, open machinery, masts and rigging. |
+| Glazed ceramic armour, kilns, faceted basalt | Low heavy forms in plates, sealed, with light at the seams. |
 | Mont-Saint-Michel's bay | High ground as an island at high water and a headland at low; a causeway the sea takes. |
-| Machair and marram dunes of the Outer Hebrides | Golden-green grass in clumps over pale sand, flower drifts, a scarp where the turf ends. |
-| Command & Conquer: Tiberian Sun (Westwood, 1999) | How much reads at once: a base as a dense cluster of distinct working buildings, a glowing resource field, cliffs and ramps that shape the fight, lighting that sets a mood. |
-| Emperor: Battle for Dune (Westwood, 2001) | Courts told apart by silhouette and colour, harvesters as the map's traffic, a hazard that belongs to the ground itself. |
-| The Legend of Zelda: The Wind Waker | The painterly direction: held colour, readable big shapes, water that reads as water. |
-| Mega Man Legends, Firefall | Bright chunky machines set in open land. |
+| Base-building strategy games of 1999 to 2001 | The benchmark only: a base as a dense cluster of distinct working buildings, a glowing resource field, cliffs and ramps that shape the fight, courts told apart at a glance. |
 
 ## How it plays
 
 The seat is the Duskwing Survey, on the south-west headland; the second court, played by the world's own rules, holds
-the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gleaners, lancers and bulwarks.
+the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gleaners, lancers, bulwarks and a kite.
 
 | Input | What it does |
 |---|---|
 | Move (left stick, WASD) | Pans the view over the shore; the view's zoom is the seat's own. |
 | Left mouse button, south face button | Picks the unit under the cursor; held and dragged, every unit of the court in the box. |
 | Right mouse button, east face button | Sends what is picked to the cell under the cursor. A unit sent onto a foe fights it. |
-| Z, X, C | Asks the works for a gleaner, a lancer or a bulwark, paid in amber. |
+| Z, X, C, F | Asks the works for a gleaner, a lancer, a bulwark or a kite, paid in amber (on the pad: the west, north and right shoulder buttons and the right trigger). |
 | V, B, then the left button | Places a sentinel or a mill on the cell under the cursor, where the frame shows green. |
 
 - **The tide.** The status panel names the tide's stage and counts down to the next. A cell floods when the water
   stands over its ground, so the flats close from the channels outward; a unit caught standing in the sea is hurt
-  until it leaves.
-- **Amber.** The ebb leaves amber on the flats. A gleaner drives to the nearest, loads, and hauls it to its court's
-  depot; the works spends it.
-- **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it. Each shot is a
-  body that flies to its mark. A court whose keep falls has lost.
-- **The second court** gathers, builds its force and raids on an ebb once it has the soldiers for it.
+  until it leaves. Shoals stand on the flats a hand or two high: the lower go under at an ordinary high water, and
+  the tallest stay islands until a king tide.
+- **Amber.** The ebb leaves amber in six fields: one off each court's ramp, one on each court's own far flats, and two
+  on the flats between. A gleaner drives to the nearest, loads, and hauls it to its court's depot; the works spends
+  it.
+- **Picking.** A picked unit shows a band in its court's mark colour round its feet, or under its belly if it flies.
+- **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it, and a kite flies.
+  Each shot is a body that flies to its mark. A court whose keep falls has lost.
+- **Flying.** A kite holds its height over everything: the sea, the scarps and every structure are nothing to it, and it
+  never blocks or is blocked by a unit on the ground. Two kites never share a cell of the air, so a flight sent to one
+  cell settles in a cluster about it. It is fast and fragile, and it strikes anything on the ground, a bulwark hardest,
+  since a bulwark cannot strike what flies. Lancers and sentinels can, and three lancers or a sentinel bring a kite down.
+- **The second court** gathers, builds its force and raids on an ebb once it has the soldiers for it. At high water,
+  when its soldiers cannot cross, it sends its kites at the seat's gleaners and depot, and they fly home when the water
+  falls or one is badly hurt.
 
 ## How it is built
 
@@ -81,6 +110,5 @@ as it falls; a fallen unit flies apart as a wreck.
 
 ## What is open
 
-- Kites are built and rigged but have no orders yet, so nothing flies.
 - No fog of war, minimap or sound.
 - The status panel is text; a command bar with the makes and the places as buttons is owed.
