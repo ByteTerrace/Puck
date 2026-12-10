@@ -716,6 +716,16 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
 
         return 1;
     }
+    // The engine holds no window size of its own (WorldHostDefaults.Absent has zero extent), so a windowed boot of a
+    // document that authors none would open a window one pixel wide: refuse it as configuration instead.
+    if (
+        !hostSettings.Headless &&
+        (((widthOverride ?? worldSource.Definition.Host.Width) <= 0) || ((heightOverride ?? worldSource.Definition.Host.Height) <= 0))
+    ) {
+        Console.Error.WriteLine(value: "[world.host: refused: a windowed boot needs a window size, and the document authors no host.width and host.height; author them (a lab builds on the labs' stage, `import \"stage\" defaults`) or pass --width and --height]");
+
+        return 1;
+    }
     // The document validates host.listen's shape only, and --listen not at all, so the endpoint is parsed here: an
     // endpoint the peer host cannot parse refuses the boot as configuration, before any host exists to bind it.
     if (
