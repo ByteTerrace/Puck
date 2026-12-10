@@ -917,24 +917,27 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     private uint m_rigidStamp;
     private int m_rigidStampedSlot = -1;
     private long m_rigidStampedSerial = -1L;
+    private int m_rigidStampedTemplates = -1;
     // The scene revision the latest EmitSegments read.
     private int m_emittedScene = -1;
 
     /// <summary>Names the pool's segments of a composed program, as <see cref="Emit"/> emits its whole content: one a
     /// registration, emitted when that registration's own emission moved (its creation, its look, its motion plan or
     /// its root slot) or <paramref name="scene"/> did, and the rigid catalogue's templates as one more
-    /// (<see cref="RigidSegment"/>), emitted when the templates or <paramref name="scene"/> moved. A registration that
-    /// left the pool is not named, so its segment leaves the program; no other registration is emitted for it. Only an
-    /// emitted registration is woken to pose in full.</summary>
+    /// (<see cref="RigidSegment"/>), emitted when the templates, <paramref name="templates"/> or
+    /// <paramref name="scene"/> moved. A registration that left the pool is not named, so its segment leaves the program;
+    /// no other registration is emitted for it. Only an emitted registration is woken to pose in full.</summary>
     /// <param name="segments">The composition's segments, open on the owning emitter.</param>
     /// <param name="scene">The revision of everything the owning emitter hands every registration alike (the definition,
     /// the isolation, the colours, the text catalogue, the screens): moving it emits every segment again.</param>
+    /// <param name="templates">The revision of what the owning emitter knows the rigid templates alone read (the
+    /// holdings, the static templates): moving it emits the templates' segment again.</param>
     /// <param name="colors">The color resolver the emissions bake bound colors through.</param>
     /// <param name="slotBase">The owning emitter's dynamic-transform slot base.</param>
     /// <param name="textCatalog">The world's packed font catalog, or <see langword="null"/>.</param>
     /// <param name="picks">The presentation identity table populated alongside live emission.</param>
     /// <param name="screens">The world's screen rows, or <see langword="null"/> for none.</param>
-    public void EmitSegments(SdfProgramSegments segments, int scene, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? textCatalog, WorldPickMapBuilder picks, IReadOnlyList<WorldScreen>? screens) {
+    public void EmitSegments(SdfProgramSegments segments, int scene, int templates, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? textCatalog, WorldPickMapBuilder picks, IReadOnlyList<WorldScreen>? screens) {
         ArgumentNullException.ThrowIfNull(argument: segments);
         ArgumentNullException.ThrowIfNull(argument: colors);
         ArgumentNullException.ThrowIfNull(argument: picks);
@@ -948,8 +951,8 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         var rigidSlot = (slotBase + m_seats.Capacity);
         var rigidSerial = Rigid.TakeEmissionSerial();
 
-        if ((rigidSlot != m_rigidStampedSlot) || (rigidSerial != m_rigidStampedSerial)) {
-            (m_rigidStampedSlot, m_rigidStampedSerial) = (rigidSlot, rigidSerial);
+        if ((rigidSlot != m_rigidStampedSlot) || (rigidSerial != m_rigidStampedSerial) || (templates != m_rigidStampedTemplates)) {
+            (m_rigidStampedSlot, m_rigidStampedSerial, m_rigidStampedTemplates) = (rigidSlot, rigidSerial, templates);
             m_rigidStamp = ++m_emissionStamps;
         }
         for (var index = 0; (index < m_poolCount); index++) {
