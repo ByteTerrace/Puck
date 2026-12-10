@@ -636,9 +636,12 @@ row {
 Each board cell reads the code of the *last* token, in the tokens row's cell
 order, whose position names it. Two tokens on one cell isn't an error. A token
 whose value names no cell of the topology is off the board, and a cell no token
-names reads the board's empty value. The arena recomputes the board from the
-current tokens and codes on every write to either row and on every load, so you
-write positions once and never keep a second copy.
+names reads the board's empty value. The arena keeps the board current from the
+tokens and codes, so you write positions once and never keep a second copy. A
+write that moves a token recomputes only the cell it left and the cell it
+entered, and a write to a code only the cell its token stands on; each
+recomputed cell scans the tokens row once. A change of either row's membership
+(a token added or removed) and a load rebuild the whole board.
 
 The board itself is never written directly. Its admitted values must contain the
 codes row's, and its empty value must be admitted by its own range and enum; the

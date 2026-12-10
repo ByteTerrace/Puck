@@ -4,6 +4,10 @@ using Puck.Maths;
 
 namespace Puck.State;
 
+/// <summary>The most work one <see cref="BoardQueries.Distances"/> does, from <see cref="BoardQueries.DistancesWork"/>.</summary>
+/// <param name="Leased">The scratch elements its frontier leases.</param>
+/// <param name="Operations">The register operations it performs over its scratch, the costs and the field.</param>
+public readonly record struct DistanceSearchWork(long Leased, long Operations);
 /// <summary>Deterministic discrete queries over immutable topology and caller-owned value spans.</summary>
 public static class BoardQueries {
     private static readonly MultisetFingerprint EmptyBoardFingerprint = MultisetFingerprint.Empty(
@@ -326,13 +330,22 @@ public static class BoardQueries {
     /// the greatest cost and the whole board as the visit budget: a goal reads 0 whatever its own cost, an impassable
     /// cell that is no goal reads the cheapest step off it, and a cell no goal is reachable from within the limit reads
     /// <paramref name="unreached"/>.</summary>
-    /// <remarks>One reverse multi-source Dijkstra from the goals over a binary heap, relaxing from each settled cell to
-    /// the cells that step onto it (<see cref="CompiledTopology.Predecessors"/>), so a one-way graph edge is followed
-    /// only the way it points. Each cell settles once, and every push is a goal or one incoming step, so the heap holds
-    /// at most <see cref="CompiledTopology.CellCount"/> plus <see cref="CompiledTopology.StepCount"/> entries
-    /// (<see cref="DistancesWork"/>). The distances are a function of the costs, goals and limit alone, whatever the
-    /// settle order, and use integer arithmetic only: a relaxation past the limit is skipped before it is added, so
-    /// nothing overflows.</remarks>
+    /// <remarks>
+    /// <para>One reverse multi-source Dijkstra from the goals, relaxing from each settled cell to the cells that step
+    /// onto it (<see cref="CompiledTopology.Predecessors"/>), so a one-way graph edge is followed only the way it
+    /// points. Each cell settles once. Costs are never negative on a step, so a settled cell's distance is never above
+    /// any offer it could receive later, and the improvement test alone keeps it settled.</para>
+    /// <para>When <paramref name="costCeiling"/> is at most <see cref="MaxBucketCost"/>, the frontier is a monotone
+    /// bucket queue (Dial's algorithm): a circle of <paramref name="costCeiling"/> plus one buckets, each a doubly
+    /// linked list of cells at one distance, with one occupancy word to find the next non-empty bucket in constant
+    /// time. Every queued distance lies within the ceiling of the one being settled, so each bucket holds one distance;
+    /// a cell improved while queued moves between buckets, and nothing is sorted. Above the ceiling the frontier is a
+    /// binary heap keyed (distance, cell), holding at most <see cref="CompiledTopology.CellCount"/> plus
+    /// <see cref="CompiledTopology.StepCount"/> entries. Either way <see cref="DistancesWork"/> bounds the work.</para>
+    /// <para>Cells of one distance settle in the bucket's link order, or the heap's ascending cell order; both follow
+    /// from the inputs alone, and the distances are the same under any order. Arithmetic is integer only: a relaxation
+    /// past the limit is skipped before it is added, so nothing overflows.</para>
+    /// </remarks>
     /// <param name="topology">The compiled topology.</param>
     /// <param name="costs">The entry cost of each cell, at least <see cref="CompiledTopology.CellCount"/> values; a
     /// negative cost is impassable.</param>
@@ -340,15 +353,18 @@ public static class BoardQueries {
     /// <see cref="CompiledTopology.CellWords"/> words.</param>
     /// <param name="limit">The greatest distance written, zero or more.</param>
     /// <param name="unreached">The value written to a cell no goal is reachable from within the limit.</param>
+    /// <param name="costCeiling">The greatest cost any cell can hold, such as the cost row's declared upper bound, or
+    /// <see cref="long.MaxValue"/> when none is known; it chooses the frontier.</param>
     /// <param name="distances">The answer, one value per cell, at least <see cref="CompiledTopology.CellCount"/>
     /// long.</param>
-    /// <param name="scratch">The working storage the search borrows its heap and settled marks from.</param>
+    /// <param name="scratch">The working storage the search borrows its frontier from.</param>
     /// <returns>How many cells reached a goal within the limit.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="topology"/> or <paramref name="scratch"/> is
     /// <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">A span is shorter than the topology needs.</exception>
+    /// <exception cref="ArgumentException">A span is shorter than the topology needs, or a cost the search steps onto
+    /// lies above a bucketed <paramref name="costCeiling"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> is negative.</exception>
-    public static int Distances(CompiledTopology topology, ReadOnlySpan<long> costs, ReadOnlySpan<ulong> goals, long limit, long unreached, Span<long> distances, ArenaScratch scratch) {
+    public static int Distances(CompiledTopology topology, ReadOnlySpan<long> costs, ReadOnlySpan<ulong> goals, long limit, long unreached, long costCeiling, Span<long> distances, ArenaScratch scratch) {
         ArgumentNullException.ThrowIfNull(argument: topology);
         ArgumentNullException.ThrowIfNull(argument: scratch);
         ArgumentOutOfRangeException.ThrowIfNegative(value: limit);
@@ -360,49 +376,14 @@ public static class BoardQueries {
             throw new ArgumentException(message: $"a distance field over {count} cells needs {count} costs, {words} goal words and {count} distances");
         }
 
-        using var heapLease = scratch.Rent<PathEntry>(length: (count + topology.StepCount));
-        using var settledLease = scratch.Rent<ulong>(length: words);
-        var heap = heapLease.Span;
-        var settled = settledLease.Span;
-        var order = default(PathEntryOrder);
-        var size = 0;
-        var reached = 0;
         var field = distances[..count];
 
         field.Fill(value: long.MaxValue);
-        foreach (var goal in BitWords.Members(words: goals[..words])) {
-            if (goal >= count) {
-                break;
-            }
-            field[goal] = 0L;
-            BinaryHeap.Push(count: ref size, heap: heap, item: new PathEntry(Cell: goal, Distance: 0L), order: order);
-        }
-        while (size > 0) {
-            var (distance, cell) = BinaryHeap.Pop(count: ref size, heap: heap, order: order);
 
-            if (BitWords.Contains(index: cell, words: settled) || (distance != field[cell])) {
-                continue;
-            }
-            BitWords.Add(index: cell, words: settled);
-            reached++;
+        var reached = (CountsInBuckets(costCeiling: costCeiling)
+            ? BucketDistances(buckets: (int)(Math.Max(val1: 0L, val2: costCeiling) + 1L), costs: costs, field: field, goals: goals[..words], limit: limit, scratch: scratch, topology: topology)
+            : HeapDistances(costs: costs, field: field, goals: goals[..words], limit: limit, scratch: scratch, topology: topology));
 
-            // A step onto this cell pays its cost; an impassable cell is never stepped onto, and a step past the limit
-            // is never taken.
-            var cost = costs[cell];
-
-            if ((cost < 0L) || (cost > (limit - distance))) {
-                continue;
-            }
-
-            var relaxed = (distance + cost);
-
-            foreach (var origin in topology.Predecessors(cell: cell)) {
-                if ((origin >= 0) && (relaxed < field[origin]) && !BitWords.Contains(index: origin, words: settled)) {
-                    field[origin] = relaxed;
-                    BinaryHeap.Push(count: ref size, heap: heap, item: new PathEntry(Cell: origin, Distance: relaxed), order: order);
-                }
-            }
-        }
         if (reached < count) {
             foreach (ref var value in field) {
                 if (value == long.MaxValue) {
@@ -413,21 +394,210 @@ public static class BoardQueries {
 
         return reached;
     }
-    /// <summary>Returns the most element operations one <see cref="Distances"/> costs, read from the topology alone: the
-    /// field's fill and final pass, the heap and settled marks it borrows, a push and a pop of every entry the heap can
-    /// hold (each a sift over at most that many entries), and two tests of every predecessor entry of every settled
-    /// cell, at most one per direction of each cell.</summary>
+    /// <summary>The greatest cost ceiling <see cref="Distances"/> searches with a bucket queue: one bucket per cost from
+    /// zero to the ceiling, so the buckets' occupancy fits one 64-bit word.</summary>
+    public const long MaxBucketCost = 63L;
+    /// <summary>Returns whether <see cref="Distances"/> searches with a bucket queue for a cost ceiling, rather than a
+    /// binary heap.</summary>
+    /// <param name="costCeiling">The greatest cost any cell can hold, or <see cref="long.MaxValue"/> when none is
+    /// known.</param>
+    /// <returns><see langword="true"/> for a ceiling of at most <see cref="MaxBucketCost"/>.</returns>
+    public static bool CountsInBuckets(long costCeiling) => (costCeiling <= MaxBucketCost);
+    /// <summary>Returns the most work one <see cref="Distances"/> does under a cost ceiling, read from the topology
+    /// alone, for the frontier the ceiling chooses (<see cref="CountsInBuckets"/>). The scratch it leases is counted in
+    /// elements; the rest, which reads and writes only that scratch, the costs and the field, is counted in register
+    /// operations (a compare, an add, a load or store of one scratch element). Both frontiers count the field's fill
+    /// and final pass and three operations for each predecessor entry of each settled cell, at most one per direction.
+    /// A bucket queue adds a constant per goal linked, per cell settled (the occupancy word's next bucket, the unlink,
+    /// the cost tests) and per improvement (an unlink, a store and a link), and there are at most
+    /// <see cref="CompiledTopology.StepCount"/> improvements, one per incoming step. A heap adds a push and a pop of
+    /// every entry it can hold, each a sift over at most that many entries.</summary>
     /// <param name="topology">The compiled topology.</param>
-    /// <returns>The element operations.</returns>
+    /// <param name="costCeiling">The greatest cost any cell can hold, or <see cref="long.MaxValue"/> when none is
+    /// known.</param>
+    /// <returns>The scratch elements leased and the register operations.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="topology"/> is <see langword="null"/>.</exception>
-    public static long DistancesWork(CompiledTopology topology) {
+    public static DistanceSearchWork DistancesWork(CompiledTopology topology, long costCeiling) {
         ArgumentNullException.ThrowIfNull(argument: topology);
 
         var count = (long)topology.CellCount;
+        var common = ((2L * count) + (3L * (count * topology.DirectionCount)));
+
+        if (CountsInBuckets(costCeiling: costCeiling)) {
+            var buckets = (Math.Max(val1: 0L, val2: costCeiling) + 1L);
+
+            return new DistanceSearchWork(
+                Leased: (buckets + (2L * count)),
+                Operations: (((common + (6L * count)) + (16L * count)) + (16L * topology.StepCount))
+            );
+        }
+
         var entries = (count + topology.StepCount);
         var sift = (System.Numerics.BitOperations.Log2(value: (ulong)Math.Max(val1: 1L, val2: entries)) + 1L);
 
-        return (((((2L * count) + entries) + (2L * topology.CellWords)) + ((2L * entries) * sift)) + (2L * (count * topology.DirectionCount)));
+        return new DistanceSearchWork(
+            Leased: entries,
+            Operations: ((common + (4L * count)) + (entries * ((5L * sift) + 6L)))
+        );
+    }
+    // The bucket frontier: Dial's algorithm over a circle of buckets, each a cell's distance modulo the bucket count.
+    private static int BucketDistances(CompiledTopology topology, ReadOnlySpan<long> costs, ReadOnlySpan<ulong> goals, long limit, int buckets, Span<long> field, ArenaScratch scratch) {
+        var count = topology.CellCount;
+        using var headLease = scratch.Rent<int>(length: buckets);
+        using var nextLease = scratch.Rent<int>(length: count);
+        using var previousLease = scratch.Rent<int>(length: count);
+        var queue = new BucketQueue(buckets: buckets, head: headLease.Span, next: nextLease.Span, previous: previousLease.Span);
+        var reached = 0;
+        var distance = 0L;
+        var bucket = 0;
+
+        foreach (var goal in BitWords.Members(words: goals)) {
+            if (goal >= count) {
+                break;
+            }
+            field[goal] = 0L;
+            queue.Link(bucket: 0, cell: goal);
+        }
+        while (!queue.IsEmpty) {
+            var steps = queue.StepsToNext(bucket: bucket);
+
+            distance += steps;
+            bucket += steps;
+            if (bucket >= buckets) {
+                bucket -= buckets;
+            }
+
+            var cell = queue.Pop(bucket: bucket);
+
+            reached++;
+
+            // A step onto this cell pays its cost; an impassable cell is never stepped onto, and a step past the limit
+            // is never taken.
+            var cost = costs[cell];
+
+            if ((cost < 0L) || (cost > (limit - distance))) {
+                continue;
+            }
+            if (cost >= buckets) {
+                throw new ArgumentException(message: $"cell {cell} costs {cost}, above the ceiling of {buckets - 1} its bucket queue was sized for");
+            }
+
+            var relaxed = (distance + cost);
+            var landing = (bucket + (int)cost);
+
+            if (landing >= buckets) {
+                landing -= buckets;
+            }
+            foreach (var origin in topology.Predecessors(cell: cell)) {
+                if ((origin < 0) || (relaxed >= field[origin])) {
+                    continue;
+                }
+                // A queued cell's distance lies within the ceiling of this one, so its bucket is that far around.
+                if (field[origin] != long.MaxValue) {
+                    var held = (bucket + (int)(field[origin] - distance));
+
+                    queue.Unlink(bucket: ((held >= buckets) ? (held - buckets) : held), cell: origin);
+                }
+                field[origin] = relaxed;
+                queue.Link(bucket: landing, cell: origin);
+            }
+        }
+
+        return reached;
+    }
+    // The heap frontier: entries keyed (distance, cell), a stale one skipped when it pops.
+    private static int HeapDistances(CompiledTopology topology, ReadOnlySpan<long> costs, ReadOnlySpan<ulong> goals, long limit, Span<long> field, ArenaScratch scratch) {
+        var count = topology.CellCount;
+        using var heapLease = scratch.Rent<PathEntry>(length: (count + topology.StepCount));
+        var heap = heapLease.Span;
+        var order = default(PathEntryOrder);
+        var size = 0;
+        var reached = 0;
+
+        foreach (var goal in BitWords.Members(words: goals)) {
+            if (goal >= count) {
+                break;
+            }
+            field[goal] = 0L;
+            BinaryHeap.Push(count: ref size, heap: heap, item: new PathEntry(Cell: goal, Distance: 0L), order: order);
+        }
+        while (size > 0) {
+            var (distance, cell) = BinaryHeap.Pop(count: ref size, heap: heap, order: order);
+
+            if (distance != field[cell]) {
+                continue;
+            }
+            reached++;
+
+            var cost = costs[cell];
+
+            if ((cost < 0L) || (cost > (limit - distance))) {
+                continue;
+            }
+
+            var relaxed = (distance + cost);
+
+            foreach (var origin in topology.Predecessors(cell: cell)) {
+                if ((origin >= 0) && (relaxed < field[origin])) {
+                    field[origin] = relaxed;
+                    BinaryHeap.Push(count: ref size, heap: heap, item: new PathEntry(Cell: origin, Distance: relaxed), order: order);
+                }
+            }
+        }
+
+        return reached;
+    }
+    // A circle of buckets, each a doubly linked list of cells threaded through next and previous, with one occupancy
+    // bit per bucket. A link holds its cell plus one, so a zeroed lease reads as no cell.
+    private ref struct BucketQueue(Span<int> head, Span<int> next, Span<int> previous, int buckets) {
+        private readonly Span<int> m_head = head;
+        private readonly Span<int> m_next = next;
+        private readonly Span<int> m_previous = previous;
+        private readonly int m_buckets = buckets;
+        private readonly ulong m_mask = ((buckets >= 64) ? ulong.MaxValue : ((1UL << buckets) - 1UL));
+        private ulong m_occupied;
+
+        public readonly bool IsEmpty => (m_occupied == 0UL);
+
+        public void Link(int cell, int bucket) {
+            var first = m_head[bucket];
+
+            m_next[cell] = first;
+            m_previous[cell] = 0;
+            if (first != 0) {
+                m_previous[(first - 1)] = (cell + 1);
+            }
+            m_head[bucket] = (cell + 1);
+            m_occupied |= (1UL << bucket);
+        }
+        public void Unlink(int cell, int bucket) {
+            var before = m_previous[cell];
+            var after = m_next[cell];
+
+            if (before == 0) {
+                m_head[bucket] = after;
+            } else {
+                m_next[(before - 1)] = after;
+            }
+            if (after != 0) {
+                m_previous[(after - 1)] = before;
+            }
+            if (m_head[bucket] == 0) {
+                m_occupied &= ~(1UL << bucket);
+            }
+        }
+        public int Pop(int bucket) {
+            var cell = (m_head[bucket] - 1);
+
+            Unlink(bucket: bucket, cell: cell);
+
+            return cell;
+        }
+        // How many buckets forward of this one the next occupied bucket lies, zero for this one: the occupancy rotated
+        // so this bucket is bit zero. A shift by the full width is a shift by zero, which the mask then leaves whole.
+        public readonly int StepsToNext(int bucket) => System.Numerics.BitOperations.TrailingZeroCount(
+            value: (((m_occupied >> bucket) | (m_occupied << (m_buckets - bucket))) & m_mask)
+        );
     }
 
     /// <summary>Finds groups beside a filled cell that have no boundary cells, and sets their members in

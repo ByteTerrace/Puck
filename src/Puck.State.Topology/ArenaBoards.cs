@@ -30,6 +30,11 @@ public static class ArenaBoards {
             reason = $"a board query over {query.Topology.CellCount} cells does not address row ordinal {rowOrdinal}, which lays out {topology.CellCount}";
             return false;
         }
+        // A neighbour reads the adjacency table alone, never a cell of the board.
+        if (query is BoardNeighbourQuery neighbour) {
+            result = BoardQueries.Evaluate(query: neighbour, values: default, empty: layout.Empty, source: source);
+            return true;
+        }
         if (query is BoardAttacksQuery attacks) {
             result = BoardQueries.Attacks(attacks, default, layout.Empty, source, arena, rowOrdinal);
             return true;

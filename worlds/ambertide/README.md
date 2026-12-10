@@ -42,3 +42,46 @@ lands. Nothing on screen is a placeholder.
 | Emperor: Battle for Dune (Westwood, 2001) | Courts told apart by silhouette and colour, harvesters as the map's traffic, a hazard that belongs to the ground itself. |
 | The Legend of Zelda: The Wind Waker | The painterly direction: held colour, readable big shapes, water that reads as water. |
 | Mega Man Legends, Firefall | Bright chunky machines set in open land. |
+
+## How it plays
+
+The seat is the Duskwing Survey, on the south-west headland; the second court, played by the world's own rules, holds
+the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gleaners, lancers and bulwarks.
+
+| Input | What it does |
+|---|---|
+| Move (left stick, WASD) | Pans the view over the shore; the view's zoom is the seat's own. |
+| Left mouse button, south face button | Picks the unit under the cursor; held and dragged, every unit of the court in the box. |
+| Right mouse button, east face button | Sends what is picked to the cell under the cursor. A unit sent onto a foe fights it. |
+| Z, X, C | Asks the works for a gleaner, a lancer or a bulwark, paid in amber. |
+| V, B, then the left button | Places a sentinel or a mill on the cell under the cursor, where the frame shows green. |
+
+- **The tide.** The status panel names the tide's stage and counts down to the next. A cell floods when the water
+  stands over its ground, so the flats close from the channels outward; a unit caught standing in the sea is hurt
+  until it leaves.
+- **Amber.** The ebb leaves amber on the flats. A gleaner drives to the nearest, loads, and hauls it to its court's
+  depot; the works spends it.
+- **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it. Each shot is a
+  body that flies to its mark. A court whose keep falls has lost.
+- **The second court** gathers, builds its force and raids on an ebb once it has the soldiers for it.
+
+## How it is built
+
+Everything is `.puck`: there is no engine code for this game.
+
+| File | What it holds |
+|---|---|
+| `shore.puck` | The shore as one sculpted creation (headlands, ramps, channel, pools, stacks), its paint and cover, the sea as a sheet the tide's level drives, and the grid the rules play on, derived from the same landform data. |
+| `rules.puck` | The game: the tide's clock, the flow fields units follow (`boardDistance`), picking and orders, steps, harvesting, production, placing, fighting, the second court, and the status panel. |
+| `court-units.puck`, `court-structures.puck` | The two courts' units and structures as rigged creations, with their looks' drivers reading the game's rows (`tideLoad`, `tideWork`, `tideHurt`, `tideAim`). |
+| `sheet-units.puck`, `sheet-structures.puck` | Model sheets: each look standing, moving and in the second court's livery, for judging the art alone. |
+
+Every unit and structure is an engine body wearing its look. A structure assembles as it rises and sheds its pieces
+as it falls; a fallen unit flies apart as a wreck.
+
+## What is open
+
+- Kites are built and rigged but have no orders yet, so nothing flies.
+- No fog of war, minimap or sound.
+- The status panel is text; a command bar with the makes and the places as buttons is owed.
+- Units carry no smoke or muzzle volumes until the frame's volume table holds a population's worth.

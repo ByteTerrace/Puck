@@ -568,14 +568,24 @@ needs a row whose bounds start at `-1` or lower, and a positive `unreached`
 needs a `limit` below the row's upper bound. The compiler refuses any other
 combination with `EffectKindInadmissible`.
 
-The search is one multi-source Dijkstra run backwards from the goals over a
-binary heap (`BoardQueries.Distances`), so each cell settles once. On a graph
-with one-way edges the search follows each edge only the way it points
-(`CompiledTopology.Predecessors`). The firing compares the field with the row
-and writes, journals and wakes readers only for the cells whose value changes.
-Its price comes from the topology alone (`BoardQueries.DistancesWork`): the
-cells, the steps between them, a heap push and pop for every entry the heap can
-hold, and a store of every cell.
+The search is one multi-source Dijkstra run backwards from the goals
+(`BoardQueries.Distances`), so each cell settles once. On a graph with one-way
+edges the search follows each edge only the way it points
+(`CompiledTopology.Predecessors`). Declare bounds on the cost row: when its
+upper bound is at most 63 (`BoardQueries.MaxBucketCost`), the search keeps its
+frontier in a bucket queue, one bucket per cost, and does a constant amount of
+work per cell and per step between cells. Without bounds, or above 63, it uses
+a binary heap and pays a logarithmic factor per step. The firing compares the
+field with the row and writes, journals and wakes readers only for the cells
+whose value changes.
+
+Its price comes from the topology and the cost row's declared bound alone
+(`BoardQueries.DistancesWork`): the scratch the frontier leases, the search's
+own operations at the rate a constraint solver's are priced
+(`TransformWork.SolverOperations`), the reads of the cost board and the row,
+and an arena store of every cell, since a first firing writes them all. One
+firing over a 48 by 48 grid with diagonals and costs bounded `-1..9` is priced
+at about 45,000 units.
 
 ### setRay
 

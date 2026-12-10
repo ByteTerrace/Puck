@@ -1614,8 +1614,8 @@ template tidePlacements(player = 1) {
   for n in range(0, tideEntities) {
     let e = tideEntities - n
     let kind = tideOf(e)
-    // The second court's units wear its own livery.
-    let look = (tideIsUnit(kind.code) and tideCourtOf(e) == 2) ? $"tide-foe-{kind.name}" : $"tide-{kind.name}"
+    // The second court wears its own livery.
+    let look = (tideCourtOf(e) == 2) ? $"tide-foe-{kind.name}" : $"tide-{kind.name}"
     placement $"tide-entity-{e}" {
       prototype: look
       position [(floorModulo(e, 10) - 5) * 3, shoreReserve + 0.1, (floorDivide(e, 10) - 3) * 3]
