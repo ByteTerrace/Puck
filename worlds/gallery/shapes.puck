@@ -206,7 +206,8 @@ let galleryCatalog = flatMap(
 )
 let galleryLast = (length(galleryCatalog) - 1)
 function galleryGroupOf(entry) = galleryDisplayRows[entry.group]
-function exhibitEntry(name) = filter(galleryCatalog, entry => (entry.name == name))[0]
+let galleryCatalogNames = map(galleryCatalog, entry => entry.name)
+function exhibitEntry(name) = galleryCatalog[indexOf(galleryCatalogNames, name)]
 // A display's default exhibit, by its catalog index: the one its cells, its list and its turntable hold at boot.
 function displayDefault(display) = exhibitEntry(display.default).index
 
@@ -1516,8 +1517,9 @@ template displayPlacements(displays = galleryDisplays) {
     }
   }
   for display in displays {
+    let shown = displayDefault(display)
     placement $"display-{display.id}" {
-      prototype: galleryCatalog[displayDefault(display)].name
+      prototype: galleryCatalog[shown].name
       if not isAbsent(display.parent) {
         parent: display.parent
       }
@@ -1532,7 +1534,7 @@ template displayPlacements(displays = galleryDisplays) {
         phase: $"state.galleryTurnPhase.{display.id}"
       }
       respond: map(
-        filter(galleryCatalog, entry => (entry.index != displayDefault(display))),
+        filter(galleryCatalog, entry => (entry.index != shown)),
         entry => {
           when: state(state: gallerySelect, key: display.id, comparison: Equal, value: entry.index)
           prototypeId: entry.name
@@ -1673,7 +1675,7 @@ function learnFallback(name) = first(
 function learnExhibitOf(name) = first(learnExhibits, entry => (entry.name == name), entry => entry, learnFallback(name))
 // The sizeBy a scrubbed exhibit's document carries, its learnSize cell, and the centre it is sized about (sizeAbout), the
 // height every primitive exhibit stands its subject at.
-function galleryIndexOf(name) = indexOf(map(galleryCatalog, entry => entry.name), name)
+function galleryIndexOf(name) = indexOf(galleryCatalogNames, name)
 function learnSizeBy(name) = $"state.learnSize.{galleryIndexOf(name)}"
 // A blend exhibit whose scrub sets the softness binds its shape's `smooth` to the scrubbed amount (learnAmount); the others
 // keep their authored radius.
