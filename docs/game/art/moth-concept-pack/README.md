@@ -1,8 +1,9 @@
 # Moth concept pack
 
-These images are the visual standard for the Moth, the debug world's avatar,
-built as the native SDF creation in [suits.puck](../../../../worlds/gallery/avatars/moth/suits.puck)
-and its neighbours ([the studio guide](../../../../worlds/gallery/avatars/moth/moth.md)).
+These images are the visual standard for the Moth, the gallery's avatar. Her suits are the
+standard's [power suit](../../../../worlds/standard/equipment/README.md) worn over her, built in
+[suits.puck](../../../../worlds/gallery/avatars/moth/suits.puck), and her unsuited form is
+[body.puck](../../../../worlds/gallery/avatars/moth/body.puck) ([the studio guide](../../../../worlds/gallery/avatars/moth/moth.md)).
 They show her in two forms. Suited, she wears a mech suit of thick layered
 plates over charcoal joints, with heavy shoulders, gauntlets and boots and a
 jetpack on her back. Off-suit, she is the 1.68 m woman inside it.

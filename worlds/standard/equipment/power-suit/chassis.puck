@@ -1,14 +1,29 @@
-// Shared modular suit chassis: canonical bone pivots, animation swings/slides, drivers, IK effectors,
-// bake-group IDs (including dedicated hollow armor-shell groups on each bone slot), and the 32-slot
-// palette assembly shared by all swappable suit components (head, chest, legs, jetpack).
+// The power suit's chassis: the bones every power suit stands on, with the pivots, swings and slides that animate
+// them, the drivers, the IK effectors, the bake groups (including a hollow armour-shell group riding each bone's slot),
+// the palette's roles and the damage lane. An equipment item (items/) is a self-contained unit that rides these bones by
+// name, owns its shape ids and bake groups, and adds paints by palette role; chassis-shapes.puck holds the bones and
+// the plates every power suit wears; power-suit.puck assembles a suit from a set of items.
+//
+// The chassis reads nothing from a world's avatar. Its wearer is the body inside the suit, a value the assembler
+// takes (`powerSuit`'s `wearer`):
+//
+//   head           the name of a template that emits the wearer's head and is called as `head(parentName, slots)`,
+//                  `parentName` the hood's bone ("helmet") and `slots` the palette slots below (`suitWearerSlots`)
+//   frames         the wearer's creation timeline frames (a blink), listed in the document's `frames`
+//   palette        the surfaces of the wearer's palette roles: skin, hair, eyeWhite, lip, iris, pupil and catchlight
+//   styleState     the state row (`"state.<row>"`) the palette's live look switch reads (`suitStyles`)
+//   screenKinds    the kinds the worn screen's glass lists (worn-screen.puck's `wornScreenGlass`)
+//   moves          how the avatar's moves play: `mantleSeconds`, `turnSeconds` and `footLift`, how far above a boot
+//                  its ground probe starts
+//
+// The drivers weight their strides by the curves "moth-stride", "moth-sidestep", "moth-gait", "moth-run" and "travel-*",
+// which the avatar's motion document defines under those names.
+//
 // Pure library: emits no document.
-import "../../../../standard/styles"
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "../../../../standard/worn-screen"
-import "../../../companion-roster"
-import "../head"
-import "../contract"
+import "../../styles"
+import "../../mirror"
+import "../../rig"
+import "../../worn-screen"
 
 // ---- Shared geometry constants ----
 let suitSoftness = 2.15
@@ -16,36 +31,31 @@ let suitDiagonal = 0.7071068
 let suitHalfTurn = rotate([0, 1, 0], 180)
 let suitVentSlot = "#1C1A22"
 
-// The head's face stands at the same place on every suit: its scale and placement, and the dome the hood is sculpted about.
-let suitHeadScale = 0.74
-let suitHeadAt = [0, 1.715, -0.172]
+// The dome the hood is sculpted about: the wearer's head stands inside it, placed by the wearer's own head template.
 let suitHeadDomeAt = [0, 1.752, -0.022]
 
-// The body lane that carries a suit's armour damage (the suit looks' lane 0 in moth.puck, 0 to 5): a piece that names it
-// comes off at its step (`piece { layer, lane: suitDamageLane, at }`), so damage takes the waist plate first and the hood last
-// without taking a limb. A piece's layer is the order a form change sheds it in: 0 the pack and the pauldrons, 1 the chest,
-// the back, the gauntlets and the belt, 2 the pelvis, the thigh, knee and greave plates and the brow and cheek guards, and 3
+// The body lane that carries a suit's armour damage (a suit look's lane 0, 0 to 5): a piece that names it comes off at
+// its step (`piece { layer, lane: suitDamageLane, at }`), so damage takes the waist plate first and the hood last without
+// taking a limb. A piece's layer is the order a form change sheds it in: 0 the pack and the pauldrons, 1 the chest, the
+// back, the gauntlets and the belt, 2 the pelvis, the thigh, knee and greave plates and the brow and cheek guards, and 3
 // the hood and the plates riding a plate that is itself a piece.
 let suitDamageLane = 0
 
 // ---- Canonical bake groups ----
-// Structural bone groups + dedicated hollow armor-shell groups riding the SAME bone slot
-// (zero extra moving slots, zero bicep/undersuit clipping when carving hollow shells!).
-// head.puck owns groups 6..9.
+// The chassis's bone groups and the hollow armour-shell groups riding the same bone slot, so a shell adds no moving
+// slot and carving it never clips the arm or the undersuit. A group an item alone uses is that item's; the groups below
+// that items share are the slot's, since the items of one slot are never worn together. Groups 6..9 are left to the
+// wearer's head.
 let grpPelvis = 2
 let grpTorso = 3
 let grpHood = 4
 let grpChestArmor = 10 // sculpted cream chest yoke riding torso
-let grpChestShield = 15 // sculpted lavender sternum shield riding torso
-let grpCollar = 16 // fitted lavender neck collar riding torso (isolated so collarLipCut never gouges neckColumn)
-let grpHelmetBrow = 17 // 3D concentric stepped forehead brow visor riding helmet (#02)
-let grpHelmetCheeks = 18 // 3D concentric stepped jawline cheek guards riding helmet (#02)
-let grpAbPlates = 19 // the stepped waist plates, each a piece, so no cut shares their group
+let grpHelmetCheeks = 18 // 3D concentric stepped jawline cheek guards riding helmet
 let grpWaist = 14 // the belt and its clasp, a piece of its own so the clasp's notch cuts only the belt
 let grpHoodShell = 13 // the hood's shell and every cut into it, riding the helmetShell piece (the helmet bone stays when it leaves)
 let grpBackArmor = 11 // sculpted rear upper-back carapace riding torso
 let grpPelvisArmor = 12 // sculpted V-pelvis & rear hip shell riding pelvis
-// The suited leg's joints on her left side, in her body's coordinates: the hip, the knee and the ankle. The knee stands on
+// The suited leg's joints on the wearer's left side, in the wearer's body's coordinates: the hip, the knee and the ankle. The knee stands on
 // the lower leg's line, so the greave, its collar and the boot hang straight under the thigh's end. Every leg piece is
 // placed from these, and a piece riding the thigh from its axis at its height (`suitThighAt`) and its lean in degrees
 // (`suitThighLean`), so moving a joint carries its armour.
@@ -61,29 +71,26 @@ function grpForearm(isRight) = 41 + isRight * 10
 function grpThigh(isRight) = 42 + isRight * 10
 function grpGreave(isRight) = 43 + isRight * 10
 function grpBoot(isRight) = 44 + isRight * 10
-function grpToe(isRight) = 45 + isRight * 10
 function grpPauldron(isRight) = 46 + isRight * 10 // hollow 3-tier dome pauldrons riding upperArm-*
 function grpGauntlet(isRight) = 47 + isRight * 10 // lathed gauntlet riding forearm-*
 function grpThighArmor(isRight) = 48 + isRight * 10 // contoured cream thigh shell + solid mint vent riding thigh-*
 function grpGreaveCollar(isRight) = 49 + isRight * 10 // 3D stepped arched cream ankle collar riding shin-*
 function grpThighVent(isRight) = 22 + isRight // raised muted-sage outer thigh vent pod + louver cuts riding thigh-*
-let grpBell = 74 // the central bell pack and every cut into it, riding the one pack shell
-function grpPod(isRight) = 70 + isRight
-function grpNozzle(isRight) = 72 + isRight // lathed metallic rocket bells riding pod-*
 
 // ---- Canonical 32-slot palette map ----
+// The slots the wearer supplies are skin, hair, eyeWhite, lip, iris, pupil and catchlight (`suitWearerSlots`).
 let matIvory = 0 // ivory plates (ear housing, trims, collars)
 let matLavender = 1 // dusty lavender ceramic armor (helmet, pelvis, sternum, boots, toes)
 let matCharcoal = 2 // #252630 undersuit, joints, pivots, gloves, soles
-let matSkin = 3 // #B76B3C Moth's skin
-let matHair = 4 // #171210 hair, lids, brows
+let matSkin = 3 // the wearer's skin
+let matHair = 4 // the wearer's hair, lids, brows
 let matEyeWhite = 5 // eye whites
 let matSpine = 6 // #252630 charcoal spine channel with painted mechanical ribs
-let matLip = 7 // #754137 nostril/lip accent (mothHead)
+let matLip = 7 // the wearer's nostril and lip accent
 let matBrass = 8 // #E0A832 warm gold rivets, clasp & trim accents
-let matIris = 9 // #89481D iris (mothHead)
-let matPupil = 10 // #120D13 pupil & deep recessed thruster throats
-let matCatchlight = 11 // #FFF8EF emissive eye catchlight
+let matIris = 9 // the wearer's iris
+let matPupil = 10 // the wearer's pupil, and the deep recessed thruster throats
+let matCatchlight = 11 // the wearer's emissive eye catchlight
 let matPauldronLeft = 12 // left shoulder armor
 let matPauldronRight = 13 // right shoulder armor
 let matPodLeft = 14 // left jetpack swept wing
@@ -99,11 +106,40 @@ let matGauntletLeft = 23 // left ivory gauntlet
 let matGauntletRight = 24 // right ivory gauntlet
 let matBootCyan = 25 // #28D0EC cyan wingtip slits & heel thruster idle glow
 let matBootGlow = 26 // #E4FEFF bright cyan core
-let matAccent = 27 // secondary kit accent (Suit C mint-teal outer thigh vent pods)
+let matAccent = 27 // secondary accent (the swept-wing set's mint-teal outer thigh vent pods)
 let matTorsoSuit = 28 // #1C1D24 charcoal torso undersuit
-let matWornScreenLeft = mothMechSuit.wornScreen.screens.left // slot 29
-let matWornScreenRight = mothMechSuit.wornScreen.screens.right // slot 30
+let matWornScreenLeft = suitScreenSlots.left // slot 29
+let matWornScreenRight = suitScreenSlots.right // slot 30
 let matHoodLining = 31 // #19171E dark interior helmet lining
+
+// The palette slots the hood's head template is called with: where the wearer's head finds its skin, hair, eyes and lips.
+let suitWearerSlots = {
+  skin: matSkin
+  hair: matHair
+  eyeWhite: matEyeWhite
+  lip: matLip
+  iris: matIris
+  pupil: matPupil
+  catchlight: matCatchlight
+}
+
+// ---- The worn screen ----
+// Where the worn screen (../../worn-screen.puck) mounts on each forearm, in the left side's frame: the middle of the
+// gauntlet's outer face (chassis-shapes.puck's `bracer-<side>`), raised about the shoulder and elbow. Its glass is
+// palette slots 29 (left) and 30 (right) (`suitScreenSlots`). The screen's shape, cover, glass, raise and camera focus
+// are the worn-screen module's.
+let suitWristMount = {
+  part: "forearm"
+  at [-0.305, 1.115, -0.006]
+  shoulder [-0.228, 1.455, 0]
+  elbow [-0.288, 1.225, 0]
+}
+let suitScreenShape = {
+  bezel { half [0.002, 0.015, 0.017], rounding: 0.002 }
+  screen { half [0.013, 0.011], depth: 0.0018, out: 0.0012 }
+  cover { half [0.001, 0.017, 0.019], rounding: 0.001, out: 0.001, open: -1.9 }
+}
+let suitScreenSlots = { left: 29, right: 30 }
 
 // ---- Cel / Plain live style switch ----
 let suitCelStyle = celStyle with {
@@ -115,37 +151,19 @@ let suitCelStyle = celStyle with {
     objects: 0.65
   }
 }
-let suitStyles = {
-  state: "state.mothStyle"
-  cases [plainLook, celLook(suitCelStyle)]
+
+// The palette's live look switch: plain, or the cel look, by the state row `state` names (`"state.<row>"`). The wearer's
+// own surfaces ride the same row.
+let suitCelLook = celLook(suitCelStyle)
+function suitStyles(state) = {
+  state: state
+  cases [plainLook, suitCelLook]
 }
 
-let suitPlateWear = 0
-let suitLilacUndercoat = [
-  { threshold: 0.2, surface { color: "#C9B4CB", roughness: 0.6, metal: 0.05 } }
-  { threshold: 0.38, surface { color: "#51525C", roughness: 0.52, metal: 0.55 } }
-]
-let suitCreamUndercoat = [
-  { threshold: 0.2, surface { color: "#C9B9A6", roughness: 0.65, metal: 0.05 } }
-  { threshold: 0.38, surface { color: "#5B5D63", roughness: 0.52, metal: 0.55 } }
-]
-
-function suitPlateWeathering(seed, under) = {
-  edge: 0.55
-  lines: 0
-  settle: 0.025
-  reach: 0.014
-  seed: seed
-  scale: 75
-  floor: suitPlateWear
-  under: under
-  deposit { color: "#807568", roughness: 0.85, metal: 0 }
-}
-
-// Smooth soft satin-matte ceramic finish (ZERO plastic gloss blobs or edge weathering noise!).
-function suitPlateSlot(color, seed, under, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = []) = {
+// Smooth soft satin-matte ceramic finish, with no plastic gloss and no edge weathering noise.
+function suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = []) = {
   color: color
-  styleSelect: suitStyles
+  styleSelect: styles
   roughness: roughness
   specular: specular
   sheen: sheen
@@ -154,23 +172,12 @@ function suitPlateSlot(color, seed, under, roughness = 0.54, specular = 0.02, co
   paints: paints
 }
 
-// Canonical Suit C palette (warm rosy sand-bisque + satin plum-lavender + muted dusty sage + rich amber-gold).
-let suitColorsDefault = {
-  ivory: "#CCA289"
-  ivorySeam: "#7A5743"
-  lavender: "#864D9C"
-  lavenderSeam: "#452157"
-  accent: "#6FA196"
-  accentSeam: "#37554D"
-  brass: "#C4861C"
-}
-
 // A suit's running lights: lit at all times, in the accent slot of a suit whose parts ask for it (`lights`).
 let suitLightSlot = { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissive: 1050, coat: 0 }
 
-// What a part adds to the palette's slots: the paints on each plate slot, by the slot's role, and whether the part wants the
-// accent slot as running lights. A part writes `suitNoPaints with { ... }` for the roles it paints; every list is a role's
-// paints, which `mergeSuitPaints` joins across the four parts.
+// What an equipment item adds to the palette's slots: the paints on each plate slot, by the slot's role, and whether the
+// item wants the accent slot as running lights. An item writes `suitNoPaints with { ... }` for the roles it paints; every
+// list is a role's paints, which `mergeSuitPaints` joins across the items of a set.
 let suitNoPaints = {
   ivory []
   lavender []
@@ -188,60 +195,57 @@ let suitNoPaints = {
   lights: false
 }
 
-function mergeSuitPaints(headP, chestP, legsP, jetpackP) = let parts = [headP, chestP, legsP, jetpackP] in
-{
-  ivory: flatMap(parts, p => p.ivory)
-  lavender: flatMap(parts, p => p.lavender)
-  pauldronLeft: flatMap(parts, p => p.pauldronLeft)
-  pauldronRight: flatMap(parts, p => p.pauldronRight)
-  podLeft: flatMap(parts, p => p.podLeft)
-  podRight: flatMap(parts, p => p.podRight)
-  chest: flatMap(parts, p => p.chest)
-  plainIvory: flatMap(parts, p => p.plainIvory)
-  greave: flatMap(parts, p => p.greave)
-  gunmetal: flatMap(parts, p => p.gunmetal)
-  gauntletLeft: flatMap(parts, p => p.gauntletLeft)
-  gauntletRight: flatMap(parts, p => p.gauntletRight)
-  accent: flatMap(parts, p => p.accent)
-  lights: headP.lights or chestP.lights or legsP.lights or jetpackP.lights
+// The paints of a list of items, joined role by role in the list's order.
+function mergeSuitPaints(items) = {
+  ivory: flatMap(items, p => p.ivory)
+  lavender: flatMap(items, p => p.lavender)
+  pauldronLeft: flatMap(items, p => p.pauldronLeft)
+  pauldronRight: flatMap(items, p => p.pauldronRight)
+  podLeft: flatMap(items, p => p.podLeft)
+  podRight: flatMap(items, p => p.podRight)
+  chest: flatMap(items, p => p.chest)
+  plainIvory: flatMap(items, p => p.plainIvory)
+  greave: flatMap(items, p => p.greave)
+  gunmetal: flatMap(items, p => p.gunmetal)
+  gauntletLeft: flatMap(items, p => p.gauntletLeft)
+  gauntletRight: flatMap(items, p => p.gauntletRight)
+  accent: flatMap(items, p => p.accent)
+  lights: any(items, p => p.lights)
 }
 
-function buildSuitPalette(colors, headScale, p) = [
+// The lavender and ivory plate slots: the satin ceramic finish of the colourway's lavender and ivory, carrying the paints
+// of a role.
+function suitLavenderSlot(styles, colourway, paints) = suitPlateSlot(
+  styles,
+  colourway.lavender,
+  roughness: 0.5,
+  specular: 0.025,
+  coat: 0,
+  sheen: 0.08,
+  paints: paints
+)
+function suitIvorySlot(styles, colourway, paints) = suitPlateSlot(styles, colourway.ivory, paints: paints)
+
+// The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots (`wearer.palette`, one surface
+// for each of its roles) and the paints `p` the equipment items add, by role (`mergeSuitPaints`).
+function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer.styleState) in
+[
   // 0: matIvory
-  suitPlateSlot(colors.ivory, 71, suitCreamUndercoat, paints: p.ivory)
+  suitIvorySlot(styles, colourway, p.ivory)
   // 1: matLavender
-  suitPlateSlot(
-    colors.lavender,
-    72,
-    suitLilacUndercoat,
-    roughness: 0.5,
-    specular: 0.025,
-    coat: 0,
-    sheen: 0.08,
-    paints: p.lavender
-  )
+  suitLavenderSlot(styles, colourway, p.lavender)
   // 2: matCharcoal
-  { color: "#24252F", styleSelect: suitStyles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
+  { color: "#24252F", styleSelect: styles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
   // 3: matSkin
-  {
-    color: "#A45E37"
-    styleSelect: suitStyles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
-    roughness: 0.62
-    specular: 0.04
-    emissive: 0
-    coat: 0
-    wrap: 0.22
-    fill: "#663621"
-    paints: mothSkinPaints(headScale)
-  },
+  wearer.palette.skin
   // 4: matHair
-  (mothHairSurface with { styleSelect: suitStyles }),
+  wearer.palette.hair
   // 5: matEyeWhite
-  (mothEyeWhiteSurface with { paints: mothLidPaints(headScale) })
+  wearer.palette.eyeWhite
   // 6: matSpine
   {
     color: "#24252F"
-    styleSelect: suitStyles
+    styleSelect: styles
     roughness: 0.56
     specular: 0.05
     emissive: 0
@@ -258,92 +262,29 @@ function buildSuitPalette(colors, headScale, p) = [
     ]
   }
   // 7: matLip
-  { color: "#754137", styleSelect: suitStyles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
+  wearer.palette.lip
   // 8: matBrass
-  { color: colors.brass, styleSelect: suitStyles, roughness: 0.4, specular: 0.08, emissive: 0, coat: 0.1, metal: 0.35 }
+  { color: colourway.brass, styleSelect: styles, roughness: 0.4, specular: 0.08, emissive: 0, coat: 0.1, metal: 0.35 }
   // 9: matIris
-  { color: "#89481D", styleSelect: suitStyles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
+  wearer.palette.iris
   // 10: matPupil
-  { color: "#110D13", styleSelect: suitStyles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
+  wearer.palette.pupil
   // 11: matCatchlight
-  { color: "#FFF8EF", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
+  wearer.palette.catchlight
   // 12: matPauldronLeft
-  suitPlateSlot(
-    colors.lavender,
-    83,
-    suitLilacUndercoat,
-    roughness: 0.5,
-    specular: 0.025,
-    coat: 0,
-    sheen: 0.08,
-    paints: p.pauldronLeft
-  )
+  suitLavenderSlot(styles, colourway, p.pauldronLeft)
   // 13: matPauldronRight
-  suitPlateSlot(
-    colors.lavender,
-    84,
-    suitLilacUndercoat,
-    roughness: 0.5,
-    specular: 0.025,
-    coat: 0,
-    sheen: 0.08,
-    paints: p.pauldronRight
-  )
+  suitLavenderSlot(styles, colourway, p.pauldronRight)
   // 14: matPodLeft
-  suitPlateSlot(
-    colors.lavender,
-    85,
-    suitLilacUndercoat,
-    roughness: 0.5,
-    specular: 0.025,
-    coat: 0,
-    sheen: 0.08,
-    paints: p.podLeft
-  )
+  suitLavenderSlot(styles, colourway, p.podLeft)
   // 15: matPodRight
-  suitPlateSlot(
-    colors.lavender,
-    86,
-    suitLilacUndercoat,
-    roughness: 0.5,
-    specular: 0.025,
-    coat: 0,
-    sheen: 0.08,
-    paints: p.podRight
-  )
+  suitLavenderSlot(styles, colourway, p.podRight)
   // 16: matChest
-  suitPlateSlot(
-    colors.ivory,
-    87,
-    suitCreamUndercoat,
-    roughness: 0.54,
-    specular: 0.02,
-    coat: 0,
-    sheen: 0.06,
-    paints: p.chest
-  )
+  suitIvorySlot(styles, colourway, p.chest)
   // 17: matPlainIvory
-  suitPlateSlot(
-    colors.ivory,
-    88,
-    suitCreamUndercoat,
-    roughness: 0.54,
-    specular: 0.02,
-    coat: 0,
-    sheen: 0.06,
-    paints: p.plainIvory
-  )
+  suitIvorySlot(styles, colourway, p.plainIvory)
   // 18: matGreave
-  suitPlateSlot(
-    colors.lavender,
-    89,
-    suitLilacUndercoat,
-    roughness: 0.5,
-    specular: 0.025,
-    coat: 0,
-    sheen: 0.08,
-    paints: p.greave
-  )
+  suitLavenderSlot(styles, colourway, p.greave)
   // 19: matGunmetal
   { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, emissive: 0, coat: 0.18, paints: p.gunmetal }
   // 20: matSteel (crisp metallic pewter-titanium rocket bells & heel rims)
@@ -353,35 +294,28 @@ function buildSuitPalette(colors, headScale, p) = [
   // 22: matThrusterCyan
   { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissive: 3600, emissiveLane: 2, coat: 0 }
   // 23: matGauntletLeft
-  suitPlateSlot(colors.ivory, 94, suitCreamUndercoat, paints: p.gauntletLeft)
+  suitIvorySlot(styles, colourway, p.gauntletLeft)
   // 24: matGauntletRight
-  suitPlateSlot(colors.ivory, 95, suitCreamUndercoat, paints: p.gauntletRight)
+  suitIvorySlot(styles, colourway, p.gauntletRight)
   // 25: matBootCyan (dark recessed shadow at rest so idle heel ports show zero cyan blotching; emissive fires on lane 3 boost)
   { color: "#090C12", roughness: 0.35, specular: 0, emissive: 22000, emissiveLane: 3, coat: 0 }
   // 26: matBootGlow
   { color: "#0E121A", roughness: 0.28, specular: 0, emissive: 30000, emissiveLane: 3, coat: 0 }
   // 27: matAccent
-  p.lights ? suitLightSlot : suitPlateSlot(
-    colors.accent,
-    96,
-    suitCreamUndercoat,
-    roughness: 0.34,
-    coat: 0.24,
-    paints: p.accent
-  )
+  p.lights ? suitLightSlot : suitPlateSlot(styles, colourway.accent, roughness: 0.34, coat: 0.24, paints: p.accent)
   // 28: matTorsoSuit
-  { color: "#1C1D24", styleSelect: suitStyles, roughness: 0.62, specular: 0.05 }
+  { color: "#1C1D24", styleSelect: styles, roughness: 0.62, specular: 0.05 }
   // 29: matWornScreenLeft
-  wornScreenGlass("left", rosterKinds, mothSuitScreenShape)
+  wornScreenGlass("left", wearer.screenKinds, suitScreenShape)
   // 30: matWornScreenRight
-  wornScreenGlass("right", rosterKinds, mothSuitScreenShape)
+  wornScreenGlass("right", wearer.screenKinds, suitScreenShape)
   // 31: matHoodLining
   { color: "#19171E", roughness: 0.86, specular: 0.025 }
 ]
 
 // ---- Canonical bone swings & slides ----
-// The hips turn toward the leg swinging forward, the way she travels, and drop toward it every stride. In a turn they
-// lag her heading by only 0.03 s of the turn (17 degrees at her 10 rad/s facing turn): any more swings the trailing leg
+// The hips turn toward the leg swinging forward, the way the wearer travels, and drop toward it every stride. In a turn they
+// lag the wearer's heading by only 0.03 s of the turn (17 degrees at a 10 rad/s facing turn): any more swings the trailing leg
 // across the planted one. In a turn-around they brace back against the skid and pitch forward out of the spin.
 let suitPelvisSwings = concat(
   travelSwings("gait", [0, 1, 0], 0.08, [0, 1.11, 0], sideways: 0),
@@ -397,7 +331,7 @@ let suitPelvisSwings = concat(
   ]
 )
 
-// Her weight shifts over the planted foot, once a stride each way, furthest at mid-stance (the left foot's at the
+// The wearer's weight shifts over the planted foot, once a stride each way, furthest at mid-stance (the left foot's at the
 // stride's phase 0).
 let suitPelvisSlides = [
   { driver: "gait", axis [-1, 0, 0], amplitude: 0.03, phase: 1.5707963, wave: "sine" }
@@ -472,12 +406,12 @@ function suitUpperArmSwings(side, isRight) = concat(
     }
     swing("cling", [-1, 0, 0], -2.2, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "constant" }
     swing("mantle", [-1, 0, 0], -2.4, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "curve:mantle-reach" }
-    // A turn-around throws the arms out from her sides for balance.
+    // A turn-around throws the arms out from the wearer's sides for balance.
     swing("turn", [0, 0, -1], flip(isRight, -0.55), mirrorX(isRight, [-0.228, 1.455, 0])) with {
       wave: "curve:turn-arms"
     }
   ],
-  wornScreenSwings("upper", mothWristMount, side, isRight)
+  wornScreenSwings("upper", suitWristMount, side, isRight)
 )
 
 function suitForearmSwings(side, isRight) = concat(
@@ -544,10 +478,10 @@ function suitForearmSwings(side, isRight) = concat(
       wave: "curve:mantle-elbow"
     }
   ],
-  wornScreenSwings("fore", mothWristMount, side, isRight)
+  wornScreenSwings("fore", suitWristMount, side, isRight)
 )
 
-// The thigh sweeps along her travel: forward, back, or out and in for a sidestep. A sidestep also opens her stance by
+// The thigh sweeps along the wearer's travel: forward, back, or out and in for a sidestep. A sidestep also opens the stance by
 // as much as its sweep (0.35 × 0.7 rad), so the closing leg comes back only to straight under its hip, never across.
 function suitThighSwings(isRight) = concat(
   travelSwings("gait", [-1, 0, 0], 0.7, mirrorX(isRight, suitHip), phase: bySide(isRight, 0, pi), sideways: 0.35),
@@ -555,7 +489,7 @@ function suitThighSwings(isRight) = concat(
     ["left", "right"],
     s => [
       swing($"gait-{s}", [0, 0, -1], flip(isRight, 0.245), mirrorX(isRight, suitHip)) with { wave: "constant" }
-      // The hip lifts the knee as it bends, so the stepping foot rises under her rather than kicking out behind.
+      // The hip lifts the knee as it bends, so the stepping foot rises under the wearer rather than kicking out behind.
       swing($"gait-{s}", [-1, 0, 0], -0.45, mirrorX(isRight, suitHip)) with {
         wave: "halfSine"
         phase: bySide(isRight, 5.184, 2.0424)
@@ -615,7 +549,9 @@ function suitPodSwings(isRight) = [
 ]
 
 // ---- Shared drivers & IK effectors ----
-let suitDrivers = concat(
+// The suit's drivers; `moves` is the wearer's (`mantleSeconds` and `turnSeconds`, the spans the mantle and turn move
+// layers play over).
+function suitDrivers(moves) = concat(
   [
     { name: "swim", signal: "time", cadence: 3.2, blendInSeconds: 0.3, blendOutSeconds: 0.2, when ["InMedium"] }
     {
@@ -632,7 +568,7 @@ let suitDrivers = concat(
   wornScreenDrivers,
   [
     { name: "pace", cadence: 1, signal: "speed", dynamics: "gait-pace", when ["always"] }
-    // Her travel's angle from her facing, positive to her left, which shortens her stride for a sidestep and weights
+    // The travel's angle from the wearer's facing, positive to its left, which shortens the stride for a sidestep and weights
     // the directional strides below.
     { name: "heading", cadence: 1, signal: "travelDirection", when ["Grounded", "moving"] }
     {
@@ -645,7 +581,7 @@ let suitDrivers = concat(
       ]
       when ["Grounded", "moving"]
     }
-    // What every stride shares whichever way she travels: the knee's lift, the ankle's roll, the hips' drop and sway.
+    // What every stride shares whichever way the wearer travels: the knee's lift, the ankle's roll, the hips' drop and sway.
     {
       name: "gait"
       cadence: 1
@@ -653,8 +589,8 @@ let suitDrivers = concat(
       weightBy { driver: "pace", curve: "moth-gait" }
       when ["Grounded", "moving"]
     }
-    // One cycle per direction, each weighted by her pace and by the travel's component along it, so a diagonal plays
-    // half a forward stride and half a sidestep, summing to one stride along her travel.
+    // One cycle per direction, each weighted by the pace and by the travel's component along it, so a diagonal plays
+    // half a forward stride and half a sidestep, summing to one stride along the wearer's travel.
     for direction in ["forward", "back", "left", "right"] {
       {
         name: $"gait-{direction}"
@@ -686,8 +622,8 @@ let suitDrivers = concat(
     { name: "wings", cadence: 1, signal: "state.airWings.$body", when ["always"] }
     { name: "bank", cadence: 0.26, signal: "turnRate", when ["state.airPose.$body", "Airborne"] }
     { name: "cruise", cadence: 0.18, signal: "speed", when ["state.airPose.$body", "Airborne", "moving"] }
-    // Her hips trail her turns up to 6 rad/s of them: a turn-around's 30 rad/s spin would otherwise wind them a third of
-    // a turn behind her.
+    // The hips trail the wearer's turns up to 6 rad/s of them: a turn-around's 30 rad/s spin would otherwise wind them a third of
+    // a turn behind the wearer.
     { name: "trail", cadence: 1, signal: "turnRate", dynamics: "body-turn", limit: 6, when ["always"] }
     { name: "lean", cadence: 1, signal: "lateralAcceleration", dynamics: "body-lean", when ["Grounded"] }
     { name: "surge", cadence: 1, signal: "forwardAcceleration", dynamics: "body-lean", when ["Grounded"] }
@@ -709,17 +645,15 @@ let suitDrivers = concat(
       blendOutSeconds: 0.08
       when ["Grounded"]
     }
-    moveLayer(name: "mantle", timer: "mantling", seconds: mothMantleSeconds)
-    moveLayer(name: "turn", timer: "turning", seconds: mothTurnSeconds, mode: "add")
+    moveLayer(name: "mantle", timer: "mantling", seconds: moves.mantleSeconds)
+    moveLayer(name: "turn", timer: "turning", seconds: moves.turnSeconds, mode: "add")
   ]
 )
 
-// How far above a boot its ground probe starts: the tallest riser any suit steps up, so a boot her walk swings into a
-// stair's next riser plants on top of its tread.
-let suitFootLift = maximum(map(mothAvatar.suits, s => s.stepHeight))
-
-template suitEffectors() {
-  allow PUCK133 "her wall toes solve after her ground feet on the same legs: on a face the ground feet have let go, and at a wall's foot the toes are meant to win"
+// The IK effectors. `footLift` is how far above a boot its ground probe starts: the tallest riser any form wearing the
+// suit steps up, so a boot the walk swings into a stair's next riser plants on top of its tread.
+template suitEffectors(footLift) {
+  allow PUCK133 "the wall toes solve after the ground feet on the same legs: on a face the ground feet have let go, and at a wall's foot the toes are meant to win"
   effectors [
     {
       name: "foot-left"
@@ -727,11 +661,11 @@ template suitEffectors() {
       tip: "boot-left"
       align: 1
       when ["Grounded"]
-      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072, lift: suitFootLift }
-      // A foot lands as its thigh reaches furthest along her travel (the thigh's sweep peaks a quarter cycle before
-      // and after a half cycle) and lifts as it trails furthest behind, so it is planted ahead of her, passes under
-      // her hip at mid-stance and pushes off behind; the knee's lift falls in the swing between. A stance whose ground
-      // point drifts 25 cm (she turned over the foot, or reversed) steps there at once rather than crossing her legs.
+      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072, lift: footLift }
+      // A foot lands as its thigh reaches furthest along the wearer's travel (the thigh's sweep peaks a quarter cycle before
+      // and after a half cycle) and lifts as it trails furthest behind, so it is planted ahead of the wearer, passes under
+      // its hip at mid-stance and pushes off behind; the knee's lift falls in the swing between. A stance whose ground
+      // point drifts 25 cm (the wearer turned over the foot, or reversed) steps there at once rather than crossing the legs.
       plant {
         driver: "stride"
         swingWeight: 0
@@ -745,7 +679,7 @@ template suitEffectors() {
       tip: "boot-right"
       align: 1
       when ["Grounded"]
-      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072, lift: suitFootLift }
+      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072, lift: footLift }
       plant {
         driver: "stride"
         swingWeight: 0

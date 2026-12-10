@@ -1,15 +1,16 @@
-// Suit B Head component (suit-b.png): the round lavender helmet with a dark vent slit at its crown, a lavender cup
-// standing out of each ivory ear mount, and an ivory cheek guard down each side of the face aperture carrying a cyan diamond
-// light. The hood, its cuts and the ear mounts are the frame's (frame.puck); the cheek guards are pieces riding the hood.
-// ID range: 1400..1499. Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "../head"
-import "chassis"
-import "frame"
+// The round helmet: a head item of the bell set. A round lavender helmet with a dark vent slit at its crown, a lavender
+// cup standing out of each ivory ear mount, and an ivory cheek guard down each side of the face aperture carrying a cyan
+// diamond light. The hood, its cuts and the ear mounts are the chassis's (chassis-shapes.puck); the cheek guards are
+// pieces riding the hood. Its shape ids are 1410..1413 and 1450..1453, its bake groups grpHoodShell and grpHelmetCheeks.
+// Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+import "../../chassis-shapes"
 
-// Paints contributed by Head B: the crown's vent slit and the helmet's two seams, in the hood's frame (local +Z is the front).
-function headBPaints(colors) = suitNoPaints with {
+// The paints the round helmet adds, by palette role: the crown's vent slit and the helmet's two seams, in the hood's
+// frame (local +Z is the front). Its cheek lights ask for the suit's running lights.
+function roundHelmetPaints(colourway) = suitNoPaints with {
   lavender [
     {
       parent: "helmetShell"
@@ -21,23 +22,30 @@ function headBPaints(colors) = suitNoPaints with {
       color: suitVentSlot
     }
     // The meridian seam and the ring round the crown, which a plane through the dome leaves as a line.
-    { parent: "helmetShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.3, 0.3], color: colors.lavenderSeam }
-    { parent: "helmetShell", type: "Box", position [0, 0.12, 0], scale [0.3, 0.0035, 0.3], color: colors.lavenderSeam }
+    { parent: "helmetShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.3, 0.3], color: colourway.lavenderSeam }
+    {
+      parent: "helmetShell"
+      type: "Box"
+      position [0, 0.12, 0]
+      scale [0.3, 0.0035, 0.3]
+      color: colourway.lavenderSeam
+    }
   ]
   lights: true
 }
 
-function headBCheekAt(isRight) = mirrorX(isRight, [-0.142, 1.648, -0.094])
-function headBCheekTurn(isRight) = compose(
+function roundHelmetCheekAt(isRight) = mirrorX(isRight, [-0.142, 1.648, -0.094])
+function roundHelmetCheekTurn(isRight) = compose(
   suitHalfTurn,
   mirrorRotation(isRight, rotate([0, 1, 0], 66)),
   mirrorRotation(isRight, rotate([0, 0, 1], 10)),
   rotate([1, 0, 0], 8)
 )
 
-// Emits the Suit B head: the frame's hood and ear mounts, a lavender cup and cap on each mount, and the cheek guards.
-template headBShapes() {
-  suitHoodFrame()
+// Emits the round helmet: the chassis's hood, carrying the wearer's head (`wearerHead`, the name of its template; see
+// `suitHood`), and ear mounts, a lavender cup and cap on each mount, and the cheek guards.
+template roundHelmetShapes(wearerHead) {
+  suitHood(wearerHead)
   suitEarMounts()
 
   for (side, isRight) in ["left", "right"] {
@@ -65,8 +73,8 @@ template headBShapes() {
     // The cheek guard and its light are one piece, in a group of their own.
     shape Prism $"cheekGuard-{side}" {
       id: 1450 + isRight
-      position: headBCheekAt(isRight)
-      rotation: headBCheekTurn(isRight)
+      position: roundHelmetCheekAt(isRight)
+      rotation: roundHelmetCheekTurn(isRight)
       scale [0.06, 0.062, 0.03]
       material: matPlainIvory
       group: grpHelmetCheeks
@@ -86,8 +94,8 @@ template headBShapes() {
 
     shape Prism $"cheekLight-{side}" {
       id: 1452 + isRight
-      position: headBCheekAt(isRight) + rotatePoint(headBCheekTurn(isRight), [0, -0.006, 0.03])
-      rotation: headBCheekTurn(isRight)
+      position: roundHelmetCheekAt(isRight) + rotatePoint(roundHelmetCheekTurn(isRight), [0, -0.006, 0.03])
+      rotation: roundHelmetCheekTurn(isRight)
       scale [0.016, 0.026, 0.008]
       material: matAccent
       group: grpHelmetCheeks

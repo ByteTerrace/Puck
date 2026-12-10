@@ -1,0 +1,10 @@
+// The equipment slots: the places on a wearer's body an equipment item is worn, listed in the order a suit's paints are
+// merged (`mergeSuitPaints`). An equipment item names the slot it fills by its directory (power-suit/items/<slot>/), and an
+// equipment set (power-suit/sets.puck) names one item for each slot by the slot's name. A library: it hands its importers
+// a list and emits no document.
+let equipmentSlots = [
+  { name: "head" }
+  { name: "chest" }
+  { name: "legs" }
+  { name: "back" }
+]

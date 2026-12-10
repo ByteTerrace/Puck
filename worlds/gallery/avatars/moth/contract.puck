@@ -1,6 +1,6 @@
 // The Moth's avatar contract: what the standard player module (../../../standard/player/player.puck) reads of her. A
 // module library: it hands its importers lets and emits no document. Her own body, the 1.68 m pilot of body.puck, and
-// the three suits she owns, sculpted in suits.puck, each named by the kit and look rows it wears, its capsule, its pace
+// the three power suits she owns, built in suits.puck from the standard's power suit, each named by the kit and look rows it wears, its capsule, its pace
 // and the actions it grants. The register `suit` holds what she wears: 0 her body, 1 the mech suit she is born in, 2 the
 // scout suit, 3 the bell suit.
 //
@@ -14,25 +14,15 @@
 //                faster climb, a swim, lock and strafe: no jetpack, so its pods and heel jets stay dark
 //   bell suit    the mech suit's actions, flown on one central bell jetpack (suit-b.png) and its round heel nozzles
 
+import "../../../standard/equipment/power-suit/chassis" { suitScreenSlots, suitWristMount }
 import "../../../standard/player/player"
 import "../../../standard/player/actions"
 
-// Where her worn screen (../../../standard/worn-screen.puck) mounts on each suit, in the left side's frame: on each
-// forearm, the middle of its gauntlet's outer face (suits.puck's `bracer-<side>`), raised about her shoulder and elbow;
-// its glass is palette slots 29 (left) and 30 (right). The screen's shape, cover, glass, raise and camera focus are the
+// Where her worn screen (../../../standard/worn-screen.puck) mounts on each suit: the power suit's own mount and glass
+// slots (the standard's equipment/power-suit/chassis.puck: `suitWristMount`, on each forearm's gauntlet, and
+// `suitScreenSlots`, palette slots 29 and 30). The screen's shape, cover, glass, raise and camera focus are the
 // worn-screen module's.
-let mothWristMount = {
-  part: "forearm"
-  at [-0.305, 1.115, -0.006]
-  shoulder [-0.228, 1.455, 0]
-  elbow [-0.288, 1.225, 0]
-}
-let mothSuitScreenShape = {
-  bezel { half [0.002, 0.015, 0.017], rounding: 0.002 }
-  screen { half [0.013, 0.011], depth: 0.0018, out: 0.0012 }
-  cover { half [0.001, 0.017, 0.019], rounding: 0.001, out: 0.001, open: -1.9 }
-}
-let mothWornScreen = wornScreenMount(mount: mothWristMount, screens: { left: 29, right: 30 })
+let mothWornScreen = wornScreenMount(mount: suitWristMount, screens: suitScreenSlots)
 
 // Her own body's worn screen: on the outer face of each bare forearm's middle (body.puck's `forearm-<side>`), raised
 // about her shoulder and elbow, its glass palette slots 27 (left) and 28 (right). Her forearm is a third the gauntlet's

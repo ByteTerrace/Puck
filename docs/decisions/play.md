@@ -299,7 +299,8 @@ illustrative. Code, documents and tests name each piece for what it is and does:
 | the action read | the `glance` read: moving, the arm part way up |
 
 The Moth wears it on her left forearm by default, and a player can move it to
-the right (her anatomy keeps its own names, such as `mothWristMount`). Its look
+the right (the power suit's mount is the standard's `suitWristMount`, and her unsuited form keeps her own,
+`mothBodyWristMount`). Its look
 is minimalist and suits the mecha-cartoon style, yet distinctive and full of
 character, as the Pip-Boy is without its clutter. Opening it raises the arm and
 the camera focuses in slightly, tastefully and smoothly animated, in the two
@@ -875,6 +876,49 @@ play stays with the host's controls: a module supplies an action's parameters an
 feature later needs an avatar to carry state of its own between worlds (a charge, wear, a pet's hunger), the extension
 is a host opting in to rules that write only that avatar's own registers, while the host's rules decide what the state
 does in its world. Rules that write host state are not admitted from a module.
+
+### Power suits and equipment
+
+The owner's rulings, made ahead of the character creator and the first power-suit sets:
+
+- **An avatar's suits are power suits.** A power suit is a chassis the avatar steps into, with the avatar's own head
+  showing in its helmet. Any humanoid avatar wears any power suit by supplying that head.
+- **Equipment fills equipment slots, four for now:** head, chest, legs and back. The count must stay cheap to raise.
+  One list in the standard defines the slots, and everything else derives from it: the body registers that hold what
+  each slot has equipped, the choices on the power suit's look, the avatar's export and the character creator's rows.
+  Nothing in the engine or the standard names a particular slot. An item may cover several slots, so splitting a slot
+  later leaves existing items working until they are sculpted again.
+- **Equipment composes at runtime**, never as one baked prototype per combination.
+- **The equipment kit lives in the standard** (`worlds/standard/`). A character such as the Moth owns sets from it.
+- **The engine stays generic.** Equipment is the standard's vocabulary, built on the engine's creation attachments: a
+  look builds its creation from a base creation plus attachments, each chosen per body by a body register's value, and
+  proven at compile time to compose in every combination. The character creator's appearance choices, a vehicle's
+  swappable parts or a creature's variants use the same mechanism under their own words.
+
+### The words
+
+Each word has one meaning, in code, documents and console verbs alike.
+
+| Word | Means |
+|---|---|
+| Player | The person at a seat. |
+| Character | What an account mints and the character creator makes: a name, an avatar and the equipment it owns. |
+| Avatar | The person a character appears as: its appearance and the forms it can take. |
+| Appearance | The choices the character creator edits on an avatar: face, hair, skin and proportions. |
+| Form | One way an avatar stands in the world: its kit, look, capsule and actions. |
+| Unsuited form | The avatar outside any power suit. "Body" means only the engine's simulated body. |
+| Power suit | A form the avatar steps into: the chassis with the avatar's head in its helmet and equipment in its slots. |
+| Wearer | The avatar inside a power suit, which supplies the head, skin and hair colours, and proportions. |
+| Chassis | The base every power suit shares: its bones, its rig and the plates no slot replaces. |
+| Bone | A named shape of a creation that attachments and worn screens ride. |
+| Equipment slot | A position on a form that one item fills, named for the body position, never for the item. |
+| Equipment item | One thing that fills a slot, named for what it is: an open hood, a bell jetpack. |
+| Equipment set | Items made to be worn together, such as the bell set. |
+| Colourway | One set of colours for an item or a set. |
+| Grant | An action an item gives the form wearing it: the jetpack grants flight. |
+| Attachment | The engine's mechanism: a creation that rides another creation's shapes, chosen per body. |
+| Piece | A plate that separates when a form changes or takes damage (the engine's `piece`). Never an item. |
+| Kit | The engine's way of moving (`WorldKit`). Never a set of equipment. |
 
 ## Time dilation fields
 

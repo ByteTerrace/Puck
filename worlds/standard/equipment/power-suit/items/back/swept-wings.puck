@@ -1,14 +1,17 @@
-// Suit C Jetpack component: swept moth-wing elytra with mid-wing / \ chevron (cy=+0.030 ->
-// generous purple lower wingtips in Back & Side + clean Front waist silhouette!), sleek pointed
-// Side lower wingtip via podSideTaper, parallel 11.0 cm dorsal spine channel, beveled upper
-// hatches with etched seam to gold studs, cyan wingtip slits centered cleanly in purple, and
-// metallic pewter rocket bells under arched bays. ID range: 900..999. Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "chassis"
+// The swept wings: the back item of the swept-wing set, a jetpack. Swept elytra with a mid-wing chevron and generous
+// purple lower wingtips, a sleek pointed side wingtip, a parallel 11.0 cm dorsal spine channel, bevelled upper hatches
+// with an etched seam to gold studs, cyan wingtip slits centred in the purple, and metallic pewter rocket bells under
+// arched bays; the pods' exhaust is `sweptWingsExhaust`. Its shape ids are in 900..999, its bake groups grpPod and
+// grpNozzle (the pods ride the torso's bone, the torso's group among them). Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
 
-function jetpackCPodAt(isRight) = mirrorX(isRight, [-0.164, 1.215, 0.215])
-function jetpackCPodTurn(isRight) = compose(
+function grpPod(isRight) = 70 + isRight
+function grpNozzle(isRight) = 72 + isRight // lathed metallic rocket bells riding pod-*
+
+function sweptWingsPodAt(isRight) = mirrorX(isRight, [-0.164, 1.215, 0.215])
+function sweptWingsPodTurn(isRight) = compose(
   suitHalfTurn,
   mirrorRotation(isRight, rotate([0, 1, 0], 6)),
   mirrorRotation(isRight, rotate([1, 0, 0], 4)),
@@ -16,7 +19,7 @@ function jetpackCPodTurn(isRight) = compose(
 )
 
 // The left pod's outline, a closed path of curves from its top inner corner; the right pod's is its reflection.
-let jetpackCPodOutline = {
+let sweptWingsPodOutline = {
   start [-0.5, 0.96]
   segments [
     { end [-0.04, 0.94], control [-0.34, 1], control2 [-0.18, 1] }
@@ -41,14 +44,15 @@ let nozzleBellLathe = symmetricOutline(
   ]
 )
 
-// True suit-c mid-wing / \ chevron (-38 deg: HIGH at central spine -> sweeping across mid-wing, leaving pure purple tips!).
+// The mid-wing chevron (-38 degrees: high at the central spine, sweeping across the mid-wing and leaving pure purple tips).
 let chevronAngle = -38
 let chevronHalfWidth = 0.044
 let chevronNx = 0.61566
 let chevronNy = 0.78801
 
-// Paints contributed by Jetpack C (/ \ mid-wing chevron, beveled hatch + stud trace, cyan wingtip slit in purple).
-function jetpackCWingPaints(side, isRight, colors) = let cx = -0.01 in
+// The paints one wing adds (a pod role): the mid-wing chevron, the bevelled hatch and stud trace and the cyan wingtip slit
+// in the purple.
+function sweptWingsWingPaints(side, isRight, colourway) = let cx = -0.01 in
 let cy = 0.03 in
 [
   {
@@ -57,7 +61,7 @@ let cy = 0.03 in
     position: mirrorX(isRight, [cx, cy, 0])
     rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
     scale [0.76, chevronHalfWidth, 0.28]
-    color: colors.ivory
+    color: colourway.ivory
   }
   {
     parent: $"pod-{side}"
@@ -65,7 +69,7 @@ let cy = 0.03 in
     position: mirrorX(isRight, [cx + chevronNx * chevronHalfWidth, cy + chevronNy * chevronHalfWidth, 0])
     rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
     scale [0.76, 0.0044, 0.28]
-    color: colors.lavenderSeam
+    color: colourway.lavenderSeam
   }
   {
     parent: $"pod-{side}"
@@ -73,7 +77,7 @@ let cy = 0.03 in
     position: mirrorX(isRight, [cx - chevronNx * chevronHalfWidth, cy - chevronNy * chevronHalfWidth, 0])
     rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
     scale [0.76, 0.0044, 0.28]
-    color: colors.lavenderSeam
+    color: colourway.lavenderSeam
   }
   // Etched panel trace connecting upper hatch up/outward to gold shoulder stud
   {
@@ -115,7 +119,7 @@ let cy = 0.03 in
     type: "Sphere"
     position: mirrorX(isRight, [0.014, 0.22, -0.062])
     scale [0.009, 0.009, 0.016]
-    color: colors.brass
+    color: colourway.brass
   }
   // Crisp vertical cyan wingtip slit centered inside pure purple lower wing blade
   {
@@ -138,12 +142,12 @@ let cy = 0.03 in
   }
 ]
 
-function jetpackCPaints(colors) = suitNoPaints with {
-  podLeft: jetpackCWingPaints("left", 0, colors)
-  podRight: jetpackCWingPaints("right", 1, colors)
+function sweptWingsPaints(colourway) = suitNoPaints with {
+  podLeft: sweptWingsWingPaints("left", 0, colourway)
+  podRight: sweptWingsWingPaints("right", 1, colourway)
 }
 
-function jetpackCPodExhaust(side, isRight, seed) = {
+function sweptWingsPodExhaust(side, isRight, seed) = {
   kind: "flow"
   parent: $"nozzleGlow-{side}"
   position [0, -0.22, 0]
@@ -166,20 +170,20 @@ function jetpackCPodExhaust(side, isRight, seed) = {
   ramp: suitExhaustRamp
 }
 
-let jetpackCExhaust = [
-  jetpackCPodExhaust("left", 0, 31)
-  jetpackCPodExhaust("right", 1, 39)
+let sweptWingsExhaust = [
+  sweptWingsPodExhaust("left", 0, 31)
+  sweptWingsPodExhaust("right", 1, 39)
 ]
 
-template jetpackCShapes() {
+template sweptWingsShapes() {
   for (side, isRight) in ["left", "right"] {
     let base = 900 + isRight * 50
 
     // ---- Group: grpPod (PARALLEL 11.0 cm spine gap + clean waist tuck + sweeping lower blade + tapered Side tip) ----
     shape Prism $"pod-{side}" {
       id: base
-      position: jetpackCPodAt(isRight)
-      rotation: jetpackCPodTurn(isRight)
+      position: sweptWingsPodAt(isRight)
+      rotation: sweptWingsPodTurn(isRight)
       scale [0.218, 0.335, 0.062]
       material: bySide(isRight, matPodLeft, matPodRight)
       group: grpPod(isRight)
@@ -194,7 +198,7 @@ template jetpackCShapes() {
         cornerRadius: 0
         path {
           tolerance: 0.002
-          contours [mirrorContour(isRight, jetpackCPodOutline)]
+          contours [mirrorContour(isRight, sweptWingsPodOutline)]
         }
       }
       swings: suitPodSwings(isRight)
@@ -203,7 +207,7 @@ template jetpackCShapes() {
     shape Superellipsoid $"podDome-{side}" {
       id: base + 1
       position: mirrorX(isRight, [-0.164, 1.235, 0.168])
-      rotation: jetpackCPodTurn(isRight)
+      rotation: sweptWingsPodTurn(isRight)
       scale [0.28, 0.345, 0.125]
       material: bySide(isRight, matPodLeft, matPodRight)
       blend: "CubicSmoothIntersection"

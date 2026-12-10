@@ -13,8 +13,9 @@ owner's open look call (no ruling is recorded), taken in the Moth's pair
 session.
 
 Her head is the suited Moth's own: the [`head.puck`](head.puck) library's
-`mothHead` template at the same 0.68 scale (about 0.26 m crown to chin), placed
-so her eyes sit 1.527 m up, the suited eye line less sheet 05's 0.208 m
+`mothHead` template at `pilotHeadScale` (body.puck; a little smaller than the
+suit's `mothSuitHeadScale` in [suits.puck](suits.puck), about 0.26 m crown to
+chin), placed at `pilotHeadAt` so her eyes sit 1.527 m up, the suited eye line less sheet 05's 0.208 m
 footbed. Its mouth and lid paints and its blink frame (`mothBlinkPose`) are
 placed at her head the same way. A thick braid roots under the lock beside her
 right cheek as one smooth tapering root, then plaits as three twisted strands

@@ -1,5 +1,5 @@
-// The Moth, the first avatar: her body (body.puck), her head (head.puck), the suits she owns (suits.puck) and how all of
-// them move. The standard player module reads her through her contract (contract.puck); this document is what the
+// The Moth, the first avatar: her body (body.puck), her head (head.puck), the power suits she owns (suits.puck, which
+// wears the standard's power suit) and how all of them move. The standard player module reads her through her contract (contract.puck); this document is what the
 // contract names: the look rows each form wears, the gait curves and followers her rig reads, and the rules that ease
 // her actions' hooks into the poses her rig plays (the jetpack's flight pose and burn, the heel jets' boost, the dash,
 // the mantle) and close her eyes now and then. It authors no kit, camera, seat, light, air or floor: the player module
@@ -31,7 +31,7 @@ exports {
 
 // Her menu, shown on a screen worn on her forearm (../../../standard/menu.puck, ../../../standard/worn-screen.puck),
 // and the companions she keeps in the roster (../../companion-roster.puck): every character of the set starts with
-// Mintstitch and Tangerine. The screen mounts on both suits' forearms (contract.puck's `mothWristMount`) and, slimmer,
+// Mintstitch and Tangerine. The screen mounts on both suits' forearms (the standard power suit's `suitWristMount`) and, slimmer,
 // on her own body's (`mothBodyWristMount`).
 menuPlay(kinds: rosterKinds)
 companionRoster(kinds: rosterKinds, granted: [1, 2])
@@ -41,8 +41,8 @@ rosterCreatures()
 interText(ranges: interAscii)
 
 // Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage (armourDamage,
-// 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their parts name
-// (suits/chassis.puck's `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
+// 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their items name
+// (the standard power suit's chassis.puck `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
 // the gauntlets, the pelvic plates and the ankle collars, then the pack and the thigh and knee plates, and the hood last,
 // with no limb going with them. Her own body keeps lane 0 at 0. Lane 1 is the jets: dark out of flight mode, a pilot
 // flame at a fifth when flight mode is on, full burn as she flies. Lane 2 is flight mode itself, the heel and nozzle
