@@ -4,8 +4,8 @@
 // `--world worlds/ambertide/sheet-units.puck`.
 //
 // The four rows the looks read are declared here with test values, and rules move them so every cue shows: the standing
-// gleaner works with a full hopper, the standing bulwark aims round and smokes from damage, the standing lancer fires
-// every few seconds, and the standing kite is badly hurt; the walking copies load, aim and fire as they go.
+// gleaner works with a full hopper, the standing lancer and bulwark aim round and fire every few seconds, damage rises
+// along the row from none on the gleaner to heavy on the kite, and the walking copies load, aim and fire as they go.
 //
 // A body's index is its placement's place in id order after the seat's (body 0), so the placements are named for the
 // index each one takes: `unit-1-…` is body 1.
@@ -41,12 +41,13 @@ tideUnitRig()
 floorSlab("floor", 30, 30, material: { color: "#B9B3A8", roughness: 0.85, specular: 0.03 })
 
 // Where each unit stands, and the loop the walking copies patrol: a 12 by 6 m rectangle behind the row, each copy one
-// corner ahead of the next.
+// corner ahead of the next. The kite hovers 2.2 m up, where the game flies it, and patrols at that height.
 let sheetKinds = tideUnitKinds
-let sheetBuilt = ["gleaner", "bulwark"]
-let sheetStand = map(range(0, length(sheetKinds)), i => [4 * i - 6, 0, 0])
+let sheetLift = map(sheetKinds, kind => (kind == "kite") ? 2.2 : 0)
+let sheetStand = map(range(0, length(sheetKinds)), i => [4 * i - 6, sheetLift[i], 0])
 let sheetLoop = [[-6, 0, 7], [6, 0, 7], [6, 0, 13], [-6, 0, 13]]
-let sheetStepSeconds = 4
+function sheetCorner(i, k) = sheetLoop[k % 4] + [0, sheetLift[i], 0]
+function sheetKit(kind) = (kind == "kite") ? "tide-flier" : "tide-unit"
 
 targetRegisters [
   { name: "patrol", maximumRange: 80, maximumHalfAngleDegrees: 180, requiresLineOfSight: false }
@@ -62,6 +63,19 @@ bodyMotionPrograms [
   }
 ]
 
+// The walkers' kit, and the kite's: a body that hovers where it is held, as the overhead seat's focus does
+// (../standard/overhead.puck), and climbs or sinks toward its designated point's height.
+let sheetPatrol = {
+  channels {}
+  scalars {
+    approach: 1
+    approachAltitudeGain: 0
+    standoffRadius: 0.8
+    orbit: 0
+    inwardGain: 3
+    turnScale: 3
+  }
+}
 kits [
   {
     name: "tide-unit"
@@ -70,17 +84,36 @@ kits [
     collider: capsule(endpoint: [0, 0.9, 0], radius: 0.55)
     motion: walkerMotion
     producers {
-      patrol {
-        channels {}
-        scalars {
-          approach: 1
-          approachAltitudeGain: 0
-          standoffRadius: 0.8
-          orbit: 0
-          inwardGain: 3
-          turnScale: 3
+      patrol: sheetPatrol
+    }
+  }
+  {
+    name: "tide-flier"
+    bodyContact: Solid
+    bodyMotionProgram: "walk"
+    collider: capsule(endpoint: [0, 0.1, 0], radius: 0.5)
+    motion {
+      upTurn: floatTurn
+      holds [
+        {
+          name: "hover"
+          bond: Free
+          hold: Lift
+          forward: Heading
+          lift: 1
+          speed: 5
+          gravity: standardGravity
+          thrust: 1
         }
-      }
+      ]
+      moveFrame: World
+      shaping [{ along { engage: 12, release: 16 }, turnScale: 1 }]
+      speed { value: 5 }
+      stepHeight: 0
+      turn { falloff: 1, maxPitch: 0.3, pitchRate: 0, rate: 2.5 }
+    }
+    producers {
+      patrol: sheetPatrol with { scalars: sheetPatrol.scalars with { approachAltitudeGain: 1, standoffRadius: 1.2 } }
     }
   }
 ]
@@ -94,17 +127,15 @@ prototypes {
 // The standing units are bodies 1 to 4 and the walking copies bodies 5 to 8, each in the order of `tideUnitKinds`.
 placements {
   for (kind, i) in sheetKinds {
-    if any(sheetBuilt, k => k == kind) {
-      placement $"unit-{i + 1}-{kind}" {
-        prototype: $"tide-{kind}"
-        position: sheetStand[i]
-        inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
-      }
-      placement $"unit-{i + 5}-{kind}" {
-        prototype: $"tide-{kind}"
-        position: sheetLoop[i]
-        inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
-      }
+    placement $"unit-{i + 1}-{kind}" {
+      prototype: $"tide-{kind}"
+      position: sheetStand[i]
+      inhabit: pointInhabit(kit: sheetKit(kind), look: $"tide-{kind}", source: producer(name: "patrol"))
+    }
+    placement $"unit-{i + 5}-{kind}" {
+      prototype: $"tide-{kind}"
+      position: sheetCorner(i, i)
+      inhabit: pointInhabit(kit: sheetKit(kind), look: $"tide-{kind}", source: producer(name: "patrol"))
     }
   }
 }
@@ -120,9 +151,11 @@ state {
       "1" = 1
       "2" = 0
       "3" = 0
+      "4" = 0
       "5" = 1
       "6" = 0
       "7" = 0
+      "8" = 0
     }
     table tideHurt: Fixed {
       "1" = 0
@@ -135,7 +168,9 @@ state {
       "8" = 0.45
     }
     table tideAim: Fixed {
+      "2" = 0
       "3" = 0
+      "6" = 0
       "7" = 0
     }
     // The sheet's step: which corner each walker heads for, and the tick the next step is due.
@@ -145,27 +180,25 @@ state {
   }
 }
 
-// Each step sends every walker to its next corner, steps the walking gleaner's load and both bulwarks' aim, and fires the
-// armed units for a fifth of a second.
+// Each step sends every walking copy to its next corner, steps the walking gleaner's load, the standing lancer's and
+// both bulwarks' aim, and fires the armed units for a fifth of a second.
 for step in range(0, 4) {
   rule $"sheet-step-{step}" {
     when sheetStep == step and $tick >= sheetDue
     mode: Level
-    for i in range(0, length(sheetBuilt)) {
-      designate(
-        key: i + 1 + length(sheetBuilt),
-        kind: Point,
-        register: "patrol",
-        position: sheetLoop[(step + i + 1) % 4]
-      )
+    for i in range(0, length(sheetKinds)) {
+      designate(key: i + 5, kind: Point, register: "patrol", position: sheetCorner(i, step + i + 1))
     }
     tideLoad[5] = (step + 1) % 4 / 3
+    tideAim[2] = (1.5 - step) * 0.5
     tideAim[3] = (step - 1.5) * 0.9
     tideAim[7] = (1.5 - step) * 0.7
     tideWork[2] = 1
     tideWork[3] = 1
+    tideWork[4] = 1
     tideWork[6] = 1
     tideWork[7] = 1
+    tideWork[8] = 1
     sheetStep = (step + 1) % 4
     schedule sheetDue in 4s
     schedule sheetFireEnd in 0.2s
@@ -177,6 +210,8 @@ rule "sheet-fire-end" {
   mode: Level
   tideWork[2] = 0
   tideWork[3] = 0
+  tideWork[4] = 0
   tideWork[6] = 0
   tideWork[7] = 0
+  tideWork[8] = 0
 }
