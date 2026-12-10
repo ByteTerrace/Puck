@@ -115,7 +115,7 @@ let pilotColours = [
 // and thumb. Its upper arm swings at the shoulder and its forearm at the elbow, on the suited Moth's drivers; `hold`
 // brings both forward and in, the menu raises the screen to read, and the mantle plays her pull-up. Holding a wall, her
 // left hand reaches high on it and her right lower, each palm to the face; a wall jump throws the arms back and out, and a
-// glide holds them a little back and out.
+// glide sweeps them back along her sides, nearly straight, as her body lies forward into the air.
 template pilotArm(name, side, baseId, wallJump, glide, screens) {
   let isRight = (1 - side) / 2
   let shoulder = [side * -0.172, 1.355, 0.015]
@@ -165,8 +165,8 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
       for s in whenOn(
         glide,
         [
-          swing("glide", [-1, 0, 0], 0.35, shoulder) with { wave: "constant" }
-          swing("glide", [0, 0, -1], 0.55 * side, shoulder) with { wave: "constant" }
+          swing("glide", [-1, 0, 0], 0.8, shoulder) with { wave: "constant" }
+          swing("glide", [0, 0, -1], 0.2 * side, shoulder) with { wave: "constant" }
         ]
       ) {
         s
@@ -233,7 +233,7 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
       for s in whenOn(
         glide,
         [
-          swing("glide", [-1, 0, 0], -0.3, elbow) with { wave: "constant" }
+          swing("glide", [-1, 0, 0], -0.15, elbow) with { wave: "constant" }
         ]
       ) {
         s
@@ -351,7 +351,8 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
 // the yaw swings that turn the stride plane to the travel direction, as the suited Moth's do; the boot is the foot
 // effector's tip, its origin on the sole's top so the standoff is its rest height. Holding a wall her knees come up and
 // her boots stand flat against it, the left leg higher than the right; a wall jump kicks both legs straight with the
-// toes pointed, and a glide trails them together behind her.
+// toes pointed, and a glide trails them together behind her, toes pointed about the boot's tip, so a sole easing back
+// to the ground never dips below it.
 template pilotLeg(name, side, baseId, wallJump, glide) {
   let hip = [side * -0.09, 0.86, 0]
   let knee = [side * -0.1, 0.475, -0.012]
@@ -391,7 +392,7 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
       }
       swing("cling", [-1, 0, 0], clingThigh, hip) with { wave: "constant" }
       for s in whenOn(wallJump, [swing("wallJump", [-1, 0, 0], -0.25, hip) with { wave: "curve:wall-jump-push" }]) { s }
-      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.3, hip) with { wave: "constant" }]) { s }
+      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.12, hip) with { wave: "constant" }]) { s }
     ]
   }
 
@@ -459,7 +460,9 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
       swing("mantle", [-1, 0, 0], 0.3, [side * -0.105, 0.085, 0.005]) with { wave: "curve:mantle-fold" }
       swing("cling", [-1, 0, 0], clingBoot, ankle) with { wave: "constant" }
       for s in whenOn(wallJump, [swing("wallJump", [-1, 0, 0], 0.6, ankle) with { wave: "curve:wall-jump-push" }]) { s }
-      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.5, ankle) with { wave: "constant" }]) { s }
+      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.9, [side * -0.105, 0.01, -0.165]) with { wave: "constant" }]) {
+        s
+      }
     ]
   }
 
@@ -820,6 +823,8 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             swing("mantle", [-1, 0, 0], 0.25, [0, 0.84, 0]) with { wave: "curve:mantle-chest" }
             // In a turn-around her hips brace back against the skid and pitch forward out of the spin.
             swing("turn", [-1, 0, 0], 0.15, [0, 0.84, 0]) with { wave: "curve:turn-brace" }
+            // A glide lays her whole body forward into the air about her hips, 52 degrees here and 3 more in her chest.
+            for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.9, [0, 0.96, 0]) with { wave: "constant" }]) { s }
           ]
           slides [
             { driver: "bob", axis [0, 1, 0], amplitude: 0.018, phase: -1.5708, wave: "sine" }
@@ -918,7 +923,7 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             swing("mantle", [-1, 0, 0], 0.55, [0, 0.96, 0]) with { wave: "curve:mantle-chest" }
             swing("turn", [-1, 0, 0], 0.25, [0, 0.96, 0]) with { wave: "curve:turn-brace" }
             // Holding a wall her chest leans a little back from it, hanging on her arms; a wall jump arches it further, and
-            // a glide pitches it forward under her wings.
+            // a glide pitches it a little further forward than her hips.
             swing("cling", [-1, 0, 0], -0.12, [0, 0.96, 0]) with { wave: "constant" }
             for s in whenOn(
               wallKick,
@@ -926,7 +931,7 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             ) {
               s
             }
-            for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.2, [0, 0.96, 0]) with { wave: "constant" }]) { s }
+            for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.06, [0, 0.96, 0]) with { wave: "constant" }]) { s }
           ]
           slides [
             { driver: "breath", axis [0, 1, 0], amplitude: 0.003, phase: 0, wave: "sine" }
@@ -1046,7 +1051,8 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             // Over a ledge she looks up at the lip, then down over the top.
             swing("mantle", [-1, 0, 0], -0.35, [0, 1.36, 0.005]) with { wave: "curve:mantle-look" }
             // Holding a wall she looks up it and turns her face a little toward her right, which is the near side when
-            // she faces right of the picture; a wall jump lifts it, and a glide looks ahead over her chest's pitch.
+            // she faces right of the picture; a wall jump lifts it, and a glide lifts it back against her body's pitch, so
+            // she looks ahead.
             swing("cling", [-1, 0, 0], -0.2, [0, 1.36, 0.005]) with { wave: "constant" }
             swing("cling", [0, 1, 0], -0.35, [0, 1.36, 0.005]) with { wave: "constant" }
             for s in whenOn(
@@ -1055,7 +1061,7 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             ) {
               s
             }
-            for s in whenOn(glide, [swing("glide", [-1, 0, 0], -0.2, [0, 1.36, 0.005]) with { wave: "constant" }]) { s }
+            for s in whenOn(glide, [swing("glide", [-1, 0, 0], -0.8, [0, 1.36, 0.005]) with { wave: "constant" }]) { s }
           ]
         }
 
@@ -1410,7 +1416,9 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             blendOutSeconds: 0.2
             when ["HoldingUnwalkable"]
           }
-          // While her form's glide is open her arms and legs trail behind her, and her chest pitches forward.
+          // While her form's glide is open her body lies forward into the air, her head up looking ahead, her arms swept
+          // back and her legs trailing. The glide closes as she lands, so the pose lets go within a few frames of it,
+          // while her feet's ground probes plant her boots.
           for glideLayer in whenOn(
             glide,
             [
@@ -1419,8 +1427,8 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
                 cadence: 1
                 signal: "state.bodyState.gliding"
                 mode: "replace"
-                blendInSeconds: 0.12
-                blendOutSeconds: 0.2
+                blendInSeconds: 0.15
+                blendOutSeconds: 0.08
                 when ["state.bodyState.gliding"]
               }
             ]

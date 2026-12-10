@@ -1,15 +1,17 @@
 // What the Moth wears in Undermoon, a document of attachment prototypes over her unsuited body, `moth-pilot`
 // (../../gallery/avatars/moth/body.puck). Her look (moth.puck) wears them through its attachment choices:
 //
-//   undermoon-night   always: her clothes for a night in the canyon, recoloured and trimmed, and a lavender scarf
+//   undermoon-night   always: her clothes for a night in the canyon, recoloured and trimmed, a lavender scarf, and a
+//                     pale hood with a moth's two feathered antennae
 //   undermoon-lamp    always: a small brass lantern on her belt, its glass lit through render lane 1
 //   undermoon-wings   while the body register `mantle` holds 1: the wing-mantle, a moth's wings worn as a garment
 //
 // An attachment rides her shapes, so the pieces name her shapes (`torso`, `belt`, `collar`) as their parents, her drivers
 // in their swings, and her palette slots as their materials (body.puck holds the slot numbers). Undermoon builds her
-// body with no worn screens, so her slots 27, 28, 30 and 31 are open: the lamp's glass defines slot 30 and the wings'
-// membrane slot 31, and slots 27 and 28 stay free. Her clothes and trim are named colours (body.puck's `colors`), so the
-// night outfit recolours all of them, and the scarf, the wings and the tails wear her `lavender` whatever it is.
+// body with no worn screens, so her slots 27, 28, 30 and 31 are open: the hood defines slot 27, the eyespots' glowing
+// amber slot 28, the lamp's glass slot 30 and the wings' membrane slot 31. Her clothes and trim are named colours
+// (body.puck's `colors`), so the night outfit recolours all of them, and the scarf, the antennae and the wings wear her
+// `lavender` whatever it is.
 //
 // Every coordinate is in her creation frame (+Y up, -Z her front, +X her right); a template's `side` is 1 for her left and
 // -1 for her right. A paint stands in its parent shape's local frame, and a sweep or superellipsoid of hers is turned a
@@ -21,9 +23,11 @@ exports {
   reads [$"undermoon-night", $"undermoon-lamp", $"undermoon-wings"]
 }
 
-// The indigo the trim is painted in, and the cream of the wings' edges.
+// The indigo the trim and the wings' bands are painted in, the cream of the wings' roots and edges, and the hood's bone, a
+// little paler than her cloth.
 let boneTrim = "#3A3868"
 let wingCream = "#E9DFC3"
+let hoodBone = "#E6DDCA"
 
 // The night outfit's colours. The canyon is seen against its light, so the side of her the picture sees is in shade
 // nearly everywhere, and a dark cloth there is a black shape. She is therefore pale, as a moth is: bone cloth with a
@@ -70,12 +74,13 @@ let trouserStripes = flatMap(
 
 // A ribbon of `material` hanging from `at` on `parent`, `width` across and `length` long, its face to the picture (its
 // width along her Z). It streams back with her pace and her acceleration and lifts as she falls, by `lag` times the amount
-// a plain hanging piece would.
-template ribbon(name, id, parent, material, at, width, length, lag) {
+// a plain hanging piece would. `turn` turns it from hanging straight down about `at`: a piece standing up from its root
+// takes a negative `lag`, so its tip still trails behind her.
+template ribbon(name, id, parent, material, at, width, length, lag, turn = [0, 0, 0, 1]) {
   shape Prism $"{name}" {
     id: id
-    position [at[0], at[1] - (length / 2), at[2]]
-    rotation: rotate([0, 1, 0], 90)
+    position: at + rotatePoint(turn, [0, 0 - (length / 2), 0])
+    rotation: compose(turn, rotate([0, 1, 0], 90))
     scale [(width / 2), (length / 2), 0.006]
     material: material
     parent: parent
@@ -91,166 +96,376 @@ template ribbon(name, id, parent, material, at, width, length, lag) {
   }
 }
 
+function sideName(side) = (side == 1) ? "left" : "right"
+
+// ---- The hood ----
+//
+// A pale cowl over her hair, open round her face and falling down the back of her neck to the scarf, with a moth's two
+// feathered antennae swept back from her brow. It is its own bake group, so the box that opens it round her face cuts
+// the hood alone. Seen from the side it covers her crown, the back of her head and her ears, and leaves her face and
+// the edge of her fringe under its brim.
+template hood() {
+  shape Superellipsoid "hood" {
+    id: 303
+    position [0, 1.565, 0.004]
+    scale [0.146, 0.142, 0.118]
+    material: 27
+    group: 50
+    parent: "collar"
+    exponent: 2.3
+  }
+
+  // The opening: everything in front of a plane through her hairline above and the back of her jaw below.
+  shape Box "hoodOpening" {
+    id: 304
+    position [0, 1.517, -0.203]
+    rotation: rotate([1, 0, 0], -14.7)
+    scale [0.2, 0.2, 0.15]
+    material: 27
+    blend: "SmoothSubtraction"
+    smooth: 0.012
+    group: 50
+    parent: "collar"
+  }
+
+  shape Superellipsoid "hoodNape" {
+    id: 305
+    position [0, 1.42, 0.05]
+    scale [0.105, 0.075, 0.07]
+    material: 27
+    blend: "SmoothUnion"
+    smooth: 0.03
+    group: 50
+    parent: "collar"
+    exponent: 2.3
+  }
+
+  // The antennae rise from the hood's brow 5 cm either side of her parting, swept back 45 degrees from upright and
+  // splayed 18 degrees out, and trail further back with her pace as her scarf does.
+  for side in [1, -1] {
+    ribbon(
+      name: $"antenna-{sideName(side)}",
+      id: (side == 1) ? 306 : 307,
+      parent: "hood",
+      material: 29,
+      at: [0 - (side * 0.05), 1.672, -0.065],
+      width: 0.03,
+      length: 0.21,
+      lag: -0.9,
+      turn: compose(rotate([0, 0, 1], side * 18), rotate([1, 0, 0], 225))
+    )
+  }
+}
+
 // ---- The wing-mantle ----
 //
-// Each wing hangs three overlapping panels from its shoulder hinge, each broader than the one above, shingled so the
-// three hems step, their faces against her back and flaring a little further out the lower they hang. Folded, the two
-// wings lie across her spine as a short cape down to mid-thigh. Open, the panels slide out along their length, end to end,
-// and the whole wing turns about its own length so its broad face stands to the picture, swings out and up from hanging,
-// then sweeps back and up about her shoulder line: out and up so its span is wider than she is tall, back so the picture
-// sees it from the side. The numbers are the open pose, each reached as the `wing-open` driver reaches 1.
-let wingLength = 0.34
-let wingThickness = 0.009
-// Each panel's width, its flare back from her back in degrees and its hem's corner rounding.
-let wingWidths = [0.2, 0.3, 0.4]
-let wingFlares = [3, 7, 12]
-let wingRounding = [0.3, 0.5, 0.9]
-// How far a panel's hinge hangs below the one above, and where the first hangs from: the shoulder blade's top, 6 cm
-// either side of her spine, standing 13 cm behind her middle.
-let wingHingeDrop = 0.12
-let wingShoulder = [0.06, 1.31, 0.134]
-// Open: the quarter turn about the wing's length (radians), the swing out from hanging, the sweep back and up, and how
-// far each panel below the first slides out (metres).
-let wingTwist = 1.45
-let wingSplay = 0.85
-let wingSweep = 2.22
-let wingSlide = 0.2
+// Each wing is a moth's: a long forewing with a nearly straight leading edge and a rounded tip, over a rounder, shorter
+// hindwing that lies behind it and trails one short tail, their outer edges scalloped. Open, the pieces lie in one plane
+// and read as one swept shape; folded, they lie down her back as a short mantle. The forewing is two pieces so it can
+// fold: the inner piece from the root to a fold across it, and the outer piece from the fold to the tip, which folds back
+// over the rest as a cloth folds.
+//
+// The outlines are drawn in the wing's own plane, in metres: `u` along the forewing's leading edge from the root toward
+// its tip, `v` across it toward the trailing edge. Each is a closed path: a start and segments, each segment its end
+// `[u, v]` or its end and a quadratic control `[u, v, controlU, controlV]`, drawn about `box`, its middle and half
+// extents.
+let wingThickness = 0.018
 
-function sideName(side) = (side == 1) ? "left" : "right"
-function wingPanelName(side, i) = $"wing-{sideName(side)}-{i}"
-
-// The hinge of panel `i` of `side`, the middle of its top edge. The left wing stands 1.2 cm further back than the right,
-// so it lies over it.
-function wingHinge(side, i) = [
-  0 - (side * wingShoulder[0])
-  wingShoulder[1] - (wingHingeDrop * i)
-  wingShoulder[2] + (0.014 * i) + ((side == 1) ? 0.012 : 0)
-]
-
-// The bottom of panel `i`'s middle: where its hem hangs, the panel flared back about its hinge.
-function wingHem(side, i) = let hinge = wingHinge(side, i) in
-let flare = wingFlares[i] * pi / 180 in
-[hinge[0], hinge[1] - (wingLength * cosine(flare)), hinge[2] + (wingLength * sine(flare))]
-
-// The swings of panel `i`: the first does all the turning and the rest slide out below it; each flutters on the open wing
-// a little behind the one above, and sways with her stride and her fall as a hanging cape would.
-function wingSwings(side, i) = let hinge = wingHinge(side, i) in
-concat(
-  (i == 0) ? [
-    swing("wing-open", [0, 1, 0], side * wingTwist, hinge) with { wave: "linear" }
-    swing("wing-open", [0, 0, -1], side * wingSplay, hinge) with { wave: "linear" }
-    swing("wing-open", [-1, 0, 0], wingSweep, hinge) with { wave: "linear" }
-  ] : [],
-  [
-    swing("wing-flutter", [-1, 0, 0], 0.05 + (0.02 * i), hinge) with { wave: "sine", phase: 0.6 * i }
-    swing("surge", [-1, 0, 0], 0.0015 * (i + 1), hinge) with { wave: "linear" }
-    swing("air", [-1, 0, 0], -0.0025 * (i + 1), hinge) with { wave: "linear" }
-  ]
+// `count` scallops along an outer edge from `from` to `to`, each bulging `depth` to the right of the way the outline runs
+// (outward, as every outline runs with its inside on its left), as the segments that end at `to`.
+function wingScallops(from, to, count, depth) = map(
+  range(0, count),
+  k => let a = from + ((to - from) * (k / count)) in
+  let b = from + ((to - from) * ((k + 1) / count)) in
+  let d = b - a in
+  let bulge = depth / squareRoot((d[0] * d[0]) + (d[1] * d[1])) in
+  [b[0], b[1], ((a[0] + b[0]) / 2) + (d[1] * bulge), ((a[1] + b[1]) / 2) - (d[0] * bulge)]
 )
 
-// One wing's three panels.
-template wingPanels(side) {
-  for i in [0, 1, 2] {
-    shape Prism $"{wingPanelName(side, i)}" {
-      id: ((side == 1) ? 340 : 350) + i
-      position [
-        wingHinge(side, i)[0]
-        (wingHinge(side, i)[1] + wingHem(side, i)[1]) / 2
-        (wingHinge(side, i)[2] + wingHem(side, i)[2]) / 2
-      ]
-      rotation: rotate([1, 0, 0], 0 - wingFlares[i])
-      scale [(wingWidths[i] / 2), (wingLength / 2), wingThickness]
-      material: 31
-      parent: (i == 0) ? "torso" : wingPanelName(side, i - 1)
-      profile {
-        kind: "RoundedRectangle"
-        cornerRadius: wingRounding[i]
-      }
-      swings: wingSwings(side, i)
-      slides: (i == 0) ? [] : [{ driver: "wing-open", axis [0, -1, 0], amplitude: wingSlide, wave: "linear" }]
-    }
-  }
-  // The tail trailing from the outer hem of the last panel.
-  ribbon(
-    name: $"wing-tail-{sideName(side)}",
-    id: ((side == 1) ? 360 : 361),
-    parent: wingPanelName(side, 2),
-    material: 31,
-    at: [wingHem(side, 2)[0] - (side * 0.1), wingHem(side, 2)[1] + 0.01, wingHem(side, 2)[2]],
-    width: 0.045,
-    length: 0.28,
-    lag: 1.4
+// The inner forewing: its root lies against her back, its leading edge bows 3 cm forward, and it ends at a cut 57 cm
+// out, where the outer forewing takes over (the two overlap by 4 cm). Its edges are the forewing's own, split there.
+let wingForewing = {
+  box { at [0.27, 0.168], half [0.305, 0.232] }
+  start [-0.03, -0.02]
+  segments [[0.57, -0.0508, 0.2767, -0.0575], [0.57, 0.3932], [-0.03, 0.13, 0.2835, 0.2345]]
+}
+
+// The outer forewing: the leading edge out to a rounded tip 95 cm from the root, then the scalloped outer edge slanting
+// back to the forewing's rear corner, 46 cm deep from the leading edge.
+let wingForewingTip = {
+  box { at [0.7475, 0.1815], half [0.225, 0.243] }
+  start [0.53, -0.0515]
+  segments: concat(
+    [[0.84, -0.035, 0.687, -0.0496], [0.95, 0.07, 0.935, -0.03], [0.92, 0.17, 0.965, 0.13]],
+    wingScallops([0.92, 0.17], [0.6, 0.41], 4, 0.045),
+    [[0.53, 0.3713, 0.5652, 0.3903]]
   )
 }
 
-// The paints of panel `i`: a cream edge along its lower end and both sides, feathered into the lavender, and on the last
-// panel the wing's eyespot, rings of cream, indigo and ochre through the panel, so it shows from either side of her.
-function wingPaints(side, i) = let name = wingPanelName(side, i) in
-let halfW = wingWidths[i] / 2 in
-concat(
-  [
-    {
-      parent: name
-      type: "Box"
-      position [0, 0 - ((wingLength / 2) - 0.04), 0]
-      scale [halfW + 0.02, 0.05, 0.05]
-      color: wingCream
-      softness: 0.05
-    }
-    {
-      parent: name
-      type: "Box"
-      position [halfW - 0.012, 0, 0]
-      scale [0.03, (wingLength / 2) + 0.02, 0.05]
-      color: wingCream
-      softness: 0.02
-    }
-    {
-      parent: name
-      type: "Box"
-      position [0 - (halfW - 0.012), 0, 0]
-      scale [0.03, (wingLength / 2) + 0.02, 0.05]
-      color: wingCream
-      softness: 0.02
-    }
-  ],
-  (i == 2) ? map(
-    [
-      { color: wingCream, radius [0.075, 0.095], reach: 0.06 }
-      { color: "#2B2452", radius [0.055, 0.072], reach: 0.07 }
-      { color: "#E0A53F", radius [0.032, 0.04], reach: 0.08 }
-    ],
-    ring => {
-      parent: name
-      type: "Cylinder"
-      position [0, 0 - 0.02, 0]
-      rotation [0.7071068, 0, 0, 0.7071068]
-      scale [ring.radius[0], ring.reach, ring.radius[1]]
-      color: ring.color
-      softness: 0.004
-    }
-  ) : []
+// The hindwing: its front edge runs under the forewing, its round scalloped edge reaches 62 cm from the root, and a short
+// tail trails from it toward her feet.
+let wingHindwing = {
+  box { at [0.229, 0.395], half [0.275, 0.36] }
+  start [-0.02, 0.04]
+  segments: concat(
+    [[0.46, 0.27, 0.25, 0.1]],
+    wingScallops([0.46, 0.27], [0.45, 0.43], 2, 0.04),
+    wingScallops([0.45, 0.43], [0.34, 0.56], 2, 0.04),
+    wingScallops([0.34, 0.56], [0.25, 0.6], 1, 0.04),
+    [[0.215, 0.75, 0.265, 0.68], [0.17, 0.6, 0.18, 0.69], [0.02, 0.46, 0.09, 0.57], [-0.03, 0.2, -0.04, 0.32]]
+  )
+}
+
+function wingPoint(box, p) = [(p[0] - box.at[0]) / box.half[0], (p[1] - box.at[1]) / box.half[1]]
+
+// A piece's profile: its outline as a filled path, in the box's [-1, 1] square.
+function wingPath(piece) = {
+  kind: "Path"
+  cornerRadius: 0
+  path {
+    tolerance: 0.002
+    contours [
+      {
+        start: wingPoint(piece.box, piece.start)
+        segments: map(
+          piece.segments,
+          s => (length(s) == 2) ? { end: wingPoint(piece.box, s) } : {
+            end: wingPoint(piece.box, s)
+            control: wingPoint(piece.box, [s[2], s[3]])
+          }
+        )
+      }
+    ]
+  }
+}
+
+// A point of the wing's plane in a piece's own frame, where that piece's paints stand.
+function wingLocal(piece, p) = [p[0] - piece.box.at[0], p[1] - piece.box.at[1], 0]
+
+// Where the forewing folds across (`u`), how far the hindwing turns in under the forewing's span when folded (degrees),
+// and the eyespot's middle on the outer forewing.
+let wingFold = 0.55
+let wingFan = 30
+let wingEyespot = [0.7, 0.14]
+
+// Open, each wing's leading edge turns `wingRise` degrees back from her spine, and the plane leans `wingDihedral` degrees
+// out from the picture's, so the tips stand apart. Her left wing turns `wingRiseApart` further, so whichever wing is
+// the far one shows an edge past the near one. The root lies on her shoulder blade 10 cm out from her spine, a little
+// inside her back, under the yoke.
+let wingRise = 85
+let wingRiseApart = 6
+let wingDihedral = 12
+function wingOpenRoot(side) = [0 - (side * 0.1), 1.3, 0.07]
+
+// The open wing's frame: its local X along the leading edge (`u`), Y across toward the trailing edge (`v`), Z square to
+// the plane. A quarter turn about (1, 1, 1) stands the plane in the picture's with the leading edge up her spine; the
+// rise turns it back about her X, the dihedral leans it out about its own `v`.
+function wingOpenTurn(side) = let rise = wingRise + ((side == 1) ? wingRiseApart : 0) in
+let r = (rise * pi) / 180 in
+compose(rotate([0, 0 - sine(r), cosine(r)], side * wingDihedral), rotate([1, 0, 0], rise), [0.5, 0.5, 0.5, 0.5])
+
+// Folded, the leading edge hangs down from the outer edge of her shoulder blade, 21 cm out from her spine, and the wing
+// spans her back toward the other side; the left wing lies over the right. The wing leans in toward her legs by
+// `wingFoldLean` degrees, so from the side the mantle stands furthest out under the yoke and tapers to its hem.
+let wingFoldLean = 7
+function wingFoldRoot(side) = [0 - (side * 0.21), 1.25, (side == 1) ? 0.154 : 0.15]
+function wingFoldTurn(side) = compose(
+  rotate([1, 0, 0], wingFoldLean),
+  (side == 1) ? rotate([0, 0, 1], -90) : rotate([1, -1, 0], 180)
 )
 
-// The wings' paints on the membrane slot, over both wings, and the cream tip of each tail.
-let wingMembranePaints = concat(
-  flatMap([1, -1], side => flatMap([0, 1, 2], i => wingPaints(side, i))),
-  map(
-    [1, -1],
-    side => {
-      parent: $"wing-tail-{sideName(side)}"
-      type: "Box"
-      position [0, 0 - 0.11, 0]
-      scale [0.05, 0.04, 0.03]
-      color: wingCream
-      softness: 0.03
+// How far each piece stands from the inner forewing's plane along the wing's local Z, in metres. The hindwing lies a
+// thickness toward her spine when open, which is out from her back when folded; the outer forewing lies 2 mm the other
+// way when open, and folded it lies out past the hindwing, turned a half turn about a line across the wing at the fold,
+// a thickness out.
+function wingHindDepth(side) = side * wingThickness
+function wingTipDepth(side) = 0 - (side * 0.002)
+function wingHingeDepth(side) = side * wingThickness
+function wingTipFoldDepth(side) = (2 * wingHingeDepth(side)) - wingTipDepth(side)
+
+// One wing's three pieces, each with its pose at rest (folded) and open, both in her creation frame, and its motion. The
+// inner forewing turns from folded to open about its root as `wing-open` runs and slides to the open root; the hindwing
+// turns out from under it and the outer forewing unfolds about the fold as `wing-unfold` runs, both riding it. While she
+// glides, `wing-flutter` beats the open wing a few degrees about its root, the two wings out of step.
+function wingPieces(side) = let fold = wingFoldTurn(side) in
+let open = wingOpenTurn(side) in
+let root = wingFoldRoot(side) in
+let openRoot = wingOpenRoot(side) in
+let fanned = compose(fold, rotate([0, 0, 1], 0 - wingFan)) in
+let n = sideName(side) in
+let phase = (side == 1) ? 0 : 1.2 in
+let fore = wingForewing.box.at in
+let tip = wingForewingTip.box.at in
+let hind = wingHindwing.box.at in
+[
+  {
+    name: $"forewing-{n}"
+    id: (side == 1) ? 340 : 350
+    parent: "torso"
+    piece: wingForewing
+    rest { position: root + rotatePoint(fold, [fore[0], fore[1], 0]), rotation: fold }
+    open { position: openRoot + rotatePoint(open, [fore[0], fore[1], 0]), rotation: open }
+    swings [
+      swingBetween("wing-open", fold, open, root),
+      swing("wing-flutter", rotatePoint(open, [0, 1, 0]), 0.07, root) with { wave: "sine", phase: phase },
+      swing("wing-flutter", rotatePoint(open, [0, 0, 1]), 0.035, root) with { wave: "sine", phase: phase + 1.3 }
+    ]
+    slides [slideBetween("wing-open", root, openRoot)]
+  },
+  {
+    name: $"hindwing-{n}"
+    id: (side == 1) ? 341 : 351
+    parent: $"forewing-{n}"
+    piece: wingHindwing
+    rest { position: root + rotatePoint(fanned, [hind[0], hind[1], wingHindDepth(side)]), rotation: fanned }
+    open { position: openRoot + rotatePoint(open, [hind[0], hind[1], wingHindDepth(side)]), rotation: open }
+    swings [swingBetween("wing-unfold", fanned, fold, root)]
+    slides []
+  },
+  {
+    name: $"forewingTip-{n}"
+    id: (side == 1) ? 342 : 352
+    parent: $"forewing-{n}"
+    piece: wingForewingTip
+    rest {
+      position: root + rotatePoint(fold, [(2 * wingFold) - tip[0], tip[1], wingTipFoldDepth(side)])
+      rotation: compose(fold, rotate([0, 1, 0], 180))
     }
-  )
+    open { position: openRoot + rotatePoint(open, [tip[0], tip[1], wingTipDepth(side)]), rotation: open }
+    // A half turn the way that carries the tip out from her back, never through it.
+    swings [
+      swing(
+        "wing-unfold",
+        rotatePoint(fold, [0, 1, 0]),
+        side * pi,
+        root + rotatePoint(fold, [wingFold, 0, wingHingeDepth(side)])
+      ) with {
+        wave: "linear"
+      }
+    ]
+    slides []
+  }
+]
+
+// The eyespot's amber middle on the outer forewing: a disc through the wing on the glowing slot, riding the outer forewing.
+function wingEyespotPose(side) = let fold = wingFoldTurn(side) in
+let open = wingOpenTurn(side) in
+{
+  rest {
+    position: wingFoldRoot(side) +
+      rotatePoint(fold, [(2 * wingFold) - wingEyespot[0], wingEyespot[1], wingTipFoldDepth(side)])
+    rotation: compose(fold, rotate([0, 1, 0], 180), rotate([1, 0, 0], 90))
+  }
+  open {
+    position: wingOpenRoot(side) + rotatePoint(open, [wingEyespot[0], wingEyespot[1], wingTipDepth(side)])
+    rotation: compose(open, rotate([1, 0, 0], 90))
+  }
+}
+
+// One wing, folded at rest.
+template wing(side) {
+  for piece in wingPieces(side) {
+    shape Prism $"{piece.name}" {
+      id: piece.id
+      position: piece.rest.position
+      rotation: piece.rest.rotation
+      scale [piece.piece.box.half[0], piece.piece.box.half[1], (wingThickness / 2)]
+      material: 31
+      parent: piece.parent
+      profile: wingPath(piece.piece)
+      swings: piece.swings
+      slides: piece.slides
+    }
+  }
+
+  shape Cylinder $"eyespot-{sideName(side)}" {
+    id: (side == 1) ? 343 : 353
+    position: wingEyespotPose(side).rest.position
+    rotation: wingEyespotPose(side).rest.rotation
+    scale [0.032, (wingThickness / 2) + 0.002, 0.032]
+    material: 28
+    parent: $"forewingTip-{sideName(side)}"
+  }
+}
+
+// A soft round paint on a wing piece, a line painted along a quadratic curve through it (`b` the control), and a ring
+// through it: each reaches through the wing, so it shows from both sides.
+function wingSpot(parent, piece, at, radius, color, softness) = {
+  parent: parent
+  type: "Sphere"
+  position: wingLocal(piece, at)
+  scale [radius, radius, radius]
+  color: color
+  softness: softness
+}
+function wingLine(parent, piece, a, b, c, radius, color) = {
+  parent: parent
+  type: "Sweep"
+  curve {
+    a: wingLocal(piece, a)
+    b: wingLocal(piece, b)
+    c: wingLocal(piece, c)
+    radiusStart: radius
+    radiusEnd: radius
+  }
+  color: color
+  softness: 0.006
+}
+function wingRing(parent, piece, at, radius, color) = {
+  parent: parent
+  type: "Cylinder"
+  position: wingLocal(piece, at)
+  rotation [0.7071068, 0, 0, 0.7071068]
+  scale [radius, 0.02, radius]
+  color: color
+  softness: 0.004
+}
+
+// One wing's paints on the membrane slot: cream at the root fading into the lavender, cream along the edges, an indigo
+// band inside the scalloped outer edges, the eyespot's cream and teal rings round its amber middle, and a cream tip on
+// the tail.
+function wingPaints(side) = let n = sideName(side) in
+let fore = $"forewing-{n}" in
+let tip = $"forewingTip-{n}" in
+let hind = $"hindwing-{n}" in
+[
+  wingSpot(fore, wingForewing, [0, 0.06], 0.28, wingCream, 0.12),
+  wingLine(fore, wingForewing, [-0.03, -0.02], [0.2767, -0.0575], [0.57, -0.0508], 0.025, wingCream),
+  wingLine(fore, wingForewing, [0.57, 0.3932], [0.2835, 0.2345], [-0.03, 0.13], 0.02, wingCream),
+  wingLine(tip, wingForewingTip, [0.53, -0.0515], [0.687, -0.0496], [0.84, -0.035], 0.025, wingCream),
+  wingLine(tip, wingForewingTip, [0.84, -0.035], [0.97, 0.02], [0.92, 0.17], 0.03, wingCream),
+  wingLine(tip, wingForewingTip, [0.881, 0.118], [0.721, 0.238], [0.561, 0.358], 0.032, boneTrim),
+  wingLine(tip, wingForewingTip, [0.92, 0.17], [0.766, 0.298], [0.6, 0.41], 0.032, wingCream),
+  wingRing(tip, wingForewingTip, wingEyespot, 0.07, wingCream),
+  wingRing(tip, wingForewingTip, wingEyespot, 0.056, "@webbing"),
+  wingSpot(hind, wingHindwing, [0, 0.12], 0.25, wingCream, 0.12),
+  wingLine(hind, wingHindwing, [0.4, 0.28], [0.43, 0.5], [0.24, 0.535], 0.032, boneTrim),
+  wingLine(hind, wingHindwing, [0.46, 0.27], [0.49, 0.53], [0.25, 0.6], 0.03, wingCream),
+  wingSpot(hind, wingHindwing, [0.215, 0.73], 0.05, wingCream, 0.01)
+]
+
+// The yoke the wings root in: a soft cream mound over her shoulder blades that covers both roots, folded or open, and
+// from the side runs on into the folded mantle's taper.
+template wingYoke() {
+  shape Superellipsoid "wing-yoke" {
+    id: 370
+    position [0, 1.29, 0.125]
+    scale [0.21, 0.13, 0.065]
+    material: 31
+    parent: "torso"
+    exponent: 2.4
+  }
+}
+
+let wingMembranePaints = concat(
+  wingPaints(1),
+  wingPaints(-1),
+  [{ parent: "wing-yoke", type: "Sphere", position [0, 0, 0], scale [0.3, 0.3, 0.3], color: wingCream }]
 )
 
 prototypes {
-  // Her night clothes: the colours of nightColours over her whole body, a bone stripe down each limb's outer side, and a
-  // lavender scarf round her neck with a tail trailing down her back in two lengths.
+  // Her night clothes: the colours of nightColours over her whole body, a bone stripe down each limb's outer side, a
+  // lavender scarf round her neck with a tail trailing down her back in two lengths, and the hood.
   prototype "undermoon-night" {
     attachesTo: "moth-pilot"
     document {
@@ -260,6 +475,7 @@ prototypes {
       paletteAttach [
         { slot: 17, paints: sleeveStripes }
         { slot: 1, paints: trouserStripes }
+        { slot: 27, define { color: hoodBone, roughness: 0.85, specular: 0.03, sheen: 0.35 } }
       ]
 
       shape Superellipsoid "scarf" {
@@ -291,6 +507,8 @@ prototypes {
         length: 0.2,
         lag: 1.7
       )
+
+      hood()
     }
   }
 
@@ -346,16 +564,18 @@ prototypes {
     }
   }
 
-  // The wing-mantle, worn while the register `mantle` holds 1: two wings folded down her back as a short cape with a
-  // scalloped hem and a pair of tails, and, while she glides (`gliding`), opened behind her. The `wing-open` driver reads
-  // the glide's register through the underdamped `wing-open` row (moth.puck), so the wings snap open past their pose and
-  // settle; `wing-flutter` moves them slowly while open.
+  // The wing-mantle, worn while the register `mantle` holds 1: the two wings folded down her back as a short mantle under a
+  // cream yoke, and, while she glides (`gliding`), raised behind her. The `wing-open` driver reads the glide's register
+  // through the underdamped `wing-open` row (moth.puck), so the wings snap open a little past their pose and settle;
+  // `wing-unfold` reads it through the critically damped `wing-unfold` row, so the folds open flat without passing it;
+  // `wing-flutter` beats them slowly while open. The amber of each eyespot glows faintly on slot 28.
   prototype "undermoon-wings" {
     attachesTo: "moth-pilot"
     document {
       schema: "puck.creation.v2"
       name: "undermoon-wings"
       paletteAttach [
+        { slot: 28, define { color: "@brass", roughness: 0.4, specular: 0.04, emissive: 220 } }
         {
           slot: 31
           define { color: "@lavender", roughness: 0.55, specular: 0.05, sheen: 0.3 }
@@ -363,8 +583,9 @@ prototypes {
         }
       ]
 
-      wingPanels(1)
-      wingPanels(-1)
+      wingYoke()
+      wing(1)
+      wing(-1)
 
       drivers [
         {
@@ -372,6 +593,15 @@ prototypes {
           cadence: 1
           signal: "state.bodyState.gliding"
           dynamics: "wing-open"
+          blendInSeconds: 0
+          blendOutSeconds: 0
+          when ["always"]
+        }
+        {
+          name: "wing-unfold"
+          cadence: 1
+          signal: "state.bodyState.gliding"
+          dynamics: "wing-unfold"
           blendInSeconds: 0
           blendOutSeconds: 0
           when ["always"]

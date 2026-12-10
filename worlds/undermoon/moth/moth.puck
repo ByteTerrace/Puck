@@ -96,7 +96,14 @@ dynamics [
     f: 4
     name: "wing-open"
     r: 0
-    zeta: 0.45
+    zeta: 0.6
+  }
+  // Their folds opening flat: as quick, and critically damped, so a fold never bends past flat.
+  {
+    f: 5
+    name: "wing-unfold"
+    r: 0
+    zeta: 1
   }
 ]
 
