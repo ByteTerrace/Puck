@@ -146,8 +146,9 @@ function shoreChannelCut(i) = let last = (length(shoreChannelCourse) - 1) in
 let ahead = (shoreChannelCourse[minimum((i + 1), last)] - shoreChannelCourse[maximum((i - 1), 0)]) in
 {
   label: $"channel-{i}"
-  position: (shoreChannelCourse[i] + [0, 1.1, 0])
-  half [(3 + (0.7 * sine(((i * 0.9) * 1rad)))), 1.25, 4.6]
+  // The cut's middle stands well over the pan, so only its lower bowl bites and the banks shelve into the bed.
+  position: (shoreChannelCourse[i] + [0, 2.2, 0])
+  half [(3.3 + (0.77 * sine(((i * 0.9) * 1rad)))), 2.2, 4.6]
   rotation: rotate([0, 1, 0], (arcTangent2(ahead[0], ahead[2]) * 1rad))
 }
 let shoreChannel = map(filter(range(0, length(shoreChannelCourse)), i => not shoreAtFord(i)), i => shoreChannelCut(i))
@@ -180,7 +181,7 @@ let shoreRampSlabs = map(shoreRamps, ramp => shoreRampSlab(ramp))
 // The rock: basalt columns that stand out of every headland's scarp, and stacks that stand alone on the flats. A headland's
 // outcrops are blocks set round its edge, each seeded by its place: some low in the scarp's face, some standing over
 // the cap as tors. None stands in a ramp's mouth.
-let shoreOutcropsEach = 18
+let shoreOutcropsEach = 9
 function shoreUnit(seed, i) = floorModulo(hash(seed, i), 1000) / 1000
 function shoreEdgePoint(land, t) = let c = cosine(t * 1rad) in
 let s = sine(t * 1rad) in
@@ -213,6 +214,7 @@ let height = (0.9 + (1.5 * tall * tall)) in
 {
   label: $"{land.label}-rock-{i}"
   land: land.label
+  group: (k + 1)
   at: p
   position [p[0], (land.top - height + 0.35 + (1.1 * tall * tall)), p[1]]
   half [(1.1 + (1.3 * shoreUnit(seed, 3))), height, (0.9 + (1.1 * shoreUnit(seed, 4)))]
@@ -228,6 +230,34 @@ let shoreOutcrops = filter(
   ),
   rock => not (shoreNearRamp(rock.at) or shoreInsideAnother(rock))
 )
+// The colonnade: every scarp is faced with standing columns, a metre and a half across and shoulder to shoulder round
+// the headland's outline, each seeded by its place. Most stop a little short of the cap, so the rim steps down to it
+// like organ pipes; a few stand over it as a parapet. Each runs from under the pan to its own top.
+let shoreColumnsEach = 56
+let shoreColumnRoot = 1.6
+function shoreColumn(land, k, i) = let seed = (k * 977) + i in
+let t = ((i + (0.5 * shoreUnit(seed, 11))) * 2 * pi / shoreColumnsEach) in
+let p = shoreEdgePoint(land, t) in
+let radius = (0.72 + (0.5 * shoreUnit(seed, 12))) in
+let top = (land.top + (1.5 * shoreUnit(seed, 13) * shoreUnit(seed, 14)) - 0.5) in
+{
+  label: $"{land.label}-column-{i}"
+  land: land.label
+  group: (k + 1)
+  at: p
+  position [p[0], ((top - shoreColumnRoot) / 2), p[1]]
+  half [radius, ((top + shoreColumnRoot) / 2), radius]
+  rotation: compose(rotate([0, 1, 0], (60 * shoreUnit(seed, 15))), rotate([0, 0, 1], ((5 * shoreUnit(seed, 16)) - 2.5)))
+}
+let shoreColumns = filter(
+  flatMap(
+    range(0, length(shoreHeadlands)),
+    k => map(range(0, shoreColumnsEach), i => shoreColumn(shoreHeadlands[k], k, i))
+  ),
+  rock => not (shoreNearRamp(rock.at) or shoreInsideAnother(rock))
+)
+// Every mass of rock that stands on a headland's edge: the tors and the colonnade.
+let shoreRocks = concat(shoreOutcrops, shoreColumns)
 // The stacks: where each stands on the flats, how tall and how thick.
 let shoreStacks = [
   { label: "stack-1", at [-8, -30], height: 4.2, girth: 1.9, lean: 0.4 }
@@ -400,7 +430,7 @@ filter(
     ) < reach)
 )
 let shoreOutcropCells = distinct(
-  flatMap(shoreOutcrops, rock => map(shoreOutcropCellsOf(rock), at => (at[1] * shoreCells) + at[0]))
+  flatMap(shoreRocks, rock => map(shoreOutcropCellsOf(rock), at => (at[1] * shoreCells) + at[0]))
 )
 
 // ---- The ground's paint ----
@@ -613,11 +643,12 @@ template shorePrototypes(gauge = "tideWater") {
       for pool in shorePools {
         shape Superellipsoid $"{pool.label}" {
           blend: Subtraction
-          smooth: 0.4
+          smooth: 0.7
           material: 0
           exponent: 2
-          position [pool.at[0], 0.15, pool.at[1]]
-          scale [pool.radii[0], 1.05, pool.radii[1]]
+          // A bowl, not a hole: the cut's middle stands over the pan and only its lower cap bites, 0.8 m deep.
+          position [pool.at[0], 1.6, pool.at[1]]
+          scale [pool.radii[0] * 1.25, 2.4, pool.radii[1] * 1.25]
         }
       }
     }
@@ -637,9 +668,11 @@ template shorePrototypes(gauge = "tideWater") {
       }
       // Every mass of rock is a six-sided column stood on end: a prism runs along its own Z, so it is laid back a
       // quarter turn and its half-extents take the block's plan for their section and its height for their length.
-      for rock in shoreOutcrops {
+      for rock in shoreRocks {
         shape Prism $"{rock.label}" {
           material: 0
+          // A headland's rock bakes as one group, not a group a column.
+          group: rock.group
           profile {
             kind: "Polygon"
             sides: 6
@@ -653,6 +686,7 @@ template shorePrototypes(gauge = "tideWater") {
       for stage in shoreStackStages {
         shape Prism $"{stage.label}" {
           material: 0
+          group: 9
           profile {
             kind: "Polygon"
             sides: 6
