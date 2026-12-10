@@ -293,9 +293,13 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             var draw = draws[index];
 
             if (!draw.IsStatic) { continue; }
-            statics++;
 
             var key = GeometryKey.Of(error: traceError, mesh: draw.Mesh);
+
+            // A traced level that holds no triangle occludes nothing and has no hierarchy to build: its draw is not in
+            // the scene. The instance loop below leaves out the same draws.
+            if (key.TriangleCount(mesh: draw.Mesh) == 0) { continue; }
+            statics++;
 
             if (geometries.ContainsKey(key: key)) { continue; }
             if ((previous is not null) && previous.TryFind(geometry: out var held, key: key)) {
@@ -340,7 +344,11 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
 
                 if (!draw.IsStatic) { continue; }
 
-                var geometry = geometries[GeometryKey.Of(error: traceError, mesh: draw.Mesh)];
+                var key = GeometryKey.Of(error: traceError, mesh: draw.Mesh);
+
+                if (key.TriangleCount(mesh: draw.Mesh) == 0) { continue; }
+
+                var geometry = geometries[key];
 
                 if (Instance.TryCreate(draw: in draw, geometry: geometry, instance: out var instance)) {
                     content.Instances[content.InstanceCount++] = instance;
@@ -771,6 +779,9 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             }
             return new(Level: 0, Source: source);
         }
+
+        // The triangles of the keyed level of `mesh`, the mesh the key was made of.
+        public int TriangleCount(SdfMesh mesh) => ((Level == 0) ? mesh.TriangleCount : mesh.Levels[(Level - 1)].TriangleCount);
 
         // A mesh is one by reference: the record's value equality would compare its storage's views field by field.
         public bool Equals(GeometryKey other) => (ReferenceEquals(objA: Source, objB: other.Source) && (Level == other.Level));
