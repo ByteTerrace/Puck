@@ -38,6 +38,8 @@ A creation's `volumes` are any number of bounded media: emissive `flow` media an
 
 Every placement's and body's volumes are candidates for one frame's volume table of `SdfProgramBuilder.MaxVolumes` entries (`SdfWorldTables.HeldVolumesOf`). A volume whose `intensityLane` reads zero or below takes no entry, so smoke gated by damage and a flash gated by firing cost nothing until they show. When more are live than the table holds, it keeps the ones the views see nearest, a holder ranked as though nearer (`SdfMeshDemand.HeldShare`) so a crowd does not trade entries frame by frame, and the rest are not drawn. `world.budget` prints `volumes held/entries (idle, dropped)`.
 
+A flow runs from its box's +Y face toward −Y (`SdfVolume`): turn the box so −Y points where the flame or smoke goes, and put its centre half the `axis` out from the mouth. A flow turned the other way runs back into the part it leaves and shows nothing.
+
 | Field | Admitted | When absent |
 |---|---|---|
 | `kind` | `"flow"` or `"cloud"` | required |

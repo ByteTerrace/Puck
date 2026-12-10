@@ -186,32 +186,41 @@ function tideUnitSmoke(at, seed, width = 0.07) = {
     { density: 1, color: "#8B847D" }
   ]
 }
+// The colours of each court's flash, from its thin edge to its core.
+let tideUnitFlashRamp = [
+  { density: 0, color: "#A8401C" }
+  { density: 0.5, color: "#F28A3A" }
+  { density: 1, color: "#FFE6A8" }
+]
+let tideUnitFoeFlashRamp = [
+  { density: 0, color: "#1C5FA8" }
+  { density: 0.5, color: "#3AD2F2" }
+  { density: 1, color: "#D2FCFF" }
+]
 // A gun's flash out of its muzzle, riding the gun's root shape `parent`: `at` is the muzzle's place from that root's
-// middle. The work lane lights it for the few ticks the unit fires.
-function tideUnitFlash(parent, at, seed) = {
+// middle, and `size` scales the flash for a heavier gun. A flow runs toward its box's -Y, so the box is turned to
+// point that along the barrel (-Z) and set half its length out from the muzzle. The work lane lights it for the few
+// ticks the unit fires.
+function tideUnitFlash(parent, at, seed, ramp = tideUnitFlashRamp, size = 1) = {
   kind: "flow"
   parent: parent
-  position: at
-  rotation: rotate([1, 0, 0], -90)
-  halfExtent [0.16, 0.2, 0.16]
-  axis: 0.4
-  width: 0.05
-  spread: 2.4
-  fade: 1.6
-  noiseScale: 0.04
-  noiseDepth: 0.5
-  speed: 3
+  position: (at + [0, 0, -0.26 * size])
+  rotation: rotate([1, 0, 0], 90)
+  halfExtent [0.2 * size, 0.26 * size, 0.2 * size]
+  axis: 0.52 * size
+  width: 0.06 * size
+  spread: 1.7
+  fade: 0.9
+  noiseScale: 0.05 * size
+  noiseDepth: 0.35
+  speed: 4
   seed: seed
   steps: 16
-  intensity: 30000
+  intensity: 700000
   extinction: 1
   scatter: 0.1
   intensityLane: tideUnitWorkLane
-  ramp [
-    { density: 0, color: "#A8401C" }
-    { density: 0.5, color: "#F28A3A" }
-    { density: 1, color: "#FFE6A8" }
-  ]
+  ramp: ramp
 }
 
 // The rows a world declares beside these looks: the ease of a cargo's rise and of an aim, the spring a gun's recoil
@@ -617,7 +626,7 @@ let tideUnitLancerDrivers = concat(
 )
 let tideUnitLancerVolumes = [
   tideUnitSmoke([0, 1.5, 0.2], 7131)
-  tideUnitFlash("lance", [0, 0, -0.62], 7133)
+  tideUnitFlash("lance", [0, 0, -0.6], 7133)
 ]
 
 // ---- The second court's lancer ----
@@ -755,7 +764,7 @@ template tideUnitFoeLancerShapes() {
 }
 let tideUnitFoeLancerVolumes = [
   tideUnitSmoke([0, 1.2, 0.1], 7135)
-  tideUnitFlash("lance", [0, 0, -0.46], 7137)
+  tideUnitFlash("lance", [0, 0, -0.44], 7137, ramp: tideUnitFoeFlashRamp, size: 1.2)
 ]
 
 // ---- The Survey's bulwark ----
@@ -904,7 +913,7 @@ let tideUnitBulwarkDrivers = concat(
 )
 let tideUnitBulwarkVolumes = [
   tideUnitSmoke([0.2, 1.6, 0.4], 7141, width: 0.09)
-  tideUnitFlash("guns", [0, 0, -0.74], 7143)
+  tideUnitFlash("guns", [0, 0, -0.71], 7143, size: 1.5)
 ]
 
 // ---- The second court's bulwark ----
@@ -1047,7 +1056,7 @@ template tideUnitFoeBulwarkShapes() {
 let tideUnitFoeBulwarkDrivers = [tideUnitPickedDriver, tideUnitAimDriver, tideUnitRecoilDriver, tideUnitIdleDriver]
 let tideUnitFoeBulwarkVolumes = [
   tideUnitSmoke([0.2, 1, 0.3], 7145, width: 0.09)
-  tideUnitFlash("guns", [0, 0, -0.76], 7147)
+  tideUnitFlash("guns", [0, 0, -0.73], 7147, ramp: tideUnitFoeFlashRamp, size: 1.8)
 ]
 
 // ---- The Survey's gleaner ----
@@ -1541,7 +1550,7 @@ let tideUnitKiteDrivers = [
 ]
 let tideUnitKiteVolumes = [
   tideUnitSmoke([0, 0.4, 0.3], 7151, width: 0.06)
-  tideUnitFlash("guns", [0, 0, -0.4], 7153)
+  tideUnitFlash("guns", [0, 0, -0.37], 7153, size: 0.8)
 ]
 
 // ---- The second court's kite ----
@@ -1670,7 +1679,8 @@ template tideUnitFoeKiteShapes() {
 }
 let tideUnitFoeKiteVolumes = [
   tideUnitSmoke([0, 0.4, 0.3], 7155, width: 0.06)
-  tideUnitFlash("guns", [0, 0, -0.38], 7157)
+  tideUnitFlash("guns", [-0.22, 0, -0.35], 7157, ramp: tideUnitFoeFlashRamp, size: 0.7)
+  tideUnitFlash("guns", [0.22, 0, -0.35], 7159, ramp: tideUnitFoeFlashRamp, size: 0.7)
 ]
 
 // ---- The wreck ----
