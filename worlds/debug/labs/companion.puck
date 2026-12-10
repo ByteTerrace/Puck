@@ -78,13 +78,6 @@ spawnPoints [
 interText()
 labFloor(halfX: 40, halfZ: 56)
 
-// The basis's own floor is dropped for the lab's larger one.
-placements {
-  placement "floor" {
-    $drop: true
-  }
-}
-
 // ---- The companions ----
 
 companionDesign(population: companionLabCapacity, interests: companionLabInterests)

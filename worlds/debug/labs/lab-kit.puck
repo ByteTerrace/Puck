@@ -43,15 +43,16 @@ rule template reportDigits(row, value, places) {
 let decimalPlaces = map(range(0, 10), p => reduce(range(0, p), 1, (power, i) => power * 10))
 
 // A studio floor: a slab `halfX` by `halfZ` metres either way with its top at y 0, a warm neutral grey that judges
-// light and colour without tinting them.
+// light and colour without tinting them. It is the stage's floor by id (the placement and prototype `floor`, its box
+// `ground`), so a lab on the stage (stage.puck) refines that floor rather than standing a second slab in its plane.
 template labFloor(halfX, halfZ, color = "#A9A59D") {
   floorSlab(
-    "lab-floor",
+    "floor",
     halfX,
     halfZ,
     thickness: 0.25,
     material: { color: color, roughness: 0.7, specular: 0.04 },
-    shape: "slab"
+    shape: "ground"
   )
 }
 

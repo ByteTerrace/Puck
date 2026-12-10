@@ -50,12 +50,6 @@ bodies {
 
 labFloor(halfX: 48, halfZ: 30)
 
-placements {
-  placement "floor" {
-    $drop: true
-  }
-}
-
 // Where the walker's courses begin: their shared foot line, 4 m north of the hero spawn.
 let physicsCourseAt = [0, 0, -4]
 let physicsStepHeights = [0.1, 0.2, 0.3, 0.35, 0.4, 0.5]
