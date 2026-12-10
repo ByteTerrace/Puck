@@ -1763,10 +1763,11 @@ template tideUnitFoeKiteShapes() {
       material: tideUnitAccent
       group: 1
       parent: "hull"
-      position [side.sx * 0.51, 0.24, 0.037]
+      position [side.sx * 0.5, 0.24, 0.043]
       rotation: rotate([0, 1, 0], side.sx * tideUnitFoeKiteSweep)
-      scale [0.05, 0.09, 0.56]
-      rounding: 0.03
+      // Proud of the plate by more than a bake cell above and below, so its lip bakes clean.
+      scale [0.055, 0.115, 0.56]
+      rounding: 0.035
     }
     shape Box $"tip-{side.key}" {
       material: tideUnitAccent
