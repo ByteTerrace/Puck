@@ -225,9 +225,19 @@ public sealed class WorldScatterFields {
 }
 /// <summary>A world's scatter generator: each scatter placement compiled once, from which any cell is generated on
 /// demand as a pure function of the definition, the cell and the field values, in Q48.16 with seeded integer hashes, so
-/// the authority and every presentation generate the same instances. <see cref="Of"/> holds one per definition.</summary>
+/// the authority and every presentation generate the same instances. <see cref="Of"/> answers one generator for every
+/// definition whose scatter placements compile from the same inputs at the same indices, so a document that changes
+/// other rows (a deal, a response, a state edit) keeps its generator and the cells generated from it.</summary>
 public sealed class WorldScatterGenerator {
     internal sealed class Entry {
+        // What the entry was compiled from beside its row, which holds it (Entries): the world seed, the creations its
+        // variants show, and the row's frame and ground below. An entry stands for a definition that gives all of them
+        // again (StandsFor).
+        public required ulong WorldSeed;
+        public required WorldPrototype[] Creations;
+        // The generator the entry was last compiled into, which answers for any definition that gives every one of its
+        // entries again.
+        public WorldScatterGenerator? Owner;
         public required WorldPlacement Placement;
         public required WorldPlacementScatter Scatter;
         public required CompiledPlacementFrame Frame;
@@ -259,7 +269,21 @@ public sealed class WorldScatterGenerator {
         public required string? StateTable;
         public bool Planar => (Scatter.Domain == WorldScatterDomainKind.Planar);
         public bool Radial => (Scatter.Domain == WorldScatterDomainKind.Radial);
+
+        // Whether compiling the entry's row in a definition would read what this entry was compiled from: the frame
+        // by value, the creations and the ground by identity (a ground is one evaluator per set of target stamps,
+        // WorldPlacementStamp.GroundOf). Everything else an entry holds comes from its row.
+        public bool StandsFor(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, ulong worldSeed) {
+            if ((WorldSeed != worldSeed) || (FrameOf(definition: definition, frames: frames, placement: Placement) != Frame)) { return false; }
+            for (var variant = 0; (variant < Variants.Length); variant++) {
+                if (!ReferenceEquals(objA: WorldDefinitionRows.FindCreation(creations: definition.Creations, id: Variants[variant].PrototypeId), objB: Creations[variant])) { return false; }
+            }
+            return ReferenceEquals(objA: ((Placement.Surface is not null) ? WorldPlacementStamp.GroundOf(definition: definition, placement: Placement) : null), objB: Ground);
+        }
     }
+
+    private static CompiledPlacementFrame FrameOf(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, WorldPlacement placement) =>
+        (frames.TryGetValue(key: placement.Id, value: out var compiled) ? compiled : WorldPlacementStamp.ResolveFrame(definition: definition, row: placement));
 
     private static readonly WorldDocumentDerivedTable<WorldScatterGenerator> Generators = new();
     private static readonly FixedQ4816 RadiansToDegrees = FixedQ4816.FromDouble(value: (180.0 / Math.PI));
@@ -270,30 +294,61 @@ public sealed class WorldScatterGenerator {
     // instance stays inside the placement's reach: a scale factor of sixteen, and one cell in each axis.
     private static readonly FixedQ4816 UnboundedScaleCap = FixedQ4816.FromInteger(value: 16L);
 
+    // Each scatter row's compiled entry, held against the row for as long as the rest of what it was compiled from
+    // stands (Entry.StandsFor): a placement row is replaced, never changed in place, so a document that shares the
+    // row with another shares its entry.
+    private static readonly CodeDerivedTable<WorldPlacement, Entry> Entries = new();
+
+    // The entries by placement index, one past the last scatter placement long.
     private readonly Entry?[] m_entries;
     private readonly int[] m_placements;
 
-    private WorldScatterGenerator(WorldDefinition definition) {
-        var placements = definition.Placements;
-        var frames = definition.PlacementFrames;
-        var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
-        var indices = new List<int>();
-
-        m_entries = new Entry?[placements.Count];
-        for (var index = 0; (index < placements.Count); index++) {
-            if (placements[index] is not { Scatter: not null } placement) { continue; }
-            m_entries[index] = Compile(definition: definition, frames: frames, placement: placement, worldSeed: worldSeed);
-            indices.Add(item: index);
-        }
-        m_placements = [.. indices];
+    private WorldScatterGenerator(Entry?[] entries, int[] placements) {
+        m_entries = entries;
+        m_placements = placements;
     }
 
-    /// <summary>Returns a definition's generator, compiled once per definition.</summary>
+    // The generator of a definition's scatter rows: the one their entries already make up when every entry stands
+    // and is its own at the same index, since a cell's key names its placement by index; otherwise a new one over the
+    // entries that stand and the rows compiled now.
+    private static WorldScatterGenerator Derive(WorldDefinition definition) {
+        var placements = definition.Placements;
+        var inputs = (Definition: definition, Frames: definition.PlacementFrames, WorldSeed: (definition.Generation?.WorldSeed ?? 0UL));
+        var indices = new List<int>();
+        var entries = new List<Entry>();
+
+        for (var index = 0; (index < placements.Count); index++) {
+            if (placements[index] is not { Scatter: not null } placement) { continue; }
+            indices.Add(item: index);
+            entries.Add(item: Entries.GetValue(key: placement, state: inputs,
+                derive: static (row, inputs) => Compile(definition: inputs.Definition, frames: inputs.Frames, placement: row, worldSeed: inputs.WorldSeed),
+                holds: static (held, row, inputs) => held.StandsFor(definition: inputs.Definition, frames: inputs.Frames, worldSeed: inputs.WorldSeed)));
+        }
+        if ((entries.Count > 0) && (Volatile.Read(location: ref entries[0].Owner) is { } owner) && owner.Holds(entries: entries, indices: indices)) { return owner; }
+        var byIndex = new Entry?[((indices.Count == 0) ? 0 : (indices[^1] + 1))];
+
+        for (var at = 0; (at < indices.Count); at++) { byIndex[indices[at]] = entries[at]; }
+        var generator = new WorldScatterGenerator(entries: byIndex, placements: [.. indices]);
+
+        foreach (var entry in entries) { Volatile.Write(location: ref entry.Owner, value: generator); }
+        return generator;
+    }
+    private bool Holds(List<Entry> entries, List<int> indices) {
+        if (m_placements.Length != indices.Count) { return false; }
+        for (var at = 0; (at < m_placements.Length); at++) {
+            if ((m_placements[at] != indices[at]) || !ReferenceEquals(objA: m_entries[indices[at]], objB: entries[at])) { return false; }
+        }
+        return true;
+    }
+
+    /// <summary>Returns a definition's generator: the one already made for any definition whose scatter rows, with
+    /// their frames, creations, grounds and world seed, are the same at the same indices, otherwise one compiled from
+    /// the definition.</summary>
     /// <param name="definition">The world definition.</param>
     /// <returns>The generator.</returns>
     public static WorldScatterGenerator Of(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
-        return Generators.GetValue(definition: definition, derive: static d => new WorldScatterGenerator(definition: d));
+        return Generators.GetValue(definition: definition, derive: static d => Derive(definition: d));
     }
     /// <summary>Returns whether a definition declares any scatter placement, without compiling a generator.</summary>
     /// <param name="definition">The world definition.</param>
@@ -672,7 +727,7 @@ public sealed class WorldScatterGenerator {
     }
     private static Entry Compile(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, WorldPlacement placement, ulong worldSeed) {
         var scatter = placement.Scatter!;
-        var frame = (frames.TryGetValue(key: placement.Id, value: out var compiled) ? compiled : WorldPlacementStamp.ResolveFrame(definition: definition, row: placement));
+        var frame = FrameOf(definition: definition, frames: frames, placement: placement);
         var salt = ProbeHash.Create();
 
         salt.Add(value: worldSeed);
@@ -680,6 +735,7 @@ public sealed class WorldScatterGenerator {
         salt.Add(value: scatter.Seed);
         var program = ((scatter.Program is { } definitionProgram) ? SdfSpatialProgram.Of(definition: definitionProgram) : null);
         WorldScatterPrototypeVariant[] variants = ((scatter.Variants is { Count: > 0 } authored) ? [.. authored] : [new WorldScatterPrototypeVariant(PrototypeId: placement.PrototypeId)]);
+        var creations = new WorldPrototype[variants.Length];
         var radii = new FixedQ4816[variants.Length];
         var minScales = new FixedQ4816[variants.Length];
         var maxScales = new FixedQ4816[variants.Length];
@@ -691,6 +747,7 @@ public sealed class WorldScatterGenerator {
             var creation = (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: variants[i].PrototypeId)
                 ?? throw new InvalidOperationException(message: $"Scatter placement '{placement.Id}' names the missing creation '{variants[i].PrototypeId}'."));
 
+            creations[i] = creation;
             radii[i] = CreationStampEmitter.ContactReach(document: creation.EngineDocument, margin: (placement.Solid?.Margin ?? 0f));
             if (radii[i] == FixedQ4816.MaxValue) { throw new InvalidOperationException(message: $"Scatter placement '{placement.Id}' shows '{variants[i].PrototypeId}', which has no finite bound."); }
             minScales[i] = FixedQ4816.FromDouble(value: variants[i].ScaleMin);
@@ -740,6 +797,7 @@ public sealed class WorldScatterGenerator {
         return new Entry {
             Align = FixedQ4816.FromDouble(value: scatter.AlignToSurface),
             CellSize = cellSize,
+            Creations = creations,
             CurvatureStep = FixedQ4816.FromDouble(value: (scatter.CurvatureStep ?? Math.Clamp(value: (scatter.MinSpacing * 0.25f), min: 0.1f, max: 2f))),
             Domain = domain,
             Frame = frame,
@@ -765,6 +823,7 @@ public sealed class WorldScatterGenerator {
             VariantRadii = radii,
             Variants = variants,
             Travel = travel,
+            WorldSeed = worldSeed,
             YawRange = FixedQ4816.FromDegrees(degrees: scatter.RandomYaw),
         };
     }

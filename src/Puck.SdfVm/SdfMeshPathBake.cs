@@ -2211,6 +2211,10 @@ public sealed partial class SdfMeshPathBake {
         m_prepared = null;
         m_restarts++;
         m_restartGroups += m_groups.Count;
+        Span<long> marks = stackalloc long[(RestartSteps.Length + 1)];
+
+        marks[0] = restarted;
+        marks[1] = Stopwatch.GetTimestamp();
 
         // A program rebuilt with a group's instructions unchanged keeps that group, its bake and any lattice in flight; only
         // a group whose geometry moved bakes again (Place).
@@ -2225,6 +2229,7 @@ public sealed partial class SdfMeshPathBake {
         for (var index = 0; (index < m_groups.Count); index++) {
             _ = Place(group: m_groups[index], identity: identity.Value, index: index, leaders: leaders, old: previous.Of(group: m_groups[index], planned: shapes), started: ref started);
         }
+        marks[2] = Stopwatch.GetTimestamp();
         // A previous group this program does not keep is retired: its queued work is dropped (TakeWork).
         var planned = new HashSet<Group>(collection: m_groups, comparer: ReferenceEqualityComparer.Instance);
 
@@ -2234,12 +2239,22 @@ public sealed partial class SdfMeshPathBake {
         ForgetRungKeys(shapes: shapes);
         ListReaders();
         ListKeepers();
+        marks[3] = Stopwatch.GetTimestamp();
         BeginOrphans(indices: null, started: ref started);
         m_firstDetailsOwed = m_groups.Count(predicate: static group => group.FirstDetailOwed);
+        marks[4] = Stopwatch.GetTimestamp();
         Prioritize(whole: true);
+        marks[5] = Stopwatch.GetTimestamp();
         BeginAccounts(cause: "program", fresh: true, instances: program.Instances.Count, restarted: restarted, started: started);
+        marks[6] = Stopwatch.GetTimestamp();
         m_restartMilliseconds = Stopwatch.GetElapsedTime(startingTimestamp: restarted).TotalMilliseconds;
+        Puck.Abstractions.LongSteps.Note(marks: marks, steps: RestartSteps, source: "Puck.SdfVm", tag: ((plan is null) ? "[sdf.bake] long restart planned whole" : "[sdf.bake] long restart"), countName: "groups", count: m_groups.Count);
     }
+
+    // The steps a long restart's diagnostic line names, in the order Restart runs them: planning the program's groups
+    // (the whole plan, or the groups a plan made ahead cannot keep), placing each over what its shape held, retiring and
+    // listing, starting the groups nothing leads, ranking them, and opening the accounts.
+    private static readonly string[] RestartSteps = ["plan", "place", "list", "orphans", "prioritize", "accounts"];
     // Starts each successor whose group has landed in that group's place (Revisit): the landed mesh draws until the
     // successor's lands.
     private void Promote(SdfFrame frame) {
@@ -4353,9 +4368,9 @@ public sealed partial class SdfMeshPathBake {
         // Invariant: every mesh the group draws or keeps (its product, the mesh it shows while a product lands ahead, its
         // kept floor) names the group's own materials, place for place, at the offset its numbering shifts to the group's
         // material order (SdfMeshNumbering.ShiftTo), and that offset is defined. The setter numbers a product in the
-        // group's own order; the only doors that take a mesh numbered in another order (TryStandIn, TryAdopt) or move the
-        // order under the meshes (TryShift, Renumber) check the shift first and refuse, or hand the draws over, where it is
-        // not defined. The dresser draws each mesh at its offset (FrameAccess.MaterialOf, FloorMaterialOf), so a stand-in
+        // group's own order; the only doors that take a mesh numbered in another order (TryStandIn, TryAdopt, KeepFloorOf)
+        // or move the order under the meshes (TryShift, Renumber) check the shift first and refuse, hand the draws over, or
+        // take a renumbered copy, where it is not defined. The dresser draws each mesh at its offset (FrameAccess.MaterialOf, FloorMaterialOf), so a stand-in
         // draws a predecessor's mesh through the predecessor's own materials, never through the new program's ids
         // misread.
         //
@@ -4895,26 +4910,34 @@ public sealed partial class SdfMeshPathBake {
         public SdfMesh? JudgedAgainst => OwnProduct;
 
         // Keeps the floor of the group this one replaces: that group's own product at or past its floor tier, or the
-        // floor it kept, with its shape, its tier and its verdict, in this group's material ids (FloorIn). A group planned
-        // at or past its floor tier keeps none, since its product is its floor. Takes a claim of its own.
+        // floor it kept, with its shape, its tier and its verdict. A floor whose ids shift onto this group's, every place
+        // alike (a palette registered before them came or went), is kept as it stands and drawn and traced at that offset
+        // (FloorNumbering), as an adopted product is (TryAdopt); only one whose ids moved apart is taken from the library
+        // in this group's ids (FloorIn). A group planned at or past its floor tier keeps none, since its product is its
+        // floor. Takes a claim of its own.
         public void KeepFloorOf(Group old) {
             if (AtFloor) { return; }
 
             var atFloor = old.AtFloor;
-            var (floor, geometry, shape, tier, carried) = (atFloor ? (old.Mesh, old.Sealed, old.Shape, old.Tier, old.m_meshNumbering.Order) : (old.m_floor, old.FloorGeometry, old.m_floorShape, old.KeptFloorTier, old.m_floorMaterials));
+            var (floor, geometry, shape, tier, numbering) = (atFloor ? (old.Mesh, old.Sealed, old.Shape, old.Tier, old.m_meshNumbering) : (old.m_floor, old.FloorGeometry, old.m_floorShape, old.KeptFloorTier, old.FloorNumbering));
 
             if ((floor is null) || ReferenceEquals(objA: floor, objB: m_floor)) { return; }
             KeptFloorTier = tier;
             m_floorShape = shape;
             FloorVerdict = (atFloor ? new TraceVerdict() : old.FloorVerdict);
-            SetFloor(floor: FloorIn(carried: carried, floor: floor, geometry: geometry, wanted: MaterialOrder), geometry: geometry);
+            if (numbering.ShiftTo(to: MaterialOrder) is not null) {
+                SetFloor(floor: floor.Acquire(), geometry: geometry, order: numbering.Order);
+            } else {
+                SetFloor(floor: FloorIn(carried: numbering.Order, floor: floor, geometry: geometry, wanted: MaterialOrder), geometry: geometry);
+            }
         }
-        // The one door a kept floor changes through: takes the claim on the floor (in the group's own material ids, or
-        // null for none), lets the one it replaces go, and tells the bake.
-        private void SetFloor(SdfMesh? floor, SdfMeshGeometry? geometry) {
+        // The one door a kept floor changes through: takes the claim on the floor, lets the one it replaces go, and tells
+        // the bake. The floor's triangles carry the ids of `order`, which shift onto the group's own; null for the
+        // group's own order, and for no floor.
+        private void SetFloor(SdfMesh? floor, SdfMeshGeometry? geometry, int[]? order = null) {
             m_floor?.Release();
             m_floor = floor;
-            m_floorMaterials = MaterialOrder;
+            m_floorMaterials = (order ?? MaterialOrder);
             FloorGeometry = ((floor is null) ? null : geometry);
             if (Owner is not { } owner) { return; }
             owner.m_floorRevision++;

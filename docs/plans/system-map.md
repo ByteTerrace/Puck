@@ -241,7 +241,10 @@ list what looked like a duplicate and is not worth merging.
   - **Scatter.** Scatter cells are a pure function of the definition, the cell
     and the field values (`WorldScatterGenerator`). They are kept once in the
     process for the authority and every presentation (`WorldScatterStore`), and
-    streamed around viewers (`WorldScatterView`). Each copy's variant, scale,
+    streamed around viewers (`WorldScatterView`). A document that changes other
+    rows keeps its generator and its cells: each scatter row's compiled entry
+    is held against the row, and one generator answers every definition whose
+    entries stand at the same indices (`WorldScatterGenerator.Of`). Each copy's variant, scale,
     tilt and yaw are drawn from its id unless the placement's program writes
     them (`WorldScatterGenerator.TryBuild`).
   - **Thinning.** Each camera view sizes the copies it draws by their distance

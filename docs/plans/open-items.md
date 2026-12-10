@@ -327,21 +327,34 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   verdict; it wants a route. Settled and quiet, `world.gpu-timing` gives
   views 4.7 to 7.4 ms (probes 1.2, reflections 1.0 to 1.2, filter 1.4),
   surface 3.5 to 3.8, resolve 1.6, mesh 1.2 and composite 0.7.
-- **A fight stalls the frame.** While one court's push meets the other, the
-  same reading is 23 ms on average with a 99th percentile of 110 to 135 ms:
-  30 to 45 missed refreshes and 60 to 80 collections pausing 0.5 to 0.7 s in
-  600 frames. The worst frames spend 120 to 150 ms of the frame thread in
-  `HostFrameWorkPart.Capture` (`SdfWorldResidency.BeginCapturePacking`, the
-  composition's `PrepareCapture`), with 10 to 40 ms more in pack and pump
-  and 3 MB allocated on the thread, against 0.3 ms for a quiet capture.
-  `sdf.instances.frames.rebuild` counts 63 frames that staged every instance
-  row for a rebuilt program (`SdfMeshStagingCause`) by tick 7,000 of
-  `tide.match 7 normal normal`, about 6,700 rows each and 12,000 at the
-  peak. Unverified, and the likely cause: a unit that falls or a structure
-  that rises changes the slot layout, the composition's program is built
-  again inside the capture and every row is staged again, where one body's
-  change of look should cost one body's rows. Split the capture's time
-  between the build and the staging before fixing either.
+- **A change of the program stalls the frame.** A structure that rises or
+  falls in Ambertide switches its body's look (`tideDownRig`'s selector,
+  `worlds/ambertide/rules.puck`), the stamp pool admits or releases that
+  look's form (`WorldCreationInstances.ReconcileBodies`), every slot and
+  instance after it moves, and the composition builds its program again: 76
+  times by tick 11,700 of `tide.match 7 normal normal`. Each costs the frame
+  thread 50 to 95 ms on the Steam Machine (quiet lease, 1920×1080, windowed
+  Vulkan, the authority in process): about 40 ms in the `pump` part of
+  `host.frames` that no long-step line names, 22 ms staging every instance
+  row in each of two frames (`[sdf.pack] long meshes` with 22,000 then
+  11,000 records changed; `sdf.instances.dress.topology-builds.free-share`
+  counts 80), 11 ms in the capture (the emit 5 to 15, the bake's `Restart`
+  10 to 23) and a collection of 9 to 14 ms over 10 to 13 MB allocated in
+  the frame. Windows with a fight in them read a 99th percentile of 25 to
+  84 ms, a worst frame of 80 to 95 ms and 3 to 19 missed refreshes in 600
+  frames; windows without one read 24 to 26 ms and at most one.
+  A group's binding is positional (`SdfMeshBakeGroup.SameBinding` compares
+  the slot and the instance indices), so one form coming or going hands
+  every group after it to a new group object (`SdfMeshPathBake.Place`,
+  `Group.TryAdopt`), and the dresser frees its rows and binds them again.
+  Two fixes are open. A selector cannot keep the look it replaces resident:
+  `WorldRowSelector.Resident` names looks resident beside each other, not
+  "the look this body wore", so Ambertide's `resident ["tide-none"]` keeps
+  nothing and each rise and fall is a change of the program. And a binding
+  does not survive a neighbour's change: a freed pool entry gives its slots
+  back (`WorldCreationInstances.RootSlotOffset`), and a finished group whose
+  geometry stands is adopted into a new group rather than rebound. Name the
+  pump's 40 ms before either.
 - **A walker beside relieved rock.** A body apart from every piece of a
   field collider is proved clear without a solve (`FixedFieldPartition`), and
   Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a
