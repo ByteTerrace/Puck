@@ -715,30 +715,17 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
     }
     // Makes a pair of layers, or answers null while the memory it needs is being made: the decision runs on the frame
-    // thread, which never makes a device memory block, so it defers block creation (GpuMemoryProvisioning.Defer), a layer
-    // or buffer the held blocks have no room for is refused as deferred while the provisioning thread makes its block,
-    // what the pair made so far is freed (CreatePair's scope), and the caller asks again at a later upload. Each such
-    // wait is counted (m_memoryWaits). A refusal that is not a wait goes on to the caller.
-    private Pair? TryCreatePair(int texels, string part) {
-        using var deferral = GpuMemoryProvisioning.Defer();
-
-        try {
-            return CreatePair(texels: texels, part: part);
-        } catch (GpuMemoryRefusedException refusal) when (refusal.Deferred) {
-            m_memoryWaits++;
-            return null;
-        }
-    }
+    // thread, which never makes a device memory block, so a layer or buffer the held blocks have no room for is refused as
+    // deferred while the provisioning thread makes its block (GpuMemoryProvisioning.TryDeferred), what the pair made so far
+    // is freed (CreatePair's scope), and the caller asks again at a later upload. Each wait is counted (m_memoryWaits).
+    private Pair? TryCreatePair(int texels, string part) =>
+        Counted(made: GpuMemoryProvisioning.TryDeferred(state: (Owner: this, Texels: texels, Part: part), create: static state => state.Owner.CreatePair(texels: state.Texels, part: state.Part)));
     // Makes a device-local buffer as TryCreatePair makes a pair: null, counted, while its block is being made.
-    private IGpuBuffer? TryCreateBuffer(GpuObjectName name, ulong sizeBytes) {
-        using var deferral = GpuMemoryProvisioning.Defer();
-
-        try {
-            return m_gpu.BufferFactory.CreateDeviceLocal(name: name, sizeBytes: sizeBytes, usage: GpuBufferUsage.Storage);
-        } catch (GpuMemoryRefusedException refusal) when (refusal.Deferred) {
-            m_memoryWaits++;
-            return null;
-        }
+    private IGpuBuffer? TryCreateBuffer(GpuObjectName name, ulong sizeBytes) =>
+        Counted(made: GpuMemoryProvisioning.TryDeferred(state: (Buffers: m_gpu.BufferFactory, Name: name, Bytes: sizeBytes), create: static state => state.Buffers.CreateDeviceLocal(name: state.Name, sizeBytes: state.Bytes, usage: GpuBufferUsage.Storage)));
+    private T? Counted<T>(T? made) where T : class {
+        if (made is null) { m_memoryWaits++; }
+        return made;
     }
     private Pair CreatePair(int texels, string part) {
         using var scope = new GpuCreationScope();
