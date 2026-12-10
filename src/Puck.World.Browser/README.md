@@ -162,17 +162,18 @@ string CompileSource(string path);                                         // {o
 string ComposeSource(string path);                                         // {ok, composed, diagnostics:[{code, severity, message, path, line, column, length}]}
 string Lsp(string message);                                                // [every JSON-RPC message the server wrote in reply]
 string LspIdle();                                                          // {ran, pending, messages:[publishDiagnostics...]}
-string TableOpen(string json);                                             // {ok, handle, rateHz} | {ok:false, errors[]} | {ok:false, error}
+string TableOpen(string json, string seat);                                // {ok, handle, rateHz} | {ok:false, errors[]} | {ok:false, error}
 string TableStep(string handle, string ticks);                             // {ok, tick, lastWrite:{applied, code, detail}?}
-string TableView(string handle, string principal, string rowsJson);        // {ok, rows:[{name, kind, cells:[{key, value, text, hidden}], hiddenCount}]}
-string TableWrite(string handle, string principal, string row, string key, string value); // {ok, error?}; decided at the next TableStep
+string TableView(string handle, string rowsJson);                          // {ok, rows:[{name, kind, cells:[{key, value, text, hidden}], hiddenCount}]}, as the seat reads them
+string TableWrite(string handle, string row, string key, string value);    // {ok, error?}; as the seat, decided at the next TableStep
 string TableHash(string handle);                                           // {ok, hash, error?}
 string TableClose(string handle);                                          // {ok}
 ```
 
 ## Running a table
 
-`TableOpen` boots a world's authority in the tab over a standalone document
+`TableOpen` boots a world's authority in the tab over a standalone document for
+the one seat the page plays as, whose reads and writes every later call makes
 (`Engine/BrowserTable.cs`): the server's own `WorldServer`, every tick phase
 run serially on the runtime's one thread, with a machine host standing no
 engines and a fresh private draw secret, so a sealed draw is the table's alone.
@@ -183,14 +184,14 @@ disclosure a hosted authority applies; [the web and phone
 plan](../../docs/plans/web-and-phone.md) builds the rest.
 
 - `TableStep` advances the authority by whole ticks at the document's rate.
-- `TableView` reads the named rows as one player (a principal token such as
-  `seat1`) through `WorldStateDisclosure.Compose`: a cell the player may not
-  read is an anonymous back (`hidden`) or absent, as its row's policy says, and
-  a row withheld whole is not returned.
-- `TableWrite` submits one cell write as that player through the server's own
-  submission door, so the player's grants decide it exactly as they decide a
-  remote player's; the next `TableStep` drains it and reports the decision as
-  `lastWrite`. A write to a row the player may not read is refused
+- `TableView` reads the named rows as the seat through
+  `WorldStateDisclosure.Compose`: a cell the seat may not read is an anonymous
+  back (`hidden`) or absent, as its row's policy says, and a row withheld whole
+  is not returned.
+- `TableWrite` submits one cell write as the seat through the server's own
+  submission door, as the seat's console would, so its grants decide it exactly
+  as they decide a remote player's; the next `TableStep` drains it and reports
+  the decision as `lastWrite`. A write to a row the seat may not read is refused
   (`world.mutation.undisclosed`).
 
 ## Authoring `.puck` sources

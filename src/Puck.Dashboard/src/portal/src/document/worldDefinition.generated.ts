@@ -144,6 +144,10 @@ export type WorldDefinition = {
    */
   icons?: WorldIconographySection | null;
   /**
+   * The interface surfaces: retained UI trees a host lays out for each reader.
+   */
+  interface?: WorldInterfaceSection | null;
+  /**
    * The world's state: its rows and cells, body and identity state, lattices, spaces, enums, families, records and pools.
    */
   state?: WorldStateSection | null;
@@ -11261,6 +11265,165 @@ export type WorldInteractionsSection = {
    * The declared interaction rows, in authoring/evaluation order.
    */
   interactions: (WorldInteraction | null)[];
+};
+
+/**
+ * Where a parent places its children along an axis when they leave room over.
+ */
+export type WorldInterfaceAlignment = "Start" | "Center" | "End";
+
+/**
+ * One node of an interface surface's tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.
+ */
+export type WorldInterfaceNode = {
+  /**
+   * The node's id, unique within its surface; a collection's instances add their cell's key.
+   */
+  id: string;
+  /**
+   * What the node is.
+   */
+  kind: WorldInterfaceNodeKind;
+  /**
+   * The node's width, or null to fit its content.
+   */
+  width?: WorldInterfaceSize | null;
+  /**
+   * The node's height, or null to fit its content.
+   */
+  height?: WorldInterfaceSize | null;
+  /**
+   * The room inside the node's edges before its children, in logical units.
+   */
+  padding?: number;
+  /**
+   * The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.
+   */
+  gap?: number;
+  /**
+   * Where the children sit along the main axis when they leave room over.
+   */
+  justify?: WorldInterfaceAlignment;
+  /**
+   * Where each child sits across the axis when it does not fill it.
+   */
+  align?: WorldInterfaceAlignment;
+  /**
+   * Whether a collection lays its instances out left to right (true) or top to bottom.
+   */
+  across?: boolean;
+  /**
+   * The row a collection repeats its child over, as its reader reads it.
+   */
+  row?: string | null;
+  /**
+   * A text node's template: literal text with {state.row.key} and {$name} placeholders.
+   */
+  template?: string | null;
+  /**
+   * A text node's em, in logical units.
+   */
+  fontSize?: number;
+  /**
+   * A text node's colour, or a box's fill: a literal colour or a state.row.key reference to a text cell holding one.
+   */
+  ink?: string | null;
+  /**
+   * An image node's table of creation names, indexed by Index.
+   */
+  images?: StringListNullable | null;
+  /**
+   * An image node's index into Images, a template its bindings fill.
+   */
+  index?: string | null;
+  /**
+   * A box's outline colour, or null for none.
+   */
+  stroke?: string | null;
+  /**
+   * A box's outline width, in logical units.
+   */
+  strokeWidth?: number;
+  /**
+   * A box's corner radius, in logical units.
+   */
+  radius?: number;
+  /**
+   * A button's cell write.
+   */
+  write?: WorldInterfaceWrite | null;
+  /**
+   * The name a screen reader reads for the node, a template; a button without one reads its text children.
+   */
+  label?: string | null;
+  /**
+   * The condition the node shows under, or null for always.
+   */
+  when?: WorldPlacementResponseCondition | null;
+  children?: WorldInterfaceNodeList | null;
+};
+
+/**
+ * What a WorldInterfaceNode is: how it lays its children out, or what it draws.
+ */
+export type WorldInterfaceNodeKind = "Column" | "Row" | "Stack" | "Collection" | "Text" | "Image" | "Box" | "Button";
+
+export type WorldInterfaceNodeList = (WorldInterfaceNode | null)[];
+
+export type WorldInterfaceSection = {
+  /**
+   * Gets the authored surfaces, coalesced in the accessor as Elements is.
+   */
+  surfaces?: (WorldInterfaceSurface | null)[] | null;
+};
+
+export type WorldInterfaceSize = {
+  /**
+   * How the node takes up the axis.
+   */
+  sizing?: WorldInterfaceSizing;
+  /**
+   * The length in logical units for Fixed, the weight for Fill, ignored for Fit.
+   */
+  value?: number;
+};
+
+/**
+ * How a node takes up its parent's main axis or its cross axis.
+ */
+export type WorldInterfaceSizing = "Fit" | "Fill" | "Fixed";
+
+export type WorldInterfaceSurface = {
+  /**
+   * The surface's id, unique within the section; a host asks for a surface by it.
+   */
+  id: string;
+  /**
+   * The tree's root node.
+   */
+  root: WorldInterfaceNode;
+  /**
+   * The surface's design width in logical units: a host scales the tree so this many units span its viewport's width, and lays it out to the viewport's height at that scale.
+   */
+  width?: number;
+};
+
+/**
+ * The cell write a Button dispatches when its reader taps it, the write a seat makes from the console: each member a template its bindings fill ({$key}, {state.row.key}).
+ */
+export type WorldInterfaceWrite = {
+  /**
+   * The row's name.
+   */
+  row: string;
+  /**
+   * The cell's key.
+   */
+  key: string;
+  /**
+   * The value, in the row's console spelling.
+   */
+  value: string;
 };
 
 export type WorldKeyLightRow = {

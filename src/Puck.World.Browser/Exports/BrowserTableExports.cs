@@ -23,14 +23,25 @@ public readonly record struct BrowserTableViewResult(bool Ok, IReadOnlyList<Brow
 public static partial class BrowserExports {
     private static int NextTableDirectory;
 
-    /// <summary>Boots a world's authority in the tab over a standalone document: a table world a player plays.</summary>
+    /// <summary>Boots a world's authority in the tab over a standalone document, for the one seat the page plays as: a
+    /// table world a player plays. Every later read and write of the table is that seat's.</summary>
     /// <param name="json">The document's UTF-8 JSON text.</param>
-    /// <returns><c>{ok, handle}</c>, or <c>{ok:false, errors[]}</c> when the document does not validate, or
-    /// <c>{ok:false, error}</c> when the authority refuses it.</returns>
+    /// <param name="seat">The seat's principal token (<c>seat1</c>).</param>
+    /// <returns><c>{ok, handle, rateHz}</c>, or <c>{ok:false, errors[]}</c> when the document does not validate, or
+    /// <c>{ok:false, error}</c> when the seat is no principal or the authority refuses the document.</returns>
     [JSExport]
-    public static string TableOpen(string json) {
+    public static string TableOpen(string json, string seat) {
         var errors = new List<string>();
 
+        if (!PrincipalTokens.TryParse(
+            principal: out var player,
+            token: seat
+        )) {
+            return Write(
+                info: BrowserExportsJsonContext.Default.BrowserTableOpenResult,
+                value: new BrowserTableOpenResult(Error: $"'{seat}' is not a principal token.", Errors: null, Handle: null, Ok: false, RateHz: 0)
+            );
+        }
         if (!BrowserParser.TryParseAndValidate(
             definition: out var definition,
             deferred: new List<string>(),
@@ -54,6 +65,7 @@ public static partial class BrowserExports {
         try {
             table = new BrowserTable(
                 definition: definition!,
+                seat: player,
                 stateDirectory: $"/tables/{++NextTableDirectory}"
             );
         } catch (ArgumentException exception) {
@@ -114,13 +126,12 @@ public static partial class BrowserExports {
             value: new BrowserTableStepResult(Error: null, LastWrite: table.LastWrite, Ok: true, Tick: table.Tick)
         );
     }
-    /// <summary>Reads rows of a running table as one player may read them.</summary>
+    /// <summary>Reads rows of a running table as its seat may read them.</summary>
     /// <param name="handle">The table's handle.</param>
-    /// <param name="principal">The reading player's principal token (<c>seat1</c>).</param>
-    /// <param name="rowsJson">A JSON array of the row names the reader's presentation reads.</param>
+    /// <param name="rowsJson">A JSON array of the row names the seat's presentation reads.</param>
     /// <returns><c>{ok, rows[]}</c>.</returns>
     [JSExport]
-    public static string TableView(string handle, string principal, string rowsJson) {
+    public static string TableView(string handle, string rowsJson) {
         if (!BrowserRegistry<BrowserTable>.TryGet(
             entry: out var table,
             handle: ParseHandle(handle: handle)
@@ -130,24 +141,12 @@ public static partial class BrowserExports {
                 value: new BrowserTableViewResult(Error: NoSuchTable(handle: handle), Ok: false, Rows: null)
             );
         }
-        if (!PrincipalTokens.TryParse(
-            principal: out var reader,
-            token: principal
-        )) {
-            return Write(
-                info: BrowserExportsJsonContext.Default.BrowserTableViewResult,
-                value: new BrowserTableViewResult(Error: $"'{principal}' is not a principal token.", Ok: false, Rows: null)
-            );
-        }
 
         var names = System.Text.Json.JsonSerializer.Deserialize(
             jsonTypeInfo: BrowserExportsJsonContext.Default.StringArray,
             utf8Json: Utf8(text: rowsJson)
         ) ?? [];
-        var rows = table!.View(
-            recipient: reader,
-            rows: new HashSet<string>(collection: names, comparer: StringComparer.Ordinal)
-        );
+        var rows = table!.View(rows: new HashSet<string>(collection: names, comparer: StringComparer.Ordinal));
 
         return Write(
             info: BrowserExportsJsonContext.Default.BrowserTableViewResult,
@@ -168,32 +167,24 @@ public static partial class BrowserExports {
             )
         );
     }
-    /// <summary>Submits one cell write to a running table as a player; it applies at the next <c>TableStep</c>, whose
-    /// result carries the decision.</summary>
+    /// <summary>Submits one cell write to a running table as its seat, as the seat's console would; it applies at the next
+    /// <c>TableStep</c>, whose result carries the decision.</summary>
     /// <param name="handle">The table's handle.</param>
-    /// <param name="principal">The writing player's principal token (<c>seat1</c>).</param>
     /// <param name="row">The row's name.</param>
     /// <param name="key">The cell's key.</param>
     /// <param name="value">The value, in the row's console spelling.</param>
     /// <returns><c>{ok, error?}</c>.</returns>
     [JSExport]
-    public static string TableWrite(string handle, string principal, string row, string key, string value) {
+    public static string TableWrite(string handle, string row, string key, string value) {
         if (!BrowserRegistry<BrowserTable>.TryGet(
             entry: out var table,
             handle: ParseHandle(handle: handle)
         )) {
             return Write(info: BrowserExportsJsonContext.Default.BrowserOutcome, value: new BrowserOutcome(Error: NoSuchTable(handle: handle), Ok: false));
         }
-        if (!PrincipalTokens.TryParse(
-            principal: out var writer,
-            token: principal
-        )) {
-            return Write(info: BrowserExportsJsonContext.Default.BrowserOutcome, value: new BrowserOutcome(Error: $"'{principal}' is not a principal token.", Ok: false));
-        }
 
         table!.Write(
             key: key,
-            principal: writer,
             row: row,
             value: value
         );

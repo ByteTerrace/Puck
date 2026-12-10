@@ -225,14 +225,15 @@ export interface TableWriteDecision {
 
 /** The engine handle every host implementation (inline or worker) exposes identically. */
 export interface WorldEngine {
-  /** Boots a world's authority in the engine over a standalone document: a table world a player plays. */
-  tableOpen(json: string): Promise<{ ok: true; handle: string; rateHz: number } | { ok: false; errors: EngineDiagnostic[]; error: string | null }>;
+  /** Boots a world's authority in the engine over a standalone document for the one seat (a principal token, `seat1`)
+   * the page plays as: every later read and write of the table is that seat's. */
+  tableOpen(json: string, seat: string): Promise<{ ok: true; handle: string; rateHz: number } | { ok: false; errors: EngineDiagnostic[]; error: string | null }>;
   /** Advances a running table by whole ticks at its document's rate; reports the decision on the latest drained write. */
   tableStep(handle: string, ticks: number): Promise<{ tick: bigint; lastWrite: TableWriteDecision | null }>;
-  /** Reads rows of a running table as one player (a principal token, `seat1`) may read them. */
-  tableView(handle: string, principal: string, rows: readonly string[]): Promise<TableRow[]>;
-  /** Submits one cell write as a player through the authority's own door; the next `tableStep` decides it. */
-  tableWrite(handle: string, principal: string, row: string, key: string, value: string): Promise<void>;
+  /** Reads rows of a running table as its seat may read them. */
+  tableView(handle: string, rows: readonly string[]): Promise<TableRow[]>;
+  /** Submits one cell write as the table's seat, as its console would; the next `tableStep` decides it. */
+  tableWrite(handle: string, row: string, key: string, value: string): Promise<void>;
   /** Hashes a running table's state store. */
   tableHash(handle: string): Promise<string>;
   /** Stops a running table. */

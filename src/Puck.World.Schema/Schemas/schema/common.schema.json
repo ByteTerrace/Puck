@@ -16216,6 +16216,253 @@
       "additionalProperties": false,
       "title": "WorldChannelSelection"
     },
+    "WorldInterfaceNodeKind": {
+      "description": "What a WorldInterfaceNode is: how it lays its children out, or what it draws.",
+      "enum": [
+        "Column",
+        "Row",
+        "Stack",
+        "Collection",
+        "Text",
+        "Image",
+        "Box",
+        "Button"
+      ],
+      "title": "WorldInterfaceNodeKind",
+      "x-enumDescriptions": {
+        "Column": "Lays its children out top to bottom.",
+        "Row": "Lays its children out left to right.",
+        "Stack": "Lays its children over one another, each filling its rectangle.",
+        "Collection": "Repeats its one child for every cell of a row its reader reads, laid out as a row or a column.",
+        "Text": "Draws a line of text from a template.",
+        "Image": "Draws a creation\u0027s image, named from a table by a bound index.",
+        "Box": "Fills, rounds and outlines its rectangle, behind its children.",
+        "Button": "Lays its children over one another and dispatches a cell write when its reader taps it."
+      }
+    },
+    "WorldInterfaceSizing": {
+      "description": "How a node takes up its parent\u0027s main axis or its cross axis.",
+      "enum": [
+        "Fit",
+        "Fill",
+        "Fixed"
+      ],
+      "title": "WorldInterfaceSizing",
+      "x-enumDescriptions": {
+        "Fit": "As much as its content needs.",
+        "Fill": "A share of the room its siblings leave, by weight; across the axis, all of it.",
+        "Fixed": "An authored length, in the surface\u0027s logical units."
+      }
+    },
+    "WorldInterfaceSize": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sizing": {
+          "$ref": "#/$defs/WorldInterfaceSizing",
+          "description": "How the node takes up the axis."
+        },
+        "value": {
+          "description": "The length in logical units for Fixed, the weight for Fill, ignored for Fit.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldInterfaceSize"
+    },
+    "WorldInterfaceAlignment": {
+      "description": "Where a parent places its children along an axis when they leave room over.",
+      "enum": [
+        "Start",
+        "Center",
+        "End"
+      ],
+      "title": "WorldInterfaceAlignment",
+      "x-enumDescriptions": {
+        "Start": "At the axis\u0027s start (the left or the top).",
+        "Center": "Centred.",
+        "End": "At the axis\u0027s end (the right or the bottom)."
+      }
+    },
+    "WorldInterfaceWrite": {
+      "description": "The cell write a Button dispatches when its reader taps it, the write a seat makes from the console: each member a template its bindings fill ({$key}, {state.row.key}).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "row": {
+          "description": "The row\u0027s name.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The cell\u0027s key.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value, in the row\u0027s console spelling.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "row",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "WorldInterfaceWrite"
+    },
+    "WorldInterfaceNode": {
+      "description": "One node of an interface surface\u0027s tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "id": {
+          "description": "The node\u0027s id, unique within its surface; a collection\u0027s instances add their cell\u0027s key.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorldInterfaceNodeKind",
+          "description": "What the node is."
+        },
+        "width": {
+          "$ref": "#/$defs/WorldInterfaceSize",
+          "description": "The node\u0027s width, or null to fit its content.",
+          "default": null
+        },
+        "height": {
+          "$ref": "#/$defs/WorldInterfaceSize",
+          "description": "The node\u0027s height, or null to fit its content.",
+          "default": null
+        },
+        "padding": {
+          "description": "The room inside the node\u0027s edges before its children, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "gap": {
+          "description": "The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.",
+          "type": "number",
+          "default": 0
+        },
+        "justify": {
+          "$ref": "#/$defs/WorldInterfaceAlignment",
+          "description": "Where the children sit along the main axis when they leave room over.",
+          "default": "Start"
+        },
+        "align": {
+          "$ref": "#/$defs/WorldInterfaceAlignment",
+          "description": "Where each child sits across the axis when it does not fill it.",
+          "default": "Start"
+        },
+        "across": {
+          "description": "Whether a collection lays its instances out left to right (true) or top to bottom.",
+          "type": "boolean",
+          "default": false
+        },
+        "row": {
+          "description": "The row a collection repeats its child over, as its reader reads it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "template": {
+          "description": "A text node\u0027s template: literal text with {state.row.key} and {$name} placeholders.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fontSize": {
+          "description": "A text node\u0027s em, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "ink": {
+          "description": "A text node\u0027s colour, or a box\u0027s fill: a literal colour or a state.row.key reference to a text cell holding one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "images": {
+          "$ref": "#/$defs/StringListNullable",
+          "description": "An image node\u0027s table of creation names, indexed by Index.",
+          "default": null
+        },
+        "index": {
+          "description": "An image node\u0027s index into Images, a template its bindings fill.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "stroke": {
+          "description": "A box\u0027s outline colour, or null for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "strokeWidth": {
+          "description": "A box\u0027s outline width, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "radius": {
+          "description": "A box\u0027s corner radius, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "write": {
+          "$ref": "#/$defs/WorldInterfaceWrite",
+          "description": "A button\u0027s cell write.",
+          "default": null
+        },
+        "label": {
+          "description": "The name a screen reader reads for the node, a template; a button without one reads its text children.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "when": {
+          "$ref": "#/$defs/WorldPlacementResponseCondition",
+          "description": "The condition the node shows under, or null for always.",
+          "default": null
+        },
+        "children": {
+          "$ref": "#/$defs/WorldInterfaceNodeList",
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "title": "WorldInterfaceNode"
+    },
+    "WorldInterfaceNodeList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/WorldInterfaceNode"
+      }
+    },
     "ShapeNonNullable54": {
       "anyOf": [
         {

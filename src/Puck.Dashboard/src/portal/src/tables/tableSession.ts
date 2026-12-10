@@ -39,9 +39,9 @@ export async function loadTableDocument(official: OfficialLoad, name: string): P
   return official.composed.get(name);
 }
 
-/** Opens a table world's authority in `engine` over `documentText`, played as `principal`. */
+/** Opens a table world's authority in `engine` over `documentText` for the one seat `principal` plays. */
 export async function openTable(engine: WorldEngine, documentText: string, principal: string): Promise<TableSession> {
-  const opened = await engine.tableOpen(documentText);
+  const opened = await engine.tableOpen(documentText, principal);
 
   if (!opened.ok) {
     throw new TableRefusal(opened.error ?? opened.errors.map((error) => (error.path ? `${error.path}: ${error.message}` : error.message)).join("\n"));
@@ -52,8 +52,8 @@ export async function openTable(engine: WorldEngine, documentText: string, princ
   return {
     rateHz: opened.rateHz,
     principal,
-    view: (rows) => engine.tableView(handle, principal, rows),
-    write: (row, key, value) => engine.tableWrite(handle, principal, row, key, value),
+    view: (rows) => engine.tableView(handle, rows),
+    write: (row, key, value) => engine.tableWrite(handle, row, key, value),
     step: (ticks) => engine.tableStep(handle, ticks),
     close: () => engine.tableClose(handle),
   };

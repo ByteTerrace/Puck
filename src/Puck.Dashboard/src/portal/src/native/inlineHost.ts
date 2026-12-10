@@ -34,10 +34,10 @@ export interface RawBrowserExports {
   ComposeSource?(path: string): string;
   Lsp?(message: string): string;
   LspIdle?(): string;
-  TableOpen?(json: string): string;
+  TableOpen?(json: string, seat: string): string;
   TableStep?(handle: string, ticks: string): string;
-  TableView?(handle: string, principal: string, rowsJson: string): string;
-  TableWrite?(handle: string, principal: string, row: string, key: string, value: string): string;
+  TableView?(handle: string, rowsJson: string): string;
+  TableWrite?(handle: string, row: string, key: string, value: string): string;
   TableHash?(handle: string): string;
   TableClose?(handle: string): string;
 }
@@ -302,8 +302,8 @@ export function wrapRawExports(raw: RawBrowserExports, disposeCore?: () => void)
     async wasmCounts() {
       return wasmCallCounts();
     },
-    async tableOpen(json) {
-      const result = JSON.parse(requireExport(raw, "TableOpen")(json)) as
+    async tableOpen(json, seat) {
+      const result = JSON.parse(requireExport(raw, "TableOpen")(json, seat)) as
         | { ok: true; handle: string; rateHz: number }
         | { ok: false; errors: { path: string | null; message: string }[] | null; error: string | null };
       return result.ok ? { ok: true, handle: result.handle, rateHz: result.rateHz } : { ok: false, errors: mapDiagnostics(result.errors ?? []), error: result.error };
@@ -314,14 +314,14 @@ export function wrapRawExports(raw: RawBrowserExports, disposeCore?: () => void)
       if (!result.ok) throw new Error(result.error ?? `tableStep: handle '${handle}' names no running table.`);
       return { tick: BigInt(result.tick), lastWrite: result.lastWrite };
     },
-    async tableView(handle, principal, rows) {
-      const result = JSON.parse(requireExport(raw, "TableView")(handle, principal, JSON.stringify(rows))) as
+    async tableView(handle, rows) {
+      const result = JSON.parse(requireExport(raw, "TableView")(handle, JSON.stringify(rows))) as
         { ok: boolean; rows: { name: string; kind: CellKindName; hiddenCount: number; cells: { key: string; value: string; text: string | null; hidden: boolean }[] }[] | null; error: string | null };
       if (!result.ok || !result.rows) throw new Error(result.error ?? `tableView: handle '${handle}' names no running table.`);
       return result.rows.map((row): TableRow => ({ ...row, cells: row.cells.map((cell) => ({ ...cell, value: BigInt(cell.value) })) }));
     },
-    async tableWrite(handle, principal, row, key, value) {
-      checkAcknowledged(requireExport(raw, "TableWrite")(handle, principal, row, key, value));
+    async tableWrite(handle, row, key, value) {
+      checkAcknowledged(requireExport(raw, "TableWrite")(handle, row, key, value));
     },
     async tableHash(handle) {
       const result = JSON.parse(requireExport(raw, "TableHash")(handle)) as { ok: boolean; hash: string; error?: string };

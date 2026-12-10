@@ -4097,6 +4097,17 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `hud.panels[].elements[].sources[].when[near].subject[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
 | `hud.panels[].elements[].sources[].when[near].of[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
 | `hud.panels[].elements[].sources[].when[state].binding` | State | Binding | Binding | `OverlayPredicate.State.Binding` |
+| `interface.surfaces[].root.row` | State | Names | Read | `WorldInterfaceNode.Row` |
+| `interface.surfaces[].root.template` | State | Template | Binding | `WorldInterfaceNode.Template` |
+| `interface.surfaces[].root.images` | Prototype | Names | Read | `WorldInterfaceNode.Images` |
+| `interface.surfaces[].root.write.row` | State | Template | Read | `WorldInterfaceWrite.Row` |
+| `interface.surfaces[].root.when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
+| `interface.surfaces[].root.when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
+| `interface.surfaces[].root.when[state].state` | State | Names | Read | `WorldPlacementResponseCondition.StateCondition.State` |
+| `interface.surfaces[].root.when[state].key` | State | Key | Read | `WorldPlacementResponseCondition.StateCondition.Key` |
+| `interface.surfaces[].root.when[state].comparandState` | State | Names | Read | `WorldPlacementResponseCondition.StateCondition.ComparandState` |
+| `interface.surfaces[].root.when[state].comparandKey` | State | Key | Read | `WorldPlacementResponseCondition.StateCondition.ComparandKey` |
+| `interface.surfaces[].root.children[]…` | | | | re-enters `WorldInterfaceNode` |
 | `state.world[].field.material.weathering.patternScale` | State | Binding | Binding | `PaletteWeatheringDocument.PatternScale` |
 | `state.world[].field.material.weathering.turn` | State | Binding | Binding | `PaletteWeatheringDocument.Turn` |
 | `state.world[].field.material.inset.origin` | State | Binding | Binding | `PaletteInsetDocument.Origin` |
@@ -9967,6 +9978,14 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `icons.badges[].icon` | `WorldIconBadgeRow.Icon` | an icon name |
 | `icons.badges[].overrides[].family` | `WorldIconBadgeOverride.Family` | a badge override family is a controller family name, not a state row |
 | `icons.badges[].overrides[].icon` | `WorldIconBadgeOverride.Icon` | an icon name |
+| `interface.surfaces[].id` | `WorldInterfaceSurface.Id` | an interface surface id |
+| `interface.surfaces[].root.id` | `WorldInterfaceNode.Id` | an interface node id |
+| `interface.surfaces[].root.ink` | `WorldInterfaceNode.Ink` | a colour or a state.row.key reference |
+| `interface.surfaces[].root.index` | `WorldInterfaceNode.Index` | an image index template |
+| `interface.surfaces[].root.stroke` | `WorldInterfaceNode.Stroke` | a colour |
+| `interface.surfaces[].root.write.key` | `WorldInterfaceWrite.Key` | a cell key template |
+| `interface.surfaces[].root.write.value` | `WorldInterfaceWrite.Value` | a cell value template |
+| `interface.surfaces[].root.label` | `WorldInterfaceNode.Label` | a screen reader label template |
 | `state.world[].field.color` | `WorldStateFieldTrait.Color` | a color literal |
 | `state.world[].field.material.color` | `PaletteEntryDocument.Color` | a color literal |
 | `state.world[].field.material.weathering.deposit.color` | `PaletteSurfaceDocument.Color` | a color literal |
