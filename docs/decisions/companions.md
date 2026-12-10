@@ -80,7 +80,8 @@ Home re-adopts a returning companion by its mobility incarnation into its
 original placement, with that placement's kit, look and driver, whatever body
 slot the escrow lands it at. While the companion is away its placement counts
 it as present, so a reload at home does not spawn a replacement. Grants that
-drive a companion name its placement or role group, never a body slot.
+drive a companion name its placement, never a body slot
+([named by its placement](#a-companion-is-named-by-its-placement)).
 
 ## A stranded companion waits in custody; only home recalls it
 
@@ -202,8 +203,63 @@ drawn ([play](play.md#the-game)), never a camera mechanism of its own. The
 Each companion's body holds the `companion` role and follows its owner's seat,
 so the custody path above carries it with its owner. What the standard does not
 yet have: a destination that runs the visitor's driver for the role (the
-protocol's step 9), and grants keyed by placement, so a world still names its
-companion's population slot to the driver's grants.
+protocol's step 9).
+
+## A companion is named by its placement
+
+The census, not the document, decides which population slot an inhabited
+placement's body holds: inhabitants take the highest free slots when a
+placement grows, a retirement frees one, and a companion coming home is
+re-adopted into whichever slot custody held for it. A slot number written into
+a world is therefore wrong after any change to the inhabited placements before
+it, and the body that inherits the old slot inherits every rule write and every
+grant that named it. So a world names a companion's body only as its
+placement's inhabitant, and the engine resolves that name where it reads the
+census, never at compile time.
+
+**The invariant.** Everything bound to a placement reaches exactly the body the
+population's inhabitant table names for that placement now, and no other:
+`WorldPopulation.TryInhabitantBody` (the slot is active and still bound to the
+placement) and its inverse `WorldPopulation.InhabitedPlacement`. Each surface
+reads that one answer through one door:
+
+- A rule reads and writes the body as `placement, companion0`
+  (`bodyState(placement, companion0, companionKind)`, a write keyed
+  `bodyIndex(placement, companion0)`), compiled to the placement's ordinal and
+  resolved each evaluation through `WorldPopulation.BodyForPlacementOrdinal`, the
+  table the census rebuilds.
+- A grant names it `inhabitant:companion0`. `WorldGrants.Allows` is the one door:
+  a check over `body:<n>` that no row holds by index is held by the inhabitant
+  row of the placement `n` inhabits now (`StableNameOf`, the same door that
+  holds a positional screen by its name), and its payload reads (budget, hold
+  ceiling, reach) key by the row that decided it. A handle table and an addon's
+  disclosure project the row to the body it names now, and re-project whenever
+  the census moves (`WorldGrants.InhabitantVersion`) as they do when a grant
+  moves; a manifest request names the body the same way
+  (`WorldGrants.Requests`). An inhabitant row is never exclusive: exclusivity is
+  decided by the body asked about before any name is tried, so a reservation by
+  placement could not make its holder the body's sole owner.
+- A camera rides it as `placement(placementId: "companion0")`, resolved each
+  frame against the client's mirror of the same table (`WorldPoseTable.TryInhabitant`),
+  and a seat framing anchored there fades whichever body inhabits it.
+
+**When the inhabitant changes.** A reconcile that seats the placement's body at
+another slot moves every surface with it on the next read: the rule's next
+evaluation, the driver's next disclosure (its old handles go stale and the new
+set names the new body), the camera's next frame. While the placement has no
+inhabitant (its count cell reads 0, its body retired, or its companion away
+with its owner in another world) a rule's `bodyIndex(placement, …)` reads -1,
+which the standard's companion rules gate on, a grant reaches no body, and the
+driver is disclosed no body to drive. A companion abroad is a transferred
+body bound to no placement of the world it visits, so that world's own
+`inhabitant:` rows never reach it. When home re-adopts it
+(`WorldPopulation.ReadoptInhabitant`), its placement names it again and every
+surface follows.
+
+The neutral default is nothing: a placement no body inhabits names no body,
+and nothing about it is companion-specific. A number is still the spelling
+where one is meant: an operator's `world.grant … body:<n>`, a test that pins a
+slot, a seat's own body.
 
 ## The custody protocol
 
@@ -287,8 +343,7 @@ refuses its own verified return for capacity.
 
 ## Building it
 
-The faerie's lasting state moves into registers, and its driver grants are
-placement- or group-keyed rather than by body slot. The
+The faerie's lasting state moves into registers. The
 [companion protocol plan](../plans/companion-redesign.md) owns the
 remaining custody transitions, lifetime handling, and debug-world trip; the
 [Transfers, federation and server packet](../plans/open-items.md#transfers-federation-and-server)

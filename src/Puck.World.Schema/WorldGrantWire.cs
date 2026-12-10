@@ -91,16 +91,16 @@ public static class WorldGrantWire {
             0 => GrantSubjectKind.All, 1 => GrantSubjectKind.Body, 2 => GrantSubjectKind.Screen, 3 => GrantSubjectKind.Section,
             4 => GrantSubjectKind.Composition, 5 => GrantSubjectKind.State, 6 => GrantSubjectKind.Region, 7 => GrantSubjectKind.Seat,
             8 => GrantSubjectKind.Creation, 9 => GrantSubjectKind.Placement, 10 => GrantSubjectKind.Adjacency,
-            11 => GrantSubjectKind.Machine, 12 => GrantSubjectKind.History, _ => default,
+            11 => GrantSubjectKind.Machine, 12 => GrantSubjectKind.History, 13 => GrantSubjectKind.Inhabitant, _ => default,
         };
-        return (wire <= 12);
+        return (wire <= 13);
     }
     private static bool TryToWire(GrantSubjectKind value, out byte wire) {
         wire = value switch {
             GrantSubjectKind.All => 0, GrantSubjectKind.Body => 1, GrantSubjectKind.Screen => 2, GrantSubjectKind.Section => 3,
             GrantSubjectKind.Composition => 4, GrantSubjectKind.State => 5, GrantSubjectKind.Region => 6, GrantSubjectKind.Seat => 7,
             GrantSubjectKind.Creation => 8, GrantSubjectKind.Placement => 9, GrantSubjectKind.Adjacency => 10,
-            GrantSubjectKind.Machine => 11, GrantSubjectKind.History => 12, _ => byte.MaxValue,
+            GrantSubjectKind.Machine => 11, GrantSubjectKind.History => 12, GrantSubjectKind.Inhabitant => 13, _ => byte.MaxValue,
         };
         return (wire != byte.MaxValue);
     }

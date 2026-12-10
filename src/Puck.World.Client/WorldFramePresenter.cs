@@ -1104,6 +1104,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var framingNear = view.Framings.Apply(
             anchor: in anchor,
             anchors: AnchorResolver(slot: slot),
+            carriers: m_client,
             chase: chase.Dynamics,
             definition: definition,
             deltaSeconds: m_worldFrameSeconds,

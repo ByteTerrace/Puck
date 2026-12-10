@@ -98,18 +98,14 @@ public sealed partial class WorldAddonRuntime : IWorldAddonHost {
 
     // Requests ∧ grants: a hold materializes for the guest only where the row's manifest asked for it. A manifest
     // naming the wildcard covers every subject of the capability, which is the one shape a row may legally carry that is
-    // broader than a body.
-    private static bool IsRequested(MountedAddon addon, WorldCapability capability, GrantSubject subject) {
-        return WorldCapabilityRequests.Contains(
-            addon.Requests,
-            capability,
-            subject
-        );
-    }
+    // broader than a body. A request names a body as itself or as its placement's inhabitant; the grant table's matcher
+    // decides which body a placement names, as its door does.
+    private bool IsRequested(MountedAddon addon, WorldCapability capability, GrantSubject subject) =>
+        m_server.Grants.Requests(capability: capability, requests: addon.Requests, subject: subject);
     // Shared by event dispatch and mount narration. A wildcard expands manifest reach only; live grants still
     // decide authority for each concrete subject, including reservations and revocations.
     private static bool CanReach(IReadOnlyList<WorldCapabilityRequest>? requests, Principal principal, IWorldGrantsView grants, WorldCapability capability, GrantSubject subject) =>
-        (WorldCapabilityRequests.Contains(capability: capability, requests: requests, subject: subject) && grants.Allows(capability: capability, principal: principal, subject: subject).IsAllowed);
+        (grants.Requests(capability: capability, requests: requests, subject: subject) && grants.Allows(capability: capability, principal: principal, subject: subject).IsAllowed);
     private static void QueueAnswer(MountedAddon addon, ushort ordinal, AddonVerdict verdict, ushort handleIndex = 0, ushort handleGeneration = 0) {
         addon.Answers[addon.AnswerCount++] = new AddonInCell(
             Kind: AddonInCellKind.Answer,

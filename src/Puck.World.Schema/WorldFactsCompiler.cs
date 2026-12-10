@@ -736,41 +736,13 @@ public static partial class WorldFactsCompiler {
         return members;
     }
     internal static IRuleEffect ResolvePose(WorldEffect.Pose effect, string ruleName, WorldFactsCompileContext context) {
-        CompiledCellRef? keyFrom = null;
-        var index = -1;
-
-        if (RuleCompiler.TryResolveDynamicKey(
-            cell: out var dynamicKey,
-            context: context,
+        // The one body address every keyed world effect resolves: a literal index inside capacity, a dynamic key, or a
+        // body reference read through bodyIndex (a placement's inhabitant).
+        var (index, _, keyFrom) = context.ResolveBodyAddress(
             reference: effect.Key,
-            keyFieldLabel: "key",
             ruleName: ruleName,
             verb: "pose"
-        )) {
-            keyFrom = dynamicKey;
-        } else if (
-            !int.TryParse(
-            s: effect.Key.Spelling,
-            style: NumberStyles.Integer,
-            provider: CultureInfo.InvariantCulture,
-            result: out index
-        ) ||
-            (index < 0)
-        ) {
-            throw new RuleException(
-                detail: $"'pose' names body '{effect.Key}', which is not a non-negative integer",
-                refusal: WorldRuleRefusal.SpatialChannelMalformed,
-                ruleName: ruleName
-            );
-        }
-        if (index >= context.Definition.Population.Capacity) {
-            throw new RuleException(
-                detail: $"'pose' names body {index}, which is outside the document's declared entity-table capacity ({context.Definition.Population.Capacity})",
-                refusal: WorldRuleRefusal.BodyIndexUnknown,
-                ruleName: ruleName
-            );
-        }
-
+        );
         var bodyText = ((keyFrom is null)
             ? index.ToString(provider: CultureInfo.InvariantCulture)
             : effect.Key.Spelling

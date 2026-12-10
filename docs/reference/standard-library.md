@@ -222,12 +222,12 @@ Values: `rosterLimit`.
 | Declaration | What it does |
 |---|---|
 | `companionDesign(population, interests = [], threatSeconds = 0.6s)` | The parts every companion in a world shares: its creation, its flight, the world events it senses, the world's interests and the console's guide commands. |
-| `companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, roster = false)` | One owner's companion. |
+| `companion(owner, position, attention = 4, lead = 3, ping = 6s, roster = false)` | One owner's companion. |
 | `companionUnlock(fact, owner, value = 1)` | What a companion has been given or has learned belongs to its owner, so it lives on the owner's identity as a fact: an identity travels with its player into every world it enters, and a world that declares the 'identity' lane (a keyed Int row of that name in 'state.world') loads its facts there, so a fact one world writes is read by the next. |
 | `companionSight(owner, attention = 4, reach = 8, fact = "companionSight")` | Sight: while its owner carries 'fact', the companion's curiosity reaches 'reach' metres from its owner's head instead of 'attention', so it notices and visits interests twice as far away. |
 | `companionGadgets()` | Gadgets a companion carries: a torch that lights its owner's way ('companionTorch'). |
-| `companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4)` | The torch: while 'companionTorch<owner>' reads 1 the companion carries the standard hand torch (flashlight.puck's 'flashlight-lit', so a world calling this expands flashlight.puck's 'flashlight') under its body at 'carry', in its own frame, and faces the point 'ahead' metres before its owner, so the beam falls on the ground its owner is about to cross. |
-| `companionEye(owner, slot, name = null, eyeOffset = [0, 0.13, -0.1], fov = 1.0, focusDistance = 6, response = "camera-operator")` | The companion's eye: a camera that sees what the companion sees, riding its body and looking the way it faces (camera.puck's 'ridingCamera' with nothing framed), so a screen, a HUD frame or a seat framing that names it shows the world from the companion's own perspective. |
+| `companionTorch(owner, carry = [0, -0.05, -0.1], ahead = 4)` | The torch: while 'companionTorch<owner>' reads 1 the companion carries the standard hand torch (flashlight.puck's 'flashlight-lit', so a world calling this expands flashlight.puck's 'flashlight') under its body at 'carry', in its own frame, and faces the point 'ahead' metres before its owner, so the beam falls on the ground its owner is about to cross. |
+| `companionEye(owner, name = null, eyeOffset = [0, 0.13, -0.1], fov = 1.0, focusDistance = 6, response = "camera-operator")` | The companion's eye: a camera that sees what the companion sees, riding its body and looking the way it faces (camera.puck's 'ridingCamera' with nothing framed), so a screen, a HUD frame or a seat framing that names it shows the world from the companion's own perspective. |
 
 Values: `companionSenseKeys`.
 
@@ -1398,7 +1398,7 @@ Values: `noAction`, `notFlying`.
 | `formFacing(form)` | The walk's facing, with the turn-around a form's actions grant. |
 | `playerKit(form, bodyContact = "Solid")` | The kit a form wears: its capsule standing 'height' tall from the ground on spheres of 'radius', the standard walk with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them), every action's shaping ahead of the walk's own, and every action's programs. |
 | `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid")` | The player: everything the module authors from one avatar's contract (see the head of this file). |
-| `playerCompanion(avatar, owner, slot, attention = 4, lead = 3, roster = false)` | The player's companion: the standard companion (../companion.puck) for the seat 'owner', its body in the world's slot 'slot', arriving at the avatar's companion offset. |
+| `playerCompanion(avatar, owner, attention = 4, lead = 3, roster = false)` | The player's companion: the standard companion (../companion.puck) for the seat 'owner', arriving at the avatar's companion offset; its body is its placement's inhabitant, wherever the world's census seats it. |
 
 Values: `playerSplits`.
 

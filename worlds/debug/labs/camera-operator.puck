@@ -38,8 +38,6 @@ metadata {
   description: "Cameras that ride a carried pod, a companion, a shifting lift and a turning crane, feeding the wrist screen and a HUD frame."
 }
 
-// The companion inhabits the population's top slot, the only inhabitant here, and operates the `operator` camera.
-let operatorBody = 7
 // Where the lift and the crane stand, either side of the stage, and how high the lift climbs, in metres, at what speed.
 let labLiftAt = [6, 0, -3]
 let labLiftTop = 3
@@ -60,7 +58,8 @@ bodies {
 }
 
 companionDesign(population: 8)
-companion(owner: 0, slot: operatorBody, position: [-1.2, 1.52, 5], roster: true)
+// The companion, the only inhabitant here, operates the `operator` camera, which rides its placement's body.
+companion(owner: 0, position: [-1.2, 1.52, 5], roster: true)
 cameraOperatorResponse()
 
 cameras [
@@ -68,7 +67,7 @@ cameras [
   ridingCamera(name: "rear-view", rides: placement(placementId: "lab-rear-pod"), fov: 1.2, focusDistance: 8)
   ridingCamera(
     name: "operator",
-    rides: entity(index: operatorBody),
+    rides: placement(placementId: "companion0"),
     frames: seat(),
     aim: [0, 1.2, 0],
     response: "camera-operator"

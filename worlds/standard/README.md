@@ -84,17 +84,20 @@ and `moon.puck`.
 
 [companion.puck](companion.puck) is the companion, one per owner: `companionDesign`
 once (its creation, flight kit, the world's interests and the guide commands),
-then `companion(owner, slot, position)` for each owner's seat. Its rules project
-what it senses and where a guide sends it into the owner's sense row, and its
-pinned driver ([addons/companion.wat](addons/companion.wat)) flies the body.
-`companionUnlock` and `companionSight` keep what it learns on its owner's
-identity. It carries gadgets as placements attached to its own:
-`companionGadgets` once, then `companionTorch(owner, slot)` (the hand torch of
+then `companion(owner, position)` for each owner's seat. Its body is its
+placement's inhabitant, `companion<owner>`, wherever the census seats it: its
+rules address it as `placement, companion<owner>`, its driver's grants as
+`inhabitant:companion<owner>`, and a camera as
+`placement(placementId: "companion<owner>")`, so a world never names its slot.
+Its rules project what it senses and where a guide sends it into the owner's
+sense row, and its pinned driver ([addons/companion.wat](addons/companion.wat))
+flies the body. `companionUnlock` and `companionSight` keep what it learns on
+its owner's identity. It carries gadgets as placements attached to its own:
+`companionGadgets` once, then `companionTorch(owner)` (the hand torch of
 [flashlight.puck](flashlight.puck), faced ahead of its owner while lit).
-`companionEye(owner, slot)` is the companion's own eye: a camera on its body
-looking the way it faces, nothing carried, for a screen, a HUD frame or a seat
-framing. The debug world's faerie is one
-(`../debug/companion.puck`), and its lab is `../debug/labs/companion.puck`.
+`companionEye(owner)` is the companion's own eye: a camera on its body looking
+the way it faces, nothing carried, for a screen, a HUD frame or a seat framing.
+Its lab is `../debug/labs/companion.puck`.
 
 [player-rows.puck](player-rows.puck) holds the one convention every per-player row follows: a row keyed by body declares
 no cell and no capacity, a rule that sweeps `$players` reads `row[$each] ?? <resting value>` and writes `row[$each]`, and
@@ -246,8 +249,9 @@ an action), one kit per form (`playerKit`: the capsule, the standard walk at the
 of the ground and fall rows, every action's programs), the kit and look selection by the `suit` register, the `suit`
 press that steps a standing body to its next form, the chase camera on the worn form's offsets, the play layout and the
 default seat kit. Switching suits at run time is a write of that register: a rule, a replay, the console
-(`body.press suit`) or a crossing moves the kit and look on the same tick. `playerCompanion(avatar, owner, slot)` is the
-companion slot: the standard companion arriving at the avatar's offset, in the population slot the world supplies.
+(`body.press suit`) or a crossing moves the kit and look on the same tick. `playerCompanion(avatar, owner)` is the
+companion: the standard companion arriving at the avatar's offset, its body its placement's inhabitant wherever the
+world's census seats it.
 World settings (light, air, floor, gravity, bodies, spawn points) are never a player's or an avatar's.
 
 [`player/actions.puck`](player/actions.puck) is the one action abstraction. Every action is one value of one shape

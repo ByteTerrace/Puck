@@ -88,25 +88,25 @@ flashlight()
 cameraOperatorResponse()
 
 // Seat 1's companion leads 5 m ahead of her, so the flight's chase camera behind it keeps clear of her.
-companion(owner: 0, slot: companionLabBodies[0], position: [-1.2, 1.52, 11], lead: 5, roster: true)
-companion(owner: 1, slot: companionLabBodies[1], position: [9.2, 1.52, 3], roster: true)
+companion(owner: 0, position: [-1.2, 1.52, 11], lead: 5, roster: true)
+companion(owner: 1, position: [9.2, 1.52, 3], roster: true)
 
-for (slot, owner) in companionLabBodies {
-  companionTorch(owner: owner, slot: slot)
+for owner in [0, 1] {
+  companionTorch(owner: owner)
   companionLock(owner: owner)
   companionMarks(owner: owner)
   companionQuest(owner: owner, questId: "labFlight")
 }
-companionEye(owner: 0, slot: companionLabBodies[0])
+companionEye(owner: 0)
 
 cameras [
   // The flight's chase: behind seat 1's companion and a little above it, in its own frame, which its driver turns along
   // its flight, framing it.
   ridingCamera(
     name: "companion-chase",
-    rides: entity(index: companionLabBodies[0]),
+    rides: placement(placementId: "companion0"),
     eyeOffset: [0, 0.7, 2.8],
-    frames: entity(index: companionLabBodies[0]),
+    frames: placement(placementId: "companion0"),
     aim: [0, 0.1, 0],
     fov: 1.05,
     response: "camera-operator"

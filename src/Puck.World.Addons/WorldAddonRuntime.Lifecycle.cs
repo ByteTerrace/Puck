@@ -31,7 +31,7 @@ namespace Puck.World.Addons;
 /// <param name="PeakTickFuelConsumed">Largest single-tick spend, including charged host work, since mount.</param>
 public readonly record struct AddonCostReport(string Name, AddonState State, long FuelPerTick, ulong LastTickFuelConsumed, ulong TotalFuelConsumed, ulong TotalAnswersDropped, ulong EventGaps, ulong EventCellsDelivered, ulong RouteEventsDelivered, ulong CollisionEventsDelivered, string? FaultDetail, ulong PeakTickFuelConsumed);
 public sealed partial class WorldAddonRuntime {
-    private static int CountMaterialized(MountedAddon addon, WorldCapability capability, GrantSubject[] subjects) {
+    private int CountMaterialized(MountedAddon addon, WorldCapability capability, GrantSubject[] subjects) {
         var count = 0;
 
         for (var index = 0; (index < subjects.Length); ++index) {
@@ -107,9 +107,13 @@ public sealed partial class WorldAddonRuntime {
         // sequence compare below is what decides whether THIS addon's projection actually moved. An overflowed set is
         // gated on the same coordinate: only a grant-table write can shrink it (the budget is fixed per instance), so
         // re-projecting every tick while it stays oversized would be two array allocations per tick forever.
+        // An inhabitant row projects to whichever body inhabits its placement now, so the census version is the
+        // projection's other input.
+        var inhabitants = grants.InhabitantVersion;
+
         if (
-            (addon.DisclosedRevision == grants.Revision) ||
-            (addon.OverflowedAtRevision == grants.Revision)
+            ((addon.DisclosedRevision == grants.Revision) && (addon.DisclosedInhabitants == inhabitants)) ||
+            ((addon.OverflowedAtRevision == grants.Revision) && (addon.OverflowedAtInhabitants == inhabitants))
         ) {
             return;
         }
@@ -135,6 +139,7 @@ public sealed partial class WorldAddonRuntime {
         )
         ) {
             addon.DisclosedRevision = grants.Revision;
+            addon.DisclosedInhabitants = inhabitants;
 
             return;
         }
@@ -156,6 +161,7 @@ public sealed partial class WorldAddonRuntime {
             // last-disclosed state untouched so the set retries on the next grant-table write (the only thing that
             // can shrink it); the line prints once so a permanently-oversized projection does not flood stderr.
             addon.OverflowedAtRevision = grants.Revision;
+            addon.OverflowedAtInhabitants = inhabitants;
 
             if (!addon.DisclosureOverflowReported) {
                 addon.DisclosureOverflowReported = true;
@@ -180,8 +186,9 @@ public sealed partial class WorldAddonRuntime {
         addon.DisclosedDrive = drive;
         addon.DisclosedObserve = observe;
         addon.DisclosedRevision = grants.Revision;
+        addon.DisclosedInhabitants = inhabitants;
     }
-    private static bool IsMaterialized(MountedAddon addon, WorldCapability capability, GrantSubject subject) =>
+    private bool IsMaterialized(MountedAddon addon, WorldCapability capability, GrantSubject subject) =>
         ((subject.Kind == GrantSubjectKind.Body) && IsRequested(
             addon: addon,
             capability: capability,

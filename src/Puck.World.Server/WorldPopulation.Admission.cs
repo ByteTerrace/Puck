@@ -1141,9 +1141,13 @@ public sealed partial class WorldPopulation {
     }
 
     /// <inheritdoc/>
-    /// <remarks>Reads the table the last inhabitant reconcile built, then confirms the slot is still active.</remarks>
+    /// <remarks>Reads the table the last inhabitant reconcile built, then confirms the slot is still active and still
+    /// bound to the placement, as a client's mirror of the table confirms (<c>WorldPoseTable.TryInhabitant</c>).</remarks>
     public bool TryInhabitantBody(string placementId, out int index) {
-        if (m_placementToBody.TryGetValue(key: placementId, value: out index) && m_entries[index].Active) {
+        if (
+            m_placementToBody.TryGetValue(key: placementId, value: out index) && m_entries[index].Active &&
+            string.Equals(a: m_entries[index].Admission.PlacementId, b: placementId, comparisonType: StringComparison.Ordinal)
+        ) {
             return true;
         }
 
@@ -1151,6 +1155,17 @@ public sealed partial class WorldPopulation {
 
         return false;
     }
+    /// <summary>Returns the placement a body is the inhabitant of: the placement its admission binds it to, while
+    /// <see cref="TryInhabitantBody"/> names this body for that placement. Grants keyed by placement
+    /// (<c>inhabitant:&lt;placement&gt;</c>) reach a body through this one answer, so a check and a projection agree.</summary>
+    /// <param name="index">The 0-based body index.</param>
+    /// <returns>The placement id, or <see langword="null"/> for an index outside the population, an inactive body, or one
+    /// no placement names as its inhabitant.</returns>
+    public string? InhabitedPlacement(int index) =>
+        (((((uint)index) < ((uint)m_entries.Length)) && (m_entries[index].Admission.PlacementId is { } placementId) &&
+            TryInhabitantBody(index: out var inhabitant, placementId: placementId) && (inhabitant == index))
+            ? placementId
+            : null);
     // The arena an attached row's carrier cell is read from: the one the action-state lanes are bound to
     // (BindActionStateLane), which the server rebinds whenever it assigns its live arena.
     private StateArena? m_cellArena;

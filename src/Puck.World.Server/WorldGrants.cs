@@ -15,7 +15,9 @@ namespace Puck.World.Server;
 /// <remarks>
 /// <para>Storage is a per-principal record of five subject sets (one per capability), so a per-tick
 /// <see cref="Allows"/> is a dictionary lookup plus one <see cref="HashSet{T}"/> membership test — allocation-free and
-/// O(1). A grant matches when its subject set holds the queried subject or the <see cref="GrantSubject.All"/> wildcard.</para>
+/// O(1). A grant matches when its subject set holds the queried subject, its stable name (a positional screen's
+/// <c>screen:&lt;name&gt;</c>, a body's <c>inhabitant:&lt;placement&gt;</c> while it is that placement's inhabitant), or the
+/// <see cref="GrantSubject.All"/> wildcard.</para>
 /// <para><b>Exclusivity — the chosen semantic (an exclusive hold is enforced, not just reserved).</b> Exclusivity is a
 /// reservation over one concrete <c>(capability, subject)</c>, tracked in a reverse index. An exclusive grant must name
 /// a concrete subject: an exclusive <see cref="GrantSubject.All"/> ("exclusively own everything") is rejected at
@@ -34,8 +36,9 @@ namespace Puck.World.Server;
 /// blocks a later exclusive concrete acquisition: the permissive local defaults seed the console with <c>Drive/all</c>
 /// and seats with <c>Control/all</c>; a remote peer holds what its admission verdict mints and a locally simulated
 /// inhabitant holds nothing — so by default nothing drives an inhabited body except its own producer, and possessing
-/// one is an explicit <c>world.grant &lt;principal&gt; drive body:&lt;index&gt;</c>. That is the correct default and it
-/// comes for free from the existing seed; no new grant subject or capability is added for inhabitation.
+/// one is an explicit <c>world.grant &lt;principal&gt; drive body:&lt;index&gt;</c>, or
+/// <c>drive inhabitant:&lt;placement&gt;</c> for whichever body the census seats the placement's inhabitant at. That is
+/// the correct default and it comes for free from the existing seed.
 /// This backdrop must never block a principal (e.g. an addon) from taking an exclusive hold on one specific body —
 /// so <c>world.grant addon:x drive body:n exclusive</c> succeeds even though the console holds <c>Drive/all</c> — and
 /// the exclusive hold must never permanently prevent the wildcard's later re-grant either: narrowing
@@ -319,6 +322,13 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             (grant.Subject.Kind == GrantSubjectKind.All)
         ) {
             reason = $"an exclusive {Label(capability: grant.Capability)} reservation must name a concrete subject (exclusive 'all' is not allowed)";
+
+            return true;
+        }
+        // Exclusivity is decided by the body asked about before any stable name is tried (Holds), so a reservation by
+        // placement could not make its holder the body's sole effective owner: it is refused rather than held inert.
+        if (grant.Exclusive && (grant.Subject.Kind == GrantSubjectKind.Inhabitant)) {
+            reason = $"an exclusive {Label(capability: grant.Capability)} reservation names the body itself (body:<n>); {grant.Subject.Describe()} follows the placement from slot to slot";
 
             return true;
         }
@@ -744,6 +754,7 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         return capability switch {
             WorldCapability.Operate => (subject.Kind == GrantSubjectKind.All),
             WorldCapability.Drive => (((subject.Kind == GrantSubjectKind.Body) && (((uint)subject.Value) < ((uint)m_population))) ||
+                IsInhabitantSubject(subject: subject) ||
                 ((subject.Kind == GrantSubjectKind.All) && trustedWildcard)),
             // Observe additionally admits Screen/Region/Seat/Adjacency, untrusted principals only — the event-only
             // subject kinds the world-events feed gates: a screen for machine-memory watches, a region for
@@ -751,6 +762,7 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             // Adjacency are unbounded; Seat is bounded to the local-seat band. A session may hold all: its whole-world
             // view, which its admission tier and the world's disclosure still bound (WorldSessionSink).
             WorldCapability.Observe => (((subject.Kind == GrantSubjectKind.Body) && (((uint)subject.Value) < ((uint)m_population))) ||
+                IsInhabitantSubject(subject: subject) ||
                 (subject.Kind == GrantSubjectKind.State) ||
                 (!trustedWildcard && (subject.Kind == GrantSubjectKind.Screen)) ||
                 (!trustedWildcard && (subject.Kind == GrantSubjectKind.Region)) ||
@@ -777,6 +789,10 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             _ => false,
         };
     }
+    // An inhabitant subject is shape-checked, never bound-checked: the placement may be uninhabited now, which the row
+    // answers by reaching no body (the document validator checks a document's row names a one-body inhabited placement).
+    private static bool IsInhabitantSubject(GrantSubject subject) =>
+        ((subject.Kind == GrantSubjectKind.Inhabitant) && !string.IsNullOrWhiteSpace(value: subject.Id));
     // The occupying seat's own row — the pairing that may author a pooled ceiling, and the one a Seat actor may
     // administer at all. A local seat's binding to a body is fixed identity (slot n is body index n).
     private static bool IsOwnSeatBody(Principal principal, GrantSubject subject) {
@@ -973,13 +989,13 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         return capability switch {
             WorldCapability.Operate => "operate requires all",
             WorldCapability.Drive => ((principal.Kind == PrincipalKind.Addon)
-            ? "an addon must name the concrete body it drives (drive body:<n>)"
-            : $"drive must name a concrete body (drive body:<n>){(trusted
+            ? "an addon must name the concrete body it drives (drive body:<n> | drive inhabitant:<placement>)"
+            : $"drive must name a concrete body (drive body:<n> | drive inhabitant:<placement>){(trusted
                 ? " or the wildcard 'all'"
                 : "")}"),
             WorldCapability.Observe => (trusted
-            ? "observe must name a concrete body or state row (observe body:<n> | observe state:<name>) or the wildcard 'all' — screen/region/seat/adjacency are event-only subjects with no trusted-principal consumer"
-            : "observe must name a concrete body, state row, screen, region, seat, or adjacency (observe body:<n> | observe state:<name> | observe screen:<n> | observe screen:<name> | observe region:<name> | observe seat:<n> | observe adjacency:<name>)"),
+            ? "observe must name a concrete body or state row (observe body:<n> | observe inhabitant:<placement> | observe state:<name>) or the wildcard 'all' — screen/region/seat/adjacency are event-only subjects with no trusted-principal consumer"
+            : "observe must name a concrete body, state row, screen, region, seat, or adjacency (observe body:<n> | observe inhabitant:<placement> | observe state:<name> | observe screen:<n> | observe screen:<name> | observe region:<name> | observe seat:<n> | observe adjacency:<name>)"),
             WorldCapability.Control => $"control must name a concrete screen, body, machine, or tabletop placement (control screen:<n> | control screen:<name> | control body:<n> | control machine:<name> | control placement:<id>){((trusted || (principal.Kind == PrincipalKind.Peer))
             ? " or the wildcard 'all'"
             : "")}",
@@ -1020,7 +1036,19 @@ public sealed partial class WorldGrants : IWorldGrantsView {
     /// which refuses and is therefore scoped to the intent-admission door alone — see
     /// <see cref="GrantRule.DriveGated"/>): ownership only ever adds reach, so no existing caller's denial can flip
     /// to an unwanted allow, and no existing caller's allow is ever taken away.</para></remarks>
-    public GrantVerdict Allows(Principal principal, WorldCapability capability, GrantSubject subject) {
+    public GrantVerdict Allows(Principal principal, WorldCapability capability, GrantSubject subject) => Decide(
+        capability: capability,
+        decided: out _,
+        principal: principal,
+        subject: subject
+    );
+
+    // The verdict, and the subject of the row that decided it: `subject` itself, or the stable name it was held by
+    // (StableNameOf). Payload reads (budgets, ceilings, reach, masks) key by the deciding row, so they read the row the
+    // verdict came from whichever spelling the caller asked by.
+    private GrantVerdict Decide(Principal principal, WorldCapability capability, GrantSubject subject, out GrantSubject decided) {
+        decided = subject;
+
         // A session that ended or faulted holds nothing, whatever rows still wait for its end to be applied.
         if (IsStaleSession(principal: principal) || ((principal.Kind == PrincipalKind.Peer) && (m_host is not null) && !Host.IsLivePeer(principal: principal))) {
             return new GrantVerdict(Rule: GrantRule.NoHold);
@@ -1029,11 +1057,14 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         // Reservations and an operator's explicit payload-bearing rows retain their ordinary meaning.
         var held = AllowsRecipient(capability: capability, principal: principal, subject: subject);
 
-        // A screen is held by index or by the name its live row carries (screen:<name>), the subject a document can
-        // grant stably whatever index a composition gives the screen. This is the one door every screen check passes
-        // (engagement's CheckEngage, the revoke re-test, the event gates), so no caller resolves names itself.
-        if ((held.Rule == GrantRule.NoHold) && (NamedScreenOf(subject: subject) is { } named)) {
+        // A screen is held by index or by the name its live row carries (screen:<name>), and a body by index or as the
+        // inhabitant of the placement the census seats it for (inhabitant:<placement>): the subjects a document can
+        // grant stably whatever index a composition or a census gives the thing. This is the one door every screen and
+        // body check passes (engagement's CheckEngage, intents, the revoke re-test, the event gates), so no caller
+        // resolves a name itself.
+        if ((held.Rule == GrantRule.NoHold) && (StableNameOf(subject: subject) is { } named)) {
             held = AllowsRecipient(capability: capability, principal: principal, subject: named);
+            if (held.Rule != GrantRule.NoHold) { decided = named; }
         }
 
         if (held.Rule == GrantRule.BeatenByReserver) { return held; }
@@ -1047,13 +1078,44 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         return held;
     }
 
-    // The named form of a positional screen subject: the name the live definition's screen at that index carries, or
-    // null for any other subject, an unnamed screen, or a host whose engagement is not yet built.
-    private GrantSubject? NamedScreenOf(GrantSubject subject) =>
-        (((subject.Kind == GrantSubjectKind.Screen) && (subject.Id is null) && (m_host?.Engagement is { } engagement) &&
-            (engagement.ScreenName(screenIndex: subject.Value) is { } name))
-            ? GrantSubject.Screen(name: name)
-            : null);
+    // The stable form of a positional subject: for a screen, the name the live definition's screen at that index carries;
+    // for a body, the inhabitant subject of the placement it inhabits now (WorldPopulation.InhabitedPlacement, the answer
+    // a projection's WorldPopulation.TryInhabitantBody agrees with). Null for any other subject, an unnamed screen, a
+    // body that inhabits no placement, or a host whose engagement or population is not yet built.
+    private GrantSubject? StableNameOf(GrantSubject subject) => subject.Kind switch {
+        GrantSubjectKind.Screen when ((subject.Id is null) && (m_host?.Engagement is { } engagement) &&
+            (engagement.ScreenName(screenIndex: subject.Value) is { } name)) => GrantSubject.Screen(name: name),
+        GrantSubjectKind.Body when (HoldsInhabitantRows && (m_host?.Population.InhabitedPlacement(index: subject.Value) is { } placementId)) =>
+            GrantSubject.Inhabitant(placementId: placementId),
+        _ => null,
+    };
+    // Whether any grantee holds an inhabitant row, recomputed only when the table moves (every writer moves m_revision;
+    // a restore or reset forgets the scan), so a body check for a principal holding none never resolves a placement.
+    private bool HoldsInhabitantRows {
+        get {
+            if (m_inhabitantScanRevision != m_revision) {
+                m_holdsInhabitantRows = m_byGrantee.Values.Any(predicate: static grants =>
+                    HoldsInhabitant(subjects: grants.For(capability: WorldCapability.Drive)) ||
+                    HoldsInhabitant(subjects: grants.For(capability: WorldCapability.Observe)));
+                m_inhabitantScanRevision = m_revision;
+            }
+            return m_holdsInhabitantRows;
+
+            static bool HoldsInhabitant(HashSet<GrantSubject>? subjects) =>
+                ((subjects is not null) && subjects.Any(predicate: static subject => (subject.Kind == GrantSubjectKind.Inhabitant)));
+        }
+    }
+    private int m_inhabitantScanRevision = -1;
+    private bool m_holdsInhabitantRows;
+
+    /// <inheritdoc/>
+    /// <remarks>The population's inhabitant table version, or zero for a table built without a server.</remarks>
+    public ulong InhabitantVersion => (m_host?.Population.PlacementTableVersion ?? 0UL);
+    /// <inheritdoc/>
+    public bool Requests(IReadOnlyList<WorldCapabilityRequest>? requests, WorldCapability capability, GrantSubject subject) =>
+        (WorldCapabilityRequests.Contains(capability: capability, requests: requests, subject: subject) ||
+            ((requests is { Count: > 0 }) && (StableNameOf(subject: subject) is { } named) &&
+                WorldCapabilityRequests.Contains(capability: capability, requests: requests, subject: named)));
     private GrantVerdict AllowsRecipient(Principal principal, WorldCapability capability, GrantSubject subject) {
         var own = Holds(
             capability: capability,
@@ -1297,6 +1359,13 @@ public sealed partial class WorldGrants : IWorldGrantsView {
 
                 _ = builder.Append(value: capability.ToString().ToLowerInvariant()).Append(value: '/').Append(value: subject.Describe());
 
+                // An inhabitant row names the body it reaches now: its placement's inhabitant, or none.
+                if (subject.Kind == GrantSubjectKind.Inhabitant) {
+                    _ = builder.Append(value: ((m_host?.Population.TryInhabitantBody(index: out var inhabitant, placementId: subject.Id!) == true)
+                        ? $"=body:{inhabitant}"
+                        : "=none"));
+                }
+
                 if (isExclusive) {
                     _ = builder.Append(value: "(x)");
                 }
@@ -1493,9 +1562,12 @@ public sealed partial class WorldGrants : IWorldGrantsView {
     /// <returns><see langword="true"/> when a concrete Drive hold exists.</returns>
     internal bool IsBodyPossessed(int body, out Grantee holder) {
         var subject = GrantSubject.Body(index: body);
+        // A Drive row over the placement the body inhabits holds it as concretely as one naming its index.
+        var named = StableNameOf(subject: subject);
 
         foreach (var pair in m_byGrantee) {
-            if (pair.Value.For(capability: WorldCapability.Drive)?.Contains(item: subject) == true) {
+            if ((pair.Value.For(capability: WorldCapability.Drive) is { } drives) &&
+                (drives.Contains(item: subject) || ((named is { } stable) && drives.Contains(item: stable)))) {
                 holder = pair.Key;
 
                 return true;
@@ -1562,9 +1634,7 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             (grants.For(capability: capability) is { } subjects)
         ) {
             foreach (var subject in subjects) {
-                if (IsProjectable(subject: subject)) {
-                    _ = projectedSet.Add(item: subject);
-                }
+                Project(into: projectedSet, subject: subject);
             }
         }
 
@@ -1585,9 +1655,7 @@ public sealed partial class WorldGrants : IWorldGrantsView {
                     (groupGrants.For(capability: capability) is { } groupSubjects)
                 ) {
                     foreach (var subject in groupSubjects) {
-                        if (IsProjectable(subject: subject)) {
-                            _ = projectedSet.Add(item: subject);
-                        }
+                        Project(into: projectedSet, subject: subject);
                     }
                 }
             }
@@ -1601,6 +1669,16 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         );
 
         return projected;
+    }
+    // One held subject's projection: itself when it designates one instance, the body an inhabitant row names now
+    // (nothing while its placement has no inhabitant), and nothing for a whole-domain designation.
+    private void Project(HashSet<GrantSubject> into, GrantSubject subject) {
+        if (IsProjectable(subject: subject)) {
+            _ = into.Add(item: subject);
+        } else if ((subject.Kind == GrantSubjectKind.Inhabitant) && (m_host?.Population is { } population) &&
+            population.TryInhabitantBody(index: out var body, placementId: subject.Id!)) {
+            _ = into.Add(item: GrantSubject.Body(index: body));
+        }
     }
 
     /// <summary>Clears every held row — concrete and wildcard holds, exclusive reservations, budgets, channel
@@ -1924,7 +2002,8 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             value: out budget
         );
     /// <summary>Lists the bodies whose events an event-budgeted observe grant could deliver: the concrete body subjects
-    /// every such grant names, whoever holds it. A body event's gate resolves to its own body subject or to the wildcard
+    /// every such grant names and the bodies its inhabitant rows' placements are inhabited by now, whoever holds it. A
+    /// body event's gate resolves to its own body subject, its placement's inhabitant row, or the wildcard
     /// (<see cref="TryResolveDecidingGrant"/>), so no body outside this list, under no wildcard, can be told of one.</summary>
     /// <param name="bodies">The list replaced with the named bodies inside <paramref name="capacity"/>, ascending and
     /// distinct; left empty under a wildcard.</param>
@@ -1937,6 +2016,11 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             if (key.Capability != WorldCapability.Observe) { continue; }
             if (key.Subject.Kind == GrantSubjectKind.All) { bodies.Clear(); return true; }
             if ((key.Subject.Kind == GrantSubjectKind.Body) && (((uint)key.Subject.Value) < ((uint)capacity))) { bodies.Add(item: key.Subject.Value); }
+            // An inhabitant row listens to the body its placement's inhabitant is now, as its gate resolves it.
+            if ((key.Subject.Kind == GrantSubjectKind.Inhabitant) && (m_host?.Population is { } population) &&
+                population.TryInhabitantBody(index: out var inhabitant, placementId: key.Subject.Id!) && (((uint)inhabitant) < ((uint)capacity))) {
+                bodies.Add(item: inhabitant);
+            }
         }
         if (bodies.Count > 1) {
             bodies.Sort();

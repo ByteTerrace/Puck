@@ -873,15 +873,6 @@ port from and are never booted.
   - a `puck` verb that fits keys from a recorded camera track (smoothed path,
     gaze subjects found where the look converges), hosted by an existing
     authoring verb if one fits;
-  - name the companion's body by its placement, not a population slot
-    (`galleryCompanionSlot`, the lab's `companionLabBodies`): grants, addon
-    requests, rule effects and the console address bodies by slot today. Any
-    change to the inhabited placements before it moves the slot silently, and
-    the old slot's body inherits its rules and its driver's `Drive` grant:
-    adding the game stations' checkers men moved it from 636 to 660, and
-    `companion0-kind` wrote its register onto a checkers man
-    (`world.rule.failures` named the inactive body) until the constant
-    followed;
   - the guided flight has no navigation or avoidance: a companion left on the
     slab above the entrance cannot fly down to the tour's first key, so the
     start poses it there; a key at a net's bay centre meets its middle strand
@@ -3826,8 +3817,7 @@ Companions, beside the protocol's steps:
   the destination honouring its role declaration (the visitor's pinned driver
   under `accept`, a substituted driver, or refusing), so the standard
   companion is driven where it arrives; the player's HUD notice on a refusal;
-  driver grants keyed by placement or role group; the companion's lasting
-  state in registers. Step 9 is built from this description.
+  the companion's lasting state in registers. Step 9 is built from this description.
 - [medium] No law shows the federation correlation of custody steps
   (`WorldRemoteAuthority`'s `HopQuery`, `HopRequest`, `CustodyQuery`,
   `HopSettled`): two concurrent questions about different keys must not share

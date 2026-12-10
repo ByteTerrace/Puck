@@ -20,7 +20,10 @@ public sealed class WorldSeatFramings {
     private WorldDefinition? m_definition;
     private WorldCameraProgram? m_program;
     private WorldSeatFraming? m_row;
-    // The body the last held row fades and its radius, kept while the camera eases back out of it.
+    // What the last held row's program anchors on (a body by index, or a placement's inhabitant), the body that resolves
+    // to at the last frame, and the fade radius, kept while the camera eases back out of it. A placement's inhabitant is
+    // resolved every frame, since the census may seat it at another body while the row holds.
+    private WorldCameraSubject? m_subject;
     private int m_subjectBody = -1;
     private float m_subjectRadius;
 
@@ -72,9 +75,9 @@ public sealed class WorldSeatFramings {
             m_definition = definition;
             m_program = ((row is null) ? null : WorldCameraPrograms.Find(definition: definition, name: row.Program));
             if ((row is not null) && (m_program is { } program)) {
-                (m_subjectBody, m_subjectRadius) = (((row.HideRadius > 0f) && (AnchoredBody(program: program) is { } body))
-                    ? (body, row.HideRadius)
-                    : (-1, 0f));
+                (m_subject, m_subjectRadius) = (((row.HideRadius > 0f) && (AnchoredBody(program: program) is { } subject))
+                    ? (subject, row.HideRadius)
+                    : (null, 0f));
             }
         }
 
@@ -90,6 +93,8 @@ public sealed class WorldSeatFramings {
     /// <param name="domains">The guard the compiled programs map their bound operands through.</param>
     /// <param name="anchor">The seat's body pose, the reference a framing program's ops resolve against.</param>
     /// <param name="anchors">The seat's resolver a framing program's subjects are read through.</param>
+    /// <param name="carriers">Which body inhabits a placement, for a program anchored on an inhabited placement whose
+    /// body the framing fades.</param>
     /// <param name="chase">The chase rig's reported dynamics, which time the ease for a program that authors none.</param>
     /// <param name="look">The seat's live look, which turns a row's program where the row asks for it
     /// (<see cref="WorldSeatFraming.Look"/>).</param>
@@ -101,11 +106,12 @@ public sealed class WorldSeatFramings {
     /// <returns>The camera's near-plane distance, in world units: zero for the seat's own camera, the row's
     /// <see cref="WorldSeatFraming.Near"/> once framed, and the blend between while easing.</returns>
     /// <exception cref="ArgumentNullException">A reference argument is <see langword="null"/>.</exception>
-    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, in SdfAnchor anchor, WorldAnchorResolver anchors, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
+    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, in SdfAnchor anchor, WorldAnchorResolver anchors, IWorldCarriers carriers, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: reads);
         ArgumentNullException.ThrowIfNull(argument: domains);
+        ArgumentNullException.ThrowIfNull(argument: carriers);
 
         if ((m_row is not { } row) || (m_program is not { } program)) {
             Cut = null;
@@ -119,7 +125,7 @@ public sealed class WorldSeatFramings {
                 target: ref target
             );
 
-            Fade(anchors: anchors, eye: eye);
+            Fade(anchors: anchors, carriers: carriers, eye: eye);
 
             return released;
         }
@@ -134,7 +140,7 @@ public sealed class WorldSeatFramings {
         Cut = rig.Cut;
         Dynamics = (rig.Dynamics.IsLive ? rig.Dynamics : chase);
 
-        var subject = Subject(anchors: anchors);
+        var subject = Subject(anchors: anchors, carriers: carriers);
         var near = m_ease.Apply(
             deltaSeconds: deltaSeconds,
             dynamics: Dynamics,
@@ -145,26 +151,37 @@ public sealed class WorldSeatFramings {
             target: ref target
         );
 
-        Fade(anchors: anchors, eye: eye);
+        Fade(anchors: anchors, carriers: carriers, eye: eye);
 
         return near;
     }
 
     // Fades the framed body as the blended eye nears its root, by the one fade of a body by an eye.
-    private void Fade(WorldAnchorResolver anchors, Vector3 eye) =>
-        SubjectOpacity = (((Weight > 0f) && (Subject(anchors: anchors) is { } centre))
+    private void Fade(WorldAnchorResolver anchors, IWorldCarriers carriers, Vector3 eye) =>
+        SubjectOpacity = (((Weight > 0f) && (Subject(anchors: anchors, carriers: carriers) is { } centre))
             ? WorldCameraViewTransition.Visibility(eye: eye, head: centre, hideRadius: m_subjectRadius)
             : 1f);
 
-    // The root of the body the held row's eye lives inside, or null when it names none or the body is not resolved.
-    private Vector3? Subject(WorldAnchorResolver anchors) =>
-        (((m_subjectBody >= 0) && anchors(anchor: new WorldAnchor.Entity(Index: m_subjectBody), pose: out var pose)) ? pose.Position : null);
+    // The root of the body the held row's eye lives inside, or null when it names none or the body is not resolved: the
+    // anchored body by index, or the body inhabiting the anchored placement this frame.
+    private Vector3? Subject(WorldAnchorResolver anchors, IWorldCarriers carriers) {
+        m_subjectBody = m_subject switch {
+            WorldCameraSubject.Entity entity => entity.Index,
+            WorldCameraSubject.Placement placement when carriers.TryInhabitantBody(index: out var inhabitant, placementId: placement.PlacementId) => inhabitant,
+            _ => -1,
+        };
 
-    // The entity the program's first anchor rides, or null for a program anchored on anything else.
-    private static int? AnchoredBody(WorldCameraProgram program) {
+        return (((m_subjectBody >= 0) && anchors(anchor: new WorldAnchor.Entity(Index: m_subjectBody), pose: out var pose)) ? pose.Position : null);
+    }
+
+    // What the program's first anchor rides when it is a body: an entity by index, or an inhabited placement root; null
+    // for a program anchored on anything else.
+    private static WorldCameraSubject? AnchoredBody(WorldCameraProgram program) {
         foreach (var operation in program.Operations) {
             if (operation is WorldCameraProgramOp.Anchor anchor) {
-                return ((anchor.Subject is WorldCameraSubject.Entity entity) ? entity.Index : null);
+                return (anchor.Subject is WorldCameraSubject.Entity or WorldCameraSubject.Placement { ShapeId: null })
+                    ? anchor.Subject
+                    : null;
             }
         }
 

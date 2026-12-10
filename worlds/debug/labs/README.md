@@ -313,12 +313,14 @@ on, a 0.9 m ledge, and a tower whose deck stands 12 m up for the jetpack. West
 of the course stand a bell that rings every eight seconds and three things worth
 a look (a lantern, a lit sign and an exhibit); east of it, two plinths and a far
 post for the guide. Seat 2 (body 1) stands east of the start. Seat 1's companion
-is body 11 and seat 2's body 10; each wears its owner's active roster kind.
+inhabits the placement `companion0` and seat 2's `companion1`, in whichever
+slots the census seats them (`world.inhabitants` names each one's `body=`);
+each wears its owner's active roster kind.
 
 What each part uses, all of it the standard's:
 
 - movement: the companion's driver ([addons/companion.wat](../../standard/addons/companion.wat));
-  `lab.swing` swings a hand at body 11 (`companionThreat`);
+  `lab.swing` swings a hand at seat 1's companion (`companionThreat`);
 - senses: the lab's interests (`companionDesign(interests:)`) and the bell's
   sound (`companionSound`), read into `companionSense0` and `companionSense1`;
 - guiding: `companion.guide`, lock-on ([lockon.puck](../../standard/lockon.puck)'s
@@ -329,10 +331,10 @@ What each part uses, all of it the standard's:
   [companion-guides.puck](companion-guides.puck); `lab.flight` starts it;
 - gadgets: each companion carries the hand torch (`companionTorch`,
   `companion.torch <owner> 1`);
-- its eye: what body 11 sees (`companionEye`, `companion0-eye`, the camera at its
-  own eye, nothing carried) is shown by a HUD frame in the window's corner and by
-  the left wrist glass of seat 1's worn screen while her menu is open;
-  `companion-chase` rides 2.8 m behind body 11, in the frame its driver turns
+- its eye: what seat 1's companion sees (`companionEye`, `companion0-eye`, the
+  camera at its own eye, nothing carried) is shown by a HUD frame in the window's
+  corner and by the left wrist glass of seat 1's worn screen while her menu is
+  open; `companion-chase` rides 2.8 m behind it, in the frame its driver turns
   along its flight, and frames it. The guided flight it serves is not what the
   owner asked for (the companion introducing a place through its own eye,
   [play](../../../docs/decisions/play.md#the-game)); the gallery's introduction
@@ -348,19 +350,21 @@ flight with the window on `companion-chase`. Places: `hero`, `second`,
 The headless readings are exact state; look and motion are judged in a windowed
 World once the bake's done line has printed, in presented bursts, never stills.
 
-The lead's readings, by chapter of `companion-run`:
+The lead's readings, by chapter of `companion-run`. "Her companion" is seat 1's,
+the body `world.inhabitants` names for `companion0`, and `body.where` reads it by
+that index:
 
 - **Following.** Through the turns, the stair, the hops, the ledge and the
-  jetpack, `body.where 11` stays within about 3 m of `body.where 0` across the
+  jetpack, her companion stays within about 3 m of `body.where 0` across the
   plane and within about 2 m of her head's height, rising past 12 m while she
   stands on the tower's deck. Windowed: no pop, no stall against a stair or the
   deck, and `world.debug-view report contacts --json` names no contact between
-  bodies 0 and 11 (the sweep's companion overlap, open-items "Sweep and visual
-  checks").
-- **Idling.** At the bell, body 11 moves about within 2 m of her while she
+  body 0 and her companion (the sweep's companion overlap, open-items "Sweep and
+  visual checks").
+- **Idling.** At the bell, her companion moves about within 2 m of her while she
   stands; it never stands still for the whole ten seconds.
 - **Evading.** Each `lab.swing` reads `companionThreat.active` 1, and within
-  0.5 s body 11 has moved at least 0.5 m away from the swing's line, never
+  0.5 s her companion has moved at least 0.5 m away from the swing's line, never
   through her; its driver logs `[addon.log] companion0: evade` on stderr.
 - **Senses.** At each of the three stops `companionSense0.kind` reads 3, 2 and
   1 (lantern, sign, exhibit), and `ix`/`iz` the interest's point. Every eight
@@ -368,10 +372,10 @@ The lead's readings, by chapter of `companion-run`:
   from where it hangs (the rule's `lab.bell` cue, `[world.cue: lab.bell …]` on
   stderr); while she stands at the bell, `companionSense0.sound` follows it.
 - **Guiding.** After each guide line `companionGuiding0.mode` reads 1, 2 and 3:
-  body 11 hovers about 0.45 m over the plinth's top, then over the second while
+  her companion hovers about 0.45 m over the plinth's top, then over the second while
   `companionGlow0.level` swings wider, then flies about 5 m ahead of her toward
   the far post, and returns once the guide is cleared. Locked onto seat 2,
-  `lockTarget["0"]` reads 1, `companionGuiding0.body` 1 and body 11 hovers about
+  `lockTarget["0"]` reads 1, `companionGuiding0.body` 1 and her companion hovers about
   2.1 m over body 1's root; after her ping `companionGuiding0.ping` and
   `companionGuiding1.ping` read 1, so both companions fly to it, and lapse 6 s
   later.
@@ -380,25 +384,25 @@ The lead's readings, by chapter of `companion-run`:
   `labFlightWayX`/`Y`/`Z` key by key as she comes within 4 m of each point; past
   the last point the quest is done and `companionGuiding0.mode` returns to 0.
   `lab.flight` starts the quest on seat 1 alone, so `companionGuiding1.mode`
-  stays 0 and body 10 keeps to seat 2.
-- **Two players.** Throughout, `body.where 10` stays near `body.where 1`, and
-  seat 2's companion follows only its own owner's locks and the group's pings.
-  The menu chapter reads `bodyState(body, 11, companionKind)` 2, then 1, and the
-  companion changes what it wears on the next tick; body 10's kind follows seat
-  2's own `companionActive`.
-- **The torch.** In the night chapter `bodyState(body, 11, faceAt)` reads 1 and
+  stays 0 and seat 2's companion keeps to seat 2.
+- **Two players.** Throughout, seat 2's companion (`companion1`) stays near
+  `body.where 1` and follows only its own owner's locks and the group's pings.
+  The menu chapter reads `bodyState(placement, companion0, companionKind)` 2,
+  then 1, and the companion changes what it wears on the next tick; seat 2's
+  companion's kind follows seat 2's own `companionActive`.
+- **The torch.** In the night chapter `bodyState(placement, companion0, faceAt)` reads 1 and
   `faceAtX`/`faceAtZ` a point about 4 m ahead of her; windowed, a lit cone
   falls on the floor ahead of her as she weaves, and the beam goes out when the
   torch is switched off.
-- **The camera.** The HUD frame shows seat 1 from body 11 throughout, its eye
+- **The camera.** The HUD frame shows seat 1 from her companion throughout, its eye
   moving with the companion and easing on `camera-operator`, never standing at
   the world origin; with her menu open the wrist glass shows the same.
-- **Facing.** While body 11 flies faster than about 0.8 m/s across the plane,
+- **Facing.** While her companion flies faster than about 0.8 m/s across the plane,
   `world.view.pick` or a presented burst shows it facing its travel, turning
   through a heading change over a few tenths of a second, never snapping; while
   it hovers it keeps the heading it last flew on.
 - **The guided flight.** Windowed on `companion-chase`, both laps play in one
-  unbroken shot from behind body 11 as it leads her, turning toward each point
+  unbroken shot from behind her companion as it leads her, turning toward each point
   as she nears the last, through the tower's pylons and back over the start,
   with the benchmark's frame statistics for the chapter. Headless, every chapter
   of `companion-run` arrives.

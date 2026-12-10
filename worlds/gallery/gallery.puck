@@ -39,7 +39,6 @@ galleryStand(
 galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsAll)
 galleryIntroduction(
   owner: 0,
-  slot: galleryCompanionSlot,
   population: galleryWorldCapacity(galleryFloorsAll),
   keys: galleryIntroKeys,
   start: galleryIntroStart
