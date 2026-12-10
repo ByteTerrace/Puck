@@ -334,6 +334,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
                 pose = framer.Resolve(
                     anchors: cameras.Anchors,
+                    aspect: (((float)Math.Max(1u, width)) / Math.Max(1u, height)),
                     camera: cameraRow,
                     client: null,
                     definition: definition,

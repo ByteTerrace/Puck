@@ -3357,7 +3357,7 @@ public static partial class WorldModelShape {
             ],
             []),
         T(typeof(global::Puck.World.WorldCameraProgramOp), true, JsonTypeInfoKind.Object, null,
-            [A("anchor", typeof(global::Puck.World.WorldCameraProgramOp.Anchor)), A("offset", typeof(global::Puck.World.WorldCameraProgramOp.Offset)), A("lookAt", typeof(global::Puck.World.WorldCameraProgramOp.LookAt)), A("orbit", typeof(global::Puck.World.WorldCameraProgramOp.Orbit)), A("path", typeof(global::Puck.World.WorldCameraProgramOp.Path)), A("dynamics", typeof(global::Puck.World.WorldCameraProgramOp.Dynamics)), A("clampPitch", typeof(global::Puck.World.WorldCameraProgramOp.ClampPitch)), A("fieldOfView", typeof(global::Puck.World.WorldCameraProgramOp.FieldOfView)), A("blend", typeof(global::Puck.World.WorldCameraProgramOp.Blend)), A("selectProgram", typeof(global::Puck.World.WorldCameraProgramOp.SelectProgram)), A("firstPerson", typeof(global::Puck.World.WorldCameraProgramOp.FirstPerson)), A("clearance", typeof(global::Puck.World.WorldCameraProgramOp.Clearance)), A("cut", typeof(global::Puck.World.WorldCameraProgramOp.Cut))],
+            [A("anchor", typeof(global::Puck.World.WorldCameraProgramOp.Anchor)), A("offset", typeof(global::Puck.World.WorldCameraProgramOp.Offset)), A("lookAt", typeof(global::Puck.World.WorldCameraProgramOp.LookAt)), A("orbit", typeof(global::Puck.World.WorldCameraProgramOp.Orbit)), A("path", typeof(global::Puck.World.WorldCameraProgramOp.Path)), A("dynamics", typeof(global::Puck.World.WorldCameraProgramOp.Dynamics)), A("clampPitch", typeof(global::Puck.World.WorldCameraProgramOp.ClampPitch)), A("fieldOfView", typeof(global::Puck.World.WorldCameraProgramOp.FieldOfView)), A("blend", typeof(global::Puck.World.WorldCameraProgramOp.Blend)), A("selectProgram", typeof(global::Puck.World.WorldCameraProgramOp.SelectProgram)), A("firstPerson", typeof(global::Puck.World.WorldCameraProgramOp.FirstPerson)), A("clearance", typeof(global::Puck.World.WorldCameraProgramOp.Clearance)), A("fitGroup", typeof(global::Puck.World.WorldCameraProgramOp.FitGroup)), A("cut", typeof(global::Puck.World.WorldCameraProgramOp.Cut))],
             [
                 M("opcode", typeof(global::System.String), typeof(global::Puck.World.WorldCameraProgramOp), "Opcode", Read, static value => ((global::Puck.World.WorldCameraProgramOp)value).Opcode),
             ],
@@ -3442,6 +3442,18 @@ public static partial class WorldModelShape {
                 M("opcode", typeof(global::System.String), typeof(global::Puck.World.WorldCameraProgramOp), "Opcode", Read, static value => ((global::Puck.World.WorldCameraProgramOp)value).Opcode),
             ],
             []),
+        T(typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), true, JsonTypeInfoKind.Object, null,
+            [],
+            [
+                M("margin", typeof(global::System.Single), typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), "Margin", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.FitGroup)value).Margin, unit: "m"),
+                M("minimumDistance", typeof(global::System.Single), typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), "MinimumDistance", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.FitGroup)value).MinimumDistance, unit: "m"),
+                M("maximumDistance", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), "MaximumDistance", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.FitGroup)value).MaximumDistance, unit: "m"),
+                M("maximumFieldOfView", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), "MaximumFieldOfView", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.FitGroup)value).MaximumFieldOfView, unit: "rad"),
+                M("closeRate", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), "CloseRate", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.FitGroup)value).CloseRate, unit: "hz"),
+                M("centre", typeof(global::System.Boolean), typeof(global::Puck.World.WorldCameraProgramOp.FitGroup), "Centre", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.FitGroup)value).Centre),
+                M("opcode", typeof(global::System.String), typeof(global::Puck.World.WorldCameraProgramOp), "Opcode", Read, static value => ((global::Puck.World.WorldCameraProgramOp)value).Opcode),
+            ],
+            []),
         T(typeof(global::Puck.World.WorldCameraProgramOp.LookAt), true, JsonTypeInfoKind.Object, null,
             [],
             [
@@ -3457,7 +3469,6 @@ public static partial class WorldModelShape {
             [
                 M("value", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.WorldCameraProgramOp.Offset), "Value", Read | Write | Required, static value => ((global::Puck.World.WorldCameraProgramOp.Offset)value).Value, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
                 M("worldAxes", typeof(global::System.Boolean), typeof(global::Puck.World.WorldCameraProgramOp.Offset), "WorldAxes", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.Offset)value).WorldAxes),
-                M("spreadPullback", typeof(global::System.Single), typeof(global::Puck.World.WorldCameraProgramOp.Offset), "SpreadPullback", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.Offset)value).SpreadPullback),
                 M("opcode", typeof(global::System.String), typeof(global::Puck.World.WorldCameraProgramOp), "Opcode", Read, static value => ((global::Puck.World.WorldCameraProgramOp)value).Opcode),
             ],
             []),

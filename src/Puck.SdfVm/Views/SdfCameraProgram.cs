@@ -77,9 +77,13 @@ public abstract record SdfCameraOp {
     /// <summary>Places the eye at an offset from the current subject's pose.</summary>
     /// <param name="Value">The offset.</param>
     /// <param name="WorldAxes">Whether <paramref name="Value"/> uses world axes rather than the subject's own.</param>
-    /// <param name="Scale">The multiplier applied to <paramref name="Value"/> — a host widens an establishing shot
-    /// by writing a per-frame slot here; a plain offset compiles the literal <c>1</c>.</param>
-    public sealed record Offset(Vector3 Value, bool WorldAxes, SdfCameraScalar Scale) : SdfCameraOp;
+    public sealed record Offset(Vector3 Value, bool WorldAxes) : SdfCameraOp;
+    /// <summary>Asks the caller to fit the view to the group the camera is anchored on: the eye's distance along the view
+    /// axis (and, past its farthest, the field of view) such that every member's bounding sphere lies inside the frustum
+    /// (<see cref="SdfCameraGroupFramer"/>), resolved as <see cref="SdfCameraPose.Fit"/>. It never moves the resolved pose:
+    /// the members and the viewport's aspect are the caller's.</summary>
+    /// <param name="Value">The fit.</param>
+    public sealed record FitGroup(SdfCameraGroupFit Value) : SdfCameraOp;
     /// <summary>Sets the aim target.</summary>
     /// <param name="SubjectSlot">The frame subject slot to look at,
     /// <see cref="SdfCameraProgram.ReferenceSubject"/> for the reference pose, or
@@ -265,6 +269,8 @@ public readonly record struct SdfCameraPose(Vector3 Eye, Vector3 Target, float F
     /// <summary>The winning program's cut through the walls on its centre ray, or <see langword="null"/> when it
     /// authors none.</summary>
     public SdfCameraCut? Cut { get; init; }
+    /// <summary>The winning program's group fit, or <see langword="null"/> when it authors none.</summary>
+    public SdfCameraGroupFit? Fit { get; init; }
 }
 /// <summary>One frame's resolved <see cref="SdfCameraOp.Cut"/>: every parameter a number.</summary>
 /// <param name="Surface">The surface the cut lies past, counted from the eye; zero cuts nothing.</param>
@@ -407,6 +413,7 @@ public static class SdfCameraProgramEvaluator {
         SdfCameraClearance? clearance = null;
         SdfCameraFirstPerson? firstPerson = null;
         SdfCameraCut? cut = null;
+        SdfCameraGroupFit? fit = null;
         // The latest look-at that aimed at a subject: where its subject stood, its target offset and their axes, which a
         // clearance's close target is placed against.
         var aimed = false;
@@ -467,11 +474,14 @@ public static class SdfCameraProgramEvaluator {
                     break;
                 case SdfCameraOp.Offset offset:
                     eye = Place(
-                        scale: offset.Scale.Resolve(scalars: scalars),
                         subject: in subject,
                         value: offset.Value,
                         worldAxes: offset.WorldAxes
                     );
+
+                    break;
+                case SdfCameraOp.FitGroup fitGroup:
+                    fit = fitGroup.Value;
 
                     break;
                 case SdfCameraOp.Orbit orbit:
@@ -494,7 +504,7 @@ public static class SdfCameraProgramEvaluator {
 
                     break;
                 case SdfCameraOp.Clearance clearanceOp:
-                    var restTarget = Place(scale: 1f, subject: in aimSubject, value: aimOffset, worldAxes: aimWorldAxes);
+                    var restTarget = Place(subject: in aimSubject, value: aimOffset, worldAxes: aimWorldAxes);
 
                     clearance = new SdfCameraClearance(
                         Cutaway: (clearanceOp.Cutaway.Resolve(scalars: scalars) >= 0.5f),
@@ -505,7 +515,7 @@ public static class SdfCameraProgramEvaluator {
                         FadeStart: clearanceOp.FadeStart.Resolve(scalars: scalars),
                         FadeEnd: clearanceOp.FadeEnd.Resolve(scalars: scalars),
                         CloseTarget: ((aimed && (clearanceOp.CloseTargetOffset is { } close))
-                            ? (Place(scale: 1f, subject: in aimSubject, value: close, worldAxes: aimWorldAxes) - restTarget)
+                            ? (Place(subject: in aimSubject, value: close, worldAxes: aimWorldAxes) - restTarget)
                             : Vector3.Zero),
                         CloseTargetStartFraction: clearanceOp.CloseTargetStartFraction.Resolve(scalars: scalars),
                         CloseTargetFullFraction: clearanceOp.CloseTargetFullFraction.Resolve(scalars: scalars),
@@ -543,7 +553,6 @@ public static class SdfCameraProgramEvaluator {
                         );
 
                         target = Place(
-                            scale: 1f,
                             subject: in aim,
                             value: lookAt.TargetOffset,
                             worldAxes: lookAt.WorldAxes
@@ -613,6 +622,7 @@ public static class SdfCameraProgramEvaluator {
                     firstPerson = ((weight < 0.5f) ? resolvedA.FirstPerson : resolvedB.FirstPerson);
                     // A surface count has no halfway: the nearer side's cut stands, as its first-person request does.
                     cut = ((weight < 0.5f) ? resolvedA.Cut : resolvedB.Cut);
+                    fit = ((weight < 0.5f) ? resolvedA.Fit : resolvedB.Fit);
                     target = Vector3.Lerp(
                         amount: weight,
                         value1: resolvedA.Target,
@@ -653,6 +663,7 @@ public static class SdfCameraProgramEvaluator {
                     clearance = resolvedSelect.Clearance;
                     firstPerson = resolvedSelect.FirstPerson;
                     cut = resolvedSelect.Cut;
+                    fit = resolvedSelect.Fit;
                     haveTarget = true;
 
                     break;
@@ -666,7 +677,7 @@ public static class SdfCameraProgramEvaluator {
             Target: (haveTarget
             ? target
             : (eye + (Forward(orientation: subject.Orientation) * DefaultFocusDistance)))
-        ) { Clearance = clearance, Cut = cut, FirstPerson = firstPerson };
+        ) { Clearance = clearance, Cut = cut, Fit = fit, FirstPerson = firstPerson };
     }
     private static Vector3 Forward(Quaternion orientation) => Vector3.Transform(
         rotation: orientation,
@@ -686,8 +697,8 @@ public static class SdfCameraProgramEvaluator {
 
         return (sample.Position.ToVector3(), sample.Tangent.ToVector3());
     }
-    private static Vector3 Place(in SdfAnchor subject, Vector3 value, bool worldAxes, float scale) {
-        var scaled = value * (worldAxes ? scale : scale * subject.FrameScale);
+    private static Vector3 Place(in SdfAnchor subject, Vector3 value, bool worldAxes) {
+        var scaled = value * (worldAxes ? 1f : subject.FrameScale);
 
         return (subject.Position + (worldAxes
             ? scaled
@@ -760,6 +771,8 @@ public sealed class SdfCameraProgramRig : ISdfCameraRig {
     /// <summary>Gets the last resolved program's cut through the walls on its centre ray, or <see langword="null"/>
     /// when it authors none.</summary>
     public SdfCameraCut? Cut { get; private set; }
+    /// <summary>Gets the last resolved program's group fit, or <see langword="null"/> when it authors none.</summary>
+    public SdfCameraGroupFit? Fit { get; private set; }
     /// <summary>Gets the live look sample added to every <see cref="SdfCameraOp.Orbit"/> that applies it.</summary>
     public SdfCameraLook Look { get; set; }
     /// <summary>Gets the compiled set this rig resolves.</summary>
@@ -794,6 +807,7 @@ public sealed class SdfCameraProgramRig : ISdfCameraRig {
         Clearance = pose.Clearance;
         FirstPerson = pose.FirstPerson;
         Cut = pose.Cut;
+        Fit = pose.Fit;
 
         return pose;
     }

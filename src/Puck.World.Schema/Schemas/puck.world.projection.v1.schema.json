@@ -11758,7 +11758,7 @@
       }
     },
     "WorldAnchorGroup": {
-      "description": "Rides the smoothed CENTROID of a set of population entities \u2014 the establishing-shot anchor. Also publishes the set\u0027s SPREAD (mean distance from the centroid), which a camera program\u0027s Offset consumes through its SpreadPullback. A group has no facing, so its orientation resolves to identity.",
+      "description": "Rides the smoothed CENTROID of a set of population entities \u2014 the establishing-shot anchor. Also publishes each active member\u0027s bounding sphere, which a camera program\u0027s FitGroup fits the view to. A group has no facing, so its orientation resolves to identity.",
       "properties": {
         "$type": {
           "const": "group"
@@ -11768,7 +11768,7 @@
           "description": "The 0-based entity indices in the set, or null for the whole live population (every active entity). Each index is validated against the authored population capacity."
         },
         "smoothRate": {
-          "description": "The exponential smoothing rate (per second) the centroid/spread ease at (validated positive and finite) \u2014 seeded un-smoothed on first resolve so a camera does not fly in from the origin.",
+          "description": "The exponential smoothing rate (per second) the centroid, and a group fit\u0027s slide across the view, ease at (validated positive and finite) \u2014 seeded un-smoothed on first resolve so a camera does not fly in from the origin.",
           "type": "number"
         }
       },
@@ -15179,11 +15179,6 @@
           "type": "boolean",
           "default": false
         },
-        "spreadPullback": {
-          "description": "The group-spread multiplier applied to the offset \u2014 meaningful only when the program\u0027s OWN externally supplied reference is a Group establishing shot (zero, and thus inert, everywhere else).",
-          "type": "number",
-          "default": 0
-        },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
           "type": [
@@ -15646,6 +15641,62 @@
       "additionalProperties": false,
       "title": "WorldCameraProgramOpClearance"
     },
+    "WorldCameraProgramOpFitGroup": {
+      "description": "Fits the view to the group the camera is anchored on (Group) so every member\u0027s body stays inside the frame: the caller places the eye on the view axis the program chose, at the smallest distance from its aim point at which each active member\u0027s bounding sphere (its position plus its collision extent at its live scale, widened by Margin) lies inside the frustum at the view\u0027s aspect. The fit is closed form each frame, from the members\u0027 positions as the frame draws them. The frame opens at once, so a member never waits outside the view, and closes at CloseRate, so it does not pump as fighters pass one another. The program picks the orientation (an offset or orbit places the eye in the direction it should look from, and a look-at aims it); the distance those ops author is replaced by the fit. At most one per program; inert for a camera not anchored on a group. The fit holds a member in view while the distance stays within MaximumDistance and, when MaximumFieldOfView is authored, the lens within it; a group wider than both allow leaves its outermost members outside the view.",
+      "properties": {
+        "$type": {
+          "const": "fitGroup"
+        },
+        "margin": {
+          "description": "The metres added to every member\u0027s radius, so the frame leaves that much room round each body.",
+          "type": "number",
+          "default": 0
+        },
+        "minimumDistance": {
+          "description": "The nearest the eye stands to the aim point, so a lone or close group is not framed tighter than this.",
+          "type": "number",
+          "default": 0
+        },
+        "maximumDistance": {
+          "description": "The farthest the eye stands from the aim point; absent, no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "maximumFieldOfView": {
+          "description": "The widest vertical field of view the fit may open the lens to once the eye stands at MaximumDistance; absent, the lens stays the program\u0027s own.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "closeRate": {
+          "description": "The fastest the frame closes, as the fraction of its current size it sheds each second; absent, it closes at once.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "centre": {
+          "description": "Whether the aim point slides across the view to the middle of the group\u0027s extent, so a lone outlier is framed with the others rather than at the edge; false keeps the aim point the program chose. The slide eases at the group anchor\u0027s own smoothing rate.",
+          "type": "boolean",
+          "default": false
+        },
+        "opcode": {
+          "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldCameraProgramOpFitGroup"
+    },
     "WorldCameraProgramOpCut": {
       "description": "Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and clears a volume about the line of sight, from the eye to the far side of that surface plus Skin, Radius wide at the eye and widening by Spread a metre, so every wall before it is seen through where it crosses the line of sight while the ground beside the line and everything outside the volume draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program\u0027s Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat\u0027s camera (its chase rig, a camera mode\u0027s program, or a held framing\u0027s). Every parameter is a literal or a state.\u003Crow\u003E[.\u003Ckey\u003E] binding. Distances are metres.",
       "properties": {
@@ -15745,6 +15796,9 @@
         },
         {
           "$ref": "#/$defs/WorldCameraProgramOpClearance"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraProgramOpFitGroup"
         },
         {
           "$ref": "#/$defs/WorldCameraProgramOpCut"

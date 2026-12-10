@@ -175,7 +175,6 @@ public sealed class SdfCameraProgramLawTests {
             Name: "a",
             Operations: [
                 new SdfCameraOp.Offset(
-                    Scale: SdfCameraScalar.FromLiteral(value: 1f),
                     Value: new Vector3(
                         x: 0f,
                         y: 0f,
@@ -197,7 +196,6 @@ public sealed class SdfCameraProgramLawTests {
             Name = "b",
             Operations = [
                 new SdfCameraOp.Offset(
-                Scale: SdfCameraScalar.FromLiteral(value: 1f),
                 Value: new Vector3(
                     x: 0f,
                     y: 0f,

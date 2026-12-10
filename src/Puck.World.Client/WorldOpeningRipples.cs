@@ -172,16 +172,8 @@ public sealed class WorldOpeningRipples {
     }
 
     // Derives a body's vertical midpoint and lateral radius from its compiled collider girth scaled by its live scale.
-    private static (float Lift, float Radius) BodyExtent(int body, float scale, IWorldStampSource? stamps) {
-        if (stamps?.Collider(index: body) is not { } collider) {
-            return (0f, 0f);
-        }
-
-        var (radius, top) = collider.Girth;
-        var factor = ((float.IsFinite(f: scale) && (scale > 0f)) ? scale : 1f);
-
-        return ((((float)top) * 0.5f * factor), (((float)radius) * factor));
-    }
+    private static (float Lift, float Radius) BodyExtent(int body, float scale, IWorldStampSource? stamps) =>
+        ((stamps?.Collider(index: body) is { } collider) ? collider.Cylinder(scale: scale) : (0f, 0f));
 
     // One opening's memory: each body's last signed distance to the glass (NaN for none) and whether it touched, the
     // bodies the last advance read a pose for, and the contacts showing.
