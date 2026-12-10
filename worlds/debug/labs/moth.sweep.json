@@ -1,0 +1,42 @@
+{
+  "note": "The Moth lab's form switches, each read as a window over its own timeline: puck bench frames worlds/debug/labs/moth.puck --plan worlds/debug/labs/moth.sweep.json --window. The prelude settles the boot, so a window holds the switch and nothing else.",
+  "tour": {
+    "prelude": [
+      "world.wait bakes 300",
+      "world.wait residency 60",
+      "world.wait 240"
+    ],
+    "settle": 45,
+    "levelTolerance": 16,
+    "amberFraction": 0.02,
+    "columns": 4,
+    "cellWidth": 480,
+    "stops": [
+      {
+        "name": "suit-first",
+        "group": "moth",
+        "note": "The first switch of a run to a form of other geometry and back: suit 1 to 3 to 1.",
+        "lines": [],
+        "steps": [
+          { "at": 30, "run": "body.register suit 3" },
+          { "at": 270, "run": "body.register suit 1" }
+        ],
+        "settle": 510
+      },
+      {
+        "name": "suit-again",
+        "group": "moth",
+        "note": "The same switch made a second time, after the run has held both forms once: the window opens once the first pair has landed.",
+        "lines": [],
+        "steps": [
+          { "at": 30, "run": "body.register suit 3" },
+          { "at": 270, "run": "body.register suit 1" },
+          { "at": 540, "run": "body.register suit 3" },
+          { "at": 780, "run": "body.register suit 1" }
+        ],
+        "opens": 510,
+        "settle": 1020
+      }
+    ]
+  }
+}

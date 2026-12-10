@@ -52,7 +52,13 @@ public static partial class FrameBenchmarks {
     private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, bool AllPasses, string[] ConsoleSettings, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
 
     private static IEnumerable<string> WindowMetricNames(string stop) =>
-        [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.frames.missed", $"{stop}.window.steps.shed"];
+        [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.frames.missed",
+            .. FrameFields.Select(field => $"{stop}.window.{FrameWork}.{field}"), $"{stop}.window.steps.shed"];
+
+    // The host.frames phase that is the frame thread's own work in an iteration, apart from the waits around it. A window
+    // reports it beside the intervals because a display-paced interval only moves by whole refresh periods: work that
+    // grows within one period shows here and nowhere in the intervals.
+    private const string FrameWork = "produce-work";
 
     private static string WindowUnit(string name) => ((name.EndsWith(".over", StringComparison.Ordinal) || name.EndsWith(".missed", StringComparison.Ordinal) || name.EndsWith(".shed", StringComparison.Ordinal)) ? "count" : "ms");
 
@@ -191,6 +197,11 @@ public static partial class FrameBenchmarks {
                     throw new InvalidDataException($"{stop.Name}: the window's host.frames lacks a finite {field}.");
                 }
                 run.Add($"{stop.Name}.window.frames.{field}", number);
+            }
+            foreach (var field in FrameFields) {
+                if (header.TryGetValue($"{FrameWork}.{field}", out var work) && double.TryParse(work, NumberStyles.Float, CultureInfo.InvariantCulture, out var workMilliseconds) && double.IsFinite(workMilliseconds)) {
+                    run.Add($"{stop.Name}.window.{FrameWork}.{field}", workMilliseconds);
+                }
             }
             if (header.TryGetValue("over", out var over) && double.TryParse(over, NumberStyles.Float, CultureInfo.InvariantCulture, out var overCount)) { run.Add($"{stop.Name}.window.frames.over", overCount); }
             if (header.TryGetValue("missed", out var missed) && double.TryParse(missed, NumberStyles.Float, CultureInfo.InvariantCulture, out var missedCount)) { run.Add($"{stop.Name}.window.frames.missed", missedCount); }
