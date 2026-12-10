@@ -6,6 +6,7 @@ using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Formatting;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Parsing;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -1055,14 +1056,18 @@ public static partial class WorldDocumentEmitter {
 
         return 0UL;
     }
-    // `{name}` in a seat step written inside a `for` is the bound element's text; `{{` and `}}` are literal braces.
+    // `{expression}` in a seat step is the text of the expression's value, a number or a string read at compile time with
+    // every enclosing `for`'s names bound beside the document's own (a let, a module parameter, a function call):
+    // `body.pose {p}` inside `for p in poses`, or `body.pose {pose(2, 0, 0, 90)}` anywhere. `{{` and `}}` are literal
+    // braces.
     private static TestStepNode Substituted(TestSeatStepNode seat, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
-        if (bound is null) {
+        var text = seat.Command;
+
+        if (text.AsSpan().IndexOfAny(values: "{}") < 0) {
             return seat;
         }
 
-        var command = new StringBuilder(capacity: seat.Command.Length);
-        var text = seat.Command;
+        var command = new StringBuilder(capacity: text.Length);
 
         for (var index = 0; (index < text.Length); index++) {
             var character = text[index];
@@ -1080,12 +1085,13 @@ public static partial class WorldDocumentEmitter {
             }
 
             var close = text.IndexOf(startIndex: index, value: '}');
-            var name = ((close < 0) ? "" : text[(index + 1)..close]);
+            var hole = ((close < 0) ? "" : text[(index + 1)..close]);
+            string? reason = null;
 
-            if ((close < 0) || !bound.TryGetValue(key: name, value: out var element) || (DocumentLowering.KeyText(node: element) is not { } substituted)) {
+            if ((close < 0) || (HoleText(bound: bound, hole: hole, reason: out reason, scope: scope) is not { } substituted)) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.TestStepInadmissible,
-                    message: $"'{text}' writes '{{{name}}}' inside a 'for', which binds no such name to a number or a string — write a bound name, or '{{{{' and '}}}}' for literal braces",
+                    message: $"'{text}' writes '{{{hole}}}', which reads no number or string at compile time{((reason is null) ? "" : $" ({reason})")} — write a bound name or a compile-time expression, or '{{{{' and '}}}}' for literal braces",
                     span: seat.Span
                 );
 
@@ -1096,6 +1102,34 @@ public static partial class WorldDocumentEmitter {
         }
 
         return (seat with { Command = command.ToString() });
+    }
+    // A seat step's hole as text: a name an enclosing `for` binds reads its element, and anything else is parsed and read
+    // as a compile-time expression in the document's scope, its diagnostics held for the step's own refusal (their spans
+    // are the hole's, not the source's).
+    private static string? HoleText(string hole, Dictionary<string, JsonNode?>? bound, DocumentScope scope, out string? reason) {
+        reason = null;
+        if ((bound is not null) && bound.TryGetValue(key: hole, value: out var element)) {
+            return DocumentLowering.KeyText(node: element);
+        }
+
+        var held = new DiagnosticBag();
+
+        try {
+            var value = DocumentLowering.EvaluateValue(expr: PuckParser.ParseExpression(source: hole), scope: Evaluating(bound: bound, scope: scope).WithDiagnostics(diagnostics: held));
+
+            if (held.FirstOrDefault(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error)) is { } error) {
+                reason = error.Message;
+
+                return null;
+            }
+            return DocumentLowering.KeyText(node: value);
+        } catch (PuckParseException error) {
+            reason = error.Reason;
+        } catch (DocumentEvaluationException error) {
+            reason = error.Message;
+        }
+
+        return null;
     }
     // A given value is a literal of the row's own kind, lowered by the door an authored cell's value takes, so it
     // is spelled in the document exactly as that cell would be and refused by the same texts.

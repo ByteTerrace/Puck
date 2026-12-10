@@ -38,7 +38,7 @@ public static partial class WorldConstructs {
                     Lowering: "the generated test world's `schedule` section: one row per seat step at the tick the preceding `ticks` reached, a `refused` step carrying `expect: Refused` and its `refusal` text, and the export tick the grid ends on",
                     Name: "when",
                     Position: WorldMemberPosition.Body,
-                    Summary: "The tick grid and the commands along it: `ticks n` carries the cursor, `seatN: <command line>` submits one admitted step or read verb at it, and `seatN refused \"text\": <command line>` claims the world refuses it, the recorded refusal containing the text when one is written. `repeat n { … }` runs its steps n times and `for item in [ … ] { … }` once per element, substituting `{item}` in each command line (`{{` and `}}` are literal braces), as the steps written out would."
+                    Summary: "The tick grid and the commands along it: `ticks n` carries the cursor, `seatN: <command line>` submits one admitted step or read verb at it, and `seatN refused \"text\": <command line>` claims the world refuses it, the recorded refusal containing the text when one is written. `repeat n { … }` runs its steps n times and `for item in [ … ] { … }` once per element, as the steps written out would. `{expression}` in a command line is the text of a number or string read at compile time, with every enclosing `for`'s names bound beside the document's own: `{item}`, a let, or a call such as `{pose(2, 0, 0, 90)}` (`{{` and `}}` are literal braces)."
                 ),
                 new(
                     DocumentKeys: [],

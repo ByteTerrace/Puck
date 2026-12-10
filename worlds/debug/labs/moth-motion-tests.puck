@@ -184,17 +184,13 @@ motionWatch(
 test "on flat ground the walk and the sprint hold their speed" {
   when {
     ticks 9
-    for p in [pose(40, 0.02, 20, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(40, 0.02, 20, 0)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
-    for p in [pose(40, 0.02, 20, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(40, 0.02, 20, 0)}
     ticks settle
     seat1: player.signal keyboard.shiftLeft press
     seat1: player.signal keyboard.w press
@@ -298,25 +294,19 @@ test "she steps onto every block up to her step height, and taller ones stop her
 test "a stair is walked like a ramp of its pitch" {
   when {
     ticks 9
-    for p in [pose(stairX, 0.02, approach, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, 0.02, approach, 0)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
-    for p in [pose(stairX, (landingTop + 0.03), (stairTop - 1.4), 180)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (landingTop + 0.03), (stairTop - 1.4), 180)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
-    for p in [pose(stairX, 0.02, approach, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, 0.02, approach, 0)}
     ticks settle
     seat1: player.signal keyboard.shiftLeft press
     seat1: player.signal keyboard.w press
@@ -324,9 +314,7 @@ test "a stair is walked like a ramp of its pitch" {
     seat1: player.signal keyboard.w release
     seat1: player.signal keyboard.shiftLeft release
     ticks stop
-    for p in [pose(stairX, (landingTop + 0.03), (stairTop - 1.4), 180)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (landingTop + 0.03), (stairTop - 1.4), 180)}
     ticks settle
     seat1: player.signal keyboard.shiftLeft press
     seat1: player.signal keyboard.w press
@@ -335,18 +323,14 @@ test "a stair is walked like a ramp of its pitch" {
     seat1: player.signal keyboard.shiftLeft release
     ticks stop
     // On a slant: 20 degrees off the stair's line, from its right-hand edge, so she crosses it toward the left.
-    for p in [pose((stairX + 0.9), 0.02, approach, 20)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose((stairX + 0.9), 0.02, approach, 20)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
     // A jump from the third tread.
-    for p in [pose(stairX, 0.02, approach, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, 0.02, approach, 0)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks 12
@@ -356,9 +340,7 @@ test "a stair is walked like a ramp of its pitch" {
     ticks (hold - 15)
     seat1: player.signal keyboard.w release
     ticks stop
-    for p in [pose(tallStairX, 0.02, approach, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(tallStairX, 0.02, approach, 0)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
@@ -414,29 +396,21 @@ test "she falls where a ledge ends, and stands still and level on a nosing" {
   when {
     ticks 9
     // Walking north off the landing's back edge, a 2 m drop.
-    for p in [pose(stairX, (landingTop + 0.03), (landingBack + 0.6), 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (landingTop + 0.03), (landingBack + 0.6), 0)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
     // Standing on the first tread a few centimetres in from its nosing, her capsule over the floor below.
-    for p in [pose(stairX, (riser + 0.03), (terrainFoot - 0.05), 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (riser + 0.03), (terrainFoot - 0.05), 0)}
     ticks period
     // Standing a few centimetres short of the first riser, her foot over the floor and her capsule over the tread, as
     // she stands when she stops just after a step up.
-    for p in [pose(stairX, (riser + 0.03), (terrainFoot + 0.05), 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (riser + 0.03), (terrainFoot + 0.05), 0)}
     ticks period
     // Standing a few centimetres past the landing's back edge, her foot over the 2 m drop.
-    for p in [pose(stairX, (landingTop + 0.03), (landingBack - 0.05), 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (landingTop + 0.03), (landingBack - 0.05), 0)}
     ticks period
   }
   expect {
@@ -469,17 +443,13 @@ test "in her own body she climbs and descends the stair as the suit does" {
       ticks pressTicks
     }
     ticks (((firstPose - 6) + (2 * period)) - (pressTicks * suitPresses))
-    for p in [pose(stairX, 0.02, approach, 0)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, 0.02, approach, 0)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold
     seat1: player.signal keyboard.w release
     ticks stop
-    for p in [pose(stairX, (landingTop + 0.03), (stairTop - 1.4), 180)] {
-      seat1: body.pose {p}
-    }
+    seat1: body.pose {pose(stairX, (landingTop + 0.03), (stairTop - 1.4), 180)}
     ticks settle
     seat1: player.signal keyboard.w press
     ticks hold

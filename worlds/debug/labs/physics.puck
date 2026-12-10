@@ -373,9 +373,7 @@ let physicsStairsPose = $"{physicsStairs[0].x} 0 {physicsCourseAt[2] + 1} 0 0 0 
 test "a walker steps up the low flight of stairs" {
   when {
     ticks 10
-    for pose in [physicsStairsPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {physicsStairsPose}
     ticks 10
     seat1: body.fly 1 0 0 0 0 0 0.9
     ticks 90

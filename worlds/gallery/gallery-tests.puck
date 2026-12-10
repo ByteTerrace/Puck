@@ -29,15 +29,11 @@ test "a seat walks in, rides the lift to level 2 and sits at the first station" 
     ticks 5
     seat1: body.fly 1 0 0 0 0 0 2
     ticks 70
-    for pose in [galleryCarPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {galleryCarPose}
     ticks 30
     seat1: world.state.cell.set liftCall 0 2
     ticks 180
-    for pose in [galleryChairPose] {
-      seat1: body.pose {pose}
-    }
+    seat1: body.pose {galleryChairPose}
     ticks 10
     seat1: body.press interact
     ticks 20
