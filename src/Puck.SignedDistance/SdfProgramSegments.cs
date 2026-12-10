@@ -33,6 +33,14 @@ public sealed class SdfProgramSegments {
         /// <summary>Gets the segments, in the order a builder links them.</summary>
         public IReadOnlyList<SdfProgramBuilder.Segment> Segments { get; }
 
+        /// <summary>Returns what differs between the program linked from <paramref name="from"/> and the one linked from
+        /// this composition.</summary>
+        /// <param name="from">The earlier composition.</param>
+        /// <returns>The instance ordinals and material ids of every segment only one of the two holds.</returns>
+        public SdfProgramChanges ChangesFrom(Composition from) {
+            ArgumentNullException.ThrowIfNull(argument: from);
+            return SdfProgramChanges.Between(from: from, to: this);
+        }
         /// <summary>Clears <paramref name="builder"/> and links every segment into it, ready to build.</summary>
         /// <param name="builder">The builder that composes the program.</param>
         public void Link(SdfProgramBuilder builder) {

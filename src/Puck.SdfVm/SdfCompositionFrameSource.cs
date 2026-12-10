@@ -851,6 +851,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var held = m_program;
         // The delta that led to the held program, which the build's delta follows (SdfProgramDelta.TryRunsFrom).
         var after = m_programDelta;
+        // The composition the held program was linked from, which names what this one changes (SdfProgramDelta.Changes).
+        var heldComposition = m_programComposition;
         var observer = Volatile.Read(location: ref m_built);
         var emittedUnder = m_builtTransforms;
 
@@ -878,7 +880,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             try {
                 built.Pack();
                 Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
-                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, from: held, to: built)));
+                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition)), from: held, to: built)));
 
                 // A program sharing the held field already has the plans the observer made for it.
                 if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder); }
