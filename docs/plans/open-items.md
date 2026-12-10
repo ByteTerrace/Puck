@@ -1095,12 +1095,24 @@ Small defects found on the walk:
 [Undermoon](../../worlds/undermoon/README.md), a dedicated world the Steam
 Machine builds ([the wave](wave.md#this-session-the-performance-campaign)): a
 side-scroller of a shipped stylised game's quality, from Puck's own art with
-the Moth, stressing 2D expression, cameras and contact. The engine gains,
-generically, with every concrete choice authored in the standard: motion
-constrained to a plane; precise platform contact (exact ledges and walls,
-one-way platforms, cling and wall-jump surfaces, coyote time and jump
-buffering as authored motion); a world ticking faster than 30 Hz where its
-feel needs it. Its camera is a perspective one, since a side-on view's depth
+the Moth, stressing 2D expression, cameras and contact. Its own open work is
+in its README. What it leaves open in the engine:
+
+- A creation's `lights` light nothing when the creation is only a body's
+  look, and nothing refuses them (`WorldCreationLights.Carried` composes
+  placements alone). The lights are to ride the body that wears the creation,
+  as they ride a placement that shows it; an attachment's lights with them.
+  Until then a worn lamp's light is a row that rides the body
+  (`worlds/standard/flashlight.puck`).
+- A rule cannot tell a body that plays under a character from one that does
+  not, so a world that keeps an earning on the character attempts one write
+  for an anonymous seat and has it refused.
+- `point(power: …)` and `spot(power: …)` refuse the lumen unit their field is
+  documented in.
+- The standard has no prompt that says what the context button does where a
+  body stands in a reach.
+
+Its camera is a perspective one, since a side-on view's depth
 layers move against each other only under perspective; an authored
 orthographic projection stays unbuilt (today only shadows project
 orthographically). The mouse hole follows, and the lead owns it: a gallery

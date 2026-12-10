@@ -18,7 +18,7 @@ let darkMoon = [0.2, 0.24, -0.95]
 // The luminance, in nits, a colour of one shows at in the night's gradient.
 let nightLuminance = 1.1
 // The luminance the sky shows the eye at.
-let seenLuminance = 4.5
+let seenLuminance = 2.6
 
 render {
   lighting {
@@ -61,17 +61,17 @@ render {
         luminance: seenLuminance,
         visibility: camera,
         stops: [
-          { elevation: -1, color: "#3A3A6E" }
-          { elevation: 0, color: "#6E6AB0" }
-          { elevation: 0.22, color: "#2E3478" }
-          { elevation: 1, color: "#10133A" }
+          { elevation: -1, color: "#191B46" }
+          { elevation: 0, color: "#5552A8" }
+          { elevation: 0.16, color: "#1E2466" }
+          { elevation: 1, color: "#070922" }
         ]
       )
       stars(
         name: "stars",
         luminance: seenLuminance,
-        density: 72,
-        brightness: 2.4,
+        density: 96,
+        brightness: 5,
         seed: 23,
         twinkle: { share: 0.35, depth: 0.5, rate: 0.7 }
       )

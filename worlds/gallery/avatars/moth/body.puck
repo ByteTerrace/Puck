@@ -494,17 +494,8 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
 // `stepHeight` is the tallest riser her form steps up, which her feet's ground probes start above the boot. A world whose
 // form jumps off walls passes `wallJumpSeconds`, the seconds of its `wallJumping` timer, and one whose form glides passes
 // `glide: true`: her rig then reads the registers those actions declare. A world with no menu passes `wornScreens: false`:
-// her forearms then carry no screen, and the rig reads none of the menu's rows. `lights` are the lights she carries, in
-// her creation's frame.
-template pilotBody(
-  mantleSeconds,
-  turnSeconds,
-  stepHeight,
-  wallJumpSeconds = null,
-  glide = false,
-  wornScreens = true,
-  lights = []
-) {
+// her forearms then carry no screen, and the rig reads none of the menu's rows.
+template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = null, glide = false, wornScreens = true) {
   let wallKick = (wallJumpSeconds != null)
 
   state {
@@ -1526,11 +1517,6 @@ template pilotBody(
             )
           }
         ]
-      }
-      // What she carries that lights: an attachment carries only shapes, so a world whose outfit has a lamp passes
-      // the lamp's light here.
-      if count(lights) > 0 {
-        lights: lights
       }
     }
   }

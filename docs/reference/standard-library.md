@@ -1529,7 +1529,7 @@ Values: `weylRatios`.
 | `turnAroundAction(beyond = 1.75, above = 2.5, skid = 0.1, spin = 0.1)` | Turn-around: pushed on the ground more than 'beyond' radians from its heading (100 degrees by default, where Super Mario 64 turns Mario round) while it moves at 'above' metres a second or faster, a body plants and skids for 'skid' seconds holding its heading while it brakes, then spins onto the push over 'spin' seconds, so a reversal reads as a plant and a spin rather than a long swing round. |
 | `contactTravel(query, seconds, curve)` | Move to a destination proven by the body's contact field. |
 | `supportTravel(direction, height, depth, reach, carry, seconds, curve)` |  |
-| `mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = [])` | Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. |
+| `mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = [], ground = [held(channel: "run")])` | Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. |
 | `staminaRestore(rate = 3)` | What a row a climber rests under restores: 'rate' of stamina a second, while the body stands on ground. |
 | `climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, driveAlignment = 0.5, driveSeconds = 0.2, airGrabSeconds = 0.2, staminaMax = 10, moveSpend = 1, restSpend = 0, jumpCost = 2, jumpSpeed = 9, jumpSeconds = 0.2, regrabSeconds = 0.4, mantleHeight = 2.3, mantleDepth = 0.8, mantleSeconds = 0.5, cornerDepth = 0.45, cornerSeconds = 0.4, edgeReach = 0.35)` | Climb: the body takes a holdable wall by walking or falling into it, climbs it the way the stick points, hangs for free, leaps on it for a chunk of stamina, lets go on a press of the context button ('interact', which engages and leaves a terminal), and pulls itself up over the top. |
 | `jetpackAction(speed = 10, spendRate = 0.001, capacity = 1000)` | Jetpack: thrust, hover and boost. |
@@ -1691,7 +1691,7 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `sampledCurve(name, from, to, count, f, slope, bend)` | A world 'curves' row sampling the function 'f' at 'count' evenly spaced X from 'from' to 'to': each knot carries the function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots follows the function closely. |
 | `sampledKnot(x, f, slope, bend)` |  |
 | `travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1)` | The four directions a walker's stride blends between, as curves of a 'travelDirection' driver read at cadence 1: its phase is the travel's angle from the body's facing, positive to the body's left. |
-| `strideCurve(name, base, growth)` |  |
+| `strideCurve(name, base, growth, paces = stridePaces)` |  |
 | `rampCurve(name, from, to, low, high)` | A world 'curves' row easing from 'low' at X 'from' to 'high' at X 'to' along the smoothstep cubic, flat at both ends and held beyond them: a weight that fades a motion in over a range of pace. |
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
@@ -1811,6 +1811,7 @@ Values: `rainbowFilm`.
 
 | Declaration | What it does |
 |---|---|
+| `sideOnPlane(plane = 0)` | The lane's plane as a form's motion plane: every point whose depth is 'plane', the world Z the lane stands at (the camera's 'plane'). |
 | `sideOnInputs()` | The channels a side-on seat adds to the standard's (../inputs.puck): 'up' and 'down', held, which a world's rules and actions read beside 'jump' and 'interact' (a look up, a drop through a platform, a door). |
 | `sideOnCamera(rig = "side-on-camera", distance = 14, height = 1.6, fieldOfView = 0.8, lead = 2.4, leadSpeed = 6, bounds = null, plane = 0, frequency = 5, damping = 1, rise = 2.6, riseDamping = 1, rateHz = 60)` | The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a focus the rules keep for each player. |
 | `sideOnControls(actions = [])` | The side-on seat's controls, a binding overlay row: the resting page of the default group. |

@@ -16,12 +16,19 @@
 // and nothing drives it across the lane. A world's own platforming (a form's jump, wall slide and glide) is its
 // avatar's action list (player/actions.puck).
 //
+// Nothing drives a body across the lane, and `sideOnPlane` makes it so that nothing can carry it there either: a form
+// whose `motion` holds it (`motion: { plane: sideOnPlane() }`) moves only in the lane's plane, whatever pushes it.
+//
 // The camera is a perspective one, so scenery at other depths than the lane's moves against it as the camera travels:
 // what stands `d` metres behind the lane crosses the picture at `distance / (distance + d)` of the lane's pace, and
 // what stands in front of it faster. A wider `fieldOfView` from nearer strengthens that; a narrow one from far flattens
 // it.
 
 import "player-rows"
+
+// The lane's plane as a form's motion plane: every point whose depth is `plane`, the world Z the lane stands at (the
+// camera's `plane`).
+function sideOnPlane(plane = 0) = { normal [0, 0, 1], offset: plane }
 
 // The channels a side-on seat adds to the standard's (../inputs.puck): `up` and `down`, held, which a world's rules
 // and actions read beside `jump` and `interact` (a look up, a drop through a platform, a door).

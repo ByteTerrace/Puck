@@ -61,6 +61,19 @@ public readonly record struct FixedSlope(FixedQ4816 Climb, FixedQ4816 Descend);
 /// <param name="PivotTicks">How long the heading takes to swing to the push, engine ticks: the timer's span after the
 /// skid.</param>
 public readonly record struct FixedTurnAround(int TimerSlot, FixedQ4816 Beyond, FixedQ4816 Above, ulong SkidTicks, ulong PivotTicks);
+/// <summary>The compiled plane a body's motion is held to (<see cref="WorldMotionPlane"/>): the points <c>p</c> where
+/// <c>dot(p, Normal) = Offset</c>.</summary>
+/// <param name="Normal">The plane's unit normal in the world's frame.</param>
+/// <param name="Offset">Where the plane stands along <paramref name="Normal"/> from the origin, metres.</param>
+public readonly record struct FixedMotionPlane(FixedVector3 Normal, FixedQ4816 Offset) {
+    /// <summary>Sets a place onto the plane and removes a velocity's part across it.</summary>
+    /// <param name="position">The place, moved along the normal onto the plane.</param>
+    /// <param name="velocity">The velocity, left with its part in the plane.</param>
+    public void Hold(ref FixedVector3 position, ref FixedVector3 velocity) {
+        position -= (Normal * (FixedVector3.Dot(left: position, right: Normal) - Offset));
+        velocity = velocity.RejectFrom(unitAxis: Normal);
+    }
+}
 /// <summary>Each input reads unity (0), admitted size (-1), or the body counter at index minus one.</summary>
 public readonly record struct MotionFactorInputs(int Speed, int Launch, int Gravity, int Caps, int Medium, int Reach);
 /// <summary>The one-time fixed-point compilation of an authored grounded motion row. Runtime simulation reads only
@@ -87,7 +100,8 @@ public readonly record struct FixedMotionTuning(
     FixedQ4816 StepHeight,
     FixedQ4816 EmbedEscape,
     MotionFactorInputs Factors = default,
-    FixedSlope? Slope = null
+    FixedSlope? Slope = null,
+    FixedMotionPlane? Plane = null
 ) {
     /// <summary>Gets a value indicating whether any shaping row names a second-order follower — whether the body's
     /// planar/vertical follower state is live and needs carrying across an up-axis transport.</summary>

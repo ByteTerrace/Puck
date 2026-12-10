@@ -1170,6 +1170,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].motion.holds[].when[all].predicates[]…` | | | | re-enters `ActionPredicate` |
 | `kits.rows[].motion.holds[].when[any].predicates[]…` | | | | re-enters `ActionPredicate` |
 | `kits.rows[].motion.holds[].when[not].predicate…` | | | | re-enters `ActionPredicate` |
+| `kits.rows[].motion.plane.normal` | State | Binding | Binding | `WorldMotionPlane.Normal` |
 | `kits.rows[].producers{*}.flock.cohesionAffinity` | State | Expression | Read | `WorldFlockProfile.CohesionAffinity` |
 | `kits.rows[].producers{*}.flock.cohesionAffinity{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
 | `kits.rows[].producers{*}.flock.cohesionAffinity{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
