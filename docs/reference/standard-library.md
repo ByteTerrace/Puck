@@ -431,7 +431,7 @@ Values: `toggleSources`, `buildSeats`, `buildEditsPerTick`, `mono`.
 | `suitTorso()` |  |
 | `suitBracer(side, isRight, material)` | The gauntlet on one forearm in the suit's 'material': the bracer (a piece, off at the third step of damage), the rim at its wrist and the cut that opens its mouth, all riding the bracer. |
 | `suitBackPlates()` | The back carapace: an ivory yoke across the shoulder blades and a lower plate, one piece, in a group of its own. |
-| `suitArm(side, isRight)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. |
+| `suitArm(side, isRight, screens)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen while 'screens' holds, and the gloved hand. |
 | `suitPelvis()` |  |
 | `suitPelvisPlates(beltMaterial, claspMaterial)` | The pelvis's plates: the lavender V in front and the shell behind, and the belt with its clasp. |
 | `suitLeg(side, isRight, backArch, bootMaterial, soleMaterial)` | One leg's bones and the plates every suit wears on it: the charcoal thigh and knee, the knee guard, the greave (the shin's own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the boot on its sole. |
@@ -455,21 +455,24 @@ Values: `gauntletLathe`, `suitBootPlan`, `suitGreaveLathe`.
 | `grpThighVent(isRight)` |  |
 | `suitStyles(state)` |  |
 | `suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = [])` | Smooth soft satin-matte ceramic finish, with no plastic gloss and no edge weathering noise. |
+| `suitThrusterCoreSlot(colourway)` | A back item's thruster core in a colourway's 'lightCore', lit by render lane 2. |
+| `suitThrusterLensSlot(colourway)` | A back item's thruster lens, round its core, in a colourway's 'light', lit by render lane 2. |
+| `suitLightSlot(colourway)` | A suit's running lights in a colourway's 'light': lit at all times, in the accent slot of a suit whose parts ask for it ('lights'). |
 | `mergeSuitPaints(items)` | The paints of a list of items, joined role by role in the list's order. |
 | `suitPrimarySlot(styles, colourway, paints)` | The primary and secondary plate slots: the satin ceramic finish of the colourway's two plate colours, carrying the paints of a role. |
 | `suitSecondarySlot(styles, colourway, paints)` |  |
 | `buildSuitPalette(colourway, wearer, p)` | The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots ('wearer.palette', one surface for each of its roles) and the paints 'p' the equipment items add, by role ('mergeSuitPaints'). |
-| `suitUpperArmSwings(side, isRight)` |  |
-| `suitForearmSwings(side, isRight)` |  |
+| `suitUpperArmSwings(side, isRight, screens)` |  |
+| `suitForearmSwings(side, isRight, screens)` |  |
 | `suitThighSwings(isRight)` | The thigh sweeps along the wearer's travel: forward, back, or out and in for a sidestep. |
 | `suitShinSwings(isRight)` |  |
 | `suitBootSwings(isRight)` |  |
 | `suitPodSwings(isRight)` |  |
-| `suitDrivers(moves)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over). |
+| `suitDrivers(moves, screens)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over), and 'screens' whether the suit wears worn screens, whose raise its arms ride. |
 | `suitEffectors(footLift)` | The IK effectors. |
 | `suitHeelExhaust(side, seed)` | A heel thruster's exhaust, fired by the boot's heel lens ('heelLight-<side>', lit by lane 3) straight back along the lens's axis. |
 
-Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterGlow`, `matThrusterCyan`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitCelStyle`, `suitCelLook`, `suitLightSlot`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`, `suitExhaustRamp`.
+Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterCore`, `matThrusterLens`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitUnwornSlot`, `suitCelStyle`, `suitCelLook`, `suitCharcoalSurface`, `suitGunmetalSurface`, `suitSteelSurface`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`.
 
 ## equipment/power-suit/colourways.puck
 
@@ -477,14 +480,14 @@ Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHea
 |---|---|
 | `suitColours(colourway)` | A colourway as a creation's named colours, one a role. |
 
-Values: `suitColourRoles`, `suitColourRefs`, `lavenderIvoryColourway`, `boneTealColourway`.
+Values: `suitColourRoles`, `suitColourRefs`, `suitCyanLight`, `suitCyanCore`, `suitCyanExhaust`, `lavenderIvoryColourway`, `boneTealColourway`.
 
 ## equipment/power-suit/items/back/bell.puck
 
 | Declaration | What it does |
 |---|---|
 | `bellPaints(colourway)` | The paints the bell adds, by palette role: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark rivet in each outer plate, in the collar's frame, on the ivory. |
-| `bellShapes()` |  |
+| `bellShapes(mount = "torso")` | Emits the bell, its shell riding the shape 'mount': the suit's torso, or what a creation showing the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it). |
 
 Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 
@@ -499,7 +502,7 @@ Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 | `sweptWingsWingPaints(side, isRight, colourway)` | The paints one wing adds (a pod role): the mid-wing chevron, the bevelled hatch and stud trace and the cyan wingtip slit in the purple. |
 | `sweptWingsPaints(colourway)` |  |
 | `sweptWingsPodExhaust(side, isRight, seed)` |  |
-| `sweptWingsShapes()` |  |
+| `sweptWingsShapes(mount = "torso")` | Emits the swept wings, the pods and their hinges riding the shape 'mount': the suit's torso, or what a creation showing the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it). |
 
 Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfWidth`, `chevronNx`, `chevronNy`, `sweptWingsExhaust`.
 
@@ -508,7 +511,7 @@ Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`,
 | Declaration | What it does |
 |---|---|
 | `steppedPlatesPaints(colourway)` | The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right). |
-| `steppedPlatesShapes()` |  |
+| `steppedPlatesShapes(wornScreens)` | Emits the stepped plates over the chassis's torso and arms, whose forearms carry worn screens while 'wornScreens' holds. |
 
 Values: `steppedPlates`, `grpAbPlates`.
 
@@ -518,7 +521,7 @@ Values: `steppedPlates`, `grpAbPlates`.
 |---|---|
 | `tieredPauldronsPaints(colourway)` | The paints the tiered pauldrons add, by palette role: chest bevels and rivets, clavicle seams, the sternum bevel and the golden pauldron panel traces. |
 | `tieredPauldronsCapPaints(colourway, side, second)` | A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers. |
-| `tieredPauldronsShapes()` |  |
+| `tieredPauldronsShapes(wornScreens)` | Emits the tiered pauldrons over the chassis's torso and arms, whose forearms carry worn screens while 'wornScreens' holds. |
 
 Values: `tieredPauldrons`, `grpChestShield`.
 

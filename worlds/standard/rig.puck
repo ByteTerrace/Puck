@@ -10,29 +10,6 @@ function swing(driver, axis, amplitude, pivot) = {
   pivot: pivot
 }
 
-// The swing that carries a shape resting turned by `from` to the turn `to` as `driver` runs from 0 to 1: one linear turn
-// about `pivot`, about the axis of the turn between them, the short way round, so a driver that overshoots carries the
-// shape past `to` along the same turn. Written in a shape's `swings` list; when the shape's resting place moves as well,
-// `slideBetween` carries it the rest of the way.
-function swingBetween(driver, from, to, pivot) = let d = compose(to, inverseTurn(from)) in
-let h = (d[3] < 0) ? -1 : 1 in
-let w = clamp(d[3] * h, -1, 1) in
-let s = squareRoot(maximum(1 - (w * w), 0.000000000001)) in
-swing(driver, (w > 0.9999999) ? [1, 0, 0] : [d[0] * h / s, d[1] * h / s, d[2] * h / s], 2 * arcCosine(w), pivot) with {
-  wave: "linear"
-}
-
-// The slide that carries a shape from the point `from` to the point `to` as `driver` runs from 0 to 1, in a straight
-// line: a linear slide along the way between them. Written in a shape's `slides` list, which plays after its swings.
-function slideBetween(driver, from, to) = let d = to - from in
-let reach = squareRoot((d[0] * d[0]) + (d[1] * d[1]) + (d[2] * d[2])) in
-{
-  driver: driver
-  axis: (reach > 0) ? d * (1 / reach) : [0, 1, 0]
-  amplitude: reach
-  wave: "linear"
-}
-
 // A driver that plays a move keyed over its progress: the move's action counts the body's `timer` down from `seconds`
 // (the length the action sets it to) to rest at zero, and the driver reads the share of the move gone as one turn, so a
 // swing whose wave is `curve:<name>` plays that curve end to end over the move. The client runs a timer down between

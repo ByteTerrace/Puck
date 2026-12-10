@@ -22,10 +22,13 @@
 //   works-dial      the moon dial and save point, flat on the lane's floor, with its lens and beam
 //   works-lamp      standing lamp for the lane's edge
 //   works-bracket   strut and wall plate under a slat deck
-//   works-stand     the mantle's stand in the roost
-//   works-mantle    the wing-mantle hung on the stand, its own prototype so it can be taken away
+//   works-cradle    the jet pack's cradle in the roost
+//   works-pack      the pilot's jet pack resting on the cradle, its own prototype so it can be taken away
 
 import "rock"
+import "../standard/equipment/power-suit/chassis"
+import "../standard/equipment/power-suit/colourways" { suitColours, suitColourRefs }
+import "pilot/outfit"
 
 // The palette slots the pieces share, in `worksPalette`'s order.
 let wBronze = 0
@@ -253,50 +256,38 @@ let dialLens = [0, 2.6, 0]
 // The lens faces down and a little toward the viewer, so it reads as a lens from the front.
 let dialLensTurn = rotate([1, 0, 0], -30)
 
-// ---- The stand and the mantle ----
-// The yoke's two wings, as the outline of one: points in metres from the hub, taken in the normalised square the
-// profile is drawn in because the wing's shape scale is one. `wingPoint` mirrors a point to the left wing by `side`.
-function wingPoint(side, x, y) = [side * x * 0.88, y * 0.88]
-function wingContour(side) = {
-  start: wingPoint(side, 0.06, 0.03)
-  segments [
-    { control: wingPoint(side, 0.4, 0.62), end: wingPoint(side, 0.98, 0.4) }
-    { control: wingPoint(side, 1.06, 0.22), end: wingPoint(side, 0.92, 0.04) }
-    { control: wingPoint(side, 0.8, -0.1), end: wingPoint(side, 0.78, -0.3) }
-    { control: wingPoint(side, 0.72, -0.52), end: wingPoint(side, 0.45, -0.46) }
-    { control: wingPoint(side, 0.2, -0.4), end: wingPoint(side, 0.06, -0.06) }
-  ]
-}
-// The height of the yoke's hub on the stand, and of the bar the mantle hangs from.
-let standHub = 1.75
-let standBar = 1.73
+// ---- The cradle and the pack ----
+// The pack rests on its cradle as she then wears it: the pilot's back item (pilot/outfit.puck's `undermoonPack`), its
+// shapes standing in the suit's frame where a suit's back carries them, hung from a harness yoke of the suit's charcoal
+// in place of her torso. Its pods' upper ends hang from the yoke at `packYoke`, and the rocket bells under them, either
+// side at `packBells` (the right one's x, and their depth), come down to `packFoot`; the cradle's cups take the bells
+// from under them and its arm reaches the yoke from behind.
+let packYoke = [0, 1.46, 0.165]
+let packBells = { x: 0.152, z: 0.21 }
+let packFoot = 0.91
 
-// The mantle's cloth: dusty lavender at the shoulder, shading to cream at the hem by the height in the prototype's own
-// frame (`from` at the hem to `to` at the shoulder).
-shade template mantleCloth(top, hem, from, to) {
-  surface {
-    albedo: mix(hem, top, smoothstep(from, to, surface.objectPosition.y))
-  }
-}
-let mantleLavender = "#B186B6"
-let mantleCream = "#F0E2C4"
-let mantleRow = celPaint(
-  {
-    color: mantleLavender
-    roughness: 0.95
-    specular: 0.02
-    shade [mantleCloth(mantleLavender, mantleCream, 0.55, 1.65)]
-  },
-  rockStyle
+// The pack's palette, slot for slot the power suit's (the chassis's `mat` slots), in the pilot's colourway: its plates
+// as pale as she wears them, its fittings the suit's charcoal, gunmetal and steel, and its thrusters lit low, so the
+// pack is the roost's one warm light until it is taken. Every slot the pack does not wear is the works' near-black.
+let packPaints = mergeSuitPaints([undermoonPack.paints(suitColourRefs)])
+function packPlate(paints) = celPaint(
+  { color: suitColourRefs.primary, roughness: 0.5, specular: 0.025, sheen: 0.08, paints: paints },
+  suitCelStyle
 )
-let mantlePalette = [
-  mantleRow
-  celPaint({ color: "#5E3B7C", roughness: 0.95, specular: 0.02 }, rockStyle)
-  // The eyespots' centres glow the night-bloom's cold green (flora.puck).
-  { color: "#9AF5E4", roughness: 0.5, emissive: 1100, bleed: "#000000" }
+let packSlots = [
+  { slot: matPodLeft, surface: packPlate(packPaints.podLeft) }
+  { slot: matPodRight, surface: packPlate(packPaints.podRight) }
+  { slot: matCharcoal, surface: celPaint(suitCharcoalSurface, suitCelStyle) }
+  { slot: matGunmetal, surface: suitGunmetalSurface }
+  { slot: matSteel, surface: suitSteelSurface }
+  { slot: matThrusterCore, surface { color: suitColourRefs.lightCore, roughness: 0.2, emissive: 900 } }
+  { slot: matThrusterLens, surface { color: suitColourRefs.light, roughness: 0.25, emissive: 500 } }
 ]
+let packPalette = map(range(0, 32), i => first(packSlots, s => (s.slot == i), s => s.surface, worksDark))
 
 template worksPieces() {
+  let packShapes = undermoonPack.shapes
+
   // The armillary for the hall's middle distance: three nested square-section rings, the outer 9 m across, on a stepped
   // base 2 m high, an axis rod through the rings' poles and a core where they cross, inlaid ticks round the outer
   // ring's face. Its origin is the middle of the base's foot on the floor; it stands 11 m tall and 9 m wide.
@@ -637,139 +628,54 @@ template worksPieces() {
     }
   }
 
-  // The mantle's stand in the roost: a round foot, a post, and a yoke at its head shaped like a pair of spread moth
-  // wings in outline, with an inlaid eyespot on each forewing and a bar across the wings for the garment to hang from.
-  // 2.2 m tall and 1.8 m across. Its origin is the floor at the foot's middle.
-  prototype "works-stand" {
+  // The pack's cradle in the roost: a round foot, a post standing behind where the pack rests, an arm from its head
+  // forward to the pack's yoke, and a rest across under the pack with a cup under each rocket bell. Plain made bronze,
+  // so what it holds is the thing to look at. 1.6 m tall. Its origin is the floor at the foot's middle.
+  prototype "works-cradle" {
     document {
-      name: "works-stand"
+      name: "works-cradle"
       schema: "puck.creation.v2"
       palette: worksPalette
       shapes [
-        wCylinder("foot", wBronze, [0, 0.07, 0], 0.45, 0.07, [0, 0, 0, 1], 0.03)
-        wCylinder("foot-step", wBronze, [0, 0.2, 0], 0.28, 0.06, [0, 0, 0, 1], 0.02)
-        wCylinder("post", wBronze, [0, 0.95, 0], 0.06, 0.8, [0, 0, 0, 1], 0.02)
-        wSphere("hub", wBronze, [0, standHub, 0], 0.14)
-        {
-          type: "Prism"
-          name: "wings"
-          material: wBronze
-          position [0, standHub, 0]
-          scale [1, 1, 0.04]
-          group: 2
-          profile {
-            kind: "Path"
-            cornerRadius: 0
-            path {
-              tolerance: 0.004
-              contours [wingContour(1), wingContour(-1)]
-            }
-          }
-        }
-        wRod("bar", wBronze, [-0.92, standBar, 0.08], [0.92, standBar, 0.08], 0.045, 0.02, 3)
-        wSphere("bar-end-right", wBronze, [0.92, standBar, 0.08], 0.075, 3)
-        wSphere("bar-end-left", wBronze, [-0.92, standBar, 0.08], 0.075, 3)
-        {
-          type: "Cylinder"
-          name: "eye"
-          material: wInlay
-          position [0.58, standHub + 0.19, 0.045]
-          rotation: ringFlat
-          scale [0.1, 0.012, 0.1]
-          domain [symmetry(normal: [1, 0, 0])]
-          group: 4
-        }
-        {
-          type: "Cylinder"
-          name: "pupil"
-          material: wDark
-          position [0.58, standHub + 0.19, 0.052]
-          rotation: ringFlat
-          scale [0.05, 0.012, 0.05]
-          domain [symmetry(normal: [1, 0, 0])]
-          group: 4
-        }
+        wCylinder("foot", wBronze, [0, 0.06, -0.05], 0.36, 0.06, [0, 0, 0, 1], 0.025)
+        wCylinder("foot-step", wBronze, [0, 0.16, -0.05], 0.2, 0.04, [0, 0, 0, 1], 0.015)
+        wCylinder("post", wBronze, [0, 0.84, -0.08], 0.06, 0.66, [0, 0, 0, 1], 0.015)
+        wSphere("finial", wBronze, [0, 1.53, -0.08], 0.075)
+        wBar("arm", wBronze, [0, packYoke[1], -0.08], [0, packYoke[1], packYoke[2] - 0.02], 0.028, 0.01)
+        wBar("rest-arm", wBronze, [0, packFoot - 0.04, -0.08], [0, packFoot - 0.04, packBells.z], 0.035, 0.012)
+        wBar("rest", wBronze, [-0.22, packFoot - 0.04, packBells.z], [0.22, packFoot - 0.04, packBells.z], 0.03, 0.012)
+        wCylinder("cup-left", wBronze, [0 - packBells.x, packFoot, packBells.z], 0.07, 0.012, [0, 0, 0, 1], 0.008)
+        wCylinder("cup-right", wBronze, [packBells.x, packFoot, packBells.z], 0.07, 0.012, [0, 0, 0, 1], 0.008)
       ]
     }
   }
 
-  // The wing-mantle hanging on the stand: two soft panels, dusty lavender at the shoulder shading to cream at the hem,
-  // each with a darker eyespot, rolled over the stand's bar and draped 1.2 m down to a scalloped hem 0.5 m above the
-  // floor. A prototype of its own so the world can take it away once it is earned. Its origin is the stand's, the
-  // floor at the foot's middle, so the two stand at one position.
-  prototype "works-mantle" {
+  // The jet pack resting on the cradle: the pilot's own back item, hung from its harness yoke, its outer face toward the
+  // viewer as her back would show it and its thrusters lit low. A prototype of its own so the world can take it away
+  // once it is earned. Its origin is the cradle's, the floor at the foot's middle, so the two stand at one position.
+  prototype "works-pack" {
     document {
-      name: "works-mantle"
+      name: "works-pack"
       schema: "puck.creation.v2"
-      palette: mantlePalette
-      shapes [
-        {
-          type: "Prism"
-          name: "panel"
-          material: 0
-          position [0.5, 1.085, 0.15]
-          scale [0.4, 0.585, 0.03]
-          domain [symmetry(normal: [1, 0, 0])]
-          displace {
-            frequency [3, 0.6, 1]
-            amplitude: 0.04
-            noise: true
-          }
-          profile {
-            kind: "Path"
-            cornerRadius: 0
-            path {
-              tolerance: 0.004
-              contours [
-                {
-                  start [-0.8, 1]
-                  segments [
-                    { end [0.8, 1] }
-                    { end [1, -0.85] }
-                    { control [0.67, -1], end [0.33, -0.85] }
-                    { control [0, -1], end [-0.33, -0.85] }
-                    { control [-0.67, -1], end [-1, -0.85] }
-                  ]
-                }
-              ]
-            }
-          }
-        }
-        {
-          type: "Cylinder"
-          name: "roll"
-          material: 0
-          position [0.5, standBar, 0.08]
-          rotation: rotate([0, 0, 1], 90)
-          scale [0.075, 0.4, 0.075]
-          rounding: 0.02
-          domain [symmetry(normal: [1, 0, 0])]
-        }
-        {
-          type: "Cylinder"
-          name: "eye"
-          material: 1
-          position [0.5, 1.0, 0.185]
-          rotation: ringFlat
-          scale [0.13, 0.012, 0.13]
-          domain [symmetry(normal: [1, 0, 0])]
-          group: 2
-        }
-        {
-          type: "Cylinder"
-          name: "eye-centre"
-          material: 2
-          position [0.5, 1.0, 0.195]
-          rotation: ringFlat
-          scale [0.05, 0.012, 0.05]
-          domain [symmetry(normal: [1, 0, 0])]
-          group: 2
-        }
+      colors: suitColours(undermoonColourway)
+      palette: packPalette
+      shape Box "pack-yoke" {
+        position: packYoke
+        scale [0.1, 0.03, 0.02]
+        rounding: 0.01
+        material: matCharcoal
+      }
+      packShapes(mount: "pack-yoke")
+      // The pods open and bank on the suit's `wings` and `bank` drivers. Resting on the cradle the pack stands still, so
+      // both read its speed, which holds them shut.
+      drivers [
+        { name: "wings", cadence: 1, signal: "speed", when ["always"] }
+        { name: "bank", cadence: 1, signal: "speed", when ["always"] }
       ]
     }
-    // The mantle is the roost's one cold light: its eyespots glow and light the stone about it, until it is taken.
+    // The pack is the roost's one warm light: a glow from under its thrusters on the stone about it, until it is taken.
     lights [
-      point(name: "glow", position: [0, 1.05, 0.5], color: "#8FF0E0", power: 150)
+      point(name: "glow", position: [0, packFoot - 0.1, 0.5], color: "#FFB060", power: 150)
     ]
   }
 }

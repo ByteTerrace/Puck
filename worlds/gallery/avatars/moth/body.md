@@ -14,7 +14,7 @@ session.
 
 Her head is the suited Moth's own: the [`head.puck`](head.puck) library's
 `mothHead` template at `pilotHeadScale` (body.puck; a little smaller than the
-suit's `mothSuitHeadScale` in [suits.puck](suits.puck), about 0.26 m crown to
+suit's `mothSuitHeadScale` in [suit-wearer.puck](suit-wearer.puck), about 0.26 m crown to
 chin), placed at `pilotHeadAt` so her eyes sit 1.527 m up, the suited eye line less sheet 05's 0.208 m
 footbed. Its mouth and lid paints and its blink frame (`mothBlinkPose`) are
 placed at her head the same way. A thick braid roots under the lock beside her
@@ -33,13 +33,9 @@ recolour them: `cloth` (the undersuit, sleeves and trousers), `clothDeep` (the
 knee pads' straps), `webbing` (the harness), `lavender` (the shoulder patches and
 the worn screens' covers), `brass` (the buckles, plate and braid tie), `padding`
 (the pads), `boots`, `soles`, `belt` and `collar` (the collar and cuffs). Her skin,
-hair and eyes stay literal, and so does the handheld. The palette's last two
-slots (30 and 31) are open: no shape of hers wears them, and an attachment
-defines its own materials there (and in the two worn-screen glass slots, 27 and
-28, when a world builds her without screens). The
+hair and eyes stay literal, and so does the handheld. The
 [attachment guide](../../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
-says how an attachment is written; Undermoon's pieces
-([pieces.puck](../../../undermoon/moth/pieces.puck)) are a worked example.
+says how an attachment is written.
 
 ## Wear her
 
@@ -128,16 +124,13 @@ knees at 0.475 m, ankles at 0.085 m, shoulders at 1.355 m and elbows at
 1.068 m. Her stride reads her own `pilot-stride` curve (the standard rig's
 `strideCurve`), π(1.5 + 0.6v)/v radians per metre: 1.8 steps a second at
 0.5 m/s rising to 4.5 at 5 m/s and 6 at 7.5, the power suit's rate scaled by its
-1.03 m hip over her 0.85 m one. The curve and the rest of the rows her rig reads
-(the gait weights `gait-swing` and `gait-run`, the mantle and turn-around curves,
-the dynamics rows, the blink) live in [pilot-rig.puck](pilot-rig.puck), which the
-suits ride too, so each has one home; a world expands `pilotRig()` beside
-`pilotBody(...)`. The `pilotBody` arguments carry what differs by world: the
-seconds her mantle and turn layers play over, the tallest riser her feet probe
-above, and optionally a wall jump's timer seconds, `glide: true` and
-`wornScreens: false`. A creation cannot read a body register its world does not
-declare, so her wall-jump kick and her glide pose exist only where the world's
-form declares `wallJumping` and `gliding`. The
+1.03 m hip over her 0.85 m one; `pilotBody` emits it. The rest of the rows her rig
+reads (the gait weights `gait-swing` and `gait-run`, the mantle and turn-around
+curves, the dynamics rows, the blink) live in [pilot-rig.puck](pilot-rig.puck),
+which the suits ride too, so each has one home; a world expands `pilotRig()` beside
+`pilotBody(...)`. The `pilotBody` arguments carry what differs by form: the
+seconds her mantle and turn layers play over and the tallest riser her feet probe
+above. The
 pelvis carries the body; the torso, collar and head undo part of its turn, the
 thighs stride in the plane of travel, and each boot is a foot effector's tip
 with its origin on the sole's top, so the effector's standoff is 0.025 m. In
@@ -173,5 +166,4 @@ dotnet <cli>/Puck.Cli.dll creation stats --world worlds/debug/debug.puck --proto
 
 `body.puck` is a library: it emits nothing until a world expands `pilotBody`, and
 her rig reads the rows of `pilotRig()`, so validate her through a world that
-expands both ([moth.puck](moth.puck), or Undermoon's
-[sheet](../../../undermoon/moth/sheet.puck)), never alone.
+expands both ([moth.puck](moth.puck)), never alone.

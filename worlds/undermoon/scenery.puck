@@ -8,7 +8,7 @@
 //
 //   front   5 m in front of the lane       dark shapes along the picture's foot, hanging into its top and standing
 //                                          across it
-//   lane    the lane's own depth           the works a body walks among: the dial, the lamps, the mantle's stand
+//   lane    the lane's own depth           the works a body walks among: the dial, the lamps, the pack's cradle
 //   back    the wall the lane runs along   low and notched where the canyon is open to the sky, tall where it closes
 //   mid     22 m behind the lane           towers and fins that show through the notches and over the low wall
 //   far     210 m behind the lane          the rim of the canyon country, under the dark moon
@@ -100,7 +100,7 @@ template zoneScenery() {
   // The dial stands where the window's light falls, and the armillary in the window itself, against the sky. The
   // quadrant leans on the west wall by the slats, whose decks ride brackets; the gnomon's stair climbs behind the
   // east gallery; two ribs flank the window. A lamp burns at the foot of the chimney, at each end of the hall, on the
-  // floor past the shaft, on the rim and by the mantle's stand: each is the next thing to walk toward.
+  // floor past the shaft, on the rim and by the pack's cradle: each is the next thing to walk toward.
   sceneryPiece("lane", "dial", "works-dial", zoneDial[0], zoneDial[1], -0.6)
   sceneryPiece("lane", "slat-bracket-a", "works-bracket", 66, -11.5)
   sceneryPiece("lane", "slat-bracket-b", "works-bracket", 62.5, -9)
@@ -110,15 +110,15 @@ template zoneScenery() {
   sceneryPiece("lane", "lamp-east-floor", "works-lamp", 109, -14, -1.5)
   sceneryPiece("lane", "lamp-rim", "works-lamp", 107, 8, -1.5)
   sceneryPiece("lane", "lamp-roost", "works-lamp", 133.5, -16, -1.5)
-  sceneryPiece("lane", "mantle-stand", "works-stand", zoneMantle[0], zoneMantle[1], -1.2)
-  // The mantle hangs on its stand until someone takes it (play.puck's `mantleTaken`), and then the stand is bare.
-  placement "lane-mantle" {
-    prototype: "works-mantle"
+  sceneryPiece("lane", "pack-cradle", "works-cradle", zonePack[0], zonePack[1], -1.2)
+  // The jet pack rests on its cradle until someone takes it (play.puck's `packTaken`), and then the cradle is bare.
+  placement "lane-pack" {
+    prototype: "works-pack"
     parent: "lane"
-    position [zoneMantle[0], zoneMantle[1], -1.2]
+    position [zonePack[0], zonePack[1], -1.2]
     respond [
       {
-        when: state(state: mantleTaken, comparison: Equal, value: 1)
+        when: state(state: packTaken, comparison: Equal, value: 1)
         prototypeId: "place"
       }
     ]
@@ -128,7 +128,7 @@ template zoneScenery() {
   sceneryPiece("back", "gnomon", "works-gnomon", 78, -14, -2.4)
   sceneryPiece("back", "rib-west", "works-rib", 60.5, -14, -4.5)
   sceneryPiece("back", "rib-east", "works-rib", 76, -14, -5, 0, 1.15)
-  // The roost: a small quadrant behind the mantle's stand, and one rib at the chamber's mouth.
+  // The roost: a small quadrant behind the pack's cradle, and one rib at the chamber's mouth.
   sceneryPiece("back", "roost-arc", "works-arc", 141.5, -16, -0.6, 0, 0.55)
   sceneryPiece("back", "roost-rib", "works-rib", 121, -16, -4.5, 0, 0.6)
 

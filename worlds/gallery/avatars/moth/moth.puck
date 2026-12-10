@@ -42,9 +42,8 @@ menuPlay(kinds: rosterKinds)
 companionRoster(kinds: rosterKinds, granted: [1, 2])
 rosterCreatures()
 
-// Her unsuited body (body.puck) and the rows her rig and her suits' rigs read (pilot-rig.puck): the stride, mantle and
-// turn-around curves, the followers of her pace, turn, lean and vertical speed, and the blink. Her body has no wall jump
-// or glide, so her rig plays neither.
+// Her unsuited body (body.puck, with her own stride) and the rows her rig and her suits' rigs read (pilot-rig.puck):
+// the gait, mantle and turn-around curves, the followers of her pace, turn, lean and vertical speed, and the blink.
 pilotRig()
 pilotBody(mantleSeconds: mothMantleSeconds, turnSeconds: mothTurnSeconds, stepHeight: mothBody.stepHeight)
 

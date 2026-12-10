@@ -17,14 +17,10 @@
 // (contract.puck's `mothBodyWristMount`).
 //
 // Holding a face she cannot stand on (a wall slide, a climb) plays the `cling` pose: she faces the wall, one hand high
-// on it and the other lower, her knees up and her boots flat against it. A world whose form wears her through
-// `jumpAction(wall: ...)` or `glideAction` gives `pilotBody` the seconds of the wall jump's timer and `glide: true`, and
-// her rig then plays a kick off the wall and the glide's trailing pose: a creation cannot read a body register its
-// world does not declare, so the layers exist only where the world declares the registers.
+// on it and the other lower, her knees up and her boots flat against it.
 //
-// Her clothes and trim are named colours (the `colors` list below), so an attachment can recolour them
-// (the Undermoon night colourway, worlds/undermoon/moth/pieces.puck), and the last two palette slots are open for an
-// attachment to define its own materials.
+// Her clothes and trim are named colours (the `colors` list below): one home for each, which the palette's slots and
+// paints read, and which an attachment can recolour.
 
 import "head"
 import "../../../standard/rig"
@@ -44,9 +40,11 @@ let diagonal = 0.7071068
 // (0.105, 0.085, -0.005), shoulder (0.172, 1.355, -0.015), elbow (0.212, 1.068, -0.032); her spine turns about
 // (0, 0.96, 0) and her neck about (0, 1.36, -0.005).
 
-// The stride's radians per metre, π(1.5 + 0.6v)/v (the standard rig's `strideCurve`, pilot-rig.puck's `pilot-stride`):
-// 1.8 steps a second and 0.28 m steps at 0.5 m/s, 4.5 and 1.1 m at 5 m/s, 6 and 1.25 m at 7.5 m/s, the power suit's rate
-// scaled by its 1.03 m hip over this 0.85 m one.
+// The stride's radians per metre, π(1.5 + 0.6v)/v (the standard rig's `strideCurve`, `pilot-stride` below): 1.8 steps
+// a second and 0.28 m steps at 0.5 m/s, 4.5 and 1.1 m at 5 m/s, 6 and 1.25 m at 7.5 m/s, the power suit's rate scaled by
+// its 1.03 m hip over this 0.85 m one. It is sampled at the standard's paces and at the faster runs up to her sprint's
+// 10 m/s, so her steps keep lengthening with her speed and her feet keep to the ground she covers.
+let pilotStridePaces = concat(stridePaces, [6, 7.5, 9, 10])
 
 let undersuit = 0 // charcoal undersuit: torso and sleeves, with the harness straps and lavender shoulder patches painted
 let trousers = 1 // charcoal work trousers, with the knee pads' straps painted
@@ -88,12 +86,6 @@ function upperArmGroup(side) = (side == 1) ? 44 : 45
 function forearmGroup(side) = (side == 1) ? 41 : 42
 function shinGroup(side) = (side == 1) ? 46 : 47
 
-// The members of a list the world's form needs: `list` when `on`, none otherwise.
-function whenOn(on, list) = on ? list : []
-
-// A palette slot no shape wears, which an attachment may define.
-let openSlot = { color: "#808080", roughness: 0.6, specular: 0.04, open: true }
-
 // Her clothes and trim, each a named colour of the creation (`pilotColours`), so an attachment redefines any of them. The
 // palette slots and paints below write them `@name`; her skin, hair and eyes stay literal, and so does the handheld.
 // Authored darker than the sheet reads: the studio's light lifts a charcoal about half again, as it lifts the suit's
@@ -114,9 +106,8 @@ let pilotColours = [
 // One arm: sleeve, shoulder patch, elbow pad, cuff, her worn screen and the bare hand with its four fingers
 // and thumb. Its upper arm swings at the shoulder and its forearm at the elbow, on the suited Moth's drivers; `hold`
 // brings both forward and in, the menu raises the screen to read, and the mantle plays her pull-up. Holding a wall, her
-// left hand reaches high on it and her right lower, each palm to the face; a wall jump throws the arms back and out, and a
-// glide sweeps them back along her sides, nearly straight, as her body lies forward into the air.
-template pilotArm(name, side, baseId, wallJump, glide, screens) {
+// left hand reaches high on it and her right lower, each palm to the face.
+template pilotArm(name, side, baseId) {
   let isRight = (1 - side) / 2
   let shoulder = [side * -0.172, 1.355, 0.015]
   let elbow = [side * -0.212, 1.068, 0.032]
@@ -153,25 +144,7 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
       // A turn-around throws the arms out from her sides for balance.
       swing("turn", [0, 0, -1], 0.55 * side, [side * -0.172, 1.355, 0.015]) with { wave: "curve:turn-arms" }
       swing("cling", [-1, 0, 0], (side == 1) ? -2.35 : -1.25, shoulder) with { wave: "constant" }
-      for s in whenOn(
-        wallJump,
-        [
-          swing("wallJump", [-1, 0, 0], 0.6, shoulder) with { wave: "curve:wall-jump-push" }
-          swing("wallJump", [0, 0, -1], 0.5 * side, shoulder) with { wave: "curve:wall-jump-push" }
-        ]
-      ) {
-        s
-      }
-      for s in whenOn(
-        glide,
-        [
-          swing("glide", [-1, 0, 0], 0.8, shoulder) with { wave: "constant" }
-          swing("glide", [0, 0, -1], 0.2 * side, shoulder) with { wave: "constant" }
-        ]
-      ) {
-        s
-      }
-      for s in whenOn(screens, wornScreenSwings("upper", mothBodyWristMount, name, isRight)) { s }
+      for s in wornScreenSwings("upper", mothBodyWristMount, name, isRight) { s }
     ]
   }
 
@@ -222,23 +195,7 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
       // the wall whatever height the upper arm leaves the elbow at.
       swing("cling", [0, 1, 0], -1.5 * side, elbow) with { wave: "constant" }
       swing("cling", [-1, 0, 0], (side == 1) ? -0.65 : -1.75, elbow) with { wave: "constant" }
-      for s in whenOn(
-        wallJump,
-        [
-          swing("wallJump", [-1, 0, 0], -0.3, elbow) with { wave: "curve:wall-jump-push" }
-        ]
-      ) {
-        s
-      }
-      for s in whenOn(
-        glide,
-        [
-          swing("glide", [-1, 0, 0], -0.15, elbow) with { wave: "constant" }
-        ]
-      ) {
-        s
-      }
-      for s in whenOn(screens, wornScreenSwings("fore", mothBodyWristMount, name, isRight)) { s }
+      for s in wornScreenSwings("fore", mothBodyWristMount, name, isRight) { s }
     ]
   }
 
@@ -261,20 +218,18 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
   }
 
   // Her worn screen on the forearm's outer face, slim enough for her bare arm.
-  if screens {
-    wornScreen(
-      mount: mothBodyWristMount,
-      side: name,
-      isRight: isRight,
-      ids: [260 + isRight * 3, 261 + isRight * 3, 262 + isRight * 3],
-      materials: {
-        bezel: belt
-        cover: wornScreenCover
-        screen: (side == 1) ? wornScreenGlassLeft : wornScreenGlassRight
-      },
-      shape: mothBodyScreenShape
-    )
-  }
+  wornScreen(
+    mount: mothBodyWristMount,
+    side: name,
+    isRight: isRight,
+    ids: [260 + isRight * 3, 261 + isRight * 3, 262 + isRight * 3],
+    materials: {
+      bezel: belt
+      cover: wornScreenCover
+      screen: (side == 1) ? wornScreenGlassLeft : wornScreenGlassRight
+    },
+    shape: mothBodyScreenShape
+  )
 
   // The bare hand hangs palm in, its fingers curling a little toward the palm.
   shape Sweep $"wrist-{name}" {
@@ -350,10 +305,8 @@ template pilotArm(name, side, baseId, wallJump, glide, screens) {
 // One leg: the trouser thigh and shin, the knee pad and the flat ankle boot. The thigh's stride swings sit between
 // the yaw swings that turn the stride plane to the travel direction, as the suited Moth's do; the boot is the foot
 // effector's tip, its origin on the sole's top so the standoff is its rest height. Holding a wall her knees come up and
-// her boots stand flat against it, the left leg higher than the right; a wall jump kicks both legs straight with the
-// toes pointed, and a glide trails them together behind her, toes pointed about the boot's tip, so a sole easing back
-// to the ground never dips below it.
-template pilotLeg(name, side, baseId, wallJump, glide) {
+// her boots stand flat against it, the left leg higher than the right.
+template pilotLeg(name, side, baseId) {
   let hip = [side * -0.09, 0.86, 0]
   let knee = [side * -0.1, 0.475, -0.012]
   let ankle = [side * -0.105, 0.085, 0.005]
@@ -391,8 +344,6 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
         wave: (side == 1) ? "curve:mantle-tuck-lead" : "curve:mantle-tuck-trail"
       }
       swing("cling", [-1, 0, 0], clingThigh, hip) with { wave: "constant" }
-      for s in whenOn(wallJump, [swing("wallJump", [-1, 0, 0], -0.25, hip) with { wave: "curve:wall-jump-push" }]) { s }
-      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.12, hip) with { wave: "constant" }]) { s }
     ]
   }
 
@@ -420,8 +371,6 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
       swing("land", [-1, 0, 0], -0.2, [side * -0.1, 0.475, -0.012]) with { wave: "linear" }
       swing("mantle", [-1, 0, 0], 1.8, [side * -0.1, 0.475, -0.012]) with { wave: "curve:mantle-fold" }
       swing("cling", [-1, 0, 0], clingKnee, knee) with { wave: "constant" }
-      for s in whenOn(wallJump, [swing("wallJump", [-1, 0, 0], 0.15, knee) with { wave: "curve:wall-jump-push" }]) { s }
-      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.2, knee) with { wave: "constant" }]) { s }
     ]
   }
 
@@ -459,10 +408,6 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
       swing("land", [-1, 0, 0], 0.1, [side * -0.105, 0.085, 0.005]) with { wave: "linear" }
       swing("mantle", [-1, 0, 0], 0.3, [side * -0.105, 0.085, 0.005]) with { wave: "curve:mantle-fold" }
       swing("cling", [-1, 0, 0], clingBoot, ankle) with { wave: "constant" }
-      for s in whenOn(wallJump, [swing("wallJump", [-1, 0, 0], 0.6, ankle) with { wave: "curve:wall-jump-push" }]) { s }
-      for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.9, [side * -0.105, 0.01, -0.165]) with { wave: "constant" }]) {
-        s
-      }
     ]
   }
 
@@ -491,12 +436,9 @@ template pilotLeg(name, side, baseId, wallJump, glide) {
 
 // Her creation, `moth-pilot`, and the cell her hold pose reads. `mantleSeconds` and `turnSeconds` are the spans her mantle and
 // turn move layers play over, the seconds her form's mantle and turn-around actions run for (contract.puck's);
-// `stepHeight` is the tallest riser her form steps up, which her feet's ground probes start above the boot. A world whose
-// form jumps off walls passes `wallJumpSeconds`, the seconds of its `wallJumping` timer, and one whose form glides passes
-// `glide: true`: her rig then reads the registers those actions declare. A world with no menu passes `wornScreens: false`:
-// her forearms then carry no screen, and the rig reads none of the menu's rows.
-template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = null, glide = false, wornScreens = true) {
-  let wallKick = (wallJumpSeconds != null)
+// `stepHeight` is the tallest riser her form steps up, which her feet's ground probes start above the boot.
+template pilotBody(mantleSeconds, turnSeconds, stepHeight) {
+  curves [strideCurve("pilot-stride", 1.5, 0.6, pilotStridePaces)]
 
   state {
     world {
@@ -782,22 +724,10 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
           { color: "#4A4D54", roughness: 0.5, specular: 0.04 }
           { color: "#2C5E8C", roughness: 0.35, specular: 0.05, coat: 0.3 }
           { color: "#FF3A2A", emissive: 400, roughness: 0.3 }
-          // Her worn screens' glass, lettered with the menu's interface, and their covers. Without the screens the two
-          // glass slots are open, like the last two.
-          for glass in whenOn(
-            wornScreens,
-            [
-              wornScreenGlass("left", rosterKinds, mothBodyScreenShape)
-              wornScreenGlass("right", rosterKinds, mothBodyScreenShape)
-            ]
-          ) {
-            glass
-          }
-          for glass in whenOn(not wornScreens, [openSlot, openSlot]) { glass }
+          // Her worn screens' glass, lettered with the menu's interface, and their covers.
+          wornScreenGlass("left", rosterKinds, mothBodyScreenShape)
+          wornScreenGlass("right", rosterKinds, mothBodyScreenShape)
           { color: "@lavender", roughness: 0.6, specular: 0.05, coat: 0.2 }
-          // Two slots no shape of hers wears (30 and 31), left open for an attachment to define its own materials on.
-          openSlot
-          openSlot
         ]
 
         // The whole body rides the pelvis, which turns her hips into a diagonal, trails a turn, leans into her planar
@@ -823,8 +753,6 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             swing("mantle", [-1, 0, 0], 0.25, [0, 0.84, 0]) with { wave: "curve:mantle-chest" }
             // In a turn-around her hips brace back against the skid and pitch forward out of the spin.
             swing("turn", [-1, 0, 0], 0.15, [0, 0.84, 0]) with { wave: "curve:turn-brace" }
-            // A glide lays her whole body forward into the air about her hips, 52 degrees here and 3 more in her chest.
-            for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.9, [0, 0.96, 0]) with { wave: "constant" }]) { s }
           ]
           slides [
             { driver: "bob", axis [0, 1, 0], amplitude: 0.018, phase: -1.5708, wave: "sine" }
@@ -922,16 +850,8 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             // Over a ledge her chest arches back for the catch, then drives over her hands onto the top.
             swing("mantle", [-1, 0, 0], 0.55, [0, 0.96, 0]) with { wave: "curve:mantle-chest" }
             swing("turn", [-1, 0, 0], 0.25, [0, 0.96, 0]) with { wave: "curve:turn-brace" }
-            // Holding a wall her chest leans a little back from it, hanging on her arms; a wall jump arches it further, and
-            // a glide pitches it a little further forward than her hips.
+            // Holding a wall her chest leans a little back from it, hanging on her arms.
             swing("cling", [-1, 0, 0], -0.12, [0, 0.96, 0]) with { wave: "constant" }
-            for s in whenOn(
-              wallKick,
-              [swing("wallJump", [-1, 0, 0], -0.25, [0, 0.96, 0]) with { wave: "curve:wall-jump-push" }]
-            ) {
-              s
-            }
-            for s in whenOn(glide, [swing("glide", [-1, 0, 0], 0.06, [0, 0.96, 0]) with { wave: "constant" }]) { s }
           ]
           slides [
             { driver: "breath", axis [0, 1, 0], amplitude: 0.003, phase: 0, wave: "sine" }
@@ -1051,17 +971,9 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             // Over a ledge she looks up at the lip, then down over the top.
             swing("mantle", [-1, 0, 0], -0.35, [0, 1.36, 0.005]) with { wave: "curve:mantle-look" }
             // Holding a wall she looks up it and turns her face a little toward her right, which is the near side when
-            // she faces right of the picture; a wall jump lifts it, and a glide lifts it back against her body's pitch, so
-            // she looks ahead.
+            // she faces right of the picture.
             swing("cling", [-1, 0, 0], -0.2, [0, 1.36, 0.005]) with { wave: "constant" }
             swing("cling", [0, 1, 0], -0.35, [0, 1.36, 0.005]) with { wave: "constant" }
-            for s in whenOn(
-              wallKick,
-              [swing("wallJump", [-1, 0, 0], -0.2, [0, 1.36, 0.005]) with { wave: "curve:wall-jump-push" }]
-            ) {
-              s
-            }
-            for s in whenOn(glide, [swing("glide", [-1, 0, 0], -0.8, [0, 1.36, 0.005]) with { wave: "constant" }]) { s }
           ]
         }
 
@@ -1130,10 +1042,10 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
           exponent: pilotSoftness
         }
 
-        pilotArm("left", 1, 140, wallKick, glide, wornScreens)
-        pilotArm("right", -1, 160, wallKick, glide, wornScreens)
-        pilotLeg("left", 1, 180, wallKick, glide)
-        pilotLeg("right", -1, 200, wallKick, glide)
+        pilotArm("left", 1, 140)
+        pilotArm("right", -1, 160)
+        pilotLeg("left", 1, 180)
+        pilotLeg("right", -1, 200)
 
         // The handheld is the Humble Gaming Brick of the gallery, a faithful simplified copy: 75 x 133 x 23 mm of orange
         // glass with the battery bay 4.5 mm proud of its back, 27.5 mm in all. It rests hidden inside her chest, and the
@@ -1404,7 +1316,7 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             when ["state.pilotHold.$body"]
           }
           // Her worn screens' arm raise and covers.
-          for driver in whenOn(wornScreens, wornScreenDrivers) { driver }
+          for driver in wornScreenDrivers { driver }
           // Holding a face she cannot stand on, a wall slide or a climb, poses her against it: the layer takes her arms,
           // legs, chest and head from every driver before it, easing in over a tenth of a second and out over a fifth.
           {
@@ -1415,32 +1327,6 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight, wallJumpSeconds = nul
             blendInSeconds: 0.1
             blendOutSeconds: 0.2
             when ["HoldingUnwalkable"]
-          }
-          // While her form's glide is open her body lies forward into the air, her head up looking ahead, her arms swept
-          // back and her legs trailing. The glide closes as she lands, so the pose lets go within a few frames of it,
-          // while her feet's ground probes plant her boots.
-          for glideLayer in whenOn(
-            glide,
-            [
-              {
-                name: "glide"
-                cadence: 1
-                signal: "state.bodyState.gliding"
-                mode: "replace"
-                blendInSeconds: 0.15
-                blendOutSeconds: 0.08
-                when ["state.bodyState.gliding"]
-              }
-            ]
-          ) {
-            glideLayer
-          }
-          // The kick off a wall, keyed over the seconds her form's wall jump holds its timer (pilot-rig.puck's curve).
-          for kick in whenOn(
-            wallKick,
-            [moveLayer(name: "wallJump", timer: "wallJumping", seconds: wallJumpSeconds, blendIn: 0.02, blendOut: 0.08)]
-          ) {
-            kick
           }
           // The pull over a ledge and the turn-around, each keyed over its move (pilot-rig.puck's mantle and turn curves).
           moveLayer(name: "mantle", timer: "mantling", seconds: mantleSeconds)
