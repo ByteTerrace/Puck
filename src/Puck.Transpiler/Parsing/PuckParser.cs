@@ -838,6 +838,12 @@ public static partial class PuckParser {
             return new AddonMemoryWatchNode(Address: address, Column: col, Length: len, Line: line, Offset: startOffset, Screen: screen, WatchLength: watchLength);
         }
 
+        // A member whose name is computed, as a table body's cell key is: an interpolation or, by the one bracket rule, an
+        // expression in brackets, then the value a property takes.
+        if (TryParseComputedProperty(col: col, context: context, line: line, startOffset: startOffset) is { } computed) {
+            return computed;
+        }
+
         // Identifier or string starting token
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var firstSpelling, text: out var firstId)) {
             throw CreateException(context: context, message: DiagnosticText.Compose(

@@ -90,6 +90,7 @@ public static partial class WorldFactsVocabulary {
             $"{WorldRuleFacts.ClockPrefix}<music>:phaseErrorAt|beatAt|barAt|beatInBarAt:<owner>:<channel>:<kind>:<occurrence>",
             $"{BoardCellOfPrefix}<row>:<bodyRef>",
             "$board:engaged|pointer|side:<row>:<seat>",
+            "principal(<bodyRef>)",
         ];
 
         private static WorldArgBodyOperand ArgBody(string name, StateChannelRef? cell, in OperandSite site, WorldFactsCompileContext world) {
@@ -578,6 +579,11 @@ public static partial class WorldFactsVocabulary {
             if (call is { Channel: "aim" or "aimName" }) {
                 RuleCompiler.RefuseKeyOnReservedChannel(cell, site.KeyFieldLabel, name, ruleName);
                 fact = WorldAimFacts.Compile(allowText: site.AllowText, names: (call.Channel == "aimName"), ruleName: ruleName, spelling: name, tokens: call.Texts(), world: world);
+                return true;
+            }
+            if (call is { Channel: "principal" }) {
+                RuleCompiler.RefuseKeyOnReservedChannel(cell, site.KeyFieldLabel, name, ruleName);
+                fact = WorldPrincipalFacts.Compile(allowText: site.AllowText, ruleName: ruleName, spelling: name, tokens: call.Texts(), world: world);
                 return true;
             }
             if (call is { Channel: "contact" }) {

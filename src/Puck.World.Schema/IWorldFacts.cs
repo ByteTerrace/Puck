@@ -68,6 +68,15 @@ public interface IWorldFacts : IFacet {
     /// <param name="operand">The operand.</param>
     /// <returns>The name, empty when there is none.</returns>
     Resolved<string> ReadName(AimNameOperand operand);
+    /// <summary>Returns the identity of the occupant of a body as a number the host versions the read by: the body's
+    /// index and admission generation, or zero for no body.</summary>
+    /// <param name="operand">The operand.</param>
+    /// <returns>The fact.</returns>
+    Fact Read(PrincipalOperand operand);
+    /// <summary>Returns the principal a body stands for, as the token a state row's audience names it by.</summary>
+    /// <param name="operand">The operand.</param>
+    /// <returns>The token, empty when no body answers.</returns>
+    Resolved<string> ReadName(PrincipalOperand operand);
     /// <summary>Returns one kinematic witness of a body's own step.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>

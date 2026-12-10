@@ -51,12 +51,20 @@ and spelling-equivalence pair land.
 | A function's argument naming the binding's key (`$each`) inside a fold became a hidden local, and a family member selected by it inside a reduction (`count(hand[t], where: …)`) failed with an internal printer error | `worlds/standard/games/cards/hearts.puck` (`heartsMayPlay(s, card, $each)`) | The inliner writes a binding token in place, as a literal: no fold binder spells one. |
 | `sort` named only a fixed zone, and only attributes keyed over the zone's own domain, so a pile at each table (each its own deck) could not be put in card order | `worlds/standard/games/cards/hearts.puck` (a pass in card order) | `SortZone` takes a live zone as `shuffle` does, and reads each token's attribute by its key, as `ReadWord` already did. |
 | A rule sweeping tables refused any transform over per-seat private piles (`TransformWidensAudience`): the compile check paired table 0's member with table 1's though one firing reaches one table | `worlds/standard/games/cards/hearts.puck` (`hearts-pass-order`) | The enclosure check pairs only accesses one firing can reach together: two members selected by the binding's own key at different family indexes never meet. |
+| A block could not build a keyed map from a list: a `for` in a block refused a plain property (each iteration would write the same field) and a member's name could not be computed, so the 52-card face map of a deal's variants was written out by hand | `worlds/standard/games/cards/faces.puck` (`cardFaceVariants`), the shedding table's 24-entry map before it | A block member takes a computed name, `$"…": value` or `[expression]: value`, as a table body's cell key does (`PropertyNode.NameExpression`), resolved where the block lowers and each taken once a block (PUCK125); a `for` admits it. An object literal in expression position still takes no `for` or computed key (Open). |
+| A text copy through an operand whose arguments select a family member (`hand.principal = principal(chair, gameStationCells[$member], 0)`) was silently skipped: the copy's source is the per-member wrapper, which the text read had no case for | `worlds/debug/chair-holder-tests.puck` | `MemberOperand.Selected` picks the binding's member for a numeric read and a text read alike (`RuleEvaluation.ReadText`). |
 | Early S11 walls: `function`, `with { }`, `rule template`, `let` record values at typed positions, `flatMap`, `range`/`map`, compile-time `for` in rule bodies, compound assignment (`-=`), shade CSE/DCE/structural folding | Shipped games, debug world, standard package | Closed in [state and language](../plans/state-and-language.md) with pairs in `tests/Puck.World.Transpiler.Tests/SpellingEquivalence/`. |
 
 ## Open
 
 Tracked in [Language and authoring](../plans/open-items.md#language-and-authoring)
 and the [`sdf-authoring` evals](../../.claude/skills/sdf-authoring/SKILL.md):
+
+- **An object literal takes no `for` and no computed key**: a block builds a keyed map
+  (`map { for k in xs { $"{k}": v } }`), but the same map as a value (`let faces = { for k in xs { $"{k}": v } }`)
+  refuses to parse, so a map shared by several blocks is spelled as a template expanding the block
+  (`cardFaceVariants`). Give `ObjectExpressionNode` the block body's items (property, computed member, `for`, `if`,
+  `let`) so the two spellings lower alike.
 
 - **Cross-representation cost corpus**: pairs whose two spellings cannot share
   one JSON document (static placements vs one creation, `wall - opening` vs box

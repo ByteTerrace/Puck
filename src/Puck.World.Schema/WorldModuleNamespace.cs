@@ -1335,6 +1335,7 @@ public static class WorldModuleNamespace {
         // An aim's id is the document's own, which no module renames; then a body and the read's own word.
         ("aim", static read => read.WordThenBodyReferenceThen()),
         ("aimName", static read => read.WordThenBodyReferenceThen()),
+        ("principal", static read => read.BodyReferences(start: 0)),
         (ChannelName(spelling: WorldRuleFacts.DistancePrefix), static read => read.BodyReferences(start: 0)),
         (ChannelName(spelling: WorldRuleFacts.LineOfSightPrefix), static read => read.BodyReferences(start: 0)),
         (ChannelName(spelling: WorldRuleFacts.PairKeyPrefix), static read => read.BodyReferences(start: 0)),

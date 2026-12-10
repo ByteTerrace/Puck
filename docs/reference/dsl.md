@@ -318,6 +318,22 @@ for k in range(0, bulbCount) {
 }
 ```
 
+A field assigned in a loop would be written once an iteration and keep only the last, so a `for` body refuses a
+plain property (PUCK046). A member whose name is computed, `$"…": value` or `[expression]: value` as a table body's
+cell key is, names a different member each iteration, so a loop builds a keyed map, each name taken once a block
+(PUCK125):
+
+```puck
+variants {
+  row: "cards"
+  map {
+    for k in range(0, 52) {
+      $"{k}": cardFaces[k]
+    }
+  }
+}
+```
+
 ## `if`, a conditional row
 
 `if cond { … }`, with an optional `else { … }` or `else if …`, stands wherever a `for` does in document or section
@@ -639,8 +655,7 @@ second way.
 | `contains(sequence, value)` | 1 when an item equals the value, else 0. A string item is one scalar, so `contains("a😀b", "😀")` is 1 |
 | `indexOf(sequence, value)` / `indexOf(sequence, lambda)` | the zero-based position of the first item equal to the value or whose lambda is truthy. Returns -1 when none match |
 | `find(sequence, lambda)` | the first item whose lambda is truthy, or `null` |
-| `zip(a, b, ...)` | the items of two or more sequences paired by position. All sequences share one length |
-| `reverse(sequence)` | the items in the opposite order, returned as an array or string to match the input |
+| `zip(a, b, ...)` | the items of two or more sequences paired by position. All sequences share one length || `reverse(sequence)` | the items in the opposite order, returned as an array or string to match the input |
 | `slice(sequence, start, end)` | an array or string matching the input kind with items from `start` up to but excluding `end`. The default end is the sequence length. Negative bounds count from the end and bounds clamp to the sequence |
 | `join(sequence, separator)` | the items joined with an optional string separator. Numbers use their interpolation spelling, booleans use `true` or `false`, and `null` contributes empty text |
 | `minimum(array)`, `maximum(array)` | the smallest or largest number of a non-empty array (with two arguments, the scalar functions) |

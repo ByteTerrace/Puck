@@ -91,10 +91,6 @@ let fSlotCount = (fDeckBase + 24)
 let fSlotX = map(range(0, 16), z => patienceCentreX + (3.5 - (z < 8 ? z : z - 8)) * patienceFreePitch)
 let patienceAwaySlot = fSlotCount
 
-// The deck's faces, in card order: key = suit * 13 + rank - 1, suits spades, hearts, clubs, diamonds.
-let patienceSuits = ["s", "h", "c", "d"]
-let patienceRanks = ["a", "2", "3", "4", "5", "6", "7", "8", "9", "10", "j", "q", "k"]
-let patienceFaces = map(range(0, 52), k => $"card-{patienceSuits[(k - k % 13) / 13]}-{patienceRanks[k % 13]}")
 let patienceFaceUp = -90
 let patienceFaceDown = 90
 
@@ -103,7 +99,7 @@ let patienceLineTexts = ["KLONDIKE", "FREECELL", "SOLVED  -  TAP NEW GAME", "DEA
 // A station's bodies, in order: the cursor outline, the 52 cards and the held-run outline.
 function patienceBodies(station) = concat(
   [{ id: $"{station.id}-cursor", look: "patienceCursor" }],
-  map(range(0, 52), k => { id: $"{station.id}-card{k}", look: patienceFaces[k] }),
+  map(range(0, 52), k => { id: $"{station.id}-card{k}", look: cardFaces[k] }),
   [{ id: $"{station.id}-held", look: "patienceHeld" }]
 )
 
@@ -116,7 +112,7 @@ template patienceDeck() {
   }
 
   looks: concat(
-    map(stillLooks(patienceFaces, patienceCardScale), look => look with { transition: holodeckTransition }),
+    map(stillLooks(cardFaces, patienceCardScale), look => look with { transition: holodeckTransition }),
     stillLooks(["patienceCursor", "patienceHeld"])
   )
 
@@ -149,8 +145,8 @@ function patienceStationPool(station) = map(
   range(0, 52),
   k => {
     id: $"{station.id}-card{k}"
-    prototype: patienceFaces[k]
-    look: patienceFaces[k]
+    prototype: cardFaces[k]
+    look: cardFaces[k]
     at: patienceHome(station)
     yaw: gameStationYaw(station)
   }

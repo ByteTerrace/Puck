@@ -18,6 +18,26 @@
 
 import "../../mirror"
 
+// Each card's face prototype in card order (deck.puck's key, suit * 13 + rank - 1, suits spades, hearts, clubs,
+// diamonds).
+let cardFaceSuits = ["s", "h", "c", "d"]
+let cardFaceRanks = ["a", "2", "3", "4", "5", "6", "7", "8", "9", "10", "j", "q", "k"]
+let cardFaces = map(range(0, 52), k => $"card-{cardFaceSuits[(k - k % 13) / 13]}-{cardFaceRanks[k % 13]}")
+
+// The faces a deal of the deck's cards shows, expanded inside a placement's `deal` block: each dealt card is shown as
+// the face its value in `row` names, `row` holding each card's value under its key as a deck does (`cardDeck`, or a
+// table's own deck).
+template cardFaceVariants(row) {
+  variants {
+    row: row
+    map {
+      for k in range(0, 52) {
+        $"{k}": cardFaces[k]
+      }
+    }
+  }
+}
+
 // Playing card dimensions (standard 2.5" x 3.5" proportion)
 let cardHalfWidth = 0.88
 let cardHalfHeight = 1.24

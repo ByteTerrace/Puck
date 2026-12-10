@@ -414,6 +414,32 @@ public static partial class WorldDocumentEmitter {
 
                 break;
 
+            // A member whose name is computed lowers as the member it names, once a block: a loop writing one member an
+            // iteration names each differently, and a name taken twice is refused rather than overwritten.
+            case PropertyNode { NameExpression: { } computed } named: {
+                    var name = DocumentLowering.ComputedText(expression: computed, scope: scope, what: "A computed member name");
+
+                    if (name.Length == 0) {
+                        break;
+                    }
+                    if (target.ContainsKey(propertyName: name)) {
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.DuplicateName,
+                            message: DiagnosticText.Compose(
+                                fix: "Compute a name no other member of the block takes",
+                                problem: $"The block already has a member named '{name}'"
+                            ),
+                            span: named.Span
+                        );
+
+                        break;
+                    }
+
+                    ProcessStatement(scope: scope, statement: (named with { Name = name, NameExpression = null }), target: target);
+
+                    break;
+                }
+
             case PropertyNode propNode: {
                     if (RefusesRawGraphParameters(name: propNode.Name, scope: scope, span: propNode.Span)) {
                         break;

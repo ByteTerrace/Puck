@@ -1,0 +1,312 @@
+// Crazy Eights played as cells alone from the standard's library (../standard/games/cards/crazy-eights.puck), with no
+// table to show it: `puck test worlds/debug/crazy-eights-tests.puck --reproduce`. Two tables of four seats, seat 1 of
+// the first played by `seat1`; a test that wants the computer at a seat says so. A position a rule is judged in is set
+// up directly: the cards each seat holds, and the suit and rank to follow. Card `k` is suit `k / 13` (spades, hearts,
+// clubs, diamonds) and rank `k % 13 + 1`, so 2 is the three of spades, 7 the eight of spades and 30 the five of clubs.
+
+schema: "puck.world.definition.v1"
+documentId: "crazy-eights-tests"
+
+import "../standard/games/cards/crazy-eights"
+
+state {
+  world {
+    cardDeckState()
+    crazyEightsState(count: 2, players: 4, seats: [["seat1", "", "", ""]], pace: 0)
+  }
+}
+crazyEightsGame(players: 4)
+crazyEightsComputer(players: 4)
+
+// The seat asks for hands and acts through its own inbox at the first table, as a player's seat would be granted to:
+// writing cells, and only in those rows.
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAct1Of0" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAsk" }
+]
+
+// Five cards a seat, one turned up, the rest left to draw; play opens at the dealer's left, and the other table stays
+// as it stood.
+test "a deal gives each seat five cards and turns one up" {
+  when {
+    seat1: world.state.cell.set crazyEightsAsk 0 1
+    ticks 40
+  }
+  expect {
+    crazyEightsStage[0] == 3
+    crazyEightsDealer[0] == 1
+    crazyEightsTurn[0] == 2
+    count(crazyEightsHeld1Of0) == 5
+    count(crazyEightsHand4Of0) == 5
+    count(crazyEightsDiscardOf0) == 1
+    count(crazyEightsSealedOf0) == 31
+    count(crazyEightsStockOf0) == 31
+    crazyEightsRank[0] != 8
+    crazyEightsStage[1] == 0
+    count(crazyEightsSealedOf1) == 52
+  }
+}
+
+// Four computers play a hand through: every card is in the stock, the discard pile or a shown hand, and the winner is
+// scored.
+test "four computers play a hand through" {
+  given {
+    crazyEightsComputer1[0] = 1
+    crazyEightsComputer2[0] = 1
+    crazyEightsComputer3[0] = 1
+    crazyEightsComputer4[0] = 1
+    crazyEightsAsk[0] = 1
+  }
+  when {
+    ticks 1500
+  }
+  expect {
+    crazyEightsStage[0] >= 5
+    crazyEightsCounted[0] == 1
+    crazyEightsWinner[0] > 0
+    (count(crazyEightsHeld1Of0) + count(crazyEightsHeld2Of0) + count(crazyEightsHeld3Of0) + count(crazyEightsHeld4Of0)) == 0
+    (count(crazyEightsStockOf0) + count(crazyEightsDiscardOf0) + count(crazyEightsHand1Of0) + count(crazyEightsHand2Of0) + count(crazyEightsHand3Of0) + count(crazyEightsHand4Of0)) == 52
+    count(crazyEightsSealedOf0) == count(crazyEightsStockOf0)
+  }
+}
+
+// With twelve cards a seat only three are left to draw, so the stock runs out and is made again from the discard
+// pile beneath its top card.
+test "a spent stock is made again from the discard pile" {
+  given {
+    crazyEightsComputer1[0] = 1
+    crazyEightsComputer2[0] = 1
+    crazyEightsComputer3[0] = 1
+    crazyEightsComputer4[0] = 1
+    crazyEightsHandSize[0] = 12
+    crazyEightsAsk[0] = 1
+  }
+  when {
+    ticks 1500
+  }
+  expect {
+    crazyEightsStage[0] >= 5
+    crazyEightsReshuffles[0] > 0
+    (count(crazyEightsStockOf0) + count(crazyEightsDiscardOf0) + count(crazyEightsHand1Of0) + count(crazyEightsHand2Of0) + count(crazyEightsHand3Of0) + count(crazyEightsHand4Of0)) == 52
+  }
+}
+
+// Dealing each hand by itself, a table of computers plays a match until a seat reaches 100.
+test "a table of computers plays a match to its end" {
+  given {
+    crazyEightsComputer1[0] = 1
+    crazyEightsComputer2[0] = 1
+    crazyEightsComputer3[0] = 1
+    crazyEightsComputer4[0] = 1
+    crazyEightsAuto[0] = 1
+  }
+  when {
+    ticks 8000
+  }
+  expect {
+    crazyEightsStage[0] == 6
+    crazyEightsMatchWinner[0] > 0
+    maximum(maximum(crazyEightsScore1[0], crazyEightsScore2[0]), maximum(crazyEightsScore3[0], crazyEightsScore4[0])) >= 100
+  }
+}
+
+// A card of the suit to follow plays, and the turn passes to the left.
+test "a card of the suit to follow plays" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 0
+    crazyEightsRank[0] = 5
+    crazyEightsHeld1Of0[2] = true
+    crazyEightsHand1Of0[2] = true
+    crazyEightsHeld1Of0[30] = true
+    crazyEightsHand1Of0[30] = true
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 play 2
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == 1
+    crazyEightsDiscardOf0[2] == 1
+    crazyEightsSuit[0] == 0
+    crazyEightsRank[0] == 3
+    crazyEightsTurn[0] == 2
+    count(crazyEightsHeld1Of0) == 1
+  }
+}
+
+// A card of the rank to follow plays, and its suit is the one to follow next.
+test "a card of the rank to follow plays" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 1
+    crazyEightsRank[0] = 5
+    crazyEightsHeld1Of0[30] = true
+    crazyEightsHand1Of0[30] = true
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 play 30
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == 1
+    crazyEightsSuit[0] == 2
+    crazyEightsRank[0] == 5
+  }
+}
+
+// A card matching neither the suit nor the rank is refused, and the seat keeps its turn.
+test "a card matching neither is refused" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 1
+    crazyEightsRank[0] = 5
+    crazyEightsHeld1Of0[2] = true
+    crazyEightsHand1Of0[2] = true
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 play 2
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == -1
+    count(crazyEightsDiscardOf0) == 0
+    crazyEightsTurn[0] == 1
+  }
+}
+
+// An eight plays on anything and names the suit to follow.
+test "an eight is wild and names the suit" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 1
+    crazyEightsRank[0] = 5
+    crazyEightsHeld1Of0[7] = true
+    crazyEightsHand1Of0[7] = true
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 suit 3
+    seat1: world.state.cell.set crazyEightsAct1Of0 play 7
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == 1
+    crazyEightsSuit[0] == 3
+    crazyEightsRank[0] == 8
+  }
+}
+
+// A draw takes the top of the stock into the seat's hand.
+test "a draw takes the stock's top card" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 1
+    crazyEightsRank[0] = 5
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 draw 1
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == 1
+    count(crazyEightsHeld1Of0) == 1
+    count(crazyEightsHand1Of0) == 1
+    count(crazyEightsSealedOf0) == 51
+    count(crazyEightsStockOf0) == 51
+    crazyEightsDrawn[0] == 1
+    crazyEightsTurn[0] == 1
+  }
+}
+
+// A pass is refused while there is still a card to draw.
+test "a pass is refused while the stock holds cards" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 pass 1
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == -1
+    crazyEightsTurn[0] == 1
+  }
+}
+
+// Playing its last card wins the seat the hand: every hand is shown where it stands and counted, and the winner scores
+// the others' counts (a king 10, an eight 50, an ace 1).
+test "a seat's last card wins the hand and every hand is shown and counted" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 0
+    crazyEightsRank[0] = 5
+    crazyEightsHeld1Of0[2] = true
+    crazyEightsHand1Of0[2] = true
+    crazyEightsHeld2Of0[12] = true
+    crazyEightsHand2Of0[12] = true
+    crazyEightsHeld3Of0[7] = true
+    crazyEightsHand3Of0[7] = true
+    crazyEightsHeld4Of0[0] = true
+    crazyEightsHand4Of0[0] = true
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 play 2
+    ticks 6
+  }
+  expect {
+    crazyEightsStage[0] == 5
+    crazyEightsWinner[0] == 1
+    count(crazyEightsHeld2Of0) == 0
+    crazyEightsHand2Of0[12] == 1
+    crazyEightsCount2[0] == 10
+    crazyEightsCount3[0] == 50
+    crazyEightsCount4[0] == 1
+    crazyEightsScore1[0] == 61
+  }
+}
+
+// A blocked hand goes to the lowest count, which scores each other seat's count less its own.
+test "a blocked hand goes to the lowest count" {
+  given {
+    crazyEightsStage[0] = 4
+    crazyEightsBlocked[0] = 1
+    crazyEightsHand1Of0[12] = true
+    crazyEightsHand2Of0[0] = true
+    crazyEightsHand3Of0[7] = true
+    crazyEightsHand4Of0[1] = true
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    crazyEightsStage[0] == 5
+    crazyEightsWinner[0] == 2
+    crazyEightsScore2[0] == 59
+  }
+}
+
+// A hand that takes a seat to the target ends the match.
+test "a score reaching the target ends the match" {
+  given {
+    crazyEightsStage[0] = 4
+    crazyEightsWinner[0] = 1
+    crazyEightsScore1[0] = 90
+    crazyEightsHand2Of0[12] = true
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    crazyEightsStage[0] == 6
+    crazyEightsMatchWinner[0] == 1
+    crazyEightsScore1[0] == 100
+  }
+}

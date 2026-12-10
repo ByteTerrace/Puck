@@ -342,6 +342,7 @@ Values: `groundRouteDistance`.
 | `seatPast(channelName, sign)` |  |
 | `chairPast(boardName, chairSide, channelName, sign)` | Whoever holds the chair on side 'chairSide' of 'boardName' (0 -Z, 1 +X, 2 +Z, 3 -X), a local seat or a seat playing from another machine alike, holds 'channelName' past half way in the direction 'sign' names. |
 | `chairHeld(boardName, chairSide)` | Whether anyone holds the chair on side 'chairSide' of 'boardName', 1 or 0. |
+| `chairPrincipal(boardName, chairSide)` | The principal holding the chair on side 'chairSide' of 'boardName', as the token a row's audience names it by ('seat1', or a peer's), or the empty text while the chair stands empty: a text copy writes it into the audience row of what that chair alone may read ('hand.principal = chairPrincipal(board, 0)'). |
 | `chairPointer(boardName, chairSide)` | The cell of 'boardName' the holder of its chair on side 'chairSide' points at, or -1. |
 | `seatHeld(boardName, channelName, sign = 1)` | Seat 1 is at 'boardName' and holds 'channelName' past half way in the direction 'sign' names. |
 | `seatPress(seat, boardName, button)` | One button's press this tick, in the seat row's '<button>Edge' and '<button>Down' cells: the edge is 1 on the tick the button goes past half way, and the down cell remembers whether it was held. |
@@ -557,6 +558,21 @@ Values: `freeCameraBodies`.
 
 Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationGlass`, `gameStationMenu`, `gameStationMenuLabel`, `gameStationGap`, `gameStationMenuEm`, `gameStationStatusLine`, `gameStationFarLine`, `gameStationStatusEm`, `gameStationBoard`, `gameStationBoardMid`, `gameStationCell`, `gameStationColumns`, `gameStationRows`, `gameStationButtonsX1`, `gameStationBits`, `gameStationChairs`, `gameStationSeats`, `gameStationLook`, `gameStationChairOut`, `gameStationChairSetback`, `displayReading`, `displayReadingFar`.
 
+## games/cards/crazy-eights.puck
+
+| Declaration | What it does |
+|---|---|
+| `crazyEightsValueOf(rank)` | What a card counts in a hand left at a hand's end: an eight 50, a king, queen or jack 10, an ace 1, the rest their face value. |
+| `ceSeatToken(seats, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'seats', or no one past its end. |
+| `crazyEightsMayPlay(s, card, t)` | Whether seat s may play 'card' at table t now: its turn, a card it holds, and an eight or a card of the suit or rank to match. |
+| `crazyEightsSpent(t)` | Whether table t has nothing left to draw: the stock spent, and the discard pile down to its top card. |
+| `crazyEightsState(count, players = 4, seats = [], computers = [], handSize = 0, drawLimit = 0, target = 100, pace = 30, auto = 0, playing = 1)` | Crazy Eights' state for 'count' tables of 'players' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each seat's player, rows, piles and inbox; and each table's deck. |
+| `crazyEightsGame(players = 4)` | The game's rules for tables of 'players' seats, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `crazyEightsComputerActs(s, t)` | Whether the computer is to act for seat s at table t: its turn in play, once the table's pace has passed, with no request of the seat's waiting and the stock not being made again. |
+| `crazyEightsComputer(players = 4)` | The computer's play at the seats 'crazyEightsComputer<s>' names, for tables of 'players' seats, expanded at the world's top level after the game's rules. |
+
+Values: `ceFields`, `ceSeatFields`, `ceEight`.
+
 ## games/cards/deck.puck
 
 | Declaration | What it does |
@@ -570,6 +586,7 @@ Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStatio
 
 | Declaration | What it does |
 |---|---|
+| `cardFaceVariants(row)` | The faces a deal of the deck's cards shows, expanded inside a placement's 'deal' block: each dealt card is shown as the face its value in 'row' names, 'row' holding each card's value under its key as a deck does ('cardDeck', or a table's own deck). |
 | `courtRound(depth, cap)` | A figure layer's edge rounding: 0.9 of the layer's depth (courtRelief plus courtStep for each depth it stands in front of the shapes behind), never past 'cap', the most the layer's own outline can round. |
 | `courtMirrored(isLower, p)` | A court figure is two halves, the upper written out and the lower derived from it with 'isLower' 0 or 1 ('mirror.puck'): the Jack's lower half is the upper reflected across Y = 0, the Queen's and the King's the upper turned half way about Z, and each shape's rotation, a half turn about an axis in the plane, takes the axis a quarter turn about Z. |
 | `courtTurned(isLower, p)` |  |
@@ -605,7 +622,7 @@ Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStatio
 | `makeBack(id, pal, backMat)` |  |
 | `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
 
-Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
+Values: `cardFaceSuits`, `cardFaceRanks`, `cardFaces`, `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
 
 ## games/cards/freecell.puck
 
@@ -679,7 +696,7 @@ Values: `kdFields`, `kdColumns`, `kdFoundations`, `kdDown`, `kdDealTo`, `kdZones
 | `patienceSetRules(holodeck = true)` | The layout's rules, one set for every station at the world's top level, after the patience games' (solitaireGame): a rule about a station sweeps the stations' tables ('forEach: solitaireTable', '$each' the station's place in the list) and a rule about a station's cards sweeps a family ('$member' the station's place, '$each' the card), so a change at one station wakes and costs that station's bindings alone. |
 | `patienceStationRules(klondike, freecell)` | The stations' own patience rules, one set for every station at the world's top level, each sweeping the stations' tables ('forEach: solitaireTable', '$each' a station's place in the list): what reads a station's chairs (the standard's gameStationRules) and writes its menu's status line. |
 
-Values: `patienceCardScale`, `patienceCardHalfWide`, `patienceCardHalfTall`, `patienceCardLayer`, `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `patienceSurface`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceSuits`, `patienceRanks`, `patienceFaces`, `patienceFaceUp`, `patienceFaceDown`, `patienceLineTexts`, `patienceFields`.
+Values: `patienceCardScale`, `patienceCardHalfWide`, `patienceCardHalfTall`, `patienceCardLayer`, `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `patienceSurface`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceFaceUp`, `patienceFaceDown`, `patienceLineTexts`, `patienceFields`.
 
 ## games/chess/pieces.puck
 

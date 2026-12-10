@@ -3308,7 +3308,8 @@ public static partial class DocumentLowering {
 
         return false;
     }
-    /// <summary>Refuses a <c>for</c> body that assigns a field instead of emitting a row.</summary>
+    /// <summary>Refuses a <c>for</c> body that assigns a field instead of emitting a row or a member under a computed
+    /// name.</summary>
     /// <param name="loop">The loop as written.</param>
     /// <param name="scope">The scope refusals are reported into.</param>
     /// <returns><see langword="true"/> when every body statement is admissible.</returns>
@@ -3330,8 +3331,10 @@ public static partial class DocumentLowering {
 
         var admissible = true;
 
+        // A member whose name is computed names a different member each iteration, which is what a loop over a map's
+        // entries writes.
         foreach (var statement in loop.Body) {
-            if (statement is not PropertyNode property) {
+            if (statement is not PropertyNode { NameExpression: null } property) {
                 continue;
             }
 

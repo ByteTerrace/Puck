@@ -1726,6 +1726,44 @@ public static partial class PuckParser {
         cursor.ResetPosition(position: saved);
         return null;
     }
+    /// <summary>Reads a member whose name is computed, as a table body's cell key is: an interpolation (<c>$"…"</c>) or an
+    /// expression in brackets (<c>[expression]</c>), then the tail a property takes (<c>: value</c>, <c>= value</c>, an
+    /// inline <c>[ ... ]</c>) or an object (<c>{ ... }</c>). Returns <see langword="null"/>, consuming nothing, when the
+    /// cursor is at neither name form.</summary>
+    private static PropertyNode? TryParseComputedProperty(int col, ParseContext context, int line, int startOffset) {
+        var cursor = context.Scanner.Cursor;
+        var saved = cursor.Position;
+        ExpressionNode name;
+
+        if ((cursor.Current == '$') && (cursor.PeekNext() == '"')) {
+            if (!TryReadName(admitted: NameForms.Interpolated, context: context, spelling: out var spelling, text: out _) || (spelling.Expression is not { } interpolation)) {
+                cursor.ResetPosition(position: saved);
+                return null;
+            }
+            name = interpolation;
+        } else if (cursor.Current == '[') {
+            cursor.Advance();
+            name = ParseExpression(context: context);
+            SkipWhiteSpace(context: context);
+            if (!TryConsume(c: ']', context: context)) {
+                throw CreateException(context: context, message: "Expected ']' closing a computed member name");
+            }
+        } else {
+            return null;
+        }
+
+        SkipWhiteSpace(context: context);
+        if (TryParsePropertyTail(col: col, context: context, line: line, name: string.Empty, startOffset: startOffset) is { } property) {
+            return property with { NameExpression = name };
+        }
+        if (cursor.Current == '{') {
+            var value = ParseObjectExpression(context: context);
+
+            return new PropertyNode(Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: string.Empty, NameExpression: name, Offset: startOffset, Value: value);
+        }
+
+        throw CreateException(context: context, message: "Expected ':', '=', '[' or '{' after a computed member name");
+    }
     /// <summary>Reads the tail of a property whose name has been consumed: <c>: value</c>, <c>= value</c> or an
     /// inline <c>[ ... ]</c> array. A separator in front of a container reads as the container alone, so
     /// <c>name: [ ]</c> is <c>name [ ]</c>, and <c>name: { }</c> consumes the separator and returns

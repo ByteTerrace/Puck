@@ -1139,6 +1139,8 @@ public class RulePlacementLawTests {
         public Fact Read(MachineMemoryOperand operand) => throw new NotSupportedException();
         public Fact Read(AimOperand operand) => throw new NotSupportedException();
         public Resolved<string> ReadName(AimNameOperand operand) => throw new NotSupportedException();
+        public Fact Read(PrincipalOperand operand) => throw new NotSupportedException();
+        public Resolved<string> ReadName(PrincipalOperand operand) => throw new NotSupportedException();
         public Fact Read(ArgBodyOperand operand) => throw new NotSupportedException();
         public Fact Read(BodyDistanceOperand operand) => throw new NotSupportedException();
         public Fact Read(LineOfSightOperand operand) => throw new NotSupportedException();

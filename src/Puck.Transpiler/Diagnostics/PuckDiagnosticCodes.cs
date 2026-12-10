@@ -311,8 +311,9 @@ public static class PuckDiagnosticCodes {
     /// <summary>PUCK124: an <c>allow</c> line that cannot acknowledge anything: it names a code no constant here
     /// declares, gives no reason, or stands where no statement follows it to cover.</summary>
     public const string AllowRefused = "PUCK124";
-    /// <summary>PUCK125: a constant, a template or a template parameter declared twice in one scope. The second
-    /// declaration is the one refused; the first stands.</summary>
+    /// <summary>PUCK125: a constant, a template or a template parameter declared twice in one scope, or a block member
+    /// whose computed name another member of the block already took. The second declaration is the one refused; the
+    /// first stands.</summary>
     public const string DuplicateName = "PUCK125";
     /// <summary>PUCK126: a shade name or phase is outside the fixed presentation interface.</summary>
     public const string ShadeInterface = "PUCK126";

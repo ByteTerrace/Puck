@@ -151,6 +151,14 @@ Puck.World extends the rule compiler the way any host does (see
   `$clock:`, `$curvePoint:`, `$curveDirection:`, `$curveLength:`, `$curveStation:`, `$board:cellOf:`, and the seated-seat reads `$board:engaged:`,
   `$board:pointer:` and `$board:side:` (a seat at an engageable tabletop, the
   [Schema README](../../../src/Puck.World.Schema/README.md#discrete-boards-cards-and-turns)).
+  `principal(<body>)` answers text, the principal a body stands for as the
+  token a row's audience names it by (`seat1`, or a peer's), or the empty text
+  when no body answers. Only a text copy reads it: a game writes a chair's
+  holder (`principal(chair, <board>, <side>)`, the standard tabletop context's
+  `chairPrincipal`) into the audience row (`readersFrom`) of the hand that
+  chair plays, so the hand reads to whoever sits there. It rests for a literal
+  body or a chair's holder, waking when someone sits down, stands up or takes
+  the body.
   `bodyState(each, fuel)` reads one of a
   body's action-state slots (declared in `state.body` or `state.identity`, the
   slots a kit's `compareState` and a hold's `spend` use) as the body's step

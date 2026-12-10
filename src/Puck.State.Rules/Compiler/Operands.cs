@@ -722,10 +722,16 @@ public sealed class MemberOperand : RuleOperand, ICompositeFact {
         return cost;
     }
     /// <inheritdoc/>
-    public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => ((RuleReads.BoundOwnIndex(reader: frame.Reader) is { } index) &&
-        (((ulong)index) < ((ulong)m_members.Length)) && (m_members[index] is { } member)
+    public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => ((Selected(reader: frame.Reader) is { } member)
         ? member.Read(frame: ref frame, keys: keys)
         : Fact.Absent(kind: ValueKind));
+    /// <summary>Returns the operand of the member the binding's own key selects, which every read of this operand
+    /// reads through, a numeric read and a text copy alike.</summary>
+    /// <param name="reader">The evaluation in flight.</param>
+    /// <returns>The member's operand, or <see langword="null"/> when the binding selects a gap or no member.</returns>
+    public IRuleOperand? Selected(IStateReader reader) => ((RuleReads.BoundOwnIndex(reader: reader) is { } index) && (((ulong)index) < ((ulong)m_members.Length))
+        ? m_members[index]
+        : null);
 }
 /// <summary>A bounded discrete topology query over a board row (the <c>$board:</c> channel).</summary>
 public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {

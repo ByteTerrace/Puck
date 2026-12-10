@@ -156,7 +156,8 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     /// happens rather than with time or motion. A region's occupants, the population and quiescence censuses, a
     /// musical beat, an input event read for a literal owner, and a body's channels, fact bits, counter registers,
     /// producer stand-down, identity record reads and group membership for a literal body or the one bound to
-    /// <c>$each</c> rest, and so do a body's fact bits read through a literal placement or <c>placement:$each</c> (a
+    /// <c>$each</c> rest, as does the principal a literal body or a chair's holder stands for, and so do a body's fact
+    /// bits read through a literal placement or <c>placement:$each</c> (a
     /// piece's <c>fact(placement, $each, Resting)</c>); a pose, a distance, a pointer and every fact the host versions no
     /// source for do not. The host refuses to leave unversioned a fact this answers for
     /// (<c>WorldRuleHost.TryScheduleFact</c>), so the work sheet never prices by change a fact judged every tick.</summary>
@@ -194,6 +195,10 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             // value, a chair's holder's by its value too, and the channels of the body bound to $each by that body.
             case WorldBodyFactOperand { Payload: ChannelOperand channel }:
                 return (BodyRests(body: channel.Body, each: out each) || (channel.Body.Kind == CompiledBodyRefKind.Chair));
+            // Who a literal body or a chair's holder stands for moves only when someone sits down, stands up or takes
+            // the body: the host versions it by the occupant's identity. The body a sweep binds is judged every tick.
+            case WorldPrincipalOperand principal:
+                return (((principal.Body.Kind == CompiledBodyRefKind.Literal) && (principal.Body.Index >= 0)) || (principal.Body.Kind == CompiledBodyRefKind.Chair));
             case WorldBodyFactOperand { Payload: WorldInputOperand input }:
                 return InputRests(input: input);
             case WorldBodyFactOperand { Payload: ClockOperand { Input: { } input } }:

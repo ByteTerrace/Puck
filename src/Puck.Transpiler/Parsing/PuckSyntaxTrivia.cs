@@ -479,11 +479,20 @@ public static class PuckSyntaxTrivia {
                                 TokenGaps(SyntaxTrivia.None, NameEnd(name), let.Value)),
                         };
                     }
-                case PropertyNode property:
-                    return property with {
-                        Value = VisitExpression(property.Value),
-                        Trivia = TokenGaps(property.Trivia, NameEnd(property.Offset), property.Value),
-                    };
+                case PropertyNode property: {
+                        // A computed name ends where its interpolation does, or at the bracket closing its expression.
+                        var nameEnd = property.NameExpression switch {
+                            null => NameEnd(property.Offset),
+                            InterpolatedStringNode interpolation => (interpolation.Offset + interpolation.Length),
+                            { } computed => (FindNext(computed.Offset + computed.Length, ']') + 1),
+                        };
+
+                        return property with {
+                            NameExpression = ((property.NameExpression is { } name) ? VisitExpression(name) : null),
+                            Value = VisitExpression(property.Value),
+                            Trivia = TokenGaps(property.Trivia, nameEnd, property.Value),
+                        };
+                    }
                 case TemplateNode template: {
                         var open = FindNext(template.Offset, '(');
                         var close = MatchDelimiter(open);

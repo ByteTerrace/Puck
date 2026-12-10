@@ -1,0 +1,555 @@
+// Crazy Eights, as rules over piles of cards. A module library over the deck (deck.puck) and the standard's sealed
+// inboxes (../../sealed.puck), needing nothing else: `players` seats a table, every table playing at once under one set
+// of rules, each seat's hand read only by whoever sits there. A world playing it expands
+//
+//   import "../standard/games/cards/crazy-eights"
+//   state { world {
+//     cardDeckState()
+//     crazyEightsState(count: n, players: 4, seats: [["seat1", "", "", ""]], computers: [2, 3, 4])
+//   } }
+//   crazyEightsGame(players: 4)
+//   crazyEightsComputer(players: 4)     // the computer's play at the seats it plays, after the game's rules; optional
+//
+// with the same `players` in all three. The game: each seat is dealt `handSize` cards (by default seven a seat for two
+// seats and five for more) from a shuffled deck, and the next card turns up to start the discard pile, an eight turned
+// up going back under the stock. From the dealer's left, each seat in turn plays a card matching the top card's suit or
+// rank onto the discard pile, or an eight, which is wild and names the suit to follow; or draws from the stock, as
+// often as it likes unless `drawLimit` caps a turn's draws; or passes, once the stock and the discard pile beneath its
+// top card are both spent or the turn's draws are used up. A stock that runs out is made again from the discard pile
+// beneath its top card, shuffled, so cards every seat has seen are hidden again. The first seat to empty its hand wins
+// the hand; once every seat passes in a row with nothing left to draw, the hand is blocked and the lowest count wins it
+// (the lower seat on a tie). Every hand is then shown, and the winner scores each other seat's count less its own, a
+// hand's count being 50 an eight, 10 a king, queen or jack, 1 an ace and the face value of the rest. The match ends
+// with the hand that takes a seat to `target` (`crazyEightsMatchWinner`).
+//
+// One set of rules plays every table, as Hearts' does: each rule sweeps the tables (`forEach: crazyEightsTable`, keyed
+// 0, 1, ... by table), a table playing while its cell is 1, every table's state a cell under its key and its piles
+// members of pile families. Seats are 1 to `players` round the table, seat s % players + 1 on seat s's left. Each table
+// has its own deck (deck.puck's cardTableDecks), so a card one table hides hides nothing at another.
+//
+// What each reader sees is decided by which pile holds a card, never by the card:
+//
+// - `crazyEightsSealedOf`, the stock in its order, is read by the world alone; `crazyEightsStockOf` holds the same
+//   cards and shows every reader how many (`hidden: Count`), never which or in what order.
+// - `crazyEightsHeld<s>Of`, seat s's hand, is read by whoever `crazyEightsSeat<s>Of<t>.principal` names at table t (a
+//   principal, written by whatever seats a player there, or "" for no one); `crazyEightsHand<s>Of` is the hand as the
+//   table shows it, a back for each card to every other reader, since each is also held. A shown hand is one no longer
+//   held: its cards stay where they stand, face up.
+// - `crazyEightsDiscardOf`, the discard pile, its top card last, is public.
+//
+// Cards move between piles by the rules' own writes, a key at a time, so a card dealt or drawn into a hand, or shuffled
+// back into the stock, is the disclosure it is.
+//
+// A seat acts through its own sealed inbox at the table (`crazyEightsAct<s>Of`, read and written by the seat's player
+// alone): `play` names a card to play, with `suit` the suit an eight names (0 spades, 1 hearts, 2 clubs, 3 diamonds;
+// absent, the eight's own); `draw` 1 draws a card; `pass` 1 passes. The rules answer in the same row (`result` 1 done,
+// -1 refused) and count `taken`, so a refusal tells no other seat anything. The next hand is asked for by bumping
+// `crazyEightsAsk` (answered in `crazyEightsAnswered` and `crazyEightsAskResult`), or dealt by the table itself once
+// `crazyEightsPace` has passed (`crazyEightsAuto` 1); a match over stands until a new one is asked for.
+//
+// `crazyEightsStage`: 0 waiting for the first deal, 1 gathering the cards, 2 dealing, 3 playing, 4 showing the hands
+// and counting them, 5 the hand scored, 6 the match over. `crazyEightsSuit` and `crazyEightsRank` are what the next
+// card must match; `crazyEightsReshuffles` counts the hand's remade stocks; `crazyEightsPace` is the ticks a computer
+// waits before it acts.
+import "deck"
+import "../../sealed"
+
+// Each table's state, one row a field keyed by table, with the value a table starts at.
+let ceFields = [
+  { name: "Stage", value: 0 }
+  { name: "Ask", value: 0 }
+  { name: "Answered", value: 0 }
+  { name: "AskResult", value: 0 }
+  { name: "HandNo", value: 0 }
+  { name: "Dealer", value: 0 }
+  { name: "Dealt", value: 0 }
+  { name: "Turn", value: 0 }
+  { name: "Suit", value: -1 }
+  { name: "Rank", value: 0 }
+  { name: "Drawn", value: 0 }
+  { name: "Passes", value: 0 }
+  { name: "Reshuffling", value: 0 }
+  { name: "Reshuffles", value: 0 }
+  { name: "Winner", value: 0 }
+  { name: "Blocked", value: 0 }
+  { name: "Counted", value: 0 }
+  { name: "MatchWinner", value: 0 }
+  { name: "Clock", value: 0 }
+]
+
+// Each seat's own rows keyed by table: its match score, and its hand's count once shown.
+let ceSeatFields = ["Score", "Count"]
+let ceEight = 8
+
+// What a card counts in a hand left at a hand's end: an eight 50, a king, queen or jack 10, an ace 1, the rest their
+// face value.
+function crazyEightsValueOf(rank) = (rank == ceEight) ? 50 : ((rank > 10) ? 10 : rank)
+
+// The principal seat s's player at table t starts as: the table's entry in `seats`, or no one past its end.
+function ceSeatToken(seats, t, s) = (length(seats) > t) ? seats[t][s - 1] : ""
+
+// Whether seat s may play `card` at table t now: its turn, a card it holds, and an eight or a card of the suit or rank
+// to match. The play rule and the computer judge a card by this one predicate.
+function crazyEightsMayPlay(s, card, t) = (crazyEightsTurn[t] == s and
+  ($"crazyEightsHeld{s}Of"[t][card] ?? 0) == 1 and
+  ((cardRank[card] ?? 0) == ceEight or
+    (cardSuit[card] ?? -1) == crazyEightsSuit[t] or
+    (cardRank[card] ?? 0) == crazyEightsRank[t]))
+
+// Whether table t has nothing left to draw: the stock spent, and the discard pile down to its top card.
+function crazyEightsSpent(t) = (count(crazyEightsSealedOf[t]) == 0 and
+  count(crazyEightsDiscardOf[t]) <= 1 and
+  crazyEightsReshuffling[t] == 0)
+
+// Crazy Eights' state for `count` tables of `players` seats, inside the world's `state.world` block beside the deck's
+// (cardDeckState): the tables, each playing from the start unless `playing` is 0; each table's state as one row a
+// field; each seat's player, rows, piles and inbox; and each table's deck. `seats` names each table's players by
+// principal ("" for none), a table past its end seating no one; `computers` the seats the computer plays at every
+// table (crazyEightsComputer); `handSize` the cards a seat is dealt (0 for seven a seat with two seats, five with
+// more); `drawLimit` the draws a turn allows (0 for any number); `target` the score that ends a match; `pace` the ticks
+// a computer waits; `auto` 1 to deal each hand without being asked.
+template crazyEightsState(
+  count,
+  players = 4,
+  seats = [],
+  computers = [],
+  handSize = 0,
+  drawLimit = 0,
+  target = 100,
+  pace = 30,
+  auto = 0,
+  playing = 1
+) {
+  table crazyEightsTable capacity(count) = map(range(0, count), t => playing)
+  for field in ceFields {
+    table $"crazyEights{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  table crazyEightsHandSize capacity(count) = map(
+    range(0, count),
+    t => (handSize > 0) ? handSize : ((players == 2) ? 7 : 5)
+  )
+  table crazyEightsDrawLimit capacity(count) = map(range(0, count), t => drawLimit)
+  table crazyEightsTarget capacity(count) = map(range(0, count), t => target)
+  table crazyEightsPace capacity(count) = map(range(0, count), t => pace)
+  table crazyEightsAuto capacity(count) = map(range(0, count), t => auto)
+  table crazyEightsValue: Int domain(keysOf(row: cardDeck)) capacity(52) {
+    for k in range(0, 52) {
+      $"{k}" = crazyEightsValueOf((k % 13) + 1)
+    }
+  }
+
+  for s in range(1, players + 1) {
+    table $"crazyEightsSeat{s}Of"[count] as t: Text capacity(1) {
+      principal = ceSeatToken(seats, t, s)
+    }
+    for field in ceSeatFields {
+      table $"crazyEights{field}{s}" capacity(count) = map(range(0, count), t => 0)
+    }
+    table $"crazyEightsComputer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
+    table $"crazyEightsBest{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => 0)
+    table $"crazyEightsChoice{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => -1)
+
+    pile $"crazyEightsHeld{s}Of"[count] as t of $"crazyEightsCardsOf{t}" capacity(52) visibility(
+      readersFrom: $"crazyEightsSeat{s}Of{t}"
+    )
+    pile $"crazyEightsHand{s}Of"[count] as t of $"crazyEightsCardsOf{t}" capacity(52) visibility(hidden: Placeholder)
+    sealedInboxes(
+      name: $"crazyEightsAct{s}Of",
+      count: count,
+      audience: $"crazyEightsSeat{s}Of",
+      fields: ["play", "suit", "draw", "pass", "result"],
+      empty: -1
+    )
+  }
+
+  cardTableDecks(name: "crazyEightsCardsOf", count: count)
+  pile crazyEightsSealedOf[count] as t of $"crazyEightsCardsOf{t}" capacity(52) visibility(readers: []) = map(
+    range(0, 52),
+    k => $"{k}"
+  )
+  pile crazyEightsStockOf[count] as t of $"crazyEightsCardsOf{t}" capacity(52) visibility(hidden: Count) = map(
+    range(0, 52),
+    k => $"{k}"
+  )
+  pile crazyEightsDiscardOf[count] as t of $"crazyEightsCardsOf{t}" capacity(52)
+  slot crazyEightsStream: Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
+}
+
+// The game's rules for tables of `players` seats, once in the world whatever the number of tables, in the order a tick
+// runs them: a rule reads what the rules before it wrote this tick.
+template crazyEightsGame(players = 4) {
+  // A new hand, asked for or dealt by the table itself; a match over stands until a new one is asked for, which
+  // starts a new match.
+  rule "crazy-eights-new-hand" {
+    forEach: crazyEightsTable
+    local asked = crazyEightsAsk[$each] != crazyEightsAnswered[$each]
+    local over = crazyEightsStage[$each] == 6
+    local between = crazyEightsStage[$each] == 0 or crazyEightsStage[$each] == 5
+    when crazyEightsTable[$each] == 1 and ((asked and (between or over)) or (between and
+          crazyEightsAuto[$each] == 1 and
+          crazyEightsClock[$each] >= crazyEightsPace[$each]))
+    if over {
+      for s in range(1, players + 1) {
+        $"crazyEightsScore{s}"[$each] = 0
+      }
+      crazyEightsHandNo[$each] = 0
+      crazyEightsMatchWinner[$each] = 0
+    }
+    crazyEightsAnswered[$each] = crazyEightsAsk[$each]
+    crazyEightsAskResult[$each] = 1
+    crazyEightsStage[$each] = 1
+  }
+
+  rule "crazy-eights-ask-refused" {
+    forEach: crazyEightsTable
+    when crazyEightsTable[$each] == 1 and crazyEightsAsk[$each] != crazyEightsAnswered[$each]
+    crazyEightsAnswered[$each] = crazyEightsAsk[$each]
+    crazyEightsAskResult[$each] = -1
+  }
+
+  // Gathering: four cards a tick from the discard pile and from each hand back into the stock, hidden again.
+  for pile in concat(["crazyEightsDiscardOf"], map(range(1, players + 1), s => $"crazyEightsHand{s}Of")) {
+    rule $"crazy-eights-gather-{pile}" {
+      forEach: crazyEightsTable
+      when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 1 and count($"{pile}"[$each]) > 0
+      for i in range(0, 4) {
+        if count($"{pile}"[$each]) > 0 {
+          crazyEightsSealedOf[$each][zone($"{pile}"[$each], first)] = true
+          crazyEightsStockOf[$each][zone($"{pile}"[$each], first)] = true
+          remove $"{pile}"[$each][zone($"{pile}"[$each], first)]
+        }
+      }
+    }
+  }
+
+  rule "crazy-eights-shuffle" {
+    forEach: crazyEightsTable
+    when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 1 and count(crazyEightsSealedOf[$each]) == 52
+    transaction {
+      shuffle crazyEightsSealedOf[$each] with crazyEightsStream
+      crazyEightsStage[$each] = 2
+      crazyEightsDealt[$each] = 0
+      crazyEightsHandNo[$each] += 1
+      crazyEightsDealer[$each] = (crazyEightsDealer[$each] % players) + 1
+      crazyEightsTurn[$each] = 0
+      crazyEightsSuit[$each] = -1
+      crazyEightsRank[$each] = 0
+      crazyEightsDrawn[$each] = 0
+      crazyEightsPasses[$each] = 0
+      crazyEightsWinner[$each] = 0
+      crazyEightsBlocked[$each] = 0
+      crazyEightsCounted[$each] = 0
+      crazyEightsReshuffles[$each] = 0
+      for s in range(1, players + 1) {
+        $"crazyEightsCount{s}"[$each] = 0
+      }
+    }
+  }
+
+  // The deal: a card to each seat in turn from the dealer's left, off the top of the stock, a seat's card a tick.
+  for s in range(1, players + 1) {
+    rule $"crazy-eights-deal-{s}" {
+      forEach: crazyEightsTable
+      when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 2 and crazyEightsDealt[$each] < (
+          players * crazyEightsHandSize[$each]
+        ) and (((crazyEightsDealer[$each] + crazyEightsDealt[$each]) % players) + 1) == s
+      $"crazyEightsHeld{s}Of"[$each][zone(crazyEightsSealedOf[$each], first)] = true
+      $"crazyEightsHand{s}Of"[$each][zone(crazyEightsSealedOf[$each], first)] = true
+      remove crazyEightsStockOf[$each][zone(crazyEightsSealedOf[$each], first)]
+      remove crazyEightsSealedOf[$each][zone(crazyEightsSealedOf[$each], first)]
+      crazyEightsDealt[$each] += 1
+    }
+  }
+
+  // Dealt: the next card turns up to start the discard pile and play opens at the dealer's left; an eight turned up
+  // goes back under the stock and the next card turns up instead.
+  rule "crazy-eights-turn-up" {
+    forEach: crazyEightsTable
+    local card = cardDeck[zone(crazyEightsSealedOf[$each], first)] ?? -1
+    local eight = (cardRank[card] ?? 0) == ceEight
+    when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 2 and crazyEightsDealt[$each] == (
+        players * crazyEightsHandSize[$each]
+      ) and card >= 0
+    if eight {
+      remove crazyEightsSealedOf[$each][zone(crazyEightsSealedOf[$each], first)]
+      crazyEightsSealedOf[$each][card] = true
+    } else {
+      crazyEightsDiscardOf[$each][zone(crazyEightsSealedOf[$each], first)] = true
+      remove crazyEightsStockOf[$each][zone(crazyEightsSealedOf[$each], first)]
+      remove crazyEightsSealedOf[$each][zone(crazyEightsSealedOf[$each], first)]
+      crazyEightsSuit[$each] = cardSuit[card]
+      crazyEightsRank[$each] = cardRank[card]
+      crazyEightsTurn[$each] = (crazyEightsDealer[$each] % players) + 1
+      crazyEightsStage[$each] = 3
+      crazyEightsClock[$each] = 0
+    }
+  }
+
+  // A spent stock is made again from the discard pile beneath its top card, four cards a tick, then shuffled; no seat
+  // draws until it has been.
+  rule "crazy-eights-reshuffle-begin" {
+    forEach: crazyEightsTable
+    when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 3 and crazyEightsReshuffling[$each] == 0 and count(
+        crazyEightsSealedOf[$each]
+      ) == 0 and count(crazyEightsDiscardOf[$each]) > 1
+    crazyEightsReshuffling[$each] = 1
+  }
+
+  rule "crazy-eights-reshuffle-gather" {
+    forEach: crazyEightsTable
+    when crazyEightsTable[$each] == 1 and crazyEightsReshuffling[$each] == 1 and count(crazyEightsDiscardOf[$each]) > 1
+    for i in range(0, 4) {
+      if count(crazyEightsDiscardOf[$each]) > 1 {
+        crazyEightsSealedOf[$each][zone(crazyEightsDiscardOf[$each], first)] = true
+        crazyEightsStockOf[$each][zone(crazyEightsDiscardOf[$each], first)] = true
+        remove crazyEightsDiscardOf[$each][zone(crazyEightsDiscardOf[$each], first)]
+      }
+    }
+  }
+
+  rule "crazy-eights-reshuffle" {
+    forEach: crazyEightsTable
+    when crazyEightsTable[$each] == 1 and crazyEightsReshuffling[$each] == 1 and count(crazyEightsDiscardOf[$each]) <= 1
+    transaction {
+      shuffle crazyEightsSealedOf[$each] with crazyEightsStream
+      crazyEightsReshuffling[$each] = 0
+      crazyEightsReshuffles[$each] += 1
+    }
+  }
+
+  for s in range(1, players + 1) {
+    // A play: a card the seat may play goes onto the discard pile, an eight naming the suit to follow. The seat's last
+    // card wins the hand.
+    rule $"crazy-eights-play-{s}" {
+      forEach: crazyEightsTable
+      local card = $"crazyEightsAct{s}Of"[$each].play
+      local named = $"crazyEightsAct{s}Of"[$each].suit
+      local legal = crazyEightsMayPlay(s, card, $each)
+      local eight = (cardRank[card] ?? 0) == ceEight
+      local last = count($"crazyEightsHeld{s}Of"[$each]) == 1
+      when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 3 and card >= 0
+      if legal {
+        crazyEightsDiscardOf[$each][card] = true
+        remove $"crazyEightsHeld{s}Of"[$each][$"crazyEightsAct{s}Of"[$each].play]
+        remove $"crazyEightsHand{s}Of"[$each][$"crazyEightsAct{s}Of"[$each].play]
+        crazyEightsRank[$each] = cardRank[card]
+        crazyEightsSuit[$each] = (eight and named >= 0 and named <= 3) ? named : cardSuit[card]
+        crazyEightsTurn[$each] = (s % players) + 1
+        crazyEightsDrawn[$each] = 0
+        crazyEightsPasses[$each] = 0
+        crazyEightsClock[$each] = 0
+        if last {
+          crazyEightsWinner[$each] = s
+          crazyEightsStage[$each] = 4
+        }
+      }
+      $"crazyEightsAct{s}Of"[$each].play = -1
+      $"crazyEightsAct{s}Of"[$each].suit = -1
+      $"crazyEightsAct{s}Of"[$each].result = legal ? 1 : -1
+      $"crazyEightsAct{s}Of"[$each].taken += 1
+    }
+
+    // A draw: the top of the stock into the seat's hand, on its turn, while the turn's draws allow; it waits while the
+    // stock is being made again.
+    rule $"crazy-eights-draw-{s}" {
+      forEach: crazyEightsTable
+      local legal = (
+        crazyEightsTurn[$each] == s and
+        count(crazyEightsSealedOf[$each]) > 0 and
+        (crazyEightsDrawLimit[$each] == 0 or crazyEightsDrawn[$each] < crazyEightsDrawLimit[$each])
+      )
+      when (crazyEightsTable[$each] == 1 and
+        crazyEightsStage[$each] == 3 and
+        crazyEightsReshuffling[$each] == 0 and
+        $"crazyEightsAct{s}Of"[$each].draw > 0 and
+        $"crazyEightsAct{s}Of"[$each].play < 0)
+      if legal {
+        $"crazyEightsHeld{s}Of"[$each][zone(crazyEightsSealedOf[$each], first)] = true
+        $"crazyEightsHand{s}Of"[$each][zone(crazyEightsSealedOf[$each], first)] = true
+        remove crazyEightsStockOf[$each][zone(crazyEightsSealedOf[$each], first)]
+        remove crazyEightsSealedOf[$each][zone(crazyEightsSealedOf[$each], first)]
+        crazyEightsDrawn[$each] += 1
+        crazyEightsClock[$each] = 0
+      }
+      $"crazyEightsAct{s}Of"[$each].draw = -1
+      $"crazyEightsAct{s}Of"[$each].result = legal ? 1 : -1
+      $"crazyEightsAct{s}Of"[$each].taken += 1
+    }
+
+    // A pass, once there is nothing left to draw or the turn's draws are used up. Every seat passing in a row with
+    // nothing left to draw blocks the hand.
+    rule $"crazy-eights-pass-{s}" {
+      forEach: crazyEightsTable
+      local spent = crazyEightsSpent($each)
+      local legal = (
+        crazyEightsTurn[$each] == s and
+        (spent or (crazyEightsDrawLimit[$each] > 0 and crazyEightsDrawn[$each] >= crazyEightsDrawLimit[$each]))
+      )
+      when (crazyEightsTable[$each] == 1 and
+        crazyEightsStage[$each] == 3 and
+        crazyEightsReshuffling[$each] == 0 and
+        $"crazyEightsAct{s}Of"[$each].pass > 0 and
+        $"crazyEightsAct{s}Of"[$each].play < 0 and
+        $"crazyEightsAct{s}Of"[$each].draw < 0)
+      if legal {
+        crazyEightsTurn[$each] = (s % players) + 1
+        crazyEightsDrawn[$each] = 0
+        crazyEightsPasses[$each] = spent ? (crazyEightsPasses[$each] + 1) : 0
+        crazyEightsClock[$each] = 0
+        if spent and (crazyEightsPasses[$each] + 1) >= players {
+          crazyEightsBlocked[$each] = 1
+          crazyEightsStage[$each] = 4
+        }
+      }
+      $"crazyEightsAct{s}Of"[$each].pass = -1
+      $"crazyEightsAct{s}Of"[$each].result = legal ? 1 : -1
+      $"crazyEightsAct{s}Of"[$each].taken += 1
+    }
+  }
+
+  // The hand over: every hand is shown, its cards leaving their owner's private pile where they stand; then, once every
+  // hand is shown, each is counted, all in the tick before the score is.
+  for s in range(1, players + 1) {
+    rule $"crazy-eights-show-{s}" {
+      forEach: crazyEightsTable
+      when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 4 and count($"crazyEightsHeld{s}Of"[$each]) > 0
+      for i in range(0, 16) {
+        if count($"crazyEightsHeld{s}Of"[$each]) > 0 {
+          remove $"crazyEightsHeld{s}Of"[$each][zone($"crazyEightsHeld{s}Of"[$each], first)]
+        }
+      }
+    }
+  }
+
+  for s in range(1, players + 1) {
+    rule $"crazy-eights-count-{s}" {
+      forEach: $"crazyEightsHand{s}Of"
+      when (crazyEightsTable[$member] == 1 and
+        crazyEightsStage[$member] == 4 and
+        crazyEightsCounted[$member] == 0 and
+        sum(range(1, players + 1), g -> count($"crazyEightsHeld{g}Of"[$member])) == 0)
+      $"crazyEightsCount{s}"[$member] += crazyEightsValue[$each]
+    }
+  }
+
+  // Counted: the winner, the seat that went out or on a blocked hand the lowest count (the lower seat on a tie), scores
+  // each other seat's count less its own, and a score reaching the target ends the match.
+  rule "crazy-eights-score" {
+    forEach: crazyEightsTable
+    local low = minimum(range(1, players + 1), s => $"crazyEightsCount{s}"[$each])
+    local lowSeat = reduce(
+      reverse(range(1, players + 1)),
+      0,
+      (seat, s) => ($"crazyEightsCount{s}"[$each] == low) ? s : seat
+    )
+    local winner = (crazyEightsBlocked[$each] == 1) ? lowSeat : crazyEightsWinner[$each]
+    local points = sum(range(1, players + 1), s => $"crazyEightsCount{s}"[$each]) - (players * low)
+    local reached = sum(
+      range(1, players + 1),
+      s => ((s == winner) * ($"crazyEightsScore{s}"[$each] + points >= crazyEightsTarget[$each]))
+    )
+    when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 4 and crazyEightsCounted[$each] == 0 and sum(
+        range(1, players + 1),
+        g -> count($"crazyEightsHeld{g}Of"[$each])
+      ) == 0
+    for s in range(1, players + 1) {
+      if winner == s {
+        $"crazyEightsScore{s}"[$each] += points
+      }
+    }
+    crazyEightsWinner[$each] = winner
+    crazyEightsCounted[$each] = 1
+    crazyEightsStage[$each] = (reached > 0) ? 6 : 5
+    crazyEightsMatchWinner[$each] = (reached > 0) ? winner : 0
+    crazyEightsClock[$each] = 0
+  }
+
+  // A request the stage does not take is answered and refused rather than left waiting.
+  for s in range(1, players + 1) {
+    rule $"crazy-eights-stale-{s}" {
+      forEach: crazyEightsTable
+      when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] != 3 and ($"crazyEightsAct{s}Of"[$each].play >= 0 or
+          $"crazyEightsAct{s}Of"[$each].draw > 0 or
+          $"crazyEightsAct{s}Of"[$each].pass > 0)
+      $"crazyEightsAct{s}Of"[$each].play = -1
+      $"crazyEightsAct{s}Of"[$each].suit = -1
+      $"crazyEightsAct{s}Of"[$each].draw = -1
+      $"crazyEightsAct{s}Of"[$each].pass = -1
+      $"crazyEightsAct{s}Of"[$each].result = -1
+      $"crazyEightsAct{s}Of"[$each].taken += 1
+    }
+  }
+
+  rule "crazy-eights-clock" {
+    forEach: crazyEightsTable
+    when crazyEightsTable[$each] == 1 and crazyEightsClock[$each] < crazyEightsPace[$each]
+    crazyEightsClock[$each] += 1
+  }
+}
+
+// Whether the computer is to act for seat s at table t: its turn in play, once the table's pace has passed, with no
+// request of the seat's waiting and the stock not being made again.
+function crazyEightsComputerActs(s, t) = ($"crazyEightsComputer{s}"[t] == 1 and
+  crazyEightsStage[t] == 3 and
+  crazyEightsTurn[t] == s and
+  crazyEightsReshuffling[t] == 0 and
+  crazyEightsClock[t] >= crazyEightsPace[t] and
+  $"crazyEightsAct{s}Of"[t].play < 0 and
+  $"crazyEightsAct{s}Of"[t].draw < 0 and
+  $"crazyEightsAct{s}Of"[t].pass < 0)
+
+// The computer's play at the seats `crazyEightsComputer<s>` names, for tables of `players` seats, expanded at the
+// world's top level after the game's rules. It reads its own seat's hand and what every seat sees, nothing else, and
+// asks through the seat's own inbox as a player does, so the game judges its requests by the same rules. Each choice is
+// one sweep of the seat's hand: it plays the costliest card it may that is not an eight, keeps its eights for when
+// nothing else plays, naming the suit it holds most of, draws when nothing plays and passes when it cannot draw. Its
+// working rows (`crazyEightsBest<s>`, `crazyEightsChoice<s>`, in crazyEightsState) are read by the world alone.
+template crazyEightsComputer(players = 4) {
+  for s in range(1, players + 1) {
+    rule $"crazy-eights-computer-reset-{s}" {
+      forEach: crazyEightsTable
+      when crazyEightsTable[$each] == 1 and crazyEightsComputerActs(s, $each)
+      $"crazyEightsBest{s}"[$each] = -1
+      $"crazyEightsChoice{s}"[$each] = -1
+    }
+
+    rule $"crazy-eights-computer-weigh-{s}" {
+      forEach: $"crazyEightsHeld{s}Of"
+      local card = cardDeck[$each]
+      local score = ((cardRank[$each] ?? 0) == ceEight) ? 1 : (100 + crazyEightsValue[$each])
+      when crazyEightsTable[$member] == 1 and crazyEightsComputerActs(s, $member) and crazyEightsMayPlay(
+          s,
+          card,
+          $member
+        ) and score > $"crazyEightsBest{s}"[$member]
+      $"crazyEightsBest{s}"[$member] = score
+      $"crazyEightsChoice{s}"[$member] = card
+    }
+
+    rule $"crazy-eights-computer-ask-{s}" {
+      forEach: crazyEightsTable
+      local spades = count($"crazyEightsHeld{s}Of"[$each], where: cardOfSuit0)
+      local hearts = count($"crazyEightsHeld{s}Of"[$each], where: cardOfSuit1)
+      local clubs = count($"crazyEightsHeld{s}Of"[$each], where: cardOfSuit2)
+      local diamonds = count($"crazyEightsHeld{s}Of"[$each], where: cardOfSuit3)
+      local named = (
+        (spades >= hearts and spades >= clubs and spades >= diamonds) ? 0 :
+        ((hearts >= clubs and hearts >= diamonds) ? 1 : ((clubs >= diamonds) ? 2 : 3))
+      )
+      local draws = (
+        count(crazyEightsSealedOf[$each]) > 0 and
+        (crazyEightsDrawLimit[$each] == 0 or crazyEightsDrawn[$each] < crazyEightsDrawLimit[$each])
+      )
+      when crazyEightsTable[$each] == 1 and crazyEightsComputerActs(s, $each)
+      if $"crazyEightsChoice{s}"[$each] >= 0 {
+        $"crazyEightsAct{s}Of"[$each].play = $"crazyEightsChoice{s}"[$each]
+        $"crazyEightsAct{s}Of"[$each].suit = named
+      } else if draws {
+        $"crazyEightsAct{s}Of"[$each].draw = 1
+      } else {
+        $"crazyEightsAct{s}Of"[$each].pass = 1
+      }
+      $"crazyEightsChoice{s}"[$each] = -1
+    }
+  }
+}

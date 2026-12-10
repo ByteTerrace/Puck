@@ -313,20 +313,25 @@ public sealed partial record BlockNode(
     /// that is not one bare name, so a printer writes it back quoted.</summary>
     public bool IdentifierQuoted { get; init; }
 }
-/// <summary>A key-value property assignment: <c>name: expression</c> or <c>name = expression</c>.</summary>
-/// <param name="Name">The property name.</param>
+/// <summary>A key-value property assignment: <c>name: expression</c> or <c>name = expression</c>, or in a block's body a
+/// member whose name is computed, as a table body's cell key is: <c>$"…": expression</c> or <c>[expression]: expression</c>,
+/// which a compile-time <c>for</c> writes once an iteration under a different name.</summary>
+/// <param name="Name">The property name, or an empty string when <see cref="NameExpression"/> computes it.</param>
 /// <param name="Value">The assigned expression value.</param>
 /// <param name="Offset">The character offset within the source text.</param>
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="NameExpression">A computed name, written as an interpolation or an expression in brackets, or
+/// <see langword="null"/> for a name written out; only a lowering scope can resolve it.</param>
 public sealed partial record PropertyNode(
     string Name,
     ExpressionNode Value,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,

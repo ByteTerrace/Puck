@@ -155,6 +155,9 @@ public static class RuleEvaluation {
         switch (source) {
             case ITextOperand text:
                 return text.ReadText(reader: reader);
+            // An operand whose arguments select a family member reads its binding's member, as its numeric read does.
+            case MemberOperand member:
+                return ((member.Selected(reader: reader) is { } own) ? ReadText(reader: reader, source: own) : Resolved<string>.Nothing);
             case StateCellOperand cell: {
                     var ordinal = cell.RowOrdinal;
 

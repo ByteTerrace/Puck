@@ -285,6 +285,16 @@ public sealed partial class WorldRuleHost {
 
             return true;
         }
+        // Who a literal body or a chair's holder stands for, versioned by the occupant's identity its numeric read
+        // answers: the engagement that names a chair's holder moves with grants, as a chair's channels do.
+        if (fact is WorldPrincipalOperand principal) {
+            if (!WorldFactsCompileContext.Rests(each: out _, fact: principal)) {
+                return false;
+            }
+            facts.Add(item: new FactRead(Body: WatchValue(fact: principal, readsInput: true, spelling: principal.Describe), Source: ValueSource));
+
+            return true;
+        }
         if (fact is not WorldBodyFactOperand { Payload: { } payload } bodyOperand) {
             return false;
         }

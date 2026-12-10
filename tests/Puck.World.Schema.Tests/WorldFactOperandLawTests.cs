@@ -302,6 +302,10 @@ public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
 
     public Resolved<string> ReadName(AimNameOperand operand) => throw new NotSupportedException(message: "this host serves the influence read alone");
     /// <inheritdoc/>
+    public Fact Read(PrincipalOperand operand) => Unserved();
+    /// <inheritdoc/>
+    public Resolved<string> ReadName(PrincipalOperand operand) => throw new NotSupportedException(message: "this host serves the influence read alone");
+    /// <inheritdoc/>
     public Fact Read(BodyKinematicsOperand operand) => Unserved();
     public Fact Read(GroupMemberOperand operand) => Unserved();
     /// <inheritdoc/>

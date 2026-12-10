@@ -1498,11 +1498,16 @@ public static partial class PuckPrinter {
             }
         }
         private void Property(PropertyNode property, int level) {
-            var name = PrintPropertyName(
-                construct: m_construct,
-                level: level,
-                name: property.Name
-            );
+            // A computed name prints as written, interpolated or in brackets, as a table body's computed cell key does.
+            var name = property.NameExpression switch {
+                null => PrintPropertyName(
+                    construct: m_construct,
+                    level: level,
+                    name: property.Name
+                ),
+                InterpolatedStringNode interpolation => PrintExpression(expression: interpolation),
+                { } computed => $"[{PrintExpression(expression: computed)}]",
+            };
 
             var colon = property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0;
             NamedValue(name, property.Value, property.Trivia, level, colon);

@@ -112,6 +112,10 @@ function chairPast(boardName, chairSide, channelName, sign) = pastHalf(
 )
 // Whether anyone holds the chair on side `chairSide` of `boardName`, 1 or 0.
 function chairHeld(boardName, chairSide) = board(engaged, boardName, chair, boardName, chairSide)
+// The principal holding the chair on side `chairSide` of `boardName`, as the token a row's audience names it by
+// (`seat1`, or a peer's), or the empty text while the chair stands empty: a text copy writes it into the audience row
+// of what that chair alone may read (`hand.principal = chairPrincipal(board, 0)`).
+function chairPrincipal(boardName, chairSide) = principal(chair, boardName, chairSide)
 // The cell of `boardName` the holder of its chair on side `chairSide` points at, or -1.
 function chairPointer(boardName, chairSide) = board(pointer, boardName, chair, boardName, chairSide)
 

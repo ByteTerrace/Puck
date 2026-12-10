@@ -1,0 +1,53 @@
+// Who holds a game station's chair, read as the principal a row's audience names (`chairPrincipal`, the standard
+// tabletop context's, over `principal(chair, <board>, <side>)`): `puck test worlds/debug/chair-holder-tests.puck
+// --reproduce`. One station of its own (game-stations.puck's gameStationRoom); seat 1 boots at its near chair and sits
+// down with the context button. The rule reading the holders has no gate: it rests until someone sits down or stands
+// up, and the copy through each station's own chair (`gameStationCells[$member]`) lands as text.
+
+schema: "puck.world.definition.v1"
+documentId: "chair-holder-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation])
+
+state {
+  world {
+    table chairHolders: Text capacity(2) {
+      near = "unset"
+      far = "unset"
+    }
+  }
+}
+
+rule "chair-holders" {
+  forEach: gameStationOf
+  chairHolders.near = chairPrincipal(gameStationCells[$member], 0)
+  chairHolders.far = chairPrincipal(gameStationCells[$member], 2)
+}
+
+// Seated, the near chair names seat 1; the far chair, standing empty, names no one.
+test "a seated chair names its holder and an empty one no one" {
+  when {
+    ticks 240
+    seat1: body.press interact
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    chairHolders.near == "seat1"
+    chairHolders.far == ""
+  }
+}
+
+// Before anyone sits, both chairs name no one.
+test "empty chairs name no one" {
+  when {
+    ticks 60
+  }
+  expect {
+    chairHolders.near == ""
+    chairHolders.far == ""
+  }
+}

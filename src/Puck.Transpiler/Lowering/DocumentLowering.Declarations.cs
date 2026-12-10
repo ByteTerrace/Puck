@@ -173,9 +173,16 @@ public static partial class DocumentLowering {
             ? named
             : written);
     }
-    // A computed name or key: the text an interpolation or bracketed expression evaluates to, a number by the spelling a
-    // document writes it in. Anything else is refused where it is written, and reads as the empty text.
-    private static string ComputedText(ExpressionNode expression, DocumentScope scope, string what) {
+    /// <summary>Resolves a computed name or key: the text an interpolation or bracketed expression evaluates to, a number
+    /// by the spelling a document writes it in. Anything else is refused where it is written.</summary>
+    /// <param name="expression">The computed name as written.</param>
+    /// <param name="scope">The scope it is evaluated in.</param>
+    /// <param name="what">What the name is, for the refusal (<c>A computed cell key</c>).</param>
+    /// <returns>The name, or the empty text when it was refused.</returns>
+    public static string ComputedText(ExpressionNode expression, DocumentScope scope, string what) {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(scope);
+
         if (KeyText(node: LowerValue(expr: expression, scope: scope)) is { Length: > 0 } text) {
             return text;
         }

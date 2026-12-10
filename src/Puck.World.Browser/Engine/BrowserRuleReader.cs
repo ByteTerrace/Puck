@@ -242,6 +242,12 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
         fact: Fact.Finite(value: FixedQ4816.Zero)
     );
     Resolved<string> IWorldFacts.ReadName(AimNameOperand operand) => Resolved<string>.Named(value: string.Empty);
+    // No one occupies a body here, so a principal read answers no occupant and the empty name.
+    Fact IWorldFacts.Read(PrincipalOperand operand) => Record(
+        operand: nameof(PrincipalOperand),
+        fact: Fact.Finite(kind: CellKind.Int, value: 0L)
+    );
+    Resolved<string> IWorldFacts.ReadName(PrincipalOperand operand) => Resolved<string>.Named(value: string.Empty);
     // No host means no contact events, so no `$contacts:` sweep ever binds one.
     Fact IWorldFacts.Read(ContactOperand operand) => Record(
         operand: nameof(ContactOperand),
