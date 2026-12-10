@@ -759,6 +759,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         if (standing && m_pool.Rigid.TryPresentHoldingsAlone(definition: definition)) { return; }
 
         m_census.Refresh(m_source);
+        m_pool.CountReconcile(amount: m_census.BodiesRead, kind: WorldCreationWork.ReconciledBodies);
         var stamps = (m_onlyPrototypes is null) ? m_census.Stamps : [];
         m_pool.Rigid.ReconcileStatic(definition, definition.Placements, riding: true);
         m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks, definition.LookAssignment);

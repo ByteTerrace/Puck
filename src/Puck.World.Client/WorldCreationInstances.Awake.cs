@@ -10,8 +10,11 @@ namespace Puck.World.Client;
 // The invariant: a registration the pack does not visit would have been retained had it been visited (nothing its pose
 // reads moved and it owes no pose), or holds a pose no view, shadow cascade or reader may show. What wakes an entry,
 // each the one place its cause is reported:
-// - a reconcile, a live emit, a frame that owes the whole table, another slot base, source or state document: every
+// - a whole reconcile, a live emit, a frame that owes the whole table, another slot base, source or state document: every
 //   entry (m_wakeAll, and the tests in PackTransforms);
+// - a reconcile of named bodies: each entry it placed, vacated, re-wore or re-indexed (Place, Vacate, ReconcileBody), and
+//   no other, since the indexes below are kept by entry (Index, Unindex) and every other entry holds the registration it
+//   held;
 // - a body's presented inputs (its pose, pose epoch, address, carries, facts, active flag): the source's journal
 //   (IWorldStampSource.BodyChanges), read through this pool's cursor, wakes the registration the body roots and the
 //   rows attached to it; a source with no journal wakes every body-bound entry each pack;
@@ -48,11 +51,12 @@ public sealed partial class WorldCreationInstances {
     private readonly WorldLeaseWatch m_stateWatch = new();
 
     // The entries a body's journal frame wakes: the pool indices of the rows attached to each body (a body's own
-    // registration is m_bodySlots), and every body-bound entry, for a source that keeps no journal.
+    // registration is m_bodySlots), and every body-bound entry, for a source that keeps no journal. Kept by entry
+    // (WorldCreationInstances.Index).
     private readonly Dictionary<int, List<int>> m_attachedByBody = [];
-    private readonly List<int> m_bodyBound = [];
+    private readonly HashSet<int> m_bodyBound = [];
     // The entries every pack visits: what they read is in no journal.
-    private readonly List<int> m_everyPack = [];
+    private readonly HashSet<int> m_everyPack = [];
 
     // The registrations whose replay cursor or cue next changes at a known pool clock, soonest first. An entry is live
     // only while its registration still holds the pool index and still expects that due time (Registration.DeadlineDue).
@@ -354,12 +358,6 @@ public sealed partial class WorldCreationInstances {
             _ = m_heldCells.Remove(key: cell.Key);
         }
     }
-    // Forgets every held cell: a reconcile gives the pool indices other registrations.
-    private void ReleaseHeldCells() {
-        m_heldCells.Clear();
-        Array.Clear(array: m_heldCell);
-        (m_heldBodies, m_heldPlacements, m_heldSlots) = (0, 0, 0);
-    }
     // Counts the poses a pack held without visiting them, beside those it visited and held (BeginStep): every held
     // registration counts as held on every frame, visited or not.
     private void CountUnvisitedHolds() {
@@ -394,46 +392,6 @@ public sealed partial class WorldCreationInstances {
 
             foreach (var index in cell.Members) {
                 WakeEntry(index: index);
-            }
-        }
-    }
-    // Indexes what a body's change wakes and what every pack visits; called with the reader index at each reconcile.
-    private void IndexWakes() {
-        m_attachedByBody.Clear();
-        m_bodyBound.Clear();
-        m_everyPack.Clear();
-
-        for (var index = 0; (index < m_poolCount); index++) {
-            if (m_pool[index] is not { } live) {
-                continue;
-            }
-
-            if (live.BodyIndex is { } body) {
-                m_bodyBound.Add(item: index);
-                // A body's other forms (WorldCreationInstances.Forms) ride its root as its attached rows do.
-                if (!live.FormNamed) {
-                    if (!m_attachedByBody.TryGetValue(key: body, value: out var forms)) {
-                        m_attachedByBody.Add(key: body, value: forms = []);
-                    }
-
-                    forms.Add(item: index);
-                }
-            } else if (live.Row?.Attach is { } attach) {
-                m_bodyBound.Add(item: index);
-                if (attach.BodyIndex is { } carrier) {
-                    if (!m_attachedByBody.TryGetValue(key: carrier, value: out var attached)) {
-                        m_attachedByBody.Add(key: carrier, value: attached = []);
-                    }
-
-                    attached.Add(item: index);
-                }
-            }
-            // A solid's sampled scale is interpolated each frame beside the bodies, in no journal. A row riding the
-            // body of a placement or of a cell has no fixed index a body's change could wake it by (its carrier moves
-            // with an admission or a cell write), and a turning row's root moves with the presented clock, so every
-            // pack visits them.
-            if (live.ReadsBodies || (live.Row is { Attach: { BodyIndex: null } }) || (live.Row is { Turn: not null }) || ((live.Creation.EngineDocument.SizeBy is not null) && (live.Row is { Solid: not null }))) {
-                m_everyPack.Add(item: index);
             }
         }
     }

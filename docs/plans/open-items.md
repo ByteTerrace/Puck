@@ -2138,6 +2138,17 @@ The frame thread's CPU work, largest first:
     (`SdfCompositionFrameSource.PrepareCapture`); a power-suit form is about
     a quarter of a million words. Emitting it on the build's worker needs a
     registration's emission to read nothing the frame thread writes.
+  - A placement edit (`world.row.set`), a response and a preview's template
+    still reconcile every placement, body and registration
+    (`WorldSceneEmitter.PrepareRegistrations`' document components). The
+    client is told which rows moved (`WorldReloadDelta`,
+    `WorldPresentationRows`); the static roster
+    (`WorldRigidAssets.ReconcileStatic`) and the pool's rows
+    (`WorldCreationInstances.ReconcileRows`) want a path that takes those rows
+    alone, as bodies already have (`WorldCreationInstances.ReconcileBodies`).
+  - A rigid body with volumes coming, going or moving its copy has the next
+    rigid pack read every rigid body (`WorldRigidAssets.NoteVolumes`), since
+    the root volumes are gathered by copy place.
   - An adoption still walks every group for the bake's accounts and the
     dresser's visit (`SdfMeshPathBake.BeginAccounts`, `SdfMeshPathBake.TouchAll`),
     and a kept group's GPU batch in flight is dispatched again

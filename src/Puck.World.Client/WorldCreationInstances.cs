@@ -103,6 +103,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// whose state reads the registration's lease acquires when the body arrives.</param>
     public readonly record struct BodyStamp(int BodyIndex, WorldPrototype Creation, float Scale, WorldLook Look);
 
+    /// <summary>One body a reconcile names, with the stamp it draws now.</summary>
+    /// <param name="Body">The population entity index.</param>
+    /// <param name="Stamp">The stamp the body draws, or <see langword="null"/> for a body the scene draws no creation for
+    /// (it left, wears no creation, or is presented elsewhere).</param>
+    public readonly record struct BodyChange(int Body, BodyStamp? Stamp);
+
     // One live registration: the resolved creation, its root source (a placement row — static or attached — OR a body
     // index), and the replay cursor state.
     private sealed class Registration(CreationRig rig) {
@@ -140,8 +146,16 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         // The rig the registration was made for: its tables are sized from it, and every pose read goes through it.
         public readonly CreationRig Rig = rig;
 
-        // The registration's motion plan, whose slot count (Slots) is the length of the seat it holds.
-        public CreationMotionPlan Motion = new(rig: rig);
+        // The registration's motion plan, whose slot count (Slots) is the length of the seat it holds: the rig's shared plan,
+        // which a worker derived before the pool admitted the registration (WorldLookCompositions).
+        public CreationMotionPlan Motion = CreationMotionPlan.Of(rig: rig);
+
+        // Where the pool's indexes hold the registration (WorldCreationInstances.Index): the body whose change wakes it as an
+        // attached entry (-1 for none), and whether it is body-bound, visited every pack, or a reader of another body.
+        public int IndexedCarrier = -1;
+        public bool IndexedBound;
+        public bool IndexedEveryPack;
+        public bool IndexedReads;
 
         public int Slots => Motion.SlotCount;
 
@@ -430,12 +444,15 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     // reconcile that admits it to the one that releases it or changes its slot count, so a registration coming, going or
     // resizing moves no other owner's slots, the pool's or any other emitter's.
     //
-    // The invariant: after every ReconcileSlots, each live pool registration's seat is SeatLength == Slots slots at
-    // SeatStart, and no two seats overlap. What enforces it: SeatPool, the last step of ReconcileSlots, which is the only
-    // writer of m_pool and of a pool registration's motion plan (Registration.Motion, through LatchLook); Unseat, which
-    // every path that takes a registration out of the pool calls; the space, which hands out no row twice. Every row a seat
-    // given back held reads parked from the first pack after, before any registration writes its own seat
-    // (SdfSlotSeats.ParkUnheld, which the composition and PackTransforms call first).
+    // The invariant: after every reconcile, each live pool registration's seat is SeatLength == Slots slots at SeatStart,
+    // and no two seats overlap. What enforces it: SeatPool, the last step of every reconcile, over m_seatOwed, which Place
+    // (the one door a registration enters m_pool by) and Wear (the one door that hands a pooled registration another
+    // motion plan, through LatchLook) write; Unseat, which Vacate (the one door a registration leaves m_pool by) calls; the
+    // space, which hands out no row twice. Every row a seat given back held reads parked from the first pack after, before
+    // any registration writes its own seat (SdfSlotSeats.ParkUnheld, which the composition and PackTransforms call first).
+
+    // The pool indices whose registration may hold no seat, or one its slot count no longer matches.
+    private readonly List<int> m_seatOwed = [];
 
     // The first row of the seat the registration at a pool index holds; zero for a free entry, which holds none.
     private int SeatOf(int index) => (m_pool[index]?.SeatStart ?? 0);
@@ -449,16 +466,21 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         live.SeatStart = -1;
         live.SeatLength = 0;
     }
-    // Seats every pool registration that holds none, or one its slot count no longer matches: those that resized give
+    // Seats every owed registration that holds none, or one its slot count no longer matches: those that resized give
     // their seats up first, then every seatless one takes the lowest free run that holds it, in pool order. A registration
     // that takes a new seat packs again in full on its next visit, as one new to its entry does.
     private void SeatPool() {
-        for (var index = 0; (index < m_poolCount); index++) {
+        if (m_seatOwed.Count == 0) {
+            return;
+        }
+
+        m_seatOwed.Sort();
+        foreach (var index in m_seatOwed) {
             if ((m_pool[index] is { SeatStart: >= 0 } live) && (live.SeatLength != live.Slots)) {
                 Unseat(live: live);
             }
         }
-        for (var index = 0; (index < m_poolCount); index++) {
+        foreach (var index in m_seatOwed) {
             if (m_pool[index] is not { SeatStart: < 0 } live) {
                 continue;
             }
@@ -468,6 +490,56 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             m_packedRegistrations[index] = null;
             m_formRangesDirty = true;
         }
+        m_seatOwed.Clear();
+    }
+
+    // Puts a registration in a free pool entry: it owes a seat, its volumes count, the indexes hold it and the next pack
+    // visits it.
+    private void Place(int index, Registration live) {
+        m_pool[index] = live;
+        m_seatOwed.Add(item: index);
+        CountVolumes(live: live, sign: 1);
+        Index(index: index, live: live);
+        WakeEntry(index: index);
+    }
+    // Takes the registration out of a pool entry, which stays taken: the indexes, the held cells, the state watch, the
+    // clipped set and the mesh draws let it go, its reads and its seat are given back, and the next pack visits the entry,
+    // which vacates the slots it left (or poses the entry's next registration).
+    private void Vacate(int index) {
+        if (m_pool[index] is not { } live) {
+            return;
+        }
+
+        Unindex(live: live, index: index);
+        CountVolumes(live: live, sign: -1);
+        Unhold(index: index);
+        m_stateWatch.Forget(holder: index);
+        if (m_clipped.Remove(item: index)) { m_clipsChanged = true; }
+        SetMeshDraw(draw: null, index: index);
+        live.Reads.Release();
+        Unseat(live: live);
+        m_pool[index] = null;
+        WakeEntry(index: index);
+    }
+
+    // The live registrations whose creation authors volumes.
+    private int m_volumeHolders;
+
+    // Counts a registration's volumes in or out of the pool's.
+    private void CountVolumes(Registration live, int sign) {
+        if (live.Creation.EngineDocument.Volumes is not { Count: > 0 }) {
+            return;
+        }
+
+        var had = m_hasAnyVolumes;
+
+        m_volumeHolders += sign;
+        m_hasAnyVolumes = (m_volumeHolders > 0);
+        if (m_hasAnyVolumes && !had) {
+            // The flags were kept only while some registration had volumes, so they start again.
+            Array.Clear(array: m_volumeActive);
+        }
+        m_volumesDirty = true;
     }
 
     // The Registration-cached text layout for hasText's (document, scale): a cache hit when the last layout this
@@ -1086,53 +1158,181 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// <param name="lookAssignment">The world's look assignment, whose selectors' resident sets name the forms the pool
     /// keeps beside the one a body wears (<see cref="WorldRowAssignment.ResidentBeside"/>), or <see langword="null"/> for
     /// none.</param>
+    /// <remarks>Every placement row, every body and every registration is visited; the rigid catalogue's templates are
+    /// reconciled against the creations first (<see cref="WorldRigidAssets.ReconcileAssets"/>). A change that names its
+    /// bodies alone takes <see cref="ReconcileBodies"/>, which visits none of the rest.</remarks>
     public void Reconcile(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook>? looks = null, WorldRowAssignment? lookAssignment = null) {
-        Rigid.Reconcile(bodies: bodyStamps, creations: creations, looks: looks, placements: placements);
-        bodyStamps = bodyStamps.Where(predicate: stamp => !WorldRigidAssets.IsRigid(creation: stamp.Creation, look: stamp.Look)).ToArray();
-        ReconcileSlots(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: (looks ?? []), placementFrames: placementFrames, placements: placements);
-        IndexBodyReaders();
-        IndexWakes();
-        // Any pool index may hold another registration now, so everything kept by index starts again and the next pack
-        // visits every entry.
-        m_wakeAll = true;
-        m_stateWatch.Clear();
-        ReleaseHeldCells();
-        m_clipped.Clear();
-        m_clipsChanged = true;
-        m_meshDrawMembers = true;
-        foreach (var registration in m_pool.AsSpan(start: 0, length: m_poolCount)) {
-            if (registration is not null) {
-                registration.Clip = null;
-            }
+        var templates = Rigid.ReconcileAssets(bodies: bodyStamps, creations: creations, looks: looks, placements: placements);
+
+        // Every body the scene draws, and every body the pool or the catalogue holds that it no longer draws.
+        m_changes.Clear();
+        m_changeBodies.Clear();
+        foreach (var stamp in bodyStamps) {
+            if (m_changeBodies.Add(item: stamp.BodyIndex)) { m_changes.Add(item: new BodyChange(Body: stamp.BodyIndex, Stamp: stamp)); }
         }
+        foreach (var body in m_formOwners.Keys) {
+            if (m_changeBodies.Add(item: body)) { m_changes.Add(item: new BodyChange(Body: body, Stamp: null)); }
+        }
+        foreach (var held in Rigid.Bodies) {
+            if (m_changeBodies.Add(item: held)) { m_changes.Add(item: new BodyChange(Body: held, Stamp: null)); }
+        }
+
+        var registrations = ReconcileRows(creations: creations, placementFrames: placementFrames, placements: placements);
+
+        registrations += ReconcileChanged(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_changes), creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: (looks ?? []));
+        // The rows and the document may have moved anything a registration reads, so the next pack visits every entry.
+        m_wakeAll = true;
+        CountReconcile(amount: 1, kind: WorldCreationWork.ReconcilesWhole);
+        CountReconcile(amount: placements.Count, kind: WorldCreationWork.ReconciledPlacements);
+        CountReconcile(amount: registrations, kind: WorldCreationWork.ReconciledRegistrations);
+        CountReconcile(amount: templates, kind: WorldCreationWork.ReconciledTemplates);
     }
 
-    private void IndexBodyReaders() {
-        m_bodyReaders.Clear();
-        m_selectedBodyReaders.Clear();
-        m_selectedReadersPack = -1L;
-        for (var index = 0; (index < m_poolCount); index++) {
-            if (m_pool[index] is not { } live) {
+    /// <summary>Reconciles the named bodies alone, against the document the last <see cref="Reconcile"/> read: each body's
+    /// forms in the pool (the one its stamp wears, those resident beside it, and those it may still be drawn in), or its
+    /// rigid copy (<see cref="WorldRigidAssets.ReconcileBodies"/>), and nothing else. No placement, template, other body or
+    /// other body's registration is visited, the indexes keep every other entry as it stands, and the next pack visits only
+    /// the named bodies' registrations and the entries they left.</summary>
+    /// <param name="changes">The bodies, each once, with the stamp each draws now.</param>
+    /// <param name="creations">The world's creation rows, as the last <see cref="Reconcile"/> read them.</param>
+    /// <param name="dynamics">The world's <c>dynamics</c> rows, as the last <see cref="Reconcile"/> read them.</param>
+    /// <param name="looks">The world's looks, as the last <see cref="Reconcile"/> read them.</param>
+    /// <param name="lookAssignment">The world's look assignment, as the last <see cref="Reconcile"/> read it, or
+    /// <see langword="null"/> for none.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="creations"/>, <paramref name="dynamics"/> or
+    /// <paramref name="looks"/> is <see langword="null"/>.</exception>
+    public void ReconcileBodies(ReadOnlySpan<BodyChange> changes, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
+        ArgumentNullException.ThrowIfNull(argument: creations);
+        ArgumentNullException.ThrowIfNull(argument: dynamics);
+        ArgumentNullException.ThrowIfNull(argument: looks);
+
+        var registrations = ReconcileChanged(changes: changes, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: looks);
+
+        CountReconcile(amount: 1, kind: WorldCreationWork.ReconcilesBodies);
+        CountReconcile(amount: registrations, kind: WorldCreationWork.ReconciledRegistrations);
+    }
+
+    /// <summary>Gets the reconcile work this pool did, by kind (<see cref="WorldCreationWork.ReconcilesWhole"/>,
+    /// <see cref="WorldCreationWork.ReconcilesBodies"/> and the rows each visited): process totals for this pool alone,
+    /// which its scene's census adds the bodies it read to; read twice to measure a window.</summary>
+    public Puck.Abstractions.Counting.WorkCounterSet ReconcileWork { get; } = new(name: "sdf.creations.pool", kinds: [WorldCreationWork.ReconcilesWhole, WorldCreationWork.ReconcilesBodies, WorldCreationWork.ReconciledPlacements, WorldCreationWork.ReconciledBodies, WorldCreationWork.ReconciledRegistrations, WorldCreationWork.ReconciledTemplates]);
+
+    /// <summary>Counts reconcile work into this pool's <see cref="ReconcileWork"/> and the process's
+    /// <see cref="WorldCreationWork.ProcessWork"/>.</summary>
+    /// <param name="kind">One of <see cref="ReconcileWork"/>'s kinds.</param>
+    /// <param name="amount">The amount, in the kind's unit.</param>
+    internal void CountReconcile(Puck.Abstractions.Counting.WorkKind kind, long amount) {
+        ReconcileWork.Add(amount: amount, kind: kind);
+        WorldCreationWork.ProcessWork.Add(amount: amount, kind: kind);
+    }
+
+    // The bodies a whole reconcile names, and which it has named.
+    private readonly List<BodyChange> m_changes = [];
+    private readonly HashSet<int> m_changeBodies = [];
+
+    // Reconciles the named bodies' rigid copies and forms, then seats what came. Returns the registrations visited.
+    private int ReconcileChanged(ReadOnlySpan<BodyChange> changes, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
+        _ = Rigid.ReconcileBodies(changes: changes);
+
+        var switching = SwitchingLooks(assignment: lookAssignment, creations: creations, looks: looks);
+        var visited = 0;
+
+        foreach (var (body, stamp) in changes) {
+            // A body the rigid catalogue copies holds no form here.
+            visited += ReconcileBody(body: body, drawnStamp: (((stamp is { } drawn) && !WorldRigidAssets.TakesBody(stamp: drawn)) ? drawn : null), dynamics: dynamics, switching: switching);
+        }
+        // Seated after every body has released what leaves, so a form that left and came back in one reconcile can take
+        // its run again.
+        SeatPool();
+        m_formRangesDirty = true;
+        CarryRevision++;
+        PoseRevision++;
+        return visited;
+    }
+
+    // Holds a registration in the indexes its kind and rig call for, and records where, so Unindex lets it go without
+    // visiting any other entry: the registrations reading another body, the body-bound entries, the entries a body's change
+    // wakes beside its named form, and the entries every pack visits.
+    private void Index(int index, Registration live) {
+        live.ReadsBodies = false;
+        foreach (var read in live.Rig.Reads) {
+            if (read.Kind != CreationRigReadKind.Body) {
                 continue;
             }
-            live.ReadsBodies = false;
+            live.ReadsBodies = true;
+            if (read.Reference is not null) {
+                m_selectedBodyReaders.Add(item: (live, read));
+
+                continue;
+            }
+            if (!m_bodyReaders.TryGetValue(key: read.Body, value: out var readers)) {
+                m_bodyReaders.Add(key: read.Body, value: readers = []);
+            }
+
+            readers.Add(item: live);
+        }
+        live.IndexedReads = live.ReadsBodies;
+        if (live.ReadsBodies) { m_selectedReadersPack = -1L; }
+
+        var carrier = -1;
+
+        if (live.BodyIndex is { } body) {
+            live.IndexedBound = true;
+            // A body's other forms (WorldCreationInstances.Forms) ride its root as its attached rows do.
+            if (!live.FormNamed) { carrier = body; }
+        } else if (live.Row?.Attach is { } attach) {
+            live.IndexedBound = true;
+            carrier = (attach.BodyIndex ?? -1);
+        } else {
+            live.IndexedBound = false;
+        }
+        if (live.IndexedBound) { _ = m_bodyBound.Add(item: index); }
+        if (carrier >= 0) {
+            if (!m_attachedByBody.TryGetValue(key: carrier, value: out var attached)) {
+                m_attachedByBody.Add(key: carrier, value: attached = []);
+            }
+            attached.Add(item: index);
+        }
+        live.IndexedCarrier = carrier;
+        // A solid's sampled scale is interpolated each frame beside the bodies, in no journal. A row riding the body of a
+        // placement or of a cell has no fixed index a body's change could wake it by (its carrier moves with an admission
+        // or a cell write), and a turning row's root moves with the presented clock, so every pack visits them.
+        live.IndexedEveryPack = (live.ReadsBodies || (live.Row is { Attach: { BodyIndex: null } }) || (live.Row is { Turn: not null }) || ((live.Creation.EngineDocument.SizeBy is not null) && (live.Row is { Solid: not null })));
+        if (live.IndexedEveryPack) { _ = m_everyPack.Add(item: index); }
+    }
+    // Lets a registration go from every index Index recorded it in.
+    private void Unindex(int index, Registration live) {
+        if (live.IndexedReads) {
             foreach (var read in live.Rig.Reads) {
                 if (read.Kind != CreationRigReadKind.Body) {
                     continue;
                 }
-                live.ReadsBodies = true;
                 if (read.Reference is not null) {
-                    m_selectedBodyReaders.Add(item: (live, read));
-
-                    continue;
+                    _ = m_selectedBodyReaders.Remove(item: (live, read));
+                } else if (m_bodyReaders.TryGetValue(key: read.Body, value: out var readers)) {
+                    _ = readers.Remove(item: live);
+                    if (readers.Count == 0) { _ = m_bodyReaders.Remove(key: read.Body); }
                 }
-                if (!m_bodyReaders.TryGetValue(key: read.Body, value: out var readers)) {
-                    m_bodyReaders.Add(key: read.Body, value: readers = []);
-                }
-
-                readers.Add(item: live);
             }
+            m_selectedReadersPack = -1L;
+            live.IndexedReads = false;
         }
+        if (live.IndexedBound) { _ = m_bodyBound.Remove(item: index); live.IndexedBound = false; }
+        if ((live.IndexedCarrier >= 0) && m_attachedByBody.TryGetValue(key: live.IndexedCarrier, value: out var attached)) {
+            _ = attached.Remove(item: index);
+            if (attached.Count == 0) { _ = m_attachedByBody.Remove(key: live.IndexedCarrier); }
+        }
+        live.IndexedCarrier = -1;
+        if (live.IndexedEveryPack) { _ = m_everyPack.Remove(item: index); live.IndexedEveryPack = false; }
+    }
+    // Indexes a registration again after what its index reads (its row, its creation, whether its form is named) moved.
+    private void Reindex(int index) {
+        if (m_pool[index] is not { } live) {
+            return;
+        }
+
+        Unindex(index: index, live: live);
+        Index(index: index, live: live);
     }
     // Resolves each selected reader to the body its cell names, once a pack: a rate decision then reads a body's selected
     // readers by index rather than asking every selected reader for every body it rates. The lists are kept between packs
@@ -1169,11 +1369,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
     // Zero denotes an empty entry. Live entries store the pool slot plus one.
     private int[] m_bodySlots = [];
-    private void ReconcileSlots(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
+    // Reconciles the row-rooted registrations against the placements. Returns the registrations visited.
+    private int ReconcileRows(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations) {
         // Diff-by-stable-key (KeyedReconciler.Reconcile): the entry's current row resolves the fate — gone releases the
         // slot, changed content releases+recreates, otherwise the entry updates in place (clock preserved, and the
         // refreshed Row/Creation carries any edited offset). A body's registrations are its forms, reconciled apart
-        // (ReconcileBodies), so a look switch never drops the form its body still draws.
+        // (ReconcileBody), so a look switch never drops the form its body still draws.
         (WorldPlacement Row, WorldPrototype Creation)? TryFindPoolRootedRow(Registration entry) {
             if (
                 (WorldDefinitionRows.FindPlacement(
@@ -1225,17 +1426,17 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
                 )
             );
 
-            if (!ReferenceEquals(
-                objA: reconciled,
-                objB: live
-            )) {
-                live.Reads.Release();
-                Unseat(live: live);
+            if (ReferenceEquals(objA: reconciled, objB: live)) {
+                // Updated in place: its row may ride another body now.
+                Reindex(index: index);
+                continue;
             }
-            m_pool[index] = reconciled;
+            Vacate(index: index);
             if (reconciled is null) {
                 m_freeSlots.Push(index);
                 m_rowSlots.Remove(live.Row!.Id);
+            } else {
+                Place(index: index, live: reconciled);
             }
         }
 
@@ -1263,28 +1464,10 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             );
 
             var slot = FreeSlot();
-            m_pool[slot] = registered;
+            Place(index: slot, live: registered);
             m_rowSlots.Add(placement.Id, slot);
         }
-
-        // Pass 3 — every body's forms: the one its look wears, the ones resident beside that look, and the ones it may
-        // still be drawn in (ReconcileBodies).
-        ReconcileBodies(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: looks);
-
-        // Seated after every pass has released what leaves, so a form that left and came back in one reconcile can take
-        // its run again.
-        SeatPool();
-        var hasVolumes = false;
-        for (var index = 0; (index < m_poolCount); index++) {
-            if (m_pool[index]?.Creation.EngineDocument.Volumes is { Count: > 0 }) {
-                hasVolumes = true;
-                break;
-            }
-        }
-        m_hasAnyVolumes = hasVolumes;
-        m_volumesDirty = true;
-        CarryRevision++;
-        PoseRevision++;
+        return m_poolCount;
     }
 
     /// <summary>Advances the pool's render clock, which every replay cursor and cue is counted on (each registration

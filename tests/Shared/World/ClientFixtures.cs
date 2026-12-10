@@ -27,6 +27,15 @@ internal static class ClientFixtures {
         ),
         seatRouter: new WorldSeatAuthorityRouter()
     );
+    /// <summary>Prepares every creation a body of a document can wear, with every look it can be worn with
+    /// (<see cref="WorldLookCompositions.Prepare"/>), so a scene presenting frames stamps a body on the frame it arrives
+    /// rather than once a worker has prepared it: for a law about what a body draws, not about when.</summary>
+    /// <param name="definition">The document as the scene reads it (the client's or the mirror's).</param>
+    public static void PrepareForms(WorldDefinition definition) {
+        foreach (var look in definition.Looks) {
+            foreach (var creation in definition.Creations) { WorldLookCompositions.Prepare(creation: creation, look: look); }
+        }
+    }
     /// <summary>Builds a state mirror over <paramref name="definition"/>, installed at a tick, the way a client's mirror
     /// stands after a delivery.</summary>
     /// <param name="definition">The document the mirror reads.</param>

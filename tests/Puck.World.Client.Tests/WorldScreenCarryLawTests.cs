@@ -289,6 +289,7 @@ public sealed class WorldScreenCarryLawTests {
                 seatRouter: routes
             );
             Client.DeliverDefinition(definition: definition, version: new WorldDocumentVersion(Activation: m_activation, Sequence: m_sequence), stream: default);
+            ClientFixtures.PrepareForms(definition: Client.Definition);
             m_emitter = new WorldSceneEmitter(
                 animator: Pool,
                 client: Client,
@@ -313,10 +314,13 @@ public sealed class WorldScreenCarryLawTests {
         public WorldCreationInstances Pool { get; } = new();
 
         // Delivers the held cell's new value the way a mutation's definition delivery reaches the client.
-        public void Hold(long raw) => Client.DeliverDefinition(
-            definition: World(carry: m_carry, held: raw),
-            version: new WorldDocumentVersion(Activation: m_activation, Sequence: ++m_sequence), stream: default
-        );
+        public void Hold(long raw) {
+            Client.DeliverDefinition(
+                definition: World(carry: m_carry, held: raw),
+                version: new WorldDocumentVersion(Activation: m_activation, Sequence: ++m_sequence), stream: default
+            );
+            ClientFixtures.PrepareForms(definition: Client.Definition);
+        }
         // Runs frames until the pose the stamp latched and the revision watching it have settled, and returns the last.
         public SdfFrame Run() {
             SdfFrame? frame = null;

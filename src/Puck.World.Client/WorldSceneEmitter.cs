@@ -301,8 +301,10 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     // The steps a long preparation's diagnostic line names, in the order PrepareFrame runs them.
     private static readonly string[] PrepareSteps = ["screens", "registrations", "scatter", "previews", "nets"];
-    // The steps a long reconcile's diagnostic line names, in the order ReconcileStamps runs them.
+    // The steps a long reconcile's diagnostic line names, in the order ReconcileStamps runs them, and a long reconcile of
+    // named bodies', in the order ReconcileNamedBodies runs them.
     private static readonly string[] ReconcileSteps = ["census", "static", "animator"];
+    private static readonly string[] BodySteps = ["census", "bodies"];
 
     internal void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_animator.Rigid.NoteScatterViewers(viewers: viewers);
     // The previews the seats' views show from the next frame on, and the root slot a seat's preview was last seated at
@@ -313,39 +315,97 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // The preview assets the latest reconcile admitted (WorldRigidAssets.PreviewAssetsVersion).
     private long m_preparedPreviews;
 
+    // What moved since the last reconcile decides how much it visits. The document's components (the definition, its
+    // frames, a placement's response, the code, a preview's template, the overlays) reconcile everything. The bodies'
+    // components (the roster, the authority's declared set, the census's scales, cases and preparations, the forms' drawn
+    // state, the continuum's presentation) reconcile only the bodies the journals name (ReconcileNamedBodies). Holdings
+    // alone move the copies that present them.
     private void PrepareRegistrations() {
         Span<int> revision = stackalloc int[WorldClient.RevisionComponentCount];
 
         m_client.WriteRevision(destination: revision);
         // Read every frame: it also wakes the forms whose drawn flag the bake moved.
-        var formsMoved = m_animator.TryTakeFormsMove();
+        m_formsBodies.Clear();
+        var formsMoved = m_animator.TryTakeFormsMove(bodies: m_formsBodies);
 
         if (formsMoved) { m_formsRevision++; }
+        // Read every frame, so each move it finds is named to the reconcile that answers it.
+        var censusMoved = m_census.TryTakeMove();
         var frames = m_client.PresentationDefinition.PlacementFrames;
-        var standing = (ReferenceEquals(objA: frames, objB: m_preparedFrames) && m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
+        var definitionMoved = (!m_prepared || !ReferenceEquals(objA: frames, objB: m_preparedFrames) || (revision[2] != m_preparedRevision[2]) || (revision[3] != m_preparedRevision[3]) ||
+            (m_preparedCode != Puck.Abstractions.CodeRevision.Current) || (m_preparedOverlays != m_overlaysRevision) ||
+            // A preview of a creation with no template yet reconciles the stamps, which admits it.
+            (m_preparedPreviews != m_animator.Rigid.PreviewAssetsVersion));
+        var seatsMoved = ((revision[0] != m_preparedRevision[0]) || (m_preparedPresentation != m_continuum.PresentationRevision));
+        // The appearance journal names a body whose activity moved with the disclosure alone, which moves no revision.
+        var appearance = m_client.AppearanceChangesSerial;
+        var bodiesMoved = (formsMoved || censusMoved || seatsMoved || (revision[1] != m_preparedRevision[1]) || (appearance != m_preparedAppearance));
 
-        // A preview of a creation with no template yet reconciles the stamps, which admits it.
-        if (m_preparedPreviews != m_animator.Rigid.PreviewAssetsVersion) {
-            m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
-            standing = false;
-        }
+        m_preparedAppearance = appearance;
         var holdingMoved = (m_preparedHolding != m_client.HoldingRevision);
 
-        var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);
-
-        if (standing && !holdingMoved && !overlaysMoved) { return; }
+        if (!definitionMoved && !bodiesMoved && !holdingMoved) { return; }
         revision.CopyTo(destination: m_preparedRevision);
         m_preparedFrames = frames;
         m_prepared = true;
         m_preparedHolding = m_client.HoldingRevision;
         m_preparedOverlays = m_overlaysRevision;
-        standing &= !overlaysMoved;
         m_preparedPresentation = m_continuum.PresentationRevision;
         m_preparedCode = Puck.Abstractions.CodeRevision.Current;
+        m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
         // A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
-        if (standing && m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) { return; }
-        ReconcileStamps();
-        m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
+        if (definitionMoved || (holdingMoved && !m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) ||
+            (bodiesMoved && !ReconcileNamedBodies(seats: seatsMoved))) {
+            ReconcileStamps();
+            m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
+        }
+    }
+
+    // The bodies whose forms the pool asked to reconcile this frame, the bodies a reconcile of named bodies names, and the
+    // changes it hands the pool.
+    private readonly List<int> m_formsBodies = [];
+    private readonly List<int> m_namedBodies = [];
+    // The appearance journal's serial the latest preparation read.
+    private long m_preparedAppearance;
+    private readonly List<WorldCreationInstances.BodyChange> m_bodyChanges = [];
+
+    // Reconciles only the bodies something named: those the census refreshed to another stamp, those whose forms the pool
+    // asked for, and the local seats when the roster or the continuum's presentation moved (a seat presented elsewhere is
+    // drawn there, not here). Returns false, having read nothing, when the census cannot name its bodies; the caller then
+    // reconciles every body.
+    private bool ReconcileNamedBodies(bool seats) {
+        Span<long> marks = stackalloc long[(BodySteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        m_namedBodies.Clear();
+        if (!m_census.TryRefreshChanged(changed: m_namedBodies, source: m_client)) { return false; }
+        m_animator.CountReconcile(amount: m_census.BodiesRead, kind: WorldCreationWork.ReconciledBodies);
+        m_namedBodies.AddRange(collection: m_formsBodies);
+        if (seats) {
+            for (var seat = 0; (seat < WorldBodiesLimits.LocalSeatCount); seat++) { m_namedBodies.Add(item: seat); }
+        }
+        m_namedBodies.Sort();
+        m_bodyChanges.Clear();
+        for (var at = 0; (at < m_namedBodies.Count); at++) {
+            var body = m_namedBodies[at];
+
+            if ((at > 0) && (m_namedBodies[(at - 1)] == body)) { continue; }
+            m_bodyChanges.Add(item: new WorldCreationInstances.BodyChange(Body: body, Stamp: (IsPresentedElsewhere(index: body) ? null : m_census.StampOf(body: body))));
+        }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        var definition = m_client.PresentationDefinition;
+
+        m_animator.ReconcileBodies(
+            changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_bodyChanges),
+            creations: definition.Creations,
+            dynamics: definition.Dynamics,
+            looks: definition.Looks,
+            lookAssignment: definition.LookAssignment
+        );
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: BodySteps, source: "Puck.World.Client", tag: "[world.scene] long body reconcile", countName: "bodies", count: m_bodyChanges.Count);
+        return true;
     }
 
     // The holding revision the latest reconcile read (WorldClient.HoldingRevision).
@@ -384,12 +444,15 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// <returns>Whether a copy carries it.</returns>
     public bool CarriesAudience(byte viewAudience) => m_animator.Rigid.CarriesAudience(viewAudience: viewAudience);
 
-    private void ReconcileStamps() {
+    // Reconciles every placement, body and registration; a scene being built before its first frame prepares what its
+    // bodies wear on the calling thread (WorldBodyStampCensus.Refresh), so its capacity probe sees them.
+    private void ReconcileStamps(bool prepareNow = false) {
         var definition = m_client.PresentationDefinition;
         Span<long> marks = stackalloc long[(ReconcileSteps.Length + 1)];
 
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
-        m_census.Refresh(source: m_client);
+        m_census.Refresh(prepareNow: prepareNow, source: m_client);
+        m_animator.CountReconcile(amount: m_census.BodiesRead, kind: WorldCreationWork.ReconciledBodies);
         m_presentedStamps.Clear();
         foreach (var stamp in m_census.Stamps) {
             if (!IsPresentedElsewhere(index: stamp.BodyIndex)) {
@@ -616,7 +679,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_preparedOverlays = m_overlaysRevision;
         m_preparedPresentation = m_continuum.PresentationRevision;
         m_preparedCode = Puck.Abstractions.CodeRevision.Current;
-        ReconcileStamps();
+        m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
+        ReconcileStamps(prepareNow: true);
         m_animator.Rigid.PresentHoldings(placements: definition.Placements);
     }
 
