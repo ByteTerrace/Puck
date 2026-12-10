@@ -97,12 +97,12 @@ placements {
     prototype: "works-bracket"
     position [58, 4, 0]
   }
-  placement "works-stand" {
-    prototype: "works-stand"
+  placement "works-cradle" {
+    prototype: "works-cradle"
     position [64, 0, 0]
   }
-  placement "works-mantle" {
-    prototype: "works-mantle"
+  placement "works-pack" {
+    prototype: "works-pack"
     position [64, 0, 0]
   }
 }

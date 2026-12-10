@@ -1,18 +1,18 @@
-// The Moth's sheet: a small world of her own to judge her alone, in profile, before she stands in the canyon. A neutral
+// The pilot's sheet: a small world of her own to judge her alone, in profile, before she stands in the canyon. A neutral
 // dark-grey floor under a pinned key light and a fixed exposure, with a 1.2 m ledge to mantle onto, a wall to slide down
 // and jump off, and a gap of clear floor to run along at her 7.5 m/s. She is seated through player.puck with the
-// standard's side-on camera, as Undermoon seats her, and its one rule carries the console's wing switch to her `mantle`
+// standard's side-on camera, as Undermoon seats her, and its one rule carries the console's pack switch to her `pack`
 // register:
 //
-//   sheet.wings.on    the wing-mantle is worn (`mantle` 1), and the glide answers
-//   sheet.wings.off   the wings come off (`mantle` 0) and the glide stops answering
+//   sheet.pack.on    the jet pack is worn (`pack` 1), and the glide answers
+//   sheet.pack.off   the pack comes off (`pack` 0) and the glide stops answering
 //
-// Boot it with `--world worlds/undermoon/moth/sheet.puck`. She spawns at the left end of the floor, facing right, with
+// Boot it with `--world worlds/undermoon/pilot/sheet.puck`. She spawns at the left end of the floor, facing right, with
 // 22 m of clear floor ahead of her before the ledge. The camera stands 7 m in front of her lane, so she fills the picture;
 // the game's own camera stands further back.
 
 schema: "puck.world.definition.v1"
-documentId: "undermoon-moth-sheet"
+documentId: "undermoon-pilot-sheet"
 
 import "../../standard/inputs"
 import "../../standard/quality"
@@ -25,8 +25,8 @@ import "../../standard/side-on"
 import "player"
 
 metadata {
-  title: "Undermoon: the Moth's sheet"
-  description: "The Moth of Undermoon alone on a studio floor, seen in profile, with a ledge, a wall and the wing-mantle on a console switch."
+  title: "Undermoon: the pilot's sheet"
+  description: "Undermoon's pilot alone on a studio floor, seen in profile, with a ledge, a wall and her jet pack on a console switch."
 }
 
 host {
@@ -106,37 +106,37 @@ spawnPoints [
 
 commands [
   {
-    name: "sheet.wings.on"
-    help: "Puts the wing-mantle on every player's body and lets them glide: sets the world cell sheetWings to 1, which the sheet's rule copies to each body's mantle register."
+    name: "sheet.pack.on"
+    help: "Puts the jet pack on every player's body and lets them glide: sets the world cell sheetPack to 1, which the sheet's rule copies to each body's pack register."
     lines [
-      "world.state.cell.set sheetWings 0 1"
+      "world.state.cell.set sheetPack 0 1"
     ]
   }
   {
-    name: "sheet.wings.off"
-    help: "Takes the wing-mantle off: sets the world cell sheetWings to 0, and each body's mantle register follows."
+    name: "sheet.pack.off"
+    help: "Takes the jet pack off: sets the world cell sheetPack to 0, and each body's pack register follows."
     lines [
-      "world.state.cell.set sheetWings 0 0"
+      "world.state.cell.set sheetPack 0 0"
     ]
   }
 ]
 
 state {
   world {
-    // 1 while the sheet puts the wing-mantle on: the console's `sheet.wings.on` and `sheet.wings.off` write it.
-    table sheetWings capacity(1) {
+    // 1 while the sheet puts the jet pack on: the console's `sheet.pack.on` and `sheet.pack.off` write it.
+    table sheetPack capacity(1) {
       "0" = 0
     }
   }
 }
 
 // A command may call only what a binding may name, and `body.register` is an operator verb, so the sheet's commands write
-// a world cell and this rule carries it to every player's `mantle` register, the register Undermoon's own rules write.
-rule "sheet-wings" {
-  when bodyState(each, mantle) != sheetWings[0]
+// a world cell and this rule carries it to every player's `pack` register, the register Undermoon's own rules write.
+rule "sheet-pack" {
+  when bodyState(each, pack) != sheetPack[0]
   mode: Level
   forEach: $players
-  setBodyState(key: $each, state: "mantle", expression: sheetWings[0])
+  setBodyState(key: $each, state: "pack", expression: sheetPack[0])
 }
 
 sideOnInputs()

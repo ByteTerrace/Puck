@@ -171,7 +171,6 @@ function sweptWingsPodExhaust(side, isRight, seed) = {
   pulseAmplitude: 0.04
   pulseFrequency: 14
   intensityLane: 1
-  ramp: suitExhaustRamp
 }
 
 let sweptWingsExhaust = [
@@ -179,7 +178,9 @@ let sweptWingsExhaust = [
   sweptWingsPodExhaust("right", 1, 39)
 ]
 
-template sweptWingsShapes() {
+// Emits the swept wings, the pods and their hinges riding the shape `mount`: the suit's torso, or what a creation showing
+// the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it).
+template sweptWingsShapes(mount = "torso") {
   for (side, isRight) in ["left", "right"] {
     let base = 900 + isRight * 50
 
@@ -191,7 +192,7 @@ template sweptWingsShapes() {
       scale [0.218, 0.335, 0.062]
       material: bySide(isRight, matPodLeft, matPodRight)
       group: grpPod(isRight)
-      parent: "torso"
+      parent: mount
       piece {
         layer: 0
         lane: suitDamageLane
@@ -276,7 +277,7 @@ template sweptWingsShapes() {
       position: mirrorX(isRight, [-0.152, 0.965, 0.214])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.036, 0.009, 0.036]
-      material: matThrusterCyan
+      material: matThrusterLens
       group: grpNozzle(isRight)
       parent: $"pod-{side}"
     }
@@ -286,7 +287,7 @@ template sweptWingsShapes() {
       position: mirrorX(isRight, [-0.152, 0.958, 0.215])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.019, 0.007, 0.019]
-      material: matThrusterGlow
+      material: matThrusterCore
       group: grpNozzle(isRight)
       parent: $"pod-{side}"
     }
@@ -298,7 +299,7 @@ template sweptWingsShapes() {
       scale [0.016, 0.012, 0.016]
       material: matCharcoal
       group: grpTorso
-      parent: "torso"
+      parent: mount
     }
   }
 }

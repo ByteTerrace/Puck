@@ -1,8 +1,8 @@
 // Undermoon's play: what the zone does beyond standing there, as rules over state. A library: it hands its importers
 // one template and emits no document.
 //
-//   the mantle   The wing-mantle hangs in the roost. The context button there takes it, for good. A body wears it (its
-//                `mantle` register) from then on.
+//   the pack     The suit's jet pack rests on its cradle in the roost. The context button there takes it, for good. A
+//                body wears it (its `pack` register) from then on.
 //   the dial     The moon dial stands on the works' floor. The context button there rests at it: the dial lights and
 //                the world is saved.
 //   the depths   A body that falls out of the zone stands at the dial again if it has rested there, and where it first
@@ -10,9 +10,9 @@
 //   the draft    Air rises through the shaft. It lifts a body that glides in it at `draftSpeed` metres a second, and
 //                does nothing to one that only falls.
 //
-// What a player has earned is held twice. The rows `mantleHeld` and `dialRested`, keyed by body, are what the rules
-// read, so a seat playing under no character keeps its mantle and its dial for as long as the world runs. A seat
-// playing under a character also keeps them on it, as the facts `mantle` and `dial` (../standard/character.puck),
+// What a player has earned is held twice. The rows `packHeld` and `dialRested`, keyed by body, are what the rules
+// read, so a seat playing under no character keeps its pack and its dial for as long as the world runs. A seat
+// playing under a character also keeps them on it, as the facts `pack` and `dial` (../standard/character.puck),
 // under this package's name: they are written once when earned and read back whenever the character sits down, so they
 // come with the character on every visit. A seat under no character has nowhere to keep a fact, and the one write
 // each earning attempts is refused by name (`world.rule.failures` counts it once).
@@ -26,13 +26,13 @@ import "zone"
 template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
   state {
     world {
-      // By body: 1 once its player has taken the mantle, and once it has rested at the dial.
-      table mantleHeld
+      // By body: 1 once its player has taken the pack, and once it has rested at the dial.
+      table packHeld
       table dialRested
       // 1 once anyone has rested at the dial in this run of the world, which lights it.
       slot dialLit = 0
-      // 1 once anyone has taken the mantle in this run of the world, which empties its stand.
-      slot mantleTaken = 0
+      // 1 once anyone has taken the pack in this run of the world, which empties its cradle.
+      slot packTaken = 0
     }
   }
 
@@ -55,9 +55,9 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
         capacity: 4
       }
     }
-    placement "mantle-reach" {
+    placement "pack-reach" {
       prototype: "place"
-      position [zoneMantle[0], zoneMantle[1] + 1.2, 0]
+      position [zonePack[0], zonePack[1] + 1.2, 0]
       region {
         halfExtents [reach, 1.4, 3]
         capacity: 4
@@ -75,12 +75,12 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
 
   fallDepths(name: "depths", floor: zoneDepths)
 
-  rule "mantle-take" {
-    forEach: region("mantle-reach")
-    when channel(each, interact) >= 1 and (mantleHeld[$each] ?? 0) == 0
+  rule "pack-take" {
+    forEach: region("pack-reach")
+    when channel(each, interact) >= 1 and (packHeld[$each] ?? 0) == 0
     mode: Edge
-    mantleHeld[$each] = 1
-    mantleTaken = 1
+    packHeld[$each] = 1
+    packTaken = 1
   }
 
   rule "dial-rest" {
@@ -95,7 +95,7 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
   // What each earning keeps on the character, and reads back from it. An earning is offered to the character once:
   // its `Offered` cell steps from 0 to 1 when the body earns it, the write is tried while it reads 1, and it steps to 2
   // whether or not the write was taken, so a seat under no character is refused one write and not one a tick.
-  for kept in [{ fact: "mantle", row: "mantleHeld" }, { fact: "dial", row: "dialRested" }] {
+  for kept in [{ fact: "pack", row: "packHeld" }, { fact: "dial", row: "dialRested" }] {
     state {
       world {
         table $"{kept.fact}Offered"
@@ -128,13 +128,13 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
     }
   }
 
-  // A body wears the mantle whenever its player holds it.
-  rule "mantle-worn" {
+  // A body wears the pack whenever its player holds it.
+  rule "pack-worn" {
     forEach: $players
-    local held = mantleHeld[$each] ?? 0
-    when bodyState(each, mantle) != held
+    local held = packHeld[$each] ?? 0
+    when bodyState(each, pack) != held
     mode: Level
-    setBodyState(key: $each, state: "mantle", expression: held)
+    setBodyState(key: $each, state: "pack", expression: held)
   }
 
   rule "draft-lift" {
