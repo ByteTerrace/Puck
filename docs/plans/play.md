@@ -102,6 +102,34 @@ faked combat system beside steps 1 and 2. The group camera framer (`WorldNamedCa
 and mean spread, so an outlying fighter can leave the frame; it should frame the fighters' projected extents. Own-body
 prediction does not cover another body or a rule's write, so a contested grab or pickup needs step 5.
 
+### Strikes: the design for steps 1 and 2
+
+A strike is what a body's action reaches with, and the engine reports where it meets another body; what a meeting
+does (damage, knockback, a freeze) is the world's rules, so the engine stays generic and its default is no strike.
+
+- **What a strike is.** A kit action's effect, `strike`, names it and gives a sphere of `radius` whose centre moves in
+  the striker's body frame from `from` to `to` over `active` ticks after `startup`, along the timed move's own law
+  (`FixedTimedMove`'s curve, arc and yaw), so one law moves a body and its reach. The striker's action state holds the
+  strike's start tick and the bodies it has met, so a checkpoint carries both.
+- **Its predicted sweep (step 1).** The volume a strike sweeps between ticks t and t + h is the union of the capsules
+  joining its centre's samples, each widened by the bound on how far the arc strays from the chord between them, in
+  fixed point. A conservative box of that volume is the bound V2c's culling reads. The telegraph draws the sweep from
+  the body's current pose.
+- **First contact (step 2).** Each tick a strike is active, the sphere's path from its last pose to its new one meets
+  every other body's collider on its own path from its last pose to its new one, through the body broadphase. The
+  earliest time in the tick at which they touch is solved in fixed point. A meeting makes one witness: the striker,
+  the struck body, the strike, the tick and its fraction, the point, the normal, the relative velocity and the angle to
+  the struck body's facing. A strike meets each body once.
+- **Rules read the witnesses.** `forEach: strikes()` sweeps the tick's witnesses in a total order (striker, strike,
+  struck body), read with `strike(each, striker|struck|name|time|angle|speed)`. Every witness of a tick is taken
+  against the poses before any rule writes, so two fighters striking each other in one tick both report, and the
+  world's rule decides the trade. A struck prop is a body like any other, so a rule throws it with
+  `applyRigidImpulse`, and a struck fighter is pushed with `planarImpulse` and frozen for a moment by its own
+  `localTimeRate`.
+- **The invariant and its door.** The witnesses are a function of the state and the admitted inputs alone: one stage,
+  after the bodies' motion step and before the rules, computes every witness in fixed point, and nothing else writes
+  them.
+
 ### The arena
 
 The owner's ruling: "a new world in the same direction as our RTS work where you prove four player 3D arena combat
