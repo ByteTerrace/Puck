@@ -24,12 +24,12 @@ of looks, names or assets.
 | [set.puck](set.puck) | What the world stands on before its content: the night's exposure, tone, bloom and air, the contact policy and the 60 Hz tick |
 | [sky.puck](sky.puck) | The held night: the two moons as lights, and the sky behind the canyon |
 | [zone.puck](zone.puck) | The zone as a body meets it: every piece of footing and wall by its bounds in the lane |
-| [play.puck](play.puck) | The rules: the mantle, the dial, the fall back to it, and the rising air |
+| [play.puck](play.puck) | The rules: the pack, the dial, the fall back to it, and the rising air |
 | [rock.puck](rock.puck) | The canyon's stone as a material, and the pieces the scenery is laid out of |
 | [scenery.puck](scenery.puck) | What stands behind and in front of the lane, in layers by depth, room by room |
-| [works.puck](works.puck) | The instrument's pieces in old bronze: the armillary, the quadrant, the gnomon, the ribs, the dial, the lamps, the mantle's stand; [works-sheet.puck](works-sheet.puck) stands them in a row |
+| [works.puck](works.puck) | The instrument's pieces in old bronze: the armillary, the quadrant, the gnomon, the ribs, the dial, the lamps, the cradle the pack rests on; [works-sheet.puck](works-sheet.puck) stands them in a row |
 | [crystal.puck](crystal.puck) | The crystal, the one thing that grows here and should not: clusters of glass shards lit a cold green from inside |
-| [moth/](moth/moth.puck) | The Moth as she is here: her form and its moves (`contract.puck`), what she wears (`pieces.puck`), her look, her seat, and a studio sheet to judge her poses on (`sheet.puck`) |
+| [pilot/](pilot/pilot.puck) | The pilot: her suit's set and colours (`outfit.puck`, `suit.puck`), her form and its moves (`contract.puck`), her looks with and without the pack and the light that rides her (`pilot.puck`), her seat, and a studio sheet to judge her on (`sheet.puck`) |
 
 ## What is its own
 
@@ -98,9 +98,9 @@ The zone is one connected place of three parts, left to right ([zone.puck](zone.
 - **The works.** The hall of the instrument. The moon dial stands on its floor. Two slats climb to a gallery on the
   west wall. A second gallery stands 14 m east across open air, and past it a shaft where air rises out of a pit in
   the floor; the rim is at the shaft's top.
-- **The roost.** A low chamber east of the hall, past the pit, where the mantle hangs.
+- **The roost.** A low chamber east of the hall, past the pit, where the pack rests on its cradle.
 
-The mantle makes the place whole: from the west gallery a jump and a glide reaches the east one, and a glide in the
+The pack makes the place whole: from the west gallery a jump and a glide reaches the east one, and a glide in the
 shaft rides the rising air to the rim.
 
 | Do | Keyboard | Pad |
@@ -109,8 +109,8 @@ shaft rides the rising air to the rim.
 | Jump; held longer, higher | Space | South |
 | Jump off a wall | Space while sliding down it | South |
 | Drop through a slat | S and Space | Down and South |
-| Glide (with the mantle) | Space again in the air, held | South again in the air, held |
-| Take the mantle, rest at the dial | E | North |
+| Glide (with the pack) | Space again in the air, held | South again in the air, held |
+| Take the pack, rest at the dial | E | North |
 
 - **The run and the jump.** She reaches her pace of 7.5 m/s and stops in under a tenth of a second and turns on the
   spot. A held jump tops out about 3 m up; a tap is a hop. A press up to a tenth of a second early jumps on landing,
@@ -118,7 +118,7 @@ shaft rides the rising air to the rim.
 - **Walls.** Driven into a wall she can hold, she slides down it at 3 m/s; a press there jumps off it.
 - **The dial.** Resting at the dial lights it and saves the world. A body that falls out of the zone stands at the
   dial again, or where it came in if it has not rested.
-- **Kept on the character.** A seat playing under a character keeps the mantle and the dial on it
+- **Kept on the character.** A seat playing under a character keeps the pack and the dial on it
   ([play.puck](play.puck)), so they are there on its next visit. A seat under no character keeps them while the world
   runs.
 
@@ -127,7 +127,7 @@ shaft rides the rising air to the rim.
 - `body.pose <x> <y> 0 -90 0 0` stands the body anywhere in the lane; `body.where 0` reads where it is and what it
   is doing.
 - `body.press <channel> <value> <seconds>` presses `strafe`, `jump`, `glide`, `down` or `interact` as a seat does.
-- `world.state mantleHeld`, `dialRested` and `dialLit` read what has been earned.
+- `world.state packHeld`, `dialRested` and `dialLit` read what has been earned.
 
 ## What it proves
 
@@ -142,11 +142,11 @@ shaft rides the rising air to the rim.
 
 ## What is open
 
-- **The avatar is being rebuilt to the roots above.** What plays today is the gallery's unsuited pilot dressed as an
-  insect (a hood with antennae, wings that open on the glide, a wing-mantle on a stand), which misread "Moth". She is
-  to be a pilot in a power suit of the standard's ([../standard/equipment/power-suit/](../standard/equipment/power-suit/sets.puck))
-  in this world's colours, who finds the suit's jet pack and glides on it; the `mantle` names in the rules and the
-  zone follow.
+- **The pilot's suit is the standard's** ([../standard/equipment/power-suit/](../standard/equipment/power-suit/sets.puck)),
+  in this world's colours. She is seen running and gliding on her sheet and in the hall. Not judged yet: her wall
+  slide and landing in the suit, the pack's own paints (its hatches keep the standard item's lavender and cyan at
+  any colourway), and the boots of the suit without a pack, whose mesh shows open edges in a still preview. Taking
+  the pack plays no transition: it is simply worn.
 - **A look critic failed the first milestone** on footing that read as plaster plinths, a pastel dusk for a night,
   foreground shapes that read as holes, an avatar lost against the dark, and too little that is strange. The footing
   now wears a worn lip and drifted dust, the night is dark with stars, the foreground is spires, teeth and crystal,
@@ -155,9 +155,8 @@ shaft rides the rising air to the rim.
   sky (`moonView` in [../moon/frame.puck](../moon/frame.puck)).
 - **Light does not fall in shafts.** The air takes no shadow, so the window's light lies on the floor and is not
   seen crossing the hall.
-- **The mantle on its stand** hangs as two flat panels: it is to be the folded wings the Moth then wears. It leaves
-  the stand when anyone takes it, for every player at once.
-- **Nothing on screen says what the context button does** at the dial or the stand.
+- **The pack leaves its cradle when anyone takes it,** for every player at once.
+- **Nothing on screen says what the context button does** at the dial or the cradle.
 - **Depth layers as other worlds.** Each layer of scenery is to be a module in its own frame, so that one can later be
   another world seen from here (the moon the dark moon's disc stands for). Today each layer is a frame of this world
   that its pieces are placed under.
