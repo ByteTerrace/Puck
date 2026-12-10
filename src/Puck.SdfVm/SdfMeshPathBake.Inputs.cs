@@ -66,9 +66,13 @@ public sealed partial class SdfMeshPathBake {
     // Visits the input readers of a frame that keeps the groups planned before it, as every such frame does: an ordinary
     // frame of the held program and an adoption of a program's changes alike (PrepareFrame, Restart). With `resampled`
     // (Resample moved the set) every reader is visited; otherwise only the operands' readers, and nothing without any.
+    // The visit is its own method so the closures it captures its locals in are allocated only when a frame reaches a
+    // reader, not on every frame that returns here.
     private void Revisit(SdfFrame frame, bool resampled) {
         if (!resampled && (m_operandReaders == 0)) { return; }
-
+        VisitReaders(frame: frame, resampled: resampled);
+    }
+    private void VisitReaders(SdfFrame frame, bool resampled) {
         var restarted = Stopwatch.GetTimestamp();
         var sampled = frame.Sampled.Baked;
         var transforms = frame.DynamicTransforms;
