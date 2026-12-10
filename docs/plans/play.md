@@ -84,10 +84,16 @@ derivation, a swept bound read from a motion program's amplitudes and pivots,
 written first in fixed point; V2's culling bound is that derivation's
 conservative box. A presentation bound never feeds a contact or a grade.
 
+The predicted sweep and first contact, the order's first two steps, are built: a kit action's `strike` effect, its
+fixed-point predicted sweep, the strike stage that takes each first meeting before the rules, and the rules'
+`forEach: strikes()` ([physics](../reference/physics.md#strikes), [state in worlds](../reference/state/worlds.md),
+`worlds/debug/labs/strikes.puck`). Still open from them: the telegraph's presentation read of the sweep (step 4's
+diegetic telegraphs), V2c reading the sweep's conservative box as its culling bound, the sweep's frontier (the leading
+surface a telegraph shows beside the volume), and a predicted sweep for a whole motion program's moving part, which a
+strike's sphere is the first instance of.
+
 | Step | Lands | Check |
 |---|---|---|
-| 1. Predicted sweep and frontier | The motion program's swept volume over a horizon and its frontier, in fixed point on the tick; the one derivation whose conservative box V2 reads | A swing's predicted volume contains every pose it reaches, across a run with feints, and two runs reproduce it |
-| 2. First contact | The field-against-field first-contact query with time, angle and velocity, on the certified contact solver, read by rules as a witness | Two strikes meeting at known times and angles report them exactly, reproducibly |
 | 3. Sub-tick presses | Press timing inside the command snapshot, replayed exactly and graded against the contact time | A recorded bout replays with identical grades |
 | 4. The fighting kit | The standard's fighting kit in a lab importing only the standard: light and heavy strikes with startup, active and recovery times, an evade, a grab, a timed defense; a carried fighter released and launched in one operation; diegetic telegraphs | Two local seats fight: a rotating strike, a near miss, a simultaneous trade and a press either side of the defense window read back their contact times, grades and health, and replay to the same hashes |
 | 5. Remote | Prediction and rollback over own-body prediction, with a bounded read set for contested hits, grabs and pickups, the authority settling them | A remote seat fights as fairly as a local one at an authored latency, jitter and loss, with no duplicated cue or reversed confirmed outcome |
@@ -97,38 +103,10 @@ and seats, and the Codex half is [a research record](play/research-arena.md). Th
 these findings. The movement (jump, air jumps, dash, mantle, climb, jetpack, lock-on), the rigid solver, carrying and
 releasing a body, the tether's kept swing, the rule effects that move bodies (`planarImpulse`, `setVerticalVelocity`,
 `applyRigidImpulse`), body registers, timers, holodeck pools and the attachment and form-transition looks all exist.
-Hits do not: nothing reports a strike meeting a body, and a hit computed from distances in rules would be a second,
-faked combat system beside steps 1 and 2. The group camera framer (`WorldNamedCameraFramer`) keeps a group's centroid
+A hit computed from distances in rules would be a second, faked combat system beside the strike stage. The group
+camera framer (`WorldNamedCameraFramer`) keeps a group's centroid
 and mean spread, so an outlying fighter can leave the frame; it should frame the fighters' projected extents. Own-body
 prediction does not cover another body or a rule's write, so a contested grab or pickup needs step 5.
-
-### Strikes: the design for steps 1 and 2
-
-A strike is what a body's action reaches with, and the engine reports where it meets another body; what a meeting
-does (damage, knockback, a freeze) is the world's rules, so the engine stays generic and its default is no strike.
-
-- **What a strike is.** A kit action's effect, `strike`, names it and gives a sphere of `radius` whose centre moves in
-  the striker's body frame from `from` to `to` over `active` ticks after `startup`, along the timed move's own law
-  (`FixedTimedMove`'s curve, arc and yaw), so one law moves a body and its reach. The striker's action state holds the
-  strike's start tick and the bodies it has met, so a checkpoint carries both.
-- **Its predicted sweep (step 1).** The volume a strike sweeps between ticks t and t + h is the union of the capsules
-  joining its centre's samples, each widened by the bound on how far the arc strays from the chord between them, in
-  fixed point. A conservative box of that volume is the bound V2c's culling reads. The telegraph draws the sweep from
-  the body's current pose.
-- **First contact (step 2).** Each tick a strike is active, the sphere's path from its last pose to its new one meets
-  every other body's collider on its own path from its last pose to its new one, through the body broadphase. The
-  earliest time in the tick at which they touch is solved in fixed point. A meeting makes one witness: the striker,
-  the struck body, the strike, the tick and its fraction, the point, the normal, the relative velocity and the angle to
-  the struck body's facing. A strike meets each body once.
-- **Rules read the witnesses.** `forEach: strikes()` sweeps the tick's witnesses in a total order (striker, strike,
-  struck body), read with `strike(each, striker|struck|name|time|angle|speed)`. Every witness of a tick is taken
-  against the poses before any rule writes, so two fighters striking each other in one tick both report, and the
-  world's rule decides the trade. A struck prop is a body like any other, so a rule throws it with
-  `applyRigidImpulse`, and a struck fighter is pushed with `planarImpulse` and frozen for a moment by its own
-  `localTimeRate`.
-- **The invariant and its door.** The witnesses are a function of the state and the admitted inputs alone: one stage,
-  after the bodies' motion step and before the rules, computes every witness in fixed point, and nothing else writes
-  them.
 
 ### The arena
 
@@ -139,7 +117,7 @@ compact, fully 3D, interactive arenas; props and fighters grabbed and thrown; sc
 gems, three of which transform a fighter into a powered form until a timer runs out, a gem knocked loose by a hit;
 health and knock-outs over rounds), never its look, names or assets. The Moth leads a cast of the world's own. What
 makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
-that makes a fighter's windup readable (step 1).
+that makes a fighter's windup readable (the predicted sweep).
 
 The first playable slice is one compact two-level arena with the Moth and three fighters on the fighting kit, one
 throwable prop, one spawned weapon, one climbable route and the three-gem form with its own move and a visible expiry,

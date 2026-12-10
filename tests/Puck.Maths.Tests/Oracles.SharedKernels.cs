@@ -10,6 +10,23 @@ internal static partial class Oracles {
 
     private static readonly Enclosure DegreePi = Pi(bitCount: DegreePiBitCount);
 
+    /// <summary>The Q16 degrees nearest to a Q16 radian raw's exact <c>radians · 180 / π</c>, decided from the
+    /// Machin-derived enclosure of <c>π</c> at 256 bits: the rounding against each endpoint, which agree unless the exact
+    /// value sits within the enclosure's width of a half-raw.</summary>
+    /// <param name="radiansRaw">The radian raw.</param>
+    /// <param name="raw">The rounded raw when the enclosure decides it; unclamped.</param>
+    /// <returns><see langword="false"/> when the two endpoints round apart, so the value is undecidable at this width.</returns>
+    public static bool TryRadiansToDegreesRaw(long radiansRaw, out BigInteger raw) {
+        // raw = round(n · 180 / π) = round(n · 180 · 2^256 / (π·2^256)); the enclosure's low endpoint gives the larger
+        // magnitude, the high one the smaller, and the two must round alike.
+        var numerator = (((BigInteger)radiansRaw) * (new BigInteger(value: 180) << DegreePiBitCount));
+        var fromLow = RoundRationalTiesToEven(denominator: DegreePi.Low, numerator: numerator);
+        var fromHigh = RoundRationalTiesToEven(denominator: DegreePi.High, numerator: numerator);
+
+        raw = fromLow;
+
+        return (fromLow == fromHigh);
+    }
     /// <summary>The Q16 radians nearest to <c>numerator / 2^denominatorExponent</c> degrees, decided from the
     /// Machin-derived enclosure of <c>π</c> at 256 bits: the rounding of the exact rational against each enclosure
     /// endpoint, which agree unless the exact value sits within the enclosure's width of a half-raw.</summary>

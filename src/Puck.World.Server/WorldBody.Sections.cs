@@ -75,6 +75,7 @@ public sealed partial class WorldBody {
             Kinematics: m_kinematics,
             GroundNormal: m_groundNormal,
             GroundLine: m_groundLine,
+            Strike: m_strike,
             VerticalFollowerPositionRaw: m_verticalFollower.PositionRaw,
             VerticalFollowerPreviousTarget: m_verticalPreviousTarget,
             VerticalFollowerSeeded: m_verticalFollowerSeeded,
@@ -281,6 +282,7 @@ public sealed partial class WorldBody {
         m_drivePitch = motion.DrivePitch;
         m_overlayVelocity = motion.OverlayVelocity;
         m_timedMove = (CanStartTimedMove ? motion.TimedMove : default);
+        m_strike = motion.Strike;
         m_rigidVelocity = motion.RigidVelocity;
         m_angularVelocity = motion.RigidAngularVelocity;
         m_resting = motion.RigidResting;
