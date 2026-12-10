@@ -18,7 +18,7 @@ public sealed partial class WorldEngagement {
 
         if (
             (Body(index: bodyIndex) is not { } body) ||
-            !WorldTabletopFrame.TryFind(definition: m_definition(), engage: out var engage, placementId: placementId, topology: out var topology) ||
+            !WorldTabletopFrame.TryFind(definition: m_definition(), engage: out var engage, placementId: placementId, surface: out _, topology: out var topology) ||
             (engage.Seats is not { Count: > 0 })
         ) {
             return true;
@@ -125,7 +125,7 @@ public sealed partial class WorldEngagement {
             if (
                 (application.Target.Kind == GrantSubjectKind.Placement) &&
                 (WorldTabletopFrame.SideOfPort(port: application.Port) is var side and >= 0) &&
-                WorldTabletopFrame.TryFind(definition: m_definition(), engage: out var engage, placementId: (application.Target.Id ?? string.Empty), topology: out var topology) &&
+                WorldTabletopFrame.TryFind(definition: m_definition(), engage: out var engage, placementId: (application.Target.Id ?? string.Empty), surface: out _, topology: out var topology) &&
                 WorldTabletopFrame.TryChair(chair: out chair, engage: engage, side: side, topology: topology)
             ) {
                 return true;

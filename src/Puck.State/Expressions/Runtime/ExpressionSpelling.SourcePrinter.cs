@@ -19,11 +19,28 @@ public static partial class ExpressionSpelling {
     }
 
     private static void PrintSource(SyntaxNode syntax, Func<int, string> atom, StringBuilder into) {
+        // A binding the binder shared (a function argument read more than once) is identified by its read's object, not
+        // its value: before emission every read's index is -1. Each is named by the order it is first printed in.
+        Dictionary<BoundLetRead, int>? shared = null;
+
         Write(depth: 0, node: syntax);
+        string LetName(BoundLetRead read) {
+            if (read.Index >= 0) { return LetNamePrefix + read.Index.ToString(provider: CultureInfo.InvariantCulture); }
+            shared ??= new Dictionary<BoundLetRead, int>(comparer: ReferenceEqualityComparer.Instance);
+            if (!shared.TryGetValue(key: read, value: out var ordinal)) { shared[read] = ordinal = shared.Count; }
+            return LetNamePrefix + "s" + ordinal.ToString(provider: CultureInfo.InvariantCulture);
+        }
         void Write(SyntaxNode node, int depth, int parentLevel = 0) {
             if (depth > MaxNesting) { throw new ArgumentException(message: "The source tree exceeds the nesting bound.", paramName: nameof(syntax)); }
             switch (node) {
                 case Literal literal: into.Append(value: literal.Value.ToString(provider: CultureInfo.InvariantCulture)); break;
+                case BoundLetRead read: into.Append(value: LetName(read: read)); break;
+                case BoundLet bound:
+                    if (parentLevel > 0) { into.Append(value: '('); }
+                    into.Append(value: "let ").Append(value: LetName(read: bound.Binding)).Append(value: " = "); Write(bound.Value, (depth + 1));
+                    into.Append(value: " in "); Write(bound.Body, (depth + 1));
+                    if (parentLevel > 0) { into.Append(value: ')'); }
+                    break;
                 case SourceName name: into.Append(value: PrintName(name: name)); break;
                 case SourceAtom value: into.Append(value: atom(value.Index)); break;
                 case SourceString value:
@@ -109,7 +126,7 @@ public static partial class ExpressionSpelling {
                     into.Append(value: " in "); Write(let.Body, (depth + 1));
                     if (parentLevel > 0) { into.Append(value: ')'); }
                     break;
-                default: throw new ArgumentException(message: $"Only source syntax can be printed as an operand, and a {node.GetType().Name} is not.", paramName: nameof(syntax));
+                default: throw new ArgumentException(message: $"Only source syntax can be printed as an operand, not a {node.GetType().Name} ({node}).", paramName: nameof(syntax));
             }
         }
     }

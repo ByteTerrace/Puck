@@ -349,7 +349,7 @@ Values: `groundRouteDistance`.
 | `seatRowStepOn(chairSide, aheadStep, rightStep)` |  |
 | `seatStepCellOn(chairSide, fromCell, gridColumns, gridRows, aheadStep, rightStep)` | The cell a step from a chair on side 'chairSide' moves a cursor to from 'fromCell' on a grid 'gridColumns' wide and 'gridRows' deep, held at its edges; 'seatStepCell' steps seat 1 from whichever chair it sits in. |
 | `seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rightStep)` |  |
-| `tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [ { yawDegrees: 180 } { yawDegrees: 0 } { yawDegrees: 90 } { yawDegrees: 270 } ])` |  |
+| `tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, seats = [ { yawDegrees: 180 } { yawDegrees: 0 } { yawDegrees: 90 } { yawDegrees: 270 } ])` |  |
 
 Values: `seatSteps`, `seatButtons`.
 
@@ -992,6 +992,13 @@ Values: `menuGlass`, `menuLook`, `menuPages`.
 ## occlusion.puck
 
 Values: `bodyOcclusion`, `propOcclusion`.
+
+## overhead.puck
+
+| Declaration | What it does |
+|---|---|
+| `overheadSeat(rig = "overhead-camera", kit = "overhead-focus", look = "overhead-focus", distance = 30, nearest = 10, farthest = 70, zoomStep = 3, pitch = 0.95, minPitch = 0.5, maxPitch = 1.45, fieldOfView = 0.6, panSpeed = 16, runMultiplier = 2.5)` |  |
+| `overheadControls(actions = [])` | The overhead seat's controls, a binding overlay row: the resting page of the default group. |
 
 ## pad-kit.puck
 

@@ -178,7 +178,6 @@ function tabletopEngagement(
   radius = 2.5,
   pitch = 60,
   margin = 0.1,
-  surface = 0,
   seats = [
     { yawDegrees: 180 }
     { yawDegrees: 0 }
@@ -191,6 +190,5 @@ function tabletopEngagement(
   radius: radius
   pitch: pitch
   margin: margin
-  surface: surface
   seats: seats
 }

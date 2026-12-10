@@ -61,13 +61,26 @@ namespace Puck.World;
 /// <param name="Preserve">Which properties of existing instances are owned by gameplay. Absent synchronizes
 /// copied properties with the template. New instances receive the template's supported copied facets.</param>
 /// <param name="Reflow">Optional bounded rearrangement policy. Requires instance-owned transforms and a footprint.</param>
+/// <param name="Slots">Which slot a cell's child stands at: the lowest free one (<see cref="WorldDealSlots.Free"/>, the
+/// default) or the one its key names (<see cref="WorldDealSlots.Key"/>).</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldPlacementDeal(
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Row,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementDealVariants? Variants = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementDealPreserve? Preserve = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementReflow? Reflow = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementReflow? Reflow = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldDealSlots Slots = WorldDealSlots.Free
 ) {
+    /// <summary>Returns the slot a cell keyed <paramref name="key"/> stands at under <see cref="WorldDealSlots.Key"/>:
+    /// the key read as a decimal ordinal, or -1 when it is not one below <paramref name="slots"/>.</summary>
+    /// <param name="key">The dealt cell's key.</param>
+    /// <param name="slots">The region's slot count.</param>
+    /// <returns>The slot, or -1.</returns>
+    public static int SlotOfKey(ReadOnlySpan<char> key, int slots) => (
+        int.TryParse(s: key, style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var ordinal) &&
+        (ordinal < slots) &&
+        string.Equals(a: ordinal.ToString(provider: CultureInfo.InvariantCulture), b: key.ToString(), comparisonType: StringComparison.Ordinal)
+    ) ? ordinal : -1;
     /// <summary>The character between a template's id and the cell key in a dealt child's id.</summary>
     public const char ChildSeparator = '/';
     /// <summary>The generated head of a placeholder's key (<see cref="PlaceholderId"/>): a key no author door admits,
@@ -336,11 +349,13 @@ public sealed record WorldPlacementDeal(
     /// <summary>Returns the number of instances a template's region deals: the length of <see cref="Offsets"/>, the one
     /// count the dealt row's capacity is bounded by, the deal sweep and the re-deal read, and <c>world.budget</c> folds
     /// into the placement census. A lattice states it without deriving its offsets, from the same
-    /// definition the derivation walks; a noise region resolves its offsets for it (seed-resolved).</summary>
+    /// definition the derivation walks, and a hex disk from its radius; a noise region resolves its offsets for it
+    /// (seed-resolved). A hex radius outside a hex topology's range counts nothing, since validation refuses it.</summary>
     /// <param name="template">The template placement row.</param>
     /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>).</param>
     public static int InstanceCount(WorldPlacement template, ulong worldSeed) => template.Distribution?.Region switch {
         WorldDistributionRegion.Lattice lattice => LatticeInstanceCount(lattice: lattice),
+        WorldDistributionRegion.Hex hex => (((hex.Radius >= 0) && (hex.Radius <= Puck.State.TopologyCompilation.MaxHexRadius)) ? hex.Count : 0),
         WorldDistributionRegion.Noise => Offsets(
         template: template,
         worldSeed: worldSeed
@@ -460,6 +475,19 @@ public sealed record WorldPlacementDeal(
     ) &&
         (placement.Id[parentId.Length] == ChildSeparator)
     );
+}
+/// <summary>Which slot of its template's region a dealt cell's child stands at.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldDealSlots>))]
+public enum WorldDealSlots : byte {
+    /// <summary>The lowest slot free when the cell is first dealt, kept while the cell stays: a hand or a court whose
+    /// cells come and go fills its region from the front and moves no sibling when one leaves.</summary>
+    Free = 0,
+    /// <summary>The slot the cell's key names as a decimal ordinal: a board keyed by cell ordinal over a region laid out
+    /// as the board's cells (a <c>hex</c> region over a hex board) stands each child on its own cell whichever cells are
+    /// present. A key that is no ordinal below the region's count deals nothing and counts as overflow. A reader shown
+    /// fewer cells than the authority holds sees each at the same slot, so a withheld cell is a gap and never moves a
+    /// sibling, and no placeholder back is dealt for it.</summary>
+    Key = 1,
 }
 /// <summary>A deal facet's variant selection: a keyed row read at the dealt cell's key, and the map from that cell's
 /// text to the prototype the child is dealt with.</summary>

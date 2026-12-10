@@ -560,8 +560,12 @@ public enum WorldBoardEnforcement : byte {
 /// <param name="Accept">The <paramref name="Verdict"/> value the judge writes to accept a move — any other value is
 /// a refusal.</param>
 /// <param name="Engage">How a seat sits down at the table, or <see langword="null"/> for a table no seat engages:
-/// the context button that engages and leaves it, how near a seat must stand, the board view its camera eases to, and
-/// the surface the seat's pointer meets.</param>
+/// the context button that engages and leaves it, how near a seat must stand and the board view its camera eases
+/// to.</param>
+/// <param name="Surface">The height above the topology's origin, in world units, of the plane a pointer ray meets
+/// when it picks a cell (<c>board(pointer, …)</c>): the playing surface, so a cell under the pointer is the cell the
+/// eye sees. Any player's ray picks on it, seated at the board or looking at it through a camera of its own.
+/// Non-negative.</param>
 public sealed record WorldPlacementBoard(
     [property: DocumentName(WorldNameKind.Topology, WorldNameRole.Names)] string Topology,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string Occupancy,
@@ -571,15 +575,14 @@ public sealed record WorldPlacementBoard(
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string? Plan = null,
     WorldBoardEnforcement Enforcement = WorldBoardEnforcement.Record,
     long Accept = 1L,
-    WorldTabletopEngage? Engage = null
+    WorldTabletopEngage? Engage = null,
+    [property: DocumentUnit("m")] double Surface = 0
 );
 /// <summary>How a seat engages and views a surface backed by a topology.</summary>
 /// <param name="Radius">The positive reach in world units.</param>
 /// <param name="Pitch">The board view's elevation above the horizontal, in degrees: 90 looks straight down, smaller
 /// leans toward the seat's side. Omit it to keep the current view. In (0, 90].</param>
 /// <param name="Margin">World units of room the board view leaves around the board's footprint. Non-negative.</param>
-/// <param name="Surface">The height above the topology's origin, in world units, of the plane a pointer ray meets
-/// when it picks a cell: the playing surface, so a cell under the pointer is the cell the eye sees. Non-negative.</param>
 /// <param name="Seats">The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in
 /// the one nearest where it stands. Omission supplies no chairs.</param>
 /// <param name="Interaction">Optional input edges for composing and releasing this route.</param>
@@ -590,7 +593,6 @@ public sealed record WorldTabletopEngage(
     WorldRouteDistance? Distance = null,
     [property: DocumentUnit("deg")] double? Pitch = null,
     [property: DocumentUnit("m")] double Margin = 0,
-    [property: DocumentUnit("m")] double Surface = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldTabletopSeat>? Seats = null
 );
 /// <summary>One chair at a tabletop: the edge of the board a seat sits at, given as the way it faces.</summary>
@@ -971,6 +973,14 @@ public static partial class WorldPlacementStamp {
             mirror: mirror,
             ceiling: ceiling
         ),
+            WorldDistributionRegion.Hex hex => WithMirror(
+            copies: Math.Min(
+                val1: (((hex.Radius >= 0) && (hex.Radius <= HexagonalIndex.MaxRadius)) ? HexagonalIndex.DiskCount(radius: hex.Radius) : long.MaxValue),
+                val2: ceiling
+            ),
+            mirror: mirror,
+            ceiling: ceiling
+        ),
             _ => CreationStampLattice.MaterializedCopyCount(
             pattern: PatternFor(placement: placement),
             sampledCount: null,
@@ -1027,12 +1037,14 @@ public static partial class WorldPlacementStamp {
         StepB: lattice.StepB,
         CountB: lattice.CountB
     );
-    /// <summary>Resolves a Noise distribution's placement-local offsets in fixed point — the deterministic,
-    /// Q48.16-only instance decision (see <see cref="CreationStampSampling"/>). <see langword="null"/> when the
-    /// placement carries no distribution or a Lattice/none region (<see cref="PatternFor"/> governs those instead).</summary>
+    /// <summary>Resolves a Noise or Hex distribution's placement-local offsets in fixed point — the deterministic,
+    /// Q48.16-only instance decision (see <see cref="CreationStampSampling"/>, <see cref="WorldDistributionRegion.Hex.FixedOffsets"/>).
+    /// <see langword="null"/> when the placement carries no distribution or a Lattice/none region
+    /// (<see cref="PatternFor"/> governs those instead).</summary>
     /// <param name="placement">The placement row.</param>
     /// <param name="worldSeed">The world's reroll seed (<c>generation.worldSeed</c>).</param>
     public static IReadOnlyList<FixedVector3>? SampledFixedOffsetsFor(WorldPlacement placement, ulong worldSeed) => placement.Distribution?.Region switch {
+        WorldDistributionRegion.Hex hex => hex.FixedOffsets(),
         WorldDistributionRegion.Noise noise => CreationStampSampling.ResolveNoise(
         cellSize: FixedQ4816.FromDouble(value: noise.CellSize),
         width: noise.Width,

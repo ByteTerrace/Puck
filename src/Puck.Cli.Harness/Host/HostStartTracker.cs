@@ -199,10 +199,18 @@ public sealed class HostStartTracker {
     // needs. Nor is a
     // windowed World with a cold store: its figure (a cold window of this document, else of any document, else the cold
     // fallback) is what a bake of every mesh reaches, which is no guess at a play session, and a cold bake let in at a warm
-    // session's least commit exhausts the machine's memory before it can teach the window anything.
+    // session's least commit exhausts the machine's memory before it can teach the window anything. A cold document this
+    // machine has never measured borrows the cold window of any document, which the heaviest worlds set; its private
+    // working set is held to the room the idle machine leaves above the pressure floor, as a warm guess's is, or a small
+    // world's first cold boot would wait on a figure only a far larger world reached and never run to teach its own. Its
+    // commit stays the whole borrowed figure.
     private HostPeaks Lone(HostStartProfile kind, HostLoadThresholds thresholds, HostSample idle, bool alone) {
         var learned = Expected(installedRamGb: thresholds.InstalledRamGb, kind: kind);
-        if (kind.Class.Store == StoreWarmth.Cold) { return learned; }
+        if (kind.Class.Store == StoreWarmth.Cold) {
+            return Measured(kind: kind)
+                ? learned
+                : learned with { ResidentGb = Math.Min(learned.ResidentGb, thresholds.PhysicalRoomGb(reading: idle)) };
+        }
         var fallback = Fallback(installedRamGb: thresholds.InstalledRamGb, kind: kind);
         var resident = Math.Min(learned.ResidentGb, fallback.ResidentGb);
         var commit = Math.Min(learned.PrivateGb, fallback.PrivateGb);

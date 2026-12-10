@@ -146,9 +146,8 @@ public sealed partial class CompiledTopology {
     /// <summary>Gets the ring count around the origin cell of a hex topology; 0 for every other kind.</summary>
     public int Radius => m_radius;
 
-    // Row spacing of a pointy-top hex lattice in cell units: √3/2. Cell (q, r) sits at origin + cellSize · (q − r/2, 0, r·√3/2),
-    // so +q is +X and +r leans toward +Z. KEEP IN SYNC with TryCellOf's inverse.
-    private static readonly FixedQ4816 HexRowSpacing = FixedQ4816.FromDouble(value: 0.8660254037844386);
+    // A hex cell (q, r) sits at origin + HexagonalCoordinate.PlanarCentre on X and Z, so +q is +X and +r leans toward +Z;
+    // TryHexCellOf inverts it through HexagonalCoordinate.Nearest.
     private static readonly FixedQ4816 Half = FixedQ4816.FromDouble(value: 0.5);
 
     /// <summary>Returns the centre of a cell in world units: a grid or box cell's square (or cube) centre, a hex cell's
@@ -171,14 +170,12 @@ public sealed partial class CompiledTopology {
             return centres[cell] * m_space.Scale;
         }
         if (Kind == TopologyKind.Hex) {
-            var coordinate = new HexagonalIndex(value: cell).ToCoordinate();
-            var q = FixedQ4816.FromInteger(value: coordinate.Q);
-            var r = FixedQ4816.FromInteger(value: coordinate.R);
+            var (x, z) = new HexagonalIndex(value: cell).ToCoordinate().PlanarCentre(cellSize: m_space.CellSize);
 
             return new FixedVector3(
-                X: (m_space.CellSize * (q - (r * Half))),
+                X: x,
                 Y: FixedQ4816.Zero,
-                Z: (m_space.CellSize * (r * HexRowSpacing))
+                Z: z
             );
         }
         var planar = (cell % (m_width * m_depth));
@@ -311,13 +308,10 @@ public sealed partial class CompiledTopology {
                 return false;
             }
         }
-        var localX = ((position.X - m_space.Origin.X) / m_space.CellSize);
-        var localZ = ((position.Z - m_space.Origin.Z) / m_space.CellSize);
-        var r = (localZ / HexRowSpacing);
-        var q = (localX + (r * Half));
-        var coordinate = HexagonalCoordinate.Round(
-            q: q,
-            r: r
+        var coordinate = HexagonalCoordinate.Nearest(
+            x: (position.X - m_space.Origin.X),
+            y: (position.Z - m_space.Origin.Z),
+            cellSize: m_space.CellSize
         );
 
         if (coordinate.Length > m_radius) {

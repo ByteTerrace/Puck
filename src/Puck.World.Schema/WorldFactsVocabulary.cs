@@ -476,15 +476,17 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             ruleName: ruleName
         );
     }
-    /// <summary>Returns the ordinal of the tabletop a board row plays on: the first placement whose board facet anchors
-    /// the row's topology with an engagement.</summary>
+    /// <summary>Returns the ordinal of the board a board row plays on: the first placement whose board facet anchors
+    /// the row's topology, with an engagement when <paramref name="engageable"/> asks for a tabletop a seat sits at.</summary>
     /// <param name="channel">The authored channel, for refusal text.</param>
     /// <param name="rowName">The board row's name.</param>
     /// <param name="ruleName">The rule being compiled.</param>
+    /// <param name="engageable">Whether the read needs a seat to sit at the board (who sits, in which chair);
+    /// <see langword="false"/> for a read any board answers (the cell a pointer meets).</param>
     /// <returns>The placement ordinal.</returns>
     /// <exception cref="RuleException">The row is not a discrete board row over a compiled topology, or no placement's
-    /// board facet anchors its topology with an engagement.</exception>
-    public int TabletopOrdinal(string channel, string rowName, string ruleName) {
+    /// board facet anchors its topology, with an engagement when one is asked for.</exception>
+    public int TabletopOrdinal(string channel, string rowName, string ruleName, bool engageable = true) {
         if ((FindRow(name: rowName)?.EffectiveDomain is not StateDomain.CellsOf board) || (FindTopology(name: board.Topology) is null)) {
             throw new RuleException(
                 detail: $"'{channel}' names '{rowName}', which is not a discrete board row",
@@ -496,13 +498,13 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
         var placements = Definition.Placements;
 
         for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
-            if ((placements[ordinal].Board is { Engage: not null } facet) && string.Equals(a: facet.Topology, b: board.Topology, comparisonType: StringComparison.Ordinal)) {
+            if ((placements[ordinal].Board is { } facet) && (!engageable || (facet.Engage is not null)) && string.Equals(a: facet.Topology, b: board.Topology, comparisonType: StringComparison.Ordinal)) {
                 return ordinal;
             }
         }
 
         throw new RuleException(
-            detail: $"'{channel}' names board row '{rowName}', whose topology '{board.Topology}' no placement's board facet anchors with an engage block",
+            detail: $"'{channel}' names board row '{rowName}', whose topology '{board.Topology}' no placement's board facet anchors{(engageable ? " with an engage block" : string.Empty)}",
             refusal: RuleRefusal.StateCellUnaddressable,
             ruleName: ruleName
         );

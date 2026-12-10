@@ -21,9 +21,9 @@ public sealed class WorldTabletopFramingLawTests {
         Radius: 2.5d,
         Seats: [new(180d), new(0d), new(90d), new(270d)],
         Margin: 0.1d,
-        Pitch: 60d,
-        Surface: 0.1d
+        Pitch: 60d
     );
+    private const double Surface = 0.1d;
 
     private static WorldDefinition Document() {
         var creation = CreationFixtures.Sphere(id: TableId, scale: 0.2f);
@@ -41,7 +41,8 @@ public sealed class WorldTabletopFramingLawTests {
                     Board: new WorldPlacementBoard(
                         Topology: TopologyName,
                         Occupancy: "cells",
-                        Engage: Engage
+                        Engage: Engage,
+                        Surface: Surface
                     )
                 )]
             ),
@@ -78,6 +79,7 @@ public sealed class WorldTabletopFramingLawTests {
                 fieldOfViewRadians: FieldOfView,
                 near: out var near,
                 seatPosition: seat,
+                surface: Surface,
                 target: out var target,
                 topology: topology
             ));
@@ -117,6 +119,7 @@ public sealed class WorldTabletopFramingLawTests {
             fieldOfViewRadians: FieldOfView,
             near: out _,
             seatPosition: Vector3.Zero,
+            surface: Surface,
             target: out _,
             topology: topology
         ));

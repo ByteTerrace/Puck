@@ -395,6 +395,9 @@ public sealed partial class WorldTick {
         }
 
         var slots = memo.Slots;
+        // Under key slots a child's slot is a function of its key, so a kept child stands at it and a pending cell takes
+        // it, whatever slot the child held before.
+        var keyed = (deal.Slots == WorldDealSlots.Key);
 
         if (m_dealSlotTaken.Length < slots) {
             m_dealSlotTaken = new bool[slots];
@@ -453,7 +456,7 @@ public sealed partial class WorldTick {
 
             m_dealChildKept[childIndex] = true;
 
-            var slot = m_dealChildSlots[childIndex];
+            var slot = (keyed ? WorldPlacementDeal.SlotOfKey(key: key, slots: slots) : m_dealChildSlots[childIndex]);
 
             if (slot < 0) {
                 m_dealPendingCells.Add(item: cellIndex);
@@ -499,7 +502,7 @@ public sealed partial class WorldTick {
 
         for (var pending = 0; (pending < m_dealPendingCells.Count); pending++) {
             var key = cells[m_dealPendingCells[pending]].Value;
-            var slot = FirstFreeSlot(count: slots);
+            var slot = (keyed ? WorldPlacementDeal.SlotOfKey(key: key, slots: slots) : FirstFreeSlot(count: slots));
 
             if (slot < 0) {
                 overflow++;

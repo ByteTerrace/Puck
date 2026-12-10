@@ -130,6 +130,36 @@ public readonly record struct HexagonalCoordinate(int Q, int R)
             R: checked((int)(-(roundedZ.Value >> 16)))
         );
     }
+    /// <summary>Gets the distance between neighbouring rows of the plane, in cell units: √3/2, the second-axis component
+    /// of <c>ω</c>.</summary>
+    public static FixedQ4816 RowSpacing { get; } = FixedQ4816.FromDouble(value: 0.8660254037844386);
+    private static readonly FixedQ4816 HalfStep = FixedQ4816.FromDouble(value: 0.5);
+
+    /// <summary>Returns this cell's centre in a plane whose first axis runs along +Q, with <paramref name="cellSize"/>
+    /// between neighbouring centres: <c>cellSize · (Q − R/2, R·√3/2)</c>. <see cref="Nearest"/> is its inverse, so a
+    /// board, a placement region and a pointer that each place hexes through this pair agree to the bit.</summary>
+    /// <param name="cellSize">The distance between neighbouring centres.</param>
+    /// <returns>The centre's two planar components.</returns>
+    public (FixedQ4816 X, FixedQ4816 Y) PlanarCentre(FixedQ4816 cellSize) {
+        var q = FixedQ4816.FromInteger(value: Q);
+        var r = FixedQ4816.FromInteger(value: R);
+
+        return ((cellSize * (q - (r * HalfStep))), (cellSize * (r * RowSpacing)));
+    }
+    /// <summary>Returns the cell whose centre (<see cref="PlanarCentre"/>) is nearest a planar point.</summary>
+    /// <param name="x">The point's first planar component.</param>
+    /// <param name="y">The point's second planar component.</param>
+    /// <param name="cellSize">The distance between neighbouring centres.</param>
+    /// <returns>The nearest cell, ties broken as <see cref="Round"/> breaks them.</returns>
+    /// <exception cref="OverflowException">A component of the nearest cell exceeds <see cref="int"/>.</exception>
+    public static HexagonalCoordinate Nearest(FixedQ4816 x, FixedQ4816 y, FixedQ4816 cellSize) {
+        var r = ((y / cellSize) / RowSpacing);
+
+        return Round(
+            q: ((x / cellSize) + (r * HalfStep)),
+            r: r
+        );
+    }
     /// <summary>Formats the two components without evaluating derived properties that may overflow.</summary>
     /// <returns>The coordinate's Q and R components in invariant decimal notation.</returns>
     public override string ToString() => FormattableString.Invariant(formattable: $"HexagonalCoordinate {{ Q = {Q}, R = {R} }}");
