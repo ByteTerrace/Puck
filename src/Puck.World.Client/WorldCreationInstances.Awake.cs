@@ -456,7 +456,7 @@ public sealed partial class WorldCreationInstances {
     }
     // Publishes each live registration's tier and size while something reads them (SdfUpdateRateReadings.Reads), and its
     // slots' codes while the pool writes codes: a pass over the whole pool, run only on those frames.
-    private void PublishRates(IWorldStampSource client, int slotBase) {
+    private void PublishRates(IWorldStampSource client) {
         var listed = false;
 
         if (m_rateReadings is { } readings) {
@@ -492,7 +492,7 @@ public sealed partial class WorldCreationInstances {
                 m_bodyReadings.Add(item: new SdfUpdateRateReadings.Reading(Hertz: hertz, Name: live.RateName, Size: pixelsPerMetre));
             }
             if (m_writesRateCodes) {
-                m_slotRateCodes.AsSpan(length: live.SeatLength, start: (slotBase + live.SeatStart)).Fill(value: ((byte)SdfUpdateRateTiers.CodeOf(hertz: hertz, updated: (live.PosedPack == m_packCount))));
+                m_slotRateCodes.AsSpan(length: live.SeatLength, start: live.SeatStart).Fill(value: ((byte)SdfUpdateRateTiers.CodeOf(hertz: hertz, updated: (live.PosedPack == m_packCount))));
             }
         }
 

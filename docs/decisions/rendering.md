@@ -105,11 +105,28 @@ histories. A segment therefore keeps the range of ordinals and of ids it was
 emitted at for as long as its sizes stand, and emits against a builder that
 hands out those absolute numbers (`SdfProgramBuilder.BeginSegment`). An
 ordinal nothing holds is a vacant instance and an id nothing holds a neutral
-material. The stamp pool does the same for slots
-(`WorldCreationInstances.SeatPool`). So a segment coming, going or changing
-moves no other segment's numbers. Renumbering at link was rejected: it would
-keep emission proportional and leave every consumer keyed by a number paying
-for the whole program again.
+material. So a segment coming, going or changing moves no other segment's
+numbers. Renumbering at link was rejected: it would keep emission proportional
+and leave every consumer keyed by a number paying for the whole program again.
+
+**A slot is a seat of one space.** Every owner of a row in the composition's
+dynamic-transform table takes it from one seat space (`SdfSlotSeats`): an
+articulated registration (`WorldCreationInstances.SeatPool`), a rigid template,
+the guess layer, a screen's placement, a body drawn across a seam, and a rigid
+copy's root, which the composition seats itself. An emitter names the space it
+takes from (`ISdfSceneEmitter.Seats`), and a composition refuses emitters that
+name two. A seat is taken first fit and kept until its owner gives it back, so
+no owner's rows are placed after another's capacity: an owner coming, going or
+resizing, or the table growing past the space's end, moves no other row, emits
+no other segment, holds no capture and leaves every bake plan that reads the
+rows it read standing (`SdfMeshPathBake.PosesHeld` compares those rows alone).
+A row given back reads parked from the next pack (`SdfSlotSeats.ParkUnheld`), and
+each seat carries a tag the cadence ledger and `world.budget` name rows by. Laying
+emitters' slots contiguously, one region after another, was rejected: a region
+that grows shifts everything laid after it, and a padded or relocating layout only
+moves where the shift lands. The one capture the composition still holds back is
+a build that changes the rigid templates' instance ranges, which the copies name
+(`SdfCompositionFrameSource.LayoutWaiting`).
 
 **A build names what it changed.** The link knows which segments only one of
 two programs holds. A segment both hold can still change: its hard shapes lose

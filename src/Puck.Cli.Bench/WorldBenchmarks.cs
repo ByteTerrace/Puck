@@ -321,7 +321,7 @@ internal static class WorldBenchmarks {
             continuum: new Puck.World.Client.WorldContinuum(adjacencies: inert, client: client, routes: routes),
             text: new Puck.World.Client.WorldTextCatalog(source: new WorldDefinitionSource(Definition: server.Definition, SourcePath: path))
         );
-        var context = new Puck.SdfVm.SdfEmitContext(Probe: false, RenderOrigin: System.Numerics.Vector3.Zero, ParkPosition: System.Numerics.Vector3.Zero, SlotBase: 0, InterpolationAlpha: 1f);
+        var context = new Puck.SdfVm.SdfEmitContext(Probe: false, RenderOrigin: System.Numerics.Vector3.Zero, ParkPosition: System.Numerics.Vector3.Zero, InterpolationAlpha: 1f);
         const int Samples = 16;
         var steady = new long[Samples];
         var steadyBytes = new long[Samples];

@@ -62,7 +62,7 @@ public sealed class WorldCreationInstancesAwakeLawTests {
             placements: []
         );
 
-        return (client, pool, new DynamicTransform[pool.DynamicSlotCount]);
+        return (client, pool, new DynamicTransform[pool.Seats.End]);
     }
     private static ShapeDocument Box(int id, string name, Vector3 position) => new(
         Id: id,
@@ -102,7 +102,7 @@ public sealed class WorldCreationInstancesAwakeLawTests {
         var moved = new SdfMovedTransforms();
 
         moved.Begin(everything: false, tableRows: transforms.Length);
-        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
 
         return pool.VisitCount;
     }

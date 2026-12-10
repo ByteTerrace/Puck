@@ -90,7 +90,7 @@ public sealed class WorldFieldRowLawTests {
         Assert.True(condition: client.StateMirror.SlotOf(conversion: WorldStateConversion.Color, token: "state.colors.fill") >= 0);
         var emitter = new WorldFieldEmitter(client: client);
         var builder = new SdfProgramBuilder();
-        var context = new SdfEmitContext(true, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(true, Vector3.Zero, Vector3.Zero);
         emitter.Emit(builder: builder, context: in context);
         var program = builder.Build();
         var actual = Assert.Single(collection: program.Appearance.Materials);
@@ -535,7 +535,7 @@ public sealed class WorldFieldRowLawTests {
     private static SdfProgram Emitted(WorldFieldEmitter emitter) {
         var builder = new SdfProgramBuilder();
 
-        emitter.Emit(builder: builder, context: new SdfEmitContext(Probe: false, RenderOrigin: Vector3.Zero, ParkPosition: Vector3.Zero, SlotBase: 0));
+        emitter.Emit(builder: builder, context: new SdfEmitContext(Probe: false, RenderOrigin: Vector3.Zero, ParkPosition: Vector3.Zero));
         return builder.Build();
     }
 }
