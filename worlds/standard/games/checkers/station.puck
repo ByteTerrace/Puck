@@ -1,0 +1,642 @@
+// Checkers on a game station (../../game-station.puck) as a holodeck: the board is drawn on the glass, and while the
+// station shows checkers its men stand on the dark squares as real bodies, materialized from the station's own game
+// (rules.puck) by the station's holodeck pool (../../holodeck.puck) and released when the station shows another game.
+// A king is two men stacked, as the game is played on a real board: each man has a crown, a second disc of its own that
+// stands on it while it is a king. The rules pose every body; nothing is judged from where a body settles. Side 1 plays
+// from the near chair in cream and side 2 from the far chair in red; the computer plays a side whose chair stands empty.
+// A module library: what the world holds per station (its board's creation and placement and its pool of men), what it
+// holds for every station, and the rules, which sweep the stations (`$member` a station's place in the world's list) as
+// the game's own rules sweep their tables, station i playing table i.
+//
+//   import "../standard/games/checkers/station"
+//   checkersStationSet()                                                // at the world's top level: the men's looks and kit
+//   prototypes { checkersStationPrototype(station: s, index: i)  checkersStationPrototypes() }
+//   placements { checkersStationBoard(station: s, index: i, game: g) }  // each station's; g the game's catalog row
+//   state { world { checkersStationState(stations: ss) } }
+//   checkersStationRules(game: g)                                       // after gameStationRules
+//   commands: checkersCommands(ss)
+//
+// The board is 15 cm squares centred on the board area, a creation of its own a millimetre over the glass, which the
+// station's board placement wears while it shows checkers; the placement also anchors the station's square grid
+// (`checkersStationSquares<i>`) the men are posed on, so the board, its grid and its men turn with the table. A square
+// is the rules' own (row * 8 + column): row 0 nearest the near chair and column 0 at its right. Each dark square is a
+// fill and a ring, whose ink is the square's own: the bare glass at rest, lit for each chair's cursor, a selected man and
+// the last move's two squares. A score line runs along each chair's edge.
+//
+// A pick on one of the chair's own men on its turn selects it, and a pick on a square then moves it there (a step or a
+// jump, the door judging); a pick on the selected man again, or on another of its own, changes the selection. While a
+// man must jump again its selection stays on it. A drag from a man to a square is the same two picks. The keys step the
+// cursor and pick at it. Once the game is decided a pick starts the next, and NEW GAME starts one at any time.
+import "../../game-station"
+import "../../holodeck"
+import "../../kits"
+import "rules"
+
+// The board's squares and its near right corner in the station's frame, and a square's centre, [x, z].
+let checkersStationSquare = 0.15
+let checkersStationX0 = (gameStationBoardMid[0] - (4 * checkersStationSquare))
+let checkersStationZ0 = (gameStationBoardMid[1] - (4 * checkersStationSquare))
+function checkersStationSquareAt(cell) = [
+  (checkersStationX0 + (checkersStationSquare * ((cell % 8) + 0.5))),
+  (checkersStationZ0 + (checkersStationSquare * (floor(cell / 8) + 0.5)))
+]
+// The board's panels lie `checkersStationLift` over the glass, `checkersStationSkin` thick.
+let checkersStationSkin = 0.0005
+let checkersStationLift = (gameStationSurface + 0.0007)
+let checkersStationTop = (checkersStationLift + checkersStationSkin)
+// The score lines' strips, between the board and each edge of the board area.
+let checkersStationNearScore = { x0: -0.6, x1: 0.6, z0: -0.595, z1: -0.565 }
+let checkersStationFarScore = { x0: -0.6, x1: 0.6, z0: 0.645, z1: 0.675 }
+// A man is a disc `checkersStationManRadius` across and `checkersStationManHeight` tall; a crown stands on its man.
+let checkersStationManRadius = 0.052
+let checkersStationManHeight = 0.019
+
+// The board's look, in the station's family (gameStationLook): its two square inks, each side's men, and the rings'
+// inks: each chair's cursor (the far chair's in the rival's colour), a selected man and the last move.
+let checkersStationLook = {
+  glass: gameStationLook.glass
+  light: gameStationLook.light
+  dark: gameStationLook.dark
+  rest: gameStationLook.dark
+  cursor: gameStationLook.cursor
+  rival: gameStationLook.rival
+  picked: gameStationLook.picked
+  last: gameStationLook.last
+  score: gameStationLook.status
+  men [
+    { body: "#EFE3C8", rim: "#C9B79A", groove: "#B39B78" }
+    { body: "#C24A3A", rim: "#8E2F24", groove: "#7A271E" }
+  ]
+  crown: "#FFC46A"
+}
+// The ring codes the rules write, which key `checkersStationRingInks`.
+let checkersStationRings = { rest: 0, cursor: 1, rival: 2, picked: 3, last: 4 }
+let checkersStationLineTexts = [
+  "CREAM TO MOVE"
+  "RED TO MOVE"
+  "CREAM MUST JUMP AGAIN"
+  "RED MUST JUMP AGAIN"
+  "CREAM WINS  -  PICK FOR A NEW GAME"
+  "RED WINS  -  PICK FOR A NEW GAME"
+  "A DRAW  -  PICK FOR A NEW GAME"
+]
+
+// A row's paints on station `index`'s board: each square's fill, and each dark square's ring.
+function checkersStationRowPaints(index, row, look) = concat(
+  map(
+    range((8 * row), ((8 * row) + 8)),
+    cell => displayFill(
+      [checkersStationSquareAt(cell)[0], checkersStationTop, checkersStationSquareAt(cell)[1]],
+      [(checkersStationSquare / 2), (checkersStationSquare / 2)],
+      contains(checkersDarkSquares, cell) ? look.dark : look.light
+    )
+  ),
+  map(
+    filter(range((8 * row), ((8 * row) + 8)), cell => contains(checkersDarkSquares, cell)),
+    cell => displayRing(
+      [checkersStationSquareAt(cell)[0], (checkersStationTop + 0.0004), checkersStationSquareAt(cell)[1]],
+      [((checkersStationSquare / 2) - 0.006), ((checkersStationSquare / 2) - 0.006)],
+      $"state.checkersStationRingInkOf{index}.{cell}",
+      0.008,
+      0.15
+    )
+  )
+)
+function checkersStationScore(index) = $"CREAM  {{state.checkersWins1.{index}}}        DRAWS  {{state.checkersDraws.{index}}}        RED  {{state.checkersWins2.{index}}}"
+
+// Station `index`'s board, `<id>-checkers`, in the station's own frame: a panel a row of squares and one a score strip,
+// all a millimetre over the glass.
+template checkersStationPrototype(station, index, look = checkersStationLook) {
+  prototype $"{station.id}-checkers" {
+    localMaterials: true
+    document {
+      name: $"{station.id}-checkers"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(range(0, 8), row => (look.glass with { paints: checkersStationRowPaints(index, row, look) })),
+        [
+          (look.glass with {
+            paints [
+              displayText(
+                [
+                  gameStationMid(checkersStationNearScore)[0]
+                  checkersStationTop
+                  gameStationMid(checkersStationNearScore)[1]
+                ],
+                gameStationHalfOf(checkersStationNearScore),
+                checkersStationScore(index),
+                look.score,
+                0.026
+              )
+            ]
+          })
+          (look.glass with {
+            paints [
+              displayText(
+                [
+                  gameStationMid(checkersStationFarScore)[0]
+                  checkersStationTop
+                  gameStationMid(checkersStationFarScore)[1]
+                ],
+                gameStationHalfOf(checkersStationFarScore),
+                checkersStationScore(index),
+                look.score,
+                0.026,
+                "center",
+                displayReadingFar
+              )
+            ]
+          })
+        ]
+      )
+      for row in range(0, 8) {
+        shape Box $"row-{row}" {
+          material: row
+          position [
+            gameStationBoardMid[0]
+            checkersStationLift
+            (checkersStationZ0 + (checkersStationSquare * (row + 0.5)))
+          ]
+          scale [(4 * checkersStationSquare), checkersStationSkin, (checkersStationSquare / 2)]
+        }
+      }
+      for (strip, s) in [checkersStationNearScore, checkersStationFarScore] {
+        shape Box $"score-{s}" {
+          material: 8 + s
+          position [gameStationMid(strip)[0], checkersStationLift, gameStationMid(strip)[1]]
+          scale [gameStationHalfOf(strip)[0], checkersStationSkin, gameStationHalfOf(strip)[1]]
+        }
+      }
+    }
+  }
+}
+
+// A man of side `side`, `checkersStationMan<side>`, and its crown, `checkersStationCrown<side>`: a turned disc with a
+// bevelled rim and a groove on its face; the crown is the same disc with an amber ring on top, so a king reads as two men
+// stacked under a mark.
+template checkersStationMan(id, look, crowned) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [
+        { color: look.body, roughness: 0.45, specular: 0.25 }
+        { color: look.rim, roughness: 0.5, specular: 0.2 }
+        { color: look.groove, roughness: 0.6, specular: 0.15 }
+        { color: checkersStationLook.crown, roughness: 0.35, specular: 0.4, emissive: 200 }
+      ]
+      shape Cylinder "disc" {
+        material: 0
+        position [0, (checkersStationManHeight / 2), 0]
+        scale [checkersStationManRadius, (checkersStationManHeight / 2), checkersStationManRadius]
+        chamfer: 0.003
+      }
+      shape Cylinder "rim" {
+        material: 1
+        position [0, (checkersStationManHeight / 2), 0]
+        scale [(checkersStationManRadius + 0.0015), 0.0035, (checkersStationManRadius + 0.0015)]
+      }
+      shape Cylinder "groove" {
+        material: 2
+        position [0, checkersStationManHeight, 0]
+        scale [(checkersStationManRadius * 0.62), 0.0012, (checkersStationManRadius * 0.62)]
+      }
+      if crowned {
+        shape Torus "crown" {
+          material: 3
+          position [0, (checkersStationManHeight + 0.002), 0]
+          scale [0.03, 0.03, 0.03]
+        }
+      }
+    }
+  }
+}
+
+// What every world standing checkers expands once in its prototypes: each side's man and crown, the blank its board
+// placement wears while it shows nothing, and the emblem the chooser turns.
+template checkersStationPrototypes() {
+  for side in [1, 2] {
+    checkersStationMan(id: $"checkersStationMan{side}", look: checkersStationLook.men[side - 1], crowned: false)
+    checkersStationMan(id: $"checkersStationCrown{side}", look: checkersStationLook.men[side - 1], crowned: true)
+  }
+  gameStationTokenBlank(id: "checkersStationBlank")
+  checkersStationEmblem()
+}
+
+// The hologram the station's chooser turns for checkers (`checkersEmblem`, game-station.puck's): a corner of the board,
+// four by four, with a cream man and a red king stacked two high on it, lying back as a flat emblem does.
+template checkersStationEmblem() {
+  prototype "checkersEmblem" {
+    document {
+      name: "checkersEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 16) {
+        if ((floor(k / 4) + (k % 4)) % 2) == 1 {
+          gameStationHoloBar(
+            name: $"square-{k}",
+            at: [(0.06 * ((k % 4) - 1.5)), (0.05 + (0.06 * floor(k / 4))), 0],
+            half: [0.028, 0.028, 0.004],
+            material: gameStationHoloBody
+          )
+        }
+      }
+      for (side, k) in [-1, 1] {
+        gameStationHoloBar(name: $"frame-across-{k}", at: [0, (0.14 + (side * 0.124)), 0], half: [0.13, 0.006, 0.008])
+        gameStationHoloBar(name: $"frame-down-{k}", at: [(side * 0.124), 0.14, 0], half: [0.006, 0.13, 0.008])
+      }
+      for disc in [
+        { name: "man", at [-0.03, 0.11], high: 0, material: gameStationHoloEdge }
+        { name: "king", at [0.03, 0.17], high: 0, material: gameStationHoloAccent }
+        { name: "crown", at [0.03, 0.17], high: 1, material: gameStationHoloAccent }
+      ] {
+        shape Cylinder $"disc-{disc.name}" {
+          material: disc.material
+          position: gameStationHoloAt([disc.at[0], disc.at[1], (-0.014 - (0.018 * disc.high))], gameStationHoloLie)
+          rotation: gameStationHoloTurn(rotate([1, 0, 0], 90), gameStationHoloLie)
+          scale [0.024, 0.007, 0.024]
+        }
+      }
+    }
+  }
+}
+
+// The men's looks and kit, once a world at its top level: each side's man and crown at full size, built and dissolved by
+// the holodeck's transition, and a kit that holds a body exactly where the rules pose it.
+template checkersStationSet() {
+  looks: map(
+    stillLooks(["checkersStationMan1", "checkersStationMan2", "checkersStationCrown1", "checkersStationCrown2"]),
+    look => look with { transition: holodeckTransition }
+  )
+  heldKit(name: "checkersStationPiece")
+}
+
+// The pool's rows, apart from every other game's.
+let checkersHoloRows = { live: "checkersLive", at: "checkersAt", shown: "checkersShown", since: "checkersSince" }
+// Station `station`'s 48 bodies: each piece's man, `<id>-checker<p>`, and its crown, `<id>-crown<p>`, spawning at the
+// board's middle just under the glass in the board placement's frame.
+function checkersStationBodies(station) = concat(
+  map(
+    range(0, 24),
+    p => {
+      id: $"{station.id}-checker{p}"
+      prototype: $"checkersStationMan{checkersSideOf(p)}"
+      look: $"checkersStationMan{checkersSideOf(p)}"
+      at [gameStationBoardMid[0], (gameStationSurface - 0.03), gameStationBoardMid[1]]
+    }
+  ),
+  map(
+    range(0, 24),
+    p => {
+      id: $"{station.id}-crown{p}"
+      prototype: $"checkersStationCrown{checkersSideOf(p)}"
+      look: $"checkersStationCrown{checkersSideOf(p)}"
+      at [gameStationBoardMid[0], (gameStationSurface - 0.03), gameStationBoardMid[1]]
+    }
+  )
+)
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (checkers' place in the
+// station's catalog), anchoring the station's square grid; and its men, a holodeck pool keyed by its place in the list.
+template checkersStationBoard(station, index, game) {
+  placement $"{station.id}-checkers" {
+    prototype: "checkersStationBlank"
+    board {
+      occupancy: $"checkersStationSquares{index}"
+      topology: $"checkersStationSquares{index}"
+    }
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: $"{station.id}-checkers"
+      }
+    ]
+  }
+  holodeckPool(
+    bodies: checkersStationBodies(station),
+    kit: "checkersStationPiece",
+    pool: $"{index}",
+    parent: $"{station.id}-checkers",
+    rows: checkersHoloRows
+  )
+}
+
+// What the world holds for the stations' checkers, inside its `state.world` block: the game's tables, one a station,
+// none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board
+// placement; each station's chair cursors and selections (keyed `near` and `far`) and status line's last code; each dark
+// square's ring code and ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; the pool's
+// rows; and the inks and lines every station's rules copy from.
+template checkersStationState(stations, look = checkersStationLook) {
+  let count = length(stations)
+
+  checkersState(count: count, pace: 30, playing: 0)
+  grid checkersStationSquares[count] dimensions(width: 8, depth: 8) cellSize(checkersStationSquare) band(0.12) origin(
+    checkersStationX0,
+    gameStationSurface,
+    checkersStationZ0
+  )
+  table checkersStationCursorOf[count] capacity(2) {
+    near = 19
+    far = 44
+  }
+  table checkersStationPickedOf[count] capacity(2) {
+    near = -1
+    far = -1
+  }
+  table checkersStationStatus capacity(count) = map(range(0, count), s => -1)
+  table checkersStationRingCodeOf[count] capacity(32) {
+    for cell in checkersDarkSquares {
+      $"{cell}" = checkersStationRings.rest
+    }
+  }
+  table checkersStationRingInkOf[count]: Text capacity(32) {
+    for cell in checkersDarkSquares {
+      $"{cell}" = look.rest
+    }
+  }
+  table checkersStationBodyOf[count] as s capacity(48) {
+    for p in range(0, 24) {
+      $"{stations[s].id}-checker{p}" = p
+      $"{stations[s].id}-crown{p}" = 24 + p
+    }
+  }
+  holodeckState(
+    bodies: flatMap(stations, station => checkersStationBodies(station)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: checkersHoloRows
+  )
+
+  // A dark square's number by its key, the inks keyed by ring code, and the status lines.
+  table checkersStationCellNo capacity(32) {
+    for cell in checkersDarkSquares {
+      $"{cell}" = cell
+    }
+  }
+  table checkersStationRingInks: Text capacity(5) = [look.rest, look.cursor, look.rival, look.picked, look.last]
+  table checkersStationLines: Text capacity(length(checkersStationLineTexts)) = checkersStationLineTexts
+}
+
+// A move through a station's mailbox (rules.puck's door): side `side` moves the man on `from` to `to`.
+rule template checkersStationAsk(side, from, to) {
+  checkersMark[$member] = side
+  checkersFrom[$member] = from
+  checkersTo[$member] = to
+  checkersRequest[$member] += 1
+}
+
+// The stations' checkers, one set for every station after `gameStationRules`: the station's table follows what it
+// shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules
+// (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its
+// king, and the glass. A chair's press is taken only while the station's mailbox is empty, so no request overwrites one
+// the door has not answered.
+template checkersStationRules(game) {
+  rule "checkers-station-follow" {
+    local shown = gameStationGame[$member] == game
+    when checkersTable[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    checkersTable[$member] = shown
+  }
+  rule "checkers-station-computers" {
+    local one = 1 - gameStationChairOf[$member].near
+    local two = 1 - gameStationChairOf[$member].far
+    when checkersComputer1[$member] != one or checkersComputer2[$member] != two
+    mode: Level
+    forEach: gameStationOf
+    checkersComputer1[$member] = one
+    checkersComputer2[$member] = two
+  }
+  rule "checkers-station-new" {
+    when gameStationGame[$member] == game and gameStationFresh($member)
+    mode: Level
+    forEach: gameStationOf
+    checkersAsk[$member] += 1
+  }
+
+  for chair in gameStationChairs {
+    let side = (chair.name == "near") ? 1 : 2
+
+    // A step moves the chair's cursor a square in its own frame; the step's grid is the board's own.
+    rule $"checkers-station-step-{chair.name}" {
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      when gameStationGame[$member] == game and (ahead or right)
+      mode: Level
+      forEach: gameStationOf
+      checkersStationCursorOf[$member][chair.name] = seatStepCellOn(
+        chair.side,
+        checkersStationCursorOf[$member][chair.name],
+        8,
+        8,
+        ahead,
+        right
+      )
+    }
+
+    // A pick: on a board square it moves the cursor there, with no pointer on the board it picks the cursor's square.
+    // On the chair's turn it selects one of its own men (any while none must jump again), or moves the selected man to
+    // the square; once the game is decided it starts the next.
+    rule $"checkers-station-pick-{chair.name}" {
+      local pointed = gameStationPointerOf[$member][chair.name]
+      local bx = gameStationCellX(pointed) - checkersStationX0
+      local bz = gameStationCellZ(pointed) - checkersStationZ0
+      local onBoard = (
+        pointed >= 0 and bx >= 0 and bx < 8 * checkersStationSquare and bz >= 0 and bz < 8 * checkersStationSquare
+      )
+      local cell = (
+        onBoard ? (8 * toInt(bz / checkersStationSquare) + toInt(bx / checkersStationSquare)) :
+        checkersStationCursorOf[$member][chair.name]
+      )
+      local held = checkersCellOf[$member][cell] ?? -1
+      local own = held >= 0 and checkersSide[held] == side
+      local picked = checkersStationPickedOf[$member][chair.name]
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
+        checkersRequest[$member] == checkersApplied[$member])
+      mode: Edge
+      forEach: gameStationOf
+      checkersStationCursorOf[$member][chair.name] = cell
+      if checkersWinner[$member] {
+        checkersAsk[$member] += 1
+      }
+      if checkersWinner[$member] == 0 and checkersTurn[$member] == side and own and checkersChain[$member] < 0 {
+        checkersStationPickedOf[$member][chair.name] = (picked == cell) ? -1 : cell
+      }
+      if checkersWinner[$member] == 0 and checkersTurn[$member] == side and not own and picked >= 0 {
+        checkersStationAsk(side: side, from: picked, to: cell)
+        checkersStationPickedOf[$member][chair.name] = -1
+      }
+    }
+
+    // While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the
+    // man moved, was taken, or the game was set out again) is let go.
+    rule $"checkers-station-keep-{chair.name}" {
+      local chained = (
+        (checkersChain[$member] >= 0 and checkersTurn[$member] == side) ?
+          (checkersPieceCellOf[$member][checkersChain[$member]] ?? -1) :
+        -1
+      )
+      local picked = checkersStationPickedOf[$member][chair.name]
+      local held = (picked >= 0) ? (checkersCellOf[$member][picked] ?? -1) : -1
+      local want = (
+        (chained >= 0) ? chained :
+        (((held >= 0) and (checkersSide[held] == side) and (checkersTurn[$member] == side)) ? picked : -1)
+      )
+      when gameStationGame[$member] == game and picked != want
+      mode: Level
+      forEach: gameStationOf
+      checkersStationPickedOf[$member][chair.name] = want
+    }
+  }
+
+  checkersGame()
+  checkersComputer()
+
+  // The holodeck: the station's pool stands while it shows checkers, one write; within it each man stands while its
+  // piece is on the board and each crown while its piece is a king, posed on the piece's square (a crown on its man)
+  // whenever that square is not the one it was last posed on in this showing.
+  rule "checkers-station-shown" {
+    local shown = gameStationGame[$member] == game
+    when checkersShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown, shownRow: checkersShown, since: checkersSince)
+  }
+  rule "checkers-station-holodeck" {
+    local body = checkersStationBodyOf[$member][$each]
+    local piece = body % 24
+    local want = (
+      (checkersPieceCellOf[$member][piece] ?? -1) >= 0 and (body < 24 or (checkersKingOf[$member][piece] ?? 0) == 1)
+    )
+    when checkersLive[$each] != want
+    mode: Level
+    forEach: checkersStationBodyOf
+    holodeckSet(live: want, liveRow: checkersLive, at: checkersAt)
+  }
+  rule "checkers-station-place" {
+    local body = checkersStationBodyOf[$member][$each]
+    local cell = checkersPieceCellOf[$member][body % 24] ?? -1
+    local posed = holodeckMark($member, cell, checkersSince)
+    when cell >= 0 and checkersAt[$each] != posed and holodeckStands(
+        $member,
+        checkersLive,
+        checkersAt,
+        checkersShown,
+        checkersSince
+      )
+    mode: Level
+    forEach: checkersStationBodyOf
+    if body < 24 {
+      poseCell(
+        key: `placement:$each`,
+        topology: checkersStationSquares[$member],
+        expression: cell,
+        offset: [0, 0.001, 0]
+      )
+    } else {
+      poseCell(
+        key: `placement:$each`,
+        topology: checkersStationSquares[$member],
+        expression: cell,
+        offset: [0, (0.001 + checkersStationManHeight), 0]
+      )
+    }
+    checkersAt[$each] = posed
+  }
+
+  // Each dark square's ring, written when what it shows changes: a selected man, then a seated chair's cursor (the near
+  // chair's first), then the last move's squares, and otherwise the bare glass.
+  rule "checkers-station-rings" {
+    local cell = checkersStationCellNo[$each]
+    local near = gameStationChairOf[$member].near != 0
+    local far = gameStationChairOf[$member].far != 0
+    local code = (
+      (gameStationGame[$member] != game) ? checkersStationRings.rest :
+      (
+        (
+          checkersStationPickedOf[$member].near == cell or checkersStationPickedOf[$member].far == cell
+        ) ? checkersStationRings.picked :
+        (
+          (near and checkersStationCursorOf[$member].near == cell) ? checkersStationRings.cursor :
+          (
+            (far and checkersStationCursorOf[$member].far == cell) ? checkersStationRings.rival :
+            (
+              (checkersLastFrom[$member] == cell or checkersLastTo[$member] == cell) ? checkersStationRings.last :
+              checkersStationRings.rest
+            )
+          )
+        )
+      )
+    )
+    when checkersStationRingCodeOf[$member][$each] != code
+    mode: Level
+    forEach: checkersStationRingCodeOf
+    checkersStationRingCodeOf[$member][$each] = code
+    setState(
+      state: checkersStationRingInkOf[$member],
+      key: $each,
+      fromState: checkersStationRingInks,
+      fromKey: checkersStationRingCodeOf[$member][$each]
+    )
+  }
+
+  // The status line while checkers is shown: the side to move, one that must jump again, or the game's end.
+  rule "checkers-station-status" {
+    local winner = checkersWinner[$member]
+    local code = (
+      (gameStationGame[$member] != game) ? -1 :
+      (
+        (winner == 0) ? ((checkersChain[$member] >= 0) ? (checkersTurn[$member] + 1) : (checkersTurn[$member] - 1)) :
+        (winner + 3)
+      )
+    )
+    when checkersStationStatus[$member] != code
+    mode: Level
+    forEach: gameStationOf
+    checkersStationStatus[$member] = code
+    if code >= 0 {
+      setState(
+        state: gameStationStatus,
+        key: $member,
+        fromState: checkersStationLines,
+        fromKey: checkersStationStatus[$member]
+      )
+    }
+  }
+}
+
+// The console's commands over every station: `checkers.move` moves a man for a side, `checkers.new` starts a game.
+function checkersCommands(stations) = [
+  {
+    name: "checkers.move"
+    help: "Moves a man in a game station's checkers on its side's turn: the station's number (0 for the world's first station), the side (1 cream at the near chair, 2 red at the far), and the squares from and to (row * 8 + column, row 0 nearest the near chair and column 0 at its right)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set checkersMark {station} {side}"
+      "world.state.cell.set checkersFrom {station} {from}"
+      "world.state.cell.set checkersTo {station} {to}"
+      "world.state.cell.set checkersRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "checkers.new"
+    help: "Starts a new game of checkers on a game station, cream moving first."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set checkersAsk {station} 1 add"
+    ]
+  }
+]

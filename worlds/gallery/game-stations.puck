@@ -4,10 +4,11 @@
 // one (../debug/labs/board-games.puck) and its stress mode twelve (../debug/labs/board-games-stress.puck), and the
 // isolated root one (../debug/game-station-root.puck). game-station.md says how to play and drive them.
 //
-// Every station is a game table that swaps games through its menu, the way a display station swaps shapes, and holds its
-// own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass as
-// real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards patience and Crazy Eights share,
-// ../standard/games/cards/station-deck.puck) and the station releases them when it shows another; Sudoku draws its board
+// Every station is a game table that swaps games through its chooser, the way a display station swaps shapes, and holds
+// its own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass
+// as real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards patience and Crazy Eights share,
+// ../standard/games/cards/station-deck.puck; checkers' men, ../standard/games/checkers/station.puck) and the station
+// releases them when it shows another; Sudoku draws its board
 // and pad on a board creation the station wears while it shows Sudoku (../standard/games/sudoku/station.puck), and Crazy
 // Eights deals its hidden hands as placements each reader is shown as it may read them
 // (../standard/games/cards/crazy-eights-station.puck). Every station plays one set of rules: each rule sweeps the
@@ -31,10 +32,11 @@ import "../standard/games/cards/station"
 import "../standard/games/cards/crazy-eights-station"
 import "../standard/games/sudoku/station"
 import "../standard/games/tictactoe/station"
+import "../standard/games/checkers/station"
 
-// The catalog, in the order the chooser browses it: chess, the two patience games, Sudoku, Crazy Eights and tic-tac-toe,
-// each a game of its own as the shape catalog lists each exhibit as its own row, with the line the chooser shows under
-// it and the hologram it turns.
+// The catalog, in the order the chooser browses it: chess, the two patience games, Sudoku, Crazy Eights, tic-tac-toe and
+// checkers, each a game of its own as the shape catalog lists each exhibit as its own row, with the line the chooser
+// shows under it and the hologram it turns.
 let gameStationCatalog = [
   { id: "chess", title: "CHESS", blurb: "TWO PLAYERS, OR TAKE ON THE COMPUTER", emblem: "chessEmblem" }
   { id: "klondike", title: "KLONDIKE", blurb: "BUILD EVERY SUIT FROM ACE TO KING", emblem: "klondikeEmblem" }
@@ -47,10 +49,12 @@ let gameStationCatalog = [
     emblem: "crazyEightsEmblem"
   }
   { id: "tictactoe", title: "TIC-TAC-TOE", blurb: "THREE IN A ROW WINS", emblem: "tictactoeEmblem" }
+  { id: "checkers", title: "CHECKERS", blurb: "JUMP TO CAPTURE - A JUMP MUST BE TAKEN", emblem: "checkersEmblem" }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4
 let gameStationTictactoe = 5
+let gameStationCheckers = 6
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
@@ -58,7 +62,8 @@ let chessGameSettleTicks = 9
 // A station's bodies at most: patience's cursor and held outlines, which stand always, and its largest token game's
 // bodies, Crazy Eights' 52 cards (the station's deck, ../standard/games/cards/station-deck.puck) with its stock and
 // cursor markers (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a
-// time (patience's 52 cards and chess's 32 pieces, ../standard/games/chess/station.puck, are fewer).
+// time (patience's 52 cards, chess's 32 pieces, ../standard/games/chess/station.puck, and checkers' 24 men with their 24
+// crowns are fewer).
 let gameStationBodies = 56
 let gameStationChessBodies = 32
 
@@ -67,13 +72,14 @@ let rootStation = { id: "station", at [0, -0.5, 0] }
 
 // The world's part of every station it stands, in one call at the world's top level: the stations' commands, the deck
 // and each station's cards and patience outlines, Crazy Eights' racks and markers, the chess pieces' looks and kit, each
-// station's table, chooser and hologram, chess board, piles' outlines and Sudoku and tic-tac-toe boards, its prototypes
+// station's table, chooser and hologram, chess board, piles' outlines, Sudoku, tic-tac-toe and checkers boards and
+// checkers' men, its prototypes
 // (its board panels holding chess's paints and Crazy Eights' score lines, each game's emblem) and its grids, every row
 // the stations' paints and rules read, each station's computer search, and the rules one set plays for every station:
 // the cards' showing, the patience games' and the patience layout's and Crazy Eights', then the chairs' presses first,
 // then chess (the judge reads the settled pieces, the doors and the play write the cells, and the holodeck stands the
 // bodies where the cells say), then patience's chair and status line, Sudoku's, Crazy Eights' seats, racks and status
-// line, and tic-tac-toe's. Each station boots choosing a game, or on the game `start` names (chess, where the stations
+// line, tic-tac-toe's and checkers'. Each station boots choosing a game, or on the game `start` names (chess, where the stations
 // play chess against themselves). Size the world's population for `gameStationBodies` per station.
 template gameStationSet(stations, autoplay = null, start = null) {
   let first = (start != null) ? start : ((autoplay != null) ? 0 : -1)
@@ -86,6 +92,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   }
   crazyEightsStationSet(stations: stations)
   chessStationSet(stations: stations)
+  checkersStationSet()
 
   placements {
     for (station, index) in stations {
@@ -94,6 +101,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       patienceStationSpots(station: station, index: index)
       sudokuStationBoard(station: station, index: index, game: gameStationSudoku)
       tictactoeStationBoard(station: station, index: index, game: gameStationTictactoe)
+      checkersStationBoard(station: station, index: index, game: gameStationCheckers)
     }
   }
 
@@ -111,12 +119,14 @@ template gameStationSet(stations, autoplay = null, start = null) {
       )
       sudokuStationPrototype(station: surface, index: index)
       tictactoeStationPrototype(station: surface, index: index)
+      checkersStationPrototype(station: surface, index: index)
     }
     gameStationPrototypes()
     chessStationPrototypes()
     patienceStationPrototypes()
     sudokuStationPrototypes()
     tictactoeStationPrototypes()
+    checkersStationPrototypes()
   }
 
   state {
@@ -138,6 +148,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       sudokuStationState(stations: stations)
       crazyEightsStationState(stations: stations)
       tictactoeStationState(stations: stations)
+      checkersStationState(stations: stations)
     }
   }
 
@@ -169,6 +180,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   sudokuStationRules(game: gameStationSudoku)
   crazyEightsStationRules(game: gameStationCrazyEights)
   tictactoeStationRules(game: gameStationTictactoe)
+  checkersStationRules(game: gameStationCheckers)
 }
 
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
@@ -259,5 +271,6 @@ function gameStationSetCommands(stations) = concat(
   patienceCommands(stations),
   sudokuCommands(stations),
   crazyEightsStationCommands(stations),
-  tictactoeCommands(stations)
+  tictactoeCommands(stations),
+  checkersCommands(stations)
 )

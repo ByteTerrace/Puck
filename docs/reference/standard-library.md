@@ -753,6 +753,51 @@ Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardS
 
 Values: `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceLineTexts`, `patienceFields`.
 
+## games/checkers/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `checkersToward(cell, d, reach)` | The square 'reach' steps from 'cell' along direction 'd', or -1 off the board. |
+| `checkersStartPiece(cell)` | The piece starting on each square, or -1. |
+| `checkersSideOf(piece)` | A piece's side, from its number. |
+| `checkersState(count, computers = [], pace = 30, playing = 1)` | Checkers' state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each table's board, pieces, kings and each piece's moves (the directions it can jump and step along, which the rules keep counted); the steps and jumps from every square along every direction and each piece's side, which every table shares; and whether the computer plays side 1 or side 2 at a table ('computers', the sides it plays everywhere) and the ticks it waits before it moves ('pace'). |
+| `checkersEnemy(piece, side)` | Whether the piece numbered 'piece' (-1 for none) is an enemy of side 'side'. |
+| `checkersMayGo(d, side, king)` | Whether a piece of side 'side', a king or not, may move along direction 'd'. |
+| `checkersCanJump(table, at, d, side)` | Whether the piece of side 'side' on square 'at' of table 'table' can jump along direction 'd': an enemy one step along it and the square beyond empty. |
+| `checkersCanStep(table, at, d)` | Whether the piece on square 'at' of table 'table' can step along direction 'd': the square one step along it empty. |
+| `checkersJumpers(table, side)` | How many of side 'side''s pieces on table 'table' can jump, as the tally keeps it, and how many can move at all. |
+| `checkersMovers(table, side)` |  |
+| `checkersGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `checkersExposed(table, at, to, side)` | What a move is worth to the computer, for a piece of side 'side' (a king or not) on table 'table' moving from the square 'at' to the square 'to': a capture most of all (captures are compulsory, so they are weighed only against one another), then crowning, then a step forward, a step less a heavy penalty where its landing square can be jumped at once, the square it leaves counting as empty. |
+| `checkersRises(to, side, king)` |  |
+| `checkersJumpWorth(to, side, king)` |  |
+| `checkersStepWorth(table, at, to, side, king)` |  |
+| `checkersThinks(table, side)` | Whether side 'side' may be choosing a move at the table under '$each' (or '$member', as 'table'): a computer playing it thinks while this holds. |
+| `checkersComputer()` | The computer's play at the sides 'checkersComputer1' and 'checkersComputer2' name, expanded at the world's top level after the game's rules. |
+
+Values: `checkersDirections`, `checkersDarkSquares`, `checkersStartSquares`, `checkersFields`, `checkersQuietDraw`.
+
+## games/checkers/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `checkersStationSquareAt(cell)` |  |
+| `checkersStationRowPaints(index, row, look)` | A row's paints on station 'index''s board: each square's fill, and each dark square's ring. |
+| `checkersStationScore(index)` |  |
+| `checkersStationPrototype(station, index, look = checkersStationLook)` | Station 'index''s board, '<id>-checkers', in the station's own frame: a panel a row of squares and one a score strip, all a millimetre over the glass. |
+| `checkersStationMan(id, look, crowned)` | A man of side 'side', 'checkersStationMan<side>', and its crown, 'checkersStationCrown<side>': a turned disc with a bevelled rim and a groove on its face; the crown is the same disc with an amber ring on top, so a king reads as two men stacked under a mark. |
+| `checkersStationPrototypes()` | What every world standing checkers expands once in its prototypes: each side's man and crown, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `checkersStationEmblem()` | The hologram the station's chooser turns for checkers ('checkersEmblem', game-station.puck's): a corner of the board, four by four, with a cream man and a red king stacked two high on it, lying back as a flat emblem does. |
+| `checkersStationSet()` | The men's looks and kit, once a world at its top level: each side's man and crown at full size, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `checkersStationBodies(station)` | Station 'station''s 48 bodies: each piece's man, '<id>-checker<p>', and its crown, '<id>-crown<p>', spawning at the board's middle just under the glass in the board placement's frame. |
+| `checkersStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (checkers' place in the station's catalog), anchoring the station's square grid; and its men, a holodeck pool keyed by its place in the list. |
+| `checkersStationState(stations, look = checkersStationLook)` | What the world holds for the stations' checkers, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board placement; each station's chair cursors and selections (keyed 'near' and 'far') and status line's last code; each dark square's ring code and ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; the pool's rows; and the inks and lines every station's rules copy from. |
+| `checkersStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the man on 'from' to 'to'. |
+| `checkersStationRules(game)` | The stations' checkers, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its king, and the glass. |
+| `checkersCommands(stations)` | The console's commands over every station: 'checkers.move' moves a man for a side, 'checkers.new' starts a game. |
+
+Values: `checkersStationSquare`, `checkersStationX0`, `checkersStationZ0`, `checkersStationSkin`, `checkersStationLift`, `checkersStationTop`, `checkersStationNearScore`, `checkersStationFarScore`, `checkersStationManRadius`, `checkersStationManHeight`, `checkersStationLook`, `checkersStationRings`, `checkersStationLineTexts`, `checkersHoloRows`.
+
 ## games/chess/pieces.puck
 
 | Declaration | What it does |

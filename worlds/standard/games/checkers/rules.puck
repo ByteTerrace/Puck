@@ -1,0 +1,393 @@
+// Checkers (English draughts), as rules over an 8x8 board: two sides of twelve men on the dark squares, each moving a man
+// one square diagonally forward or a king one square diagonally either way, capturing by jumping an enemy piece to the
+// empty square beyond. A capture is compulsory: while a side can jump, it may not step. A piece that jumps and can jump
+// again from where it lands must jump again in the same turn, and a man reaching the far row is crowned, which ends its
+// turn. A side with no move left loses; forty moves each with no capture and no man moving is a draw. A module library
+// needing nothing else: a world plays it as cells alone, or on a game station's glass (station.puck).
+//
+//   import "../standard/games/checkers/rules"
+//   state { world { checkersState(count: n) } }
+//   checkersGame()
+//   checkersComputer()                                   // the computer at the sides it plays; optional
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: checkersTable`, keyed 0, 1, ... by
+// table) or every table's pieces (`forEach: checkersPieceCellOf`), each table's board and pieces its member of a family,
+// so a move at one table wakes and costs that table alone.
+//
+// A square is keyed row * 8 + column, row 0 nearest side 1 and column 0 at that side's right; the dark squares, the
+// ones played on, are those whose row and column add to an odd number, so each side has a dark square at its left
+// corner. Side 1 moves up the rows and side 2 down them, side 1 first. Pieces are numbered: 0 to 11 are side 1's, 12 to
+// 23 side 2's, each on its own square at the start (`checkersStartSquares`). A table keeps both views of the board, the
+// piece on each square (`checkersCellOf`, -1 for none) and the square of each piece (`checkersPieceCellOf`, -1 once
+// captured), and which pieces are kings (`checkersKingOf`); every move writes both views together.
+//
+// A table is played through its mailbox: a request names the side moving (`mark`), the square a piece moves `from` and
+// the square it moves `to`, and bumps `request`; the door answers `applied` and `result` (1 played, -1 refused). A move is
+// refused once the game is decided, out of turn, while a jump is being settled, by a piece not the mover's, along a
+// direction the piece may not take, onto an occupied square, as a step while the side can jump, or by any piece but the
+// one that must jump again. Bumping `ask` starts a new game. `checkersWinner` is 0 while the game goes on, the side that
+// won, or 3 a draw; each table counts each side's wins and the draws.
+
+// The four diagonal directions, a row step and a column step each: 0 and 1 up the rows (side 1's forward), 2 and 3 down
+// them (side 2's). Direction d's opposite is 3 - d.
+let checkersDirections = [[1, 1], [1, -1], [-1, 1], [-1, -1]]
+// The square `reach` steps from `cell` along direction `d`, or -1 off the board.
+function checkersToward(cell, d, reach) = ((((floor(cell / 8) + (checkersDirections[d][0] * reach)) >= 0) and
+  ((floor(cell / 8) + (checkersDirections[d][0] * reach)) < 8) and
+  (((cell % 8) + (checkersDirections[d][1] * reach)) >= 0) and
+  (((cell % 8) + (checkersDirections[d][1] * reach)) < 8)) ? ((cell + (8 * checkersDirections[d][0] * reach)) +
+  (checkersDirections[d][1] * reach)) : -1)
+// The dark squares, and each piece's starting square: side 1's twelve on the three nearest rows, side 2's on the three
+// farthest.
+let checkersDarkSquares = filter(range(0, 64), cell => (((floor(cell / 8) + (cell % 8)) % 2) == 1))
+let checkersStartSquares = concat(
+  filter(checkersDarkSquares, cell => (cell < 24)),
+  filter(checkersDarkSquares, cell => (cell >= 40))
+)
+// The piece starting on each square, or -1.
+function checkersStartPiece(cell) = first(range(0, 24), p => (checkersStartSquares[p] == cell), p => p, -1)
+// A piece's side, from its number.
+function checkersSideOf(piece) = ((piece < 12) ? 1 : 2)
+
+// Each table's mailbox, door and game, one row a field keyed by table, with the value a table starts at.
+let checkersFields = [
+  { name: "Request", value: 0 }
+  { name: "Applied", value: 0 }
+  { name: "Mark", value: 0 }
+  { name: "From", value: -1 }
+  { name: "To", value: -1 }
+  { name: "Result", value: 0 }
+  { name: "Ask", value: 0 }
+  { name: "Answered", value: 0 }
+  { name: "Turn", value: 1 }
+  { name: "Chain", value: -1 }
+  { name: "Pending", value: -1 }
+  { name: "Winner", value: 0 }
+  { name: "Moves", value: 0 }
+  { name: "Quiet", value: 0 }
+  { name: "LastFrom", value: -1 }
+  { name: "LastTo", value: -1 }
+  { name: "Games", value: 0 }
+  { name: "Wins1", value: 0 }
+  { name: "Wins2", value: 0 }
+  { name: "Draws", value: 0 }
+  { name: "Clearing", value: 0 }
+  { name: "Clock", value: 0 }
+  { name: "Jumpers1", value: 0 }
+  { name: "Jumpers2", value: 0 }
+  { name: "Phase", value: 5 }
+  { name: "Best", value: -1 }
+  { name: "Choice", value: -1 }
+]
+// The moves each side makes with no capture and no man moving that end a game drawn.
+let checkersQuietDraw = 80
+
+// Checkers' state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
+// unless `playing` is 0; each table's state as one row a field; each table's board, pieces, kings and each piece's moves
+// (the directions it can jump and step along, which the rules keep counted); the steps and jumps from every square along
+// every direction and each piece's side, which every table shares; and whether the computer plays side 1 or side 2 at a
+// table (`computers`, the sides it plays everywhere) and the ticks it waits before it moves (`pace`).
+template checkersState(count, computers = [], pace = 30, playing = 1) {
+  table checkersTable capacity(count) = map(range(0, count), t => playing)
+  for field in checkersFields {
+    table $"checkers{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  table checkersComputer1 capacity(count) = map(range(0, count), t => contains(computers, 1) ? 1 : 0)
+  table checkersComputer2 capacity(count) = map(range(0, count), t => contains(computers, 2) ? 1 : 0)
+  table checkersPace capacity(count) = map(range(0, count), t => pace)
+
+  table checkersCellOf[count] capacity(64) = map(range(0, 64), cell => checkersStartPiece(cell))
+  table checkersPieceCellOf[count] capacity(24) = checkersStartSquares
+  table checkersKingOf[count] capacity(24) = map(range(0, 24), p => 0)
+  table checkersJumpsOf[count] capacity(24) = map(range(0, 24), p => 0)
+  table checkersStepsOf[count] capacity(24) = map(range(0, 24), p => (((p >= 8) and (p < 16)) ? 1 : 0))
+
+  // Keyed by square * 4 + direction: the square one step along it and the square a jump lands on, or -1.
+  table checkersStepTo capacity(256) = map(range(0, 256), k => checkersToward(floor(k / 4), (k % 4), 1))
+  table checkersJumpTo capacity(256) = map(range(0, 256), k => checkersToward(floor(k / 4), (k % 4), 2))
+  table checkersSide capacity(24) = map(range(0, 24), p => checkersSideOf(p))
+  table checkersStartAt capacity(64) = map(range(0, 64), cell => checkersStartPiece(cell))
+  table checkersStartCell capacity(24) = checkersStartSquares
+  table checkersPieceNo capacity(24) = range(0, 24)
+}
+
+// Whether the piece numbered `piece` (-1 for none) is an enemy of side `side`.
+function checkersEnemy(piece, side) = ((piece >= 0) and ((checkersSide[piece] ?? side) != side))
+// Whether a piece of side `side`, a king or not, may move along direction `d`.
+function checkersMayGo(d, side, king) = ((king == 1) or ((side == 1) ? (d < 2) : (d >= 2)))
+// Whether the piece of side `side` on square `at` of table `table` can jump along direction `d`: an enemy one step along
+// it and the square beyond empty.
+function checkersCanJump(table, at, d, side) = (((checkersJumpTo[at * 4 + d] ?? -1) >= 0) and
+  ((checkersCellOf[table][checkersJumpTo[at * 4 + d]] ?? 0) == -1) and
+  checkersEnemy(checkersCellOf[table][checkersStepTo[at * 4 + d]] ?? -1, side))
+// Whether the piece on square `at` of table `table` can step along direction `d`: the square one step along it empty.
+function checkersCanStep(table, at, d) = (((checkersStepTo[at * 4 + d] ?? -1) >= 0) and
+  ((checkersCellOf[table][checkersStepTo[at * 4 + d]] ?? 0) == -1))
+// How many of side `side`'s pieces on table `table` can jump, as the tally keeps it, and how many can move at all.
+function checkersJumpers(table, side) = ((side == 1) ? checkersJumpers1[table] : checkersJumpers2[table])
+function checkersMovers(table, side) = count(
+  range(0, 24),
+  p => ((checkersSideOf(p) == side) and ((checkersJumpsOf[table][p] + checkersStepsOf[table][p]) > 0))
+)
+
+// The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what
+// the rules before it wrote this tick.
+template checkersGame() {
+  // A new game asked for: the board is set out again in the same tick, side 1 to move.
+  rule "checkers-new" {
+    forEach: checkersTable
+    when checkersTable[$each] == 1 and checkersAsk[$each] != checkersAnswered[$each]
+    checkersAnswered[$each] = checkersAsk[$each]
+    checkersClearing[$each] = 1
+  }
+  rule "checkers-set-squares" {
+    forEach: checkersCellOf
+    when checkersClearing[$member] == 1 and checkersCellOf[$member][$each] != checkersStartAt[$each]
+    checkersCellOf[$member][$each] = checkersStartAt[$each]
+  }
+  rule "checkers-set-pieces" {
+    forEach: checkersPieceCellOf
+    when checkersClearing[$member] == 1 and (checkersPieceCellOf[$member][$each] != checkersStartCell[$each] or
+        checkersKingOf[$member][$each])
+    checkersPieceCellOf[$member][$each] = checkersStartCell[$each]
+    checkersKingOf[$member][$each] = 0
+  }
+  rule "checkers-set" {
+    forEach: checkersTable
+    when checkersClearing[$each] == 1
+    checkersClearing[$each] = 0
+    checkersTurn[$each] = 1
+    checkersChain[$each] = -1
+    checkersPending[$each] = -1
+    checkersWinner[$each] = 0
+    checkersMoves[$each] = 0
+    checkersQuiet[$each] = 0
+    checkersLastFrom[$each] = -1
+    checkersLastTo[$each] = -1
+    checkersClock[$each] = 0
+    checkersPhase[$each] = 5
+    checkersChoice[$each] = -1
+    checkersGames[$each] += 1
+  }
+
+  // The door: a legal move takes the piece from its square to the new one, removes the piece it jumped, crowns a man
+  // reaching the far row, and either passes the turn or, after a jump that does not crown, leaves the jumping piece to be
+  // judged for another jump (`checkersPending`).
+  rule "checkers-move" {
+    forEach: checkersTable
+    local from = checkersFrom[$each]
+    local to = checkersTo[$each]
+    local piece = checkersCellOf[$each][from] ?? -1
+    local side = (piece >= 0) ? (checkersSide[piece] ?? 0) : 0
+    local king = (piece >= 0) ? (checkersKingOf[$each][piece] ?? 0) : 0
+    local jumped = first(range(0, 4), d => ((checkersJumpTo[from * 4 + d] ?? -2) == to), d => d, -1)
+    local stepped = first(range(0, 4), d => ((checkersStepTo[from * 4 + d] ?? -2) == to), d => d, -1)
+    local way = (jumped >= 0) ? jumped : stepped
+    local over = (jumped >= 0) ? (checkersStepTo[from * 4 + jumped] ?? -1) : -1
+    local taken = (over >= 0) ? (checkersCellOf[$each][over] ?? -1) : -1
+    local capture = jumped >= 0 and checkersEnemy(taken, side)
+    local crowned = king == 0 and ((side == 1) ? (to >= 56) : (to < 8))
+    local legal = (
+      checkersWinner[$each] == 0 and
+      checkersPending[$each] < 0 and
+      checkersMark[$each] == checkersTurn[$each] and
+      side == checkersMark[$each] and
+      way >= 0 and
+      checkersMayGo(way, side, king) and
+      (checkersCellOf[$each][to] ?? 0) == -1 and
+      (checkersChain[$each] < 0 or checkersChain[$each] == piece) and
+      (capture or (jumped < 0 and checkersChain[$each] < 0 and checkersJumpers($each, side) == 0))
+    )
+    when checkersTable[$each] == 1 and checkersRequest[$each] != checkersApplied[$each]
+    if legal {
+      checkersCellOf[$each][from] = -1
+      checkersCellOf[$each][to] = piece
+      checkersPieceCellOf[$each][piece] = to
+      if capture {
+        checkersCellOf[$each][over] = -1
+        checkersPieceCellOf[$each][taken] = -1
+      }
+      if crowned {
+        checkersKingOf[$each][piece] = 1
+      }
+      checkersMoves[$each] += 1
+      checkersQuiet[$each] = (capture or king == 0) ? 0 : (checkersQuiet[$each] + 1)
+      checkersLastFrom[$each] = from
+      checkersLastTo[$each] = to
+      checkersClock[$each] = 0
+      if capture and not crowned {
+        checkersPending[$each] = piece
+      } else {
+        checkersTurn[$each] = 3 - checkersTurn[$each]
+        checkersChain[$each] = -1
+      }
+    }
+    checkersApplied[$each] = checkersRequest[$each]
+    checkersResult[$each] = legal ? 1 : -1
+  }
+
+  // Each piece's moves, counted again whenever the board changes: the directions it may take along which it can jump,
+  // and along which it can step; none once it is captured.
+  rule "checkers-reach" {
+    forEach: checkersPieceCellOf
+    local at = checkersPieceCellOf[$member][$each]
+    local side = checkersSide[$each]
+    local king = checkersKingOf[$member][$each]
+    local jumps = (
+      (at < 0) ? 0 : count(range(0, 4), d => (checkersMayGo(d, side, king) and checkersCanJump($member, at, d, side)))
+    )
+    local steps = (
+      (at < 0) ? 0 : count(range(0, 4), d => (checkersMayGo(d, side, king) and checkersCanStep($member, at, d)))
+    )
+    when checkersJumpsOf[$member][$each] != jumps or checkersStepsOf[$member][$each] != steps
+    checkersJumpsOf[$member][$each] = jumps
+    checkersStepsOf[$member][$each] = steps
+  }
+
+  // How many of each side's pieces can jump, tallied again whenever a piece's moves change: the door and the computer
+  // read it, so neither folds over every piece.
+  rule "checkers-tally" {
+    forEach: checkersTable
+    local one = count(range(0, 12), p => (checkersJumpsOf[$each][p] > 0))
+    local two = count(range(12, 24), p => (checkersJumpsOf[$each][p] > 0))
+    when checkersJumpers1[$each] != one or checkersJumpers2[$each] != two
+    checkersJumpers1[$each] = one
+    checkersJumpers2[$each] = two
+  }
+
+  // A piece that has just jumped jumps again while it can, its side keeping the turn; otherwise the turn passes.
+  rule "checkers-chain" {
+    forEach: checkersTable
+    local piece = checkersPending[$each]
+    when piece >= 0
+    if (checkersJumpsOf[$each][piece] ?? 0) > 0 {
+      checkersChain[$each] = piece
+    } else {
+      checkersChain[$each] = -1
+      checkersTurn[$each] = 3 - checkersTurn[$each]
+    }
+    checkersPending[$each] = -1
+  }
+
+  // The side to move with no move left loses; a long run of quiet moves is a draw.
+  rule "checkers-won" {
+    forEach: checkersTable
+    local stuck = checkersMovers($each, checkersTurn[$each]) == 0
+    when (checkersTable[$each] == 1 and
+      checkersWinner[$each] == 0 and
+      checkersPending[$each] < 0 and
+      checkersClearing[$each] == 0 and
+      (stuck or checkersQuiet[$each] >= checkersQuietDraw))
+    if stuck {
+      checkersWinner[$each] = 3 - checkersTurn[$each]
+      checkersWins1[$each] += (checkersTurn[$each] == 2)
+      checkersWins2[$each] += (checkersTurn[$each] == 1)
+    } else {
+      checkersWinner[$each] = 3
+      checkersDraws[$each] += 1
+    }
+  }
+
+  rule "checkers-clock" {
+    forEach: checkersTable
+    when checkersTable[$each] == 1 and checkersClock[$each] < checkersPace[$each]
+    checkersClock[$each] += 1
+  }
+}
+
+// What a move is worth to the computer, for a piece of side `side` (a king or not) on table `table` moving from the
+// square `at` to the square `to`: a capture most of all (captures are compulsory, so they are weighed only against one
+// another), then crowning, then a step forward, a step less a heavy penalty where its landing square can be jumped at
+// once, the square it leaves counting as empty. Every legal move is worth more than nothing, so a side whose every move
+// is exposed still moves.
+function checkersExposed(table, at, to, side) = any(
+  range(0, 4),
+  e => (checkersEnemy(checkersCellOf[table][checkersStepTo[to * 4 + e] ?? -1] ?? -1, side) and checkersMayGo(
+    3 - e,
+    checkersSideOf(checkersCellOf[table][checkersStepTo[to * 4 + e] ?? -1] ?? 0),
+    checkersKingOf[table][checkersCellOf[table][checkersStepTo[to * 4 + e] ?? -1] ?? -1] ?? 0
+  ) and ((checkersStepTo[to * 4 + 3 - e] ?? -1) >= 0) and (((checkersCellOf[table][checkersStepTo[to * 4 + 3 - e]] ??
+    0) ==
+    -1) or
+    (checkersStepTo[to * 4 + 3 - e] == at)))
+)
+function checkersRises(to, side, king) = ((((king == 0) and ((side == 1) ? (to >= 56) : (to < 8))) ? 300 : 0) +
+  ((king == 0) ? ((side == 1) ? floor(to / 8) : (7 - floor(to / 8))) * 4 : 0))
+function checkersJumpWorth(to, side, king) = (2000 + checkersRises(to, side, king))
+function checkersStepWorth(table, at, to, side, king) = ((500 + checkersRises(to, side, king)) -
+  (checkersExposed(table, at, to, side) ? 400 : 0))
+// Whether side `side` may be choosing a move at the table under `$each` (or `$member`, as `table`): a computer playing
+// it thinks while this holds.
+function checkersThinks(table, side) = (checkersTable[table] == 1 and
+  checkersWinner[table] == 0 and
+  checkersPending[table] < 0 and
+  checkersTurn[table] == side and
+  checkersClock[table] >= checkersPace[table] and
+  checkersRequest[table] == checkersApplied[table])
+
+// The computer's play at the sides `checkersComputer1` and `checkersComputer2` name, expanded at the world's top level
+// after the game's rules. Once the table's pace has passed on its turn, it weighs every move of each of its pieces (only
+// jumps while it can jump, and only the jumping piece's while a jump goes on) and plays the one worth most, the lowest
+// numbered piece on a tie, through the table's mailbox as a player does. It weighs one direction a tick
+// (`checkersPhase` 0 to 3, then 4 to play and 5 at rest), so a tick weighs at most two moves a piece. A move's worth is
+// packed with its direction and whether it jumps: worth * 8 + direction * 2 + jump.
+template checkersComputer() {
+  for side in [1, 2] {
+    rule $"checkers-computer-reset-{side}" {
+      forEach: checkersTable
+      when $"checkersComputer{side}"[$each] == 1 and checkersThinks($each, side) and checkersPhase[$each] == 5
+      checkersPhase[$each] = 0
+      checkersBest[$each] = -1
+      checkersChoice[$each] = -1
+    }
+    rule $"checkers-computer-weigh-{side}" {
+      forEach: checkersPieceCellOf
+      local at = checkersPieceCellOf[$member][$each]
+      local king = checkersKingOf[$member][$each]
+      local d = checkersPhase[$member]
+      local jumpTo = checkersJumpTo[at * 4 + d] ?? 0
+      local stepTo = checkersStepTo[at * 4 + d] ?? 0
+      local worth = (
+        (checkersMayGo(d, side, king) and checkersCanJump($member, at, d, side)) ?
+          ((checkersJumpWorth(jumpTo, side, king) * 8) + (d * 2) + 1) :
+        (
+          (checkersMayGo(d, side, king) and $"checkersJumpers{side}"[$member] == 0 and checkersCanStep($member, at, d)) ?
+            ((checkersStepWorth($member, at, stepTo, side, king) * 8) + (d * 2)) :
+          -1
+        )
+      )
+      when ($"checkersComputer{side}"[$member] == 1 and
+        checkersThinks($member, side) and
+        d < 4 and
+        checkersSide[$each] == side and
+        at >= 0 and
+        (checkersChain[$member] < 0 or checkersChain[$member] == checkersPieceNo[$each]) and
+        worth > checkersBest[$member])
+      checkersBest[$member] = worth
+      checkersChoice[$member] = (checkersPieceNo[$each] * 8) + (worth % 8)
+    }
+    rule $"checkers-computer-turn-{side}" {
+      forEach: checkersTable
+      when $"checkersComputer{side}"[$each] == 1 and checkersThinks($each, side) and checkersPhase[$each] < 4
+      checkersPhase[$each] += 1
+    }
+    rule $"checkers-computer-move-{side}" {
+      forEach: checkersTable
+      local piece = (checkersChoice[$each] - (checkersChoice[$each] % 8)) / 8
+      local way = ((checkersChoice[$each] % 8) - (checkersChoice[$each] % 2)) / 2
+      local from = checkersPieceCellOf[$each][piece] ?? -1
+      when $"checkersComputer{side}"[$each] == 1 and checkersThinks($each, side) and checkersPhase[$each] == 4
+      if checkersChoice[$each] >= 0 {
+        checkersMark[$each] = side
+        checkersFrom[$each] = from
+        checkersTo[$each] = (
+          ((checkersChoice[$each] % 2) == 1) ? (checkersJumpTo[from * 4 + way] ?? -1) :
+          (checkersStepTo[from * 4 + way] ?? -1)
+        )
+        checkersRequest[$each] += 1
+      }
+      checkersChoice[$each] = -1
+      checkersPhase[$each] = 5
+    }
+  }
+}

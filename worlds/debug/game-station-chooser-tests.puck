@@ -3,7 +3,7 @@
 // hologram showing the catalog's first game. A finger is laid on the glass as a world ray straight down (`source.contact`,
 // a touch unless named), the glass at y = 0.95 with the station's frame on the world's: the near strip's buttons at
 // z = -0.7 (‹ and GAMES at x = 0.7, PLAY at 0, › and NEW GAME at -0.7), the far strip's at z = 0.74 (mirrored), the
-// projector's ring at (0, 0.04) and pip i of the six at x = -0.225 sin(60 i), z = 0.04 - 0.225 cos(60 i).
+// projector's ring at (0, 0.04) and pip i of the seven at x = -0.225 sin(360 i / 7), z = 0.04 - 0.225 cos(360 i / 7).
 
 schema: "puck.world.definition.v1"
 documentId: "game-station-chooser-tests"
@@ -56,8 +56,8 @@ test "a finger on ‹ wraps to the last game" {
     ticks 3
   }
   expect {
-    gameStationBrowse[0] == 5
-    gameStationTitle[0] == "TIC-TAC-TOE"
+    gameStationBrowse[0] == 6
+    gameStationTitle[0] == "CHECKERS"
   }
 }
 
@@ -101,9 +101,9 @@ test "a tap on a pip browses to its game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down 0 3 0.265 0 -1 0
+    seat1: source.contact 1 down -0.0976 3 0.2427 0 -1 0
     ticks 2
-    seat1: source.contact 1 up 0 3 0.265 0 -1 0
+    seat1: source.contact 1 up -0.0976 3 0.2427 0 -1 0
     ticks 3
   }
   expect {
@@ -190,16 +190,22 @@ test "the pick button and the pointer press the same buttons" {
   }
 }
 
-// The way the Crazy Eights disclosure fixture (crazy-eights-disclosure.puck) chooses its game: its pip, then PLAY.
-test "the pointer picks a pip and then PLAY" {
+// The way the Crazy Eights disclosure fixture (crazy-eights-disclosure.puck) chooses its game: › four times, then PLAY.
+test "the pointer browses with › and then PLAY" {
   when {
     seat1: body.press interact
     ticks 5
     seat1: source.pointer.direction 0 -1 0
-    seat1: source.pointer.origin 0.195 3 0.1525
+    seat1: source.pointer.origin -0.7 3 -0.7
     ticks 4
     seat1: body.press confirm
-    ticks 10
+    ticks 8
+    seat1: body.press confirm
+    ticks 8
+    seat1: body.press confirm
+    ticks 8
+    seat1: body.press confirm
+    ticks 8
     seat1: source.pointer.origin 0 3 -0.7
     ticks 4
     seat1: body.press confirm

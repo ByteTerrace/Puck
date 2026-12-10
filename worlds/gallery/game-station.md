@@ -16,7 +16,7 @@ pieces and cards its games stand on it.
 
 - **Every station is a game table with its own games.** A station swaps games
   through its chooser (chess, Klondike, FreeCell, Sudoku, Crazy Eights,
-  tic-tac-toe) and keeps its own state for each game it can show, so swapping
+  tic-tac-toe, checkers) and keeps its own state for each game it can show, so swapping
   games or playing at one station never touches another. The gallery is planned
   to hold twelve, as it holds twelve display stations.
 - **Choosing a game is a holotable, simple and intuitive above all.** The game
@@ -26,7 +26,7 @@ pieces and cards its games stand on it.
   finger plays every game and works every button, the same way a mouse does.
 - **The board is a holodeck.** When a game that uses tokens is shown, the board
   materializes that game's tokens as real bodies (the standard chess set's
-  pieces, the deck's cards) and releases them when the game changes or ends.
+  pieces, the deck's cards, checkers' men) and releases them when the game changes or ends.
   Players pick pieces up, set them down and knock them over, and the game is
   judged from where they settle. The station is the one place chess is played;
   the old physical chess table is retired, and the single-purpose game displays
@@ -102,10 +102,12 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   play, holodeck and glass, which sweep the stations (`forEach: gameStationOf`,
   one cell a station) or every station's pieces (`forEach: chessPieceCodeOf`,
   the piece bound to `$each` and the station to `$member`); and the rules
-  that read the chairs (`patienceStationRules`, Sudoku's, `crazyEightsStationRules`
-  and `tictactoeStationRules`, over tic-tac-toe's own rules,
-  [`../standard/games/tictactoe/rules.puck`](../standard/games/tictactoe/rules.puck)).
-- **Each station's computer** is a search job of its own, `chessAI-<id>`, over
+  that read the chairs (`patienceStationRules`, Sudoku's, `crazyEightsStationRules`,
+  `tictactoeStationRules` and `checkersStationRules`, over tic-tac-toe's and
+  checkers' own rules,
+  [`../standard/games/tictactoe/rules.puck`](../standard/games/tictactoe/rules.puck) and
+  [`../standard/games/checkers/rules.puck`](../standard/games/checkers/rules.puck)).
+- **Each station's chess computer** is a search job of its own, `chessAI-<id>`, over
   its own game's rows: its judge evaluates every rule for its own station's
   bindings alone (the job's `member`), and a row only another station's bindings
   read is no input of the job, so a move at one station never restarts
@@ -147,7 +149,8 @@ Worlds that stand stations:
   [`klondike-tests.puck`](../debug/klondike-tests.puck),
   [`freecell-tests.puck`](../debug/freecell-tests.puck),
   [`game-station-chooser-tests.puck`](../debug/game-station-chooser-tests.puck),
-  [`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck)) stand
+  [`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck),
+  [`checkers-station-tests.puck`](../debug/checkers-station-tests.puck)) stand
   stations of their own on `gameStationRoom`, the root's small room, which boots
   them choosing unless a test world names a game to `start` on.
 
@@ -166,8 +169,9 @@ over the whole glass, worn while the station shows no game:
 
 Each game's station module hands over its emblem with its prototypes: chess a
 rook, Klondike a cascade of cards, FreeCell four free cells over a card, Sudoku a
-box of nine tiles, Crazy Eights a fan of cards carrying an 8, and tic-tac-toe
-its grid with X and O. A standing figure turns upright; a flat arrangement lies
+box of nine tiles, Crazy Eights a fan of cards carrying an 8, tic-tac-toe its
+grid with X and O, and checkers a corner of the board with a man and a king on
+it. A standing figure turns upright; a flat arrangement lies
 nearly flat, so the seated players, who look down on it steeply, read its face.
 
 While a game is shown, each chair's edge holds GAMES at the player's left, NEW
@@ -209,6 +213,14 @@ text's `anchor` (`capMiddle`), never by hand offsets.
   ([`../standard/games/tictactoe/station.puck`](../standard/games/tictactoe/station.puck)).
   The near chair plays X and the far chair O; a seated chair's cursor lights its
   cell, a won line lights amber, and a score line runs along each chair's edge.
+- **Checkers** draws 15 cm squares centred on the board area, a creation of its
+  own the station wears while it shows the game, and while checkers is shown its
+  men stand on the dark squares as bodies the rules pose
+  ([`../standard/games/checkers/station.puck`](../standard/games/checkers/station.puck)):
+  cream at the near chair, red at the far. A king is two men stacked, its crown a
+  second disc ringed in amber. Each dark square's ring lights for a chair's
+  cursor (cyan near, pink far), a selected man (amber) and the last move's two
+  squares (terracotta), and a score line runs along each chair's edge.
 
 ## Playing at a station
 
@@ -277,11 +289,20 @@ step the cursor with the keys and pick. Once a game is won or drawn, a pick
 anywhere on the board starts the next, and the mark that did not start the last
 moves first.
 
+In checkers, the near chair plays cream, which moves first, and the far chair
+red; the computer plays a side whose chair stands empty. On your turn tap one of
+your men to select it and then the square to move it to, or drag it there; tap
+it again to let it go. A capture is compulsory, so while you can jump only a jump
+is taken, and a man that can jump again stays selected until it has. A man
+reaching the far row is crowned and may then move backward. You lose with no move
+left; forty moves each with no capture and no man moving is a draw. Once a game
+is decided a pick anywhere on the board starts the next.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights` or `tictactoe` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tictactoe` or `checkers` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -301,6 +322,8 @@ moves first.
 | Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `eightsRack1Of<i>` (the places a hand lies at) |
 | Play a station's tic-tac-toe | `tictactoe.move <i> <mark> <cell>` (mark 1 X, 2 O; cell row * 3 + column from the near chair's top left), `tictactoe.new <i>` |
 | Read a station's tic-tac-toe | `world.state tictactoeTurn`, `tictactoeWinner`, `tictactoeXWins`, `tictactoeOWins`, `tictactoeDraws` (one cell a station), `world.state tictactoeBoardOf<i>` |
+| Play a station's checkers | `checkers.move <i> <side> <from> <to>` (side 1 cream, 2 red; squares row * 8 + column, row 0 nearest the near chair and column 0 at its right), `checkers.new <i>` |
+| Read a station's checkers | `world.state checkersTurn`, `checkersChain`, `checkersWinner`, `checkersWins1`, `checkersWins2`, `checkersDraws` (one cell a station), `world.state checkersCellOf<i>` (each square's piece), `checkersPieceCellOf<i>`, `checkersKingOf<i>`, `checkersLive` (which men and crowns stand) |
 
 ## Cost
 
@@ -310,13 +333,15 @@ the same sheet live, and `--spent` what it spent):
 
 | | Sheet (work units a tick, at rest plus one change) |
 |---|---|
-| One station (game-station-root, the board games lab) | 3,180,736 |
-| Twelve stations playing themselves (the stress lab) | 27,254,139 |
-| The debug world with its twelve stations | 29,621,515 |
-| The gallery booted alone with twelve stations | 29,326,984 |
+| One station (game-station-root, the board games lab) | 3,532,825 |
+| Twelve stations playing themselves (the stress lab) | 29,196,916 |
+| The debug world with its twelve stations | 31,564,497 |
+| The gallery booted alone with twelve stations | 31,269,891 |
 
 Crazy Eights' lay and count lines (`eights-lay-<seat>`, `crazy-eights-count-<seat>`) are the largest share: their
-Level gates are priced as firing for every station's every card.
+Level gates are priced as firing for every station's every card. Checkers' computer weighs one direction a tick
+(`checkers-computer-weigh-<side>`) so that a change at all twelve stations stays under that dearest line: weighing all
+four at once priced at 22 ms a tick on the RTX 2060, past the rules' whole budget.
 
 The tick admits the rules a quarter of its period on the slowest device the world authors (`WorldRuleTimePricing`;
 `world.budget.rules` prints each device's time). Every station plays one set of rules, so a station past the first adds what every
@@ -371,5 +396,12 @@ strip, the pointer and the keys, and a finger playing tic-tac-toe.
 tic-tac-toe at the glass, and
 [`tictactoe-tests.puck`](../debug/tictactoe-tests.puck) and
 [`tictactoe-cube-tests.puck`](../debug/tictactoe-cube-tests.puck) its rules on the
-classic board and the four-a-side cube. Run them with
+classic board and the four-a-side cube.
+[`checkers-station-tests.puck`](../debug/checkers-station-tests.puck) holds
+checkers at the glass (the men standing, a tap selecting and moving a man, a
+drag, a crown standing on a king, the men put away), and
+[`checkers-tests.puck`](../debug/checkers-tests.puck) its rules: steps,
+refusals, compulsory and chained captures, crowning, a king stepping back, the
+computer capturing and moving when every move is exposed, a game played through
+and a new game. Run them with
 `puck test <file> --reproduce --jobs 1`.
