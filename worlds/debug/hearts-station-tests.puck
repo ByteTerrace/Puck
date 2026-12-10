@@ -1,0 +1,167 @@
+// Hearts on a game station of its own (game-stations.puck's gameStationRoom, the standard's Hearts station over its game,
+// ../standard/games/cards/hearts-station.puck): `puck test worlds/debug/hearts-station-tests.puck --reproduce`. The
+// station shows Hearts (catalog row 7) from boot and deals by itself, the computer playing every seat whose chair stands
+// empty; seat 1 boots at the near chair (SOUTH's), sits down with the context button and plays with the pointer straight
+// down onto the glass at y = 3. SOUTH's rack lies along z = -0.64 from x = 0.446 (its first place) toward -x, 0.0175 a
+// place; a hand of thirteen lies four places apart from place 1, so card p lies at x = 0.446 - 0.0175 (1 + 4 p), the
+// fourth (p = 3) at x = 0.2185. SOUTH's pass rack lies along z = -0.44, one picked card at place 25 (x = 0.0085, slot 25:
+// card p of a rack of n lies at slot 52 p plus its place). GAMES is at (0.67, -0.91).
+
+schema: "puck.world.definition.v1"
+documentId: "hearts-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], activation: [Eager, Eager, OnDemand, OnDemand])
+
+// Shown, the station deals thirteen cards a seat, the computers at every empty chair pass and play, and every rack stands
+// its hand, a back at each place to every reader but the hand's holder.
+test "the station deals and every rack stands its hand" {
+  given {
+    gameStationGame[0] = 7
+  }
+  when {
+    ticks 60
+  }
+  expect {
+    heartsTable[0] == 1
+    heartsStage[0] == 4
+    heartsComputer1[0] == 1
+    heartsComputer3[0] == 1
+    count(heartsRack1Of0) == count(heartsHand1Of0)
+    count(heartsRack2Of0) == count(heartsHand2Of0)
+    count(heartsRack3Of0) == count(heartsHand3Of0)
+    count(heartsRack4Of0) == count(heartsHand4Of0)
+    count(heartsRackLift1Of0) == 0
+    holodeckShown["0"] == 1
+  }
+}
+
+// Seated at the near chair before the deal, seat 1 holds SOUTH's hand and passes from it: the pointer over the fourth
+// card raises it, and the pick passes it into the pass rack, its face read there by SOUTH's holder alone; the cursor
+// stays on the fourth place, now the next card, which stands raised.
+test "a seated player picks a card to pass" {
+  given {
+    gameStationGame[0] = 7
+  }
+  when {
+    seat1: body.press interact
+    ticks 30
+    seat1: source.pointer.origin 0.2185 3 -0.64
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    heartsSeat1Of0.principal == "seat1"
+    heartsComputer1[0] == 0
+    heartsStage[0] == 3
+    heartsPlacesOf0.nearCursor == 3
+    heartsAct1Of0.result == 1
+    heartsPicks1[0] == 1
+    count(heartsHeld1Of0) == 12
+    count(heartsPass1Of0) == 1
+    count(heartsPassRack1Of0) == 1
+    heartsPassRack1Of0[25] == 1
+    (heartsPassRackFace1Of0[25] ?? -1) == cardDeck[zone(heartsPass1Of0, first)]
+    count(heartsRack1Of0) == 11
+    count(heartsRackLift1Of0) == 1
+    gameStationStatus[0] == "PICK THREE CARDS TO PASS LEFT"
+  }
+}
+
+// The pointer over the picked card puts the cursor on it, raising it out of the pass rack, and the pick takes it back
+// into the hand; the cursor, its place gone, returns to the hand.
+test "a pick on a picked card takes it back" {
+  given {
+    gameStationGame[0] = 7
+  }
+  when {
+    seat1: body.press interact
+    ticks 30
+    seat1: source.pointer.origin 0.2185 3 -0.64
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: source.pointer.origin 0.0085 3 -0.44
+    ticks 3
+  }
+  expect {
+    heartsPlacesOf0.nearMiddle == 1
+    count(heartsPassRack1Of0) == 0
+    heartsPassRackLift1Of0[25] == 1
+  }
+}
+
+test "the picked card comes back with a pick" {
+  given {
+    gameStationGame[0] = 7
+  }
+  when {
+    seat1: body.press interact
+    ticks 30
+    seat1: source.pointer.origin 0.2185 3 -0.64
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: source.pointer.origin 0.0085 3 -0.44
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    heartsAct1Of0.result == 1
+    heartsPicks1[0] == 0
+    count(heartsPass1Of0) == 0
+    count(heartsHeld1Of0) == 13
+    count(heartsPassRackLift1Of0) == 0
+    heartsPlacesOf0.nearMiddle == 0
+  }
+}
+
+// With no one seated and a pace of a tick, the computers play a whole hand through at the station: thirteen tricks, every
+// card taken and lying face down in its taker's stack, and the status line says the hand is over.
+test "four computers play a hand through" {
+  given {
+    gameStationGame[0] = 7
+    heartsPace[0] = 1
+  }
+  when {
+    ticks 600
+  }
+  expect {
+    heartsStage[0] == 5
+    heartsTrickNo[0] == 13
+    count(heartsTrickOf0) == 0
+    (count(heartsWon1Of0) + count(heartsWon2Of0) + count(heartsWon3Of0) + count(heartsWon4Of0)) == 52
+    heartsStatusCodeOf[0] >= 28
+  }
+}
+
+// Back to choosing (GAMES at the near player's left), the racks deal nothing and the cards are released; the hands are
+// kept.
+test "going back to the games puts the cards away" {
+  given {
+    gameStationGame[0] = 7
+  }
+  when {
+    seat1: body.press interact
+    ticks 30
+    seat1: source.pointer.origin 0.67 3 -0.91
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 10
+  }
+  expect {
+    heartsTable[0] == 0
+    count(heartsRack1Of0) == 0
+    count(heartsRack2Of0) == 0
+    holodeckShown["0"] == 0
+    count(heartsHeld1Of0) == 13
+  }
+}

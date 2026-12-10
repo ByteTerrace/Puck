@@ -1,0 +1,386 @@
+// Hearts on a game station's glass (../../game-station.puck): the standard's game (hearts.puck) at the station's four
+// places, SOUTH at the near place, WEST on its left, NORTH at the far place and EAST on its right, play passing south,
+// west, north, east. A module library over the game and what every card game's station shares (card-station.puck):
+// what the world holds per station and the one set of rules every station plays, beside the deck's own:
+//
+//   import "../standard/games/cards/hearts-station"
+//   heartsStationSet(stations)                          // each station's racks, once a world
+//   state { heartsSlotsGraph()  world { heartsStationState(stations) } }
+//   heartsGame()  heartsComputer()
+//   heartsStationRules(game: 7)                         // after the stations' own rules; `game` is the catalog row
+//   commands: heartsStationCommands(stations)
+//
+// and adds `heartsStationPaints(station, index)` to the paints of the station's board panels (gameStationBoardPanels).
+// Station `index` (its place in the world's list) plays table `index` of the game.
+//
+// Who plays: whoever holds a place's chair plays its seat, each hand read by its holder alone, since the station writes
+// the holder's principal (`chairPrincipal`) into the seat's audience row; the computer plays every seat whose chair
+// stands empty (cardStationChairs), picking its passes and playing its cards by hearts.puck's computer.
+//
+// What the glass shows: each hand stands in a rack along its seat's edge, in suit and rank order from the seat's left,
+// dealt face up to its holder and as backs to everyone else, the card the seat's cursor stands on raised
+// (card-station.puck's racks). While the seats pass, the cards a seat has picked lie in a short rack of their own just
+// inboard of its hand (`heartsPassRack<s>Of`), faces to its holder alone. The trick lies in the middle, each card face up
+// in front of the seat that played it, the station's own card bodies, and each seat's tricks taken lie face down in a
+// stack at its right-hand corner, the whole trick moving there once it is taken. A score line inboard of each seated
+// player's console reads every seat's match score and this hand's points.
+//
+// Playing: the pointer over the seat's rack puts the cursor on the card under it, and over its pass rack on the card
+// picked there; left and right step along the hand as the player sees it, ahead moves to the pass rack and behind back
+// to the hand. While passing, the pick passes the card under the cursor, or takes a picked card back; while playing it
+// plays the card under the cursor, on the seat's turn, which the game refuses when the card may not be played. Between
+// hands the pick deals the next, and the menu's NEW GAME starts a new match. The status line says which way the hand
+// passes, who leads or plays and the suit led, who takes the trick, who shoots the moon, and who wins the match.
+import "card-station"
+import "hearts"
+
+// The rack the cards a seat picks to pass lie in, inboard of its hand.
+let heartsPassRack = { rows: "PassRack", rules: "pass-rack" }
+let heartsPassOut = (cardRackOut - 0.2)
+
+// The middle of the glass, in the station's frame: the trick's card from seat s lies `heartsTrickOut` from the middle
+// toward the seat; seat s's tricks taken stack at its right-hand corner, `heartsWonOut` toward the seat and as far to its
+// right, a layer a card.
+let heartsTrickOut = 0.19
+let heartsWonOut = 0.66
+// The slots of the `heartsSlots` graph: the trick's four, each seat's 52 layers of tricks taken, and inside the cap.
+let heartsWonSlot = 4
+let heartsAwaySlot = (heartsWonSlot + 4 * 52)
+
+// Seat s's right-hand side on the glass: the way toward its seat turned a quarter toward its right.
+function heartsRightOf(rack) = [rack.seatward[2], 0, (0 - rack.seatward[0])]
+
+// The status lines, one a code: dealing; the pass, by the way it goes (1 left, 2 across, 3 right); a seat to lead
+// (4 + seat - 1); a seat to play and the suit led (8 + 4 (seat - 1) + suit); a seat taking the trick (24 + seat - 1); a
+// seat shooting the moon (28 + seat - 1); the hand over; and the match won, by the winners' bits (32 + winners).
+let heartsPassWays = ["LEFT", "ACROSS", "RIGHT"]
+let heartsLineTexts = concat(
+  ["DEALING"],
+  map(heartsPassWays, way => $"PICK THREE CARDS TO PASS {way}"),
+  map(cardStationSeatNames, seat => $"{seat} TO LEAD"),
+  flatMap(range(0, 4), s => map(cardStationSuitNames, suit => $"{cardStationSeatNames[s]} TO PLAY  -  {suit}")),
+  map(cardStationSeatNames, seat => $"{seat} TAKES THE TRICK"),
+  map(cardStationSeatNames, seat => $"{seat} SHOOTS THE MOON  -  PICK TO DEAL"),
+  ["HAND OVER  -  PICK TO DEAL"],
+  map(range(1, 16), winners => heartsWinnersLine(winners))
+)
+function heartsWinnersLine(winners) = let names = filter(
+    map(range(0, 4), s => (floor(winners / [1, 2, 4, 8][s]) % 2 == 1) ? cardStationSeatNames[s] : ""),
+    name => name != ""
+  ) in
+  let together = join(names, " AND ") in
+  (length(names) == 1) ? $"{together} WINS THE MATCH  -  NEW GAME" : $"{together} SHARE THE MATCH  -  NEW GAME"
+
+// The hologram the station's chooser turns for Hearts (`heartsEmblem`, game-station.puck's): two cards fanned behind a
+// heart, two rings over a pip turned to its point.
+template heartsStationEmblem() {
+  prototype "heartsEmblem" {
+    document {
+      name: "heartsEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (turn, k) in [[14, 0.01], [-14, -0.01]] {
+        gameStationHoloCard(
+          name: $"card-{k}",
+          at: [
+            (0 - (0.08 * sine((turn[0] * 3.14159265) / 180)))
+            (0.06 + (0.08 * cosine((turn[0] * 3.14159265) / 180)))
+            turn[1]
+          ],
+          q: rotate([0, 0, 1], turn[0])
+        )
+      }
+      for (lobe, k) in [-0.018, 0.018] {
+        gameStationHoloRing(
+          name: $"lobe-{k}",
+          at: [lobe, 0.158, -0.03],
+          radius: 0.022,
+          material: gameStationHoloAccent,
+          width: 0.24
+        )
+      }
+      gameStationHoloPip(name: "point", at: [0, 0.135, -0.03], size: 0.05)
+    }
+  }
+}
+
+// What the world holds for every station: the emblem its chooser turns and each station's racks (each seat's hand rack
+// and pass rack, each with its raised rack).
+template heartsStationSet(stations) {
+  prototypes {
+    heartsStationEmblem()
+  }
+  placements {
+    for (station, index) in stations {
+      cardStationHandsPlacements(game: heartsNames, station: station, index: index, seats: 4)
+      cardRackPlacements(
+        game: heartsNames,
+        rack: heartsPassRack,
+        station: station,
+        index: index,
+        seats: 4,
+        out: heartsPassOut,
+        lifted: true
+      )
+    }
+  }
+}
+
+// Every slot a card body lies at in the middle of a station's glass, in the frame of the placement that put it down
+// (cardStationHome), inside the world's `state` block: the trick's card from each seat, each seat's stack of tricks
+// taken, and inside the cap.
+template heartsSlotsGraph() {
+  lattices [
+    graph(
+      name: "heartsSlots",
+      origin: [0, 0, 0],
+      cellSize: 0.05,
+      cells: concat(
+        map(
+          cardRacks,
+          rack => {
+            id: $"t{rack.seat}",
+            centre: cardStationLocal(rack.seatward[0] * heartsTrickOut, rack.seatward[2] * heartsTrickOut) +
+              [0, cardStationSurface, 0]
+          }
+        ),
+        flatMap(
+          cardRacks,
+          rack => map(
+            range(0, 52),
+            j => {
+              id: $"w{rack.seat}-{j}",
+              centre: cardStationLocal(
+                (rack.seatward[0] + heartsRightOf(rack)[0]) * heartsWonOut,
+                (rack.seatward[2] + heartsRightOf(rack)[2]) * heartsWonOut
+              ) + [0, cardStationSurface + cardStationLayer * j, 0]
+            }
+          )
+        ),
+        [{ id: "away", centre: cardStationLocal(0, 0) + [0, -0.03, 0] }]
+      ),
+      directions: [{ name: "none", opposite: "none" }],
+      edges: []
+    )
+  ]
+}
+
+// The stations' state, inside the world's `state.world` block beside the station's deck's and the card deck's: the game
+// at one table a station, none playing until its station shows it; each seat's racks and each place's cursor
+// (cardStationHandsState), the pass racks and their raised racks; the status lines and the score lines' inks.
+template heartsStationState(stations) {
+  let count = length(stations)
+
+  heartsState(count: count, pace: 40, playing: 0)
+  cardStationHandsState(game: heartsNames, count: count, seats: 4)
+  cardRackState(game: heartsNames, rack: heartsPassRack, count: count, seats: 4, lifted: true)
+  cardStationStatusState(game: heartsNames, count: count, lines: heartsLineTexts)
+  cardStationScoreState(game: heartsNames, count: count)
+}
+
+// The score lines on station `index`'s glass, one along each place's edge: each seat's match score, with this hand's
+// points beside it.
+function heartsStationPaints(station, index) = cardStationScorePaints(
+  heartsNames,
+  station,
+  index,
+  cardStationScoreLine(4, s => $"{{state.heartsScore{s}.{index}}} ({{state.heartsRound{s}.{index}}})")
+)
+
+// The console's commands over every station's game: a seat's pick to pass and its play, the next hand and a new match.
+function heartsStationCommands(stations) = [
+  {
+    name: "hearts.pass"
+    help: "Picks a card (0 to 51, suit * 13 + rank - 1, suits spades, hearts, clubs, diamonds) from a seat's hand (1 SOUTH to 4 EAST) to pass at a game station's Hearts (its number, 0 for the world's first), or takes a picked card back."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+      { name: "card", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set heartsAct{seat}Of{station} pass {card}"
+    ]
+  }
+  {
+    name: "hearts.play"
+    help: "Plays a card (0 to 51) from a seat's hand (1 SOUTH to 4 EAST) to the trick at a game station's Hearts."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+      { name: "card", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set heartsAct{seat}Of{station} play {card}"
+    ]
+  }
+  {
+    name: "hearts.deal"
+    help: "Deals the next hand of Hearts at a game station once the last is scored, or a new match once one is won."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set heartsAsk {station} 1 add"
+    ]
+  }
+  {
+    name: "hearts.match"
+    help: "Starts a new match of Hearts at a game station, abandoning the hand in play."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set heartsMatchAsk {station} 1 add"
+    ]
+  }
+]
+
+// Whether station m's table stands between hands, where a pick deals the next.
+function heartsBetween(m) = heartsStage[m] == 0 or heartsStage[m] == 5 or heartsStage[m] == 6
+
+// The places in the middle of the glass seat s's cursor can stand on: the cards it has picked to pass, while passing.
+function heartsMiddles(m, s) = (heartsStage[m] == 3) ? cardRackCount(heartsNames, heartsPassRack, m, s) : 0
+
+// A pick on a card of the hand: passes it while passing, plays it on the seat's turn while playing.
+rule template heartsPickCard(m, s, place, card) {
+  if heartsStage[m] == 3 {
+    $"heartsAct{s}Of"[m].pass = card
+  } else if heartsStage[m] == 4 and heartsTurn[m] == s {
+    $"heartsAct{s}Of"[m].play = card
+  }
+}
+
+// The pointer over the seat's pass rack puts the cursor on the picked card under it.
+rule template heartsPointPass(m, s, place, x, z) {
+  if heartsStage[m] == 3 and heartsOnPass(m, s, x, z) {
+    heartsPlacesOf[m][$"{place}Middle"] = heartsPassPointed(m, s, x, z)
+  }
+}
+// Whether a cell's point lies on seat s's pass rack while it holds a card, and the picked card under it (from 1).
+function heartsOnPass(m, s, x, z) = (cardRackCount(heartsNames, heartsPassRack, m, s) > 0 and
+  absolute(cardRackToward(s - 1, x, z) - heartsPassOut) <= cardRackHalfTall + cardRackReach and
+  absolute(gameStationAlong(s - 1, x, z)) <= cardRackHalf + cardRackHalfWide)
+function heartsPassPointed(m, s, x, z) = let picked = cardRackCount(heartsNames, heartsPassRack, m, s) in
+  1 + clamp(
+    toInt((cardRackAlong(s - 1, x, z) - cardRackStartFor[picked]) / cardRackSpreadFor[picked] + 0.5),
+    0,
+    picked - 1
+  )
+
+// The stations' own Hearts rules, one set for every station at the world's top level after the game's: each sweeps the
+// stations (`forEach: gameStationOf` or the game's tables, `$member` or `$each` a station's place in the list) or a
+// family a member a station. `game` is Hearts' row in the stations' catalog.
+template heartsStationRules(game) {
+  cardStationTable(game: heartsNames, row: game)
+  cardStationChairs(game: heartsNames, seats: 4)
+
+  // ---- The racks -------------------------------------------------------------------------------------------------
+  // Each hand stands in its rack, the cursor's card raised while the seat may pick from it; the cards picked to pass lie
+  // in the pass rack, the one the cursor stands on there raised.
+  cardStationHands(
+    game: heartsNames,
+    seats: 4,
+    lifting: (m, s) => heartsStage[m] == 3 or (heartsStage[m] == 4 and heartsTurn[m] == s)
+  )
+  for place in gameStationPlaces {
+    let s = place.side + 1
+    rule $"hearts-pass-lift-at-{place.name}" {
+      local middle = heartsPlacesOf[$member][$"{place.name}Middle"]
+      local lift = (gameStationChairOf[$member][place.name] == 1 and heartsStage[$member] == 3 and middle > 0) ? (middle - 1) : -1
+      when heartsPassRackOf[$member][$"lift{s}"] != lift
+      mode: Level
+      forEach: gameStationOf
+      heartsPassRackOf[$member][$"lift{s}"] = lift
+    }
+  }
+  cardRackRules(
+    game: heartsNames,
+    rack: heartsPassRack,
+    seats: 4,
+    shown: (s) => $"heartsTray{s}Of",
+    faces: (s) => $"heartsPass{s}Of",
+    lifted: true
+  )
+
+  // ---- The middle of the glass -----------------------------------------------------------------------------------
+  // The station's cards (card-station.puck): each card of the trick lies face up in front of the seat that played it
+  // (the trick's cards stand in the order played from the seat that led), each card a seat has taken lies face down at
+  // its layer of that seat's stack, and every other card lies inside the cap, whichever pile holds it.
+  rule "hearts-pose" {
+    local card = cardStationCardOf[$member][$each]
+    local tricked = (heartsTrickOf[$member][card] ?? 0) == 1
+    local playedBy = ((heartsLeader[$member] + 3 + (reduce(position, heartsTrickOf[$member])[card] ?? 0)) % 4) + 1
+    local takenBy = sum(range(1, 5), w => w * ($"heartsWon{w}Of"[$member][card] ?? 0))
+    local layer = sum(range(1, 5), w => ($"heartsWon{w}Of"[$member][card] ?? 0) * (reduce(position, $"heartsWon{w}Of"[$member])[card] ?? 0))
+    local slot = tricked ? (playedBy - 1) : ((takenBy > 0) ? (heartsWonSlot + 52 * (takenBy - 1) + minimum(layer, 51)) : heartsAwaySlot)
+    local down = takenBy > 0
+    local posed = cardStationMark($member, slot * 2 + down)
+    when heartsTable[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
+    mode: Level
+    forEach: cardStationCardOf
+    if down {
+      poseCell(
+        key: `placement:$each`,
+        topology: heartsSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: cardStationFaceDown,
+        frame: `placement:$each`
+      )
+    } else {
+      poseCell(
+        key: `placement:$each`,
+        topology: heartsSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: cardStationFaceUp,
+        frame: `placement:$each`
+      )
+    }
+    holodeckAt[$each] = posed
+  }
+
+  // ---- Playing at the glass --------------------------------------------------------------------------------------
+  // The cursor, the pick and NEW GAME (cardStationPlay): the middle's places are the seat's picked cards while passing.
+  cardStationPlay(
+    game: heartsNames,
+    seats: 4,
+    between: heartsBetween,
+    middles: heartsMiddles,
+    picked: heartsPickCard,
+    pointed: heartsPointPass
+  )
+  // A pick on a picked card takes it back: one binding a card of the seat's own pass, the one the cursor stands on.
+  for place in gameStationPlaces {
+    let s = place.side + 1
+    rule $"hearts-take-back-{place.name}" {
+      when (heartsTable[$member] == 1 and
+        heartsStage[$member] == 3 and
+        (gameStationEdgesOf[$member][place.name] & gameStationBits.pick) != 0 and
+        heartsPlacesOf[$member][$"{place.name}Middle"] > 0 and
+        reduce(position, $"heartsPass{s}Of"[$member])[$each] == heartsPlacesOf[$member][$"{place.name}Middle"] - 1)
+      mode: Level
+      forEach: $"heartsPass{s}Of"
+      $"heartsAct{s}Of"[$member].pass = cardDeck[$each]
+    }
+  }
+
+  // ---- The status line and the score lines -----------------------------------------------------------------------
+  cardStationScoreLines(game: heartsNames)
+  cardStationStatus(game: heartsNames, code: heartsStatusCode)
+}
+
+// The status line's code at station t: dealing; the pass, while any seat has picks to make; the seat to lead an empty
+// trick, or to play and the suit led; the seat taking a full trick; the hand over, or its moon; the match's winners.
+function heartsStatusCode(t) = let stage = heartsStage[t] in
+  (stage <= 2) ? 0 :
+  (
+    (stage == 3) ? maximum(heartsPassBy[t], 1) :
+    (
+      (stage == 4) ? (
+        (heartsInTrick[t] == 4) ? (23 + heartsBestSeat[t]) :
+        ((heartsInTrick[t] == 0) ? (3 + heartsTurn[t]) : (8 + 4 * (heartsTurn[t] - 1) + clamp(heartsLedSuit[t], 0, 3)))
+      ) :
+      ((stage == 5) ? ((heartsMoon[t] > 0) ? (27 + heartsMoon[t]) : 32) : (32 + heartsWinners[t]))
+    )
+  )

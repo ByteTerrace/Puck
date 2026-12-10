@@ -378,9 +378,10 @@ public static class StateCapacity {
     /// <summary>The section's enum-count ceiling: one name table of at most <see cref="MaxEnumMembers"/> names
     /// each, held once by the catalog.</summary>
     public const int MaxEnums = 256;
-    /// <summary>The section's family-count ceiling: one member-ordinal table per family in the catalog. A family's
-    /// own size is bounded by <see cref="MaxRows"/>, since its members are rows.</summary>
-    public const int MaxFamilies = 256;
+    /// <summary>The section's family-count ceiling: one member-ordinal table per family in the catalog. Every family
+    /// holds at least one member and its members are rows, so the row ceiling bounds the families and their members
+    /// alike.</summary>
+    public const int MaxFamilies = MaxRows;
     /// <summary>The most explicit readers one row or cell visibility may retain.</summary>
     public const int MaxVisibilityReaders = 32;
     /// <summary>The most UTF-16 code units one explicit visibility reader token may retain.</summary>

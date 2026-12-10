@@ -38,7 +38,7 @@ test "the station deals and every rack stands its hand" {
     (crazyEightsRackFace1Of0[241] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, last)]
     count(crazyEightsRackFace1Of0) == 5
     count(crazyEightsShownRack1Of0) == 0
-    count(crazyEightsLift1Of0) == 0
+    count(crazyEightsRackLift1Of0) == 0
     holodeckShown["0"] == 1
     crazyEightsMarkerShown["0"] == 1
     crazyEightsComputer1[0] == 1
@@ -66,9 +66,9 @@ test "a seated player holds SOUTH's hand" {
     crazyEightsSeat1Of0.principal == "seat1"
     crazyEightsSeat3Of0.principal == ""
     crazyEightsComputer1[0] == 0
-    count(crazyEightsLift1Of0) == 1
+    count(crazyEightsRackLift1Of0) == 1
     count(crazyEightsRack1Of0) == 4
-    crazyEightsLift1Of0[17] == 1
+    crazyEightsRackLift1Of0[17] == 1
     gameStationStatus[0] == "SOUTH TO PLAY  -  CLUBS"
   }
 }
@@ -91,14 +91,14 @@ test "a pick plays the card under the pointer" {
     ticks 5
   }
   expect {
-    crazyEightsCursorOf0.near == 3
+    crazyEightsPlacesOf0.nearCursor == 3
     crazyEightsAct1Of0.result == 1
     crazyEightsDiscardOf0[38] == 1
     count(crazyEightsHeld1Of0) == 4
     crazyEightsTurn[0] == 2
     count(crazyEightsRack1Of0) == 3
     crazyEightsRack1Of0[19] == 1
-    crazyEightsLift1Of0[187] == 1
+    crazyEightsRackLift1Of0[187] == 1
     (crazyEightsRackFace1Of0[19] ?? -1) == 7
     (crazyEightsRackFace1Of0[187] ?? -1) == 42
     count(crazyEightsRackFace1Of0) == 4
@@ -131,7 +131,7 @@ test "an eight played from the rack names the suit on offer" {
     crazyEightsSuit[0] == 1
     crazyEightsRank[0] == 8
     crazyEightsTurn[0] == 2
-    crazyEightsNameOf0.near == 1
+    crazyEightsPlacesOf0.nearName == 1
   }
 }
 
@@ -174,11 +174,11 @@ test "a pick on the stock draws" {
     ticks 5
   }
   expect {
-    crazyEightsMiddleOf0.near == 1
+    crazyEightsPlacesOf0.nearMiddle == 1
     crazyEightsAct1Of0.result == 1
     count(crazyEightsHeld1Of0) == 6
     count(crazyEightsRack1Of0) == 6
-    count(crazyEightsLift1Of0) == 0
+    count(crazyEightsRackLift1Of0) == 0
     crazyEightsTurn[0] == 1
     cardDeck[zone(crazyEightsHeld1Of0, first)] < cardDeck[zone(crazyEightsHeld1Of0, last)]
   }
