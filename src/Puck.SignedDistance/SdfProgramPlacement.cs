@@ -30,7 +30,27 @@ internal sealed class SdfProgramPlacement {
         int MaterialCount,
         int AppearanceBase,
         int AppearanceVectors
-    );
+    ) {
+        // The words of the stream the span holds, by lane, at a layout whose field section is fieldWords long: its
+        // instruction headers, data and bounds, its directory entries and rigid plan entries, its heap, its material rows
+        // and its appearance heap, which starts at the vector appearanceHeap. A lane's range is empty where the span holds
+        // none of it.
+        public void WordRangesOf(SdfProgram.Layout layout, int appearanceHeap, Span<(int Start, int Length)> ranges) {
+            const int Words = 4;
+
+            ranges[0] = (((SdfProgram.ProgramHeaderVectors + RowBase) * Words), (Rows * Words));
+            ranges[1] = (((layout.DataOffset + (SdfProgram.InstructionDataVectors * RowBase)) * Words), ((SdfProgram.InstructionDataVectors * Rows) * Words));
+            ranges[2] = (((layout.BoundsOffset + (SdfProgram.BoundRecordVectors * RowBase)) * Words), ((SdfProgram.BoundRecordVectors * Rows) * Words));
+            ranges[3] = ((((layout.SegmentOffset + SdfProgram.DirectoryHeaderVectors) + (SdfProgram.BoundRecordVectors * DirectoryBase)) * Words), ((SdfProgram.BoundRecordVectors * DirectoryRows) * Words));
+            ranges[4] = (((layout.RigidPlanOffset + DirectoryBase) * Words), (DirectoryRows * Words));
+            ranges[5] = (((layout.HeapOffset + HeapBase) * Words), (HeapVectors * Words));
+            ranges[6] = (((layout.MaterialOffset + (SdfAppearance.MaterialVectorsPerEntry * MaterialBase)) * Words), ((SdfAppearance.MaterialVectorsPerEntry * MaterialCount) * Words));
+            ranges[7] = (((appearanceHeap + AppearanceBase) * Words), (AppearanceVectors * Words));
+        }
+        // The lanes WordRangesOf names, and how many of them lie in the field section.
+        public const int Lanes = 8;
+        public const int FieldLanes = 6;
+    }
 
     // The segments' seats, in link order.
     public required Span[] Spans { get; init; }

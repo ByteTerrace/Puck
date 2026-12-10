@@ -19,6 +19,73 @@ public sealed partial class SdfProgram {
     /// <see langword="false"/> for a stream packed at the program's own counts.</summary>
     public bool Seated => (m_placement is not null);
 
+    /// <summary>Adds to <paramref name="runs"/> every word a reader that holds <paramref name="previous"/>'s words must write
+    /// to hold this program's, named from the seats both programs' segments stand at rather than from a compare of the
+    /// two streams: the words of each segment seated where <paramref name="previous"/> held no segment are owed whole, and
+    /// the words of a seat <paramref name="previous"/> held exactly, and the tables every program holds (the header, the
+    /// directories' headers, the instance directory and the part table), only where they differ. A row no segment holds
+    /// is never read, so it is owed nothing, whatever it holds.</summary>
+    /// <param name="previous">The program the reader holds, whose words it holds wherever a segment of
+    /// <paramref name="previous"/> stood: each upload writes those, and these runs keep it so.</param>
+    /// <param name="runs">The runs, in words of the whole stream (<see cref="FieldWords"/> then
+    /// <see cref="ShadingWords"/>).</param>
+    /// <returns><see langword="true"/> when both programs are seated (<see cref="Seated"/>) at the same rooms, so the runs
+    /// were added; otherwise nothing is added and the caller compares the streams.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">A program owns native storage and its last claim was released.</exception>
+    public bool TryAddRunsFrom(SdfProgram previous, Puck.Abstractions.Gpu.GpuUploadRuns runs) {
+        ArgumentNullException.ThrowIfNull(argument: previous);
+        ArgumentNullException.ThrowIfNull(argument: runs);
+        if ((m_placement is not { } placement) || (previous.m_placement is not { } held) || (placement.Rows != held.Rows) ||
+            (placement.DirectoryRows != held.DirectoryRows) || (placement.Instances != held.Instances) || (placement.HeapVectors != held.HeapVectors) ||
+            (placement.Materials != held.Materials) || (placement.AppearanceVectors != held.AppearanceVectors)) {
+            return false;
+        }
+        var field = FieldWords;
+        var shading = ShadingWords;
+        var heldField = previous.FieldWords;
+        var heldShading = previous.ShadingWords;
+
+        if ((field.Length != heldField.Length) || (shading.Length != heldShading.Length)) { return false; }
+        var layout = Layout.At(instances: m_instances.Length, placement: placement);
+        var heldLayout = Layout.At(instances: previous.m_instances.Length, placement: held);
+        var appearanceHeap = (layout.MaterialOffset + (SdfAppearance.MaterialVectorsPerEntry * placement.Materials));
+        var shares = SharesField(other: previous);
+        Span<(int Start, int Length)> lanes = stackalloc (int Start, int Length)[SdfProgramPlacement.Span.Lanes];
+        var heldRanges = new HashSet<(int Start, int Length)>();
+
+        foreach (var span in held.Spans) {
+            span.WordRangesOf(appearanceHeap: appearanceHeap, layout: heldLayout, ranges: lanes);
+            foreach (var range in lanes) {
+                if (range.Length > 0) { _ = heldRanges.Add(item: range); }
+            }
+        }
+        var owed = new List<(int Start, int Length, bool Compare)>();
+
+        if (!shares) {
+            owed.Add(item: (0, (ProgramHeaderVectors * WordsPerVector), true));
+            owed.Add(item: ((layout.SegmentOffset * WordsPerVector), (DirectoryHeaderVectors * WordsPerVector), true));
+            owed.Add(item: ((layout.InstanceOffset * WordsPerVector), ((layout.RigidPlanOffset - layout.InstanceOffset) * WordsPerVector), true));
+            owed.Add(item: ((layout.PartProgramOffset * WordsPerVector), ((layout.HeapOffset - layout.PartProgramOffset) * WordsPerVector), true));
+        }
+        foreach (var span in placement.Spans) {
+            span.WordRangesOf(appearanceHeap: appearanceHeap, layout: layout, ranges: lanes);
+            for (var lane = (shares ? SdfProgramPlacement.Span.FieldLanes : 0); (lane < SdfProgramPlacement.Span.Lanes); lane++) {
+                if (lanes[lane].Length > 0) { owed.Add(item: (lanes[lane].Start, lanes[lane].Length, heldRanges.Contains(item: lanes[lane]))); }
+            }
+        }
+        owed.Sort(comparison: static (left, right) => left.Start.CompareTo(value: right.Start));
+        foreach (var (start, length, compare) in owed) {
+            if (!compare) {
+                runs.Add(length: length, start: start);
+            } else if (start < field.Length) {
+                _ = runs.AddDifferences(current: field.Slice(length: length, start: start), previous: heldField.Slice(length: length, start: start), startWord: start);
+            } else {
+                _ = runs.AddDifferences(current: shading.Slice(length: length, start: (start - field.Length)), previous: heldShading.Slice(length: length, start: (start - field.Length)), startWord: start);
+            }
+        }
+        return true;
+    }
     // The most directory segments a stream of these instructions and instances takes, by SegmentRanges' rule: one starts at
     // the first instruction, at each ResetPoint and at each instance's first and end instruction. Admission removes
     // instructions and adds none, and AnalyzeBounds only joins segments, so the program a stream is linked into holds no
@@ -180,14 +247,7 @@ public sealed partial class SdfProgram {
                 }
                 directory[index] = (seat.DirectoryBase + taken[span]++);
             }
-            var layout = new Layout(
-                DirectoryRows: placement.DirectoryRows,
-                HeapVectors: placement.HeapVectors,
-                InstanceRoom: placement.Instances,
-                Instances: instances.Length,
-                Rows: placement.Rows,
-                WorldSegments: 0
-            );
+            var layout = Layout.At(instances: instances.Length, placement: placement);
             var heapCursor = new int[spans.Length];
             var heapEnd = new int[spans.Length];
 

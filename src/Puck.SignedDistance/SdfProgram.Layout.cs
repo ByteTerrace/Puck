@@ -38,6 +38,15 @@ public sealed partial class SdfProgram {
         public int HeapOffset => checked(((PartProgramOffset + 1) + InstanceRoom));
         public int MaterialOffset => checked((HeapOffset + HeapVectors));
 
+        // The layout of a program of this many instances packed at a placement's rooms.
+        public static Layout At(SdfProgramPlacement placement, int instances) => new(
+            DirectoryRows: placement.DirectoryRows,
+            HeapVectors: placement.HeapVectors,
+            InstanceRoom: placement.Instances,
+            Instances: instances,
+            Rows: placement.Rows,
+            WorldSegments: 0
+        );
         // The most a program of these counts packs, with every count only analysis decides at its ceiling: a world segment
         // per directory segment, and the heap at the bound HeapVectorBoundOf states for its instructions and side tables.
         // A capacity read from it holds every emission of the same tables, however a later one's analysis falls.

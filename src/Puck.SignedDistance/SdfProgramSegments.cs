@@ -27,8 +27,8 @@ public sealed class SdfProgramSegments {
     /// stream declares for it.</summary>
     /// <param name="Top">One past the highest unit a seat holds.</param>
     /// <param name="FreeRuns">The free runs below <paramref name="Top"/>.</param>
-    /// <param name="Room">The units the packed stream holds room for; it grows by half again past the top and is laid
-    /// again only then.</param>
+    /// <param name="Room">The units the packed stream holds room for; it grows by a quarter again past the top, and
+    /// the stream is laid again only then.</param>
     public readonly record struct Space(int Top, int FreeRuns, int Room);
 
     /// <summary>The segments a program links, in link order, with the owner of each. Immutable.</summary>
@@ -622,8 +622,8 @@ public sealed class SdfProgramSegments {
     }
     /// <summary>Returns the segments held, in link order: ascending by first instance ordinal, a segment of no instances
     /// before one that begins where it stands, and by age among those, with the seats each holds in the packed stream.
-    /// The same composition is returned until a pass changes what is held. A room a top outgrew grows by half again past
-    /// the top, which lays the stream again.</summary>
+    /// The same composition is returned until a pass changes what is held. A room a top outgrew grows by a quarter again
+    /// past the top, which lays the stream again.</summary>
     /// <returns>The composition.</returns>
     public Composition Compose() {
         if (m_composition is { } standing) { return standing; }
@@ -687,11 +687,12 @@ public sealed class SdfProgramSegments {
         }
         return (m_composition = new Composition(owners: owners, placement: placement, segments: segments));
     }
-    // Grows a lane's room past its top by half again, never past the ceiling; true when it grew.
+    // Grows a lane's room past its top by a quarter again, never past the ceiling; true when it grew. The quarter bounds
+    // what the reserve costs the stream against how often a growing world lays it again.
     private static bool Grow(ref int room, int top, int ceiling) {
         if (top <= room) { return false; }
         if (top > ceiling) { throw new SdfProgramCapacityException(capacity: "packed stream rows", limit: ceiling, message: $"A composed program's packed stream holds at most {ceiling} units in a lane; its seats reach {top}."); }
-        room = ((int)Math.Min(val1: ceiling, val2: Math.Max(val1: LeastRoom, val2: (((long)top) + (top / 2)))));
+        room = ((int)Math.Min(val1: ceiling, val2: Math.Max(val1: LeastRoom, val2: (((long)top) + (top / 4)))));
         return true;
     }
 
