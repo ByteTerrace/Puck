@@ -747,7 +747,8 @@ public sealed class SdfMeshDresser : IDisposable {
                 var baseOrder = m_group?.MaterialOrder;
                 var offset = copy.MaterialOffset;
 
-                if (ReferenceEquals(objA: copy, objB: m_copy) && (m_copyRevision == copy.Revision) && (m_draw.FrameSlot == copy.FrameSlot) && (m_pickIdentity?.FirstInstance == firstInstance) && (m_materialOffset == offset) && ReferenceEquals(objA: m_baseMaterialOrder, objB: baseOrder)) {
+                if (ReferenceEquals(objA: copy, objB: m_copy) && (m_copyRevision == copy.Revision) && (m_draw.FrameSlot == copy.FrameSlot) && (m_pickIdentity?.FirstInstance == firstInstance) && (m_materialOffset == offset) && ReferenceEquals(objA: m_baseMaterialOrder, objB: baseOrder) &&
+                    (m_draw.Glass == (m_group?.Glass ?? false)) && (m_draw.CastsNoShadow == (copy.Preview || (m_group?.CastsNoShadow ?? false)))) {
                     return false;
                 }
                 m_copy = copy;
@@ -809,9 +810,16 @@ public sealed class SdfMeshDresser : IDisposable {
                 return true;
             }
             var scale = (((m_group!.Dynamic) && (m_group.Slot < frame.DynamicTransforms.Count)) ? SdfMeshGeometryBuilder.UnitsOf(transform: frame.DynamicTransforms[m_group.Slot]) : m_scale);
+            // Every piece and tier of one bake group is one object, and so is every group of one object the program
+            // declares (SdfInstanceRange.JoinsPreviousObject); separately baked groups take their own edge keys so part
+            // junctions report an edge.object seam without splitting the object in field proximity. The keys are read from
+            // the frame's program and compared with the posed draw's, as every other input of the draw is, so a program
+            // that moved the group's object head poses the row again.
+            var objectKey = SdfMeshObjectKeys.OfGroup(head: SdfMeshObjectKeys.HeadOf(instances: frame.Program.Instances, instance: m_group.FirstInstance));
+            var edgeKey = SdfMeshObjectKeys.OfGroup(head: SdfMeshObjectKeys.HeadOf(instances: frame.Program.Instances, instance: m_group.FirstInstance, separateGroups: true));
 
             if (m_posed && (m_scale == scale) && ReferenceEquals(objA: m_draw.MaterialIndices, objB: m_group.MaterialOrder) && (m_draw.FrameSlot == (m_group.Dynamic ? m_group.Slot : null)) && (m_draw.Glass == m_group.Glass) &&
-                (m_draw.CastsNoShadow == m_group.CastsNoShadow) && (m_draw.Displacement == m_group.Displacement)) {
+                (m_draw.CastsNoShadow == m_group.CastsNoShadow) && (m_draw.Displacement == m_group.Displacement) && (m_draw.ObjectKey == objectKey) && (m_draw.EdgeKey == edgeKey)) {
                 return false;
             }
             m_scale = scale;
@@ -827,11 +835,8 @@ public sealed class SdfMeshDresser : IDisposable {
                 // A displaced surface is never static (SdfMeshDraw.IsStatic), whatever its placement does.
                 Displacement = m_group.Displacement,
                 IsDynamic = m_group.Dynamic,
-                // Every piece and tier of one bake group is one object, and so is every group of one object the program
-                // declares (SdfInstanceRange.JoinsPreviousObject); separately baked groups take their own edge keys so
-                // part junctions report an edge.object seam without splitting the object in field proximity.
-                ObjectKey = SdfMeshObjectKeys.OfGroup(head: SdfMeshObjectKeys.HeadOf(instances: frame.Program.Instances, instance: m_group.FirstInstance)),
-                EdgeKey = SdfMeshObjectKeys.OfGroup(head: SdfMeshObjectKeys.HeadOf(instances: frame.Program.Instances, instance: m_group.FirstInstance, separateGroups: true)),
+                ObjectKey = objectKey,
+                EdgeKey = edgeKey,
                 Piece = m_piece,
                 Tier = m_tier,
                 Trace = m_trace,

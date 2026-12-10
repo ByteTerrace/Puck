@@ -25,7 +25,8 @@ namespace Puck.SdfVm;
 //     that measurement. The same bound covers a moving group's box. This uses fixed storage per group.
 //   - the groups a new or removed demand point could reach, from the bounded history of changes;
 //   - and every group once, spread over SdfMeshTier.MeasureFrames frames, only when the points' changes overflowed their
-//     list or before the first observation. A change of the bias recomputes every band from the pixels it holds, a lost
+//     list, before the first observation, or when an adopted program's solid cores moved (SdfMeshDemand.Hide), which a
+//     box's read against every point takes. A change of the bias recomputes every band from the pixels it holds, a lost
 //     transform window reads every dynamic group's drift, and a lost copy window or a new copy layout measures the
 //     shared geometries; none measures the rest.
 // Invariant: a listed group's DemandPixel names the tier it stands at under the bias as of the frame's demand, except

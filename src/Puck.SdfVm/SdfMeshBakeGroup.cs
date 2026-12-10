@@ -187,17 +187,21 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// which a bake job writes into the table its kernel reads, so its samples never read another snapshot.</summary>
     public (int Handle, SdfSampledSnapshot Snapshot)[] SampledSnapshots { get; private set; } = [];
 
-    /// <summary>Takes the snapshots and displacement of a group another program planned at this group's place with the same
-    /// geometry, whose handles are that program's: a group kept from one program into the next samples and draws through
-    /// the next program's handles.</summary>
+    /// <summary>Takes what a group another program planned at this group's place with the same geometry read of that
+    /// program beyond the geometry: its snapshots and displacement, whose handles are that program's, its field's
+    /// instruction count, and the flags its materials set (<see cref="Glass"/>, <see cref="CastsNoShadow"/>). A group kept
+    /// from one program into the next samples, prices and draws as the next program's plan of it does; glass is in the
+    /// geometry, so a kept group's never moves, while the shadow flag is the draw's alone and may.</summary>
     /// <param name="planned">The group the next program planned.</param>
     /// <exception cref="ArgumentNullException"><paramref name="planned"/> is <see langword="null"/>.</exception>
-    internal void AdoptSampled(SdfMeshBakeGroup planned) {
+    internal void AdoptPlanned(SdfMeshBakeGroup planned) {
         ArgumentNullException.ThrowIfNull(argument: planned);
 
         SampledSnapshots = planned.SampledSnapshots;
         Displacement = planned.Displacement;
         FieldInstructions = planned.FieldInstructions;
+        Glass = planned.Glass;
+        CastsNoShadow = planned.CastsNoShadow;
     }
 
     /// <summary>Gets or sets the low corner of the group's box: its members' bounds when planned, then what the bake's

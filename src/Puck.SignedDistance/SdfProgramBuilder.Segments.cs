@@ -43,23 +43,20 @@ public sealed partial class SdfProgramBuilder {
             }
         }
 
-        // What the segment's instructions decide beyond its own instances, found on first use, which the build worker
-        // makes: whether it holds instructions outside its instances (the world's, which one group of the linked program
-        // bakes), and whether its outermost depth reads the magnitude of what stands before it (SdfProgram.ReadsOuterMagnitude),
-        // which decides the shape step scales of every segment linked before it.
-        private int m_reach = -1;
+        // Whether the segment holds instructions outside its instances (the world's, which one group of the linked program
+        // bakes), found on first use, which the build worker makes. Read from the instructions as emitted, so it can only
+        // say more than the linked program holds: admission removes instructions and adds none.
+        private int m_holdsWorld = -1;
 
-        internal bool HoldsWorld => ((Reach & 1) != 0);
-        internal bool ReadsOuterMagnitude => ((Reach & 2) != 0);
-
-        private int Reach {
+        internal bool HoldsWorld {
             get {
-                if (m_reach >= 0) { return m_reach; }
+                if (m_holdsWorld >= 0) { return (m_holdsWorld != 0); }
 
                 var owned = 0;
 
                 foreach (var instance in Instances) { owned += (instance.End - instance.First); }
-                return (m_reach = (((owned < Instructions.Length) ? 1 : 0) | (SdfProgram.ReadsOuterMagnitude(instructions: Instructions) ? 2 : 0)));
+                m_holdsWorld = ((owned < Instructions.Length) ? 1 : 0);
+                return (m_holdsWorld != 0);
             }
         }
 

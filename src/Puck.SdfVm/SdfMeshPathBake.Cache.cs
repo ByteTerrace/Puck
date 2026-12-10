@@ -186,7 +186,7 @@ public sealed partial class SdfMeshPathBake {
     // The rung keys, at every tier, of a static shape that reads an operand (StoresRung), and the inputs they were planned
     // under: the far distance and, for a shape whose geometry reads sampled fields, the sampled set. Every retier asks
     // through a freshly planned group, so the memo is the bake's, by shape, and outlives a program change that keeps the
-    // shape; Restart forgets the shapes its program no longer plans (ForgetRungKeys).
+    // shape; Restart forgets the shapes no listed group holds once it has placed its groups (ForgetRungKeys).
     private sealed class RungKeys(float far, SdfSampledSet? sampled) {
         public RungKey[] Keys { get; } = new RungKey[SdfMeshTier.Last + 1];
         public float Far { get; } = far;
@@ -194,19 +194,29 @@ public sealed partial class SdfMeshPathBake {
     }
     private readonly Dictionary<UInt128, RungKeys> m_rungKeys = [];
 
-    // Forgets the rung keys of every shape a new program no longer plans: with `retired`, the groups a restart that keeps
-    // the rest retired, those of their shapes its plan holds none of (a group it left standing may still hold one, whose
-    // keys a retier plans again: the memo is a cache).
-    private void ForgetRungKeys(HashSet<UInt128> shapes, List<Group>? retired = null) {
+    // How many listed groups hold each shape, moved by Group.Listed alone: the memo above keeps a shape exactly while one
+    // does (ForgetRungKeys). Under the gate, as the group list is.
+    private readonly Dictionary<UInt128, int> m_listedShapes = [];
+
+    private void ListShape(UInt128 shape, int by) {
+        ref var count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_listedShapes, key: shape, exists: out _);
+
+        count += by;
+        if (count <= 0) { _ = m_listedShapes.Remove(key: shape); }
+    }
+    // Forgets the rung keys of every shape no listed group holds (m_listedShapes), after a restart has placed its groups:
+    // with `retired`, the groups a restart that keeps the rest retired, the shapes of those alone, which a group it left
+    // standing may still hold; without, every shape the memo holds.
+    private void ForgetRungKeys(List<Group>? retired) {
         if (m_rungKeys.Count == 0) { return; }
         if (retired is not null) {
             foreach (var group in retired) {
-                if (!shapes.Contains(item: group.Shape)) { _ = m_rungKeys.Remove(key: group.Shape); }
+                if (!m_listedShapes.ContainsKey(key: group.Shape)) { _ = m_rungKeys.Remove(key: group.Shape); }
             }
             return;
         }
         foreach (var shape in m_rungKeys.Keys) {
-            if (!shapes.Contains(item: shape)) { _ = m_rungKeys.Remove(key: shape); }
+            if (!m_listedShapes.ContainsKey(key: shape)) { _ = m_rungKeys.Remove(key: shape); }
         }
     }
 

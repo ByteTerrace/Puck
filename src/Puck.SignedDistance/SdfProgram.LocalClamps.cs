@@ -11,22 +11,62 @@ public sealed partial class SdfProgram {
     public float ShapeStepScaleAt(int instructionIndex) =>
         ((m_shapeStepScales?[instructionIndex] is float scale && scale > 0f) ? scale : 1f);
 
+    // The step scales of the clamped shapes among the instructions no instance owns, each by its place among those
+    // instructions, in program order; empty for a program that clamps none there. Found once, where the program is built
+    // (WorldShapeStepScales), for a change set to compare (WorldShapeStepScalesMatch).
+    private readonly (int Row, float Scale)[] m_worldShapeStepScales;
+
+    // Whether the program clamps any shape before a hard composition: two programs neither of which does take the same
+    // step scale, one, at every shape.
+    internal bool ClampsShapes => (m_shapeStepScales is not null);
+
+    // Whether the shapes of the instance at an ordinal take the same step scales here as in another program, as each
+    // program computed them after its admission rewrote its instructions (ShapeStepScaleAt): false where either program
+    // lacks the ordinal or the two instances hold different numbers of instructions. A change set reads this for the
+    // segments both programs hold (SdfProgramChanges.Between), so what it names is what the programs compute, never an
+    // estimate from the instructions as emitted.
+    internal bool ShapeStepScalesMatch(SdfProgram other, int instance) {
+        ArgumentNullException.ThrowIfNull(argument: other);
+        if (((uint)instance >= (uint)m_instances.Length) || ((uint)instance >= (uint)other.m_instances.Length)) { return false; }
+
+        var (mine, theirs) = (m_instances[instance], other.m_instances[instance]);
+        var count = (mine.End - mine.First);
+
+        if (count != (theirs.End - theirs.First)) { return false; }
+
+        var (held, others) = (m_shapeStepScales, other.m_shapeStepScales);
+
+        // A program that clamps no shape holds no array: every scale reads zero, the stored form of "none".
+        if (held is null) { return ((others is null) || (others.AsSpan(start: theirs.First, length: count).IndexOfAnyExcept(value: 0f) < 0)); }
+        if (others is null) { return (held.AsSpan(start: mine.First, length: count).IndexOfAnyExcept(value: 0f) < 0); }
+        return held.AsSpan(start: mine.First, length: count).SequenceEqual(other: others.AsSpan(start: theirs.First, length: count));
+    }
+    // Whether the instructions no instance owns take the same step scales here as in another program, place by place.
+    internal bool WorldShapeStepScalesMatch(SdfProgram other) {
+        ArgumentNullException.ThrowIfNull(argument: other);
+        return m_worldShapeStepScales.AsSpan().SequenceEqual(other: other.m_worldShapeStepScales);
+    }
+    // The clamped shapes among the instructions no instance owns (`owners`, -1 for those), numbered by their place among
+    // them over the program's runs of one owner (`ranges`, inclusive ends, in order).
+    private static (int Row, float Scale)[] WorldShapeStepScales(float[]? scales, int[] owners, List<(int Start, int End)> ranges) {
+        if (scales is null) { return []; }
+
+        List<(int Row, float Scale)>? found = null;
+        var row = 0;
+
+        foreach (var (start, end) in ranges) {
+            if (owners[start] >= 0) { continue; }
+            for (var index = start; (index <= end); index++, row++) {
+                if (scales[index] > 0f) { (found ??= []).Add(item: (row, scales[index])); }
+            }
+        }
+        return ((found is null) ? [] : [.. found]);
+    }
+
     // A hard blend reads only signs for the zero set. Walk backwards to mark any candidate whose magnitude can
     // reach a later soft blend or field edit, including one that consumes the candidate's enclosing scope.
     private static bool[] FindMagnitudeReaders(Span<SdfInstruction> instructions) {
         var readers = new bool[instructions.Length];
-
-        _ = WalkMagnitudeReaders(instructions: instructions, readers: readers);
-        return readers;
-    }
-    // Whether a balanced run of instructions reads the magnitude of what stands before it at its outermost depth: a soft
-    // blend or a field edit there, or a soft pop of a scope. Where it does, every hard shape before the run in a program
-    // reads magnitude too, so it takes no step scale (FindMagnitudeReaders): a segment that does decides the shape step
-    // scales of every segment linked before it (SdfProgramChanges.Between).
-    internal static bool ReadsOuterMagnitude(ReadOnlySpan<SdfInstruction> instructions) => WalkMagnitudeReaders(instructions: instructions, readers: []);
-    // The one walk both read: marks each shape whose magnitude a later instruction reads into `readers` (none when it is
-    // empty) and returns whether the outermost depth reads magnitude from the run's start.
-    private static bool WalkMagnitudeReaders(ReadOnlySpan<SdfInstruction> instructions, Span<bool> readers) {
         Span<bool> readsMagnitude = stackalloc bool[SdfProgramBuilder.MaxFieldScopeDepth + 1];
         var depth = 0;
         readsMagnitude[0] = false;
@@ -44,7 +84,7 @@ public sealed partial class SdfProgram {
                 if (action == SdfCompositionLipschitzAction.PopField) {
                     readsMagnitude[depth + 1] = readsMagnitude[depth];
                     depth++;
-                } else if (!readers.IsEmpty) {
+                } else {
                     readers[index] = readsMagnitude[depth];
                 }
             } else if ((SdfOpRoles.Of(op: instruction.Op) == SdfOpRole.Field) &&
@@ -53,6 +93,6 @@ public sealed partial class SdfProgram {
             }
         }
 
-        return readsMagnitude[0];
+        return readers;
     }
 }

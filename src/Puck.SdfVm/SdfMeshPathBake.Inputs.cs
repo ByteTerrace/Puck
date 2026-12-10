@@ -50,19 +50,28 @@ public sealed partial class SdfMeshPathBake {
         }
         return (++group.SettlingFrames >= OperandSettleFrames);
     }
-    private void Revisit(SdfFrame frame) {
+    // Takes a frame's baked sampled set as the one the bake plans at (m_sampled), before anything plans at the frame:
+    // returns whether it moved, which Revisit then reads to visit every reader. A frame that keeps groups planned at the
+    // set before passes here before it plans or places a group, so a group it places and the rungs it asks for
+    // (StoredRung, RungOf) read the frame's set, never the one it replaced.
+    private bool Resample(SdfSampledSet sampled) {
+        if (ReferenceEquals(objA: sampled, objB: m_sampled)) { return false; }
+        m_sampled = sampled;
+        m_resamples++;
+        ReclassifyReaderMisses(sampled: sampled);
+        // A slice samples every baked handle.
+        m_slice?.Reset();
+        return true;
+    }
+    // Visits the input readers of a frame that keeps the groups planned before it, as every such frame does: an ordinary
+    // frame of the held program and an adoption of a program's changes alike (PrepareFrame, Restart). With `resampled`
+    // (Resample moved the set) every reader is visited; otherwise only the operands' readers, and nothing without any.
+    private void Revisit(SdfFrame frame, bool resampled) {
+        if (!resampled && (m_operandReaders == 0)) { return; }
+
         var restarted = Stopwatch.GetTimestamp();
         var sampled = frame.Sampled.Baked;
         var transforms = frame.DynamicTransforms;
-        var resampled = !ReferenceEquals(objA: sampled, objB: m_sampled);
-
-        if (resampled) {
-            m_sampled = sampled;
-            m_resamples++;
-            ReclassifyReaderMisses(sampled: sampled);
-            // A slice samples every baked handle.
-            m_slice?.Reset();
-        }
 
         List<Group>? stale = null;
         List<int>? indices = null;

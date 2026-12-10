@@ -308,14 +308,14 @@ public sealed partial class SdfMeshPathBake {
         // Only the group's one running job reads or writes its trial.
         group.AffineTrial = ((group.AffineTrial.Walks + affineWalks), (group.AffineTrial.Settled + affineSettled));
 
-        if (empty && (group.FieldCount == field)) { StoreEmpty(group); }
+        if (empty && group.Stands(field: field)) { StoreEmpty(group); }
 
         FinalLattice? emptied = null;
 
         using (EnterGate(site: BakeGate.Slab)) {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
-            var current = (group.FieldCount == field);
+            var current = group.Stands(field: field);
             if (firstBox && current) {
                 group.BoxSign = sign;
                 m_accounts.SurfaceBox(sign, heightFunction);
