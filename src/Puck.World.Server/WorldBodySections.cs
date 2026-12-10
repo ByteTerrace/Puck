@@ -218,6 +218,11 @@ public partial record struct BodyInputImagesSection : IContinuationSection<BodyI
     [WireSent] public ushort Mapping;
     /// <summary>The input epoch the mapping was selected at.</summary>
     [WireSent] public ulong Epoch;
+    /// <summary>The tick, plus one, of the earliest press the staged submission carries on each channel, zero for none
+    /// (<see cref="WorldAcceptedInput.Presses"/>).</summary>
+    [WireSent] public PerChannel<ulong> PressTicks;
+    /// <summary>That press's seconds into its tick.</summary>
+    [WireSent] public PerChannel<FixedQ4816> PressOffsets;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.InputImages;
@@ -288,6 +293,11 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
     [WireSent] public PerChannel<ulong> LaneLatch;
     /// <summary>Each lane's previous-evaluation fact bits.</summary>
     [WireSent] public PerChannel<ulong> LaneFactHeld;
+    /// <summary>The authority tick each lane's press action last fired in, plus one; zero for a lane that has not fired.</summary>
+    [WireSent] public PerChannel<ulong> LaneFiredTick;
+    /// <summary>The fraction of that tick each lane's press action fired at: its press's admitted instant inside the
+    /// tick, in <c>[0, 1)</c>, or zero for a press with no instant of its own.</summary>
+    [WireSent] public PerChannel<FixedQ4816> LaneFiredTime;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Action;
@@ -297,7 +307,7 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
     /// <inheritdoc/>
     public override readonly bool Equals(object? obj) => ((obj is BodyActionSection other) && Equals(other: other));
     /// <inheritdoc/>
-    public override readonly int GetHashCode() => HashCode.Combine(TimerTicks, TimerValues, PreviousBit, PendingPress, PendingValue, LaneLatch, LaneFactHeld);
+    public override readonly int GetHashCode() => HashCode.Combine(HashCode.Combine(TimerTicks, TimerValues, PreviousBit, PendingPress, PendingValue, LaneLatch, LaneFactHeld), LaneFiredTick, LaneFiredTime);
 }
 /// <summary>The action lanes' Recently-gate clocks, every lane's in lane order. Which lane owns which clocks is the
 /// kit's compiled bindings to say, so the table carries the clocks alone.</summary>

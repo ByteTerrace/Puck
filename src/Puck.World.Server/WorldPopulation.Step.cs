@@ -972,7 +972,7 @@ public sealed partial class WorldPopulation {
                     _ = StageProducer(body: body, entry: entry, index: slot, stepTicks: localTicks, work: m_serialWork);
                 }
                 using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickAdmission)) {
-                    body.AdmitProducerObservation(entityIndex: slot, stepTicks: localTicks, tick: tick);
+                    body.AdmitProducerObservation(entityIndex: slot, stepTicks: localTicks, tick: tick, tickTicks: stepTicks);
                 }
 
                 // A seat never sleeps: it passes no idle floor.
@@ -1099,6 +1099,7 @@ public sealed partial class WorldPopulation {
     /// <exception cref="ArgumentException"><paramref name="regionResistance"/> does not hold one value per field
     /// region.</exception>
     public void StepBodies(WorldDefinition definition, ulong tick, ulong stepTicks, ulong stepStartEngineTick, ReadOnlySpan<FixedQ4816> regionResistance, Puck.Hosting.Jobs.JobPool? jobs = null) {
+        m_tickStepTicks = stepTicks;
         PrepareCarriedBodies();
         SampleFieldInputs(regionResistance: regionResistance);
         AdvanceSimulated(definition: definition, jobs: jobs, stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, tick: tick);

@@ -183,6 +183,8 @@ public sealed partial class WorldBody {
     // are rewritten by every pass before any step reads them, so they are no part of the body's continuation.
     private ulong m_inputPassTick;
     private bool m_inputPassSteps;
+    // The engine ticks of the authority tick the pass ran on, which a press's instant is a share of.
+    private ulong m_inputPassTickTicks;
 
     /// <summary>Runs the body's part of a tick's input pass: decides whether the body takes an ordinary step this tick,
     /// admits the input the body holds for its actors (its pending taps become timed presses here) through their own
@@ -196,8 +198,10 @@ public sealed partial class WorldBody {
     /// <param name="entityIndex">The body's population index.</param>
     /// <param name="tick">The explicit simulation tick.</param>
     /// <param name="stepTicks">The engine ticks the body's step advances, which a pending tap holds for.</param>
-    internal void AdmitProducerObservation(int entityIndex, ulong tick, ulong stepTicks) {
+    /// <param name="tickTicks">The engine ticks of the authority tick itself.</param>
+    internal void AdmitProducerObservation(int entityIndex, ulong tick, ulong stepTicks, ulong tickTicks) {
         m_inputPassTick = tick;
+        m_inputPassTickTicks = tickTicks;
         m_inputPassSteps = TakesOrdinaryStep;
         MaterializeDefaultLanePresses(stepTicks: stepTicks);
         AdmitBodyScripts(body: entityIndex, tick: tick);
@@ -273,6 +277,7 @@ public sealed partial class WorldBody {
             RestoreMotion(registers: start.Transactional, scratch: scratch);
             // A refused motion step still consumes its one-tick publications. They are sampled again by their producers
             // next tick; restoring the motion must not turn a missed impulse into a retained request.
+            ClearPresses();
             InputImagesEdit.Submitted = default;
             InputImagesEdit.HasSubmitted = false;
             InputImagesEdit.Held = default;

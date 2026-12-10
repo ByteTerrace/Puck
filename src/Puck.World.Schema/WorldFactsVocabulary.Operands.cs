@@ -63,6 +63,7 @@ public static partial class WorldFactsVocabulary {
             $"{WorldRuleFacts.BodyPositionPrefix}<bodyRef>:x|y|z",
             $"{WorldRuleFacts.BodyForwardPrefix}<bodyRef>:x|y|z",
             $"{WorldRuleFacts.KinematicsPrefix}<bodyRef>:<witness>",
+            $"{WorldRuleFacts.FiredPrefix}<bodyRef>:<channel>:tick|time",
             $"{WorldRuleFacts.NetPrefix}<placementId>:<reading>",
             $"{WorldRuleFacts.EngagedPrefix}<bodyRef>:<screen>",
             $"{WorldRuleFacts.BodyStatePrefix}<bodyRef>:<slot>",
@@ -1215,6 +1216,56 @@ public static partial class WorldFactsVocabulary {
                 var operand = new BodyKinematicsOperand(
                     body: body,
                     witness: witness
+                );
+
+                fact = BodyFact(
+                    bodyA: body,
+                    bodyB: default,
+                    cost: 1L,
+                    describe: name,
+                    reach: WorldDisclosureReach.Bodies,
+                    payload: operand,
+                    read: facet => facet.Read(operand: operand),
+                    rowOrdinal: -1,
+                    valueKind: operand.ValueKind,
+                    world: world
+                );
+            } else if (name.StartsWith(
+                comparisonType: StringComparison.Ordinal,
+                value: WorldRuleFacts.FiredPrefix
+            )) {
+                RuleCompiler.RefuseKeyOnReservedChannel(
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+
+                var tokens = call!.Texts();
+                var width = WorldFactsCompileContext.BodyRefTokenWidth(
+                    start: 0,
+                    tokens: tokens
+                );
+
+                if ((tokens.Length != (width + 2)) || (tokens[(width + 1)] is not ("tick" or "time")) ||
+                    !world.Definition.Channels.Any(predicate: declared => string.Equals(a: declared.Name, b: tokens[width], comparisonType: StringComparison.Ordinal))) {
+                    throw new RuleException(
+                        detail: $"'{name}' does not spell '{WorldRuleFacts.FiredPrefix}<bodyRef>:<channel>:tick|time' ({WorldFactsCompileContext.BodyRefVocabulary}, then a channel the document declares, then tick or time)",
+                        refusal: WorldRuleRefusal.FiredMalformed,
+                        ruleName: ruleName
+                    );
+                }
+
+                var body = world.ResolveBodyRef(
+                    channel: name,
+                    ruleName: ruleName,
+                    start: 0,
+                    tokens: tokens
+                );
+                var operand = new BodyFiringOperand(
+                    body: body,
+                    channel: tokens[width],
+                    time: (tokens[(width + 1)] == "time")
                 );
 
                 fact = BodyFact(

@@ -61,6 +61,36 @@ the arbiter to drain the current frame, then passes the drained devices to
 `IInputFocus.IsActiveFor`. The arbiter decides only that the drain happens once;
 which seat a pad drives is the router's slot resolver and the host's roster.
 
+## When a press acts
+
+Every press a seat sends carries the tick it was captured in and its offset into
+that tick, in fixed-point seconds (`WorldSeatInput` stamps it from the device's
+capture time, or from a scripted signal's exact offset). The fold that lands an
+admitted submission on its body (`WorldAcceptedInput.Fold`, the authority's and a
+client's prediction of its own body alike) keeps, for each of the body's
+channels, the earliest press's judged time (`WorldPressImage`): its capture tick
+and offset under the world's default `inputHistory.judgement: Capture`, or the
+admitting tick's start under `Admission`. The owner's calibration moves only what
+a rhythm judges, never this time. A latency hold that delays a seat's submission
+carries the press times with it.
+
+A kit action whose press trigger fires on that press's edge fires at that time:
+its lane keeps the tick and the fraction of it in the body's action section
+(`BodyActionSection.LaneFiredTick` and `LaneFiredTime`), which rules read as
+`fired(<body>, <channel>, tick|time)` ([state in worlds](state/worlds.md)), and a
+strike the action starts counts its startup from there
+([strikes](physics.md#strikes)). A press captured in an earlier tick than the one
+that takes it fires back at its capture, and a strike it starts has run that much
+already. A press with no event of its own (`body.press`, a timed lane press, a
+latched press that fires a tick late) fires at the start of the tick that takes
+it. All of it is a function of the recorded input, so a replay gives the same
+firing times, contact times and hashes.
+
+A test authors a press at an exact offset with `player.signal <source> press
+at:<seconds>`, through the seat's own bindings; `worlds/debug/labs/strikes.puck`
+presses the west pad button 1/64 s into its tick and reads the jab meet that much
+later.
+
 ## Device support
 
 | Family | Transport | Input | Motion | Output | Power |

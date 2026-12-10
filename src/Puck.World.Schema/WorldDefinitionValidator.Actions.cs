@@ -308,7 +308,8 @@ public static partial class WorldDefinitionValidator {
                     value: add.Value
                 );
                 break;
-            case ActionEffect.TransformState or ActionEffect.RemoveStateCell or ActionEffect.ScheduleState or ActionEffect.Transaction or ActionEffect.If or WorldEffect.EmitCue or WorldEffect.ApplyRigidImpulse or WorldEffect.PaintField:
+            case ActionEffect.TransformState or ActionEffect.RemoveStateCell or ActionEffect.ScheduleState or ActionEffect.Transaction or ActionEffect.If or WorldEffect.EmitCue or WorldEffect.ApplyRigidImpulse or WorldEffect.PaintField or
+                WorldEffect.CarryBody or WorldEffect.ReleaseCarried:
                 errors.Add(item: $"{path} is a world-rule effect, which has no body-action meaning — admissible only inside a world rule's own effects.");
                 break;
             case WorldEffect.Strike strike:

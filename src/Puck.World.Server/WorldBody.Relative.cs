@@ -39,6 +39,13 @@ public sealed partial class WorldBody {
 
         SubmitIntent(intent: submitted);
         SetHeldChannels(channels: applied.HeldChannels);
+        if (applied.Presses.Any) {
+            // Several packets may reach one interval: each channel keeps its earliest press, as the fold does.
+            var presses = WorldPressImage.From(offsets: in InputImages.PressOffsets, ticks: in InputImages.PressTicks);
+
+            presses.Merge(other: applied.Presses);
+            presses.To(offsets: ref InputImagesEdit.PressOffsets, ticks: ref InputImagesEdit.PressTicks);
+        }
         return submitted;
     }
 
