@@ -800,6 +800,13 @@ the web, the phone and the engine is the experience being built.
 show other players' games in progress as its idle play, wherever those players
 sit, when its author wants that.
 
+**The phone client is prepared for the Pixel line (the owner's ruling).** The
+web and phone client is designed, laid out and judged on Google's Pixel phones in
+Chrome on Android: a portrait viewport 412 CSS pixels wide at a device pixel
+ratio of 2.625 (the Pixel 8 reports 412 by 915, the Pixel 9 412 by 923 or 924),
+so the standard's phone presentations author that width, and the play checks
+measure on a Pixel.
+
 **Who may sit, play and watch is authored (the owner's ruling).** Whether a
 table can be watched, who may join it and whether its hands are open are rules
 of play the player, the group and the table author, each with a neutral engine

@@ -17,7 +17,8 @@ website's game pages grow into a full Puck companion app. The rulings behind thi
   table's authority runs in the tab; a table with others runs on a hosted authority the client connects to.
 - **Crazy Eights is the first game.** Its hidden hands, four seats and computer players test bodiless seats, the
   disclosure per player and mixed clients at once. Klondike and the other games follow.
-- **One decision is the owner's:** which phone sets the bar for frame time and latency ([Open decisions](#open-decisions)).
+- **The phone is the Pixel line** ([decision](../decisions/play.md#tabletop)); the numbers that count as passing there
+  are the owner's ([Open decisions](#open-decisions)).
 
 ## What exists
 
@@ -142,9 +143,9 @@ a player's play and the app reads it, and the app grants what a world then redee
 |---|---|---|
 | 1. A card table is a world | Seats filled by principals with no body, the authored table policy with its private default, and the design for carrying a table between authorities, over the table world that stands today (seat 1 fixed as `seat1`) | `puck_world_start` boots the table world; two admitted players and two computers play a hand, each player reading only their own hand (`world.state crazyEightsHand1Of0` read as each recipient); `puck test --reproduce` |
 | 2a. The UI tree's table slice | The tree's first slice in shared C#: a per-seat root with safe area and scale, row, column and stack layout with clips, a keyed collection over a row the player reads, state-bound text and images, buttons dispatching cell writes with release cancellation, hit-testing, roles and labels; authored in `.puck`; laid out headless and exported to the browser | A tree authored in a test world lays out and answers taps headless (`world.ui`), the same in the desktop engine and in the browser engine |
-| 2b. The web host | The portal's `/play/<table>` page, on World Studio's worker-backed `WorldEngine` facade extended with batched tree output and activations: Canvas 2D drawing of the laid-out tree at the device's pixel ratio, each glyph where `Puck.Text` placed it, the same nodes projected into native HTML controls by id | A tree from 2a drawn and played by touch, by keyboard and through a screen reader on a phone browser, focus moving in step on canvas and in HTML and each activation applied once |
+| 2b. The web host | The portal's `/play/<table>` page, on World Studio's worker-backed `WorldEngine` facade extended with batched tree output and activations: Canvas 2D drawing of the laid-out tree at the device's pixel ratio, each glyph where `Puck.Text` placed it, the same nodes projected into native HTML controls by id | A tree from 2a drawn and played by touch, by keyboard and through a screen reader (TalkBack) in Chrome on a Pixel, focus moving in step on canvas and in HTML and each activation applied once |
 | 2c. Creation images | The shared bake and rasteriser behind `puck mesh preview` given a product of their own: an authored view and lighting with a neutral default, no diagnostic captions, cached as a derived product (`DerivedBytes`, `CodeIdentity`) keyed by creation, palette, view, resolution and deriving code, published by the official build under its validation and derived by the browser engine on a miss, counted | The deck's 52 faces and back published as images by a local official build; a cleared cache derives one face in the browser; the two agree (whether to the byte is unverified for the float path, and the check reports which) |
-| 2d. Crazy Eights on a phone | Crazy Eights' phone presentation module beside its station module: the hand in thumb reach, the stock and discard above it, the other seats' counts and scores, a suit picker when the rules ask, legal cards from `crazyEightsMayPlay` through the rules; the table's tape (its instance identity, its private draw inputs and each accepted write at its tick) | A phone browser on the website plays a hand against three computers, their hands hidden; its tape replayed in `Puck.World` reaches the same state hash; two readers and a seat change each see only their own view. On the reference phone, warm and cold, solo and hosted: the cold time to a playable hand, touch-to-feedback apart from the authority's acknowledgement, and the cost of deriving a missing image |
+| 2d. Crazy Eights on a phone | Crazy Eights' phone presentation module beside its station module: the hand in thumb reach, the stock and discard above it, the other seats' counts and scores, a suit picker when the rules ask, legal cards from `crazyEightsMayPlay` through the rules; the table's tape (its instance identity, its private draw inputs and each accepted write at its tick) | Chrome on a Pixel plays a hand on the website against three computers, their hands hidden; its tape replayed in `Puck.World` reaches the same state hash; two readers and a seat change each see only their own view. On the Pixel, warm and cold, solo and hosted: the cold time to a playable hand, touch-to-feedback apart from the authority's acknowledgement, and the cost of deriving a missing image |
 | 3. Network play from the browser | The browser transport; guest principals minted on a first visit and linkable to an account later | Two phone browsers and a `Puck.World` client play at one hosted table, each reading only its own hand |
 | 4. Stations sit at table worlds | The station's chairs fill a table world's seats, and the station's own Crazy Eights rows retire | An engine player at gallery station a1 and a phone player play one hand together |
 | 5. Stations watch live tables | The directory of watchable tables; an idle station following one | A game played on a phone shows at an idle gallery station with its hands as backs, and leaves it when its table turns private |
@@ -165,8 +166,10 @@ watching without a body, which
 
 ## Open decisions
 
-- **The phone's bar (the owner's).** The bars name no phone. Which phone, at what size, sets the frame-time and
-  input-latency bar for the web and phone client?
+- **The phone's numbers (the owner's).** The device is settled: the Pixel line
+  ([decision](../decisions/play.md#tabletop)). What counts as passing there is not: the proposal is the frame rate the
+  phone's display runs at with no dropped frame while a hand is played, and touch-to-feedback within 100 ms, measured
+  apart from the authority's acknowledgement.
 - **Physical tokens on a phone.** The gallery's chess is judged from where rigid pieces settle. Whether the phone's
   chess moves by touch through the move door alone, or shows the same settling bodies, is the phone presentation's
   call, made in step 7.
