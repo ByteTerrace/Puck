@@ -515,7 +515,15 @@ let shoreScarpBands = [
     altitude: [0.85, terrainOpen],
     altitudeWidth: 0.2
   )
-  terrainBand("#473C44", amount: 0.95, slope: [27, terrainOpen], slopeWidth: 4)
+  // Rock only where the ground stands over the pan: a pool's bowl and the channel's banks stay salt.
+  terrainBand(
+    "#473C44",
+    amount: 0.95,
+    slope: [27, terrainOpen],
+    slopeWidth: 4,
+    altitude: [0.3, terrainOpen],
+    altitudeWidth: 0.2
+  )
   terrainBand("#2F2B33", amount: 1, slope: [42, terrainOpen], slopeWidth: 3)
 ]
 let shoreBreakup = { scale: 0.09, jitter [3, 0.07, 0.01], variation: 0.16, seed: 6203 }
