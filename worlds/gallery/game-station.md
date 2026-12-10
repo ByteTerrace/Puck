@@ -117,11 +117,11 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   one cell a station) or every station's pieces (`forEach: chessPieceCodeOf`,
   the piece bound to `$each` and the station to `$member`); and the rules
   that read the chairs (`patienceStationRules`, Sudoku's, `crazyEightsStationRules`,
-  `tictactoeStationRules` and `checkersStationRules`, over tic-tac-toe's and
+  `ticTacToeStationRules` and `checkersStationRules`, over tic-tac-toe's and
   checkers' own rules,
-  [`../standard/games/tictactoe/rules.puck`](../standard/games/tictactoe/rules.puck) and
+  [`../standard/games/tic-tac-toe/rules.puck`](../standard/games/tic-tac-toe/rules.puck) and
   [`../standard/games/checkers/rules.puck`](../standard/games/checkers/rules.puck)).
-- **Each station's chess computer** is a search job of its own, `chessAI-<id>`, over
+- **Each station's chess computer** is a search job of its own, `chessComputerSearch-<id>`, over
   its own game's rows: its judge evaluates every rule for its own station's
   bindings alone (the job's `member`), and a row only another station's bindings
   read is no input of the job, so a move at one station never restarts
@@ -163,7 +163,7 @@ Worlds that stand stations:
   [`klondike-tests.puck`](../debug/klondike-tests.puck),
   [`freecell-tests.puck`](../debug/freecell-tests.puck),
   [`game-station-chooser-tests.puck`](../debug/game-station-chooser-tests.puck),
-  [`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck),
+  [`tic-tac-toe-station-tests.puck`](../debug/tic-tac-toe-station-tests.puck),
   [`checkers-station-tests.puck`](../debug/checkers-station-tests.puck)) stand
   stations of their own on `gameStationRoom`, the root's small room, which boots
   them choosing unless a test world names a game to `start` on.
@@ -234,7 +234,7 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   ([`../standard/games/cards/crazy-eights-station.puck`](../standard/games/cards/crazy-eights-station.puck)).
 - **Tic-tac-toe** draws its board of three 30 cm cells a side centred on the
   board area, a creation of its own the station wears while it shows the game
-  ([`../standard/games/tictactoe/station.puck`](../standard/games/tictactoe/station.puck)).
+  ([`../standard/games/tic-tac-toe/station.puck`](../standard/games/tic-tac-toe/station.puck)).
   The near chair plays X and the far chair O; a seated chair's cursor lights its
   cell, a won line lights amber, and each seated player's score line lies inboard
   of their console.
@@ -331,7 +331,7 @@ is decided a pick anywhere on the board starts the next.
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tictactoe` or `checkers` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe` or `checkers` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -339,7 +339,7 @@ is decided a pick anywhere on the board starts the next.
 | Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
 | Read the holodeck's pieces | `world.state chessShown` (1 while a station's pieces stand), `chessLive` (1 a piece the game wants), `chessAt` (the mark of the square each was last stood on), `chessPieceCellOf<i>` (the game's squares) |
 | Read a station's turns played | `world.state chessStationPlies<i>`, `chessStationGames<i>` (games a self-playing station set up afresh) |
-| Move in a station's chess | `station.chess <i> 11 27` (e2 to e4) |
+| Move in a station's chess | `chess.move <i> 11 27` (e2 to e4) |
 | Start a station's chess afresh | `world.state.cell.set chessFreshOf<i> request 1` |
 | Deal or move in patience | `klondike.deal <i> 1`, `klondike.draw <i>`, `klondike.move <i> <from> <to> <card>`, `freecell.deal <i>`, `freecell.move <i> <from> <to> <card>` (each takes the station's number, 0 for the first) |
 | Read a station's Klondike | `world.state klondikeRequest`, `klondikeStatus`, `klondikeDeals` (one cell a station), `world.state klondikePile2Of<i>`, `klondikeDown2Of<i>` (a column's face-down part), `klondikeFaceDownOf<i>` (a card's face: 1 down) |
@@ -347,10 +347,12 @@ is decided a pick anywhere on the board starts the next.
 | Read where each card lies | `world.state patienceSlotOf<i>` (a card's slot), `patienceCardAtOf<i>` (a slot's card), `patienceSeatZone` and the other `patienceSeat…` rows (one cell a station) |
 | Deal or move in Sudoku | `sudoku.deal <i> <level>` (0 easy, 1 medium, 2 hard), `sudoku.move <i> <cell> <digit>` (cell row * 9 + column from the near chair's top left; digit 0 clears), `sudoku.mark <i> <cell> <digit>` |
 | Read a station's Sudoku | `world.state sudokuStatus`, `sudokuLevel`, `sudokuFilled`, `sudokuClashes`, `sudokuResult` (one cell a station), `world.state sudokuCellOf<i>`, `sudokuGivenOf<i>`, `sudokuMarksOf<i>`, `sudokuClashOf<i>`, `sudokuCursorOf<i>` |
-| Play a station's Crazy Eights | `eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `eights.suit <i> <seat> <suit>`, `eights.draw <i> <seat>`, `eights.pass <i> <seat>`, `eights.deal <i>`, `eights.match <i>` |
-| Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `eightsRack1Of<i>` (the places a hand lies at) |
-| Play a station's tic-tac-toe | `tictactoe.move <i> <mark> <cell>` (mark 1 X, 2 O; cell row * 3 + column from the near chair's top left), `tictactoe.new <i>` |
-| Read a station's tic-tac-toe | `world.state tictactoeTurn`, `tictactoeWinner`, `tictactoeXWins`, `tictactoeOWins`, `tictactoeDraws` (one cell a station), `world.state tictactoeBoardOf<i>` |
+| Play a station's Crazy Eights | `crazy-eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `crazy-eights.suit <i> <seat> <suit>`, `crazy-eights.draw <i> <seat>`, `crazy-eights.pass <i> <seat>`, `crazy-eights.deal <i>`, `crazy-eights.match <i>` |
+| Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `crazyEightsRack1Of<i>` (the places a hand lies at), `crazyEightsPlacesOf<i>` (each place's cursor) |
+| Play a station's Hearts | `hearts.pass <i> <seat> <card>` (seat 1 SOUTH to 4 EAST; a picked card again takes it back), `hearts.play <i> <seat> <card>`, `hearts.deal <i>`, `hearts.match <i>` |
+| Read a station's Hearts | `world.state heartsStage`, `heartsTurn`, `heartsPassBy`, `heartsTrickNo`, `heartsScore1` to `4`, `heartsRound1` to `4` (one cell a station), `world.state heartsTrickOf<i>`, `heartsWon1Of<i>`, `heartsHand1Of<i>` (backs to whoever does not hold the seat), `heartsTray1Of<i>` (a seat's picked cards, backs likewise), `heartsRack1Of<i>`, `heartsPassRack1Of<i>`, `heartsPlacesOf<i>` |
+| Play a station's tic-tac-toe | `tic-tac-toe.move <i> <mark> <cell>` (mark 1 X, 2 O; cell row * 3 + column from the near chair's top left), `tic-tac-toe.new <i>` |
+| Read a station's tic-tac-toe | `world.state ticTacToeTurn`, `ticTacToeWinner`, `ticTacToeXWins`, `ticTacToeOWins`, `ticTacToeDraws` (one cell a station), `world.state ticTacToeBoardOf<i>` |
 | Play a station's checkers | `checkers.move <i> <side> <from> <to>` (side 1 cream, 2 red; squares row * 8 + column, row 0 nearest the near chair and column 0 at its right), `checkers.new <i>` |
 | Read a station's checkers | `world.state checkersTurn`, `checkersChain`, `checkersWinner`, `checkersWins1`, `checkersWins2`, `checkersDraws` (one cell a station), `world.state checkersCellOf<i>` (each square's piece), `checkersPieceCellOf<i>`, `checkersKingOf<i>`, `checkersLive` (which men and crowns stand) |
 
@@ -424,10 +426,10 @@ holds the chooser and touch: every way to browse and play, GAMES, a finger slid
 off a button, a finger from a player standing at the table, the far and left
 places' own consoles, a finger on another place's console pressing nothing, the
 pointer and the keys, and a finger playing tic-tac-toe.
-[`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck) holds
+[`tic-tac-toe-station-tests.puck`](../debug/tic-tac-toe-station-tests.puck) holds
 tic-tac-toe at the glass, and
-[`tictactoe-tests.puck`](../debug/tictactoe-tests.puck) and
-[`tictactoe-cube-tests.puck`](../debug/tictactoe-cube-tests.puck) its rules on the
+[`tic-tac-toe-tests.puck`](../debug/tic-tac-toe-tests.puck) and
+[`tic-tac-toe-cube-tests.puck`](../debug/tic-tac-toe-cube-tests.puck) its rules on the
 classic board and the four-a-side cube.
 [`checkers-station-tests.puck`](../debug/checkers-station-tests.puck) holds
 checkers at the glass (the men standing, a tap selecting and moving a man, a

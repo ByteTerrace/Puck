@@ -8,7 +8,7 @@
 //   state { heartsSlotsGraph()  world { heartsStationState(stations) } }
 //   heartsGame()  heartsComputer()
 //   heartsStationRules(game: 7)                         // after the stations' own rules; `game` is the catalog row
-//   commands: heartsStationCommands(stations)
+//   commands: heartsCommands(stations)
 //
 // and adds `heartsStationPaints(station, index)` to the paints of the station's board panels (gameStationBoardPanels).
 // Station `index` (its place in the world's list) plays table `index` of the game.
@@ -188,7 +188,7 @@ function heartsStationPaints(station, index) = cardStationScorePaints(
 )
 
 // The console's commands over every station's game: a seat's pick to pass and its play, the next hand and a new match.
-function heartsStationCommands(stations) = [
+function heartsCommands(stations) = [
   {
     name: "hearts.pass"
     help: "Picks a card (0 to 51, suit * 13 + rank - 1, suits spades, hearts, clubs, diamonds) from a seat's hand (1 SOUTH to 4 EAST) to pass at a game station's Hearts (its number, 0 for the world's first), or takes a picked card back."

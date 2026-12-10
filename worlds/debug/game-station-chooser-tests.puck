@@ -279,9 +279,9 @@ test "a finger plays tic-tac-toe" {
     ticks 3
   }
   expect {
-    tictactoeTable[0] == 1
-    tictactoeBoardOf0[4] == 1
-    tictactoeTurn[0] == 2
+    ticTacToeTable[0] == 1
+    ticTacToeBoardOf0[4] == 1
+    ticTacToeTurn[0] == 2
   }
 }
 
@@ -289,9 +289,9 @@ test "a finger plays tic-tac-toe" {
 test "NEW GAME from the far chair starts tic-tac-toe afresh" {
   given {
     gameStationGame[0] = 5
-    tictactoeBoardOf0[0] = 1
-    tictactoeMoves[0] = 1
-    tictactoeTurn[0] = 2
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeMoves[0] = 1
+    ticTacToeTurn[0] = 2
   }
   when {
     ticks 3
@@ -303,9 +303,9 @@ test "NEW GAME from the far chair starts tic-tac-toe afresh" {
     ticks 3
   }
   expect {
-    tictactoeGames[0] == 1
-    tictactoeMoves[0] == 0
-    sum(tictactoeBoardOf0) == 0
+    ticTacToeGames[0] == 1
+    ticTacToeMoves[0] == 0
+    sum(ticTacToeBoardOf0) == 0
   }
 }
 

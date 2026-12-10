@@ -549,31 +549,33 @@ with the same tick.
 
 A game station's holodeck chess ([`worlds/standard/games/chess/station.puck`](../../../worlds/standard/games/chess/station.puck), over the rules library
 [`worlds/standard/games/chess/rules.puck`](../../../worlds/standard/games/chess/rules.puck),
-[notes](../../../worlds/gallery/game-station.md)) plays the side whose chair stands empty, Black against a person in the near chair. Its `aiSide` slot chooses the computer's side from the console:
+[notes](../../../worlds/gallery/game-station.md)) plays the side whose chair stands empty, Black against a person in the near chair. Each station's `chessComputerSide` slot (`chessComputerSide0` for the first) chooses the computer's side from the console:
 
 ```text
-world.state.cell.set aiSide $value 0
+world.state.cell.set chessComputerSide0 $value 0
 ```
 
 Use `0` for an opponent playing White, `1` for Black, or `-1` to turn it off.
 Here's how the opponent plays:
 
-1. `chess-ai-enable` sets `aiEnabled` only when it's the opponent's turn, the
-   game has started, the physics is quiescent, the board has settled with no
-   collisions, the last move was judged legal (or nothing moved), and the game
-   hasn't reached the move-count or repetition draw limit.
-2. `chess-ai-revision` bumps `aiRevision` whenever a piece's square or code
-   changes, waking only for the pieces that moved, and
-   `chess-ai-revision-metadata` whenever the turn, castling rights, en passant
-   square or draw counters do; the search runs only on a settled board.
-3. The `chessAI` job searches one ply. Its one shape is a `relocate` with
-   `moves` (`chessMoves`): each piece kind's steps, jumps and slides for the
-   side to move, so the job judges only the squares a piece could reach, a few
-   dozen from the opening rather than all 2,048 token and cell pairs. Its judge
-   is the game's own legality rules; `chess-ai-evaluate` scores material,
-   central occupation, and pawn progress only when `search(ply) > 0`.
-4. `chess-ai-request` accepts the answer only when `aiBest[revision]` equals
-   `aiRevision`, then the apply rules move the physical pieces with `poseCell`.
+1. `chess-computer-enable` sets `chessComputerEnabled` only when it's the
+   opponent's turn, the game has started, the physics is quiescent, the board
+   has settled with no collisions, the last move was judged legal (or nothing
+   moved), and the game hasn't reached the move-count or repetition draw limit.
+2. `chess-computer-revision` bumps `chessComputerRevision` whenever a piece's
+   square or code changes, waking only for the pieces that moved, and
+   `chess-computer-revision-metadata` whenever the turn, castling rights, en
+   passant square or draw counters do; the search runs only on a settled board.
+3. The station's search job (`chessComputerSearch-<station>`) searches one ply.
+   Its one shape is a `relocate` with `moves` (`chessMoves`): each piece kind's
+   steps, jumps and slides for the side to move, so the job judges only the
+   squares a piece could reach, a few dozen from the opening rather than all
+   2,048 token and cell pairs. Its judge is the game's own legality rules;
+   `chess-computer-evaluate` scores material, central occupation, and pawn
+   progress only when `search(ply) > 0`.
+4. `chess-computer-request` accepts the answer only when
+   `chessComputerBestOf`'s `revision` equals `chessComputerRevision`, then the
+   apply rules move the physical pieces with `poseCell`.
    Castling moves both pieces, en passant removes the right pawn, captured
    pieces are placed beside the board, and a promotion becomes a queen.
 

@@ -321,12 +321,12 @@ its own deck (`cardTableDecks`), as Hearts does, since a card is hidden wherever
 proves what each reader learns with a disclosure fixture
 ([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck)).
 
-Tic-tac-toe ([`games/tictactoe/`](games/tictactoe/)) is two:
+Tic-tac-toe ([`games/tic-tac-toe/`](games/tic-tac-toe/)) is two:
 
 | Library | What it hands a world |
 |---|---|
-| [`rules.puck`](games/tictactoe/rules.puck) | N in a row over a box of cells: the classic board of three a side, or a cube of four a side on four layers, every line of the box listed when the world compiles, each table's mailbox, the win and draw, and the computer's play (`tictactoeComputer`, optional). |
-| [`station.puck`](games/tictactoe/station.puck) | Tic-tac-toe on the game station: the classic board on the glass, X at the near chair and O at the far, the computer at an empty chair's mark, the score lines. |
+| [`rules.puck`](games/tic-tac-toe/rules.puck) | N in a row over a box of cells: the classic board of three a side, or a cube of four a side on four layers, every line of the box listed when the world compiles, each table's mailbox, the win and draw, and the computer's play (`ticTacToeComputer`, optional). |
+| [`station.puck`](games/tic-tac-toe/station.puck) | Tic-tac-toe on the game station: the classic board on the glass, X at the near chair and O at the far, the computer at an empty chair's mark, the score lines. |
 
 Checkers ([`games/checkers/`](games/checkers/)) is two:
 
@@ -488,7 +488,7 @@ of a world plays one set of rules (`gameStationRules`, each rule sweeping the st
 under its place in the world's list or its member of a family of rows; the board area's panels are cut into bands every
 game's paints share (`gameStationBoardPanels`). A game draws itself on a station from its own state:
 `games/chess/station.puck`, `games/cards/station.puck`, `games/cards/crazy-eights-station.puck`,
-`games/sudoku/station.puck`, `games/tictactoe/station.puck` and `games/checkers/station.puck`, each also handing over
+`games/sudoku/station.puck`, `games/tic-tac-toe/station.puck` and `games/checkers/station.puck`, each also handing over
 its game's emblem with its prototypes. `holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,

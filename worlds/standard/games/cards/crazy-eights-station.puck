@@ -9,7 +9,7 @@
 //   state { crazyEightsSlotsGraph()  world { crazyEightsStationState(stations) } }
 //   crazyEightsGame(seats: 4)  crazyEightsComputer(seats: 4)
 //   crazyEightsStationRules(game: 3)                    // after the stations' own rules; `game` is the catalog row
-//   commands: crazyEightsStationCommands(stations)
+//   commands: crazyEightsCommands(stations)
 //
 // and adds `crazyEightsStationPaints(station, index)` to the paints of the station's board panels
 // (gameStationBoardPanels). Station `index` (its place in the world's list) plays table `index` of the game.
@@ -223,7 +223,7 @@ function crazyEightsStationPaints(station, index) = cardStationScorePaints(
 )
 
 // The console's commands over every station's game: a seat's play, suit, draw and pass, the next hand and a new match.
-function crazyEightsStationCommands(stations) = [
+function crazyEightsCommands(stations) = [
   {
     name: "crazy-eights.play"
     help: "Plays a card (0 to 51, suit * 13 + rank - 1, suits spades, hearts, clubs, diamonds) from a seat's hand (1 SOUTH to 4 EAST) at a game station's Crazy Eights (its number, 0 for the world's first)."
