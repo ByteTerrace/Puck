@@ -12,6 +12,7 @@
 import "shore"
 import "../standard/overhead"
 import "../standard/kits"
+import "../standard/maps"
 
 // ---- the grid --------------------------------------------------------------------------------------------------------
 
@@ -2098,6 +2099,9 @@ template tidePlay() {
       }
     }
     panels [
+      // The shore from above in the window's corner: the standard's minimap over the engine's world map, wide enough
+      // to hold the whole shore round the seat's view.
+      minimapPanel(id: "tide-minimap", span: 110, size: 0.3)
       {
         id: "tide-status"
         rect { x: 0.012, y: 0.02, width: 0.29, height: 0.235 }
