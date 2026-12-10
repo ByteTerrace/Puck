@@ -90,6 +90,9 @@ public static partial class WorldDefinitionValidator {
             _ = held.TryAdd(key: (kind, value), value: $"the look's creation '{basis.Id}'");
         }
 
+        if (choices.Count > WorldLookAttachments.MaxChoices) {
+            errors.Add(item: $"{path}.attachments carries {choices.Count} choices, past the {WorldLookAttachments.MaxChoices} a body's snapshot delivers.");
+        }
         for (var choiceIndex = 0; (choiceIndex < choices.Count); choiceIndex++) {
             var choicePath = $"{path}.attachments[{choiceIndex}]";
 
@@ -97,6 +100,9 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{choicePath} is required.");
 
                 continue;
+            }
+            if ((choice.Cases?.Count ?? 0) > WorldLookAttachments.MaxCases) {
+                errors.Add(item: $"{choicePath}.cases names {choice.Cases!.Count} cases, past the {WorldLookAttachments.MaxCases} a choice delivers.");
             }
             if (string.IsNullOrWhiteSpace(value: choice.Name)) {
                 errors.Add(item: $"{choicePath}.name is required.");

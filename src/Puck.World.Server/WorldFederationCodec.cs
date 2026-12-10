@@ -319,6 +319,22 @@ public static partial class WorldFederationCodec {
             state[slot] = reader.ReadInt64();
         }
 
+        var wearCount = reader.ReadCount(
+            field: $"snapshot entity {ordinal} attachment case count",
+            maximum: WorldLookAttachments.MaxChoices,
+            minimum: 0
+        );
+        var wears = ((reader.Failed || (wearCount == 0)) ? [] : new short[wearCount]);
+
+        for (var choice = 0; (choice < wears.Length); choice++) {
+            wears[choice] = unchecked((short)reader.ReadUInt16());
+            if (wears[choice] < -1) {
+                reader.Fail(
+                    detail: $"snapshot entity {ordinal} attachment choice {choice} names case {wears[choice]}, which is neither -1 nor a case index",
+                    refusal: WireRefusal.PayloadMalformed
+                );
+            }
+        }
 
         return new EntitySnapshot(
             index,
@@ -338,7 +354,8 @@ public static partial class WorldFederationCodec {
             heading,
             facts,
             state,
-            mount
+            mount,
+            ((wears.Length == 0) ? default : wears)
         );
     }
     // A replica's document crosses as a manifest and is a delivery: assembled over the document its recipient holds,
@@ -1062,6 +1079,10 @@ public static partial class WorldFederationCodec {
 
         foreach (var value in entry.State.Span) {
             writer.WriteInt64(value: value);
+        }
+        writer.WriteInt32(value: entry.Wears.Length);
+        foreach (var worn in entry.Wears.Span) {
+            writer.WriteUInt16(value: unchecked((ushort)worn));
         }
     }
 

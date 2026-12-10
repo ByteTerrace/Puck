@@ -490,6 +490,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     // The LOOK row index per entity — the frame source reads it to resolve each body's appearance (catalog rig vs.
     // creation stamp), scale, and gait amplitude. PRESENTATION-ONLY.
     private ushort[] m_look = [];
+    // The attachment cases each entity's look composes it with, as the authority delivered them (EntitySnapshot.Wears),
+    // each array replaced when a case moves and never written in place; and one more each time any entity's moved.
+    private short[][] m_wears = [];
+    private int m_wearsRevision;
     private BodyFacts[] m_facts = [];
     // The occupant-owned procedural rig. This is deliberately distinct from the authority-local entity index: a
     // seamless transfer may move the occupant to another slot without changing its implicit shape.
@@ -538,6 +542,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         Array.Resize(array: ref m_color, newSize: length);
         Array.Resize(array: ref m_kit, newSize: length);
         Array.Resize(array: ref m_look, newSize: length);
+        Array.Resize(array: ref m_wears, newSize: length);
+        m_wears.AsSpan(start: from).Fill(value: []);
         Array.Resize(array: ref m_facts, newSize: length);
         Array.Resize(array: ref m_generation, newSize: length);
         Array.Resize(array: ref m_easers, newSize: length);
@@ -1536,6 +1542,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             m_color[index] = entry.BodyColor;
             m_kit[index] = entry.Kit;
             m_look[index] = entry.Look;
+            if (!entry.Wears.Span.SequenceEqual(other: m_wears[index])) {
+                m_wears[index] = entry.Wears.ToArray();
+                m_wearsRevision++;
+            }
             m_facts[index] = entry.Facts;
             m_stateView.ApplyBodyState(
                 body: index,
@@ -1737,6 +1747,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// (presentation-only).</summary>
     /// <param name="index">The 0-based entity index.</param>
     public ushort LookIndex(int index) => ArrayCapacity.ElementOr(array: m_look, index: index);
+    /// <inheritdoc/>
+    public ReadOnlySpan<short> Wears(int index) => ArrayCapacity.ElementOr(array: m_wears, index: index, fallback: []);
+    /// <inheritdoc/>
+    public int WearsRevision => m_wearsRevision;
     /// <summary>The entity's per-frame render attitude (interpolated and correction-eased).</summary>
     /// <param name="index">The 0-based entity index.</param>
     public Quaternion Orientation(int index) => ArrayCapacity.ElementOr(array: m_renderOrientation, index: index, fallback: Quaternion.Identity);

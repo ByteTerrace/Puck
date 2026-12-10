@@ -121,15 +121,18 @@ public sealed partial class WorldPopulation {
     }
 
     /// <summary>Resyncs every body's kit and look from the kit and look assignments' selectors
-    /// (<see cref="WorldRowAssignment.Select"/>), which read each body's own <c>state.body</c> register. A body whose kit
-    /// moves recompiles it in place, keeping its pose, velocity and action state; a moved kit or look bumps
-    /// <see cref="Revision"/>, so the client rebuilds its program and re-latches that body's look.</summary>
+    /// (<see cref="WorldRowAssignment.Select"/>), and the attachment cases its look's choices pick
+    /// (<see cref="WorldLookAttachmentPlan.Wear"/>), each read from the body's own <c>state.body</c> registers. A body whose
+    /// kit moves recompiles it in place, keeping its pose, velocity and action state; a moved kit or look bumps
+    /// <see cref="Revision"/>, so the client rebuilds its program and re-latches that body's look. Moved cases ride the
+    /// body's snapshot entry, which an observer compares as it is delivered.</summary>
     /// <param name="definition">The live document.</param>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     public void SyncBodySelections(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        var selecting = ((definition.Assignment.Selectors.Count > 0) || (definition.LookAssignment.Selectors.Count > 0));
+        var plan = WorldBodyStateReads.PlanFor(definition: definition);
+        var selecting = plan.Selecting;
 
         if (!selecting && !m_selecting) {
             return;
@@ -137,7 +140,6 @@ public sealed partial class WorldPopulation {
 
         m_selecting = selecting;
 
-        var plan = WorldBodyStateReads.PlanFor(definition: definition);
         var moved = false;
 
         for (var index = 0; (index < m_entries.Length); index++) {
@@ -149,8 +151,9 @@ public sealed partial class WorldPopulation {
         }
     }
 
-    // Resolves one body's selected kit and look from its own registers and, when its effective kit moved, recompiles
-    // it in place. Returns whether its effective kit or look moved.
+    // Resolves one body's selected kit, look and attachment cases from its own registers and, when its effective kit
+    // moved, recompiles it in place. Returns whether its effective kit or look moved; the cases are presentation an
+    // observer compares as it is delivered them, so they move no revision of the authority's.
     private bool SyncBodySelectionAt(int index, WorldDefinition definition, BodyRegisterPlan plan) {
         var kit = ResolveKitIndex(index: index);
         var look = LookIndex(index: index);
@@ -216,6 +219,31 @@ public sealed partial class WorldPopulation {
 
         entry.SelectedKit = SelectRow(bodyIndex: index, kits: true, selectors: definition.Assignment.Selectors, slots: plan.KitSelect);
         entry.SelectedLook = SelectRow(bodyIndex: index, kits: false, selectors: definition.LookAssignment.Selectors, slots: plan.LookSelect);
+        WearBody(definition: definition, entry: entry, index: index);
+    }
+    // Writes the attachment cases a body's look picks from its registers (WorldLookAttachmentPlan.Wear), replacing the
+    // entry's array only when a case moved: a snapshot lends it, so it is never written in place.
+    private void WearBody(Entry entry, int index, WorldDefinition definition) {
+        if (!entry.Active || (WorldLookAttachments.PlanAt(definition: definition, lookIndex: LookIndex(index: index)) is not { } plan)) {
+            entry.Wears = [];
+
+            return;
+        }
+
+        Span<short> wears = stackalloc short[plan.Choices.Count];
+
+        plan.Wear(registers: new WearRegisters(Body: index, Lane: m_actionStateLane, Plan: plan), wears: wears);
+        if (!wears.SequenceEqual(other: entry.Wears)) { entry.Wears = wears.ToArray(); }
+    }
+    // A body's attachment registers, read from the live action-state lane by the plan's slots.
+    private readonly record struct WearRegisters(WorldActionStateLane Lane, WorldLookAttachmentPlan Plan, int Body) : WorldLookAttachmentPlan.IRegisters {
+        public bool TryRead(int choice, out long raw) {
+            var slot = Plan.RegisterSlots[choice];
+
+            raw = ((slot >= 0) ? Lane.Read(ordinal: Body, slot: slot) : 0L);
+
+            return (slot >= 0);
+        }
     }
     private int SelectRow(int[] slots, IReadOnlyList<WorldRowSelector> selectors, bool kits, int bodyIndex) {
         if ((selectors.Count == 0) || !m_entries[bodyIndex].Active) {

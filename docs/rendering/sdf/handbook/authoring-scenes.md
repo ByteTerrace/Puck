@@ -363,10 +363,18 @@ are exclusive, so they may share names. The worst combination stays within a
 slot's paints (`CreationDocument.MaxPalettePaints`) and a creation's volumes;
 an attachment adds no palette slots, so the palette's size is the base's.
 
+The authority resolves the cases where it resolves the body's look, from the
+registers its look's choices read, and delivers them on the body's snapshot
+entry beside the look (`EntitySnapshot.Wears`). Every observer the body is
+disclosed to draws the same appearance without reading the body's registers:
+the local scene, a session screen, a remote seat, and a border seen across a
+seam, which draws the composition at rest on the body's root.
+
 A body draws its composition through the same form path a look switch uses. A
-register change composes the new creation on a worker, the body keeps drawing
-the creation it wears until the new one's meshes land, and a composition is a
-cache keyed by the base's hash and each attachment's hash in order. Every
+delivered change composes the new creation on a worker
+(`WorldLookCompositions`), the body keeps drawing the creation it wears until
+the new one's meshes land, and a composition is a cache keyed by the base's
+hash and each attachment's hash in order. Every
 attachment shape that hangs from a base shape or the root owns a slot that
 follows its parent exactly (`CreationRigWriters.Attached`). An attachment's
 groups therefore bake once and are shared by every composition and every body

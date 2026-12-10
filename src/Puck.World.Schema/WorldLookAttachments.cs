@@ -17,20 +17,21 @@ public sealed class WorldLookAttachmentPlan {
     private readonly ConcurrentDictionary<int[], WeakReference<WorldPrototype>> m_composed = new(comparer: Puck.Maths.SequenceEqualityComparer<int>.Instance);
     private int m_pruneAt = FirstPrune;
 
-    internal WorldLookAttachmentPlan(WorldPrototype basis, IReadOnlyList<WorldLookAttachment> choices, WorldPrototype?[][] rows) {
+    internal WorldLookAttachmentPlan(WorldPrototype basis, IReadOnlyList<WorldLookAttachment> choices, int[] registerSlots, WorldPrototype?[][] rows) {
         Basis = basis;
         Choices = choices;
+        RegisterSlots = registerSlots;
         m_rows = rows;
-        RegisterRows = [.. choices.Select(selector: static choice => WorldBodyStateReads.BindingRow(slot: (choice?.BodyState ?? string.Empty)))];
     }
 
     /// <summary>Gets the creation every case attaches to: the look's own.</summary>
     public WorldPrototype Basis { get; }
     /// <summary>Gets the look's choices, in the order they compose.</summary>
     public IReadOnlyList<WorldLookAttachment> Choices { get; }
-    /// <summary>Gets the presentation row each choice's register is read through
-    /// (<see cref="WorldBodyStateReads.BindingRow"/>), one a choice, so a reader builds no name per read.</summary>
-    public IReadOnlyList<string> RegisterRows { get; }
+    /// <summary>Gets each choice's register as its slot in the document's register file
+    /// (<see cref="WorldBodyStateReads.TryResolveSlot"/>), one a choice, or -1 for a name that is not a declared counter,
+    /// so the authority reads a body's registers by slot.</summary>
+    public IReadOnlyList<int> RegisterSlots { get; }
 
     /// <summary>Returns the composition a set of cases picks when this plan already holds it. Allocates nothing.</summary>
     /// <param name="cases">Each choice's case index, or -1, as <see cref="Choose"/> fills them.</param>
@@ -93,6 +94,52 @@ public sealed class WorldLookAttachmentPlan {
         return any;
     }
 
+    /// <summary>Fills each choice's case from the cases an authority delivered for a body
+    /// (<c>EntitySnapshot.Wears</c>), as <see cref="Choose"/> fills them from registers: a delivered case past its
+    /// choice's cases, or a choice the delivery is too short to name, picks none. Allocates nothing.</summary>
+    /// <param name="wears">The delivered cases, one a choice.</param>
+    /// <param name="cases">Receives each choice's case index, or -1; at least <see cref="Choices"/>' count long.</param>
+    /// <returns>Whether any choice picks an attachment.</returns>
+    public bool Read(ReadOnlySpan<short> wears, Span<int> cases) {
+        var any = false;
+
+        for (var choice = 0; (choice < Choices.Count); choice++) {
+            var picked = ((choice < wears.Length) ? wears[choice] : -1);
+
+            cases[choice] = ((((uint)picked) < ((uint)m_rows[choice].Length)) ? picked : -1);
+            any |= (Row(caseIndex: cases[choice], choice: choice) is not null);
+        }
+
+        return any;
+    }
+    /// <summary>Writes the cases a body's registers pick (<see cref="Choose"/>) in the form a snapshot delivers them:
+    /// one per choice, -1 for none.</summary>
+    /// <typeparam name="TRegisters">The register reader's type.</typeparam>
+    /// <param name="registers">The reader of each choice's register.</param>
+    /// <param name="wears">Receives one case a choice; at least <see cref="Choices"/>' count long.</param>
+    public void Wear<TRegisters>(in TRegisters registers, Span<short> wears) where TRegisters : struct, IRegisters {
+        for (var choice = 0; (choice < Choices.Count); choice++) {
+            wears[choice] = (short)(registers.TryRead(choice: choice, raw: out var raw) ? WorldRegisterCases.Find(cases: Choices[choice].Cases, raw: raw) : -1);
+        }
+    }
+
+    /// <summary>Reads a choice's register from a body's presented register file (raw Q48.16 bits per slot, in
+    /// register-file order, as a snapshot entry's state carries it), at the slot <see cref="RegisterSlots"/> names.</summary>
+    /// <param name="Plan">The plan whose choices are read.</param>
+    /// <param name="File">The array holding the register file.</param>
+    /// <param name="Start">Where the body's register file starts in <paramref name="File"/>.</param>
+    public readonly record struct PresentedRegisters(WorldLookAttachmentPlan Plan, long[] File, int Start) : IRegisters {
+        /// <inheritdoc/>
+        public bool TryRead(int choice, out long raw) {
+            var slot = Plan.RegisterSlots[choice];
+            var at = (Start + slot);
+
+            raw = (((slot >= 0) && (((uint)at) < ((uint)File.Length))) ? File[at] : 0L);
+
+            return ((slot >= 0) && (((uint)at) < ((uint)File.Length)));
+        }
+    }
+
     /// <summary>Reads the registers a look's attachment choices name, for <see cref="Choose"/>.</summary>
     public interface IRegisters {
         /// <summary>Reads one choice's register.</summary>
@@ -106,7 +153,19 @@ public sealed class WorldLookAttachmentPlan {
 /// <summary>Resolves a document's looks' attachment choices (<see cref="WorldLook.Attachments"/>), once per
 /// document.</summary>
 public static class WorldLookAttachments {
-    private static readonly WorldDocumentDerivedTable<Dictionary<WorldLook, WorldLookAttachmentPlan>> Plans = new();
+    /// <summary>The most attachment choices one look carries: the most cases a body's snapshot entry delivers
+    /// (<c>EntitySnapshot.Wears</c>).</summary>
+    public const int MaxChoices = 64;
+    /// <summary>The most cases one attachment choice names, so a delivered case index fits its 16 bits.</summary>
+    public const int MaxCases = short.MaxValue;
+
+    private static readonly WorldDocumentDerivedTable<Table> Tables = new();
+
+    // A document's plans, by look row and by its index in the look table.
+    private sealed class Table(Dictionary<WorldLook, WorldLookAttachmentPlan> byLook, WorldLookAttachmentPlan?[] byIndex) {
+        public Dictionary<WorldLook, WorldLookAttachmentPlan> ByLook { get; } = byLook;
+        public WorldLookAttachmentPlan?[] ByIndex { get; } = byIndex;
+    }
 
     /// <summary>Returns a look's attachment plan in a document.</summary>
     /// <param name="definition">The document the look belongs to.</param>
@@ -121,29 +180,54 @@ public static class WorldLookAttachments {
 
         if (look.Attachments is not { Count: > 0 }) { return null; }
 
-        return (Plans.GetValue(definition: definition, derive: static document => {
-            var plans = new Dictionary<WorldLook, WorldLookAttachmentPlan>(comparer: ReferenceEqualityComparer.Instance);
+        return (TableFor(definition: definition).ByLook.TryGetValue(key: look, value: out var plan) ? plan : null);
+    }
+    /// <summary>Returns the attachment plan of the look at an index of a document's look table, the index a snapshot
+    /// entry names.</summary>
+    /// <param name="definition">The document.</param>
+    /// <param name="lookIndex">The look's index in <see cref="WorldDefinition.Looks"/>.</param>
+    /// <returns>The plan, or <see langword="null"/> for an index past the table or a look <see cref="PlanFor"/> answers
+    /// none for.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static WorldLookAttachmentPlan? PlanAt(WorldDefinition definition, int lookIndex) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
 
-            foreach (var row in document.Looks) {
-                if ((row?.Attachments is not { Count: > 0 } choices) || (row.Source is not WorldLookSource.Creation source) ||
-                    (WorldDefinitionRows.FindCreation(creations: document.Creations, id: source.PrototypeId.Value) is not { } basis)) {
-                    continue;
-                }
+        var plans = TableFor(definition: definition).ByIndex;
 
-                var rows = new WorldPrototype?[choices.Count][];
+        return ((((uint)lookIndex) < ((uint)plans.Length)) ? plans[lookIndex] : null);
+    }
+    private static Table TableFor(WorldDefinition definition) => Tables.GetValue(definition: definition, derive: static document => {
+        var byLook = new Dictionary<WorldLook, WorldLookAttachmentPlan>(comparer: ReferenceEqualityComparer.Instance);
+        var byIndex = new WorldLookAttachmentPlan?[document.Looks.Count];
 
-                for (var choice = 0; (choice < choices.Count); choice++) {
-                    var cases = (choices[choice]?.Cases ?? []);
+        for (var lookIndex = 0; (lookIndex < byIndex.Length); lookIndex++) {
+            var row = document.Looks[lookIndex];
 
-                    rows[choice] = new WorldPrototype?[cases.Count];
-                    for (var index = 0; (index < cases.Count); index++) {
-                        rows[choice][index] = ((cases[index] is { } attachment) ? WorldDefinitionRows.FindCreation(creations: document.Creations, id: attachment.PrototypeId) : null);
-                    }
-                }
-                plans[row] = new WorldLookAttachmentPlan(basis: basis, choices: choices, rows: rows);
+            if ((row?.Attachments is not { Count: > 0 } choices) || (row.Source is not WorldLookSource.Creation source) ||
+                (WorldDefinitionRows.FindCreation(creations: document.Creations, id: source.PrototypeId.Value) is not { } basis)) {
+                continue;
             }
 
-            return plans;
-        }).TryGetValue(key: look, value: out var plan) ? plan : null);
-    }
+            var rows = new WorldPrototype?[choices.Count][];
+            var registerSlots = new int[choices.Count];
+
+            for (var choice = 0; (choice < choices.Count); choice++) {
+                var cases = (choices[choice]?.Cases ?? []);
+
+                rows[choice] = new WorldPrototype?[cases.Count];
+                for (var index = 0; (index < cases.Count); index++) {
+                    rows[choice][index] = ((cases[index] is { } attachment) ? WorldDefinitionRows.FindCreation(creations: document.Creations, id: attachment.PrototypeId) : null);
+                }
+                registerSlots[choice] = ((choices[choice]?.BodyState is { } name) && WorldBodyStateReads.TryResolveSlot(definition: document, kind: out var kind, name: name, slot: out var slot) &&
+                    (kind == Puck.Physics.Motion.ActionStateKind.Counter)) ? slot : -1;
+            }
+
+            var plan = (byLook.TryGetValue(key: row, value: out var shared) ? shared : new WorldLookAttachmentPlan(basis: basis, choices: choices, registerSlots: registerSlots, rows: rows));
+
+            byLook[row] = plan;
+            byIndex[lookIndex] = plan;
+        }
+
+        return new Table(byIndex: byIndex, byLook: byLook);
+    });
 }

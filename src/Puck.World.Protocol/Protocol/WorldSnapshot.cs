@@ -95,6 +95,12 @@ public readonly record struct EntityContinuity(EntityContinuityKind Kind, float 
 /// <param name="Mount">The index of the body this body rides this tick (a kit's <c>mount</c> facet holds it at its
 /// seat), or -1 when it rides nothing. A presentation frames a rider through the body it rides, and takes that body's
 /// rider camera.</param>
+/// <param name="Wears">The attachment cases the body's look composes it with
+/// (<see cref="WorldLookAttachmentPlan.Choose"/>, read from its registers by the authority): one case index per choice of
+/// the look, in the look's choice order, -1 for a choice that attaches nothing; empty for a look with no choices. Like
+/// <paramref name="Look"/> it is the appearance the authority resolved, so every observer the body is disclosed to draws
+/// it alike without reading the body's registers. The memory is borrowed scratch the next snapshot overwrites: a consumer
+/// copies what it keeps.</param>
 public readonly record struct EntitySnapshot(
     int Index,
     Vector3 Position,
@@ -109,7 +115,8 @@ public readonly record struct EntitySnapshot(
     float Heading = 0f,
     BodyFacts Facts = BodyFacts.None,
     ReadOnlyMemory<long> State = default,
-    int Mount = -1
+    int Mount = -1,
+    ReadOnlyMemory<short> Wears = default
 );
 /// <summary>The server's outbound tick image — the whole entity table's authoritative render state plus a revision the
 /// client watches to rebuild its avatar program (as the population/roster revisions drive it today). The client

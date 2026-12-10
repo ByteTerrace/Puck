@@ -128,6 +128,10 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     /// <inheritdoc/>
     public WorldLook Look(int index) => m_mirror.Look(index: index);
     /// <inheritdoc/>
+    public ReadOnlySpan<short> Wears(int index) => m_mirror.Wears(index: index);
+    /// <inheritdoc/>
+    public int WearsRevision => m_mirror.WearsRevision;
+    /// <inheritdoc/>
     public Quaternion Orientation(int index) => m_mirror.PresentedOrientation(index: index);
     /// <inheritdoc/>
     public string? PlacementId(int index) => m_mirror.PlacementId(index: index);

@@ -199,7 +199,8 @@ public sealed class RestScene {
                 Look: ((ushort)look),
                 Orientation: Quaternion.Identity,
                 Position: new Vector3(x: (entries.Count * BodySpacing), y: 0f, z: 0f),
-                State: state
+                State: state,
+                Wears: Wears(definition: client.Definition, lookIndex: look, state: state)
             ));
         }
 
@@ -208,7 +209,7 @@ public sealed class RestScene {
 
         // A World composes a body's attachments on a worker and draws it once they land; offline, each stood body's
         // composition is made here first, and held through the frames, so the census finds it composed.
-        var composed = Compositions(definition: client.Definition, entries: entries, state: state);
+        var composed = Compositions(definition: client.Definition, entries: entries);
         ISdfPickMap? picks = null;
         SdfFrame? captured = null;
 
@@ -246,34 +247,31 @@ public sealed class RestScene {
 
         return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations) { GlyphAtlas = text.Catalog?.ImageData };
     }
-    // The composition each stood body's attachment choices pick from its register file, made now and returned so the
-    // caller holds it while the census reads it (WorldLookAttachmentPlan holds its compositions weakly).
-    private static List<WorldPrototype> Compositions(WorldDefinition definition, List<EntitySnapshot> entries, long[] state) {
+    // The cases a stood body's look picks from the register file the rest scene births every body with, as an authority
+    // delivers them.
+    private static ReadOnlyMemory<short> Wears(WorldDefinition definition, int lookIndex, long[] state) {
+        if (WorldLookAttachments.PlanAt(definition: definition, lookIndex: lookIndex) is not { } plan) { return ReadOnlyMemory<short>.Empty; }
+
+        var wears = new short[plan.Choices.Count];
+
+        plan.Wear(registers: new WorldLookAttachmentPlan.PresentedRegisters(File: state, Plan: plan, Start: 0), wears: wears);
+
+        return wears;
+    }
+    // The composition each stood body's delivered cases pick, made now and returned so the caller holds it while the
+    // census reads it (WorldLookAttachmentPlan holds its compositions weakly).
+    private static List<WorldPrototype> Compositions(WorldDefinition definition, List<EntitySnapshot> entries) {
         var composed = new List<WorldPrototype>();
 
         foreach (var entry in entries) {
-            if ((entry.Look >= definition.Looks.Count) || (WorldLookAttachments.PlanFor(definition: definition, look: definition.Looks[entry.Look]) is not { } plan)) { continue; }
+            if (WorldLookAttachments.PlanAt(definition: definition, lookIndex: entry.Look) is not { } plan) { continue; }
 
-            var slots = new int[plan.Choices.Count];
             var cases = new int[plan.Choices.Count];
 
-            for (var choice = 0; (choice < slots.Length); choice++) {
-                slots[choice] = (WorldBodyStateReads.TryResolveSlot(definition: definition, kind: out _, name: plan.Choices[choice].BodyState, slot: out var slot) ? slot : -1);
-            }
-            if (plan.Choose(cases: cases, registers: new StateRegisters(Slots: slots, State: state))) { composed.Add(item: plan.Compose(cases: cases)); }
+            if (plan.Read(cases: cases, wears: entry.Wears.Span)) { composed.Add(item: plan.Compose(cases: cases)); }
         }
 
         return composed;
-    }
-    // A stood body's attachment registers, read from the register file the rest scene births every body with.
-    private readonly record struct StateRegisters(int[] Slots, long[] State) : WorldLookAttachmentPlan.IRegisters {
-        public bool TryRead(int choice, out long raw) {
-            var slot = Slots[choice];
-
-            raw = ((((uint)slot) < ((uint)State.Length)) ? State[slot] : 0L);
-
-            return (((uint)slot) < ((uint)State.Length));
-        }
     }
     /// <summary>Returns a world with only the placements that can show one of a set of prototypes (as authored, by a
     /// response, or as a scatter variant) and the placements they hang from (<see cref="WorldPlacement.Parent"/>,

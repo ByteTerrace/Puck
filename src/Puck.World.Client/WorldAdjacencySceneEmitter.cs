@@ -80,6 +80,12 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     // Per band, the bodies the latest emission compiled, ascending (published whole by the build that emits, read by the
     // frame thread), and the list the frame thread last packed, whose bodies that left are unseeded.
     private readonly int[]?[] m_emittedLists;
+    // Per band, the composition each emitted body wearing a look with attachment choices was compiled in, by body, held
+    // so its plan's weak hold keeps it; the compositions the neighbours' delivered cases pick, made off the frame thread;
+    // and the cases scratch a read fills.
+    private readonly Dictionary<int, WorldPrototype>?[] m_emittedWorn;
+    private readonly WorldLookCompositions m_compositions = new();
+    private readonly int[] m_cases = new int[WorldLookAttachments.MaxChoices];
     // The motion indices this frame gave a live slot range, reset to none at the next frame's start.
     private readonly List<int> m_liveSet = [];
     // EmitEntities' selection scratch; a build emits one band at a time.
@@ -150,6 +156,26 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         m_selected = new int[(m_bandCount * MaxEntitiesPerBand)];
         m_selectedCount = new int[m_bandCount];
         m_emittedLists = new int[]?[m_bandCount];
+        m_emittedWorn = new Dictionary<int, WorldPrototype>?[m_bandCount];
+    }
+
+    // The creation a neighbour body wears: its look's creation composed with the cases its authority delivered once that
+    // composition is ready, else the composition it was last emitted in over the same base while a worker composes the
+    // new one, else the look's creation alone.
+    private WorldPrototype Wearing(IWorldAdjacencyNeighbour neighbour, int index, WorldPrototype basis, WorldPrototype? emitted) {
+        var look = neighbour.Look(index: index);
+
+        if ((look.Attachments is not { Count: > 0 }) || (WorldLookAttachments.PlanFor(definition: neighbour.Definition, look: look) is not { } plan) ||
+            !ReferenceEquals(objA: plan.Basis, objB: basis)) {
+            return basis;
+        }
+
+        var cases = m_cases.AsSpan(length: plan.Choices.Count, start: 0);
+
+        if (!plan.Read(cases: cases, wears: neighbour.Wears(index: index))) { return basis; }
+        if (m_compositions.TryCreation(cases: cases, creation: out var creation, look: look, plan: plan)) { return creation; }
+
+        return (((emitted?.ComposedFrom is { Count: > 0 } inputs) && ReferenceEquals(objA: inputs[0], objB: basis)) ? emitted : basis);
     }
 
     // Each body's first slot in this frame's layout, by band and body (-1 for a body the frame renders none of).
@@ -343,11 +369,17 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             WorldClientDiagnostics.Report(channel: "world.adjacency", text: $"'{projection.Name}' neighbour bodies truncated for rendering: a band draws at most {MaxEntitiesPerBand} bodies, each below body {BodyStride}");
         }
 
-        // A neighbour's delivered image carries no body registers, so a body seen across a seam wears its look's base
-        // creation, never a composition its attachment choices would pick.
+        // A body seen across a seam wears what its authority delivered: its look's creation composed with the cases its
+        // look's attachment choices picked (IWorldAdjacencyNeighbour.Wears), drawn at rest on its root.
+        var worn = (m_emittedWorn[bandIndex] ??= []);
+        var wornBefore = worn.Count;
+
         foreach (var index in emitting) {
             if (!WorldBodyStampCensus.TryResolveLook(neighbour.Definition, neighbour.Look(index), neighbour.PlacementId(index),
-                out var creation, out var scale)) { continue; }
+                out var basis, out var scale)) { _ = worn.Remove(key: index); continue; }
+            var creation = Wearing(basis: basis, emitted: worn.GetValueOrDefault(key: index), index: index, neighbour: neighbour);
+
+            if (ReferenceEquals(objA: creation, objB: basis)) { _ = worn.Remove(key: index); } else { worn[index] = creation; }
             var motion = appearanceBase + index;
             var slot = m_liveSlots[motion];
             if (slot < 0) { continue; }
@@ -360,6 +392,12 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                 run => palette[Math.Clamp(run.Material ?? 0, 0, palette.Length - 1)]);
         }
 
+        // A body no longer emitted lets go of the composition it wore.
+        if (wornBefore > 0) {
+            foreach (var body in worn.Keys) {
+                if (!emitting.Contains(item: body)) { _ = worn.Remove(key: body); }
+            }
+        }
         Volatile.Write(location: ref m_emittedLists[bandIndex], value: [.. emitting]);
     }
     // Maps a neighbour placement's authored transform into the SOURCE side's own coordinates through the EXACT SAME
@@ -490,6 +528,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         // an indexer read costs no enumerator where a foreach over it would allocate one.
         using var read = m_source.Visuals();
         var projections = read.Projections;
+        var mark = m_compositions.Mark();
 
         if (includeEntities) {
             HoldEmitted(read.Retain());
@@ -574,6 +613,37 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                 );
             }
         }
+        // The emitted bodies hold what they wear now; a composition landing after their read is held until the next.
+        if (includeEntities) { m_compositions.Settle(holds: HoldsWorn, mark: mark); }
+    }
+    // The worker landings the last poll saw.
+    private int m_landedPolled;
+
+    // Whether a band's emitted body wearing a look with attachment choices now wears another creation than it was
+    // compiled in: its delivered cases moved.
+    private bool WearsMoved(int bandIndex, int[] emitted, IWorldAdjacencyNeighbour neighbour) {
+        var worn = m_emittedWorn[bandIndex];
+
+        foreach (var index in emitted) {
+            if ((index >= neighbour.EntityCapacity) || (neighbour.Look(index: index).Attachments is not { Count: > 0 }) ||
+                !WorldBodyStampCensus.TryResolveLook(neighbour.Definition, neighbour.Look(index), neighbour.PlacementId(index), out var basis, out _)) {
+                continue;
+            }
+
+            var before = worn?.GetValueOrDefault(key: index);
+
+            if (!ReferenceEquals(objA: Wearing(basis: basis, emitted: before, index: index, neighbour: neighbour), objB: (before ?? basis))) { return true; }
+        }
+
+        return false;
+    }
+    // Whether an emitted body wears a composition.
+    private bool HoldsWorn(WorldPrototype composed) {
+        foreach (var worn in m_emittedWorn) {
+            if ((worn is not null) && worn.ContainsValue(value: composed)) { return true; }
+        }
+
+        return false;
     }
     /// <inheritdoc/>
     /// <remarks>An entity repacks only while its mapped pose moves. The emitted set changes only with a rebuild, which
@@ -702,7 +772,14 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
 
             if (!selected.SequenceEqual(other: emitted)) {
                 m_selectionRevision++;
+            } else if (WearsMoved(bandIndex: bandIndex, emitted: emitted, neighbour: visuals[bandIndex].Neighbour)) {
+                m_selectionRevision++;
             }
+        }
+        // A composition a worker landed is drawn by the next build.
+        if (m_compositions.Mark() is var landed && (landed != m_landedPolled)) {
+            m_landedPolled = landed;
+            m_selectionRevision++;
         }
 
         destination[0] = m_neighbourRevision;

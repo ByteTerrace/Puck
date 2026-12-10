@@ -61,6 +61,7 @@ public sealed partial class WorldOutputHub {
         private EntitySnapshot[] m_entries = [];
         private int m_entriesLength;
         private long[] m_states = [];
+        private short[] m_wears = [];
         private FieldCellDelta[] m_cells = [];
         private WorldInputPublication[] m_inputs = [];
         private int m_inputsLength;
@@ -148,23 +149,30 @@ public sealed partial class WorldOutputHub {
             }
         }
 
-        // An entry lends its action-state registers as well: each entry's slice moves into one copied register array.
+        // An entry lends its action-state registers and its chosen attachment cases as well: each entry's slices move
+        // into one copied array of each.
         private ReadOnlyMemory<EntitySnapshot> HoldEntries(ReadOnlyMemory<EntitySnapshot> source) {
             var held = HoldReferences(source, ref m_entries, out m_entriesLength);
             var registers = 0;
-            foreach (ref readonly var entry in source.Span) { registers += entry.State.Length; }
-            if (registers == 0) { return held; }
+            var wears = 0;
+            foreach (ref readonly var entry in source.Span) { registers += entry.State.Length; wears += entry.Wears.Length; }
+            if ((registers + wears) == 0) { return held; }
 
             var states = ArrayCapacity.EnsureScratch(ref m_states, registers);
+            var cases = ArrayCapacity.EnsureScratch(ref m_wears, wears);
             var entries = m_entries;
-            var offset = 0;
-            Bytes += ((long)registers * sizeof(long));
+            var stateOffset = 0;
+            var wearOffset = 0;
+            Bytes += (((long)registers * sizeof(long)) + ((long)wears * sizeof(short)));
             for (var index = 0; index < held.Length; index++) {
                 var state = entries[index].State;
-                if (state.IsEmpty) { continue; }
-                state.Span.CopyTo(states.AsSpan(offset));
-                entries[index] = entries[index] with { State = states.AsMemory(offset, state.Length) };
-                offset += state.Length;
+                var worn = entries[index].Wears;
+                if (state.IsEmpty && worn.IsEmpty) { continue; }
+                state.Span.CopyTo(states.AsSpan(stateOffset));
+                worn.Span.CopyTo(cases.AsSpan(wearOffset));
+                entries[index] = entries[index] with { State = states.AsMemory(stateOffset, state.Length), Wears = cases.AsMemory(wearOffset, worn.Length) };
+                stateOffset += state.Length;
+                wearOffset += worn.Length;
             }
             return held;
         }

@@ -517,6 +517,7 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         public Quaternion CurrentOrientation(int index) => Entry(index).CurrentOrientation;
         public Vector3 BodyColor(int index) => Entry(index).Color;
         public WorldLook Look(int index) => Entry(index).Look;
+        public ReadOnlySpan<short> Wears(int index) => Entry(index).Wears.Span;
         public FixedWorldCollider? Collider(int index) => Entry(index).Collider;
         public WorldBodyContactMode BodyContact(int index) => Entry(index).Contact;
         public bool TryGetSolidField(out IContactField? field, out string reason) {
