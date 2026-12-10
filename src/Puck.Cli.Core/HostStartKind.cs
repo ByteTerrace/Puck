@@ -21,4 +21,9 @@ public enum HostStartKind {
     /// <summary>A verb that bakes or audits meshes offline in its own process (<c>mesh audit</c>, <c>mesh preview</c>,
     /// <c>mesh scene</c>): it is admitted under the heavy lease, and no test suite's peak stands in for its own.</summary>
     OfflineBake,
+    /// <summary>The browser engine's ahead-of-time publish (<c>puck official engine</c>, or a command under
+    /// <c>puck lease heavy --kind EnginePublish</c>): Mono's ahead-of-time compiler, Emscripten's link and
+    /// <c>wasm-opt</c>, which holds the whole linked module at once. It is admitted under the heavy lease and measured by
+    /// its whole process tree, apart from every heavy suite.</summary>
+    EnginePublish,
 }

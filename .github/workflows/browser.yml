@@ -45,6 +45,8 @@ jobs:
         uses: ./.github/actions/setup-dotnet
       - name: Install WebAssembly tools
         run: dotnet workload install wasm-tools
+      # The restore and publish are the two commands `puck official engine` runs on a shared machine, where it also takes
+      # the heavy lease at the publish's measured peak; this runner holds nothing else, so the job runs them bare.
       - name: Restore locked dependencies
         run: dotnet restore src/Puck.World.Browser --locked-mode
       - name: Publish the browser AppBundle ahead of time
