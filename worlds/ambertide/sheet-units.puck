@@ -25,7 +25,7 @@ metadata {
 }
 
 bodies {
-  capacity: 12
+  capacity: 16
   seatSpawns [view]
 }
 
@@ -124,7 +124,8 @@ prototypes {
   tideUnitPrototypes()
 }
 
-// The standing units are bodies 1 to 4 and the walking copies bodies 5 to 8, each in the order of `tideUnitKinds`.
+// The standing units are bodies 1 to 4, the walking copies bodies 5 to 8 and the second court's row (`v-foe-…`, after
+// every `unit-…` in id order) bodies 9 to 12, each in the order of `tideUnitKinds`.
 placements {
   for (kind, i) in sheetKinds {
     placement $"unit-{i + 1}-{kind}" {
@@ -136,6 +137,12 @@ placements {
       prototype: $"tide-{kind}"
       position: sheetCorner(i, i)
       inhabit: pointInhabit(kit: sheetKit(kind), look: $"tide-{kind}", source: producer(name: "patrol"))
+    }
+    // The second court's livery of the same unit, standing in a row before the first.
+    placement $"v-foe-{i + 9}-{kind}" {
+      prototype: $"tide-foe-{kind}"
+      position: (sheetStand[i] + [0, 0, -4])
+      inhabit: pointInhabit(kit: sheetKit(kind), look: $"tide-foe-{kind}", source: producer(name: "patrol"))
     }
   }
 }
@@ -199,6 +206,13 @@ for step in range(0, 4) {
     tideWork[6] = 1
     tideWork[7] = 1
     tideWork[8] = 1
+    // The standing kite, the most damaged unit, is wrecked for half the loop and rebuilt for the other half.
+    if step == 2 {
+      setBodyState(key: 4, state: "tideUnitWrecked", expression: 1)
+    }
+    if step == 0 {
+      setBodyState(key: 4, state: "tideUnitWrecked", expression: 0)
+    }
     sheetStep = (step + 1) % 4
     schedule sheetDue in 4s
     schedule sheetFireEnd in 0.2s

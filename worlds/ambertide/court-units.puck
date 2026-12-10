@@ -51,38 +51,60 @@ let tideUnitPalette = {
   scorch: "#1D1917"
 }
 
+// The second court's scheme, worn by the `tide-foe-<kind>` prototypes and looks: the same shapes in verdigris and violet
+// panels over near-black frames, with acid-lime marks and cold lamps, so the two courts tell apart at a glance. The amber,
+// muzzle and glass stay the court's own, since they are the cargo and the weapons, not the livery.
+let tideUnitFoePalette = tideUnitPalette with {
+  cream: "#5F8F7E"
+  ochre: "#6B4C93"
+  tealDeep: "#221C30"
+  teal: "#3B5651"
+  coral: "#B8DC4A"
+  gunmetal: "#24222B"
+  brass: "#8C8F9A"
+  visor: "#A8F2E0"
+  lamp: "#D8FFF2"
+  coralLamp: "#C6F25A"
+  recess: "#17141F"
+}
+// Each court's prototype and look id prefix and its scheme.
+let tideUnitCourts = [
+  { prefix: "tide", scheme: tideUnitPalette }
+  { prefix: "tide-foe", scheme: tideUnitFoePalette }
+]
+
 // The palette slots every unit shares.
-let tideCream = 0
-let tideOchre = 1
-let tideTealDeep = 2
-let tideTeal = 3
-let tideCoral = 4
-let tideGunmetal = 5
-let tideSteel = 6
-let tideBrass = 7
-let tideVisor = 8
-let tideLamp = 9
-let tideAmber = 10
-let tideMuzzle = 11
-let tideCoralLamp = 12
-let tideGlass = 13
-let tideRecess = 14
+let tideUnitCream = 0
+let tideUnitOchre = 1
+let tideUnitTealDeep = 2
+let tideUnitTeal = 3
+let tideUnitCoral = 4
+let tideUnitGunmetal = 5
+let tideUnitSteel = 6
+let tideUnitBrass = 7
+let tideUnitVisor = 8
+let tideUnitLamp = 9
+let tideUnitAmber = 10
+let tideUnitMuzzle = 11
+let tideUnitCoralLamp = 12
+let tideUnitGlass = 13
+let tideUnitRecess = 14
 
 // The look lanes (see the top of this file).
-let tideHurtLane = 0
-let tideLoadLane = 1
-let tideWorkLane = 2
-let tideSmokeLane = 3
+let tideUnitHurtLane = 0
+let tideUnitLoadLane = 1
+let tideUnitWorkLane = 2
+let tideUnitSmokeLane = 3
 
 // Damage on a painted panel: lattice-noise soot that spreads with the damage lane, and scorched metal where it is
 // thickest.
-function tideWear(seed) = {
+function tideUnitWear(seed) = {
   noise: 1
   edge: 0.6
   reach: 0.12
   scale: 3.2
   seed: seed
-  lane: tideHurtLane
+  lane: tideUnitHurtLane
   octaves: 2
   softness: 0.05
   under [
@@ -90,38 +112,38 @@ function tideWear(seed) = {
     { threshold: 0.62, surface { color: tideUnitPalette.scorch, roughness: 1, metal: 0 } }
   ]
 }
-function tidePanel(color, seed, roughness = 0.7, specular = 0.06) = celMaterial(
-  { color: color, roughness: roughness, specular: specular, wrap: 0.35, weathering: tideWear(seed) },
+function tideUnitPanel(color, seed, roughness = 0.7, specular = 0.06) = celMaterial(
+  { color: color, roughness: roughness, specular: specular, wrap: 0.35, weathering: tideUnitWear(seed) },
   celStyle
 )
-function tidePlain(color, roughness = 0.6, specular = 0.08, metal = 0) = celMaterial(
+function tideUnitPlain(color, roughness = 0.6, specular = 0.08, metal = 0) = celMaterial(
   { color: color, roughness: roughness, specular: specular, metal: metal, wrap: 0.3 },
   celStyle
 )
 
 // The palette, in slot order. `paints` are the per-unit paints of the cream, ochre and coral slots (hazard marks, seams
 // and numbers), each a list.
-function tideUnitRows(paints = {}) = [
-  tidePanel(tideUnitPalette.cream, 7101) with { paints: paints.cream ?? [] }
-  tidePanel(tideUnitPalette.ochre, 7103) with { paints: paints.ochre ?? [] }
-  tidePanel(tideUnitPalette.tealDeep, 7105, roughness: 0.55, specular: 0.1)
-  tidePanel(tideUnitPalette.teal, 7107, roughness: 0.5, specular: 0.12)
-  tidePlain(tideUnitPalette.coral, roughness: 0.55) with { paints: paints.coral ?? [] }
-  tidePlain(tideUnitPalette.gunmetal, roughness: 0.75, specular: 0.05)
-  tidePlain(tideUnitPalette.steel, roughness: 0.3, specular: 0.4, metal: 1)
-  tidePlain(tideUnitPalette.brass, roughness: 0.35, specular: 0.3, metal: 1)
-  { color: tideUnitPalette.visor, roughness: 0.15, specular: 0.5, emissive: 900, bleed: "#000000" }
-  { color: tideUnitPalette.lamp, roughness: 0.3, emissive: 5000, bleed: "#000000" }
-  { color: tideUnitPalette.amber, roughness: 0.35, specular: 0.2, emissive: 2400, emissiveLane: tideLoadLane }
-  { color: tideUnitPalette.muzzle, roughness: 0.4, emissive: 9000, emissiveLane: tideWorkLane, bleed: "#000000" }
-  { color: tideUnitPalette.coralLamp, roughness: 0.3, emissive: 3200, bleed: "#000000" }
-  { color: tideUnitPalette.glass, roughness: 0.04, glass { depth: 0.9, ior: 1.45 } }
-  tidePlain(tideUnitPalette.recess, roughness: 0.85, specular: 0.02)
+function tideUnitRows(paints = {}, scheme = tideUnitPalette) = [
+  tideUnitPanel(scheme.cream, 7101) with { paints: paints.cream ?? [] }
+  tideUnitPanel(scheme.ochre, 7103) with { paints: paints.ochre ?? [] }
+  tideUnitPanel(scheme.tealDeep, 7105, roughness: 0.55, specular: 0.1)
+  tideUnitPanel(scheme.teal, 7107, roughness: 0.5, specular: 0.12)
+  tideUnitPlain(scheme.coral, roughness: 0.55) with { paints: paints.coral ?? [] }
+  tideUnitPlain(scheme.gunmetal, roughness: 0.75, specular: 0.05)
+  tideUnitPlain(scheme.steel, roughness: 0.3, specular: 0.4, metal: 1)
+  tideUnitPlain(scheme.brass, roughness: 0.35, specular: 0.3, metal: 1)
+  { color: scheme.visor, roughness: 0.15, specular: 0.5, emissive: 900, bleed: "#000000" }
+  { color: scheme.lamp, roughness: 0.3, emissive: 5000, bleed: "#000000" }
+  { color: scheme.amber, roughness: 0.35, specular: 0.2, emissive: 2400, emissiveLane: tideUnitLoadLane }
+  { color: scheme.muzzle, roughness: 0.4, emissive: 9000, emissiveLane: tideUnitWorkLane, bleed: "#000000" }
+  { color: scheme.coralLamp, roughness: 0.3, emissive: 3200, bleed: "#000000" }
+  { color: scheme.glass, roughness: 0.04, glass { depth: 0.9, ior: 1.45 } }
+  tideUnitPlain(scheme.recess, roughness: 0.85, specular: 0.02)
 ]
 
 // The smoke a damaged unit trails from `at` (a stack's mouth, in the creation frame): a grey column rising and widening,
 // lit by the scene, which the smoke lane fades in.
-function tideSmoke(at, seed, width = 0.07) = {
+function tideUnitSmoke(at, seed, width = 0.07) = {
   kind: "flow"
   position: (at + [0, 0.45, 0])
   rotation [1, 0, 0, 0]
@@ -138,7 +160,7 @@ function tideSmoke(at, seed, width = 0.07) = {
   intensity: 4
   extinction: 6
   scatter: 0.9
-  intensityLane: tideSmokeLane
+  intensityLane: tideUnitSmokeLane
   ramp [
     { density: 0, color: "#3B3734" }
     { density: 0.5, color: "#5E5853" }
@@ -146,23 +168,44 @@ function tideSmoke(at, seed, width = 0.07) = {
   ]
 }
 
-// The rows a world declares beside these looks: the ease of the hopper's fill and of the turrets' aim, and the spring
-// a gun's recoil returns on.
+// The rows a world declares beside these looks: the ease of the hopper's fill and of the turrets' aim, the spring a
+// gun's recoil returns on, and the wreck. A body whose `tideUnitWrecked` register a rule sets to 1 switches to the
+// `tide-wreck` look: the unit's look leaves in pieces (its moving parts fly apart, `formShed`) and a smoking wreck lies
+// where it stood. The game removes the body a moment later, and the wreck, a rigid look, dissolves as it goes. A body
+// leaving while it still wears a unit's look plays nothing: the stamp pool plays a look's leave only across a form
+// switch (WorldCreationInstances.Transitions), so a unit is wrecked before it is removed.
 template tideUnitRig() {
   dynamics [
     { name: "tide-load", f: 1.2, r: 0, zeta: 1 }
     { name: "tide-aim", f: 2.4, r: 0, zeta: 0.85 }
     { name: "tide-recoil", f: 5, r: 0, zeta: 0.6 }
   ]
+  state {
+    body [
+      { name: "tideUnitWrecked", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1] } }
+    ]
+  }
+  looks {
+    assignment {
+      select [
+        {
+          name: "tide-wreck"
+          bodyState: "tideUnitWrecked"
+          cases [{ value: 1, row: "tide-wreck" }]
+          resident ["tide-wreck"]
+        }
+      ]
+    }
+  }
 }
 
-let alongX = rotate([0, 0, 1], 90)
-let alongZ = rotate([1, 0, 0], 90)
+let tideUnitAlongX = rotate([0, 0, 1], 90)
+let tideUnitAlongZ = rotate([1, 0, 0], 90)
 // A side profile (local X forward, local Y up) extruded across the unit: the prism turned so its extrusion runs along
 // creation X and its profile's +X faces the front (-Z).
-let acrossX = rotate([0, 1, 0], 90)
+let tideUnitAcrossX = rotate([0, 1, 0], 90)
 // The point `radius` out at `angle` radians round a profile's centre, an arc's end.
-function tideArcPoint(radius, angle) = [radius * cosine(angle), radius * sine(angle)]
+function tideUnitArcPoint(radius, angle) = [radius * cosine(angle), radius * sine(angle)]
 
 // ---- The gleaner ----
 //
@@ -170,118 +213,118 @@ function tideArcPoint(radius, angle) = [radius * cosine(angle), radius * sine(an
 // tub, a cab with a lit windscreen up front on its left, a glass hopper on its back that the amber fills, and a feed
 // chute from the scoop up its right side into the hopper. Each axle turns its pair of wheels, so three moving owners
 // carry the six; the drum and the amber heap are one each.
-let gleanerWheelRadius = 0.27
-let gleanerWheelHalf = 0.12
-let gleanerAxles = [-0.5, 0.05, 0.6]
-let gleanerTrack = [0.62, 0.66, 0.62]
-let gleanerDrumAt = [0, 0.32, -0.7]
-let gleanerHopperAt = [0, 1.29, 0.31]
+let tideUnitGleanerWheelRadius = 0.27
+let tideUnitGleanerWheelHalf = 0.12
+let tideUnitGleanerAxles = [-0.5, 0.05, 0.6]
+let tideUnitGleanerTrack = [0.62, 0.66, 0.62]
+let tideUnitGleanerDrumAt = [0, 0.32, -0.7]
+let tideUnitGleanerHopperAt = [0, 1.29, 0.31]
 // The glass bin's half extents.
-let gleanerBin = [0.36, 0.25, 0.29]
-let gleanerCabAt = [-0.2, 1.17, -0.4]
+let tideUnitGleanerBin = [0.36, 0.25, 0.29]
+let tideUnitGleanerCabAt = [-0.2, 1.17, -0.4]
 // The cab's side profile, forward +X: a flat back, a raked windscreen and a short nose, and the windscreen's band on it.
 // Convex profiles list their vertices clockwise.
-let gleanerCabProfile = [[-1, 1], [0.25, 1], [0.45, 0.88], [1, -0.15], [1, -1], [-1, -1]]
-let gleanerScreenProfile = [[0.821, -0.1], [0.292, 0.86], [0.456, 0.86], [0.985, -0.1]]
+let tideUnitGleanerCabProfile = [[-1, 1], [0.25, 1], [0.45, 0.88], [1, -0.15], [1, -1], [-1, -1]]
+let tideUnitGleanerScreenProfile = [[0.821, -0.1], [0.292, 0.86], [0.456, 0.86], [0.985, -0.1]]
 
-template gleanerAxle(i) {
-  let z = gleanerAxles[i]
-  let x = gleanerTrack[i]
-  let centre = [x, gleanerWheelRadius, z]
+template tideUnitGleanerAxle(i) {
+  let z = tideUnitGleanerAxles[i]
+  let x = tideUnitGleanerTrack[i]
+  let centre = [x, tideUnitGleanerWheelRadius, z]
   // The axle spins and its pair of wheels rides it, folded across the unit's middle.
   shape Cylinder $"axle-{i}" {
-    material: tideGunmetal
-    position [0, gleanerWheelRadius, z]
-    rotation: alongX
+    material: tideUnitGunmetal
+    position [0, tideUnitGleanerWheelRadius, z]
+    rotation: tideUnitAlongX
     scale [0.05, x - 0.05, 0.05]
     swings [
-      swing("roll", [-1, 0, 0], 1, [0, gleanerWheelRadius, z]) with { wave: "linear" }
+      swing("roll", [-1, 0, 0], 1, [0, tideUnitGleanerWheelRadius, z]) with { wave: "linear" }
     ]
   }
   shape Cylinder $"tyre-{i}" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: 10 + i
     parent: $"axle-{i}"
     domain [symmetry(normal: [1, 0, 0])]
     position: centre
-    rotation: alongX
-    scale [gleanerWheelRadius - 0.02, gleanerWheelHalf, gleanerWheelRadius - 0.02]
+    rotation: tideUnitAlongX
+    scale [tideUnitGleanerWheelRadius - 0.02, tideUnitGleanerWheelHalf, tideUnitGleanerWheelRadius - 0.02]
     rounding: 0.07
   }
   // The coral hub standing a little proud of the tyre's outer wall.
   shape Cylinder $"hub-{i}" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 10 + i
     parent: $"axle-{i}"
     domain [symmetry(normal: [1, 0, 0])]
     position: (centre + [0.025, 0, 0])
-    rotation: alongX
-    scale [0.13, gleanerWheelHalf, 0.13]
+    rotation: tideUnitAlongX
+    scale [0.13, tideUnitGleanerWheelHalf, 0.13]
     rounding: 0.03
   }
   // Chunky tread lugs round the tyre, which show it turning from any distance.
   shape Box $"lugs-{i}" {
-    material: tideRecess
+    material: tideUnitRecess
     parent: $"axle-{i}"
     domain [
       symmetry(normal: [1, 0, 0])
       polar(count: 10, axis: X, origin: centre)
     ]
-    position: (centre + [0, gleanerWheelRadius - 0.025, 0])
-    scale [gleanerWheelHalf - 0.015, 0.03, 0.045]
+    position: (centre + [0, tideUnitGleanerWheelRadius - 0.025, 0])
+    scale [tideUnitGleanerWheelHalf - 0.015, 0.03, 0.045]
     rounding: 0.012
   }
   shape Cylinder $"bolts-{i}" {
-    material: tideBrass
+    material: tideUnitBrass
     parent: $"axle-{i}"
     domain [
       symmetry(normal: [1, 0, 0])
       polar(count: 5, axis: X, origin: centre)
     ]
-    position: (centre + [gleanerWheelHalf + 0.03, 0.085, 0])
-    rotation: alongX
+    position: (centre + [tideUnitGleanerWheelHalf + 0.03, 0.085, 0])
+    rotation: tideUnitAlongX
     scale [0.018, 0.014, 0.018]
   }
 }
 
-template gleanerShapes() {
+template tideUnitGleanerShapes() {
   for i in range(0, 3) {
-    gleanerAxle(i)
+    tideUnitGleanerAxle(i)
   }
 
   // ---- The tub and hull ----
   // The deep teal tub between the wheels, a cream hull on it banded with an ochre skirt, and its panel seams grooved in:
   // a band round the hull above the skirt and a line across its top before the hopper.
   shape Box "tub" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 1
     position [0, 0.43, 0.05]
     scale [0.47, 0.15, 0.74]
     rounding: 0.07
   }
   shape Superellipsoid "hull" {
-    material: tideCream
+    material: tideUnitCream
     group: 1
     position [0, 0.8, 0.12]
     scale [0.52, 0.27, 0.7]
     exponent: 3.6
   }
   shape Box "skirt" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 1
     position [0, 0.62, 0.12]
     scale [0.55, 0.09, 0.72]
     rounding: 0.07
   }
   shape Box "seam-band" {
-    material: tideRecess
+    material: tideUnitRecess
     group: 1
     blend: "Subtraction"
     position [0, 0.76, 0.12]
     scale [0.6, 0.012, 0.8]
   }
   shape Box "seam-cross" {
-    material: tideRecess
+    material: tideUnitRecess
     group: 1
     blend: "Subtraction"
     position [0, 0.95, -0.06]
@@ -290,11 +333,11 @@ template gleanerShapes() {
   // The fenders over each side's wheels: one ochre guard running the length of the track, sloped at both ends, with a
   // deep teal rub strip along its outer edge.
   shape Prism "fender" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 2
     domain [symmetry(normal: [1, 0, 0])]
     position [0.64, 0.6, 0.05]
-    rotation: acrossX
+    rotation: tideUnitAcrossX
     scale [0.86, 0.065, 0.15]
     profile {
       kind: "Convex"
@@ -304,7 +347,7 @@ template gleanerShapes() {
     rounding: 0.02
   }
   shape Box "fender-lip" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 2
     domain [symmetry(normal: [1, 0, 0])]
     position [0.785, 0.565, 0.05]
@@ -313,13 +356,13 @@ template gleanerShapes() {
   }
   // A coral tool locker on the left fender's tail and vents along the hull's flanks, three a side.
   shape Box "locker" {
-    material: tideCoral
+    material: tideUnitCoral
     position [-0.64, 0.73, 0.5]
     scale [0.11, 0.07, 0.16]
     rounding: 0.025
   }
   shape Box "vent" {
-    material: tideRecess
+    material: tideUnitRecess
     domain [
       symmetry(normal: [1, 0, 0])
       repeat(spacing: [1, 1, 0.12], start: [0, 0, -1], stop: [0, 0, 1], origin: [0.5, 0.88, 0.18])
@@ -333,9 +376,9 @@ template gleanerShapes() {
   // An ochre hood arching over the drum's top and brow, leaving its lower front bare to the ground, deep teal side plates
   // on the drum's ends, and the arms and rams that hang it from the tub.
   shape Prism "hood" {
-    material: tideOchre
-    position: gleanerDrumAt
-    rotation: acrossX
+    material: tideUnitOchre
+    position: tideUnitGleanerDrumAt
+    rotation: tideUnitAcrossX
     scale [0.42, 0.42, 0.45]
     profile {
       kind: "Path"
@@ -348,43 +391,43 @@ template gleanerShapes() {
         }
         contours [
           {
-            start: tideArcPoint(0.84, 2.55)
-            segments [{ end: tideArcPoint(0.84, 0.3), arcCenter [0, 0], clockwise: true }]
+            start: tideUnitArcPoint(0.84, 2.55)
+            segments [{ end: tideUnitArcPoint(0.84, 0.3), arcCenter [0, 0], clockwise: true }]
           }
         ]
       }
     }
   }
   shape Cylinder "side-plate" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 3
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerDrumAt + [0.47, 0.02, 0])
-    rotation: alongX
+    position: (tideUnitGleanerDrumAt + [0.47, 0.02, 0])
+    rotation: tideUnitAlongX
     scale [0.3, 0.03, 0.3]
     rounding: 0.015
   }
   shape Box "scoop-arm" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 3
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerDrumAt + [0.43, 0.13, 0.26])
+    position: (tideUnitGleanerDrumAt + [0.43, 0.13, 0.26])
     rotation: rotate([1, 0, 0], -28)
     scale [0.035, 0.05, 0.3]
     rounding: 0.02
   }
   shape Cylinder "drum-boss" {
-    material: tideCoral
+    material: tideUnitCoral
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerDrumAt + [0.505, 0, 0])
-    rotation: alongX
+    position: (tideUnitGleanerDrumAt + [0.505, 0, 0])
+    rotation: tideUnitAlongX
     scale [0.09, 0.03, 0.09]
     rounding: 0.012
   }
   // Each ram: a teal barrel from the tub's shoulder and a steel rod down to the hood.
   for side in [-1, 1] {
     shape Sweep $"ram-barrel-{side}" {
-      material: tideTeal
+      material: tideUnitTeal
       position [side * 0.33, 0.74, -0.46]
       curve {
         a [0, 0, 0]
@@ -395,7 +438,7 @@ template gleanerShapes() {
       }
     }
     shape Sweep $"ram-rod-{side}" {
-      material: tideSteel
+      material: tideUnitSteel
       position [side * 0.33, 0.7, -0.58]
       curve {
         a [0, 0, 0]
@@ -408,17 +451,17 @@ template gleanerShapes() {
   }
   // The headlamps on the hood's brow, in deep teal housings.
   shape Cylinder "headlamp-housing" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerDrumAt + [0.27, 0.42, -0.1])
-    rotation: compose(alongZ, rotate([1, 0, 0], -20))
+    position: (tideUnitGleanerDrumAt + [0.27, 0.42, -0.1])
+    rotation: compose(tideUnitAlongZ, rotate([1, 0, 0], -20))
     scale [0.06, 0.045, 0.06]
     rounding: 0.015
   }
   shape Sphere "headlamp" {
-    material: tideLamp
+    material: tideUnitLamp
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerDrumAt + [0.27, 0.405, -0.14])
+    position: (tideUnitGleanerDrumAt + [0.27, 0.405, -0.14])
     scale [0.042, 0.042, 0.042]
   }
 
@@ -426,30 +469,30 @@ template gleanerShapes() {
   // A gunmetal core with eight coral paddles round it and a comb of steel teeth on each paddle's edge. It spins while
   // the body works (the `rake` driver), its bottom sweeping toward the machine.
   shape Cylinder "drum" {
-    material: tideGunmetal
-    position: gleanerDrumAt
-    rotation: alongX
+    material: tideUnitGunmetal
+    position: tideUnitGleanerDrumAt
+    rotation: tideUnitAlongX
     scale [0.12, 0.43, 0.12]
     swings [
-      swing("rake", [-1, 0, 0], 1, gleanerDrumAt) with { wave: "linear" }
+      swing("rake", [-1, 0, 0], 1, tideUnitGleanerDrumAt) with { wave: "linear" }
     ]
   }
   shape Box "paddles" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "drum"
-    domain [polar(count: 8, axis: X, origin: gleanerDrumAt)]
-    position: (gleanerDrumAt + [0, 0.17, 0])
+    domain [polar(count: 8, axis: X, origin: tideUnitGleanerDrumAt)]
+    position: (tideUnitGleanerDrumAt + [0, 0.17, 0])
     scale [0.42, 0.08, 0.022]
     rounding: 0.01
   }
   shape Cone "teeth" {
-    material: tideSteel
+    material: tideUnitSteel
     parent: "drum"
     domain [
-      polar(count: 8, axis: X, origin: gleanerDrumAt)
-      repeat(spacing: [0.12, 1, 1], start: [-3, 0, 0], stop: [3, 0, 0], origin: gleanerDrumAt)
+      polar(count: 8, axis: X, origin: tideUnitGleanerDrumAt)
+      repeat(spacing: [0.12, 1, 1], start: [-3, 0, 0], stop: [3, 0, 0], origin: tideUnitGleanerDrumAt)
     ]
-    position: (gleanerDrumAt + [0, 0.285, 0])
+    position: (tideUnitGleanerDrumAt + [0, 0.285, 0])
     scale [0.03, 0.04, 0.02]
   }
 
@@ -457,77 +500,77 @@ template gleanerShapes() {
   // A cream cab on the hull's front left with a raked, lit windscreen, lit side windows, a teal roof, a marker lamp on a
   // stalk behind and a whip antenna.
   shape Prism "cab" {
-    material: tideCream
+    material: tideUnitCream
     group: 4
-    position: gleanerCabAt
-    rotation: acrossX
+    position: tideUnitGleanerCabAt
+    rotation: tideUnitAcrossX
     scale [0.26, 0.23, 0.25]
     profile {
       kind: "Convex"
       cornerRadius: 0.22
-      vertices: gleanerCabProfile
+      vertices: tideUnitGleanerCabProfile
     }
     rounding: 0.035
   }
   shape Prism "windscreen" {
-    material: tideVisor
+    material: tideUnitVisor
     group: 4
-    position: gleanerCabAt
-    rotation: acrossX
+    position: tideUnitGleanerCabAt
+    rotation: tideUnitAcrossX
     scale [0.285, 0.23, 0.215]
     profile {
       kind: "Convex"
       cornerRadius: 0.1
-      vertices: gleanerScreenProfile
+      vertices: tideUnitGleanerScreenProfile
     }
     rounding: 0.01
   }
   shape Box "side-window" {
-    material: tideVisor
+    material: tideUnitVisor
     group: 4
-    domain [symmetry(normal: [1, 0, 0], offset: (0 - gleanerCabAt[0]))]
-    position: (gleanerCabAt + [0.245, 0.07, 0.02])
+    domain [symmetry(normal: [1, 0, 0], offset: (0 - tideUnitGleanerCabAt[0]))]
+    position: (tideUnitGleanerCabAt + [0.245, 0.07, 0.02])
     scale [0.015, 0.075, 0.13]
     rounding: 0.012
   }
   shape Box "cab-roof" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 4
-    position: (gleanerCabAt + [0, 0.235, 0.06])
+    position: (tideUnitGleanerCabAt + [0, 0.235, 0.06])
     scale [0.24, 0.035, 0.19]
     rounding: 0.03
   }
   shape Box "visor-brow" {
-    material: tideCoral
-    position: (gleanerCabAt + [0, 0.215, -0.15])
+    material: tideUnitCoral
+    position: (tideUnitGleanerCabAt + [0, 0.215, -0.15])
     rotation: rotate([1, 0, 0], 12)
     scale [0.25, 0.018, 0.07]
     rounding: 0.012
   }
   shape Cylinder "lamp-stalk" {
-    material: tideTealDeep
-    position: (gleanerCabAt + [-0.12, 0.36, 0.14])
+    material: tideUnitTealDeep
+    position: (tideUnitGleanerCabAt + [-0.12, 0.36, 0.14])
     scale [0.018, 0.12, 0.018]
   }
   shape Sphere "marker-lamp" {
-    material: tideLamp
-    position: (gleanerCabAt + [-0.12, 0.5, 0.14])
+    material: tideUnitLamp
+    position: (tideUnitGleanerCabAt + [-0.12, 0.5, 0.14])
     scale [0.05, 0.05, 0.05]
   }
   shape Torus "marker-cage" {
-    material: tideBrass
-    position: (gleanerCabAt + [-0.12, 0.5, 0.14])
+    material: tideUnitBrass
+    position: (tideUnitGleanerCabAt + [-0.12, 0.5, 0.14])
     scale [0.058, 0.012, 0.058]
   }
   shape Cylinder "antenna" {
-    material: tideTealDeep
-    position: (gleanerCabAt + [0.16, 0.5, 0.16])
+    material: tideUnitTealDeep
+    position: (tideUnitGleanerCabAt + [0.16, 0.5, 0.16])
     rotation: rotate([1, 0, 0], 8)
     scale [0.008, 0.28, 0.008]
   }
   shape Sphere "antenna-tip" {
-    material: tideCoral
-    position: (gleanerCabAt + [0.16, 0.775, 0.2])
+    material: tideUnitCoral
+    position: (tideUnitGleanerCabAt + [0.16, 0.775, 0.2])
     scale [0.022, 0.022, 0.022]
   }
 
@@ -535,63 +578,63 @@ template gleanerShapes() {
   // A glass bin on a teal plinth, framed by teal posts and hoops and ochre rails, and the amber heap inside it, which
   // rises with the load (the `load` driver) and glows with it (the load lane).
   shape Box "hopper-plinth" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 5
-    position: (gleanerHopperAt + [0, -0.27, 0])
-    scale [gleanerBin[0] + 0.06, 0.045, gleanerBin[2] + 0.06]
+    position: (tideUnitGleanerHopperAt + [0, -0.27, 0])
+    scale [tideUnitGleanerBin[0] + 0.06, 0.045, tideUnitGleanerBin[2] + 0.06]
     rounding: 0.03
   }
   shape Box "hopper-post" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 5
     domain [
       symmetry(normal: [1, 0, 0])
-      symmetry(normal: [0, 0, 1], offset: (0 - gleanerHopperAt[2]))
+      symmetry(normal: [0, 0, 1], offset: (0 - tideUnitGleanerHopperAt[2]))
     ]
-    position: (gleanerHopperAt + [gleanerBin[0] + 0.01, 0, gleanerBin[2] + 0.01])
+    position: (tideUnitGleanerHopperAt + [tideUnitGleanerBin[0] + 0.01, 0, tideUnitGleanerBin[2] + 0.01])
     scale [0.035, 0.28, 0.035]
     rounding: 0.012
   }
   shape Box "hopper-rail-x" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 5
-    domain [symmetry(normal: [0, 0, 1], offset: (0 - gleanerHopperAt[2]))]
-    position: (gleanerHopperAt + [0, 0.265, gleanerBin[2] + 0.01])
-    scale [gleanerBin[0] + 0.04, 0.035, 0.032]
+    domain [symmetry(normal: [0, 0, 1], offset: (0 - tideUnitGleanerHopperAt[2]))]
+    position: (tideUnitGleanerHopperAt + [0, 0.265, tideUnitGleanerBin[2] + 0.01])
+    scale [tideUnitGleanerBin[0] + 0.04, 0.035, 0.032]
     rounding: 0.012
   }
   shape Box "hopper-rail-z" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 5
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerHopperAt + [gleanerBin[0] + 0.01, 0.265, 0])
-    scale [0.032, 0.035, gleanerBin[2] + 0.04]
+    position: (tideUnitGleanerHopperAt + [tideUnitGleanerBin[0] + 0.01, 0.265, 0])
+    scale [0.032, 0.035, tideUnitGleanerBin[2] + 0.04]
     rounding: 0.012
   }
   shape Box "hopper-hoop-x" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 5
-    domain [symmetry(normal: [0, 0, 1], offset: (0 - gleanerHopperAt[2]))]
-    position: (gleanerHopperAt + [0, 0.02, gleanerBin[2] + 0.005])
-    scale [gleanerBin[0] + 0.02, 0.018, 0.018]
+    domain [symmetry(normal: [0, 0, 1], offset: (0 - tideUnitGleanerHopperAt[2]))]
+    position: (tideUnitGleanerHopperAt + [0, 0.02, tideUnitGleanerBin[2] + 0.005])
+    scale [tideUnitGleanerBin[0] + 0.02, 0.018, 0.018]
   }
   shape Box "hopper-hoop-z" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 5
     domain [symmetry(normal: [1, 0, 0])]
-    position: (gleanerHopperAt + [gleanerBin[0] + 0.005, 0.02, 0])
-    scale [0.018, 0.018, gleanerBin[2] + 0.02]
+    position: (tideUnitGleanerHopperAt + [tideUnitGleanerBin[0] + 0.005, 0.02, 0])
+    scale [0.018, 0.018, tideUnitGleanerBin[2] + 0.02]
   }
   shape Box "hopper-glass" {
-    material: tideGlass
-    position: gleanerHopperAt
-    scale: gleanerBin
+    material: tideUnitGlass
+    position: tideUnitGleanerHopperAt
+    scale: tideUnitGleanerBin
     rounding: 0.04
   }
   shape Superellipsoid "amber" {
-    material: tideAmber
-    position: (gleanerHopperAt + [0, -0.48, 0])
-    scale [gleanerBin[0] - 0.03, 0.21, gleanerBin[2] - 0.03]
+    material: tideUnitAmber
+    position: (tideUnitGleanerHopperAt + [0, -0.48, 0])
+    scale [tideUnitGleanerBin[0] - 0.03, 0.21, tideUnitGleanerBin[2] - 0.03]
     exponent: 2.6
     slides [
       { driver: "load", axis [0, 1, 0], amplitude: 0.46, wave: "sine" }
@@ -602,7 +645,7 @@ template gleanerShapes() {
   // A deep teal tube from the scoop's right shoulder up the hull's side and over into the hopper, a coral mouth over the
   // bin and a bracket holding it to the hull.
   shape Sweep "chute" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     position [0.4, 0.62, -0.6]
     curve {
       a [0, 0, 0]
@@ -613,14 +656,14 @@ template gleanerShapes() {
     }
   }
   shape Cylinder "chute-mouth" {
-    material: tideCoral
+    material: tideUnitCoral
     position [0.28, 1.62, 0.2]
     rotation: rotate([1, 0, 0], -75)
     scale [0.09, 0.045, 0.09]
     rounding: 0.015
   }
   shape Box "chute-bracket" {
-    material: tideTeal
+    material: tideUnitTeal
     position [0.45, 1.02, -0.32]
     scale [0.07, 0.03, 0.05]
     rounding: 0.012
@@ -630,7 +673,7 @@ template gleanerShapes() {
   // Two gunmetal stacks with coral rain caps behind the hopper, a slatted grille in a dark recess across the hull's
   // back, and coral tail lamps.
   shape Cylinder "stack" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: 6
     domain [symmetry(normal: [1, 0, 0])]
     position [0.3, 1.1, 0.74]
@@ -638,7 +681,7 @@ template gleanerShapes() {
     rounding: 0.01
   }
   shape Cylinder "stack-cap" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 6
     domain [symmetry(normal: [1, 0, 0])]
     position [0.3, 1.32, 0.74]
@@ -647,15 +690,15 @@ template gleanerShapes() {
   }
   // A teal fuel tank strapped along the right fender's tail, its brass filler cap up.
   shape Cylinder "tank" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 7
     position [0.64, 0.75, 0.46]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.085, 0.17, 0.085]
     rounding: 0.04
   }
   shape Box "tank-strap" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 7
     domain [symmetry(normal: [0, 0, 1], offset: -0.46)]
     position [0.64, 0.75, 0.55]
@@ -663,14 +706,14 @@ template gleanerShapes() {
     rounding: 0.012
   }
   shape Cylinder "tank-cap" {
-    material: tideBrass
+    material: tideUnitBrass
     position [0.64, 0.85, 0.4]
     scale [0.03, 0.02, 0.03]
   }
   // The rams' hoses, looping from each barrel back into the hull.
   for side in [-1, 1] {
     shape Sweep $"ram-hose-{side}" {
-      material: tideGunmetal
+      material: tideUnitGunmetal
       position [side * 0.34, 0.78, -0.47]
       curve {
         a [0, 0, 0]
@@ -682,20 +725,20 @@ template gleanerShapes() {
     }
   }
   shape Box "grille-recess" {
-    material: tideRecess
+    material: tideUnitRecess
     position [0, 0.86, 0.79]
     scale [0.3, 0.1, 0.05]
     rounding: 0.02
   }
   shape Box "grille" {
-    material: tideTeal
+    material: tideUnitTeal
     domain [repeat(spacing: [0.085, 1, 1], start: [-3, 0, 0], stop: [3, 0, 0], origin: [0, 0.86, 0.82])]
     position [0, 0.86, 0.82]
     scale [0.02, 0.085, 0.025]
     rounding: 0.006
   }
   shape Box "tail-lamp" {
-    material: tideCoralLamp
+    material: tideUnitCoralLamp
     domain [symmetry(normal: [1, 0, 0])]
     position [0.42, 0.66, 0.84]
     scale [0.06, 0.03, 0.02]
@@ -704,25 +747,25 @@ template gleanerShapes() {
 }
 
 // The gleaner's paints: coral hazard stripes slanting across the hood's brow, and a coral pinstripe round the hull.
-let gleanerPaints = {
+function tideUnitGleanerPaints(mark) = {
   ochre [
     {
       type: "Box"
-      color: tideUnitPalette.coral
-      position: (gleanerDrumAt + [0, 0.22, -0.32])
+      color: mark
+      position: (tideUnitGleanerDrumAt + [0, 0.22, -0.32])
       rotation: rotate([0, 0, 1], 35)
       scale [0.028, 0.16, 0.12]
       repeat { cell [0.13, 0, 0], seed: 0 }
     }
   ]
   cream [
-    { type: "Plane", color: tideUnitPalette.coral, position [0, 0.86, 0], stroke: 0.012 }
+    { type: "Plane", color: mark, position [0, 0.86, 0], stroke: 0.012 }
   ]
 }
 
-let gleanerDrivers = [
+let tideUnitGleanerDrivers = [
   // The wheels roll with the body's planar travel, a radian per wheel radius of it.
-  { name: "roll", signal: "planarTravel", cadence: 1 / gleanerWheelRadius, when ["always"] }
+  { name: "roll", signal: "planarTravel", cadence: 1 / tideUnitGleanerWheelRadius, when ["always"] }
   // The drum turns about one and a half times a second while the body works, and runs down when it stops.
   {
     name: "rake"
@@ -736,12 +779,12 @@ let gleanerDrivers = [
   { name: "load", signal: "state.tideLoad.$body", cadence: pi / 2, dynamics: "tide-load", when ["always"] }
 ]
 
-let gleanerVolumes = [
-  tideSmoke([0.3, 1.35, 0.74], 7121)
+let tideUnitGleanerVolumes = [
+  tideUnitSmoke([0.3, 1.35, 0.74], 7121)
   // Amber spray thrown up off the drum while it works.
   {
     kind: "flow"
-    position: (gleanerDrumAt + [0, 0.12, -0.12])
+    position: (tideUnitGleanerDrumAt + [0, 0.12, -0.12])
     rotation [1, 0, 0, 0]
     halfExtent [0.45, 0.3, 0.3]
     axis: 0.6
@@ -756,7 +799,7 @@ let gleanerVolumes = [
     intensity: 900
     extinction: 1.5
     scatter: 0.3
-    intensityLane: tideWorkLane
+    intensityLane: tideUnitWorkLane
     ramp [
       { density: 0, color: "#8A4E14" }
       { density: 0.6, color: "#E8962E" }
@@ -768,10 +811,10 @@ let gleanerVolumes = [
 // ---- Beams ----
 // A beam, strut or limb from `from` to `to` for a shape along its local Y: its middle, its half length, and the turn
 // that lays local Y along the run with local X level and square to it (so a flat plate's broad face stays level).
-function tideBeamTurn(d) = compose(turnOnto(d), rotate([0, 1, 0], arcTangent2(d[0], d[2]) * 1rad))
-function tideRun(from, to) = let run = (to - from) in
-let length = squareRoot(dot(run, run)) in
-{ position: ((from + to) / 2), rotation: tideBeamTurn(run / length), half: (length / 2) }
+function tideUnitBeamTurn(d) = compose(turnOnto(d), rotate([0, 1, 0], arcTangent2(d[0], d[2]) * 1rad))
+function tideUnitRun(from, to) = let run = (to - from) in
+let span = squareRoot(dot(run, run)) in
+{ position: ((from + to) / 2), rotation: tideUnitBeamTurn(run / span), half: (span / 2) }
 
 // ---- The bulwark ----
 //
@@ -782,36 +825,54 @@ let length = squareRoot(dot(run, run)) in
 // the hull. Moving owners: the hull, the turret, the barrel and each leg's thigh and shin.
 // The front right leg's joints; the others mirror it. The knees ride above the deck, crab-wise, and the feet plant
 // under them, so the leg reads as a raised arch from any side.
-let bulwarkHip = [0.42, 0.8, 0.44]
-let bulwarkKnee = [0.71, 1.2, 0.66]
-let bulwarkAnkle = [0.73, 0.21, 0.68]
-let bulwarkFoot = [0.73, 0.06, 0.68]
-let bulwarkTurretAt = [0, 1.05, 0.05]
-let bulwarkBarrelAt = [0, 1.2, -0.76]
+let tideUnitBulwarkHip = [0.42, 0.8, 0.44]
+let tideUnitBulwarkKnee = [0.71, 1.2, 0.66]
+let tideUnitBulwarkAnkle = [0.73, 0.21, 0.68]
+let tideUnitBulwarkFoot = [0.73, 0.06, 0.68]
+let tideUnitBulwarkTurretAt = [0, 1.05, 0.05]
+let tideUnitBulwarkBarrelAt = [0, 1.2, -0.76]
 // Metres of travel a full trot cycle covers: four steps of the legs' sweep, so the planted feet slip a little.
-let bulwarkStride = 1.6
+let tideUnitBulwarkStride = 1.6
 // The plan outlines, front up (local +Y is the front once stood upright): an armoured hull pointed at its glacis, and
 // the turret's lozenge.
-let bulwarkHullProfile = [[0.55, 1], [1, 0.6], [1, -0.7], [0.7, -1], [-0.7, -1], [-1, -0.7], [-1, 0.6], [-0.55, 1]]
-let bulwarkTurretProfile = [[0.5, 1], [1, 0.45], [1, -0.6], [0.72, -1], [-0.72, -1], [-1, -0.6], [-1, 0.45], [-0.5, 1]]
+let tideUnitBulwarkHullProfile = [
+  [0.55, 1]
+  [1, 0.6]
+  [1, -0.7]
+  [0.7, -1]
+  [-0.7, -1]
+  [-1, -0.7]
+  [-1, 0.6]
+  [-0.55, 1]
+]
+let tideUnitBulwarkTurretProfile = [
+  [0.5, 1]
+  [1, 0.45]
+  [1, -0.6]
+  [0.72, -1]
+  [-0.72, -1]
+  [-1, -0.6]
+  [-1, 0.45]
+  [-0.5, 1]
+]
 // A prism stood on end: its extrusion up +Y and its profile's +Y toward the front.
-let upright = rotate([1, 0, 0], -90)
+let tideUnitUpright = rotate([1, 0, 0], -90)
 
 // One leg, `sx` and `sz` the signs of its corner and `phase` its place in the trot. `out` is the leg's direction in plan
 // and `hinge` the level axis square to it, which lifts the foot as a positive turn.
-template bulwarkLeg(key, sx, sz, phase, base) {
+template tideUnitBulwarkLeg(key, sx, sz, phase, base) {
   let m = [sx, 1, sz]
-  let hip = bulwarkHip * m
-  let knee = bulwarkKnee * m
-  let ankle = bulwarkAnkle * m
-  let foot = bulwarkFoot * m
+  let hip = tideUnitBulwarkHip * m
+  let knee = tideUnitBulwarkKnee * m
+  let ankle = tideUnitBulwarkAnkle * m
+  let foot = tideUnitBulwarkFoot * m
   let out = [sx * 0.793, 0, sz * 0.61]
   let hinge = [0 - out[2], 0, out[0]]
-  let thigh = tideRun(hip, knee)
-  let shin = tideRun(knee, ankle)
+  let thigh = tideUnitRun(hip, knee)
+  let shin = tideUnitRun(knee, ankle)
   let step = phase + pi / 2
   shape Superellipsoid $"thigh-{key}" {
-    material: tideTeal
+    material: tideUnitTeal
     group: base
     position: thigh.position
     rotation: thigh.rotation
@@ -824,7 +885,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
   }
   // An ochre armour plate over the thigh, and the steel ram under it that lifts the leg.
   shape Superellipsoid $"thigh-plate-{key}" {
-    material: tideCream
+    material: tideUnitCream
     group: base
     parent: $"thigh-{key}"
     position: (thigh.position + [0, 0.06, 0])
@@ -833,7 +894,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
     exponent: 3.2
   }
   shape Cylinder $"thigh-ram-{key}" {
-    material: tideSteel
+    material: tideUnitSteel
     parent: $"thigh-{key}"
     position: (thigh.position + [0, -0.08, 0])
     rotation: thigh.rotation
@@ -841,7 +902,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
   }
   // The knee: a deep teal hinge drum across the leg with coral hubs, under an ochre crown at the arch's peak.
   shape Cylinder $"knee-{key}" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: base
     parent: $"thigh-{key}"
     position: knee
@@ -850,7 +911,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
     rounding: 0.025
   }
   shape Cylinder $"knee-hub-{key}" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: $"thigh-{key}"
     position: knee
     rotation: turnOnto(hinge)
@@ -858,7 +919,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
     rounding: 0.012
   }
   shape Superellipsoid $"knee-crown-{key}" {
-    material: tideOchre
+    material: tideUnitOchre
     group: base
     parent: $"thigh-{key}"
     position: (knee + out * 0.03 + [0, 0.07, 0])
@@ -868,7 +929,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
   // The shin: a deep teal strut sheathed in an ochre greave, a steel ram down its inner face, a gunmetal ankle and a
   // broad pad with a coral toe cap.
   shape Superellipsoid $"shin-{key}" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: base + 1
     parent: $"thigh-{key}"
     position: shin.position
@@ -880,7 +941,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
     ]
   }
   shape Superellipsoid $"greave-{key}" {
-    material: tideOchre
+    material: tideUnitOchre
     group: base + 1
     parent: $"shin-{key}"
     position: (shin.position + out * 0.025 + [0, 0.06, 0])
@@ -889,20 +950,20 @@ template bulwarkLeg(key, sx, sz, phase, base) {
     exponent: 3.2
   }
   shape Cylinder $"shin-ram-{key}" {
-    material: tideSteel
+    material: tideUnitSteel
     parent: $"shin-{key}"
     position: (shin.position - out * 0.085 - [0, 0.12, 0])
     rotation: shin.rotation
     scale [0.022, shin.half * 0.45, 0.022]
   }
   shape Sphere $"ankle-{key}" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     parent: $"shin-{key}"
     position: ankle
     scale [0.07, 0.07, 0.07]
   }
   shape Cylinder $"foot-{key}" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: base + 1
     parent: $"shin-{key}"
     position: foot
@@ -910,7 +971,7 @@ template bulwarkLeg(key, sx, sz, phase, base) {
     rounding: 0.02
   }
   shape Superellipsoid $"toe-{key}" {
-    material: tideCoral
+    material: tideUnitCoral
     group: base + 1
     parent: $"shin-{key}"
     position: (foot + out * 0.03 + [0, 0.06, 0])
@@ -919,27 +980,27 @@ template bulwarkLeg(key, sx, sz, phase, base) {
   }
 }
 
-template bulwarkShapes() {
+template tideUnitBulwarkShapes() {
   // ---- The legs ----
   // The trot's diagonal pairs: front right with rear left, front left with rear right.
-  bulwarkLeg(key: "fr", sx: 1, sz: -1, phase: 0, base: 20)
-  bulwarkLeg(key: "rl", sx: -1, sz: 1, phase: 0, base: 22)
-  bulwarkLeg(key: "fl", sx: -1, sz: -1, phase: pi, base: 24)
-  bulwarkLeg(key: "rr", sx: 1, sz: 1, phase: pi, base: 26)
+  tideUnitBulwarkLeg(key: "fr", sx: 1, sz: -1, phase: 0, base: 20)
+  tideUnitBulwarkLeg(key: "rl", sx: -1, sz: 1, phase: 0, base: 22)
+  tideUnitBulwarkLeg(key: "fl", sx: -1, sz: -1, phase: pi, base: 24)
+  tideUnitBulwarkLeg(key: "rr", sx: 1, sz: 1, phase: pi, base: 26)
 
   // ---- The hull ----
   // A cream hull pointed at its glacis on a deep teal belly, a chamfered ochre deck over it with grooved seams and engine
   // louvres, an ochre glacis with a coral bumper, and an ochre shoulder pod over each hip with a coral cap.
   shape Prism "hull" {
-    material: tideCream
+    material: tideUnitCream
     group: 1
     position [0, 0.86, 0]
-    rotation: upright
+    rotation: tideUnitUpright
     scale [0.62, 0.85, 0.14]
     profile {
       kind: "Convex"
       cornerRadius: 0.2
-      vertices: bulwarkHullProfile
+      vertices: tideUnitBulwarkHullProfile
     }
     rounding: 0.015
     slides [
@@ -947,7 +1008,7 @@ template bulwarkShapes() {
     ]
   }
   shape Box "belly" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 1
     parent: "hull"
     position [0, 0.68, 0.02]
@@ -955,21 +1016,21 @@ template bulwarkShapes() {
     rounding: 0.06
   }
   shape Prism "deck" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 1
     parent: "hull"
     position [0, 1.02, 0.01]
-    rotation: upright
+    rotation: tideUnitUpright
     scale [0.57, 0.79, 0.045]
     profile {
       kind: "Convex"
       cornerRadius: 0.2
-      vertices: bulwarkHullProfile
+      vertices: tideUnitBulwarkHullProfile
     }
   }
   for z in [-0.36, 0.42] {
     shape Box $"deck-seam-{z}" {
-      material: tideRecess
+      material: tideUnitRecess
       group: 1
       parent: "hull"
       blend: "Subtraction"
@@ -978,7 +1039,7 @@ template bulwarkShapes() {
     }
   }
   shape Box "louvres" {
-    material: tideRecess
+    material: tideUnitRecess
     group: 1
     parent: "hull"
     blend: "Subtraction"
@@ -987,7 +1048,7 @@ template bulwarkShapes() {
     scale [0.026, 0.02, 0.1]
   }
   shape Box "glacis" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 1
     parent: "hull"
     position [0, 0.8, -0.8]
@@ -996,58 +1057,58 @@ template bulwarkShapes() {
     rounding: 0.02
   }
   shape Box "bumper" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "hull"
     position [0, 0.64, -0.74]
     scale [0.3, 0.045, 0.05]
     rounding: 0.02
   }
   shape Superellipsoid "shoulder" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 2
     parent: "hull"
     domain [
       symmetry(normal: [1, 0, 0])
       symmetry(normal: [0, 0, 1])
     ]
-    position: (bulwarkHip + [0.05, 0.13, 0.05])
+    position: (tideUnitBulwarkHip + [0.05, 0.13, 0.05])
     scale [0.19, 0.11, 0.19]
     exponent: 3
   }
   shape Cylinder "shoulder-cap" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 2
     parent: "hull"
     domain [
       symmetry(normal: [1, 0, 0])
       symmetry(normal: [0, 0, 1])
     ]
-    position: (bulwarkHip + [0.05, 0.235, 0.05])
+    position: (tideUnitBulwarkHip + [0.05, 0.235, 0.05])
     scale [0.09, 0.025, 0.09]
     rounding: 0.01
   }
   shape Cylinder "hip-housing" {
-    material: tideTeal
+    material: tideUnitTeal
     parent: "hull"
     domain [
       symmetry(normal: [1, 0, 0])
       symmetry(normal: [0, 0, 1])
     ]
-    position: bulwarkHip
+    position: tideUnitBulwarkHip
     scale [0.13, 0.1, 0.13]
     rounding: 0.03
   }
   shape Cylinder "headlamp-housing" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     parent: "hull"
     domain [symmetry(normal: [1, 0, 0])]
     position [0.2, 0.9, -0.82]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.055, 0.04, 0.055]
     rounding: 0.012
   }
   shape Sphere "headlamp" {
-    material: tideLamp
+    material: tideUnitLamp
     parent: "hull"
     domain [symmetry(normal: [1, 0, 0])]
     position [0.2, 0.9, -0.855]
@@ -1055,7 +1116,7 @@ template bulwarkShapes() {
   }
   // Two exhausts raked back off the engine deck with coral caps, and coral tail lamps.
   shape Cylinder "exhaust" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: 3
     parent: "hull"
     domain [symmetry(normal: [1, 0, 0])]
@@ -1065,7 +1126,7 @@ template bulwarkShapes() {
     rounding: 0.012
   }
   shape Cylinder "exhaust-cap" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 3
     parent: "hull"
     domain [symmetry(normal: [1, 0, 0])]
@@ -1075,7 +1136,7 @@ template bulwarkShapes() {
     rounding: 0.008
   }
   shape Box "tail-lamp" {
-    material: tideCoralLamp
+    material: tideUnitCoralLamp
     parent: "hull"
     domain [symmetry(normal: [1, 0, 0])]
     position [0.34, 0.86, 0.855]
@@ -1084,7 +1145,7 @@ template bulwarkShapes() {
   }
   // Vents down each flank between the legs, and a teal stowage bin on the left flank.
   shape Box "flank-vent" {
-    material: tideRecess
+    material: tideUnitRecess
     parent: "hull"
     domain [
       symmetry(normal: [1, 0, 0])
@@ -1095,7 +1156,7 @@ template bulwarkShapes() {
     rounding: 0.01
   }
   shape Box "stowage" {
-    material: tideTeal
+    material: tideUnitTeal
     parent: "hull"
     position [-0.63, 0.74, 0.02]
     scale [0.05, 0.06, 0.2]
@@ -1107,24 +1168,24 @@ template bulwarkShapes() {
   // and the sling-cannon slung in a teal cradle before it: a gunmetal barrel in a teal sleeve with a coral muzzle brake,
   // its muzzle lit while the unit fires (the work lane), over two steel recoil cylinders.
   shape Prism "turret" {
-    material: tideCream
+    material: tideUnitCream
     group: 30
     parent: "hull"
     position [0, 1.19, 0.03]
-    rotation: upright
+    rotation: tideUnitUpright
     scale [0.42, 0.5, 0.14]
     profile {
       kind: "Convex"
       cornerRadius: 0.22
-      vertices: bulwarkTurretProfile
+      vertices: tideUnitBulwarkTurretProfile
     }
     rounding: 0.035
     swings [
-      swing("aim", [0, 1, 0], 1, bulwarkTurretAt) with { wave: "linear" }
+      swing("aim", [0, 1, 0], 1, tideUnitBulwarkTurretAt) with { wave: "linear" }
     ]
   }
   shape Cylinder "turret-ring" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 30
     parent: "turret"
     position [0, 1.075, 0.05]
@@ -1132,7 +1193,7 @@ template bulwarkShapes() {
     rounding: 0.015
   }
   shape Superellipsoid "turret-crown" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 30
     parent: "turret"
     position [0, 1.335, 0.08]
@@ -1140,7 +1201,7 @@ template bulwarkShapes() {
     exponent: 3
   }
   shape Box "counterweight" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 30
     parent: "turret"
     position [0, 1.2, 0.53]
@@ -1148,56 +1209,56 @@ template bulwarkShapes() {
     rounding: 0.03
   }
   shape Cylinder "hatch" {
-    material: tideCream
+    material: tideUnitCream
     parent: "turret"
     position [0.13, 1.385, 0.16]
     scale [0.12, 0.022, 0.12]
     rounding: 0.01
   }
   shape Box "hatch-hinge" {
-    material: tideBrass
+    material: tideUnitBrass
     parent: "turret"
     position [0.13, 1.4, 0.285]
     scale [0.06, 0.018, 0.018]
     rounding: 0.008
   }
   shape Box "periscope" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     parent: "turret"
     position [-0.15, 1.41, -0.1]
     scale [0.055, 0.05, 0.045]
     rounding: 0.012
   }
   shape Box "periscope-glass" {
-    material: tideVisor
+    material: tideUnitVisor
     parent: "turret"
     position [-0.15, 1.42, -0.142]
     scale [0.042, 0.022, 0.008]
     rounding: 0.006
   }
   shape Cylinder "antenna" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     parent: "turret"
     position [-0.24, 1.57, 0.36]
     scale [0.008, 0.22, 0.008]
   }
   shape Sphere "antenna-tip" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "turret"
     position [-0.24, 1.8, 0.36]
     scale [0.022, 0.022, 0.022]
   }
   shape Cylinder "mantlet" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 31
     parent: "turret"
     position [0, 1.2, -0.46]
-    rotation: alongX
+    rotation: tideUnitAlongX
     scale [0.14, 0.22, 0.14]
     rounding: 0.03
   }
   shape Box "cradle" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 31
     parent: "turret"
     domain [symmetry(normal: [1, 0, 0])]
@@ -1206,35 +1267,35 @@ template bulwarkShapes() {
     rounding: 0.015
   }
   shape Cylinder "recoil-cylinder" {
-    material: tideSteel
+    material: tideUnitSteel
     parent: "turret"
     domain [symmetry(normal: [1, 0, 0])]
     position [0.075, 1.315, -0.64]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.028, 0.18, 0.028]
   }
   shape Cylinder "barrel" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: 32
     parent: "turret"
-    position: bulwarkBarrelAt
-    rotation: alongZ
+    position: tideUnitBulwarkBarrelAt
+    rotation: tideUnitAlongZ
     scale [0.085, 0.3, 0.085]
     slides [
       { driver: "recoil", axis [0, 0, 1], amplitude: 0.12, wave: "sine" }
     ]
   }
   shape Cylinder "sleeve" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 32
     parent: "barrel"
     position [0, 1.2, -0.6]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.115, 0.12, 0.115]
     rounding: 0.02
   }
   shape Box "brake" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 32
     parent: "barrel"
     position [0, 1.2, -1.0]
@@ -1242,7 +1303,7 @@ template bulwarkShapes() {
     rounding: 0.02
   }
   shape Box "brake-slot" {
-    material: tideRecess
+    material: tideUnitRecess
     group: 32
     parent: "barrel"
     blend: "Subtraction"
@@ -1250,18 +1311,24 @@ template bulwarkShapes() {
     scale [0.14, 0.03, 0.02]
   }
   shape Cylinder "muzzle" {
-    material: tideMuzzle
+    material: tideUnitMuzzle
     parent: "barrel"
     position [0, 1.2, -1.045]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.055, 0.015, 0.055]
   }
 }
 
-let bulwarkDrivers = [
-  // One trot cycle per `bulwarkStride` metres of planar travel, its swings easing in as the body moves and out as it
+let tideUnitBulwarkDrivers = [
+  // One trot cycle per `tideUnitBulwarkStride` metres of planar travel, its swings easing in as the body moves and out as it
   // stops.
-  { name: "gait", signal: "planarTravel", cadence: 2 * pi / bulwarkStride, blendOutSeconds: 0.3, when ["moving"] }
+  {
+    name: "gait"
+    signal: "planarTravel"
+    cadence: 2 * pi / tideUnitBulwarkStride
+    blendOutSeconds: 0.3
+    when ["moving"]
+  }
   // The hull's bob, twice a cycle.
   { name: "bob", signal: "driver.gait", cadence: 2, when ["moving"] }
   // The turret's yaw, eased toward the aim row.
@@ -1270,13 +1337,13 @@ let bulwarkDrivers = [
   { name: "recoil", signal: "state.tideWork.$body", cadence: pi / 2, dynamics: "tide-recoil", when ["always"] }
 ]
 
-let bulwarkVolumes = [
-  tideSmoke([0.36, 1.29, 0.76], 7131, width: 0.08)
+let tideUnitBulwarkVolumes = [
+  tideUnitSmoke([0.36, 1.29, 0.76], 7131, width: 0.08)
   // The muzzle flash, riding the barrel: a short bright cone out of the brake while the unit fires.
   {
     kind: "flow"
     parent: "barrel"
-    position: poseIn(bulwarkBarrelAt, alongZ, [0, 1.2, -1.26]).position
+    position: poseIn(tideUnitBulwarkBarrelAt, tideUnitAlongZ, [0, 1.2, -1.26]).position
     rotation [0, 0, 0, 1]
     halfExtent [0.2, 0.2, 0.2]
     axis: 0.4
@@ -1291,7 +1358,7 @@ let bulwarkVolumes = [
     intensity: 30000
     extinction: 1
     scatter: 0.1
-    intensityLane: tideWorkLane
+    intensityLane: tideUnitWorkLane
     ramp [
       { density: 0, color: "#A8401C" }
       { density: 0.5, color: "#F28A3A" }
@@ -1301,11 +1368,11 @@ let bulwarkVolumes = [
 ]
 
 // The bulwark's paints: coral hazard chevrons on the glacis and a coral band round the counterweight.
-let bulwarkPaints = {
+function tideUnitBulwarkPaints(mark) = {
   ochre [
     {
       type: "Box"
-      color: tideUnitPalette.coral
+      color: mark
       position [0, 0.8, -0.87]
       rotation: rotate([0, 0, 1], 35)
       scale [0.028, 0.1, 0.12]
@@ -1313,7 +1380,7 @@ let bulwarkPaints = {
     }
   ]
   cream [
-    { type: "Box", color: tideUnitPalette.coral, position [0, 0.93, 0], scale [0.66, 0.012, 0.9] }
+    { type: "Box", color: mark, position [0, 0.93, 0], scale [0.66, 0.012, 0.9] }
   ]
 }
 
@@ -1324,29 +1391,29 @@ let bulwarkPaints = {
 // about +Y to the aim row and the lance rides it, kicking back with a lit tip when the unit fires. Each leg swings from
 // the hip, folds its knee and flexes its ankle through the swing, and the pelvis bobs twice a stride. Moving owners: the
 // pelvis, the pod, the lance and each leg's thigh, shin and foot.
-let lancerHip = [0.21, 0.95, 0.02]
-let lancerKnee = [0.25, 0.6, -0.17]
-let lancerAnkle = [0.25, 0.25, 0.12]
-let lancerBall = [0.25, 0.07, 0.0]
-let lancerPodAt = [0, 1.24, -0.02]
-let lancerLanceAt = [0, 0.99, -0.68]
+let tideUnitLancerHip = [0.21, 0.95, 0.02]
+let tideUnitLancerKnee = [0.25, 0.6, -0.17]
+let tideUnitLancerAnkle = [0.25, 0.25, 0.12]
+let tideUnitLancerBall = [0.25, 0.07, 0.0]
+let tideUnitLancerPodAt = [0, 1.24, -0.02]
+let tideUnitLancerLanceAt = [0, 0.99, -0.68]
 // Metres of travel a full stride, two steps, covers.
-let lancerStride = 1.8
+let tideUnitLancerStride = 1.8
 // The fin's side profile, forward +X, its leading edge swept back (clockwise).
-let lancerFinProfile = [[-1, 1], [-0.55, 1], [1, -0.85], [1, -1], [-1, -1]]
+let tideUnitLancerFinProfile = [[-1, 1], [-0.55, 1], [1, -0.85], [1, -1], [-1, -1]]
 
-template lancerLeg(key, s, phase, base) {
+template tideUnitLancerLeg(key, s, phase, base) {
   let m = [s, 1, 1]
-  let hip = lancerHip * m
-  let knee = lancerKnee * m
-  let ankle = lancerAnkle * m
-  let ball = lancerBall * m
-  let thigh = tideRun(hip, knee)
-  let shin = tideRun(knee, ankle)
-  let instep = tideRun(ankle, ball)
+  let hip = tideUnitLancerHip * m
+  let knee = tideUnitLancerKnee * m
+  let ankle = tideUnitLancerAnkle * m
+  let ball = tideUnitLancerBall * m
+  let thigh = tideUnitRun(hip, knee)
+  let shin = tideUnitRun(knee, ankle)
+  let instep = tideUnitRun(ankle, ball)
   let step = phase + pi / 2
   shape Superellipsoid $"thigh-{key}" {
-    material: tideTeal
+    material: tideUnitTeal
     group: base
     parent: "pelvis"
     position: thigh.position
@@ -1359,7 +1426,7 @@ template lancerLeg(key, s, phase, base) {
   }
   // A cream armour shell over the thigh's front and outside, and an ochre knee pad.
   shape Superellipsoid $"thigh-shell-{key}" {
-    material: tideCream
+    material: tideUnitCream
     group: base
     parent: $"thigh-{key}"
     position: (thigh.position + [s * 0.025, 0.01, -0.035])
@@ -1368,30 +1435,30 @@ template lancerLeg(key, s, phase, base) {
     exponent: 3
   }
   shape Cylinder $"knee-{key}" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: base
     parent: $"thigh-{key}"
     position: knee
-    rotation: alongX
+    rotation: tideUnitAlongX
     scale [0.07, 0.07, 0.07]
     rounding: 0.02
   }
   shape Superellipsoid $"knee-pad-{key}" {
-    material: tideOchre
+    material: tideUnitOchre
     parent: $"thigh-{key}"
     position: (knee + [0, 0.02, -0.06])
     scale [0.07, 0.08, 0.05]
     exponent: 2.8
   }
   shape Cylinder $"knee-hub-{key}" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: $"thigh-{key}"
     position: (knee + [s * 0.065, 0, 0])
-    rotation: alongX
+    rotation: tideUnitAlongX
     scale [0.04, 0.012, 0.04]
   }
   shape Superellipsoid $"shin-{key}" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: base + 1
     parent: $"thigh-{key}"
     position: shin.position
@@ -1403,7 +1470,7 @@ template lancerLeg(key, s, phase, base) {
     ]
   }
   shape Superellipsoid $"shin-plate-{key}" {
-    material: tideOchre
+    material: tideUnitOchre
     group: base + 1
     parent: $"shin-{key}"
     position: (shin.position + [0, 0.02, -0.03])
@@ -1412,21 +1479,21 @@ template lancerLeg(key, s, phase, base) {
     exponent: 3.2
   }
   shape Cylinder $"shin-spring-{key}" {
-    material: tideSteel
+    material: tideUnitSteel
     parent: $"shin-{key}"
     position: (shin.position + [0, 0, 0.06])
     rotation: shin.rotation
     scale [0.02, shin.half * 0.6, 0.02]
   }
   shape Sphere $"ankle-{key}" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     parent: $"shin-{key}"
     position: ankle
     scale [0.05, 0.05, 0.05]
   }
   // The foot: a raised instep down to a broad pad with a coral toe cap and a heel spur.
   shape Superellipsoid $"instep-{key}" {
-    material: tideTeal
+    material: tideUnitTeal
     group: base + 2
     parent: $"shin-{key}"
     position: instep.position
@@ -1438,7 +1505,7 @@ template lancerLeg(key, s, phase, base) {
     ]
   }
   shape Superellipsoid $"pad-{key}" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: base + 2
     parent: $"instep-{key}"
     position: (ball + [0, -0.025, -0.05])
@@ -1446,7 +1513,7 @@ template lancerLeg(key, s, phase, base) {
     exponent: 3
   }
   shape Superellipsoid $"toe-{key}" {
-    material: tideCoral
+    material: tideUnitCoral
     group: base + 2
     parent: $"instep-{key}"
     position: (ball + [0, 0.0, -0.15])
@@ -1455,10 +1522,10 @@ template lancerLeg(key, s, phase, base) {
   }
 }
 
-template lancerShapes() {
+template tideUnitLancerShapes() {
   // ---- The pelvis ----
   shape Superellipsoid "pelvis" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 1
     position [0, 0.95, 0.02]
     scale [0.2, 0.085, 0.14]
@@ -1468,41 +1535,41 @@ template lancerShapes() {
     ]
   }
   shape Cylinder "hip-joint" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 1
     parent: "pelvis"
     domain [symmetry(normal: [1, 0, 0])]
-    position: lancerHip
-    rotation: alongX
+    position: tideUnitLancerHip
+    rotation: tideUnitAlongX
     scale [0.08, 0.06, 0.08]
     rounding: 0.02
   }
   shape Cylinder "hip-hub" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "pelvis"
     domain [symmetry(normal: [1, 0, 0])]
-    position: (lancerHip + [0.065, 0, 0])
-    rotation: alongX
+    position: (tideUnitLancerHip + [0.065, 0, 0])
+    rotation: tideUnitAlongX
     scale [0.045, 0.015, 0.045]
   }
   shape Cylinder "pod-ring" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     parent: "pelvis"
     position [0, 1.04, 0]
     scale [0.16, 0.03, 0.16]
     rounding: 0.01
   }
-  lancerLeg(key: "right", s: 1, phase: 0, base: 20)
-  lancerLeg(key: "left", s: -1, phase: pi, base: 23)
+  tideUnitLancerLeg(key: "right", s: 1, phase: 0, base: 20)
+  tideUnitLancerLeg(key: "left", s: -1, phase: pi, base: 23)
 
   // ---- The pod ----
   // A cream egg crowned in ochre, the warm visor band round it, a deep teal chin under its face, a swept ochre fin and
   // a teal power pack on its back with coral exhausts, cheek lamps and an antenna.
   shape Superellipsoid "pod" {
-    material: tideCream
+    material: tideUnitCream
     group: 30
     parent: "pelvis"
-    position: lancerPodAt
+    position: tideUnitLancerPodAt
     scale [0.3, 0.23, 0.36]
     exponent: 2.4
     swings [
@@ -1510,77 +1577,77 @@ template lancerShapes() {
     ]
   }
   shape Superellipsoid "pod-crown" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 30
     parent: "pod"
-    position: (lancerPodAt + [0, 0.11, 0.02])
+    position: (tideUnitLancerPodAt + [0, 0.11, 0.02])
     scale [0.285, 0.13, 0.33]
     exponent: 2.4
   }
   shape Superellipsoid "visor" {
-    material: tideVisor
+    material: tideUnitVisor
     group: 30
     parent: "pod"
-    position: (lancerPodAt + [0, 0.025, -0.05])
-    scale [0.29, 0.08, 0.33]
-    exponent: 2.8
+    position: (tideUnitLancerPodAt + [0, 0.03, -0.215])
+    scale [0.25, 0.085, 0.155]
+    exponent: 2.6
   }
   shape Superellipsoid "chin" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 30
     parent: "pod"
-    position: (lancerPodAt + [0, -0.18, -0.16])
+    position: (tideUnitLancerPodAt + [0, -0.18, -0.16])
     scale [0.16, 0.08, 0.18]
     exponent: 3
   }
   shape Prism "fin" {
-    material: tideOchre
+    material: tideUnitOchre
     parent: "pod"
-    position: (lancerPodAt + [0, 0.24, 0.26])
-    rotation: acrossX
+    position: (tideUnitLancerPodAt + [0, 0.24, 0.26])
+    rotation: tideUnitAcrossX
     scale [0.2, 0.15, 0.025]
     profile {
       kind: "Convex"
       cornerRadius: 0.2
-      vertices: lancerFinProfile
+      vertices: tideUnitLancerFinProfile
     }
   }
   shape Box "pack" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 31
     parent: "pod"
-    position: (lancerPodAt + [0, -0.02, 0.34])
+    position: (tideUnitLancerPodAt + [0, -0.02, 0.34])
     scale [0.18, 0.13, 0.08]
     rounding: 0.04
   }
   shape Cylinder "pack-exhaust" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 31
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
-    position: (lancerPodAt + [0.1, -0.06, 0.42])
-    rotation: alongZ
+    position: (tideUnitLancerPodAt + [0.1, -0.06, 0.42])
+    rotation: tideUnitAlongZ
     scale [0.04, 0.03, 0.04]
     rounding: 0.01
   }
   shape Sphere "cheek-lamp" {
-    material: tideLamp
+    material: tideUnitLamp
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
-    position: (lancerPodAt + [0.23, -0.07, -0.24])
+    position: (tideUnitLancerPodAt + [0.23, -0.07, -0.24])
     scale [0.032, 0.032, 0.032]
   }
   shape Cylinder "antenna" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     parent: "pod"
-    position: (lancerPodAt + [-0.2, 0.3, 0.16])
+    position: (tideUnitLancerPodAt + [-0.2, 0.3, 0.16])
     rotation: rotate([1, 0, 0], 12)
     scale [0.007, 0.2, 0.007]
   }
   shape Sphere "antenna-tip" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "pod"
-    position: (lancerPodAt + [-0.2, 0.495, 0.2])
+    position: (tideUnitLancerPodAt + [-0.2, 0.495, 0.2])
     scale [0.02, 0.02, 0.02]
   }
 
@@ -1588,7 +1655,7 @@ template lancerShapes() {
   // A teal breech under the chin, a long steel barrel with two coral collars and a lit tip, which kicks back when the
   // unit fires.
   shape Box "breech" {
-    material: tideTeal
+    material: tideUnitTeal
     group: 32
     parent: "pod"
     position [0, 0.99, -0.4]
@@ -1599,43 +1666,49 @@ template lancerShapes() {
     ]
   }
   shape Cylinder "lance" {
-    material: tideSteel
+    material: tideUnitSteel
     group: 32
     parent: "breech"
-    position: lancerLanceAt
-    rotation: alongZ
+    position: tideUnitLancerLanceAt
+    rotation: tideUnitAlongZ
     scale [0.034, 0.34, 0.034]
   }
   shape Cylinder "lance-collar" {
-    material: tideCoral
+    material: tideUnitCoral
     group: 32
     parent: "breech"
     domain [repeat(spacing: [1, 1, 0.24], start: [0, 0, -1], stop: [0, 0, 0], origin: [0, 0.99, -0.62])]
     position [0, 0.99, -0.62]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.052, 0.025, 0.052]
     rounding: 0.008
   }
   shape Sphere "lance-tip" {
-    material: tideMuzzle
+    material: tideUnitMuzzle
     parent: "breech"
     position [0, 0.99, -1.03]
     scale [0.042, 0.042, 0.042]
   }
 }
 
-let lancerDrivers = [
-  { name: "gait", signal: "planarTravel", cadence: 2 * pi / lancerStride, blendOutSeconds: 0.25, when ["moving"] }
+let tideUnitLancerDrivers = [
+  {
+    name: "gait"
+    signal: "planarTravel"
+    cadence: 2 * pi / tideUnitLancerStride
+    blendOutSeconds: 0.25
+    when ["moving"]
+  }
   { name: "bob", signal: "driver.gait", cadence: 2, when ["moving"] }
   { name: "aim", signal: "state.tideAim.$body", cadence: 1, dynamics: "tide-aim", when ["always"] }
   { name: "recoil", signal: "state.tideWork.$body", cadence: pi / 2, dynamics: "tide-recoil", when ["always"] }
 ]
 
-let lancerVolumes = [
+let tideUnitLancerVolumes = [
   {
     kind: "flow"
     parent: "lance"
-    position: poseIn(lancerLanceAt, alongZ, [0, 0.99, -1.22]).position
+    position: poseIn(tideUnitLancerLanceAt, tideUnitAlongZ, [0, 0.99, -1.22]).position
     rotation [0, 0, 0, 1]
     halfExtent [0.15, 0.17, 0.15]
     axis: 0.34
@@ -1650,20 +1723,20 @@ let lancerVolumes = [
     intensity: 30000
     extinction: 1
     scatter: 0.1
-    intensityLane: tideWorkLane
+    intensityLane: tideUnitWorkLane
     ramp [
       { density: 0, color: "#A8401C" }
       { density: 0.5, color: "#F28A3A" }
       { density: 1, color: "#FFE6A8" }
     ]
   }
-  tideSmoke([0.1, 1.18, 0.46], 7143, width: 0.05)
+  tideUnitSmoke([0.1, 1.18, 0.46], 7143, width: 0.05)
 ]
 
 // The lancer's paints: a coral pinstripe under the visor band.
-let lancerPaints = {
+function tideUnitLancerPaints(mark) = {
   cream [
-    { type: "Box", color: tideUnitPalette.coral, position: (lancerPodAt + [0, -0.075, 0]), scale [0.4, 0.01, 0.45] }
+    { type: "Box", color: mark, position: (tideUnitLancerPodAt + [0, -0.075, 0]), scale [0.4, 0.01, 0.45] }
   ]
 }
 
@@ -1674,20 +1747,20 @@ let lancerPaints = {
 // coral fins and lamps at the wingtips, a teal tail boom with an ochre fin, a rear thruster and two nose guns that flash
 // when the unit fires. Its body is at y = 0: the game flies it at height. The whole craft rides the pod, which banks
 // into turns, pitches with the throttle and bobs as it hovers; each fan's hub is its own moving owner.
-let kitePodAt = [0, 0.02, -0.12]
-let kiteFanAt = [0.62, 0, 0.12]
-let kiteDuctRadius = 0.29
+let tideUnitKitePodAt = [0, 0.02, -0.12]
+let tideUnitKiteFanAt = [0.62, 0, 0.12]
+let tideUnitKiteDuctRadius = 0.29
 // The wing's plan, front up (upright prism), clockwise.
-let kiteWingProfile = [[0.08, 1], [1, -0.6], [0.9, -0.85], [-0.9, -0.85], [-1, -0.6], [-0.08, 1]]
-let kiteWingScale = [1.3, 0.75, 0.035]
-let kiteFinProfile = [[-1, 1], [-0.4, 1], [1, -1], [-1, -1]]
-let kiteLeadingEdge = tideRun([0.1, 0, -0.75], [1.3, 0, 0.45])
-let kiteBatten = tideRun([0.16, 0.04, -0.05], [1.02, 0.04, 0.3])
+let tideUnitKiteWingProfile = [[0.08, 1], [1, -0.6], [0.9, -0.85], [-0.9, -0.85], [-1, -0.6], [-0.08, 1]]
+let tideUnitKiteWingScale = [1.3, 0.75, 0.035]
+let tideUnitKiteFinProfile = [[-1, 1], [-0.4, 1], [1, -1], [-1, -1]]
+let tideUnitKiteLeadingEdge = tideUnitRun([0.1, 0, -0.75], [1.3, 0, 0.45])
+let tideUnitKiteBatten = tideUnitRun([0.16, 0.04, -0.05], [1.02, 0.04, 0.3])
 
-template kiteFan(key, s, spin) {
-  let at = kiteFanAt * [s, 1, 1]
+template tideUnitKiteFan(key, s, spin) {
+  let at = tideUnitKiteFanAt * [s, 1, 1]
   shape Cylinder $"hub-{key}" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     parent: "pod"
     position: at
     scale [0.055, 0.035, 0.055]
@@ -1697,14 +1770,14 @@ template kiteFan(key, s, spin) {
     ]
   }
   shape Cylinder $"hub-cap-{key}" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: $"hub-{key}"
     position: (at + [0, 0.035, 0])
     scale [0.04, 0.012, 0.04]
     rounding: 0.006
   }
   shape Box $"blades-{key}" {
-    material: tideOchre
+    material: tideUnitOchre
     parent: $"hub-{key}"
     domain [polar(count: 5, axis: Y, origin: at)]
     position: (at + [0.145, 0, 0])
@@ -1714,12 +1787,12 @@ template kiteFan(key, s, spin) {
   }
 }
 
-template kiteShapes() {
+template tideUnitKiteShapes() {
   // ---- The pod and wing ----
   shape Superellipsoid "pod" {
-    material: tideCream
+    material: tideUnitCream
     group: 1
-    position: kitePodAt
+    position: tideUnitKitePodAt
     scale [0.17, 0.14, 0.52]
     exponent: 2.3
     swings [
@@ -1731,84 +1804,105 @@ template kiteShapes() {
     ]
   }
   shape Prism "wing" {
-    material: tideCream
+    material: tideUnitCream
     group: 1
     parent: "pod"
     position [0, 0, 0]
-    rotation: upright
-    scale: kiteWingScale
+    rotation: tideUnitUpright
+    scale: tideUnitKiteWingScale
     profile {
       kind: "Convex"
       cornerRadius: 0.15
-      vertices: kiteWingProfile
+      vertices: tideUnitKiteWingProfile
     }
   }
   shape Cylinder "duct" {
-    material: tideTealDeep
+    material: tideUnitTealDeep
     group: 1
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
-    position: kiteFanAt
-    scale [kiteDuctRadius, 0.09, kiteDuctRadius]
+    position: tideUnitKiteFanAt
+    scale [tideUnitKiteDuctRadius, 0.09, tideUnitKiteDuctRadius]
     rounding: 0.035
   }
+  shape Cylinder "duct-lip" {
+    material: tideUnitCoral
+    group: 1
+    parent: "pod"
+    domain [symmetry(normal: [1, 0, 0])]
+    position: (tideUnitKiteFanAt + [0, 0.09, 0])
+    scale [tideUnitKiteDuctRadius - 0.01, 0.014, tideUnitKiteDuctRadius - 0.01]
+    rounding: 0.008
+  }
+  // Panel seams across the wing, chord-wise either side of the pod and outboard of each duct.
+  for x in [0.24, 1.0] {
+    shape Box $"wing-seam-{x}" {
+      material: tideUnitRecess
+      group: 1
+      parent: "pod"
+      blend: "Subtraction"
+      domain [symmetry(normal: [1, 0, 0])]
+      position [x, 0.035, 0.1]
+      scale [0.009, 0.012, 0.6]
+    }
+  }
   shape Cylinder "duct-bore" {
-    material: tideRecess
+    material: tideUnitRecess
     group: 1
     parent: "pod"
     blend: "Subtraction"
     domain [symmetry(normal: [1, 0, 0])]
-    position: kiteFanAt
-    scale [kiteDuctRadius - 0.06, 0.12, kiteDuctRadius - 0.06]
+    position: tideUnitKiteFanAt
+    scale [tideUnitKiteDuctRadius - 0.06, 0.12, tideUnitKiteDuctRadius - 0.06]
   }
   shape Box "leading-edge" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 2
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
-    position: kiteLeadingEdge.position
-    rotation: kiteLeadingEdge.rotation
-    scale [0.06, kiteLeadingEdge.half, 0.045]
+    position: tideUnitKiteLeadingEdge.position
+    rotation: tideUnitKiteLeadingEdge.rotation
+    scale [0.06, tideUnitKiteLeadingEdge.half, 0.045]
     rounding: 0.02
   }
   shape Box "batten" {
-    material: tideTeal
+    material: tideUnitTeal
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
-    position: kiteBatten.position
-    rotation: kiteBatten.rotation
-    scale [0.022, kiteBatten.half, 0.014]
+    position: tideUnitKiteBatten.position
+    rotation: tideUnitKiteBatten.rotation
+    scale [0.022, tideUnitKiteBatten.half, 0.014]
     rounding: 0.006
   }
   // The stator under each fan: three teal struts from the hub to the duct.
   shape Box "stator" {
-    material: tideTeal
+    material: tideUnitTeal
     parent: "pod"
     domain [
       symmetry(normal: [1, 0, 0])
-      polar(count: 3, axis: Y, origin: kiteFanAt)
+      polar(count: 3, axis: Y, origin: tideUnitKiteFanAt)
     ]
-    position: (kiteFanAt + [0.14, -0.045, 0])
+    position: (tideUnitKiteFanAt + [0.14, -0.045, 0])
     scale [0.12, 0.012, 0.018]
   }
-  kiteFan(key: "right", s: 1, spin: 1)
-  kiteFan(key: "left", s: -1, spin: -1)
+  tideUnitKiteFan(key: "right", s: 1, spin: 1)
+  tideUnitKiteFan(key: "left", s: -1, spin: -1)
   // The wingtips: coral fins with coral lamps on them.
   shape Prism "tip-fin" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
     position [1.24, 0.08, 0.36]
-    rotation: acrossX
+    rotation: tideUnitAcrossX
     scale [0.13, 0.09, 0.014]
     profile {
       kind: "Convex"
       cornerRadius: 0.2
-      vertices: kiteFinProfile
+      vertices: tideUnitKiteFinProfile
     }
   }
   shape Sphere "tip-lamp" {
-    material: tideCoralLamp
+    material: tideUnitCoralLamp
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
     position [1.24, 0.18, 0.44]
@@ -1817,7 +1911,7 @@ template kiteShapes() {
 
   // ---- The canopy, spine, nose and belly ----
   shape Superellipsoid "canopy" {
-    material: tideVisor
+    material: tideUnitVisor
     group: 3
     parent: "pod"
     position [0, 0.12, -0.3]
@@ -1825,7 +1919,7 @@ template kiteShapes() {
     exponent: 2.2
   }
   shape Superellipsoid "spine" {
-    material: tideOchre
+    material: tideUnitOchre
     group: 3
     parent: "pod"
     position [0, 0.13, 0.08]
@@ -1833,14 +1927,14 @@ template kiteShapes() {
     exponent: 2.6
   }
   shape Superellipsoid "nose" {
-    material: tideCoral
+    material: tideUnitCoral
     parent: "pod"
     position [0, 0.0, -0.62]
     scale [0.07, 0.06, 0.1]
     exponent: 2.2
   }
   shape Superellipsoid "gondola" {
-    material: tideTeal
+    material: tideUnitTeal
     parent: "pod"
     position [0, -0.11, -0.08]
     scale [0.12, 0.065, 0.3]
@@ -1848,68 +1942,101 @@ template kiteShapes() {
   }
   // Two nose guns under the pod, their muzzles lit while the unit fires.
   shape Cylinder "gun" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
     position [0.1, -0.09, -0.52]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.024, 0.14, 0.024]
   }
   shape Sphere "gun-muzzle" {
-    material: tideMuzzle
+    material: tideUnitMuzzle
     parent: "pod"
     domain [symmetry(normal: [1, 0, 0])]
     position [0.1, -0.09, -0.665]
     scale [0.024, 0.024, 0.024]
   }
 
+  // Teal intakes on the pod's flanks, and a rocket pod under each wing with a coral nose.
+  shape Superellipsoid "intake" {
+    material: tideUnitTeal
+    parent: "pod"
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.15, 0.02, 0.05]
+    scale [0.06, 0.07, 0.16]
+    exponent: 2.6
+  }
+  for side in [-1, 1] {
+    shape Cylinder $"rocket-pod-{side}" {
+      material: tideUnitTealDeep
+      parent: "pod"
+      position [side * 0.95, -0.08, 0.24]
+      rotation: tideUnitAlongZ
+      scale [0.05, 0.16, 0.05]
+      rounding: 0.015
+    }
+    shape Sphere $"rocket-nose-{side}" {
+      material: tideUnitCoral
+      parent: "pod"
+      position [side * 0.95, -0.08, 0.08]
+      scale [0.045, 0.045, 0.045]
+    }
+  }
+  shape Box "rocket-pylon" {
+    material: tideUnitTeal
+    parent: "pod"
+    domain [symmetry(normal: [1, 0, 0])]
+    position [0.95, -0.035, 0.24]
+    scale [0.012, 0.03, 0.08]
+  }
+
   // ---- The tail ----
   shape Cylinder "boom" {
-    material: tideTeal
+    material: tideUnitTeal
     parent: "pod"
     position [0, 0.04, 0.62]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.035, 0.22, 0.035]
   }
   shape Prism "tail-fin" {
-    material: tideOchre
+    material: tideUnitOchre
     parent: "pod"
     position [0, 0.19, 0.76]
-    rotation: acrossX
+    rotation: tideUnitAcrossX
     scale [0.13, 0.14, 0.014]
     profile {
       kind: "Convex"
       cornerRadius: 0.2
-      vertices: kiteFinProfile
+      vertices: tideUnitKiteFinProfile
     }
   }
   shape Box "tailplane" {
-    material: tideCream
+    material: tideUnitCream
     parent: "pod"
     position [0, 0.04, 0.8]
     scale [0.26, 0.012, 0.06]
     rounding: 0.01
   }
   shape Cylinder "thruster" {
-    material: tideGunmetal
+    material: tideUnitGunmetal
     group: 4
     parent: "pod"
     position [0, -0.03, 0.42]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.075, 0.08, 0.075]
     rounding: 0.015
   }
   shape Cylinder "thruster-glow" {
-    material: tideCoralLamp
+    material: tideUnitCoralLamp
     group: 4
     parent: "pod"
     position [0, -0.03, 0.5]
-    rotation: alongZ
+    rotation: tideUnitAlongZ
     scale [0.05, 0.012, 0.05]
   }
 }
 
-let kiteDrivers = [
+let tideUnitKiteDrivers = [
   // The fans turn about three times a second, always.
   { name: "fan", signal: "time", cadence: 18, when ["always"] }
   // The pod banks into a turn by its sideways acceleration and pitches by its forward one, eased by the signals' own
@@ -1920,33 +2047,33 @@ let kiteDrivers = [
 ]
 
 // The kite's paints: a coral band along each wing a hand inboard of its leading edge, as a kite's sail is striped.
-let kiteBandAt = kiteLeadingEdge.position + [-0.2, 0, 0.2]
-let kitePaints = {
+let tideUnitKiteBandAt = tideUnitKiteLeadingEdge.position + [-0.2, 0, 0.2]
+function tideUnitKitePaints(mark) = {
   cream [
     {
       type: "Box"
-      color: tideUnitPalette.coral
-      position: kiteBandAt
-      rotation: kiteLeadingEdge.rotation
+      color: mark
+      position: tideUnitKiteBandAt
+      rotation: tideUnitKiteLeadingEdge.rotation
       scale [0.045, 0.5, 0.2]
     }
     {
       type: "Box"
-      color: tideUnitPalette.coral
-      position: mirrorX(1, kiteBandAt)
-      rotation: mirrorRotation(1, kiteLeadingEdge.rotation)
+      color: mark
+      position: mirrorX(1, tideUnitKiteBandAt)
+      rotation: mirrorRotation(1, tideUnitKiteLeadingEdge.rotation)
       scale [0.045, 0.5, 0.2]
     }
   ]
 }
 
-let kiteVolumes = [
+let tideUnitKiteVolumes = [
   // The guns' flash, one short cone across both muzzles, riding the pod.
   {
     kind: "flow"
     parent: "pod"
-    position: ([0, -0.09, -0.83] - kitePodAt)
-    rotation: alongZ
+    position: ([0, -0.09, -0.83] - tideUnitKitePodAt)
+    rotation: tideUnitAlongZ
     halfExtent [0.2, 0.15, 0.12]
     axis: 0.3
     width: 0.07
@@ -1960,67 +2087,172 @@ let kiteVolumes = [
     intensity: 20000
     extinction: 1
     scatter: 0.1
-    intensityLane: tideWorkLane
+    intensityLane: tideUnitWorkLane
     ramp [
       { density: 0, color: "#A8401C" }
       { density: 0.5, color: "#F28A3A" }
       { density: 1, color: "#FFE6A8" }
     ]
   }
-  tideSmoke([0, -0.03, 0.52], 7153, width: 0.06)
+  tideUnitSmoke([0, -0.03, 0.52], 7153, width: 0.06)
+]
+
+// ---- The wreck ----
+//
+// What a destroyed unit leaves: a scorched heap of its court's plates, a bent strut, a wheel on its side and scrap round
+// a glowing core, smoking. Its look holds the damage lane full, so every panel is sooted, and the smoke and the embers'
+// lanes on.
+let tideUnitWreckStrut = tideUnitRun([-0.2, 0.05, -0.1], [-0.55, 0.6, -0.45])
+template tideUnitWreckShapes() {
+  shape Box "plate-cream" {
+    material: tideUnitCream
+    position [-0.15, 0.12, 0.1]
+    rotation: compose(rotate([0, 1, 0], 25), rotate([0, 0, 1], 14))
+    scale [0.5, 0.05, 0.38]
+    rounding: 0.03
+  }
+  shape Box "plate-ochre" {
+    material: tideUnitOchre
+    position [0.3, 0.18, -0.15]
+    rotation: compose(rotate([0, 1, 0], -40), rotate([1, 0, 0], -28))
+    scale [0.36, 0.045, 0.3]
+    rounding: 0.03
+  }
+  shape Superellipsoid "hull-chunk" {
+    material: tideUnitCream
+    position [0.05, 0.2, 0.42]
+    rotation: rotate([1, 0, 1], 20)
+    scale [0.38, 0.2, 0.26]
+    exponent: 3.2
+  }
+  shape Superellipsoid "core" {
+    material: tideUnitAmber
+    position [0.02, 0.1, -0.02]
+    scale [0.2, 0.12, 0.18]
+    exponent: 2.4
+  }
+  shape Box "strut" {
+    material: tideUnitTealDeep
+    position: tideUnitWreckStrut.position
+    rotation: tideUnitWreckStrut.rotation
+    scale [0.06, tideUnitWreckStrut.half, 0.06]
+    rounding: 0.02
+  }
+  shape Cylinder "strut-joint" {
+    material: tideUnitCoral
+    position [-0.55, 0.6, -0.45]
+    rotation: tideUnitAlongX
+    scale [0.08, 0.06, 0.08]
+    rounding: 0.02
+  }
+  shape Cylinder "wheel" {
+    material: tideUnitGunmetal
+    position [0.55, 0.1, 0.35]
+    rotation: rotate([1, 0, 0], 8)
+    scale [0.25, 0.1, 0.25]
+    rounding: 0.06
+  }
+  shape Cylinder "wheel-hub" {
+    material: tideUnitCoral
+    position [0.55, 0.2, 0.36]
+    rotation: rotate([1, 0, 0], 8)
+    scale [0.12, 0.02, 0.12]
+    rounding: 0.01
+  }
+  shape Box "scrap" {
+    material: tideUnitGunmetal
+    domain [
+      {
+        $type: "jitter"
+        spacing [0.5, 1, 0.5]
+        amount: 0.1
+        seed: 7161
+        tumble: 0.4
+        limit [1, 0, 1]
+        origin [0, 0.04, 0]
+      }
+    ]
+    position [0, 0.04, 0]
+    scale [0.07, 0.04, 0.05]
+    rounding: 0.01
+  }
+  shape Box "panel-coral" {
+    material: tideUnitCoral
+    position [-0.5, 0.06, 0.38]
+    rotation: rotate([0, 1, 0], 60)
+    scale [0.18, 0.025, 0.1]
+    rounding: 0.01
+  }
+}
+
+let tideUnitWreckVolumes = [
+  tideUnitSmoke([0.02, 0.2, -0.02], 7163, width: 0.14)
 ]
 
 // ---- The library's doors ----
 
+// Every court's four units (`tide-<kind>` and `tide-foe-<kind>`), one set of shapes each in its court's scheme, and the
+// wreck both courts leave.
 template tideUnitPrototypes() {
-  prototype "tide-gleaner" {
-    document {
-      name: "tide-gleaner"
-      schema: "puck.creation.v2"
-      palette: tideUnitRows(gleanerPaints)
-      drivers: gleanerDrivers
-      volumes: gleanerVolumes
-      gleanerShapes()
+  for court in tideUnitCourts {
+    prototype $"{court.prefix}-gleaner" {
+      document {
+        name: $"{court.prefix}-gleaner"
+        schema: "puck.creation.v2"
+        palette: tideUnitRows(tideUnitGleanerPaints(court.scheme.coral), court.scheme)
+        drivers: tideUnitGleanerDrivers
+        volumes: tideUnitGleanerVolumes
+        tideUnitGleanerShapes()
+      }
+    }
+    prototype $"{court.prefix}-lancer" {
+      document {
+        name: $"{court.prefix}-lancer"
+        schema: "puck.creation.v2"
+        palette: tideUnitRows(tideUnitLancerPaints(court.scheme.coral), court.scheme)
+        drivers: tideUnitLancerDrivers
+        volumes: tideUnitLancerVolumes
+        tideUnitLancerShapes()
+      }
+    }
+    prototype $"{court.prefix}-bulwark" {
+      document {
+        name: $"{court.prefix}-bulwark"
+        schema: "puck.creation.v2"
+        palette: tideUnitRows(tideUnitBulwarkPaints(court.scheme.coral), court.scheme)
+        drivers: tideUnitBulwarkDrivers
+        volumes: tideUnitBulwarkVolumes
+        tideUnitBulwarkShapes()
+      }
+    }
+    prototype $"{court.prefix}-kite" {
+      document {
+        name: $"{court.prefix}-kite"
+        schema: "puck.creation.v2"
+        palette: tideUnitRows(tideUnitKitePaints(court.scheme.coral), court.scheme)
+        drivers: tideUnitKiteDrivers
+        volumes: tideUnitKiteVolumes
+        tideUnitKiteShapes()
+      }
     }
   }
-  prototype "tide-lancer" {
+  prototype "tide-wreck" {
     document {
-      name: "tide-lancer"
+      name: "tide-wreck"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(lancerPaints)
-      drivers: lancerDrivers
-      volumes: lancerVolumes
-      lancerShapes()
-    }
-  }
-  prototype "tide-bulwark" {
-    document {
-      name: "tide-bulwark"
-      schema: "puck.creation.v2"
-      palette: tideUnitRows(bulwarkPaints)
-      drivers: bulwarkDrivers
-      volumes: bulwarkVolumes
-      bulwarkShapes()
-    }
-  }
-  prototype "tide-kite" {
-    document {
-      name: "tide-kite"
-      schema: "puck.creation.v2"
-      palette: tideUnitRows(kitePaints)
-      drivers: kiteDrivers
-      volumes: kiteVolumes
-      kiteShapes()
+      palette: tideUnitRows()
+      volumes: tideUnitWreckVolumes
+      tideUnitWreckShapes()
     }
   }
 }
 
 // A look row wearing one unit: its lanes read the body's rows (see the top of this file), and a destroyed unit's parts
 // fly off as it leaves.
-function tideUnitLook(kind) = {
-  name: $"tide-{kind}"
+function tideUnitLook(prefix, kind) = {
+  name: $"{prefix}-{kind}"
   scale: 1
-  source: creation(prototypeId: $"tide-{kind}")
+  source: creation(prototypeId: $"{prefix}-{kind}")
   motion {
     replayFrames: false
     secondsPerFrame: 0
@@ -2037,4 +2269,22 @@ function tideUnitLook(kind) = {
   }
 }
 
-function tideUnitLooks() = map(tideUnitKinds, kind => tideUnitLook(kind))
+// The wreck's look: full soot, glowing embers and smoke on its lanes, and a dissolve as its body is removed.
+let tideUnitWreckLook = {
+  name: "tide-wreck"
+  scale: 1
+  source: creation(prototypeId: `tide-wreck`)
+  motion {
+    replayFrames: false
+    secondsPerFrame: 0
+    lanes [1, 0.6, 0, 1]
+  }
+  transition {
+    leave: formDissolve(seconds: 1.4)
+  }
+}
+
+function tideUnitLooks() = concat(
+  flatMap(tideUnitCourts, court => map(tideUnitKinds, kind => tideUnitLook(court.prefix, kind))),
+  [tideUnitWreckLook]
+)
