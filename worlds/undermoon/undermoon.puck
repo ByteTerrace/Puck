@@ -1,0 +1,98 @@
+// Undermoon: a side-on exploration game in a slot canyon at night, a world of its own. README.md beside this file says
+// how it plays and the look it is built to. Boot it with `--world worlds/undermoon`.
+
+schema: "puck.world.definition.v1"
+documentId: "undermoon"
+
+import "set" defaults
+import "sky"
+import "rock"
+import "zone"
+import "play"
+import "../standard/place"
+import "../standard/character"
+import "../standard/kits"
+import "../standard/player/player"
+import "../standard/player/actions"
+import "../standard/side-on"
+
+metadata {
+  title: "Undermoon"
+  description: "A side-on exploration game: a slot canyon at night, under two moons."
+}
+
+host {
+  authorityNamespace: "undermoon"
+}
+
+bodies {
+  capacity: 4
+  localSeats: 1
+  networkPlayers: 0
+  seatSpawns [start]
+}
+
+spawnPoints [
+  { id: "start", position [zoneStart[0], zoneStart[1] + 0.1, 0], yawDegrees: -90 }
+]
+
+// A stand-in body until the Moth's own stands here: a capsule with the moves the place is laid out for.
+let standInGravity = { fall: 70, rise: 46 }
+let standIn = playerForm(
+  name: "body",
+  kit: "stand-in",
+  look: "stand-in",
+  height: 1.68,
+  radius: 0.25,
+  speed: 7.5,
+  gravity: standInGravity,
+  sink: { sinkSpeed: 22 },
+  motion: {
+    facing { halfLife: 0.01, atOnceBelow: 100 }
+    shaping [{ along { engage: 110, release: 150 }, turnScale: 1 }]
+  },
+  actions: [
+    jumpAction(
+      speed: 16.5,
+      capacity: 1,
+      buffer: 0.1,
+      coyote: 0.1,
+      wall: wallJump(speed: 15.5, push: 9.5, seconds: 0.15),
+      drop: dropThrough()
+    )
+    wallSlideAction(speed: 3, fall: 30, rise: standInGravity.rise)
+    glideAction(
+      speed: 2.4,
+      fall: 14,
+      rise: standInGravity.rise,
+      when: [compareState(state: mantle, comparison: Equal, value: 1)]
+    )
+    noAction with { name: "mantleWorn", registers [flagRegister("mantle")], hook: "mantle" }
+  ]
+)
+player(avatar: playerAvatar(name: "stand-in", body: standIn), chase: false)
+markerBody(name: "stand-in", color: "#B186B6")
+
+sideOnInputs()
+sideOnCamera(distance: 14, height: 1.9, fieldOfView: 0.8, bounds: zoneView)
+bindingOverlays [sideOnControls()]
+
+undermoonPlay()
+
+prototypes {
+  rockPieces()
+  zonePrototypes()
+}
+
+placements {
+  zonePlacements()
+  placement "wall-a" {
+    prototype: "rock-wall"
+    position [6, -12, 0 - laneDepth]
+  }
+  placement "wall-b" {
+    prototype: "rock-wall"
+    position [37, -22, -0.6 - laneDepth]
+    yawDegrees: 4
+  }
+}

@@ -89,9 +89,21 @@ carries on.
   benchmark and their quality as its bar, built first as one slice at that bar
   ([worlds/ambertide](../../worlds/ambertide/README.md)). It writes on
   `pair-steam-machine`, engine fixes the world needs included, and the lead
-  merges it as any pair branch. A benchmark request still comes first: the
-  session stops its Worlds and takes the reading at the requested commit in a
-  clean worktree.
+  merges it as any pair branch.
+- **The Steam Machine builds Undermoon (owner).** The owner gave that
+  machine's session a side-on exploration game as a dedicated world, apart
+  from the gallery: one cohesive zone of a few rooms, the Moth restyled for
+  it, one save point and one ability to unlock, with enemies, combat and
+  audio left for later ([worlds/undermoon](../../worlds/undermoon/README.md)).
+  Hollow Knight, Silksong, Metroid Dread and Ori are the benchmark for how it
+  moves, and Metroid Prime and Silksong for its mood; its look is Puck's own.
+  Its depth layers stand in one world, each a module in its own frame, so a
+  layer can later be another world. It holds 60 FPS on that machine at
+  1920×1080. The session fixes the engine gaps and design flaws the world
+  meets as it builds, and runs researchers, implementers and look critics at
+  its own discretion. While this work runs the Steam Machine answers no
+  benchmark request: the lead reads that machine's hardware when the session
+  ends.
 
 **A benchmark request** comes from the lead by message: an id (`perf-<n>`),
 one or two commits on `pair-integration`, the exact command, and what the

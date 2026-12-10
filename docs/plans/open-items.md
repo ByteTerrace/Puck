@@ -1091,21 +1091,24 @@ Small defects found on the walk:
   weathering's `edge`) draws triangle patches: take a smooth curvature from
   the field or per vertex.
 
-**Next after the owner's pair session: the side-on lab and the mouse hole**
-(the lead owns it). A side-scroller of a shipped stylised game's quality, from
-Puck's own art with the Moth, in `worlds/debug/labs/`, stressing cross-world
-rate differences, 2D expression, cameras and contact. The engine gains,
-generically, with every concrete choice authored in the standard: an authored
-orthographic or fixed long-lens camera projection (today only shadows project
-orthographically); motion constrained to a plane; precise platform contact
-(exact ledges and walls, one-way platforms, cling and wall-jump surfaces,
-coyote time and jump buffering as authored motion); a world ticking faster
-than 30 Hz where its feel needs it. Then the gallery exhibit: a flat-looking
-mouse hole whose surface shows the side-on world; entering it flattens the
-Moth (a form and look switched by register) across a portal into the lab, and
-leaving restores her. Done when a player plays the lab at its own rate inside
-the gallery's frame bar, the crossing reads with no explanation, and each
-engine piece is proven in the lab first.
+**The side-on world and the mouse hole.** The side-on world is
+[Undermoon](../../worlds/undermoon/README.md), a dedicated world the Steam
+Machine builds ([the wave](wave.md#this-session-the-performance-campaign)): a
+side-scroller of a shipped stylised game's quality, from Puck's own art with
+the Moth, stressing 2D expression, cameras and contact. The engine gains,
+generically, with every concrete choice authored in the standard: motion
+constrained to a plane; precise platform contact (exact ledges and walls,
+one-way platforms, cling and wall-jump surfaces, coyote time and jump
+buffering as authored motion); a world ticking faster than 30 Hz where its
+feel needs it. Its camera is a perspective one, since a side-on view's depth
+layers move against each other only under perspective; an authored
+orthographic projection stays unbuilt (today only shadows project
+orthographically). The mouse hole follows, and the lead owns it: a gallery
+exhibit, flat to look at, whose surface shows the side-on world; entering it
+flattens the Moth (a form and look switched by register) across a portal into
+that world, and leaving restores her. It is done when a player plays the
+side-on world at its own rate inside the gallery's frame bar and the crossing
+reads with no explanation.
 
 **The foundation: measurement first, then what the measurements show.**
 

@@ -1,0 +1,134 @@
+# Undermoon
+
+Undermoon is a side-on exploration game in a slot canyon at night, and a world of its own
+([undermoon.puck](undermoon.puck)). A body runs, jumps and climbs along one lane seen from the side, the canyon
+standing in depth behind and in front of it. Boot it with `--world worlds/undermoon`.
+
+The benchmark for the genre is the side-on exploration game as Hollow Knight, Silksong, Metroid Dread and Ori play
+it: movement that answers at once and forgives a late or early press, one connected place that opens as the player
+earns a new way to move, and a picture built in layers of depth. Metroid Prime and Silksong are the benchmark for
+mood. The benchmark is for how the game moves and how much there is to look at, never for its look, names or assets:
+everything here is Puck's own.
+
+| File | What it holds |
+|---|---|
+| [undermoon.puck](undermoon.puck) | The world: its seat, its camera and where the zone, the rules and the scenery are expanded |
+| [set.puck](set.puck) | What the world stands on before its content: the night's exposure, tone, bloom and air, the contact policy and the 60 Hz tick |
+| [sky.puck](sky.puck) | The held night: the two moons as lights, and the sky behind the canyon |
+| [zone.puck](zone.puck) | The zone as a body meets it: every piece of footing and wall by its bounds in the lane |
+| [play.puck](play.puck) | The rules: the mantle, the dial, the fall back to it, and the rising air |
+| [rock.puck](rock.puck) | The canyon's stone as a material, and the pieces the scenery is laid out of |
+
+## What is its own
+
+**The place is under the canyon country, at night, under two moons.** The gallery stands in a valley of warm
+stratified cliffs under two moons, one pale and one dark. Undermoon is a slot the water cut down through that same
+stone, far from the valley's lamps, and at its foot an instrument an earlier people built to follow the moons. Nobody
+is there now.
+
+**The mantle.** The one thing the player earns here is a wing-mantle: worn, a press in the air opens it and the body
+glides. It is equipment, so earning it changes what the Moth wears, and the place is laid out so that two things
+first seen from the wrong side (a gap of open air, and a shaft where the air rises) become ways through.
+
+## Look intent
+
+The game has a direction of its own inside the direction Puck's art is heading
+([the visual bar](../../docs/game/art/README.md#the-visual-bar)): painterly, banded light, a held palette. Nothing
+is copied or restyled from another world of this repository; the world imports the standard's mechanisms and sets
+every look value itself.
+
+**Moonlight in two values.** The pale moon stands behind the viewer's left shoulder and is the place's one shadow
+light. A face it reaches is a pale rose-cream and a face it does not is a deep violet, with a soft edge between
+them: the cel band holds every form in those two values, and the canyon reads by them before any detail does. The
+dark moon hangs in the picture, low over the far rim, and gives edges turned away a thin cold rim.
+
+**The stone is bedded and water-cut.** The canyon is one warm sandstone laid down in beds, each bed its own value,
+the pile dipping a few degrees so no band rules a level line. Water has cut it into tall columns and flutes with
+smooth faces, so the beds show as bands that wander across every curve. What lies level wears pale dust, which also
+marks where a body can stand.
+
+**Depth in steps of air.** The lane's own stone is the warmest and the most contrasted. Each wall behind it stands a
+value lighter and bluer as the canyon's air takes it, toward the glow along the horizon; what hangs in front of the
+lane is near black, seen against the light.
+
+**The works are deep teal.** Everything the earlier people built is one old bronze gone teal, so a made thing reads
+at once against the stone. A slat of it is a deck a body can jump up through and drop down through.
+
+**References** (the world outside the repository; each named by its source). Places and made things are taken from;
+other games are a benchmark for how much reads at once, never a source of looks.
+
+| Reference | Traits to take |
+|---|---|
+| Antelope Canyon and the other Navajo sandstone slots (photographs) | Smooth flowing faces, columns and flutes the height of the wall, bands that follow the bedding across every curve, light that falls in from a narrow sky. |
+| The Wave, Coyote Buttes (photographs) | Beds a hand to a stride thick in one warm colour, each a different value, with thin dark partings. |
+| The Siq at Petra | A made thing met at the foot of a narrow canyon: architecture cut into and set against water-worn rock. |
+| Jantar Mantar, Jaipur | Instruments for the sky at the scale of buildings: stairs to nowhere, great arcs and rings a person walks under. |
+| Weathered bronze (statues, ship fittings) | Deep teal patina, with the metal showing only where it is worn. |
+| Moonlit desert photographs | Two clear values, cool shade with colour in it, a sky lighter at the horizon than overhead. |
+| Side-on exploration games of 2017 to 2025 | The benchmark only: a readable lane, dark shapes in front of it, and layers behind it that fade with distance. |
+
+## How it plays
+
+The zone is one connected place of three parts, left to right ([zone.puck](zone.puck) holds every piece):
+
+- **The slot.** The way in: a ledge high on the canyon wall, two steps down, then a chimney between two walls. A body
+  slides down it, and coming back jumps up it from wall to wall.
+- **The works.** The hall of the instrument. The moon dial stands on its floor. Two slats climb to a gallery on the
+  west wall. A second gallery stands 14 m east across open air, and past it a shaft where air rises out of a pit in
+  the floor; the rim is at the shaft's top.
+- **The roost.** A low chamber east of the hall, past the pit, where the mantle hangs.
+
+The mantle makes the place whole: from the west gallery a jump and a glide reaches the east one, and a glide in the
+shaft rides the rising air to the rim.
+
+| Do | Keyboard | Pad |
+|---|---|---|
+| Run | A, D | Left stick, d-pad |
+| Jump; held longer, higher | Space | South |
+| Jump off a wall | Space while sliding down it | South |
+| Drop through a slat | S and Space | Down and South |
+| Glide (with the mantle) | Space again in the air, held | South again in the air, held |
+| Take the mantle, rest at the dial | E | North |
+
+- **The run and the jump.** She reaches her pace of 7.5 m/s and stops in under a tenth of a second and turns on the
+  spot. A held jump tops out about 3 m up; a tap is a hop. A press up to a tenth of a second early jumps on landing,
+  and one up to a tenth of a second after running off an edge still jumps.
+- **Walls.** Driven into a wall she can hold, she slides down it at 3 m/s; a press there jumps off it.
+- **The dial.** Resting at the dial lights it and saves the world. A body that falls out of the zone stands at the
+  dial again, or where it came in if it has not rested.
+- **Kept on the character.** A seat playing under a character keeps the mantle and the dial on it
+  ([play.puck](play.puck)), so they are there on its next visit. A seat under no character keeps them while the world
+  runs.
+
+## From the console
+
+- `body.pose <x> <y> 0 -90 0 0` stands the body anywhere in the lane; `body.where 0` reads where it is and what it
+  is doing.
+- `body.press <channel> <value> <seconds>` presses `strafe`, `jump`, `glide`, `down` or `interact` as a seat does.
+- `world.state mantleHeld`, `dialRested` and `dialLit` read what has been earned.
+
+## What it proves
+
+- **A different genre in `.puck` alone, at 60 Hz.** The moves are the standard's player actions and the seat is the
+  standard's side-on seat ([../standard/side-on.puck](../standard/side-on.puck)); the rules are a page.
+- **Platforms met from one side** (`solid { from [0, 1, 0] }`), a press that is a wall jump or a ground jump by what
+  the body is doing, and a seat camera that takes no look input: three engine pieces this world asked for, each
+  proven first in the [platforming lab](../debug/labs/platforming.puck).
+- **Depth from the scene itself.** The camera is a perspective one, so the walls behind the lane and the shapes in
+  front of it move against it as the view travels, with no layer faked.
+
+## What is open
+
+- **The Moth.** A stand-in capsule plays the place. Her own body, restyled for it and wearing the mantle once it is
+  earned, replaces it.
+- **The scenery.** Two lengths of the canyon wall stand behind the slot; the rest of the zone is its footing alone.
+  The far rim, what hangs in front of the lane, the works, the lamps, the sand and the plants are not laid.
+- **The dial and the mantle are not drawn**, and nothing on screen says what the context button does there.
+- **Depth layers as other worlds.** Each layer of scenery is to be a module in its own frame, so that one can later be
+  another world seen from here (the moon the dark moon's disc stands for). Today the walls are placements of this
+  world.
+- **Motion is not held to the lane.** Every piece of footing spans the lane's depth, so nothing pushes a body across
+  it, but nothing forbids it either.
+- **A seat under no character cannot be told from one under a character** by a rule, so the one write its earning
+  attempts is refused and counted (`world.rule.failures`).
+- **No benchmark route**, so the 60 FPS bar on the Steam Machine at 1920×1080 is not read yet.
