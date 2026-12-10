@@ -2130,8 +2130,14 @@ public sealed partial class SdfMeshPathBake {
             snapshot[index] = transforms[index];
         }
 
+        // What Place takes on the frame's thread is taken here first, so the copy a take renumbers for the plan's materials
+        // is already held: a geometry's mesh, or for a dynamic group, whose poses the frame that adopts the plan has
+        // moved past, its form's.
         foreach (var group in groups) {
-            if (Library.TryTake(geometry: group.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out var warmed)) { warmed.Release(); }
+            if (TakeFor(copies: true, form: false, group: group, identity: identity, mesh: out var warmed, numbering: out _, renumbers: out _) ||
+                (group.Dynamic && TakeFor(copies: true, form: true, group: group, identity: identity, mesh: out warmed, numbering: out _, renumbers: out _))) {
+                warmed.Release();
+            }
         }
 
         using (EnterGate(site: BakeGate.Read)) {
@@ -2140,6 +2146,26 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
+    // The mesh the library holds for a group, of its geometry or (`form`) of its form, and the numbering its triangles
+    // carry: the group's own, or one that shifts onto it, which the group draws at the offset. A mesh held only under ids
+    // that do not shift onto the group's is copied renumbered, arrays as large as the mesh: a worker's take makes the
+    // copy (`copies`), and a take under the gate the frame takes answers `renumbers` instead and leaves the copy to a
+    // worker (ScheduleFollowed). The one take Place, the tier decisions and PlanAhead share, so the plan a build makes
+    // ahead has copied what the frame that places it would otherwise wait a worker for.
+    private bool TakeFor(Group group, UInt128 identity, bool form, bool copies, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMesh? mesh, out SdfMeshNumbering numbering, out bool renumbers) {
+        var wanted = new SdfMeshNumbering(Order: group.MaterialOrder, Closed: group.Geometry.MaterialsClosed);
+
+        if (form
+            ? Library.TryTakeFormCarried(carried: out numbering, form: group.Form, identity: identity, mesh: out mesh, renumbers: out renumbers, wanted: wanted)
+            : Library.TryTakeCarried(carried: out numbering, geometry: group.Sealed, identity: identity, mesh: out mesh, renumbers: out renumbers, wanted: wanted)) {
+            return true;
+        }
+        if (!renumbers || !copies) { return false; }
+        renumbers = false;
+        return (form
+            ? Library.TryTakeForm(form: group.Form, identity: identity, materials: group.MaterialOrder, mesh: out mesh)
+            : Library.TryTake(geometry: group.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out mesh));
+    }
     private static bool PosesHeld(SdfMeshBakeGroup group, ReadOnlySpan<DynamicTransform> planned, IReadOnlyList<DynamicTransform> current) {
         if (planned.Length != current.Count) { return false; }
         if (group.Dynamic && (group.Slot >= 0) && ((group.Slot >= planned.Length) || (planned[group.Slot] != current[group.Slot]))) {
@@ -2655,11 +2681,12 @@ public sealed partial class SdfMeshPathBake {
         // Geometry the library holds a mesh of, baked at another index or slot, in an earlier program (a body that left
         // the world and came back) or by another residency (a body that crossed from another world), takes that mesh: a
         // static group's is in world space and a dynamic group's in its slot's frame, which its geometry holds.
-        if (Library.TryTake(geometry: group.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out var baked)) {
+        if (TakeFor(copies: false, form: false, group: group, identity: identity, mesh: out var baked, numbering: out var numbering, renumbers: out var renumbers)) {
             ShowReplaced(group: group, old: old);
-            CompleteDraw(group, SdfProductOutcome.Ready, baked);
+            CompleteDraw(group, SdfProductOutcome.Ready, baked, numbering: numbering);
             return true;
         }
+        if (renumbers) { return TakeOnWorker(form: false, group: group, old: old); }
         // Geometry an earlier bake found no surface in meshes nothing again.
         if (Library.HoldsEmpty(geometry: group.Sealed, identity: identity)) {
             group.FoundNoSurface(how: ", as baked before");
@@ -2670,12 +2697,13 @@ public sealed partial class SdfMeshPathBake {
         // crossing from another world mid-stride, or wearing a creation another body wears), takes that skinned mesh,
         // whose skin carries each member through its own slot. An operand's snapped pose is in the form, so a group
         // reading one takes only a mesh cut where its operand stands.
-        if (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: identity, materials: group.MaterialOrder, mesh: out var shaped)) {
+        if (group.Dynamic && TakeFor(copies: false, form: true, group: group, identity: identity, mesh: out var shaped, numbering: out numbering, renumbers: out renumbers)) {
             ShowReplaced(group: group, old: old);
-            CompleteDraw(group, SdfProductOutcome.Ready, shaped);
+            CompleteDraw(group, SdfProductOutcome.Ready, shaped, numbering: numbering);
             group.Stored = true;
             return true;
         }
+        if (group.Dynamic && renumbers) { return TakeOnWorker(form: true, group: group, old: old); }
 
         // A bake that draws stored rungs alone puts the nearest stored rung of the group's ladder in its place, and
         // places that rung as it would any plan.
@@ -2692,6 +2720,14 @@ public sealed partial class SdfMeshPathBake {
         }
         leaders.Add(key: group.Sealed, value: group);
         started.Begun(group: group, how: Start(group: group));
+        return true;
+    }
+    // Sends the take of a mesh the library holds only under material ids no offset carries onto the group's to a worker,
+    // whose take renumbers it (TakeLanded): the group draws what it replaced until that lands, as one that bakes does.
+    private bool TakeOnWorker(Group group, Group? old, bool form) {
+        ShowReplaced(group: group, old: old);
+        group.Contouring = true;
+        ScheduleFollowed(form: form, group: group);
         return true;
     }
     // Has a group newly put in a landed group's place draw what that group draws until its own mesh takes the draws
@@ -4155,13 +4191,13 @@ public sealed partial class SdfMeshPathBake {
             CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
         }
     }
-    private void CompleteDraw(Group group, SdfProductOutcome outcome, SdfMesh? mesh = null, string? reason = null, SdfWorldTables? tables = null) {
+    private void CompleteDraw(Group group, SdfProductOutcome outcome, SdfMesh? mesh = null, string? reason = null, SdfWorldTables? tables = null, SdfMeshNumbering? numbering = null) {
         var retry = outcome == SdfProductOutcome.Failed && LandsAhead && !group.Fill && !group.Retired && !group.FailureRetried;
         if (group.Fill) { mesh?.Release(); }
         else {
             var change = outcome == SdfProductOutcome.Ready ? DrawChange.Offer :
                 retry || group.Replaces is { DrawsOwn: true, Shown: not null } ? DrawChange.Keep : DrawChange.Clear;
-            group.SetDraw(change, mesh, tables: tables);
+            group.SetDraw(change, mesh, numbering: numbering, tables: tables);
         }
         group.Failed = outcome == SdfProductOutcome.Failed;
         group.ShapeRefused = outcome == SdfProductOutcome.ShapeRefused;

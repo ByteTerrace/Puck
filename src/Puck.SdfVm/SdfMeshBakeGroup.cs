@@ -128,6 +128,26 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <summary>Gets the form the group was sealed with (<see cref="SdfMeshGeometryBuilder.Form"/>): its geometry without
     /// the poses of the slots besides its own.</summary>
     public UInt128 Form { get; private set; }
+    /// <summary>Returns the form the group would seal at another tier, held to its rungs as its own is
+    /// (<see cref="FinestTier"/>, <see cref="CoarsestTier"/>): its shape with that tier and its operands keyed where they
+    /// snap at that tier's cell. No instruction is hashed again, so a ladder of rungs is asked of the store at the cost
+    /// of its operands.</summary>
+    /// <param name="tier">The tier asked.</param>
+    /// <param name="transforms">The frame's dynamic transforms the operands are keyed at.</param>
+    /// <returns>The form.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
+    public UInt128 FormAt(int tier, IReadOnlyList<DynamicTransform> transforms) {
+        var held = SdfMeshTier.Clamp(coarsest: CoarsestTier, finest: FinestTier, tier: tier);
+
+        return Geometry.FormAt(cell: SdfMeshTier.Cell(tier: held), tier: held, transforms: transforms);
+    }
+    /// <summary>Returns the geometry the group would seal at another tier, held to its rungs as its own is, or
+    /// <see langword="null"/> for a group that reads an operand, whose snapped pose moves with the tier's cell, so only
+    /// planning it again answers.</summary>
+    /// <param name="tier">The tier asked.</param>
+    /// <returns>The geometry, or <see langword="null"/>.</returns>
+    public SdfMeshGeometry? SealedAt(int tier) =>
+        (Geometry.ReadsOperands ? null : Geometry.GeometryAt(tier: SdfMeshTier.Clamp(coarsest: CoarsestTier, finest: FinestTier, tier: tier)));
     /// <summary>Gets the group's shape: what its geometry hashes before its tier and its operands' poses join it, so a
     /// group planned again at another tier, or whose operand moved, keeps its shape, and a group whose instructions,
     /// members or box an edit changed takes another.</summary>

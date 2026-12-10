@@ -318,20 +318,25 @@ public sealed partial class SdfMeshPathBake {
         ScheduleFollowed(group: group);
     }
     // The closure lives here so that Follow's visit of a follower allocates none unless it schedules.
-    private void ScheduleFollowed(Group group) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: null));
+    private void ScheduleFollowed(Group group, bool form = false) => ScheduleStage(group: group, work: () => TakeLanded(form: form, group: group, share: null));
     // Queues the take of a waiter whose share resolved, on the pool, off the leader's gate; false for a waiter retired since.
     private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: share));
     // Takes the mesh another group of the group's geometry landed, renumbered for the group's materials, or the empty
     // result it found: a follower's leader in this bake (no share), or the leader of the share the group waits on. A group
     // whose leader left nothing in the library (it retired or failed, or the library let its mesh go) starts its geometry
-    // again (Start), waiting on another group that started it meanwhile or leading it itself. On the pool.
-    private void TakeLanded(Group group, SdfMeshBakeShare? share) {
-        var taken = Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refused: out var refused);
+    // again (Start), waiting on another group that started it meanwhile or leading it itself. With `form` it takes the
+    // latest mesh of the group's form, as the frame's own take found the library to hold it (TakeFor). On the pool.
+    private void TakeLanded(Group group, SdfMeshBakeShare? share, bool form = false) {
+        SdfMesh? mesh;
+        Puck.Abstractions.Memory.HostMemoryRefusedException? refused;
+        var taken = (form
+            ? Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused)
+            : Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused));
 
         // A take that renumbers the leader's mesh copies its materials into the library under the account; one it has no
         // room for waits parked rather than baking the geometry again (Park).
         if (refused is not null) {
-            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(group: group, share: share));
+            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(form: form, group: group, share: share));
             return;
         }
 

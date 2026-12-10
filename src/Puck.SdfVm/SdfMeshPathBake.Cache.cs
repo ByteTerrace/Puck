@@ -183,9 +183,8 @@ public sealed partial class SdfMeshPathBake {
     // What a static plan's rung at one tier is keyed by in the store, or that no rung stands there (nothing rides its slot).
     private readonly record struct RungKey(bool Known, bool Exists, SdfMeshGeometry Sealed);
 
-    // A static shape's rung keys at every tier, and the inputs they were planned under: the far distance and, for a shape
-    // whose geometry reads sampled fields, the sampled set. A static group's sealed geometry at a tier is its shape (its
-    // geometry before the tier) with that tier appended, whichever program or selector plans it, and every retier asks
+    // The rung keys, at every tier, of a static shape that reads an operand (StoresRung), and the inputs they were planned
+    // under: the far distance and, for a shape whose geometry reads sampled fields, the sampled set. Every retier asks
     // through a freshly planned group, so the memo is the bake's, by shape, and outlives a program change that keeps the
     // shape; Restart forgets the shapes its program no longer plans (ForgetRungKeys).
     private sealed class RungKeys(float far, SdfSampledSet? sampled) {
@@ -212,16 +211,18 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // Whether the store holds a planned group's rung at a tier. A tier decision asks this of every rung it passes over on
-    // the way to the one it takes, so a static group answers from its memo of rung keys and plans a rung in full (RungOf)
-    // only the first time a tier is asked: planning a rung builds its whole geometry to read one hash, and replanning each
-    // candidate on every retier allocated hundreds of megabytes a minute on the frame thread while a body moved. A
-    // dynamic group's key depends on the transforms it rides, so it plans the rung each time. Null when nothing rides the
-    // slot at that tier.
+    // the way to the one it takes, on the frame's thread, so the answer hashes no instruction: a dynamic group's rung is
+    // asked by its form at that tier (SdfMeshBakeGroup.FormAt), which every dynamic mesh is held under whatever pose
+    // baked it, and a static group's by its geometry at that tier (SdfMeshBakeGroup.SealedAt). Only a static group that
+    // reads an operand, whose snapped pose moves with the tier's cell, plans the rung in full (RungOf), once a tier, and
+    // keeps the key in its memo. Null when nothing rides the slot at that tier, which only that planning finds.
     private bool? StoresRung(Group planned, int tier, UInt128 identity) {
-        if (planned.Dynamic || ((uint)tier > (uint)SdfMeshTier.Last)) {
-            if (RungOf(group: planned, tier: tier) is not { } dynamicRung) { return null; }
-            dynamicRung.Retired = true;
-            return Stores(group: dynamicRung, identity: identity);
+        if (planned.Dynamic) { return Library.HoldsForm(form: planned.FormAt(tier: tier, transforms: m_slotPoses), identity: identity); }
+        if (planned.SealedAt(tier: tier) is { } sealedAt) { return Library.Holds(geometry: sealedAt, identity: identity); }
+        if ((uint)tier > (uint)SdfMeshTier.Last) {
+            if (RungOf(group: planned, tier: tier) is not { } clamped) { return null; }
+            clamped.Retired = true;
+            return Stores(group: clamped, identity: identity);
         }
         var readsSampled = (planned.SampledSnapshots.Length > 0);
 
