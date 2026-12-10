@@ -109,6 +109,25 @@ presentation and built where the desktop later shares it.
 - **The invariant.** A surface reads only what its reader's disclosure admits, through the one door the runtime reads
   rows by, and changes the table only by a write the authority judges.
 
+### Creation images (step 2c)
+
+The CPU path from a creation to an image exists in the CLI: `RestScene.Compose` stands the bodies and placements that
+show a set of prototypes, `MeshCpuBake.Bake` bakes their groups on the CPU, and `MeshRaster` with
+`MeshPreviewImage.Render` draws views that `PngEncoder` writes (`src/Puck.Cli.Worlds/Mesh/`). Two facts shape the step.
+The rest scene stands only a prototype some look, body or placement shows, so a table world declares the deck's faces
+and their looks (`cardDeckPrototypes` and the station deck's looks) for its images to have geometry; and the preview's
+image is diagnostic (a caption strip, one camera-fixed light, an opaque background).
+
+- **The product.** An image of a creation from an authored view (face-on for a card, a fixed three-quarter view for a
+  chess piece) under authored lighting whose neutral default is palette albedo with one key light, on a transparent
+  background, at the resolution the surface draws it at, keyed by the creation's identity, its palette, the view, the
+  resolution and the deriving code (`DerivedBytes`, `CodeIdentity`).
+- **Who derives it.** The official build derives every image a composed world's interface names and publishes it as an
+  asset; the browser engine derives one again on a miss, which moves the rest scene, the CPU bake and the rasteriser
+  out of the CLI into an engine-services home both reach. The published copy holds no authority over the result.
+- **What the page does.** It decodes each image once into a bitmap the canvas draws, and draws the stand-in only while
+  an image is on its way.
+
 ### One client for the web and the phone
 
 The website's game pages and the companion app are the same client. It runs the table's rules in the same engine
