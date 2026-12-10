@@ -10,7 +10,7 @@ import "rock"
 import "zone"
 import "scenery"
 import "works"
-import "flora"
+import "crystal"
 import "play"
 import "pilot/player"
 import "../standard/place"
@@ -86,7 +86,7 @@ prototypes {
   rockPieces()
   zonePrototypes()
   worksPieces()
-  floraPieces()
+  crystalPieces()
 }
 
 placements {

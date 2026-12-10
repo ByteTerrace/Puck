@@ -101,7 +101,7 @@ render {
         radius: 3.06deg,
         edge: 0.07,
         intensity: 0.1,
-        color: "#14122E",
+        color: "#06050F",
         blend: over
       )
       clouds(
