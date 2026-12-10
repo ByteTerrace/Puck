@@ -142,8 +142,7 @@ template zoneScenery() {
   sceneryPiece("lane", "drift-rim", "rock-drift", 120.9, 8, 1.5, 180, 0.45)
   sceneryPiece("lane", "drift-roost", "rock-drift", 144.9, -16, 1.5, 180, 0.45)
 
-  // The crystal (crystal.puck) stands where water once stood: small cold lights along the back of the lane, and in
-  // front of it larger clusters whose glass is dimmer, dark-footed shapes against the picture's foot.
+  // The crystal (crystal.puck) stands where water once stood: small cold lights along the back of the lane.
   sceneryPiece("lane", "shard-start", "shard-cluster", 8.6, 0, -1.6)
   sceneryPiece("lane", "shard-step", "shard-cluster", 17.6, -2.2, -1.5, 180, 0.8)
   sceneryPiece("lane", "shard-chimney", "shard-cluster", 30.6, -14, -1.7, 0, 1.2)
@@ -154,18 +153,11 @@ template zoneScenery() {
   sceneryPiece("lane", "shard-rim", "shard-cluster", 120.4, 8, -1.6, 0, 0.9)
   sceneryPiece("lane", "shard-roost-a", "shard-cluster", 125.6, -16, -1.6)
   sceneryPiece("lane", "shard-roost-b", "shard-cluster", 141.6, -16, -1.5, 180, 1.2)
-  sceneryPiece("front", "shard-front-start", "shard-cluster-near", 7.4, -2.7, 0, 0, 1.4)
-  sceneryPiece("front", "shard-front-slot", "shard-cluster-near", 38, -16.7, 0.3, 180, 1.4)
-  sceneryPiece("front", "shard-front-hall", "shard-cluster-near", 62.5, -16.7, 0, 0, 1.4)
-  sceneryPiece("front", "shard-front-east", "shard-cluster-near", 84, -16.7, 0.2, 180, 1.4)
-  sceneryPiece("front", "shard-front-roost", "shard-cluster-near", 131, -17.7, 0, 0, 1.4)
   // A broken dark shape stands along the foot of every picture of the hall and the floors beyond it.
   sceneryPiece("front", "works-lip-c", "rock-lip", 74, -19.9, 0.3, 180, 1.05)
-  sceneryPiece("front", "shard-front-dial", "shard-cluster-near", 79.5, -16.8, 0.1, 0, 1.3)
   sceneryPiece("front", "east-lip", "rock-lip", 107, -19.8, 0, 0, 1.1)
   sceneryPiece("front", "roost-lip-b", "rock-lip", 140, -21.6, 0.2, 0, 1.15)
   sceneryPiece("front", "rim-lip", "rock-lip", 109, 2.2, 0, 180)
-  sceneryPiece("front", "shard-front-rim", "shard-cluster-near", 115.5, 5.1, 0, 0, 1.4)
 
   sceneryPiece("front", "slot-lip-a", "rock-lip", -5, -5.2)
   sceneryPiece("front", "slot-lip-b", "rock-lip", 17, -9, 0.5, 180, 1.2)

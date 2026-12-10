@@ -1107,6 +1107,9 @@ in its README. What it leaves open in the engine:
 - A point light whose anchor resolves to nothing (a row that shows its unlit creation) still costs the views pass:
   six such lights cost Undermoon's hall about 0.9 ms a frame on the Steam Machine, so a world keeps one lit row for
   each player it seats and no spares.
+- The air takes no shadow: fog and haze scatter a light with no regard for what stands between, so light through a
+  window or a gap is never seen crossing a room. Undermoon's hall is lit by one window and its look critic named the
+  missing shaft as the one failure no authored value reaches. It belongs at the front of the rendering work.
 - A rule cannot tell a body that plays under a character from one that does
   not, so a world that keeps an earning on the character attempts one write
   for an anonymous seat and has it refused.

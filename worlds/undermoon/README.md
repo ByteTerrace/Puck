@@ -147,10 +147,21 @@ shaft rides the rising air to the rim.
   slide and landing in the suit, the pack's own paints (its hatches keep the standard item's lavender and cyan at
   any colourway), and the boots of the suit without a pack, whose mesh shows open edges in a still preview. Taking
   the pack plays no transition: it is simply worn.
-- **A look critic failed the first milestone** on footing that read as plaster plinths, a pastel dusk for a night,
-  foreground shapes that read as holes, an avatar lost against the dark, and too little that is strange. The footing
-  now wears a worn lip and drifted dust, the night is dark with stars, the foreground is spires, teeth and crystal,
-  the works are a lighter teal, and the dark moon is a ring of light. It has not been judged again.
+- **The look does not meet the visual bar.** A look critic failed it twice, the second time with the suited pilot,
+  the crystal and the ringed moon in the picture. What it still fails on, in the critic's order of worth:
+  - **The stone is slabs.** The footing reads as table tops with counter lips, stumps under them and joints where
+    two meet; walls end in ruled vertical edges; the roost's ceiling and back wall show straight seams and panels.
+    A water-worn slot has irregular plans, undercut and fluted fronts and no straight edge anywhere.
+  - **Nothing reads as rock in front of the lane.** The hall's lower third is a dark void, and the dark shapes at
+    the picture's foot read as blobs. The near layer is to be fluted columns and lips with a rim of light or haze.
+  - **The crystal reads as lit tubes.** Each shard is one flat colour with no facets, and every cluster is the same
+    six blades. It is to read as glass, in clusters that differ, with its light on the stone about it.
+  - **The pilot and her pack.** Her pale legs merge with the dust she stands on and her outline breaks against the
+    works; on her sheet the whites clip and her arms hang in the glide. The pack on its cradle does not read as a
+    jet pack at a glance.
+  - **The night.** The sky is still a mid lavender, brighter than most of the land; the far rim ends in a level
+    line like a sea; the works are dark navy with no worn metal showing.
+  Its judgement of the pilot in the roost was of a capture taken before her light stood on both sides of her.
 - **The dark moon is drawn, not seen.** It is three discs of the sky. It is to be the moon's own world seen in this
   sky (`moonView` in [../moon/frame.puck](../moon/frame.puck)).
 - **Light does not fall in shafts.** The air takes no shadow, so the window's light lies on the floor and is not

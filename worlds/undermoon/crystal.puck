@@ -1,20 +1,12 @@
 // Undermoon's crystal: the one thing that grows in the canyon, and should not. A library: it hands its importers one
 // template and emits no document.
 //
-// The growth is a cluster of shards, each a long pointed blade of glass standing out of a dark seat at its own lean,
-// lit from inside a cold sea-green, the one colour in the place that is neither the stone's nor a lamp's. It stands
-// where water once stood: at the foot of a wall, along a ledge's end, under an overhang. In front of the lane a
-// cluster is a dark-footed shape with dim lit points; behind the lane it is a scatter of small cold lights. Nothing
-// lights it: the glass glows, and the bloom of the picture (set.puck) carries that glow a little way.
+// The growth is a cluster of shards, each a long pointed blade of glass standing out of the stone at its own lean, lit
+// from inside a cold sea-green, the one colour in the place that is neither the stone's nor a lamp's. It stands where
+// water once stood: at the foot of a wall, along a ledge's end, under an overhang. Nothing lights it: the glass glows,
+// and the bloom of the picture (set.puck) carries that glow a little way.
 
-import "rock"
-import "../standard/styles"
-
-let shardSeat = celPaint({ color: "#241D36", roughness: 0.92, specular: 0.02 }, rockStyle)
 let shardGlass = { color: "#63E8C9", roughness: 0.25, specular: 0.5, emissive: 560, bleed: "#000000" }
-// A cluster in front of the lane stands a few metres from the eye, where glass that bright would be a white blot: it
-// glows a tenth as much, so each shard keeps its colour and its facets.
-let shardGlassNear = shardGlass with { emissive: 55 }
 
 // One shard: a flat-faced blade of glass `height` metres long that narrows from `girth` at its foot to a point,
 // rising from the ground at `x`, `z` with its foot a little buried, leaning `lean` degrees off upright toward +X and
@@ -23,28 +15,12 @@ function shard(label, x, z, height, lean, turn, girth) = let side = polarPoint(1
 {
   type: "Prism"
   name: label
-  material: 1
+  material: 0
   taper: 0.06
   position [x + (side[2] * height * 0.44), side[0] * height * 0.44, z]
   rotation: compose(rotate([0, 1, 0], turn), rotate([0, 0, 1], 0 - lean))
   scale [girth / 2, height / 2, girth * 0.3]
 }
-
-let shardCluster = [
-  {
-    type: "Superellipsoid"
-    name: "seat"
-    material: 0
-    position [0, 0, 0]
-    scale [0.62, 0.14, 0.5]
-  }
-  shard("a", -0.3, 0.05, 0.9, -24, 20, 0.2)
-  shard("b", -0.08, -0.06, 1.5, -6, 65, 0.26)
-  shard("c", 0.12, 0.1, 0.7, 16, 110, 0.16)
-  shard("d", 0.26, -0.04, 1.15, 28, 40, 0.22)
-  shard("e", 0.44, 0.08, 0.5, 44, 150, 0.14)
-  shard("f", -0.46, -0.02, 0.42, -48, 85, 0.13)
-]
 
 // The growth's prototype rows: a world expands it inside its `prototypes`.
 template crystalPieces() {
@@ -53,17 +29,15 @@ template crystalPieces() {
     document {
       name: "shard-cluster"
       schema: "puck.creation.v2"
-      palette [shardSeat, shardGlass]
-      shapes: shardCluster
-    }
-  }
-  // The same cluster for the front of the picture, its glass dimmer.
-  prototype "shard-cluster-near" {
-    document {
-      name: "shard-cluster-near"
-      schema: "puck.creation.v2"
-      palette [shardSeat, shardGlassNear]
-      shapes: shardCluster
+      palette [shardGlass]
+      shapes [
+        shard("a", -0.3, 0.05, 0.9, -24, 20, 0.2)
+        shard("b", -0.08, -0.06, 1.5, -6, 65, 0.26)
+        shard("c", 0.12, 0.1, 0.7, 16, 110, 0.16)
+        shard("d", 0.26, -0.04, 1.15, 28, 40, 0.22)
+        shard("e", 0.44, 0.08, 0.5, 44, 150, 0.14)
+        shard("f", -0.46, -0.02, 0.42, -48, 85, 0.13)
+      ]
     }
   }
 }
