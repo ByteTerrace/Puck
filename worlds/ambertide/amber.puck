@@ -21,7 +21,7 @@ import "shore"
 let tideAmberBright = "#FFAE1A"
 let tideAmberDeep = "#E8780A"
 let tideAmberResin = "#7E3A08"
-let tideAmberStains = ["#E6C689", "#DDA24C", "#D08224"]
+let tideAmberStains = ["#E3B565", "#DA9A3C", "#CE7E1E"]
 
 // A crystal is lit from within and matte, so it holds its colour under a pale sky; the crust is banded as the ground
 // is and left unlined, so a field's mounds read as one stain and not as a grid of outlines.
@@ -120,8 +120,9 @@ template tideAmberPrototypes() {
         shape Superellipsoid "crust" {
           material: tideAmberCrustRow
           position [0, -0.14, 0]
-          scale [1.1, 0.34 + (0.03 * n), 1.1]
-          exponent: 2.6
+          scale [1.24, 0.34 + (0.03 * n), 1.24]
+          // Squarer than a dome, so neighbouring mounds meet along their sides and a field is one sheet.
+          exponent: 3.8
         }
         for (shard, i) in filter(tideAmberShards, shard => shard.from <= n) {
           tideAmberCrystal(

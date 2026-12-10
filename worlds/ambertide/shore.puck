@@ -513,7 +513,7 @@ let shoreOutcropCells = distinct(
 // the brine's edge the salt lies damp and rose; the marsh round each headland is a dusty rose-tan the glasswort
 // grows out of; the headlands' tops are weathered basalt gravel; a bank is dark talus and a scarp blue-black rock.
 let shorePan = "#E4DCD7"
-let shoreCap = "#7A655F"
+let shoreCap = "#5A5460"
 // Where the salt lies low it stays damp: darker, and smooth enough to carry the sky's light, so the hollows of the
 // pan's relief and the banks of every pool and channel shine and the rises between them dry white.
 let shoreBands = [
@@ -525,23 +525,25 @@ let shoreBands = [
     altitude: [0 - terrainOpen, -0.62],
     altitudeWidth: 0.2
   )
+  // The damp salt of every hollow, pool bank and channel bank, to a hard line: a tide flat's wet is edged, not faded.
   terrainBand(
-    "#C9A3A8",
-    amount: 0.8,
-    roughness: 0.6,
-    specular: 0.16,
+    "#BD939C",
+    amount: 0.9,
+    roughness: 0.5,
+    specular: 0.2,
     slope: [0 - terrainOpen, 22],
     slopeWidth: 5,
-    altitude: [0 - terrainOpen, 0.02],
-    altitudeWidth: 0.06
+    altitude: [0 - terrainOpen, -0.05],
+    altitudeWidth: 0.016
   )
+  // The rim of dried crust that stands white round whatever is damp: the line the last tide left.
   terrainBand(
-    "#F4EFEA",
-    amount: 0.65,
-    slope: [0 - terrainOpen, 14],
+    "#FAF7F2",
+    amount: 0.95,
+    slope: [0 - terrainOpen, 18],
     slopeWidth: 4,
-    altitude: [0.1, 0.36],
-    altitudeWidth: 0.08
+    altitude: [-0.05, 0.005],
+    altitudeWidth: 0.014
   )
   terrainBand(
     "#D9C0BA",
@@ -555,11 +557,11 @@ let shoreBands = [
 let shoreScarpBands = [
   terrainBand(
     shoreCap,
-    amount: 0.92,
+    amount: 0.94,
     slope: [0 - terrainOpen, 24],
     slopeWidth: 5,
-    altitude: [0.85, terrainOpen],
-    altitudeWidth: 0.2
+    altitude: [0.8, terrainOpen],
+    altitudeWidth: 0.05
   )
   // Rock only where the ground stands over the pan: a pool's bowl and the channel's banks stay salt.
   terrainBand(
@@ -572,12 +574,14 @@ let shoreScarpBands = [
   )
   terrainBand("#2F2B33", amount: 1, slope: [42, terrainOpen], slopeWidth: 3)
 ]
-let shoreBreakup = { scale: 0.09, jitter [3, 0.07, 0.01], variation: 0.16, seed: 6203 }
-// One program of four bands paints the whole ground: the damp low salt, the marsh, the basalt cap and the scarps. The
-// ground fills the view, so every program it wears is paid for at every pixel of the frame.
+// The bands' edges wander by a thumb's width, so a tide line is a line; a wider wander smears the damp into stains.
+let shoreBreakup = { scale: 0.09, jitter [3, 0.02, 0.01], variation: 0.1, seed: 6203 }
+// One program of four bands paints the whole ground: the damp low salt, its white rim, the basalt cap and the scarps.
+// The ground fills the view, so every program it wears is paid for at every pixel of the frame. The marsh round a
+// headland takes no band: the pan stays one white mass, and the glasswort growing on it marks the marsh.
 let shoreGroundBase = terrainMaterial(
   { color: shorePan, roughness: 0.92, specular: 0.05 },
-  [shoreBands[1], shoreBands[3], shoreScarpBands[0], shoreScarpBands[1]],
+  [shoreBands[1], shoreBands[2], shoreScarpBands[0], shoreScarpBands[1]],
   breakup: shoreBreakup,
   world: 1
 )
@@ -585,7 +589,7 @@ let shoreGroundBase = terrainMaterial(
 // joint between: the salt crust's raised rims on the pan, and the ends of the columns on a headland's top.
 let shoreGroundRow = celPaint(
   shoreGroundBase with {
-    shade [shoreGroundBase.shade, terrainJoints(2.6, 9311, joint: 0.16, variation: 0.045, line: 0.12, steep: 0)]
+    shade [shoreGroundBase.shade, terrainJoints(2.6, 9311, joint: 0.3, variation: 0.07, line: 0.14, steep: 0)]
   },
   shoreStyle
 )
@@ -834,16 +838,16 @@ template shorePrototypes(gauge = "tideWater") {
 // the flood runs. It is not glass: a sea that fills the view through a glass's passes costs the frame more than
 // everything else on the shore together.
 let shoreSeaRow = flowed(
-  { color: "#D25C86", roughness: 0.35, specular: 0.18 },
+  { color: "#C4467A", roughness: 0.3, specular: 0.24 },
   {
     frame: World
     velocity [0.5, 0, 0.35]
-    scale: 0.55
-    stretch: 2.4
+    scale: 0.42
+    stretch: 3
     cycle: 2
-    tilt: 0.1
-    coverage: 0.16
-    softness: 0.12
+    tilt: 0.14
+    coverage: 0.24
+    softness: 0.1
     surface { color: "#F6DCE4", roughness: 0.4, metal: 0 }
     seed: 29
   }
