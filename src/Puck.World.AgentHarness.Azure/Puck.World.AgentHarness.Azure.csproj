@@ -11,7 +11,7 @@
         <PuckProvider>Azure</PuckProvider>
     </PropertyGroup>
     <ItemGroup>
-        <PackageReference Include="Azure.Identity" Version="1.21.0" />
+        <PackageReference Include="Azure.Identity" Version="[1.*,2.0)" />
         <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="[11.*, )" />
     </ItemGroup>
     <ItemGroup>
