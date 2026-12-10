@@ -965,7 +965,10 @@ public static partial class RuleCompiler {
             case StateTransform.ClearEnclosed enclosed: {
                     var enclosedRowName = enclosed.Row.Spelling;
                     var enclosedFrom = enclosed.From.Spelling;
-                    var enclosedRow = Row(name: enclosedRowName);
+                    // A family member the binding selects per firing (each member a board over its own copy of one
+                    // grid, so the first candidate answers every member's shape), or the named board.
+                    var enclosedOrdinal = LiveEnd(live: out toRow, name: enclosedRowName, where: "clearEnclosed 'row'");
+                    var enclosedRow = RowAt(name: enclosedRowName, ordinal: enclosedOrdinal);
 
                     if (
                         (enclosedRow.EffectiveDomain is not StateDomain.CellsOf enclosedBoard) ||
@@ -985,8 +988,10 @@ public static partial class RuleCompiler {
                         throw Invalid(message: "clearEnclosed requires an ordered boundary range");
                     }
 
-                    reads.Add(item: Ordinal(name: enclosedRowName));
-                    writes.Add(item: Ordinal(name: enclosedRowName));
+                    if (toRow is null) {
+                        reads.Add(item: enclosedOrdinal);
+                        writes.Add(item: enclosedOrdinal);
+                    }
                     if (TryResolveDynamicKey(
                         cell: out var origin,
                         context: context,
@@ -1016,7 +1021,7 @@ public static partial class RuleCompiler {
                         Origin: ((keyRef is null)
                         ? enclosedOrigin
                         : -1),
-                        RowOrdinal: Ordinal(name: enclosedRowName),
+                        RowOrdinal: enclosedOrdinal,
                         Upper: enclosed.Upper
                     );
 

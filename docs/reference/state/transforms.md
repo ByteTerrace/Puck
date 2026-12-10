@@ -626,7 +626,9 @@ transform clearEnclosed(row: board, from: cell(moveCell, $value), lower: 2, uppe
 ```
 
 The board must be an `Int` board, and the range can't contain its empty value.
-The origin can be a literal cell or a dynamic key.
+The origin can be a literal cell or a dynamic key. The row can be a family member a
+sweep binds, such as `goBoard[$member]`, each member a board over its own copy of one
+grid, as `boardCombine`'s can.
 
 ## Move pool tokens along a ray with pushRay
 

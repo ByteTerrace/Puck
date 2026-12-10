@@ -111,7 +111,7 @@ public static partial class ArenaTransforms {
                     Write(row: binding.ToOr(own: value.RowOrdinal)); Read(row: value.CostRowOrdinal); Read(row: binding.FromOr(own: value.GoalsRowOrdinal));
                     Set(set: value.GoalsSet?.Set); break;
                 case ArenaTransform.ClearEnclosed value:
-                    Write(row: value.RowOrdinal, read: true); break;
+                    Write(row: binding.ToOr(own: value.RowOrdinal), read: true); break;
                 case ArenaTransform.CopyRow value:
                     Write(row: binding.ToOr(own: value.RowOrdinal)); Read(row: binding.FromOr(own: value.FromRowOrdinal)); break;
                 case ArenaTransform.Components value:

@@ -1,0 +1,395 @@
+// Go, as rules over a square board of `size` lines (19 by default): Black and White take turns placing a stone on an empty
+// point, and a group of stones of one colour whose every neighbouring point is taken by the other colour is captured and
+// lifted. A move that would leave its own group without a liberty is refused unless it captures (no suicide), and a
+// stone may not retake a single stone at once where it was just captured (simple ko). Either side may pass or resign;
+// two passes in a row end the game, which is scored by area as Tromp-Taylor rules score it: a side's stones on the board
+// plus the empty points whose region borders only its colour, with `komi` points to White for moving second. Stones the
+// players leave on the board count as alive, so a player captures dead stones before passing. A module library needing
+// nothing else: a world plays it as cells alone, or on a game station's glass (station.puck).
+//
+//   import "../standard/games/go/rules"
+//   state { goGrids(count: n)  world { goState(count: n) } }
+//   goGame()
+//   goComputer()                                   // the computer at the sides it plays; optional
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: goGameOf`, `$member` a table) or
+// every table's points (`forEach: goOwnerOf`, `$member` a table and `$each` a point), each table's board its member of
+// the `goBoard` family over its own grid of the same name, so a move at one table wakes and costs that table alone.
+//
+// A point is keyed row * size + column: row 0 the line nearest Black, column 0 at Black's left. A table's board holds 0
+// on an empty point, 1 for a black stone and 2 for a white one, and a side's number is the value of its stones, Black
+// 1 and White 2, Black first. A table is played through its mailbox: a request names the side moving (`mark`) and the
+// point it plays (`point`), -1 to pass and -2 to resign, and bumps `request`; the door answers `applied`, `result` (1
+// played, 2 passed, 3 resigned, -1 refused) and, for a refusal, `refusal` (`goRefusals`). Bumping `ask` starts a new
+// game. `goWinner` is 0 while the game goes on, the side that won, or 3 a drawn count; each table counts each side's
+// wins.
+
+// Why the door refused the last request: the game is decided or out of turn, the point lies off the board, it holds a
+// stone, the stone would have no liberty, or it retakes a ko at once.
+let goRefusals = { none: 0, turn: 1, off: 2, occupied: 3, suicide: 4, ko: 5 }
+
+// Each table's mailbox, door, game and computer, one row a field keyed by table, with the value a table starts at.
+// `Ko` is the point the side to move may not play this turn (-1 for none), `Last` the last stone played (-1 after a pass),
+// `Scoring` the row of points the count is reading (-1 at rest), and `Phase` the row the computer is weighing (`size`
+// to play, -1 at rest).
+let goFields = [
+  { name: "Request", value: 0 }
+  { name: "Applied", value: 0 }
+  { name: "Mark", value: 0 }
+  { name: "Point", value: -1 }
+  { name: "Result", value: 0 }
+  { name: "Refusal", value: 0 }
+  { name: "Ask", value: 0 }
+  { name: "Answered", value: 0 }
+  { name: "Clearing", value: 0 }
+  { name: "Turn", value: 1 }
+  { name: "Winner", value: 0 }
+  { name: "Moves", value: 0 }
+  { name: "Passes", value: 0 }
+  { name: "Ko", value: -1 }
+  { name: "Last", value: -1 }
+  { name: "Captures1", value: 0 }
+  { name: "Captures2", value: 0 }
+  { name: "Stones1", value: 0 }
+  { name: "Stones2", value: 0 }
+  { name: "Area1", value: 0 }
+  { name: "Area2", value: 0 }
+  { name: "Scoring", value: -1 }
+  { name: "Games", value: 0 }
+  { name: "Wins1", value: 0 }
+  { name: "Wins2", value: 0 }
+  { name: "Clock", value: 0 }
+  { name: "Phase", value: -1 }
+  { name: "Best", value: -1 }
+  { name: "Choice", value: -1 }
+]
+
+// Every table's board grid, expanded inside the world's `state` block: table t's `goBoard<t>`, `size` lines a side, four
+// neighbours a point (a diagonal is no neighbour in Go), `cellSize` the distance between lines in metres, `origin` the
+// grid's corner in the frame of the placement that anchors it; and the family of every table's board.
+template goGrids(count, size = 19, cellSize = 1, origin = [0, 0, 0]) {
+  lattices [
+    for index in range(0, count) {
+      grid(
+        cellSize: cellSize,
+        depth: size,
+        directions: [
+          { name: "N", x: 0, y: 1, z: 0 }
+          { name: "E", x: 1, y: 0, z: 0 }
+          { name: "S", x: 0, y: -1, z: 0 }
+          { name: "W", x: -1, y: 0, z: 0 }
+        ],
+        name: $"goBoard{index}",
+        origin: origin,
+        width: size,
+        wrap: None
+      )
+    }
+  ]
+  families [
+    { name: "goBoard", size: count }
+  ]
+}
+
+// Go's state for `count` tables of `size` lines, inside the world's `state.world` block: the tables, each playing from the
+// start unless `playing` is 0; each table's state as one row a field; each table's board and the owner the count gives
+// each point (-1 until it is counted, 0 neutral, else the side); and whether the computer plays Black or White at a
+// table (`computers`, the sides it plays everywhere) and the ticks it waits before it moves (`pace`).
+template goState(count, size = 19, computers = [], pace = 30, playing = 1) {
+  table goGameOf[count] as g capacity(1) {
+    at = g
+  }
+  table goTable capacity(count) = map(range(0, count), t => playing)
+  for field in goFields {
+    table $"go{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  table goComputer1 capacity(count) = map(range(0, count), t => contains(computers, 1) ? 1 : 0)
+  table goComputer2 capacity(count) = map(range(0, count), t => contains(computers, 2) ? 1 : 0)
+  table goPace capacity(count) = map(range(0, count), t => pace)
+
+  for t in range(0, count) {
+    table $"goBoard{t}": Int capacity(size * size) bounds(0..2) domain(cellsOf(topology: $"goBoard{t}"))
+  }
+  table goOwnerOf[count] capacity(size * size) = map(range(0, size * size), point => -1)
+  // Each point's number and row by its key, which every table shares: a sweep's `$each` is a key, read as a number here.
+  table goPointNo capacity(size * size) = range(0, size * size)
+  table goRowNo capacity(size * size) = map(range(0, size * size), point => floor(point / size))
+}
+
+// The value on point `point` of the table under `$member`, an off-board point (-1) reading as `edge`.
+function goAt(point, edge) = (point < 0) ? edge : (goBoard[$member][point] ?? 0)
+// The point beside `point` toward each of the four directions on the table under `$member`, -1 off the board.
+function goNorth(point) = board(neighbour, goBoard[$member], N)[point]
+function goEast(point) = board(neighbour, goBoard[$member], E)[point]
+function goSouth(point) = board(neighbour, goBoard[$member], S)[point]
+function goWest(point) = board(neighbour, goBoard[$member], W)[point]
+// The stones of side `foe` a stone of the other side on the empty point `point` would capture (-1 when the point holds a
+// stone), and the liberties a stone of side `side` there would have before any capture (-1 likewise), on a board of
+// `points` points.
+function goTaken(point, foe, points) = board(enclosedAt, goBoard[$member], foe, foe, 0, 0, points)[point]
+function goBreath(point, side, points) = board(boundaryAt, goBoard[$member], side, side, 0, 0, points)[point]
+// The liberties of the group holding the stone on `point`, and its stones, of side `side`.
+function goLiberties(point, side, points) = board(boundary, goBoard[$member], side, side, 0, 0, points)[point]
+function goGroup(point, side, points) = board(component, goBoard[$member], side, side, points)[point]
+// Whether the neighbour `next` of an empty point holds a lone stone of side `foe` with that point its only liberty: the
+// stone a move there captures alone, the stone a ko turns on.
+function goLone(next, foe, points) = (next >= 0 and goAt(next, 0) == foe and goGroup(next, foe, points) == 1 and
+  goLiberties(next, foe, points) == 1)
+// How many of the point's on-board neighbours are not side `foe`'s: none means a stone there touches only `foe`.
+function goOpenSides(point, foe) = (
+  ((goNorth(point) >= 0 and goAt(goNorth(point), 0) != foe) ? 1 : 0) +
+  ((goEast(point) >= 0 and goAt(goEast(point), 0) != foe) ? 1 : 0) +
+  ((goSouth(point) >= 0 and goAt(goSouth(point), 0) != foe) ? 1 : 0) +
+  ((goWest(point) >= 0 and goAt(goWest(point), 0) != foe) ? 1 : 0)
+)
+// The point a move on `point` would make a ko of: when it captures one stone alone and touches nothing but the other
+// side, the captured stone's point is the one the other side may not retake at once; -1 otherwise.
+function goKoOf(point, foe, points, taken) = (taken != 1 or goOpenSides(point, foe) != 0) ? -1 : (
+  goLone(goNorth(point), foe, points) ? goNorth(point) : (
+    goLone(goEast(point), foe, points) ? goEast(point) : (
+      goLone(goSouth(point), foe, points) ? goSouth(point) : (goLone(goWest(point), foe, points) ? goWest(point) : -1)
+    )
+  )
+)
+// Whether the table under `$member` is in play, the door open to the side to move.
+function goLive() = (goTable[$member] == 1 and goWinner[$member] == 0 and goClearing[$member] == 0 and goScoring[$member] < 0)
+
+// The game's rules on boards of `size` lines with `komi` points to White, once in the world whatever the number of
+// tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick.
+template goGame(size = 19, komi = 7.5) {
+  let points = (size * size)
+  let komiHalves = (komi * 2)
+
+  // A new game asked for: the board is cleared in the same tick, Black to move.
+  rule "go-new" {
+    forEach: goGameOf
+    when goTable[$member] == 1 and goAsk[$member] != goAnswered[$member]
+    goAnswered[$member] = goAsk[$member]
+    goClearing[$member] = 1
+  }
+  rule "go-set" {
+    forEach: goGameOf
+    when goClearing[$member] == 1
+    transform boardCombine(row: goBoard[$member], operation: Clear)
+    goClearing[$member] = 0
+    goTurn[$member] = 1
+    goWinner[$member] = 0
+    goMoves[$member] = 0
+    goPasses[$member] = 0
+    goKo[$member] = -1
+    goLast[$member] = -1
+    goCaptures1[$member] = 0
+    goCaptures2[$member] = 0
+    goStones1[$member] = 0
+    goStones2[$member] = 0
+    goArea1[$member] = 0
+    goArea2[$member] = 0
+    goScoring[$member] = -1
+    goClock[$member] = 0
+    goPhase[$member] = -1
+    goChoice[$member] = -1
+    goGames[$member] += 1
+  }
+
+  // The door. A stone lands on an empty point of the side to move when it captures or keeps a liberty and does not
+  // retake the ko; the groups of the other side it leaves without a liberty are lifted. A pass hands the turn over and
+  // two in a row start the count; a resignation decides the game for the other side at once, whoever's turn it is.
+  rule "go-move" {
+    forEach: goGameOf
+    local mark = goMark[$member]
+    local point = goPoint[$member]
+    local foe = 3 - mark
+    local placing = point >= 0
+    local onBoard = placing and point < points
+    local taken = onBoard ? ((mark == 1) ? goTaken(point, 2, points) : goTaken(point, 1, points)) : -1
+    local breath = onBoard ? ((mark == 1) ? goBreath(point, 1, points) : goBreath(point, 2, points)) : -1
+    // Read off the board before the stone lands, while the stone it would capture still stands.
+    local ko = (onBoard and taken == 1) ? ((mark == 1) ? goKoOf(point, 2, points, taken) : goKoOf(point, 1, points, taken)) : -1
+    local turn = goLive() and (mark == goTurn[$member] or (point == -2 and (mark == 1 or mark == 2)))
+    local refusal = (
+      (not turn) ? goRefusals.turn : (
+        (point < -2 or (placing and not onBoard)) ? goRefusals.off : (
+          (placing and taken < 0) ? goRefusals.occupied : (
+            (placing and taken == 0 and breath == 0) ? goRefusals.suicide :
+            ((placing and point == goKo[$member]) ? goRefusals.ko : goRefusals.none)
+          )
+        )
+      )
+    )
+    local legal = refusal == goRefusals.none
+    when goTable[$member] == 1 and goRequest[$member] != goApplied[$member]
+    if legal and placing {
+      goBoard[$member][point] = mark
+      if taken > 0 and mark == 1 {
+        transform clearEnclosed(row: goBoard[$member], from: goPoint[$member], lower: 2, upper: 2, boundaryLower: 0, boundaryUpper: 0)
+      }
+      if taken > 0 and mark == 2 {
+        transform clearEnclosed(row: goBoard[$member], from: goPoint[$member], lower: 1, upper: 1, boundaryLower: 0, boundaryUpper: 0)
+      }
+      goKo[$member] = ko
+      goLast[$member] = point
+      goPasses[$member] = 0
+      goMoves[$member] += 1
+      if mark == 1 {
+        goStones1[$member] += 1
+        goStones2[$member] -= taken
+        goCaptures1[$member] += taken
+      } else {
+        goStones2[$member] += 1
+        goStones1[$member] -= taken
+        goCaptures2[$member] += taken
+      }
+      goTurn[$member] = foe
+    }
+    if legal and point == -1 {
+      goKo[$member] = -1
+      goLast[$member] = -1
+      goPasses[$member] += 1
+      goMoves[$member] += 1
+      goTurn[$member] = foe
+      if goPasses[$member] >= 2 {
+        goScoring[$member] = 0
+      }
+    }
+    if legal and point == -2 {
+      goWinner[$member] = foe
+      if foe == 1 {
+        goWins1[$member] += 1
+      } else {
+        goWins2[$member] += 1
+      }
+    }
+    goClock[$member] = legal ? 0 : goClock[$member]
+    goApplied[$member] = goRequest[$member]
+    goResult[$member] = legal ? (placing ? 1 : ((point == -1) ? 2 : 3)) : -1
+    goRefusal[$member] = refusal
+  }
+
+  // The count, a row of points a tick once two passes end the game: a stone is its side's, and an empty point is the
+  // side's whose stones alone border its empty region (neutral when both or neither do). The last row's tick totals
+  // each side's area and decides the game, komi to White.
+  rule "go-own" {
+    forEach: goOwnerOf
+    local at = goBoard[$member][$each] ?? 0
+    local black = board(boundary, goBoard[$member], 0, 0, 1, 1, points)[$each]
+    local white = board(boundary, goBoard[$member], 0, 0, 2, 2, points)[$each]
+    local owner = (at != 0) ? at : ((black > 0 and white == 0) ? 1 : ((white > 0 and black == 0) ? 2 : 0))
+    when goScoring[$member] >= 0 and goRowNo[$each] == goScoring[$member] and goOwnerOf[$member][$each] != owner
+    goOwnerOf[$member][$each] = owner
+  }
+  rule "go-count" {
+    forEach: goGameOf
+    local black = count(range(0, points), p => (goOwnerOf[$member][p] == 1))
+    local white = count(range(0, points), p => (goOwnerOf[$member][p] == 2))
+    when goScoring[$member] >= 0
+    if goScoring[$member] < (size - 1) {
+      goScoring[$member] += 1
+    } else {
+      goScoring[$member] = -1
+      goArea1[$member] = black
+      goArea2[$member] = white
+      goWinner[$member] = ((black * 2) > ((white * 2) + komiHalves)) ? 1 : (((black * 2) < ((white * 2) + komiHalves)) ? 2 : 3)
+      goWins1[$member] += ((black * 2) > ((white * 2) + komiHalves))
+      goWins2[$member] += ((black * 2) < ((white * 2) + komiHalves))
+    }
+  }
+
+  rule "go-clock" {
+    forEach: goGameOf
+    when goTable[$member] == 1 and goClock[$member] < goPace[$member]
+    goClock[$member] += 1
+  }
+}
+
+// What a point is worth to the computer playing side `side` against `foe` on the table under `$member`: -1 where a stone
+// may not go (a stone there, no liberty and no capture, the ko). A capture is worth most, more the more it lifts; then
+// rescuing a group of its own that has one liberty left; then a quiet move, valued by its line (the third and fourth
+// lines best, the first worst) and its nearness to the last stone played, less a heavy penalty for a stone that would be
+// left in atari. Filling one of its own eyes, a point every on-board neighbour of which is its own, is worth nothing, so
+// the computer passes once nothing else is left. A small spread from the point and the move number breaks ties without
+// favouring a corner.
+function goLine(point, size) = minimum(
+  minimum(floor(point / size), (size - 1) - floor(point / size)),
+  minimum(point % size, (size - 1) - (point % size))
+)
+function goRescues(next, side, points) = (next >= 0 and goAt(next, 0) == side and goLiberties(next, side, points) == 1)
+function goNear(point, last, size) = (last < 0) ? 0 : (
+  ((floor(point / size) - floor(last / size)) >= -2 and (floor(point / size) - floor(last / size)) <= 2 and
+    ((point % size) - (last % size)) >= -2 and ((point % size) - (last % size)) <= 2) ? 40 : 0
+)
+// A quiet stone's worth by the line it stands on, counted in from the edge: the third and fourth lines best.
+function goLineWorth(line) = (line == 0) ? 0 : ((line == 1) ? 60 : ((line == 2) ? 180 : ((line == 3) ? 160 : 110)))
+function goEye(point, side) = (goOpenSides(point, side) == 0)
+function goWorth(point, side, foe, points, size, ko, last, moves) = (
+  (goAt(point, 0) != 0 or point == ko) ? -1 : (
+    (goTaken(point, foe, points) > 0) ? (5000 + (goTaken(point, foe, points) * 200)) : (
+      (goBreath(point, side, points) == 0) ? -1 : (
+        goEye(point, side) ? 0 : (
+          ((goRescues(goNorth(point), side, points) or goRescues(goEast(point), side, points) or
+            goRescues(goSouth(point), side, points) or goRescues(goWest(point), side, points)) and
+            goBreath(point, side, points) >= 2) ? 3000 : (
+            1000 +
+            goLineWorth(goLine(point, size)) +
+            goNear(point, last, size) +
+            ((point * 7 + moves * 13) % 11) -
+            ((goBreath(point, side, points) == 1) ? 900 : 0)
+          )
+        )
+      )
+    )
+  )
+)
+// Whether side `side` may be choosing a move at the table under `$member`: a computer playing it thinks while this holds.
+function goThinks(side) = (goLive() and
+  goTurn[$member] == side and
+  goClock[$member] >= goPace[$member] and
+  goRequest[$member] == goApplied[$member])
+
+// The computer's play at the sides `goComputer1` and `goComputer2` name on boards of `size` lines, expanded at the world's
+// top level after the game's rules. Once the table's pace has passed on its turn it weighs every empty point, a row a
+// tick (`goPhase` 0 to size - 1, then size to play, -1 at rest), and plays the point worth most through the table's
+// mailbox as a player does, the lowest point on a tie. It passes when nothing is worth playing, or when the other side
+// has just passed and no capture or rescue is on the board, so a finished game ends. A choice is packed as
+// worth * points + point.
+template goComputer(size = 19) {
+  goComputerSide(side: 1, foe: 2, size: size)
+  goComputerSide(side: 2, foe: 1, size: size)
+}
+// The computer's rules for side `side` against `foe`, both literal, since a board query reads its colours as numbers.
+template goComputerSide(side, foe, size) {
+  let points = (size * size)
+
+  rule $"go-computer-reset-{side}" {
+    forEach: goGameOf
+    when $"goComputer{side}"[$member] == 1 and goThinks(side) and goPhase[$member] < 0
+    goPhase[$member] = 0
+    goBest[$member] = -1
+    goChoice[$member] = -1
+  }
+  rule $"go-computer-weigh-{side}" {
+    forEach: goOwnerOf
+    local point = goPointNo[$each]
+    local worth = goWorth(point, side, foe, points, size, goKo[$member], goLast[$member], goMoves[$member])
+    when ($"goComputer{side}"[$member] == 1 and
+      goThinks(side) and
+      goRowNo[$each] == goPhase[$member] and
+      worth > goBest[$member])
+    goBest[$member] = worth
+    goChoice[$member] = (worth * points) + point
+  }
+  rule $"go-computer-turn-{side}" {
+    forEach: goGameOf
+    when $"goComputer{side}"[$member] == 1 and goThinks(side) and goPhase[$member] >= 0 and goPhase[$member] < size
+    goPhase[$member] += 1
+  }
+  rule $"go-computer-move-{side}" {
+    forEach: goGameOf
+    local quiet = goBest[$member] < 3000 and goPasses[$member] == 1
+    when $"goComputer{side}"[$member] == 1 and goThinks(side) and goPhase[$member] == size
+    goMark[$member] = side
+    goPoint[$member] = (goBest[$member] <= 0 or quiet) ? -1 : (goChoice[$member] % points)
+    goRequest[$member] += 1
+    goChoice[$member] = -1
+    goPhase[$member] = -1
+  }
+}
