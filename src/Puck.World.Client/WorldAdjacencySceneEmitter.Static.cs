@@ -57,7 +57,7 @@ public sealed partial class WorldAdjacencySceneEmitter {
                 prepared.Rows = selected.Select(placement => MapIntoSource(placement, projection.Path, image)).ToArray();
                 prepared.Image = (image with { PlacementRowsRaw = prepared.Rows });
                 prepared.Assets.ReconcileStatic(prepared.Image, prepared.Rows, projection.Name);
-                prepared.Assets.Reconcile(image.Creations, [], null, prepared.Rows);
+                _ = prepared.Assets.ReconcileAssets(creations: image.Creations, looks: null, placements: prepared.Rows);
             }
             m_preparedStatic.Add(prepared);
         }

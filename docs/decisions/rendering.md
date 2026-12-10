@@ -146,6 +146,20 @@ segment, each stamp-pool registration one, and the rigid templates one, each
 emitted when a revision component it reads moves (`WorldSceneEmitter.EmitSegments`).
 An emitter that names nothing is one segment, emitted whenever it is asked.
 
+**A reconcile follows the rows that changed.** What the stamp pool registers
+is reconciled before the emission, and the same rule holds there: a body's
+change of look, cases, scale, occupant or activity reconciles that body's
+forms and rigid copy alone (`WorldCreationInstances.ReconcileBodies`), named
+by the client's appearance journal (`IWorldStampSource.AppearanceChanges`) and
+the census (`WorldBodyStampCensus.TryRefreshChanged`). The pool keeps its
+indexes (body readers, wakes, the state watch, held cells, clips, mesh draws)
+by entry, so the next pack visits only that body's registrations. Only a
+document delivery reconciles every row and body. What a new form's
+registration derives (its rig, followed rig, motion plan and part table) is
+derived on a worker before the census stamps the body with it
+(`WorldLookCompositions.TryPrepared`); the body draws its old form meanwhile,
+as it does while the new form's meshes bake.
+
 **Holes are bounded.** A segment never seen is emitted at the top of the seats.
 While holes outweigh what is held, the topmost segment is emitted again into
 the lowest hole that fits it, one a pass, and seats that cannot settle start

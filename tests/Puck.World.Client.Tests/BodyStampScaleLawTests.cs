@@ -56,6 +56,7 @@ public sealed class BodyStampScaleLawTests {
         var session = new WorldSessionMirror(placeholder: Document());
 
         session.DeliverDefinition(definition: Document(), version: default, stream: default);
+        ClientFixtures.PrepareForms(definition: session.Definition);
         session.DeliverSnapshot(snapshot: Snapshot(
             scale: 1d,
             tick: 1UL

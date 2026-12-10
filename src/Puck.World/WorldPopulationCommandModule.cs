@@ -368,6 +368,14 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
 
         return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s); {composition.AdoptionWaits} capture(s) waited for room, {composition.LayoutWaits} held for a layout and at most {composition.LongestLayoutWait} in a row), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped, {segments.SegmentsSettled} settled), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
     }
+    // What the stamp pool's reconciles visited since the world started, by kind: a body's change of form reconciles that
+    // body (a bodies reconcile, its registrations and itself), and only a document delivery reconciles everything.
+    private static string DescribeReconciles(WorldCreationInstances? stamps) {
+        if (stamps?.ReconcileWork is not { } work) { return "reconciles unavailable: no stamp pool"; }
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"reconciles {work.Read(kind: WorldCreationWork.ReconcilesWhole)} whole and {work.Read(kind: WorldCreationWork.ReconcilesBodies)} of named bodies, visiting {work.Read(kind: WorldCreationWork.ReconciledPlacements)} placement(s), {work.Read(kind: WorldCreationWork.ReconciledBodies)} body(ies), {work.Read(kind: WorldCreationWork.ReconciledRegistrations)} registration(s) and {work.Read(kind: WorldCreationWork.ReconciledTemplates)} rigid template(s)");
+    }
     private string DescribeBudget(CommandContext context) {
         if (context.Principal.Kind != PrincipalKind.Console) {
             var definition = server.ReadView(context: context).Definition;
@@ -448,7 +456,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             ? $"dynamic slot seats: {seats.Describe()}"
             : "dynamic slot seats unavailable: no stamp pool");
         var stampPool = string.Create(CultureInfo.InvariantCulture,
-            $"geometry assets shared; transforms and draws allocated from the live scene; {slotUse}; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
+            $"geometry assets shared; transforms and draws allocated from the live scene; {slotUse}; {DescribeReconciles(stamps: stamps)}; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
         var farDistance = WorldRenderFarDistance.Resolve(defaults: server.Definition.Render);
         // A keyed fog is judged at its thinnest key, where the most of the far plane shows through.
         var atmosphere = server.Definition.Render.Atmosphere;
@@ -809,7 +817,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.budget",
-            description: "Prints the immediate compose-time cost sheet, one line per section (and per field region, live instance and infinity root, so the answer narrows by line): rendering (the live program's words, instances, step scale, the indirect volume's probes per level, bytes a probe, budget and lighting age, volumes, scoped clamps and segments), the creation-stamp pool's per-stamp shape ceiling and worst-case instance draw and its dynamic slots (articulated seats, rigid templates and guess rows, each used against capacity, with the free runs below it), far-distance, fields, gravity, placements (static instances, rows, and the offsets every dealt template reserves), state/rules, curves, bounded navigation, local flock perception work, and every views.graphs instance with its extent ceiling, rate and planned passes against the scheduler's pass-pixel budget, the live infinity plans with each root's count against its cap and named fallbacks, then the live budget: every instance the render graph runtime scheduled in its latest frame, with what it decided, its extent, frame divisor, passes and pass-pixels, and the passes, dispatches and draws its newest completed submission counted (counts, never timing). Rendering and the live budget read 'not built yet' under a headless host; authoritative costs remain available.",
+            description: "Prints the immediate compose-time cost sheet, one line per section (and per field region, live instance and infinity root, so the answer narrows by line): rendering (the live program's words, instances, step scale, the indirect volume's probes per level, bytes a probe, budget and lighting age, volumes, scoped clamps and segments), the creation-stamp pool's per-stamp shape ceiling and worst-case instance draw and its dynamic slots (articulated seats, rigid templates and guess rows, each used against capacity, with the free runs below it) and its reconciles (whole and of named bodies, with the placements, bodies, registrations and rigid templates they visited), far-distance, fields, gravity, placements (static instances, rows, and the offsets every dealt template reserves), state/rules, curves, bounded navigation, local flock perception work, and every views.graphs instance with its extent ceiling, rate and planned passes against the scheduler's pass-pixel budget, the live infinity plans with each root's count against its cap and named fallbacks, then the live budget: every instance the render graph runtime scheduled in its latest frame, with what it decided, its extent, frame divisor, passes and pass-pixels, and the passes, dispatches and draws its newest completed submission counted (counts, never timing). Rendering and the live budget read 'not built yet' under a headless host; authoritative costs remain available.",
             handler: (context, args) => ((CommandResult.RequireNoArguments(
                 args: args,
                 verb: "world.budget"

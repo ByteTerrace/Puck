@@ -111,7 +111,7 @@ public sealed partial class WorldCreationInstances {
         }
         m_formDrawnGone.Clear();
         foreach (var body in m_formDrawn.Keys) {
-            if (!m_formBodies.Contains(item: body) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)) {
+            if ((m_formBodies.BinarySearch(item: body) < 0) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)) {
                 m_formDrawnGone.Add(item: body);
             }
         }
