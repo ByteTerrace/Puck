@@ -151,11 +151,13 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         public CreationMotionPlan Motion = CreationMotionPlan.Of(rig: rig);
 
         // Where the pool's indexes hold the registration (WorldCreationInstances.Index): the body whose change wakes it as an
-        // attached entry (-1 for none), and whether it is body-bound, visited every pack, or a reader of another body.
+        // attached entry (-1 for none), and whether it is body-bound, visited every pack, a reader of another body, or a
+        // named form with lane pieces.
         public int IndexedCarrier = -1;
         public bool IndexedBound;
         public bool IndexedEveryPack;
         public bool IndexedReads;
+        public bool IndexedDetaches;
 
         public int Slots => Motion.SlotCount;
 
@@ -1299,6 +1301,13 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         // or a cell write), and a turning row's root moves with the presented clock, so every pack visits them.
         live.IndexedEveryPack = (live.ReadsBodies || (live.Row is { Attach: { BodyIndex: null } }) || (live.Row is { Turn: not null }) || ((live.Creation.EngineDocument.SizeBy is not null) && (live.Row is { Solid: not null })));
         if (live.IndexedEveryPack) { _ = m_everyPack.Add(item: index); }
+        // A named form with lane pieces is read every pack for the pieces its lanes take off (StepDetaches).
+        live.IndexedDetaches = ((live.BodyIndex is not null) && live.FormNamed && live.Motion.Pieces.Detaches);
+        if (live.IndexedDetaches) {
+            var wearer = live.BodyIndex!.Value;
+
+            if (m_detaching.TryAdd(key: wearer, value: index)) { m_detachingBodies.Insert(index: ~m_detachingBodies.BinarySearch(item: wearer), item: wearer); } else { m_detaching[wearer] = index; }
+        }
     }
     // Lets a registration go from every index Index recorded it in.
     private void Unindex(int index, Registration live) {
@@ -1324,6 +1333,16 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         }
         live.IndexedCarrier = -1;
         if (live.IndexedEveryPack) { _ = m_everyPack.Remove(item: index); live.IndexedEveryPack = false; }
+        if (live.IndexedDetaches) {
+            // The body's next named form may hold the entry already.
+            var body = live.BodyIndex!.Value;
+
+            if (m_detaching.TryGetValue(key: body, value: out var held) && (held == index)) {
+                _ = m_detaching.Remove(key: body);
+                m_detachingBodies.RemoveAt(index: m_detachingBodies.BinarySearch(item: body));
+            }
+            live.IndexedDetaches = false;
+        }
     }
     // Indexes a registration again after what its index reads (its row, its creation, whether its form is named) moved.
     private void Reindex(int index) {

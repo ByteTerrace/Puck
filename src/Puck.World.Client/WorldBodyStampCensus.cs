@@ -385,19 +385,11 @@ public sealed class WorldBodyStampCensus {
             m_stamps.RemoveAt(index: at);
         }
     }
-    private int BinarySearchStamp(int body) {
-        var low = 0;
-        var high = (m_stamps.Count - 1);
+    private int BinarySearchStamp(int body) => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_stamps).BinarySearch(comparable: new StampOrder(Body: body));
 
-        while (low <= high) {
-            var middle = (low + ((high - low) >> 1));
-            var found = m_stamps[middle].BodyIndex;
-
-            if (found == body) { return middle; }
-            if (found < body) { low = (middle + 1); } else { high = (middle - 1); }
-        }
-
-        return ~low;
+    // Orders a stamp against a body index, for a search of the stamps in body order.
+    private readonly record struct StampOrder(int Body) : IComparable<WorldCreationInstances.BodyStamp> {
+        public int CompareTo(WorldCreationInstances.BodyStamp other) => Body.CompareTo(value: other.BodyIndex);
     }
     // Records a body's stamp and the compositions the stamps hold.
     private void Hold(int index, WorldCreationInstances.BodyStamp? stamp) {
