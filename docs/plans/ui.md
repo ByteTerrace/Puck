@@ -15,8 +15,11 @@ its own, migrates what it replaces and deletes the old path.
 Step 1 is its remaining author leaks, tracked in the
 [standard-authoring packet](open-items.md#author-leaks-to-the-standard). Step 2's
 renderer replacement follows a GPU-cost measurement of the existing element
-walk. Steps 3 to 6 wait behind the frame-time, bake, build, and duplication
-fundamentals. The debug world proves each step at
+walk. Step 3's first slice, the tree a card table's phone presentation needs,
+is built by [the web and phone plan](web-and-phone.md) (its step 2a), with the
+browser as the tree's first host ([decision](../decisions/ui.md#drawing-screens-and-mods)).
+The rest of steps 3 to 6 waits behind the frame-time, bake, build, and
+duplication fundamentals. The debug world proves each step at
 [the frame bar](../decisions/rendering.md#the-pipeline-foundation).
 
 Text shaping, bidirectional text, font fallback, input composition and

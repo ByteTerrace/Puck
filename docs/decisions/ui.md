@@ -89,6 +89,15 @@ ruling that the engine is generic is in [AGENTS.md](../../AGENTS.md).
 - **A diegetic screen renders the same tree** into the target its screen
   samples; pointer input maps through the screen's inverse source mapping, and
   pad input arrives when a seat engages the screen.
+- **The web hosts the same tree.** Layout, focus, text layout through
+  `Puck.Text` and hit-testing run in the engine's own C#, compiled to
+  WebAssembly, so the desktop and the browser lay a tree out with one
+  implementation. The page forwards its viewport and input events and draws the
+  laid-out geometry with Canvas 2D at the device's pixel ratio, in the
+  standard's font, and projects each node's role, label, focus and status into
+  native HTML controls, so a canvas surface stays usable with a screen reader.
+  WebGPU joins when a surface draws depth. A DOM drawing surface was weighed and
+  set aside: the tree, not the browser, decides layout.
 - **A shared in-world surface keeps its interface in world state.** A console
   every viewer sees as one object (the gallery's display consoles, the owner's
   first interactive screen) holds its scroll and selection in world state, draws
