@@ -439,8 +439,9 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     ) {
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var resource = ((ID3D12Resource*)imageHandle);
+        var flags = resource->GetDesc().Flags;
 
-        if ((resource->GetDesc().Flags & D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) != 0) {
+        if ((flags & D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) != 0) {
             FlushTextureBarriers(state);
 
             DirectXBarriers.Record(
@@ -456,9 +457,12 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             return;
         }
 
+        // A render target or depth stencil may be placed in a heap (DirectXTextures.Create), which its first use must
+        // initialize: every image's first transition leaves the undefined layout, and that one discards.
         EmitTexture(
             barrier: DirectXBarriers.Texture(
                 destinationStages: destinationStageMask,
+                discard: ((flags & (D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0),
                 newLayout: newLayout,
                 oldLayout: oldLayout,
                 resource: resource,

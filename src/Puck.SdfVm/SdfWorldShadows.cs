@@ -177,6 +177,9 @@ internal sealed class SdfWorldShadows : IDisposable {
     private ulong m_sparesUsedAt;
     // The bytes every layer and extinction buffer holds, which the reservation holds.
     private long m_bytes;
+    // The layers and extinction buffers asked for that waited for their memory to be made off the frame thread
+    // (TryCreatePair, TryCreateBuffer): a lent pair's redraw or an entry's own layers wait an upload for each.
+    private long m_memoryWaits;
     // Where a caster last stood, by StampedIndexTable.IndexOfSigned of its key. Rigid rows share their slot's
     // nonnegative key; a standalone row takes its complement.
     private readonly StampedIndexTable<SdfMeshBox> m_judged = new();
@@ -661,7 +664,8 @@ internal sealed class SdfWorldShadows : IDisposable {
         return lent;
     }
     // Lends a spare pair of layers at an entry's texels for a redraw, making one where the spares hold none and the account
-    // has room; a spare of another size gives way to it. Null where the spares are all lent.
+    // has room; a spare of another size gives way to it. Null where the spares are all lent, or while a new pair's memory
+    // is being made off the frame thread (TryCreatePair), and the redraw waits for an upload that finds it made.
     private Pair? Lend(int texels) {
         var at = -1;
 
@@ -687,7 +691,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             return null;
         }
 
-        return CreatePair(texels: texels, part: "shadow-spare");
+        return TryCreatePair(texels: texels, part: "shadow-spare");
     }
     // Takes back a pair an entry no longer holds: a lent pair whose redraw ended, or a pair a redraw replaced. The spares
     // and the pairs lent stay within MaxSparePairs: the next decision gives back what passes it (KeepSpares).
@@ -708,6 +712,32 @@ internal sealed class SdfWorldShadows : IDisposable {
         while ((m_spares.Count > 0) && ((m_spares.Count + lent) > MaxSparePairs)) {
             RetirePair(pair: m_spares[0]);
             m_spares.RemoveAt(index: 0);
+        }
+    }
+    // Makes a pair of layers, or answers null while the memory it needs is being made: the decision runs on the frame
+    // thread, which never makes a device memory block, so it defers block creation (GpuMemoryProvisioning.Defer), a layer
+    // or buffer the held blocks have no room for is refused as deferred while the provisioning thread makes its block,
+    // what the pair made so far is freed (CreatePair's scope), and the caller asks again at a later upload. Each such
+    // wait is counted (m_memoryWaits). A refusal that is not a wait goes on to the caller.
+    private Pair? TryCreatePair(int texels, string part) {
+        using var deferral = GpuMemoryProvisioning.Defer();
+
+        try {
+            return CreatePair(texels: texels, part: part);
+        } catch (GpuMemoryRefusedException refusal) when (refusal.Deferred) {
+            m_memoryWaits++;
+            return null;
+        }
+    }
+    // Makes a device-local buffer as TryCreatePair makes a pair: null, counted, while its block is being made.
+    private IGpuBuffer? TryCreateBuffer(GpuObjectName name, ulong sizeBytes) {
+        using var deferral = GpuMemoryProvisioning.Defer();
+
+        try {
+            return m_gpu.BufferFactory.CreateDeviceLocal(name: name, sizeBytes: sizeBytes, usage: GpuBufferUsage.Storage);
+        } catch (GpuMemoryRefusedException refusal) when (refusal.Deferred) {
+            m_memoryWaits++;
+            return null;
         }
     }
     private Pair CreatePair(int texels, string part) {
@@ -941,11 +971,12 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
     }
     /// <summary>Describes the world's shadows for <c>world.residency</c>: the uploads, the measured GPU time of their shadow
-    /// work, what moved and what of it the entries judged, the bytes held and the spare pairs, the anchors and the views
-    /// each serves, and each entry's camera, texels, holds, redraw, owed rectangles and measured triangles.</summary>
+    /// work, what moved and what of it the entries judged, the bytes held, the spare pairs and the layers that waited for
+    /// their memory to be made off the frame thread (<c>memory-waits</c>), the anchors and the views each serves, and each
+    /// entry's camera, texels, holds, redraw, owed rectangles, measured triangles and whether it waits for memory.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 
@@ -1234,6 +1265,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         private readonly StampedIndexTable<Footprint> m_drawn = new();
 
         private Pair? m_front;
+        // Whether this upload's layers or extinction buffer wait for their memory to be made off the frame thread
+        // (Allocate): an entry with no layers yet holds nothing until they are made, one replacing its layers keeps
+        // reading the standing ones, and either reads as not standing meanwhile.
+        private bool m_waits;
         private bool m_opticalInitialized;
         // The side the glass extinction buffer was sized for; zero while none is held.
         private int m_opticalTexels;
@@ -1428,7 +1463,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         // shares, else another anchor's of the same entry, else the whole budget.
         public long ShareVertices => ((m_redraw is { } redraw) && (Estimate is var whole and > 0L)) ? ((whole + redraw.Slices - 1L) / redraw.Slices) : UploadVertices;
         // Whether the entry, where a view reads it, has drawn its layers and owes nothing a later upload would draw.
-        public bool Stands => (!m_holds || (m_stands && (m_redraw is null) && m_owed.IsEmpty && !m_owedOptical));
+        public bool Stands => (!m_waits && (!m_holds || (m_stands && (m_redraw is null) && m_owed.IsEmpty && !m_owedOptical)));
         // The vertices a whole redraw of the entry is expected to draw: its own last measurement, else its index's.
         private long Estimate => ((m_wholeVertices > 0L) ? m_wholeVertices : m_owner.m_indexVertices[Index]);
         // The vertices a rectangle of the entry is expected to draw a texel: what its rectangles measured, else its whole
@@ -1447,6 +1482,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_admitted = false;
             m_recorded = false;
             m_rank = rank;
+            m_waits = false;
             m_holds = fit.Holds(index: Index);
             if (!m_holds) {
                 return;
@@ -1460,6 +1496,17 @@ internal sealed class SdfWorldShadows : IDisposable {
             var holds = ((rates & SdfUpdateRates.ShadowDistant) != 0);
             var tolerance = TurnRadiansOf(frame: frame, camera: in fresh, texels: texels, reach: reach, slope: fit.Entry(index: Index).Slope);
             var reallocated = Allocate(frame: frame, texels: texels);
+
+            // Layers whose memory is still being made: an entry with none yet holds nothing this upload, so views read the
+            // filler and nothing draws; one whose texels changed keeps its standing layers, camera, owed rectangles and
+            // any redraw under way, all at its old texels, until the new layers are made.
+            if (m_front is null) {
+                m_holds = false;
+                return;
+            }
+            if (m_texels != texels) {
+                return;
+            }
 
             if ((m_redraw is { } running) && ((running.Texels != texels) || reallocated)) {
                 EndRedraw();
@@ -1697,7 +1744,10 @@ internal sealed class SdfWorldShadows : IDisposable {
             return ((texel * ((PenumbraShare * penumbra) + MoveTexels)) / span);
         }
         // Allocates the layers an entry needs at its texels; returns whether anything was allocated anew, which no
-        // standing layer survives.
+        // standing layer survives. What waits for its memory to be made off the frame thread (TryCreatePair,
+        // TryCreateBuffer) sets m_waits and is asked for again at the next upload: new layers replace the standing ones
+        // only once made, so an entry whose layers wait keeps the ones it has (or has none), and an extinction buffer
+        // that waits leaves none, since a buffer of another side or plane cannot be read for the layers.
         private bool Allocate(SdfFrame frame, int texels) {
             // The cover draws glass into its depth (StopsFalling), so it holds no extinction.
             var optical = (FollowsMotion && !StopsFalling && frame.Program.HasGlassShadows);
@@ -1705,24 +1755,33 @@ internal sealed class SdfWorldShadows : IDisposable {
             var changed = ((m_texels != texels) || (m_front is null));
 
             if (changed) {
+                if (m_owner.TryCreatePair(texels: texels, part: Part) is not { } made) {
+                    m_waits = true;
+                    return false;
+                }
                 ReleaseLayers();
                 m_texels = texels;
-                m_front = m_owner.CreatePair(texels: texels, part: Part);
+                m_front = made;
                 m_opticalInitialized = false;
             }
             // The glass stages index the buffer by the entry's side (SdfWorldPackage.ShadowOpticalTexelWords), so it is
             // replaced whenever the texels change, and they find the colour plane by its length
             // (SdfWorldPackage.ShadowOpticalBytes), so it is replaced whenever a drawn glass starts or stops casting colour.
             if ((optical != (Optical is not null)) || (optical && ((m_opticalTexels != texels) || (m_opticalColor != color)))) {
+                var made = (optical ? m_owner.TryCreateBuffer(name: m_owner.Name(part: Part, detail: "optical"), sizeBytes: (ulong)OpticalBytes(texels: texels, color: color)) : null);
+
+                if (optical && (made is null)) {
+                    if (Optical is not null) {
+                        ReleaseOptical();
+                        m_owner.m_bindingRevision++;
+                    }
+                    m_waits = true;
+                    return changed;
+                }
                 ReleaseOptical();
                 m_opticalTexels = (optical ? texels : 0);
                 m_opticalColor = color;
-                Optical = (optical
-                    ? m_owner.m_gpu.BufferFactory.CreateDeviceLocal(
-                        name: m_owner.Name(part: Part, detail: "optical"),
-                        sizeBytes: (ulong)OpticalBytes(texels: texels, color: color),
-                        usage: GpuBufferUsage.Storage)
-                    : null);
+                Optical = made;
                 if (Optical is { } created) { m_owner.Hold(bytes: (long)created.SizeBytes); }
                 m_opticalInitialized = false;
                 // The extinction is drawn with a whole layer, so a buffer allocated now needs one.
@@ -1760,6 +1819,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_admitted = false;
             m_recorded = false;
             m_holds = false;
+            m_waits = false;
         }
 
         public void Record(nint commandBuffer, SdfFrame frame, int slot) {
@@ -2209,7 +2269,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_rectDrawings++;
         }
         public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $"shadow.{EntryNames[Index]}=half{m_camera.HalfHeight:0.#}m/texels{m_texels}/stands{(m_stands ? 1 : 0)}/held{m_heldUploads}/redraw{(m_redraw is { } r ? $"{r.Next}of{r.Slices}{((r.Target is null) ? string.Empty : "lent")}" : "-")}/owed{(m_owed.All ? "all" : $"{m_owed.Count}:{m_owed.Area}texels")}/tri{m_lastWholeVertices / 3}in{m_slicesDrawn}/rect-tri{((m_rectDrawings > 0) ? ((m_rectVertices / m_rectDrawings) / 3) : 0)}x{m_rectDrawings}/ended-turn{m_endedByTurn}-cell{m_endedByCell}-static{m_endedByStatic}-fit{m_endedByFit}-moved{m_endedByMotion}/blocks{m_blocksReduced}in{m_blockReductions}{((Optical is not null) ? (m_opticalColor ? "/optical-color" : "/optical") : string.Empty)}");
+            handler: $"shadow.{EntryNames[Index]}=half{m_camera.HalfHeight:0.#}m/texels{m_texels}/stands{(m_stands ? 1 : 0)}/held{m_heldUploads}/redraw{(m_redraw is { } r ? $"{r.Next}of{r.Slices}{((r.Target is null) ? string.Empty : "lent")}" : "-")}/owed{(m_owed.All ? "all" : $"{m_owed.Count}:{m_owed.Area}texels")}/tri{m_lastWholeVertices / 3}in{m_slicesDrawn}/rect-tri{((m_rectDrawings > 0) ? ((m_rectVertices / m_rectDrawings) / 3) : 0)}x{m_rectDrawings}/ended-turn{m_endedByTurn}-cell{m_endedByCell}-static{m_endedByStatic}-fit{m_endedByFit}-moved{m_endedByMotion}/blocks{m_blocksReduced}in{m_blockReductions}{((Optical is not null) ? (m_opticalColor ? "/optical-color" : "/optical") : string.Empty)}{(m_waits ? "/memory-waits" : string.Empty)}");
 
         public void Dispose() {
             ReleaseLayers();

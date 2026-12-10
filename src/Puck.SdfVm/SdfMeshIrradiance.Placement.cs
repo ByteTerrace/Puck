@@ -68,10 +68,10 @@ public sealed partial class SdfMeshIrradiance {
         } catch {
             if (trace is not null) {
                 for (var i = 0; i < count; i++) {
-                    if (fresh[i] != NoGpuHits) { m_hitSlots.Free(start: fresh[i]); }
-                    if (trialSlots[i] != NoGpuHits) { m_hitSlots.Free(start: trialSlots[i]); }
+                    if (fresh[i] != NoGpuHits) { m_hitSlots.Free(slot: (int)fresh[i]); }
+                    if (trialSlots[i] != NoGpuHits) { m_hitSlots.Free(slot: (int)trialSlots[i]); }
                 }
-                foreach (var slot in roundSlots) { m_hitSlots.Free(start: slot); }
+                foreach (var slot in roundSlots) { m_hitSlots.Free(slot: (int)slot); }
                 Array.Fill(fresh, NoGpuHits, 0, count);
             }
             throw;
@@ -85,7 +85,7 @@ public sealed partial class SdfMeshIrradiance {
             }
             // A probe valid after a trial keeps its trial's slot; any other keeps its first trace's.
             if (trialSlots[i] != NoGpuHits) {
-                m_hitSlots.Free(start: fresh[i]);
+                m_hitSlots.Free(slot: (int)fresh[i]);
                 fresh[i] = trialSlots[i];
             }
             result[i] = new ProbeData(Geometry: geometry, HitsBlock: block.Index, HitIndex: i, Inside: inside[i], Invalid: !valid[i], Offset: offsets[i],
@@ -107,7 +107,7 @@ public sealed partial class SdfMeshIrradiance {
                 trialOffsets.Clear();
                 // Each round's trials hold cache slots until it lands, so a round takes no more than the cache has free, and
                 // at least one, whose slot AllocateGpuHits finds by trimming as any trace's.
-                var room = (trace is null) ? int.MaxValue : (int)Math.Clamp(value: m_hitSlots.FreeCount, min: 1UL, max: (ulong)int.MaxValue);
+                var room = (trace is null) ? int.MaxValue : Math.Max(val1: m_hitSlots.FreeCount, val2: 1);
                 for (var i = 0; i < count; i++) {
                     if (!pending[i] || valid[i]) { continue; }
                     for (var taken = 0; (taken < trials) && (trialProbes.Count < room) && (next[i] < Candidates.Length); next[i]++) {
@@ -193,7 +193,7 @@ public sealed partial class SdfMeshIrradiance {
                         continue;
                     }
                 }
-                m_hitSlots.Free(start: roundSlots[j]);
+                m_hitSlots.Free(slot: (int)roundSlots[j]);
             }
             roundSlots.Clear();
         }
