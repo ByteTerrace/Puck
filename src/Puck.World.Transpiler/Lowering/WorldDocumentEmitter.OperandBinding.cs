@@ -512,8 +512,11 @@ public static partial class WorldDocumentEmitter {
             if (name.Quoted) {
                 return form == DocumentValueForm.Expression && !Syntax.IsBareName(name.Name) ? LocalRead(name) : name;
             }
+            // A rule local read as a value or as a key is the local's read either way, so `key: card` and `[card]`
+            // over a local `card` both name the `$local:` key, as a computed key over it does (ComputedKey). Only
+            // a name position reads the bare name, which names a row and never a local.
             if (IsRuntimeName(name: name.Name) || name.Name.StartsWith('$')) {
-                return form == DocumentValueForm.Expression ? LocalRead(name) : name;
+                return form == DocumentValueForm.Name ? name : LocalRead(name);
             }
             if (form != DocumentValueForm.Name && BoundLocalArgument(name: name.Name, scope: scope) is { } argument) {
                 return Grouped(argument);
