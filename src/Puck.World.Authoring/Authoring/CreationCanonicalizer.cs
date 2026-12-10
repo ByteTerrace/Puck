@@ -2938,8 +2938,11 @@ public static partial class CreationCanonicalizer {
             lookup: lookup
         );
 
+        // The palette is judged with its named colours resolved, as the engine reads it; a name it does not declare is
+        // refused by name.
+        CreationColors.Validate(document: document, errors: errors);
         ValidatePalette(
-            palette: (document.Palette ?? []),
+            palette: (CreationColors.Resolve(document: document).Palette ?? []),
             shapes: (document.Shapes ?? []),
             errors: errors
         );

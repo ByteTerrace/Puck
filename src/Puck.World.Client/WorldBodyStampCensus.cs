@@ -166,8 +166,9 @@ public sealed class WorldBodyStampCensus {
         return new WorldCreationInstances.BodyStamp(BodyIndex: index, Creation: creation, Scale: scale * liveScale, Look: look);
     }
     // The creation a body's delivered cases pick for a look with attachment choices: its composition when it is ready,
-    // else the creation the body wore over the same base while a worker composes the new one, else null (an arriving
-    // body is drawn once its first composition is ready). A composition a worker failed draws the base alone.
+    // else the creation the body wore over the same base while a worker composes the new one, else the base for a body
+    // that wore another look's creation (a body switching looks never vanishes), else null (an arriving body is drawn
+    // once its first composition is ready). A composition a worker failed draws the base alone.
     private WorldPrototype? Compose(int index, WorldLookAttachmentPlan plan, IWorldStampSource source, WorldLook look) {
         Span<int> cases = stackalloc int[plan.Choices.Count];
 
@@ -181,7 +182,7 @@ public sealed class WorldBodyStampCensus {
             return creation;
         }
 
-        return ((m_worn[index] is { } worn) && Composes(basis: plan.Basis, worn: worn)) ? worn : null;
+        return ((m_worn[index] is { } worn) ? (Composes(basis: plan.Basis, worn: worn) ? worn : plan.Basis) : null);
     }
 
     /// <summary>Refreshes the census from a source's active entities. Called at each rebuild.</summary>

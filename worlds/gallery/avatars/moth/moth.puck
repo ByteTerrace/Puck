@@ -7,13 +7,16 @@
 //
 // `moth.style` swaps her look live for playtesting: each painted slot (the plates, the undersuit, her skin, hair and
 // fittings) shades plain or with the standard's cel look by the mothStyle row, which changes only those materials'
-// style rows and programs and bakes nothing. She boots Cel, the debug world's treatment.
+// style rows and programs and bakes nothing. She boots Cel, the debug world's treatment. Her `suitColourway` register
+// recolours whichever suit she wears at runtime (colourways.puck): `body.register suitColourway 2` puts her in bone and
+// teal, and 0 back in the colourway each suit was built in; it too bakes nothing.
 import "../../../standard/inputs"
 import "../../../standard/rig"
 import "../../../standard/equipment/power-suit/chassis" { powerSuitCurves }
 import "../../../standard/form-transition"
 import "body"
 import "suits"
+import "colourways" { mothColourwayChoice }
 import "../../../standard/menu"
 import "../../../standard/companion-roster"
 import "../../companion-roster"
@@ -73,6 +76,7 @@ looks [
     scale: 1
     source: creation(prototypeId: moth)
     transition: formPieces()
+    attachments [mothColourwayChoice("moth")]
   }
   {
     motion {
@@ -86,6 +90,7 @@ looks [
     name: "moth-scout"
     scale: 1
     source: creation(prototypeId: `moth-scout`)
+    attachments [mothColourwayChoice("moth-scout")]
     transition {
       arrive: formMaterialize()
       leave: formDissolve()
@@ -113,6 +118,7 @@ looks [
     scale: 1
     source: creation(prototypeId: `moth-bell`)
     transition: formPieces()
+    attachments [mothColourwayChoice("moth-bell")]
   }
   {
     motion {
@@ -273,6 +279,12 @@ rule "blink-open" {
 state {
   enums [
     { name: "MothStyle", members ["Plain", "Cel"] }
+  ]
+
+  // The colourway she wears her suit in (colourways.puck): 0 the one each suit was built in, 1 lavender and ivory, 2 bone
+  // and teal. Each suit look's colourway choice reads it, so a write recolours her suit at runtime and bakes nothing.
+  body [
+    { name: "suitColourway", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1, 2] } }
   ]
 
   world {

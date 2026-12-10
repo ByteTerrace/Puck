@@ -54,8 +54,9 @@ public static partial class WorldDefinitionValidator {
     // A look's attachment choices, proven at compile time so no register write can compose a creation the engine
     // refuses: each case is an attachment of the look's creation, which composes onto it alone (its row's validation);
     // the choices' names are unique and each reads a declared state.body counter; what different choices attach (and the
-    // base) is disjoint in shape names, shape ids, bake groups, driver names, frame names and the palette slots they
-    // define, while the cases of one choice, being exclusive, may share them; and every combination's worst case stays
+    // base) is disjoint in shape names, shape ids, bake groups, driver names, frame names, the palette slots they define and
+    // the named colours they redefine, while the cases of one choice, being exclusive, may share them; and every
+    // combination's worst case stays
     // within a palette slot's paints and a creation's volumes.
     private static void ValidateLookAttachments(WorldDefinition definition, WorldLook look, WorldPrototype? basis, string path, List<string> errors) {
         if (look.Attachments is not { } choices) {
@@ -79,6 +80,8 @@ public static partial class WorldDefinitionValidator {
         // What the base and each earlier choice hold, by kind, each value with the owner that holds it.
         var held = new Dictionary<(string Kind, string Value), string>();
         var defined = new Dictionary<int, string>();
+        // The named colours each choice redefines, by the choice that does.
+        var recoloured = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
         var palette = (baseDocument.Palette ?? []);
         var worstPaints = new int[palette.Count];
         var worstVolumes = (baseDocument.Volumes?.Count ?? 0);
@@ -165,6 +168,13 @@ public static partial class WorldDefinitionValidator {
                         worstPaints[entry.Slot] = Math.Max(val1: worstPaints[entry.Slot], val2: (define.Paints?.Count ?? 0));
                     }
                     paints[entry.Slot] = Math.Max(val1: paints[entry.Slot], val2: (entry.Paints?.Count ?? 0));
+                }
+                foreach (var color in (document.Colors ?? [])) {
+                    if (color is null) { continue; }
+                    if (recoloured.TryGetValue(key: color.Name, value: out var recolourer) && !string.Equals(a: recolourer, b: owner, comparisonType: StringComparison.Ordinal)) {
+                        errors.Add(item: $"{casePath} attachment '{attachment.Id}' redefines colour '{color.Name}', which {recolourer} redefines too; one choice redefines a colour.");
+                    }
+                    recoloured[color.Name] = owner;
                 }
                 volumes = Math.Max(val1: volumes, val2: (document.Volumes?.Count ?? 0));
             }

@@ -341,8 +341,16 @@ rides the base's shapes, in the same sense as a placement's `attach` rides a bod
   `paletteAttach` entries change them: `{ slot, paints [ … ] }` draws its paints
   over the slot's own, and `{ slot, define { … } }` replaces the slot's values
   while it is attached. Only a slot the base marks `open: true` may be defined;
-  the base's own values draw while nothing defines it. A colour-only attachment
-  is one that defines slots and adds no shapes.
+  the base's own values draw while nothing defines it.
+- Its `colors` replace the base's named colours of the same names. A creation
+  declares named colours as `colors [ { name, color } ]`, and any colour field
+  of its palette (a slot's colour, fill and bleed, glass scatter, flow and
+  weathering surfaces, inset stops, and each paint's colour and tone) written
+  `@<name>` takes the named colour (`CreationColors`). A colour-only attachment,
+  which carries colours and no shapes, therefore recolours every slot and paint
+  that names them: a colourway is one choice of such attachments. A colour an
+  attachment redefines must be one its base declares, and two choices never
+  redefine the same colour.
 - It is never placed or worn on its own, and it is validated composed onto its
   base, so a parent or driver living in the base resolves. Its hash is its own
   document's, so one attachment has one identity in every composition.

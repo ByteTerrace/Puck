@@ -843,12 +843,19 @@ public static partial class WorldDefinitionValidator {
 
             var palette = (creation.Document.Palette ?? []);
 
+            // A slot naming one of the creation's colours takes that colour, which the canonicalizer finds declared; the
+            // colour itself binds against this world as a slot's own does.
             for (var slot = 0; (slot < palette.Count); slot++) {
-                if (!IsColor(
+                if (!CreationColors.IsReference(value: palette[slot].Color) && !IsColor(
                     definition: definition,
                     value: palette[slot].Color
                 )) {
                     errors.Add(item: $"{documentPath}.palette[{slot}].color {WorldColor.Grammar}.");
+                }
+            }
+            for (var named = 0; (named < (creation.Document.Colors?.Count ?? 0)); named++) {
+                if ((creation.Document.Colors![named] is { } color) && !IsColor(definition: definition, value: color.Color)) {
+                    errors.Add(item: $"{documentPath}.colors[{named}].color {WorldColor.Grammar}.");
                 }
             }
 
@@ -886,7 +893,7 @@ public static partial class WorldDefinitionValidator {
 
                 var entryPath = $"{documentPath}.paletteAttach[{entry}]";
 
-                if ((attach.Define is { } define) && !IsColor(definition: definition, value: define.Color)) {
+                if ((attach.Define is { } define) && !CreationColors.IsReference(value: define.Color) && !IsColor(definition: definition, value: define.Color)) {
                     errors.Add(item: $"{entryPath}.define.color {WorldColor.Grammar}.");
                 }
                 ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Define?.Paints, path: $"{entryPath}.define");

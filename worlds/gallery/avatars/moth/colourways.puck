@@ -1,0 +1,25 @@
+// The colourways the Moth wears her power suits in at runtime: the standard's colourways
+// (../../../standard/equipment/power-suit/colourways.puck), each a value of her `suitColourway` register (moth.puck).
+// suits.puck emits each one over each suit as an attachment of colours alone (`powerSuitColourway`), and moth.puck's suit
+// looks wear it through their colourway choice; the register at 0 wears the colourway each suit was built in. A library:
+// it hands its importers values and emits no document.
+import "../../../standard/equipment/power-suit/colourways"
+import "../../../standard/equipment/power-suit/power-suit" { suitColourwayChoice }
+
+// Each colourway, the register value that wears it, and the name its attachment rows carry.
+let mothColourways = [
+  { value: 1, name: "lavender", colourway: lavenderIvoryColourway }
+  { value: 2, name: "bone-teal", colourway: boneTealColourway }
+]
+
+// The suits a colourway is worn over (suits.puck's `powerSuit` ids).
+let mothSuitIds = ["moth", "moth-scout", "moth-bell"]
+
+// The id of the attachment wearing `worn` over `suit`.
+function mothSuitColourwayId(suit, worn) = $"{suit}-{worn.name}"
+
+// A suit look's colourway choice: each of her colourways, worn over the suit `suit`.
+function mothColourwayChoice(suit) = suitColourwayChoice(
+  "suitColourway",
+  map(mothColourways, worn => { value: worn.value, prototypeId: mothSuitColourwayId(suit, worn) })
+)

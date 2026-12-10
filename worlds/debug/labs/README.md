@@ -663,7 +663,9 @@ palette slot 1, which it leaves open. Two choices dress it:
 | `attachArm` | 1 | A blaster on the right forearm, a blue flow volume streaming forward from its muzzle |
 | `attachArm` | 2 | A shield on the left forearm, wobbling on a driver of its own |
 | `attachHelm` | 1 | A visor over the eyes that defines slot 1, so the eyes glow cyan |
-| `attachHelm` | 2 | A crest over the head and a red stripe painted down the torso |
+| `attachHelm` | 2 | A crest over the head and a stripe, in the accent colour, painted down the torso |
+| `attachColour` | 1 | Sand and teal: colours alone, redefining the figure's body, trim and accent colours |
+| `attachColour` | 2 | Slate and gold |
 
 `body.register attachArm 1 placement:attach-figure` dresses the figure and `0`
 takes a choice off; any body verb addresses the figure as
@@ -671,7 +673,9 @@ takes a choice off; any body verb addresses the figure as
 the choices. Judge on a settled scene: each attachment rides its bone through
 the arm's swing, the figure keeps drawing what it wore until the new
 composition's meshes land (no blank frame), the visor's glow reaches the base's
-eyes, and switching back to a combination worn before bakes nothing new.
+eyes, a colour choice recolours the body, the limbs, the crest and its stripe
+together and bakes nothing, and switching back to a combination worn before
+bakes nothing new.
 
 Places: `hero` on the floor and `figure` just before the figure.
 

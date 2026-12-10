@@ -472,7 +472,11 @@ Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHea
 
 ## equipment/power-suit/colourways.puck
 
-Values: `lavenderIvoryColourway`, `boneTealColourway`.
+| Declaration | What it does |
+|---|---|
+| `suitColours(colourway)` | A colourway as a creation's named colours, one a role. |
+
+Values: `suitColourRoles`, `suitColourRefs`, `lavenderIvoryColourway`, `boneTealColourway`.
 
 ## equipment/power-suit/items/back/bell.puck
 
@@ -560,6 +564,8 @@ Values: `roundNozzles`, `roundNozzlesPlumes`.
 | Declaration | What it does |
 |---|---|
 | `powerSuit(id, set, colourway, wearer)` | One creation prototype named 'id', wearing 'set' in 'colourway' over 'wearer' (chassis.puck's header holds the wearer's members). |
+| `powerSuitColourway(id, suit, colourway)` | One attachment prototype named 'id': 'colourway' worn over the suit 'suit' (a 'powerSuit' id) at runtime. |
+| `suitColourwayChoice(bodyState, cases)` | A suit look's colourway choice: the register 'bodyState' names picks one of 'cases' ('{ value, prototypeId }', each a 'powerSuitColourway' of the look's suit); a value no case names wears the colourway the suit was built in. |
 
 ## equipment/power-suit/sets.puck
 

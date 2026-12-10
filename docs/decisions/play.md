@@ -888,7 +888,10 @@ The owner's rulings, made ahead of the character creator and the first power-sui
   each slot has equipped, the choices on the power suit's look, the avatar's export and the character creator's rows.
   Nothing in the engine or the standard names a particular slot. An item may cover several slots, so splitting a slot
   later leaves existing items working until they are sculpted again.
-- **Equipment composes at runtime**, never as one baked prototype per combination.
+- **Equipment composes at runtime**, never as one baked prototype per combination. A colourway does too: a suit's
+  palette and its items' paints name colour roles (`@primary`, `@primarySeam`), the suit declares the colourway it is
+  built in as its named colours, and another colourway is an attachment of colours alone, so a colourway switch recolours
+  every plate and paint and bakes nothing.
 - **The equipment kit lives in the standard** (`worlds/standard/`). A character such as the Moth owns sets from it.
 - **The engine stays generic.** Equipment is the standard's vocabulary, built on the engine's creation attachments: a
   look builds its creation from a base creation plus attachments, each chosen per body by a body register's value, and

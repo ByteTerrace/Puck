@@ -335,7 +335,8 @@ public sealed class CreationRig {
     }
 
     /// <summary>Gets the creation as every renderer, collider and anchor reads it: the compiled document with every
-    /// shape's swings and slides and the creation's clips removed, because the rig plays them.</summary>
+    /// shape's swings and slides and the creation's clips removed, because the rig plays them, and every named colour
+    /// its palette writes resolved (<see cref="CreationColors.Resolve"/>).</summary>
     public CreationDocument Document { get; }
     /// <summary>Gets the creation's drivers, in declaration order.</summary>
     public IReadOnlyList<CreationRigDriver> Drivers { get; }
@@ -515,6 +516,9 @@ public sealed class CreationRig {
         if (document.Lowered) {
             throw new ArgumentException(message: "This document is a rig's lowered document and carries no motion; read the rig it came from (CreationRig.Document's owner, such as WorldPrototype.Rig).", paramName: nameof(document));
         }
+
+        // The engine reads literal colours: a palette colour naming one of the creation's colours takes it here.
+        document = CreationColors.Resolve(document: document);
 
         var shapes = (document.Shapes ?? []);
         var parents = new int[shapes.Count];

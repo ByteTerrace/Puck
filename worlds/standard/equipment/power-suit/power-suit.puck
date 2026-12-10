@@ -1,7 +1,9 @@
 // The power suit's assembler: `powerSuit` composes an equipment set (sets.puck) in a colourway (colourways.puck) on the
 // chassis (chassis.puck, chassis-shapes.puck) over a wearer into one creation prototype. Every set shares the chassis's
 // rig, bake groups, 32-slot palette map, IK effectors and worn screens, and every item declares the armour pieces a form
-// change sheds layer by layer and a body's armour damage takes off one by one.
+// change sheds layer by layer and a body's armour damage takes off one by one. The palette and the items' paints name the
+// colourway's roles, and the suit declares its colourway as its named colours, so `powerSuitColourway` makes another
+// colourway an attachment of colours alone, which a look's `suitColourwayChoice` wears at runtime.
 //
 // An item is a self-contained unit (items/<slot>/): it rides the chassis's bones by name, owns its shape ids and bake
 // groups, adds paints by palette role, and declares itself as a record of its slot, its shapes template, its paints and
@@ -36,13 +38,14 @@ template powerSuit(id, set, colourway, wearer) {
           restRate: 10
         }
         frames: wearer.frames
+        colors: suitColours(colourway)
         palette: buildSuitPalette(
-          colourway,
+          suitColourRefs,
           wearer,
           mergeSuitPaints(
             map(
               equipmentSlots,
-              slot => let item = set[slot.name] in (item == null) ? suitNoPaints : item.paints(colourway)
+              slot => let item = set[slot.name] in (item == null) ? suitNoPaints : item.paints(suitColourRefs)
             )
           )
         )
@@ -63,3 +66,23 @@ template powerSuit(id, set, colourway, wearer) {
     }
   }
 }
+
+// One attachment prototype named `id`: `colourway` worn over the suit `suit` (a `powerSuit` id) at runtime. It carries
+// the colourway's colours alone, which replace the ones the suit was built in, so every plate and paint naming a role
+// takes it and no shape bakes again.
+template powerSuitColourway(id, suit, colourway) {
+  prototypes {
+    prototype $"{id}" {
+      attachesTo: $"{suit}"
+      document {
+        schema: "puck.creation.v2"
+        name: $"{id}"
+        colors: suitColours(colourway)
+      }
+    }
+  }
+}
+
+// A suit look's colourway choice: the register `bodyState` names picks one of `cases` (`{ value, prototypeId }`, each a
+// `powerSuitColourway` of the look's suit); a value no case names wears the colourway the suit was built in.
+function suitColourwayChoice(bodyState, cases) = { name: "colourway", bodyState: bodyState, cases: cases }

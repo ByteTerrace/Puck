@@ -1,7 +1,26 @@
-// The power suit's colourways: the plates' colours, by the roles the items paint in. An equipment item reads a role's
-// colour and its seam, so one set wears any colourway. Every colourway names `primary` and `secondary` (the two plate
-// colours, whatever their hue, and their seams), `accent` (the accent slot's colour and its seam) and `brass` (the rivets
-// and trim). A library: it hands its importers values and emits no document.
+// The power suit's colourways: the plates' colours, by the roles the items paint in. Every colourway names `primary` and
+// `secondary` (the two plate colours, whatever their hue, and their seams), `accent` (the accent slot's colour and its
+// seam) and `brass` (the rivets and trim). A suit's palette and its items' paints never read a colourway's literals: they
+// name its roles (`suitColourRefs`, `@<role>`), and a suit declares the colourway it is built in as its named colours
+// (`suitColours`), so a colourway worn at runtime is an attachment of colours alone (power-suit.puck's
+// `powerSuitColourway`). A library: it hands its importers values and emits no document.
+
+// The roles every colourway names.
+let suitColourRoles = ["primary", "primarySeam", "secondary", "secondarySeam", "accent", "accentSeam", "brass"]
+
+// The roles as the named colours a suit's palette and its items' paints read, in a colourway's place.
+let suitColourRefs = {
+  primary: "@primary"
+  primarySeam: "@primarySeam"
+  secondary: "@secondary"
+  secondarySeam: "@secondarySeam"
+  accent: "@accent"
+  accentSeam: "@accentSeam"
+  brass: "@brass"
+}
+
+// A colourway as a creation's named colours, one a role.
+function suitColours(colourway) = map(suitColourRoles, role => { name: role, color: colourway[role] })
 
 // Satin plum-lavender primary plates over warm rosy sand-bisque secondary plates, muted dusty sage accents and rich
 // amber-gold trim.

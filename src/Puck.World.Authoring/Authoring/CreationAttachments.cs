@@ -25,7 +25,9 @@ public sealed record PaletteAttachDocument(
 /// carries shapes, drivers, volumes and frames, which append after the base's and after those of every earlier
 /// attachment, and its shapes may parent to the base's shapes by name and name the base's drivers; it carries no
 /// palette of its own, since its shapes name the base's slots, and changes those slots through
-/// <see cref="CreationDocument.PaletteAttach"/>. Nothing is moved, renamed or re-posed: an attachment's shapes keep their
+/// <see cref="CreationDocument.PaletteAttach"/>, and its <see cref="CreationDocument.Colors"/> replace the base's named
+/// colours of the same names (<see cref="CreationColors"/>), so an attachment of colours alone recolours every surface and
+/// paint that names them. Nothing is moved, renamed or re-posed: an attachment's shapes keep their
 /// authored poses and parents. Each attachment shape that hangs from a base shape, or from the root, owns a slot that
 /// follows its parent exactly (<see cref="CreationRigWriters.Attached"/>, through
 /// <see cref="CreationDocument.AttachmentStarts"/>), so what an attachment adds never joins a base bone's bake group: a
@@ -34,12 +36,13 @@ public sealed record PaletteAttachDocument(
 /// </remarks>
 public static class CreationAttachments {
     /// <summary>The members an attachment may carry, by their document names.</summary>
-    public static IReadOnlyList<string> Members { get; } = ["schema", "name", "shapes", "drivers", "volumes", "frames", "paletteAttach"];
+    public static IReadOnlyList<string> Members { get; } = ["schema", "name", "shapes", "drivers", "volumes", "frames", "paletteAttach", "colors"];
 
     /// <summary>Returns the creation <paramref name="basis"/> composes into with <paramref name="attachments"/>, in
     /// order: their shapes, drivers, volumes and frames appended after the base's, each attachment's palette
-    /// definitions applied, then their paints appended slot by slot in order. A slot an entry names past the base's
-    /// palette is skipped; the validator refuses one.</summary>
+    /// definitions applied, then their paints appended slot by slot in order, and their named colours replacing the
+    /// base's of the same names. A slot an entry names past the base's palette, or a colour the base does not name, is
+    /// skipped; the validator refuses one.</summary>
     /// <param name="basis">The base creation, as authored (not a rig's lowered document).</param>
     /// <param name="attachments">The attachments in choice order; a <see langword="null"/> entry attaches nothing.</param>
     /// <returns><paramref name="basis"/> itself when nothing attaches, else the composed document, which shares every
@@ -66,7 +69,28 @@ public static class CreationAttachments {
             Volumes = Append(attachments: attachments, basis: basis.Volumes, member: static document => document.Volumes),
             Frames = Append(attachments: attachments, basis: basis.Frames, member: static document => document.Frames),
             PaletteAttach = null,
+            Colors = ComposeColors(basis: basis.Colors, attachments: attachments),
         });
+    }
+    // The base's named colours with each attachment's of the same names in their place, in order.
+    private static IReadOnlyList<CreationColorDocument>? ComposeColors(IReadOnlyList<CreationColorDocument>? basis, ReadOnlySpan<CreationDocument?> attachments) {
+        if (basis is not { Count: > 0 }) { return basis; }
+
+        CreationColorDocument[]? colors = null;
+
+        foreach (var attachment in attachments) {
+            foreach (var color in (attachment?.Colors ?? [])) {
+                if (color is null) { continue; }
+                for (var index = 0; (index < basis.Count); index++) {
+                    if (string.Equals(a: basis[index]?.Name, b: color.Name, comparisonType: StringComparison.Ordinal)) {
+                        colors ??= [.. basis];
+                        colors[index] = color;
+                    }
+                }
+            }
+        }
+
+        return (colors ?? basis);
     }
 
     // One member list: the base's, then each attachment's, reusing the base's list when nothing appends.

@@ -48,6 +48,16 @@ public static partial class CreationCanonicalizer {
             }
         }
 
+        // An attachment's colours redefine its base's: one the base does not name recolours nothing.
+        var named = new HashSet<string>(collection: (onto.Colors ?? []).Where(predicate: static color => (color is not null)).Select(selector: static color => color.Name), comparer: StringComparer.Ordinal);
+        var colors = (document.Colors ?? []);
+
+        for (var index = 0; (index < colors.Count); index++) {
+            if ((colors[index] is { } color) && !named.Contains(item: color.Name)) {
+                errors.Add(item: new(Message: $"redefines colour '{color.Name}', which its base's colors do not name; an attachment's colours replace its base's.", Path: $"colors[{index}].name"));
+            }
+        }
+
         var known = new HashSet<(string Path, string Message)>();
 
         foreach (var error in ValidateAlone(document: onto)) { _ = known.Add(item: (error.Path, error.Message)); }

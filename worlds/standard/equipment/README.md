@@ -23,7 +23,8 @@ wearer's head, passed by its name: `head: mothSuitHead`), `frames`, `palette`, `
 1. Write `power-suit/items/<slot>/<name>.puck`, a pure library importing `../../chassis` and `../../chassis-shapes`.
    Name it for what it is. Its header says the slot, its shape ids and its bake groups.
 2. Declare `<name>Paints(colourway)`, which returns `suitNoPaints with { <role> [...] }` for the palette roles the item
-   paints, and `<name>Shapes(...)`, a template that emits the shapes riding the chassis's bones by name. A head item's
+   paints (its `colourway` holds the colour roles as references, `colourway.primarySeam` being `@primarySeam`, never a
+   colourway's literals), and `<name>Shapes(...)`, a template that emits the shapes riding the chassis's bones by name. A head item's
    template takes `wearerHead` and passes it on to `suitHood`; a legs item's takes `hasHeelJets`. A volume the item
    fires (an exhaust or plume) is a `let`.
 3. Choose shape ids and bake groups that no chassis shape and no item of another slot uses. Items of one slot are never
@@ -41,8 +42,11 @@ gives a suit with no back item and no heel plumes).
 ## Add a colourway
 
 Write an object in `power-suit/colourways.puck` with the keys `primary`, `primarySeam`, `secondary`, `secondarySeam`,
-`accent`, `accentSeam` and `brass`, the colours the items read by role. `primary` and `secondary` are the two plate
-colours whatever their hues.
+`accent`, `accentSeam` and `brass` (`suitColourRoles`). `primary` and `secondary` are the two plate colours whatever
+their hues. An item's paints and the suit's palette never read these literals: `powerSuit` hands them the roles
+(`suitColourRefs`, `@primary` and so on) and declares the colourway the suit is built in as its named colours, so
+`powerSuitColourway(id, suit, colourway)` makes any colourway an attachment of colours alone, and a look wears it at
+runtime through `suitColourwayChoice(register, cases)`. Switching it recolours the plates and paints and bakes nothing.
 
 ## Wear it
 

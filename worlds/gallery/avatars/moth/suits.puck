@@ -10,13 +10,17 @@ import "../../../standard/equipment/power-suit/chassis" { suitStyles }
 import "../../../standard/equipment/power-suit/colourways"
 import "../../../standard/equipment/power-suit/power-suit"
 import "../../../standard/equipment/power-suit/sets"
+import "colourways" { mothColourways, mothSuitIds, mothSuitColourwayId }
 import "../../companion-roster"
 import "head"
 import "contract"
 
-// What an importer binds: the creations its looks wear.
+// What an importer binds: the creations its looks wear, and each colourway worn over them.
 exports {
-  reads [moth, $"moth-scout", $"moth-bell"]
+  reads: concat(
+    [moth, $"moth-scout", $"moth-bell"],
+    flatMap(mothSuitIds, suit => map(mothColourways, worn => mothSuitColourwayId(suit, worn)))
+  )
 }
 
 // Where her face stands in a power suit, and its scale: the head's pivot lands at `mothSuitHeadAt`, scaled by
@@ -90,3 +94,10 @@ powerSuit(id: "moth-scout", set: sweptWingSet with { back: null }, colourway: bo
 // Her bell suit: the bell set, a round helmet with ear cups and lit cheek guards, stepped chest plates, lavender thigh
 // plates and round heel nozzles under one central bell pack.
 powerSuit(id: "moth-bell", set: bellSet, colourway: lavenderIvoryColourway, wearer: mothWearer)
+
+// Each colourway she wears any suit in at runtime (colourways.puck), over each suit.
+for suit in mothSuitIds {
+  for worn in mothColourways {
+    powerSuitColourway(id: mothSuitColourwayId(suit, worn), suit: suit, colourway: worn.colourway)
+  }
+}

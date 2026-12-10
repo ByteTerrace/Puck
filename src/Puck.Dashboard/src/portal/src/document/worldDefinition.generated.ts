@@ -1621,6 +1621,17 @@ export type CreationClipTurnDocument = {
   angle: number;
 };
 
+export type CreationColorDocument = {
+  /**
+   * The name a colour field writes as @<name>: letters, digits, - and _.
+   */
+  name: string;
+  /**
+   * The colour: #RRGGBB or a state.<row>[.<key>] binding.
+   */
+  color: string;
+};
+
 export type CreationContact = "Drawn" | "Shapes";
 
 export type CreationDocument = {
@@ -1700,6 +1711,10 @@ export type CreationDocument = {
    * What this creation does to the palette slots of the creation it attaches to (null = nothing): each entry defines a slot its base leaves open or adds paints to one (see PaletteAttachDocument). Only an attachment carries it (CreationAttachments); an attachment carries no palette of its own, since its shapes name its base's slots.
    */
   paletteAttach?: (PaletteAttachDocument | null)[] | null;
+  /**
+   * The creation's named colours (null = none), each a name and a colour (see CreationColorDocument). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or paint tone written @<name> takes the named colour when the creation is normalized (CreationColors). An attachment's colours replace its base's colours of the same names, so an attachment that carries only colours recolours every surface and paint naming them.
+   */
+  colors?: (CreationColorDocument | null)[] | null;
   [k: string]: unknown;
 };
 

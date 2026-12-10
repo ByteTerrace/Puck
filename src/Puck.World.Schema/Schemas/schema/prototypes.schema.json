@@ -1963,6 +1963,37 @@
               "title": "PaletteAttachDocument"
             },
             "default": null
+          },
+          "colors": {
+            "description": "The creation\u0027s named colours (null = none), each a name and a colour (see CreationColorDocument). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or paint tone written @\u003Cname\u003E takes the named colour when the creation is normalized (CreationColors). An attachment\u0027s colours replace its base\u0027s colours of the same names, so an attachment that carries only colours recolours every surface and paint naming them.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "One named colour of a creation (Colors).",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "name": {
+                  "description": "The name a colour field writes as @\u003Cname\u003E: letters, digits, - and _.",
+                  "type": "string"
+                },
+                "color": {
+                  "description": "The colour: #RRGGBB or a state.\u003Crow\u003E[.\u003Ckey\u003E] binding.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "color"
+              ],
+              "additionalProperties": false,
+              "title": "CreationColorDocument"
+            },
+            "default": null
           }
         },
         "additionalProperties": false,

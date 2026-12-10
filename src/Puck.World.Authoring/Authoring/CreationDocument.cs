@@ -797,6 +797,11 @@ public sealed record CreationFlowBendDocument(int Slot, float Height, float Dist
 /// nothing): each entry defines a slot its base leaves open or adds paints to one (see
 /// <see cref="PaletteAttachDocument"/>). Only an attachment carries it (<see cref="CreationAttachments"/>); an
 /// attachment carries no palette of its own, since its shapes name its base's slots.</param>
+/// <param name="Colors">The creation's named colours (null = none), each a name and a colour (see
+/// <see cref="CreationColorDocument"/>). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or
+/// paint tone written <c>@&lt;name&gt;</c> takes the named colour when the creation is normalized
+/// (<see cref="CreationColors"/>). An attachment's colours replace its base's colours of the same names, so an
+/// attachment that carries only colours recolours every surface and paint naming them.</param>
 public sealed record CreationDocument(
     string? Schema,
     DocumentIdentifier? Name,
@@ -822,7 +827,8 @@ public sealed record CreationDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationClipDocument>? Clips = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CreationContact? Contact = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? SizeAbout = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PaletteAttachDocument>? PaletteAttach = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PaletteAttachDocument>? PaletteAttach = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationColorDocument>? Colors = null
 ) {
     /// <summary>Returns the creation-space point <see cref="SizeBy"/> scales about: <see cref="SizeAbout"/>'s literal
     /// point, or the origin when it names none.</summary>

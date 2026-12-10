@@ -701,6 +701,11 @@ public sealed class WorldPresentationManifest {
                     AddPaints(paints: attach.Paints);
 
                     return true;
+                case CreationColorDocument named:
+                    // A named colour bound to state reads as the palette fields naming it do.
+                    AddColor(token: named.Color);
+
+                    return false;
                 case PaletteRadialStopDocument stop:
                     AddColor(token: stop.Color);
 
