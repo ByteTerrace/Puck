@@ -531,7 +531,9 @@ With dynamic resolution on (`world.render-scale [view] auto`), one policy,
 view's floor and its render-scale ceiling. Every view owns its own controller,
 with its own history and a load source that reads only that view's submissions;
 `auto` without a view applies to the world's own player views (`world`,
-`world$2` on), and a camera or session view adapts only when a lever names it.
+`world$2` on). A camera or session view runs a controller of its own only when
+a lever names it; otherwise it follows the frame's, rendering the share of its
+ceiling the world's own view renders of its own, down to its own floor.
 `world.render-scale [view] pin <scale>` holds a view's grid instead, as a
 session pin that no load moves and that enters neither a save nor a replay;
 `auto` releases it, and the policy resumes from the pinned grid within one step.

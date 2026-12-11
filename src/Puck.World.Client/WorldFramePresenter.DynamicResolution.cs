@@ -78,6 +78,21 @@ public sealed partial class WorldFramePresenter {
                 budget);
         } else {
             state.Controller.Reset();
+            // A view with no policy of its own follows the frame's: it renders the share of its ceiling the world's own
+            // view renders of its own, so a frame over its period sheds pixels in every view it draws, not only in the
+            // one that answers for it. The share is the latest the world's view chose, a frame old at most.
+            if ((name != WorldViewGraphs.WorldInstance) && m_settings.Enabled(view: WorldViewGraphs.WorldInstance)) {
+                var world = m_settings.Resolution(view: WorldViewGraphs.WorldInstance).Controller;
+                var worldCeiling = m_settings.Ceiling(view: WorldViewGraphs.WorldInstance);
+
+                if ((world.Scale > 0f) && (worldCeiling > 0f)) {
+                    scale = Math.Clamp(
+                        max: ceiling,
+                        min: Math.Min(val1: m_settings.Floor(view: name), val2: ceiling),
+                        value: (ceiling * (world.Scale / worldCeiling))
+                    );
+                }
+            }
         }
         return new WorldViewResolution(
             RenderScale: ceiling,
