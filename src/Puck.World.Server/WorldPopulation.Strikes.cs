@@ -419,14 +419,12 @@ public sealed partial class WorldPopulation {
     private (FixedVector3 Position, FixedQuaternion Orientation) StrikeStartPose(int index, WorldBody body) => ((m_strikeStarted[index] == m_strikeMark)
         ? (m_strikeStarts[index].Position, m_strikeStarts[index].Orientation)
         : (body.FixedPosition, body.FixedOrientation));
-    // How far a velocity carries over a tick of stepTicks engine ticks, each lane's exact quotient truncated toward zero.
+    // How far a velocity carries over a tick of stepTicks engine ticks, lane by lane (FixedTickConversion.ShareOfStep).
     private static FixedVector3 Travel(FixedVector3 velocity, ulong stepTicks) => new(
-        X: TravelLane(raw: velocity.X.Value, stepTicks: stepTicks),
-        Y: TravelLane(raw: velocity.Y.Value, stepTicks: stepTicks),
-        Z: TravelLane(raw: velocity.Z.Value, stepTicks: stepTicks)
+        X: FixedTickConversion.ShareOfStep(perSecond: velocity.X, stepTicks: stepTicks),
+        Y: FixedTickConversion.ShareOfStep(perSecond: velocity.Y, stepTicks: stepTicks),
+        Z: FixedTickConversion.ShareOfStep(perSecond: velocity.Z, stepTicks: stepTicks)
     );
-    private static FixedQ4816 TravelLane(long raw, ulong stepTicks) =>
-        FixedQ4816.FromRawBits(value: ((long)Int128.Clamp(value: ((((Int128)raw) * stepTicks) / FixedTickConversion.TicksPerSecond), min: long.MinValue, max: long.MaxValue)));
     // A displacement over a share of a tick as a velocity, each lane's exact quotient truncated toward zero.
     private static FixedVector3 PerSecond(FixedVector3 displacement, FixedQ4816 share, ulong stepTicks) {
         var duration = ((((Int128)share.Value) * stepTicks));
