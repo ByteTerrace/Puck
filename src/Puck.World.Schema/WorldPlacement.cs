@@ -156,11 +156,14 @@ public sealed partial record WorldPrototype(
     public string Hash => (HashRaw ?? CanonicalHash);
 
     /// <summary>Returns whether <paramref name="other"/> differs from this row only in what shading reads: its
-    /// palette's colours and materials, with the palette keeping its length and every slot its glass, so nothing a
-    /// simulation, a collider, a contact field or a bake's geometry reads differs.</summary>
+    /// palette's colours and materials, with the palette keeping its length and every slot its glass, and every paint
+    /// reading a placement's instance (<see cref="WorldPlacementInstances.ReadsInstance(Puck.World.Authoring.PalettePaintDocument)"/>)
+    /// as it was, so nothing a simulation, a collider, a contact field, a bake's geometry or a check of the placements
+    /// wearing the row reads differs.</summary>
     /// <remarks>Every member but the palette is compared by the bytes of its normalized form, motion included, with the
     /// mesh and identifier, so a row a field edit rebuilt from JSON compares equal to the one it replaced. A document the
-    /// normalizer refuses differs.</remarks>
+    /// normalizer refuses differs. A paint reading an instance binds where a placement shows the row at its instance,
+    /// which the placements partition judges, so a change to one is never the prototype's alone.</remarks>
     /// <param name="other">The replacement row.</param>
     /// <returns><see langword="true"/> when only shading differs.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="other"/> is <see langword="null"/>.</exception>
@@ -188,8 +191,36 @@ public sealed partial record WorldPrototype(
             }
         }
 
-        return true;
+        return (InstanceDigest(row: this) == InstanceDigest(row: other));
     }
+
+    // The digest of the paints of a row's palette that read a placement's instance, slot by slot, once per row; zero for
+    // a row with none, so two rows reading no instance compare equal without serializing anything.
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, UInt128[]> InstanceDigests = new();
+
+    private static UInt128 InstanceDigest(WorldPrototype row) => (!WorldPlacementInstances.ReadsInstance(creation: row)
+        ? UInt128.Zero
+        : InstanceDigests.GetValue(key: row, derive: static row => {
+            var info = Puck.World.Authoring.CreationJsonContext.Document.GetTypeInfo(type: typeof(Puck.World.Authoring.PalettePaintDocument))
+                ?? throw new InvalidOperationException(message: "the creation serializer describes no palette paint.");
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+
+            using (var writer = new Utf8JsonWriter(bufferWriter: buffer)) {
+                writer.WriteStartArray();
+                foreach (var entry in (row.Document.Palette ?? [])) {
+                    writer.WriteStartArray();
+                    foreach (var paint in (entry?.Paints ?? [])) {
+                        if ((paint is not null) && WorldPlacementInstances.ReadsInstance(paint: paint)) {
+                            JsonSerializer.Serialize(jsonTypeInfo: info, value: paint, writer: writer);
+                        }
+                    }
+                    writer.WriteEndArray();
+                }
+                writer.WriteEndArray();
+            }
+
+            return [IdentityKeyBuilder.Of(content: buffer.WrittenSpan)];
+        })[0]);
 
     // The digest of a row with its palette removed, once per row; null for a row the normalizer refuses.
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, UInt128?[]> UnshadedDigests = new();

@@ -60,13 +60,11 @@ public sealed class WorldPresentationManifest {
         typeof(DocumentScalar),
         typeof(CreationEffectorTargetDocument),
         typeof(OverlayPredicate.State),
-        typeof(PaletteEntryDocument),
-        typeof(PaletteRadialStopDocument),
-        typeof(PaletteSurfaceDocument),
         typeof(WorldBindingBarAuthoring),
         typeof(WorldHudElement),
         typeof(WorldLookMotion),
         typeof(WorldScreenSource.Text),
+        .. WorldPaletteReads.Surfaces,
     ]);
 
     private readonly WorldPresentationBinding[] m_bindings;
@@ -407,7 +405,7 @@ public sealed class WorldPresentationManifest {
 
     private static readonly Puck.Abstractions.CodeDerivedTable<object, Part> Parts = new();
 
-    private sealed class Builder : IWorldDocumentVisitor {
+    private sealed class Builder : IWorldDocumentVisitor, IWorldPaletteReader {
         private readonly HashSet<WorldPresentationBinding> m_bodySeen = [];
         private readonly Stack<object?> m_owners = [];
         private readonly HashSet<WorldPresentationBinding> m_seen = [];
@@ -455,43 +453,19 @@ public sealed class WorldPresentationManifest {
                     : WorldStateConversion.Number)
             );
         }
-        // A slot's paints: each one's colour and, for a text paint, its text and the cells its lines read.
-        private void AddPaints(IReadOnlyList<PalettePaintDocument>? paints) {
-            foreach (var paint in (paints ?? [])) {
-                if (paint is null) {
-                    continue;
-                }
-                // A paint reading an instance's state is read at each instance a placement shows its prototype at
-                // (AddInstances), never as authored.
-                if (WorldPlacementInstances.ReadsInstance(paint: paint) && (Owner is WorldPrototype prototype)) {
-                    AddInstancePaint(prototype: prototype.Id.Value, paint: paint);
+        // A palette cell (WorldPaletteReads): a colour, or a number that picks an ink, a style or a text's value.
+        void IWorldPaletteReader.Read(StateBinding binding, bool number) =>
+            Add(binding: binding, conversion: (number ? WorldStateConversion.Number : WorldStateConversion.Color));
+        // A slot's or an attachment's paint: its cells and, for a text paint, its text. A paint reading an instance's
+        // state is read at each instance a placement shows its prototype at (AddInstances), never as authored.
+        void IWorldPaletteReader.Paint(PalettePaintDocument paint) {
+            if (WorldPlacementInstances.ReadsInstance(paint: paint) && (Owner is WorldPrototype prototype)) {
+                AddInstancePaint(prototype: prototype.Id.Value, paint: paint);
 
-                    continue;
-                }
-
-                // A paint with inks reads its cell as the number that picks its ink, not as a colour.
-                if (paint.Inks is not null) {
-                    Add(binding: StateBinding.Parse(token: paint.Color), conversion: WorldStateConversion.Number);
-                } else {
-                    AddColor(token: paint.Color);
-                }
-                if (paint.Text is not { } paintText) {
-                    continue;
-                }
-                AddText(paint: paint);
-                AddPlaceholders(text: paintText);
+                return;
             }
-        }
-        private void AddPlaceholders(PalettePaintTextDocument text, int instance = -1) {
-            foreach (var line in new[] { text.Template, text.Scroll }) {
-                if (line is null) { continue; }
-                foreach (var (_, placeholder) in WorldScreenText.Placeholders(line: WorldPlacementInstances.Resolve(text: line, instance: instance))) {
-                    Add(
-                        binding: placeholder,
-                        conversion: WorldStateConversion.Number
-                    );
-                }
-            }
+            WorldPaletteReads.ReadPaint(instance: -1, paint: paint, reader: this);
+            if (paint.Text is not null) { AddText(paint: paint); }
         }
         private void AddText(PalettePaintDocument paint, int instance = -1) {
             if ((m_recording.Count > 0) && (instance < 0)) {
@@ -520,16 +494,8 @@ public sealed class WorldPresentationManifest {
                 if (!m_instancePaints.TryGetValue(key: prototype, value: out var paints)) { continue; }
                 foreach (var instance in instances) {
                     foreach (var paint in paints) {
-                        var color = WorldPlacementInstances.Resolve(text: paint.Color, instance: instance);
-
-                        if (paint.Inks is not null) {
-                            Add(binding: StateBinding.Parse(token: color), conversion: WorldStateConversion.Number);
-                        } else {
-                            AddColor(token: color);
-                        }
-                        if (paint.Text is not { } text) { continue; }
-                        AddText(paint: paint, instance: instance);
-                        AddPlaceholders(instance: instance, text: text);
+                        WorldPaletteReads.ReadPaint(instance: instance, paint: paint, reader: this);
+                        if (paint.Text is not null) { AddText(instance: instance, paint: paint); }
                     }
                 }
             }
@@ -749,39 +715,9 @@ public sealed class WorldPresentationManifest {
                     );
 
                     return false;
-                case PaletteEntryDocument entry:
-                    // The walk continues into the entry's weathering and inset surfaces.
-                    AddColor(token: entry.Color);
-                    AddColor(token: entry.Fill);
-                    AddColor(token: entry.Bleed);
-                    if (entry.StyleSelect is { } select) {
-                        Add(
-                            binding: StateBinding.Parse(token: select.State),
-                            conversion: WorldStateConversion.Number
-                        );
-                    }
-                    AddPaints(paints: entry.Paints);
-
-                    return true;
-                case PaletteAttachDocument attach:
-                    // An attachment's paints draw on its base's slot as the slot's own do; the walk continues into
-                    // the entry it defines.
-                    AddPaints(paints: attach.Paints);
-
-                    return true;
-                case CreationColorDocument named:
-                    // A named colour bound to state reads as the palette fields naming it do.
-                    AddColor(token: named.Color);
-
-                    return false;
-                case PaletteRadialStopDocument stop:
-                    AddColor(token: stop.Color);
-
-                    return false;
-                case PaletteSurfaceDocument surface:
-                    AddColor(token: surface.Color);
-
-                    return false;
+                case PaletteEntryDocument or PaletteAttachDocument or CreationColorDocument or PaletteRadialStopDocument or PaletteSurfaceDocument:
+                    // The palette's reads are named once (WorldPaletteReads), for this manifest and the scene's read set.
+                    return WorldPaletteReads.Collect(palette: out _, reader: this, value: value);
                 case WorldScreenSource.Text text:
                     AddColor(token: text.Foreground);
                     AddColor(token: text.Background);

@@ -197,8 +197,9 @@ public sealed partial class WorldDisclosureImages {
 /// <summary>The state rows a scene drawn from a world's delivered document reads by name, beside the rows its placements
 /// read (which the disclosure records as it deals them): every bindable and text-screen placeholder the document binds to
 /// a cell (<see cref="WorldKeyedValues.BoundOf"/>), every field region's field rows and travel-resistance row, every
-/// state cell a creation's pose reads (<see cref="CreationRows"/>: its drivers' signals and gates, its effectors' gates,
-/// targets and the cells that select a target body, its size source), and every state clock's row. Body poses, registers and facts cross in the
+/// state cell a creation reads (<see cref="CreationRows"/>: its pose's drivers' signals and gates, its effectors' gates,
+/// targets and the cells that select a target body, its size source, and every cell its palette binds, at each instance
+/// a placement shows it at), and every state clock's row. Body poses, registers and facts cross in the
 /// snapshot's body table, which a stream redacts by its world's observer disclosure, not by a row. A seat's input
 /// publications are no scene input: only a seat's own client reads them (<c>WorldClient</c>, <c>WorldSeatBindings</c>),
 /// never a scene emitter.</summary>
@@ -227,28 +228,79 @@ public static class WorldSceneInputs {
 
         return rows;
     }
-    /// <summary>Returns the names of the state rows the document's creations' poses read: every state read of each
-    /// creation's compiled rig (<see cref="CreationRig.Reads"/>), the one list the pose pass reads through and the
-    /// presentation manifest registers for delivery.</summary>
+    /// <summary>Returns the names of the state rows the document's creations read: every state read of each
+    /// creation's compiled rig (<see cref="CreationRig.Reads"/>), the one list the pose pass reads through, and every
+    /// cell its palette binds (<see cref="WorldPaletteReads"/>), a paint reading a placement's instance at each instance
+    /// a placement shows the creation at (<see cref="WorldPlacementInstances.InstancesShowing"/>), as the presentation
+    /// manifest registers them for delivery.</summary>
     /// <param name="definition">The document.</param>
     /// <returns>The row names, each once.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     public static IReadOnlySet<string> CreationRows(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        var rows = new HashSet<string>(comparer: StringComparer.Ordinal);
+        return CreationRowsHeld.GetValue(definition: definition, derive: static definition => {
+            var rows = new HashSet<string>(comparer: StringComparer.Ordinal);
+            var instances = (IReadOnlyDictionary<string, int[]>?)null;
 
-        foreach (var creation in definition.Creations) {
-            // A rig's lowered document compiles no rig; what it still reads is its size source.
-            if (creation.Document.Lowered) {
-                if (StateBinding.Parse(token: creation.Document.SizeBy) is { } size) { _ = rows.Add(item: size.Row); }
-                continue;
+            foreach (var creation in definition.Creations) {
+                // A rig's lowered document compiles no rig; what it still reads is its size source.
+                if (creation.Document.Lowered) {
+                    if (StateBinding.Parse(token: creation.Document.SizeBy) is { } size) { _ = rows.Add(item: size.Row); }
+                } else {
+                    foreach (var read in CreationRig.Of(document: creation.Document).Reads) {
+                        if ((read.Kind == CreationRigReadKind.State) && (StateBinding.Parse(token: read.Reference) is { } binding)) { _ = rows.Add(item: binding.Row); }
+                    }
+                }
+
+                var palette = PaletteOf(document: creation.Document);
+
+                rows.UnionWith(other: palette.Rows);
+                if (palette.Instanced.Length == 0) { continue; }
+                instances ??= WorldPlacementInstances.InstancesShowing(placements: definition.Placements);
+                if (!instances.TryGetValue(key: creation.Id.Value, value: out var showing)) { continue; }
+
+                var reader = new PaletteReader(rows: rows);
+
+                foreach (var instance in showing) {
+                    foreach (var paint in palette.Instanced) { WorldPaletteReads.ReadPaint(instance: instance, paint: paint, reader: reader); }
+                }
             }
-            foreach (var read in CreationRig.Of(document: creation.Document).Reads) {
-                if ((read.Kind == CreationRigReadKind.State) && (StateBinding.Parse(token: read.Reference) is { } binding)) { _ = rows.Add(item: binding.Row); }
+
+            return rows;
+        });
+    }
+
+    private static readonly WorldDocumentDerivedTable<HashSet<string>> CreationRowsHeld = new();
+    private static readonly WorldDocumentWalker PaletteWalker = new(surfaces: WorldPaletteReads.Surfaces);
+    private static readonly Puck.Abstractions.CodeDerivedTable<Puck.World.Authoring.CreationDocument, CreationPalette> Palettes = new();
+
+    // A creation document's palette reads: the rows it binds as authored, and the paints that read a placement's
+    // instance, which bind only at the instances showing the creation. Derived once per document.
+    private sealed record CreationPalette(HashSet<string> Rows, Puck.World.Authoring.PalettePaintDocument[] Instanced);
+
+    private static CreationPalette PaletteOf(Puck.World.Authoring.CreationDocument document) => Palettes.GetValue(key: document, derive: static document => {
+        var reader = new PaletteReader(rows: new HashSet<string>(comparer: StringComparer.Ordinal));
+
+        PaletteWalker.Walk(root: document, visitor: reader);
+
+        return new CreationPalette(Instanced: [.. reader.Instanced], Rows: reader.Rows);
+    });
+
+    // Gathers the rows a palette binds, deferring each paint that reads a placement's instance.
+    private sealed class PaletteReader(HashSet<string> rows) : IWorldDocumentVisitor, IWorldPaletteReader {
+        public HashSet<string> Rows { get; } = rows;
+        public List<Puck.World.Authoring.PalettePaintDocument> Instanced { get; } = [];
+
+        public bool Enter(object value, WorldDocumentSite site) => WorldPaletteReads.Collect(palette: out _, reader: this, value: value);
+        public void Read(StateBinding binding, bool number) => _ = Rows.Add(item: binding.Row);
+        public void Paint(Puck.World.Authoring.PalettePaintDocument paint) {
+            if (WorldPlacementInstances.ReadsInstance(paint: paint)) {
+                Instanced.Add(item: paint);
+
+                return;
             }
+            WorldPaletteReads.ReadPaint(instance: -1, paint: paint, reader: this);
         }
-
-        return rows;
     }
 }

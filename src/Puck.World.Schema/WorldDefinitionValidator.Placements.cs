@@ -788,7 +788,9 @@ public static partial class WorldDefinitionValidator {
             }
             if (placement.Instance is not { } instance) {
                 errors.Add(item: $"{path} shows prototype '{id}', whose paints read '{WorldPlacementInstances.Token}', but stands for no instance.");
-            } else if (!WorldPlacementStamp.IsStatic(creation: creation, placement: placement)) {
+            } else if (!WorldPlacementStamp.IsStatic(creation: creation, placement: ((placement.Deal is null) ? placement : (placement with { Deal = null })))) {
+                // A deal template draws nothing itself: each child it deals is a still copy standing for its instance
+                // (WorldPlacementDeal.Child), so the template is judged as one of them.
                 errors.Add(item: $"{path} shows prototype '{id}', whose paints read '{WorldPlacementInstances.Token}', but does not stand still: only a still placement reads a prototype at its instance.");
             } else {
                 // The paints reading the instance bind as this instance reads them; the rest bound with the prototype.
@@ -1003,11 +1005,16 @@ public static partial class WorldDefinitionValidator {
                 ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]", instances: showing);
                 ValidatePaintColors(definition: definition, errors: errors, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]", instances: showing);
             }
-            // An attachment's palette entries bind and paint against this world as the base's own entries do.
+            // An attachment's palette entries bind and paint against this world as the base's own entries do. An
+            // attachment is worn only through a look, which stands for no instance, so none of its paints reads one.
             for (var entry = 0; (entry < (creation.Document.PaletteAttach?.Count ?? 0)); entry++) {
                 if (creation.Document.PaletteAttach![entry] is not { } attach) { continue; }
 
                 var entryPath = $"{documentPath}.paletteAttach[{entry}]";
+
+                if ((attach.Paints ?? []).Concat(second: (attach.Define?.Paints ?? [])).Any(predicate: static paint => (paint is not null) && WorldPlacementInstances.ReadsInstance(paint: paint))) {
+                    errors.Add(item: $"{entryPath} paints read '{WorldPlacementInstances.Token}', but an attachment is worn only through a look, which stands for no instance.");
+                }
 
                 if ((attach.Define is { } define) && !CreationColors.IsReference(value: define.Color) && !IsColor(definition: definition, value: define.Color)) {
                     errors.Add(item: $"{entryPath}.define.color {WorldColor.Grammar}.");
@@ -1664,6 +1671,9 @@ public static partial class WorldDefinitionValidator {
                             errors.Add(item: $"{path}.motion.partDynamics cannot move parts of a creation carrying noise relief — its composed field must ride one root.");
                         }
                         RefuseAttachmentRow(definition: definition, errors: errors, id: creation.PrototypeId.Value, path: $"{path}.source.prototypeId");
+                        if ((resolvedCreation is not null) && WorldPlacementInstances.ReadsInstance(creation: resolvedCreation)) {
+                            errors.Add(item: $"{path}.source.prototypeId '{creation.PrototypeId}' paints read '{WorldPlacementInstances.Token}', but a look stands for no instance: only a still placement standing for one reads it.");
+                        }
                     }
 
                     break;

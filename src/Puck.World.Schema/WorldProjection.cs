@@ -717,7 +717,7 @@ public static class WorldProjection {
             throw new WorldDisclosureException(message: $"{path} binds state row '{binding.Row}' this recipient may not read; a hidden source sends no derived value.");
         }
     }
-    // The rows a presented bindable, a creation's pose (WorldSceneInputs.CreationRows) or a binding layer
+    // The rows a presented bindable, a creation's pose or palette (WorldSceneInputs.CreationRows) or a binding layer
     // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
     // rather than its fallback; a row a policy restricts still crosses only to a recipient the policy admits
     // (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never also as an observation.
