@@ -33,7 +33,7 @@ public static partial class SdfWorldPackage {
     /// (<see cref="HistoryColor"/>) of a temporal fragment, which holds the lit image premultiplied by coverage.</summary>
     public const string ReflectionHistory = "sdfReflectionHistory";
     /// <summary>The preceding frame's history colour prefiltered for the reflection pass, which its prefilter writes and its
-    /// later steps read:<see cref="ReflectionColorLevels"/> levels over the output extent, each texel the mean of its
+    /// later kernels read: <see cref="ReflectionColorLevels"/> levels over the output extent, each texel the mean of its
     /// block of history pixels, premultiplied by coverage as the history is, two words of half-floats a texel, so a ray's
     /// hit reads the level its specular lobe's footprint spans in one filtered sample (<c>frame/sdf-reflection-color.hlsli</c>
     /// owns the layout).</summary>
