@@ -88,6 +88,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         : null);
     private readonly WorldBodyHistory m_history = new();
     private readonly WorldOwnBodyStream m_ownBodies = new();
+    // The field catalog the stream last wrote, which every run since names.
+    private WorldFieldCatalog? m_catalogSent;
 
     private readonly record struct Record(WorldFederationResponse Kind, ReadOnlyMemory<byte> Head,
         ReadOnlyMemory<byte> Bodies = default, ReadOnlyMemory<byte> Tail = default) {
@@ -636,10 +638,14 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     // snapshot completes it, its rows advanced again against the generation's whole document so that every observation
     // the document owes the peer rides it.
     private void WriteSnapshot(WorldSnapshot projected, WorldInterestFrame frame) {
-        var cells = projected.FieldCells;
+        var cells = projected.DocumentCells;
         var replica = (tier == WorldDisclosureTier.Replica);
 
-        if (m_view is not null) { projected = projected with { FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica) }; } else if (!cells.IsEmpty) { throw new InvalidOperationException(message: "A state change delivery requires its authority view."); }
+        if (m_view is not null) {
+            projected = projected with { DocumentCells = m_rows.Advance(m_view, m_cursor, cells, replica), Fields = m_rows.AdvanceFields(m_view, projected.Fields) };
+        } else if (!cells.IsEmpty || !projected.Fields.IsEmpty) {
+            throw new InvalidOperationException(message: "A state change delivery requires its authority view.");
+        }
         projected = projected with { SolidScales = ((m_view is null) ? default : m_scales.Filter(m_view, projected.SolidScales)) };
         projected = projected with {
             Inputs = ((recipient is { } inputOwner) ? WorldOwnedRecords.ForOwner(projected.Inputs, inputOwner, ref m_inputDisclosure) : default),
@@ -649,7 +655,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         // A cut decided while a first document is pending is taken once it is sent: its generation is still opening.
         if ((m_document is null) && TakeCut()) {
             PrimeAfterCut();
-            if (m_view is not null) { projected = projected with { FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica) }; }
+            if (m_view is not null) { projected = projected with { DocumentCells = m_rows.Advance(m_view, m_cursor, cells, replica) }; }
         }
         // A generation's table goes behind the record that opened it and ahead of the snapshot that completes it, on
         // every path that opens one (a tick's delivery, a document's, a restored checkpoint's primer), so the generation's
@@ -659,6 +665,14 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             RelaySessions(tick: projected.Tick);
         }
         projected = projected with { Revision = checked((int)m_cursor.Sequence) };
+        // The stream's field catalog travels when it first names fields, again whenever it changes, and with every full
+        // image, which a reader holds exactly; between them a run names the catalog the reader holds.
+        if (projected.Fields.Catalog is { } catalog) {
+            var sends = (projected.Fields.Full || !ReferenceEquals(objA: catalog, objB: m_catalogSent));
+
+            m_catalogSent = catalog;
+            projected = projected with { Fields = projected.Fields with { Catalog = (sends ? catalog : null) } };
+        }
         var stamp = StampRecord(kind: WorldFederationResponse.Snapshot);
         m_sessionImageOwed = false;
         // One snapshot in SnapshotCheckEvery is sealed with the digest of its whole image, which the receiver compares

@@ -24,12 +24,12 @@ public sealed class OutboxLawTests {
 
         public virtual void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
             Snapshots++;
-            var cells = string.Join(" ", snapshot.FieldCells.ToArray().Select(static cell => string.Create(CultureInfo.InvariantCulture,
+            var cells = string.Join(" ", snapshot.DocumentCells.ToArray().Select(static cell => string.Create(CultureInfo.InvariantCulture,
                 $"{cell.Row}:{cell.Cell}:{cell.Raw}:{cell.Image.Key}={cell.Image.Value}")));
             var bodies = string.Join(" ", snapshot.Entries.ToArray().Select(static entry => string.Create(CultureInfo.InvariantCulture,
                 $"{entry.Index}/{entry.Generation}@{entry.Position}[{string.Join(",", entry.State.ToArray())}]")));
             Records.Add(string.Create(CultureInfo.InvariantCulture,
-                $"snapshot {Stamp(stream)} tick={snapshot.Tick} full={snapshot.FieldsFull} revision={snapshot.Revision} cells=[{cells}] bodies=[{bodies}] scales={snapshot.SolidScales.Length} cues={snapshot.Cues.Length}"));
+                $"snapshot {Stamp(stream)} tick={snapshot.Tick} full={snapshot.Fields.Full} revision={snapshot.Revision} cells=[{cells}] bodies=[{bodies}] scales={snapshot.SolidScales.Length} cues={snapshot.Cues.Length}"));
         }
         public void DeliverAnswer(in QueryAnswer answer) => Records.Add($"answer {answer.Text}");
         public void DeliverPresentation(WorldPresentationRows rows, WorldDocumentVersion version, in WorldStreamStamp stream) { }
@@ -204,7 +204,7 @@ public sealed class OutboxLawTests {
                             new EntityContinuity(EntityContinuityKind.Continuous, 1), 1, null, 0f, default, default),
                     };
                     var cells = new[] {
-                        new FieldCellDelta(Cell: 0, Field: 0, Raw: 0, Row: ticksOrdinal, Image: new ArenaCellImage(CellName.Parse("$value"), CellValue.Int(7), default, default)),
+                        new DocumentCellDelta(Cell: 0, Raw: 0, Row: ticksOrdinal, Image: new ArenaCellImage(CellName.Parse("$value"), CellValue.Int(7), default, default)),
                     };
                     route.DeliverSnapshot(new WorldSnapshot(
                         Tick: 2UL,
@@ -212,8 +212,8 @@ public sealed class OutboxLawTests {
                         StepTicks: 840UL,
                         Entries: entries,
                         Authority: "peer",
-                        FieldCells: cells,
-                        FieldsFull: true,
+                        DocumentCells: cells,
+                        Fields: new WorldFieldChanges(Catalog: null, Cells: default, Full: true, Runs: default, Values: default),
                         EngineTick: 1680UL
                     ), new WorldStreamStamp(StreamId, 1, 3));
                     entries[0] = default;

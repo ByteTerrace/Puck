@@ -27,10 +27,11 @@ public sealed class SessionShadowDeliveryLawTests {
         selection.SetSettings(settings: WorldShadowSettings.From(render: definition.Render));
         return selection;
     }
-    private static WorldSnapshot Snapshot(ulong tick, FieldCellDelta[]? fields = null) => new(
+    private static WorldSnapshot Snapshot(ulong tick, WorldFieldChanges fields = default) => new(
         Tick: tick, EngineTick: tick, Revision: 0, StepTicks: 1,
-        Entries: ReadOnlyMemory<EntitySnapshot>.Empty, FieldCells: (fields ?? []));
-    private static void Deliver(WorldSessionMirror session, WorldDefinition definition, ulong tick, FieldCellDelta[]? fields = null) {
+        Entries: ReadOnlyMemory<EntitySnapshot>.Empty, Fields: fields);
+    private static WorldFieldChanges Power(long raw) => WorldFieldChanges.Of(writes: [(new WorldFieldAddress(Region: "world", Field: "power"), 0, raw)]);
+    private static void Deliver(WorldSessionMirror session, WorldDefinition definition, ulong tick, WorldFieldChanges fields = default) {
         session.DeliverState(definition, default, new WorldStateStamp(EngineTick: tick, Everything: true, MovedRows: default, Tick: tick), stream: default);
         session.DeliverSnapshot(snapshot: Snapshot(fields: fields, tick: tick), stream: default);
     }
@@ -74,7 +75,7 @@ public sealed class SessionShadowDeliveryLawTests {
         var selection = Selection(definition: definition);
         using var observer = session.ObserveDeliveredState(observer: selection.Advance);
 
-        static FieldCellDelta[] Power(double power) => [new FieldCellDelta(Region: "world", FieldName: "power", Cell: 0, Field: 0, Raw: Puck.Maths.FixedQ4816.FromDouble(value: power).Value)];
+        static WorldFieldChanges Power(double power) => SessionShadowDeliveryLawTests.Power(raw: Puck.Maths.FixedQ4816.FromDouble(value: power).Value);
         session.DeliverDefinition(definition: definition, version: default, stream: default);
         Deliver(session, definition, 0, Power(power: 2));
         Assert.Equal(new[] { "field" }, Names(selection, 0));
@@ -135,7 +136,7 @@ public sealed class SessionShadowDeliveryLawTests {
 
         session.DeliverState(definition, default, new WorldStateStamp(EngineTick: 11, Everything: true, MovedRows: default, Tick: 11), stream: default);
         Assert.Equal(actual: callbacks, expected: before);
-        session.DeliverSnapshot(snapshot: Snapshot(11, [new FieldCellDelta(Region: "world", FieldName: "power", Cell: 0, Field: 0, Raw: (2L * 65536L))]), stream: default);
+        session.DeliverSnapshot(snapshot: Snapshot(11, Power(raw: (2L * 65536L))), stream: default);
 
         Assert.Equal(actual: callbacks, expected: (before + 1));
         Assert.Equal(new[] { "field" }, Names(selection, 11));
@@ -174,7 +175,7 @@ public sealed class SessionShadowDeliveryLawTests {
         var definition = FieldDefinition();
         var session = new WorldSessionMirror(placeholder: definition);
 
-        Deliver(session, definition, 10, [new FieldCellDelta(Region: "world", FieldName: "power", Cell: 0, Field: 0, Raw: (2L * 65536L))]);
+        Deliver(session, definition, 10, Power(raw: (2L * 65536L)));
         var selection = Selection(definition: definition);
         using var observer = session.ObserveDeliveredState(observer: selection.Advance);
 
@@ -202,7 +203,7 @@ public sealed class SessionShadowDeliveryLawTests {
 
         Assert.Equal(new[] { "steady" }, Names(selection, 10));
         Assert.Equal(new[] { "steady" }, Names(selection, 9));
-        session.DeliverSnapshot(snapshot: Snapshot(10, [new FieldCellDelta(Region: "world", FieldName: "power", Cell: 0, Field: 0, Raw: (2L * 65536L))]), stream: default);
+        session.DeliverSnapshot(snapshot: Snapshot(10, Power(raw: (2L * 65536L))), stream: default);
         Assert.Equal(new[] { "field" }, Names(selection, 10));
     }
     [Fact]

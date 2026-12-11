@@ -2223,7 +2223,7 @@ that closes it.
 - [medium] A heap walk (`puck host heap --pid <pid> --min-mib 2 --depth 2`)
   names large tenants no step bounds: `WorldComposedDocument` (about 36 MB)
   and `ComposedLayer` (about 10 MB), which a player's process could release
-  after boot; a `FieldCellDelta[]` in `WorldSnapshotStorage`; and pooled
+  after boot; the cell columns in `WorldSnapshotStorage`; and pooled
   2–64 MiB arrays in `SharedArrayPoolThreadLocalArray`, the shape of one
   `System.Text.Json` write of about 13 million characters (not
   `ContentDigest.HashText`). Find that write with a trace from process start

@@ -27,17 +27,17 @@ public sealed class WorldStateMirrorRowLawTests {
         var slot = mirror.Bind(binding: new StateBinding(Key: null, Row: "tiles", Target: false), conversion: WorldStateConversion.Row);
 
         mirror.Install(tick: 0, engineTick: 0);
-        FieldCellDelta[] cells = [new(Cell: 1, Field: 0, Raw: 0, Row: 0, Image: new ArenaCellImage(Key: CellName.Parse("2"), Value: CellValue.Int(value: 99)))];
+        DocumentCellDelta[] cells = [new(Cell: 1, Raw: 0, Row: 0, Image: new ArenaCellImage(Key: CellName.Parse("2"), Value: CellValue.Int(value: 99)))];
         var snapshot = new WorldSnapshot(Tick: 1, Revision: 0, StepTicks: 1680, Entries: default,
-            FieldCells: cells, EngineTick: 1680);
+            DocumentCells: cells, EngineTick: 1680);
         var encoded = WorldFederationCodec.EncodeSnapshot(snapshot: in snapshot);
 
         Assert.True(condition: WorldFederationCodec.TryDecodeSnapshot(body: encoded, failure: out _, snapshot: out var decoded));
         mirror.Refresh(new WorldStateStamp(ArenaValues: true, EngineTick: 1680, Everything: false, MovedRows: new[] { 0 }, Tick: 1));
         Assert.Equal(3d, mirror.RowValues(slot: slot)[2]);
         Span<int> moved = stackalloc int[StateCapacity.MaxRows];
-        var borrowed = decoded.FieldCells.ToArray();
-        var count = view.ApplyFieldCells(deltas: borrowed, moved: moved);
+        var borrowed = decoded.DocumentCells.ToArray();
+        var count = view.ApplyCells(cells: borrowed, fields: default, moved: moved);
 
         Assert.Equal(expected: new[] { 0 }, actual: moved[..count].ToArray());
         mirror.Advance(engineTick: 1680, moved: moved[..count], tick: 1);
@@ -148,10 +148,11 @@ public sealed class WorldStateMirrorRowLawTests {
         return (view, mirror, slot, boost);
     }
     // Applies a snapshot's write of the target 0 to "boost" with its follower standing at a raw Q48.16 value at a tick.
-    private static int Rebase(WorldDocumentStateView view, int boost, long from, long tick, Span<int> moved) => view.ApplyFieldCells(
-        deltas: [
-            new(Cell: -1, Field: 0, Raw: 1L, Row: boost),
-            new(Cell: 0, Field: 0, Raw: 0L, Row: boost, Image: new ArenaCellImage(
+    private static int Rebase(WorldDocumentStateView view, int boost, long from, long tick, Span<int> moved) => view.ApplyCells(
+        fields: default,
+        cells: [
+            new(Cell: -1, Raw: 1L, Row: boost),
+            new(Cell: 0, Raw: 0L, Row: boost, Image: new ArenaCellImage(
                 Clock: new StateCellClock(EpochEngineTick: (tick * 1680L), EpochTick: tick, Y0: from),
                 Key: WorldStateRow.SlotKey,
                 Value: CellValue.Fixed(rawBits: 0L)

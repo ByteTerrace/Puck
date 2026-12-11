@@ -2290,7 +2290,7 @@ Implementation choices:
   rows. Structural and audience writes rebuild that index. The world owns it;
   a cursor holds only hashes, sequence and any pending observation headers.
 - Replica definitions carry readable cells. Their immediate snapshot primers
-  carry every restricted row's observation header in `FieldCellDelta.Observation`,
+  carry every restricted row's observation header in `DocumentCellDelta.Observation`,
   including a zero hidden count under `Omit`, `Count` or `Placeholder`. Every
   replica stream, a session's and a federation peer's alike, completes a later
   document by one decision (`WorldDeliveryCursor.Completion`). A whole-document

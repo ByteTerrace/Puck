@@ -17,6 +17,9 @@ public interface IWorldStateView {
     /// <param name="row">The field row's name.</param>
     /// <returns>The live cells, or null if the view carries no such row.</returns>
     Puck.World.Client.WorldFieldCells? FieldCells(string region, string row);
+    /// <summary>Gets a count that moves whenever <see cref="FieldCells"/> may answer another row object for a name than
+    /// it answered before, so a reader that keeps the rows it found looks them up again.</summary>
+    ulong FieldRowsGeneration { get; }
     /// <summary>Resolves a document-lane row name to its state catalog ordinal in the installed layout.</summary>
     /// <param name="rowName">The row's name.</param>
     /// <param name="ordinal">The row's ordinal, or -1 when the installed layout declares no such row.</param>

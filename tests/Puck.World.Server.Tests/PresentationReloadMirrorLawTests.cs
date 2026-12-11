@@ -131,7 +131,7 @@ public sealed class PresentationReloadMirrorLawTests {
             m_mirror.Refresh(notifyDelivery: false, stamp: in stamp);
         }
         public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
-            var moved = m_view.ApplyFieldCells(deltas: snapshot.FieldCells.Span, moved: m_moved);
+            var moved = m_view.ApplyCells(cells: snapshot.DocumentCells.Span, fields: snapshot.Fields, moved: m_moved);
 
             m_tick = snapshot.Tick;
             m_engineTick = snapshot.EngineTick;

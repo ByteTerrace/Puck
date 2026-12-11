@@ -1,0 +1,138 @@
+using Puck.Assets.Documents;
+using Puck.World.Client;
+using Puck.World.Protocol;
+using Xunit;
+
+namespace Puck.World.Server.Tests;
+
+/// <summary>
+/// Laws for lattice runs keyed by field ordinal: a sparse and a dense run round-trip the federation wire exactly, whole
+/// image digest included, and land in a reader the cells the runs carried; a stream sends its catalog only when it is
+/// owed; and the authority's own runs are applied once however many views in one process are handed them.
+/// </summary>
+public sealed class WorldFieldRunLawTests {
+    private const long One = 65536L;
+    private const int Width = 32;
+    private const int Depth = 4;
+
+    private static readonly WorldFieldCatalog Catalog = new(addresses: [new WorldFieldAddress(Region: "world", Field: "heat"), new WorldFieldAddress(Region: "world", Field: "flow")]);
+
+    private static WorldDefinition Document() => Fixtures.BuildDocument() with {
+        StateRaw = WorldFieldsSection.ToStateSection(composite: [new WorldFieldsSection(Name: "world",
+            Lattice: new WorldFieldLatticeDefinition(Origin: new DocumentVector3(x: 0f, y: 0f, z: 0f), CellSize: 1f, Width: Width, Depth: Depth),
+            Fields: [new WorldFieldRow(Name: "heat", Max: 1000f), new WorldFieldRow(Name: "flow", Min: -1000f, Max: 1000f)])]),
+    };
+    // A dense plane of heat (a smooth ramp, so its differences are small) and a sparse run of flow cells that are far
+    // apart and carry values of both signs, a large one included.
+    private static WorldFieldChanges Changes(bool full) {
+        var buffer = new WorldFieldChangeBuffer();
+        var heat = buffer.AppendDense(count: (Width * Depth), field: 0);
+
+        for (var cell = 0; (cell < heat.Length); cell++) { heat[cell] = ((cell * One) / 8L); }
+
+        var flow = buffer.AppendSparse(cells: out var cells, count: 4, field: 1);
+
+        cells[0] = 0; flow[0] = -3L * One;
+        cells[1] = 1; flow[1] = (One / 3L);
+        cells[2] = 70; flow[2] = (999L * One);
+        cells[3] = 127; flow[3] = -1L;
+        return buffer.ToChanges(catalog: Catalog, full: full);
+    }
+    private static float[] Values(WorldDocumentStateView view, string row) => Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "world", row: row)).Values.ToArray();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SparseAndDenseRunsRoundTripTheWireAndLandTheSameCells(bool full) {
+        var fields = Changes(full: full);
+        var snapshot = new WorldSnapshot(Tick: 3UL, Revision: 0, StepTicks: 1UL, Entries: default, Authority: "wire", Fields: fields);
+        var encoded = WorldFederationCodec.EncodeSnapshot(snapshot: in snapshot);
+
+        Assert.True(condition: WorldFederationCodec.TryDecodeSnapshot(body: encoded, failure: out var failure, snapshot: out var decoded), userMessage: failure.ToString());
+        Assert.Equal(expected: full, actual: decoded.Fields.Full);
+        Assert.Equal(expected: Catalog.Addresses.ToArray(), actual: decoded.Fields.Catalog!.Addresses.ToArray());
+        Assert.Equal(expected: fields.Runs.ToArray(), actual: decoded.Fields.Runs.ToArray());
+        Assert.Equal(expected: fields.Cells.ToArray(), actual: decoded.Fields.Cells.ToArray());
+        Assert.Equal(expected: fields.Values.ToArray(), actual: decoded.Fields.Values.ToArray());
+        Assert.Equal(expected: WorldFederationCodec.SnapshotDigest(snapshot: in snapshot), actual: WorldFederationCodec.SnapshotDigest(snapshot: in decoded));
+        // The ramp's differences take a few bytes a cell, far below a cell's raw width.
+        Assert.True(condition: (encoded.Length < (((Width * Depth) * 3) + 256)), userMessage: $"{encoded.Length} bytes");
+
+        var document = Document();
+        var sent = new WorldDocumentStateView(definition: () => document);
+        var received = new WorldDocumentStateView(definition: () => document);
+        var moved = new int[StateCapacity.MaxRows];
+
+        _ = sent.ApplyCells(cells: [], fields: in fields, moved: moved);
+        _ = received.ApplyCells(cells: [], fields: decoded.Fields, moved: moved);
+        Assert.Equal(expected: Values(view: sent, row: "heat"), actual: Values(view: received, row: "heat"));
+        Assert.Equal(expected: Values(view: sent, row: "flow"), actual: Values(view: received, row: "flow"));
+        Assert.Equal(expected: 999f, actual: Values(view: received, row: "flow")[70]);
+        Assert.Equal(expected: (127f / 8f), actual: Values(view: received, row: "heat")[127]);
+        // The value a float cannot hold exactly reads back exact.
+        Assert.Equal(expected: -1L, actual: Assert.IsType<WorldFieldCells>(@object: received.FieldCells(region: "world", row: "flow")).ReadRaw(cell: 127));
+    }
+    /// <summary>A snapshot without a catalog names the catalog the reader holds: runs after the first resolve through
+    /// it, and a run naming an ordinal the catalog lacks is ignored.</summary>
+    [Fact]
+    public void RunsWithoutACatalogResolveThroughTheOneTheReaderHolds() {
+        var document = Document();
+        var view = new WorldDocumentStateView(definition: () => document);
+        var moved = new int[StateCapacity.MaxRows];
+        var first = Changes(full: true);
+
+        _ = view.ApplyCells(cells: [], fields: in first, moved: moved);
+
+        var later = new WorldFieldChanges(Catalog: null, Cells: new[] { 5 }, Runs: new[] { new WorldFieldRun(CellStart: 0, Count: 1, Field: 1, ValueStart: 0), new WorldFieldRun(Count: 1, Field: 9, ValueStart: 1, CellStart: 0) },
+            Values: new[] { (7L * One), One });
+        var count = view.ApplyCells(cells: [], fields: in later, moved: moved);
+
+        Assert.Equal(expected: 1, actual: count);
+        Assert.Equal(expected: 7f, actual: Values(view: view, row: "flow")[5]);
+    }
+    /// <summary>Two views handed the same authority runs share each field's row and apply each take once: the view
+    /// behind finds the runs already written, names their rows moved without writing, and reads the shared values; a
+    /// stream that stops carrying the authority's runs gives the view a row of its own.</summary>
+    [Fact]
+    public void TheAuthoritysRunsAreAppliedOnceForEveryViewHandedThem() {
+        var document = Document();
+        var catalog = new WorldFieldCatalog(addresses: Catalog.Addresses);
+        var client = new WorldDocumentStateView(definition: () => document);
+        var portal = new WorldDocumentStateView(definition: () => document);
+        var moved = new int[StateCapacity.MaxRows];
+        var primer = Changes(full: true) with { Catalog = catalog, Serial = 1L };
+
+        _ = client.ApplyCells(cells: [], fields: in primer, moved: moved);
+        _ = portal.ApplyCells(cells: [], fields: in primer, moved: moved);
+        var shared = Assert.IsType<WorldFieldCells>(@object: client.FieldCells(region: "world", row: "flow"));
+
+        Assert.Same(expected: shared, actual: portal.FieldCells(region: "world", row: "flow"));
+
+        var take = new WorldFieldChanges(Catalog: catalog, Cells: new[] { 9 }, Runs: new[] { new WorldFieldRun(CellStart: 0, Count: 1, Field: 1, ValueStart: 0) },
+            Serial: 2L, Values: new[] { (5L * One) });
+
+        Assert.Equal(expected: 1, actual: client.ApplyCells(cells: [], fields: in take, moved: moved));
+        var version = shared.Version;
+
+        // The portal's copy of the same take finds it written: its row moves for the portal, the cells do not.
+        Assert.Equal(expected: 1, actual: portal.ApplyCells(cells: [], fields: in take, moved: moved));
+        Assert.Equal(expected: version, actual: shared.Version);
+        Assert.Equal(expected: 5f, actual: Values(view: portal, row: "flow")[9]);
+
+        // A disclosed stream's runs carry no serial: the portal takes a row of its own before writing them.
+        var disclosed = take with { Serial = 0L, Values = new[] { (6L * One) } };
+
+        _ = portal.ApplyCells(cells: [], fields: in disclosed, moved: moved);
+        Assert.NotSame(expected: shared, actual: portal.FieldCells(region: "world", row: "flow"));
+        Assert.Equal(expected: 6f, actual: Values(view: portal, row: "flow")[9]);
+        Assert.Equal(expected: 5f, actual: Values(view: client, row: "flow")[9]);
+
+        // A take that skips one the shared row never received is not written into it: the view takes a row of its own.
+        var skipping = take with { Serial = 4L, Values = new[] { (8L * One) } };
+
+        _ = client.ApplyCells(cells: [], fields: in skipping, moved: moved);
+        Assert.NotSame(expected: shared, actual: client.FieldCells(region: "world", row: "flow"));
+        Assert.Equal(expected: 8f, actual: Values(view: client, row: "flow")[9]);
+        Assert.Equal(expected: 5f, actual: shared.Values[9]);
+    }
+}

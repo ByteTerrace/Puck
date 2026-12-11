@@ -139,18 +139,33 @@ public sealed partial class WorldServer {
     }
 }
 
-/// <summary>Adapts the view's row replacements to the existing snapshot carrier. Both sinks use this one path.</summary>
-/// <remarks>The cells <see cref="Advance"/> returns are borrowed for the delivery in hand: this carrier's scratch, which
-/// its next call overwrites, or, when every cell is disclosed and no row is replaced, the incoming carrier itself, as the
-/// authority's own snapshot cells are borrowed (<see cref="WorldSnapshot.FieldCells"/>). A sink hands them on within the
-/// delivery, and whatever applies, encodes or samples them copies what it keeps.</remarks>
+/// <summary>Adapts the view's row replacements and lattice disclosure to the snapshot carrier. Both sinks use this one
+/// path.</summary>
+/// <remarks>
+/// <para>The cells <see cref="Advance"/> and the runs <see cref="AdvanceFields"/> return are borrowed for the delivery in
+/// hand: this carrier's scratch, which its next call overwrites, or, when every cell is disclosed (and no row is
+/// replaced), the incoming carrier itself, as the authority's own snapshot cells are borrowed
+/// (<see cref="WorldSnapshot.DocumentCells"/>, <see cref="WorldSnapshot.Fields"/>). A sink hands them on within the
+/// delivery, and whatever applies, encodes or samples them copies what it keeps.</para>
+/// <para>A stream's lattice runs name fields through a catalog of its own (<see cref="WorldFieldCatalog"/>): the
+/// authority's, when the stream read every field whole as it first carried one, and otherwise one that lists each
+/// field the first time the stream discloses a cell of it, so no catalog names a field its stream never disclosed.
+/// Runs a stream reads whole under the authority's catalog are handed on as they came, serial included, which is what
+/// lets readers in one process apply them once (<see cref="Puck.World.Client.WorldFieldImage"/>).</para>
+/// </remarks>
 internal sealed class WorldDeliveryRows {
     // The cells a scratch may stand at whatever its deliveries carry: past it, a scratch whose last delivery filled
     // less than one part in ScratchSlack of it is let go.
     private const int ScratchKept = 1024;
     private const int ScratchSlack = 8;
 
-    private FieldCellDelta[] m_cells = [];
+    private DocumentCellDelta[] m_cells = [];
+    // The stream's lattice runs, the authority catalog they were last mapped from, this stream's catalog, and each
+    // authority ordinal's ordinal in it (-1 for a field the stream has not disclosed).
+    private readonly WorldFieldChangeBuffer m_fields = new();
+    private WorldFieldCatalog? m_authorityCatalog;
+    private WorldFieldCatalog? m_catalog;
+    private int[] m_streamOrdinals = [];
     private int m_count;
     // Whether the scratch has carried no delivery yet: a sink's first is its whole world.
     private bool m_first = true;
@@ -166,11 +181,95 @@ internal sealed class WorldDeliveryRows {
             m_cells = [];
             m_count = 0;
         }
+        m_fields.TrimExcess(kept: ScratchKept, slack: ScratchSlack, whatever: m_first);
         m_first = false;
     }
 
-    internal ReadOnlyMemory<FieldCellDelta> Advance(WorldRecipientView view, WorldDeliveryCursor cursor,
-        ReadOnlyMemory<FieldCellDelta> changes, bool rows) {
+    /// <summary>Discloses one snapshot's lattice runs to the stream: a field the view reads whole travels whole, any other
+    /// carries only the cells the view discloses, and each run is renamed into the stream's catalog.</summary>
+    /// <param name="view">The stream's view.</param>
+    /// <param name="fields">The authority's runs, under its catalog.</param>
+    /// <returns>The stream's runs, borrowed until the next call.</returns>
+    internal WorldFieldChanges AdvanceFields(WorldRecipientView view, in WorldFieldChanges fields) {
+        using var hold = view.Admit();
+        var authority = (fields.Catalog ?? m_authorityCatalog);
+
+        if (authority is null) { return default; }
+        if (!ReferenceEquals(objA: authority, objB: m_authorityCatalog)) { MapCatalog(authority: authority); }
+        // A stream that reads every field whole as it first carries one, or as it carries a full image (which a reader
+        // takes whole, catalog and all), names fields by the authority's catalog; any other names them by its own.
+        if (((m_catalog is null) || (fields.Full && !ReferenceEquals(objA: m_catalog, objB: authority))) && ReadsEveryField(view: view, authority: authority)) {
+            m_catalog = authority;
+            for (var ordinal = 0; (ordinal < m_streamOrdinals.Length); ordinal++) { m_streamOrdinals[ordinal] = ordinal; }
+        }
+        m_catalog ??= WorldFieldCatalog.Empty;
+
+        var runs = fields.Runs.Span;
+        var whole = ReferenceEquals(objA: m_catalog, objB: authority);
+
+        for (var index = 0; (whole && (index < runs.Length)); index++) { whole = view.ReadsWhole(row: authority[runs[index].Field].Field); }
+        // Every run read whole under the authority's catalog: the runs are handed on as they came.
+        if (whole) { return fields; }
+
+        var cells = fields.Cells.Span;
+        var values = fields.Values.Span;
+
+        m_fields.Clear();
+        foreach (ref readonly var run in runs) {
+            var address = authority[run.Field];
+
+            if (!view.TryResolveRow(ordinal: out var row, row: address.Field)) { continue; }
+            var reads = view.ReadsWhole(row: row);
+            var source = values.Slice(start: run.ValueStart, length: run.Count);
+            var stream = m_streamOrdinals[run.Field];
+
+            if (reads && run.Dense) {
+                source.CopyTo(destination: m_fields.AppendDense(count: run.Count, field: Ordinal(address: address, authorityOrdinal: run.Field, stream: stream)));
+                continue;
+            }
+            // A sparse run read whole is copied as it is; any other run keeps only the cells the view discloses.
+            var kept = m_fields.AppendSparse(cells: out var keptCells, count: run.Count, field: Math.Max(val1: stream, val2: 0));
+            var count = 0;
+
+            for (var index = 0; (index < run.Count); index++) {
+                var cell = (run.Dense ? index : cells[(run.CellStart + index)]);
+
+                if (!reads && !view.Discloses(key: IndexKeyCache.Get(index: cell), row: row)) { continue; }
+                keptCells[count] = cell;
+                kept[count++] = source[index];
+            }
+            m_fields.TrimLast(count: count);
+            if ((count > 0) && (stream < 0)) { m_fields.RenameLast(field: Ordinal(address: address, authorityOrdinal: run.Field, stream: stream)); }
+        }
+        return m_fields.ToChanges(catalog: (m_catalog ?? WorldFieldCatalog.Empty), full: fields.Full);
+    }
+    // Maps a new authority catalog onto the stream's: by address into a catalog of the stream's own, or afresh when the
+    // stream named fields by the authority's previous catalog.
+    private void MapCatalog(WorldFieldCatalog authority) {
+        if (ReferenceEquals(objA: m_catalog, objB: m_authorityCatalog)) { m_catalog = null; }
+        m_authorityCatalog = authority;
+        m_streamOrdinals = new int[authority.Count];
+        for (var ordinal = 0; (ordinal < m_streamOrdinals.Length); ordinal++) {
+            m_streamOrdinals[ordinal] = ((m_catalog is { } held) ? held.Addresses.IndexOf(value: authority[ordinal]) : -1);
+        }
+    }
+    // Whether the view reads every field of the authority's catalog whole.
+    private static bool ReadsEveryField(WorldRecipientView view, WorldFieldCatalog authority) {
+        foreach (var address in authority.Addresses) {
+            if (!view.ReadsWhole(row: address.Field)) { return false; }
+        }
+        return true;
+    }
+    // The stream ordinal of an authority field the stream now discloses, listing it in the stream's catalog the first
+    // time.
+    private int Ordinal(WorldFieldAddress address, int authorityOrdinal, int stream) {
+        if (stream >= 0) { return stream; }
+        m_catalog = (m_catalog ?? WorldFieldCatalog.Empty).Append(address: address);
+        return (m_streamOrdinals[authorityOrdinal] = (m_catalog.Count - 1));
+    }
+
+    internal ReadOnlyMemory<DocumentCellDelta> Advance(WorldRecipientView view, WorldDeliveryCursor cursor,
+        ReadOnlyMemory<DocumentCellDelta> changes, bool rows) {
         using var hold = view.Admit();
         // The delivery before this one is over (its cells were borrowed until this call), so a sink that never calls
         // Settle lets an oversized scratch go here.
@@ -179,30 +278,18 @@ internal sealed class WorldDeliveryRows {
         m_changed.Clear();
         var sequence = cursor.Sequence;
         var span = changes.Span;
-        // The view's answers stand for the whole call, so consecutive cells of one row or field share one answer, and
-        // a field or row the recipient reads whole discloses every cell without a per-cell check.
+        // The view's answers stand for the whole call, so consecutive cells of one row share one answer.
         var wholeRow = -1;
         var wholeRowReads = false;
-        string? wholeField = null;
-        var wholeFieldReads = false;
         // The disclosed cells keep their order; each unbroken run of them is copied at once.
         var run = 0;
         for (var index = 0; index < span.Length; index++) {
             ref readonly var delta = ref span[index];
-            bool discloses;
-            if (delta.Row >= 0) {
-                if (rows) {
-                    m_changed.Add(index: delta.Row);
-                    if (delta.Row != wholeRow) { wholeRow = delta.Row; wholeRowReads = view.ReadsWhole(delta.Row); }
-                    discloses = wholeRowReads;
-                } else {
-                    discloses = false;
-                }
-            } else if (delta.Cell < 0) {
-                discloses = false;
-            } else {
-                if (!string.Equals(delta.FieldName, wholeField, StringComparison.Ordinal)) { wholeField = delta.FieldName; wholeFieldReads = view.ReadsWhole(delta.FieldName); }
-                discloses = (wholeFieldReads || view.Discloses(delta.FieldName, IndexKeyCache.Get(delta.Cell)));
+            var discloses = false;
+            if (rows) {
+                m_changed.Add(index: delta.Row);
+                if (delta.Row != wholeRow) { wholeRow = delta.Row; wholeRowReads = view.ReadsWhole(delta.Row); }
+                discloses = wholeRowReads;
             }
             if (!discloses) {
                 AppendRun(span[run..index]);
@@ -224,12 +311,12 @@ internal sealed class WorldDeliveryRows {
                 // A row becoming wholly readable replaces its prior restricted image once, even when the raw
                 // carrier also included that row's writes.
                 RemoveRow(replacement.Row);
-                Append(new FieldCellDelta(-1, 0, image.Cells.Count, replacement.Row,
+                Append(new DocumentCellDelta(replacement.Row, -1, image.Cells.Count,
                     Observation: view.ReadsWhole(replacement.Row) ? null : image.Observation));
                 for (var position = 0; position < image.Cells.Count; position++) {
                     var cell = image.Cells[position];
-                    Append(new FieldCellDelta(position, 0, 0, replacement.Row,
-                        new ArenaCellImage(cell.Key, cell.Value, cell.Behavior, cell.Clock)));
+                    Append(new DocumentCellDelta(replacement.Row, position,
+                        Image: new ArenaCellImage(cell.Key, cell.Value, cell.Behavior, cell.Clock)));
                 }
             }
         }
@@ -237,11 +324,11 @@ internal sealed class WorldDeliveryRows {
         if (rows && !delivered.IsEmpty && cursor.Sequence == sequence) { cursor.DeliveredRows(view); }
         return delivered;
     }
-    private void Append(in FieldCellDelta delta) {
+    private void Append(in DocumentCellDelta delta) {
         ArrayCapacity.EnsureLength(ref m_cells, m_count + 1);
         m_cells[m_count++] = delta;
     }
-    private void AppendRun(ReadOnlySpan<FieldCellDelta> cells) {
+    private void AppendRun(ReadOnlySpan<DocumentCellDelta> cells) {
         if (cells.IsEmpty) { return; }
         ArrayCapacity.EnsureLength(ref m_cells, checked(m_count + cells.Length));
         cells.CopyTo(m_cells.AsSpan(m_count));

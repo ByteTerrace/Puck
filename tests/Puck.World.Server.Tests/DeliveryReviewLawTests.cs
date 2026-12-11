@@ -280,7 +280,7 @@ public sealed class DeliveryReviewLawTests {
         var completing = records[records.FindLastIndex(record => record.Kind == (byte)WorldFederationResponse.Definition) + 1];
         Assert.Equal((byte)WorldFederationResponse.Snapshot, completing.Kind);
         Assert.True(WorldFederationCodec.TryDecodeSnapshot(completing.Body.AsSpan(WorldFederationCodec.StreamStampBytes), out var completed, out var failure), failure.ToString());
-        Assert.Contains(completed.FieldCells.ToArray(), delta => (delta.Row == 0) && (delta.Cell == -1) && (delta.Observation is not null));
+        Assert.Contains(completed.DocumentCells.ToArray(), delta => (delta.Row == 0) && (delta.Cell == -1) && (delta.Observation is not null));
     }
 
     // Every value, motion and observation header a replica's state view reads, in row order.
