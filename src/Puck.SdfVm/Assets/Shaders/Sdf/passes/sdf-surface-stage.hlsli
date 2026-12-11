@@ -114,11 +114,13 @@ bool sdfSurfaceShadowsOn() {
 // The cells of a tile at a rate of 2 or 4 (at most 8x8). At a rate of 1 every pixel is its own cell's representative.
 static const uint SdfSurfaceMaxCells = ((SDF_SURFACE_TILE_EDGE / 2u) * (SDF_SURFACE_TILE_EDGE / 2u));
 static const uint SdfSurfaceLaneMask = 0xFFu;
-// The least sum of bilinear match weights a pixel's cells give it for the pixel to blend their answers; a pixel with less
-// takes a job of its own. The occlusion takes any match; a shadow takes the far cell of its 2x2 only where it matches
-// closely, so a pixel on another surface than its cells' never takes their shadow.
-static const float SdfSurfaceAmbientBlendFloor = 1.0e-4;
-static const float SdfSurfaceShadowBlendFloor = 0.05;
+// The least match (sdfSurfaceMatchWeight, in 255ths) a pixel's own cell's representative must give it for the pixel to
+// blend its cells' answers rather than take a job of its own. The occlusion takes any match; a shadow takes only a close
+// one, so a pixel on another surface than its cell's never takes the cell's shadow.
+static const uint SdfSurfaceAmbientMatchFloor = 1u;
+// Where a pixel's word of the jobs it takes keeps those it takes alone.
+static const uint SdfSurfaceTakenAlone = 4u;
+static const uint SdfSurfaceShadowMatchFloor = 51u;
 
 // Each lane's pixel as the elections, the jobs and the blends read it: its depth along its unnormalized camera ray
 // (sdfSurfaceRayAt), so its point is the eye plus the ray times it; its shading normal (sdfSurfaceNormalPack); and its
@@ -129,8 +131,9 @@ groupshared uint sdfSurfaceCarries[SdfSurfaceLanes];
 // Each kind's representative lane of each cell at a rate of 2 or 4, a byte each, kind after kind: a cell the kind serves
 // no pixel of names its first pixel, which the kind does not serve (sdfSurfaceServes).
 groupshared uint sdfSurfaceRepresentatives[(SdfSurfaceKinds * SdfSurfaceMaxCells) / 4u];
-// Each kind's jobs, a bit a lane.
-groupshared uint sdfSurfaceJobs[SdfSurfaceKinds * (SdfSurfaceLanes / 32u)];
+// Each kind's jobs, the lane of each a byte, SdfSurfaceLanes bytes a kind, and their counts.
+groupshared uint sdfSurfaceJobs[(SdfSurfaceKinds * SdfSurfaceLanes) / 4u];
+groupshared uint sdfSurfaceJobCounts[SdfSurfaceKinds];
 // Each job's answers at its pixel's lane, three words a lane (sdfSurfaceAnswerAmbient and those after it), which the jobs
 // of the kinds join by bitwise or.
 groupshared uint sdfSurfaceAnswers[3u * SdfSurfaceLanes];
@@ -1005,53 +1008,30 @@ uint sdfSurfaceBlendRepresentative(SdfSurfaceBlend blend, uint corner) {
     return ((blend.representatives >> (8u * corner)) & SdfSurfaceLaneMask);
 }
 
-// The index of the set bit of `bits` that `index` more set bits precede, `index` below countbits(bits).
-uint sdfSurfaceNthBit(uint bits, uint index) {
-    uint at = 0u;
-    uint remaining = index;
+// Appends the job of each lane of the wave that takes one (`takes`) to `kind`'s list, one group atomic a wave: every lane
+// of the group calls it, in uniform control flow, so its wave operations see the whole wave.
+void sdfSurfaceQueueJob(uint kind, bool takes, uint lane) {
+    uint taken = WaveActiveCountBits(takes);
 
-    [unroll]
-    for (uint width = 16u; (width > 0u); width >>= 1u) {
-        uint below = countbits(bits & ((1u << width) - 1u));
+    if (taken != 0u) {
+        uint base = 0u;
 
-        if (remaining >= below) {
-            remaining -= below;
-            bits >>= width;
-            at += width;
+        if (WaveIsFirstLane()) {
+            InterlockedAdd(sdfSurfaceJobCounts[kind], taken, base);
+        }
+        base = WaveReadLaneFirst(base);
+        if (takes) {
+            uint slot = ((kind * SdfSurfaceLanes) + (base + WavePrefixCountBits(takes)));
+
+            InterlockedOr(sdfSurfaceJobs[slot / 4u], (lane << (8u * (slot % 4u))));
         }
     }
-    return at;
 }
-// The jobs of `kind`, and the lane of its `index`th job, in lane order.
-uint sdfSurfaceJobCount(uint kind) {
-    uint count = 0u;
-
-    [unroll]
-    for (uint word = 0u; (word < (SdfSurfaceLanes / 32u)); word++) {
-        count += countbits(sdfSurfaceJobs[(kind * (SdfSurfaceLanes / 32u)) + word]);
-    }
-    return count;
-}
+// The lane of `kind`'s `index`th job.
 uint sdfSurfaceJobLane(uint kind, uint index) {
-    uint lane = 0u;
-    uint remaining = index;
-    bool found = false;
+    uint slot = ((kind * SdfSurfaceLanes) + index);
 
-    [unroll]
-    for (uint word = 0u; (word < (SdfSurfaceLanes / 32u)); word++) {
-        uint bits = sdfSurfaceJobs[(kind * (SdfSurfaceLanes / 32u)) + word];
-        uint count = countbits(bits);
-
-        if (!found) {
-            if (remaining < count) {
-                found = true;
-                lane = ((32u * word) + sdfSurfaceNthBit(bits, remaining));
-            } else {
-                remaining -= count;
-            }
-        }
-    }
-    return lane;
+    return ((sdfSurfaceJobs[slot / 4u] >> (8u * (slot % 4u))) & SdfSurfaceLaneMask);
 }
 // The first job slot a run of `jobs` jobs after slot `start` leaves free on a wave of its own.
 uint sdfSurfaceWaveAligned(uint start, uint jobs, uint waveLanes) {
@@ -1182,8 +1162,11 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         if (lane < ((SdfSurfaceKinds * SdfSurfaceMaxCells) / 4u)) {
             sdfSurfaceRepresentatives[lane] = 0u;
         }
-        if (lane < (SdfSurfaceKinds * (SdfSurfaceLanes / 32u))) {
+        if (lane < ((SdfSurfaceKinds * SdfSurfaceLanes) / 4u)) {
             sdfSurfaceJobs[lane] = 0u;
+        }
+        if (lane < SdfSurfaceKinds) {
+            sdfSurfaceJobCounts[lane] = 0u;
         }
         GroupMemoryBarrierWithGroupSync();
 
@@ -1201,38 +1184,45 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // A pixel takes a kind's job where it represents its own cell, or where no cell it blends matches it. The blends
-        // are measured again after the jobs, from the same words, rather than held through them.
+        // A pixel takes a kind's job where it represents its own cell, or where its own cell's representative does not
+        // match it: one that does carries at least a quarter of the bilinear weight of the cells it blends, so its blend
+        // holds a weight wherever it takes none. The blends are measured after the jobs, rather than held through them.
         float footprint = ((2.0 * pixelFootprint) * meshHit.t);
         SdfSurfacePlane plane = sdfSurfacePlaneOf(rays, pixel, depth, normalize(sdfSurfaceNormalOf(packedNormal)));
-        uint4 seen = uint4(SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes);
-        float4 seenGap = float4(0.0, 0.0, 0.0, 0.0);
-        float4 seenFacing = float4(0.0, 0.0, 0.0, 0.0);
-        // The kinds whose jobs the pixel takes, and those of them it takes alone.
-        uint took = 0u;
-        uint alone = 0u;
+        uint seen = SdfSurfaceLanes;
+        SdfSurfaceMatch seenMatch = (SdfSurfaceMatch)0;
+        // The kinds whose jobs the pixel takes, and above them those it takes alone (SdfSurfaceTakenAlone).
+        uint taken = 0u;
 
         [unroll]
         for (uint kind = 0u; (kind < SdfSurfaceKinds); kind++) {
             uint rate = ((kind == SdfSurfaceKindAmbient) ? aoRate : shadowRate);
-            float blendFloor = ((kind == SdfSurfaceKindAmbient) ? SdfSurfaceAmbientBlendFloor : SdfSurfaceShadowBlendFloor);
             bool takes = false;
 
             if (((served >> kind) & 1u) != 0u) {
                 uint2 own = (local / rate);
-                SdfSurfaceBlend blend = sdfSurfaceBlendOf(kind, local, tileOrigin, rate, plane, (1.0 / max((footprint * float(rate)), 1.0e-4)), seen, seenGap,
-                    seenFacing);
+                uint representative = sdfSurfaceRepresentative(kind, ((own.y * (SDF_SURFACE_TILE_EDGE / rate)) + own.x), rate);
 
-                takes = (sdfSurfaceRepresentative(kind, ((own.y * (SDF_SURFACE_TILE_EDGE / rate)) + own.x), rate) == lane);
-                if (!takes && (dot(sdfSurfaceBlendWeights(blend, local, rate), float4(1.0, 1.0, 1.0, 1.0)) <= blendFloor)) {
-                    takes = true;
-                    alone |= (1u << kind);
+                takes = (representative == lane);
+                if (!takes) {
+                    if (representative != seen) {
+                        seen = representative;
+                        seenMatch = sdfSurfaceMatchOf(plane, tileOrigin, representative);
+                    }
+
+                    uint weight = (sdfSurfaceServes(kind, representative)
+                        ? sdfSurfaceUnorm(sdfSurfaceMatchWeight(seenMatch, (1.0 / max((footprint * float(rate)), 1.0e-4))), 255.0) : 0u);
+
+                    if (weight < ((kind == SdfSurfaceKindAmbient) ? SdfSurfaceAmbientMatchFloor : SdfSurfaceShadowMatchFloor)) {
+                        takes = true;
+                        taken |= ((1u << kind) << SdfSurfaceTakenAlone);
+                    }
                 }
             }
             if (takes) {
-                took |= (1u << kind);
-                InterlockedOr(sdfSurfaceJobs[(kind * (SdfSurfaceLanes / 32u)) + (lane / 32u)], (1u << (lane % 32u)));
+                taken |= (1u << kind);
             }
+            sdfSurfaceQueueJob(kind, takes, lane);
         }
         GroupMemoryBarrierWithGroupSync();
 
@@ -1244,9 +1234,9 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
         uint pyramidLevels = sdfMeshPyramidLevelsWithin(extent, pyramidWords);
         uint waveLanes = WaveGetLaneCount();
-        uint ambientJobs = sdfSurfaceJobCount(SdfSurfaceKindAmbient);
-        uint firstRoleJobs = sdfSurfaceJobCount(1u);
-        uint secondRoleJobs = sdfSurfaceJobCount(2u);
+        uint ambientJobs = sdfSurfaceJobCounts[SdfSurfaceKindAmbient];
+        uint firstRoleJobs = sdfSurfaceJobCounts[1u];
+        uint secondRoleJobs = sdfSurfaceJobCounts[2u];
         uint firstRoleStart = sdfSurfaceWaveAligned(0u, ambientJobs, waveLanes);
         uint secondRoleStart = sdfSurfaceWaveAligned(firstRoleStart, firstRoleJobs, waveLanes);
         uint jobEnd = (secondRoleStart + secondRoleJobs);
@@ -1294,6 +1284,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         GroupMemoryBarrierWithGroupSync();
 
         // The jobs this lane's pixel took, for the pass's detail rows.
+        uint took = (taken & ((1u << SdfSurfaceKinds) - 1u));
+        uint alone = (taken >> SdfSurfaceTakenAlone);
         uint filteredRoles = ((sdfSurfaceAnswers[SdfSurfaceAnswerTint + lane] >> SdfSurfaceAnswerFilteredShift) & (took >> 1u));
         uint2 ambientCounts = uint2((((took & ~alone) & 1u) != 0u) ? 1u : 0u, (((alone & 1u) != 0u) ? 1u : 0u));
         uint3 shadowCounts = uint3(countbits((took & ~alone) >> 1u), countbits(alone >> 1u), countbits(filteredRoles));
@@ -1304,6 +1296,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         }
 
         // Each pixel takes its own job's answer, or blends its cells' representatives' by their weights.
+        float blendFootprint = ((2.0 * pixelFootprint) * (depth * length(sdfSurfaceRayAt(rays, float2(pixel)))));
+        uint blendServed = sdfSurfaceCarriedFlags(sdfSurfaceCarries[lane]);
         SdfSurfacePlane blendPlane = sdfSurfacePlaneOf(rays, pixel, depth, normalize(sdfSurfaceNormalOf(packedNormal)));
         uint4 blendSeen = uint4(SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes);
         float4 blendGap = float4(0.0, 0.0, 0.0, 0.0);
@@ -1311,9 +1305,9 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
         [unroll]
         for (uint kind = 0u; (kind < SdfSurfaceKinds); kind++) {
-            if (((served >> kind) & 1u) != 0u) {
+            if (((blendServed >> kind) & 1u) != 0u) {
                 uint rate = ((kind == SdfSurfaceKindAmbient) ? aoRate : shadowRate);
-                SdfSurfaceBlend blend = sdfSurfaceBlendOf(kind, local, tileOrigin, rate, blendPlane, (1.0 / max((footprint * float(rate)), 1.0e-4)), blendSeen,
+                SdfSurfaceBlend blend = sdfSurfaceBlendOf(kind, local, tileOrigin, rate, blendPlane, (1.0 / max((blendFootprint * float(rate)), 1.0e-4)), blendSeen,
                     blendGap, blendFacing);
                 bool own = (((alone >> kind) & 1u) != 0u);
                 float4 weights = sdfSurfaceBlendWeights(blend, local, rate);
