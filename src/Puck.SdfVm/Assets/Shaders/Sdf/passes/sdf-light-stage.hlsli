@@ -225,62 +225,19 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             sdfViewsProbesTile(probes, p);
 #endif
 
-            // Every light answers through the one interface (sdfLightResponse): its diffuse term joins the radiance the
-            // material shade lights by, and its rim and specular terms and its attenuation of reflected light follow the
-            // shade.
-            SdfShadeSurface shadeSurface;
-            shadeSurface.position = surfacePoint;
-            shadeSurface.normal = normal;
-            shadeSurface.rayDirection = p.rayDirection;
-            shadeSurface.material = shadeMaterial;
-            shadeSurface.ambientOcclusion = ambientOcclusion;
-            shadeSurface.shadowVisibility = shadowVisibility;
-            shadeSurface.shadowTint = (cascaded ? s.shadowTint : float3(1.0, 1.0, 1.0));
-            shadeSurface.shadowMeasured = shadowMeasured;
-            shadeSurface.cascaded = cascaded;
-            shadeSurface.probed = sdfMeshAnswers(probes);
-            shadeSurface.probes = probes;
-            shadeSurface.occluders = lights.occluders;
-            shadeSurface.frameSlot = s.frameSlot;
             // The indirect light the surface receives, read once: the walk's floor is a share of it
             // (sdfLightReceivedFloor), so a light that adds nothing visible to what the pixel already receives leaves its
             // walk, and the indirect term below adds it.
             float3 indirect = sdfViewsIndirectSeen(probes, normal);
-            shadeSurface.lightFloor = sdfLightReceivedFloor(indirect);
+            float lightFloor = sdfLightReceivedFloor(indirect);
 
-            float3 radiance = indirectSky ? 0.0 : worldSkyIrradiance(normal) * ambientLight;
-            float3 ambientTerm = radiance;
-            float3 rim = float3(0.0, 0.0, 0.0);
-            float3 specular = float3(0.0, 0.0, 0.0);
-            float attenuation = 1.0;
-            // The line the light phases raise, the largest over the walk, which the compose and ink phases read.
-            float linework = 0.0;
-#if !defined(SDF_VIEWS_OMIT_LIGHTS)
-            SdfLightSource light;
-            SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
-
-            // The directional lights, then the rest (SdfLightSidesDirectional).
-            SDF_SHADE_LIGHT_SIDES
-            for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-                SdfLightWalk walk = sdfLightWalkStart(lights, sides);
-
-                [loop]
-                while (sdfLightNext(walk, light, sides)) {
-                    if (!sdfLightOnSide(light, sides)) continue;
-                    SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
-
-                    radiance += response.diffuse;
-                    rim += response.rim;
-                    specular += response.specular;
-                    attenuation *= response.attenuation;
-                    linework = max(linework, response.linework);
-                }
-            }
-#endif
-
+            // Everything the light walk does not change is resolved before it, so only the walk's sums, what its lights
+            // read and what the compose and ink phases read cross it: the walk is where this stage's live state peaks,
+            // and what is live there sets the kernel's registers.
+            //
             // The specular layer's directional albedo about the view (sdfMaterialEnvironmentBrdf): the share of the light
             // arriving from every side that the specular reflection returns, which therefore never reaches the diffuse
-            // base. The diffuse terms below take the rest, so a surface reflects no more than the light it receives: the
+            // base. The diffuse terms take the rest, so a surface reflects no more than the light it receives: the
             // specular lobes and the reflected environment are added on top of a diffuse already weighted by it.
             float3 specularAlbedo = 0.0;
             if ((shadeMaterial.specular > 0.0) || (shadeMaterial.metal > 0.0)) {
@@ -289,20 +246,23 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             }
             float3 diffuseShare = (1.0 - specularAlbedo);
             float3 emitted = (shadeMaterial.albedo * shadeMaterial.emissive);
-
-            color = sdfMaterialShade(shadeMaterial, radiance, normal, p.rayDirection);
-            color = emitted + ((color - emitted) * diffuseShare);
-
+            float3 ambientTerm = (indirectSky ? 0.0 : (worldSkyIrradiance(normal) * ambientLight));
+            // The colour is the self-emission plus, weighted by the diffuse share, the material's shade of the radiance
+            // less that emission (an affine map, sdfMaterialShadeMap), plus the indirect, fill, reflected, rim and lobe
+            // light. The radiance the walk sums enters it as `radianceGain * radiance`; `unlit` holds the rest the walk
+            // does not change, the self-emission apart.
+            SdfMaterialShadeMap shadeMap = sdfMaterialShadeMap(shadeMaterial, normal, p.rayDirection);
+            float3 radianceGain = (shadeMap.gain * diffuseShare);
+            float3 unlit = ((shadeMap.offset - emitted) * diffuseShare);
             float3 indirectTerm = indirect * passGroup.indirectApply.rgb * (shadeMaterial.receive * passGroup.indirectApply.w
                 * lerp(1.0, ambientOcclusion, passGroup.indirectContact) * analyticOcclusion);
-            color += indirectTerm * shadeMaterial.albedo * (1.0 - shadeMaterial.metal) * diffuseShare;
+
+            unlit += indirectTerm * shadeMaterial.albedo * (1.0 - shadeMaterial.metal) * diffuseShare;
             // Authored fill is the indirect-off look: a share of the key light's luminance on a white surface, where no
             // indirect light is applied. It never adds a second approximation to the volume's light.
             if (passGroup.indirectApply.w <= 0.0) {
-                // Read here, after the light walk, rather than held across it: the walk is where this stage's live
-                // state peaks.
                 float fill = 1.0 - max(dot(normal, worldKeyDirection()), 0.0);
-                color += shadeMaterial.albedo * shadeMaterial.fill * worldKeyRadiance() * fill * ambientLight * diffuseShare;
+                unlit += shadeMaterial.albedo * shadeMaterial.fill * worldKeyRadiance() * fill * ambientLight * diffuseShare;
             }
 
             // The environment the specular lobe reflects, for a material with a specular response: the lighting-visible
@@ -334,18 +294,68 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 
                 reflectionTerm = environment;
                 environmentTerm = ((environment * specularAlbedo) * ambientLight);
-                color += environmentTerm;
+                unlit += environmentTerm;
+            }
+#endif
+            // What the walk's epilogue reads of the material and the volume: the luminance of the indirect light the local
+            // adaptation meters beside the lights' (below), the share of the local gain the self-emission follows, and
+            // whether the stylized curvature terms apply.
+            float indirectLuminance = dot(indirect, PuckRec709Luminance);
+            float emissionExponent = (1.0 - saturate(sdfMaterialEmissiveAdaptation(material)));
+            bool curved = (!sdfStyleEnabled(shadeMaterial) && curvatureShading);
+
+            // Every light answers through the one interface (sdfLightResponse): its diffuse term joins the radiance the
+            // material shade lights by, and its rim and specular terms and its attenuation of reflected light follow the
+            // shade.
+            SdfShadeSurface shadeSurface;
+            shadeSurface.position = surfacePoint;
+            shadeSurface.normal = normal;
+            shadeSurface.rayDirection = p.rayDirection;
+            shadeSurface.material = shadeMaterial;
+            shadeSurface.ambientOcclusion = ambientOcclusion;
+            shadeSurface.shadowVisibility = shadowVisibility;
+            shadeSurface.shadowTint = (cascaded ? s.shadowTint : float3(1.0, 1.0, 1.0));
+            shadeSurface.shadowMeasured = shadowMeasured;
+            shadeSurface.cascaded = cascaded;
+            shadeSurface.probed = sdfMeshAnswers(probes);
+            shadeSurface.probes = probes;
+            shadeSurface.occluders = lights.occluders;
+            shadeSurface.frameSlot = s.frameSlot;
+            shadeSurface.lightFloor = lightFloor;
+
+            float3 radiance = ambientTerm;
+            float3 rim = float3(0.0, 0.0, 0.0);
+            float3 specular = float3(0.0, 0.0, 0.0);
+            float attenuation = 1.0;
+            // The line the light phases raise, the largest over the walk, which the compose and ink phases read.
+            float linework = 0.0;
+#if !defined(SDF_VIEWS_OMIT_LIGHTS)
+            SdfLightSource light;
+            SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
+
+            // The directional lights, then the rest (SdfLightSidesDirectional).
+            SDF_SHADE_LIGHT_SIDES
+            for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+                SdfLightWalk walk = sdfLightWalkStart(lights, sides);
+
+                [loop]
+                while (sdfLightNext(walk, light, sides)) {
+                    if (!sdfLightOnSide(light, sides)) continue;
+                    SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
+
+                    radiance += response.diffuse;
+                    rim += response.rim;
+                    specular += response.specular;
+                    attenuation *= response.attenuation;
+                    linework = max(linework, response.linework);
+                }
             }
 #endif
 
             // The rim brightens and the point lights' lobes join after the shade: a rim is a look rather than a light the
-            // material's specular answers. An authored light phase's attenuation then dims reflected light; self-emission stays.
-            color += rim;
-            color += specular;
-
-            float3 selfEmission = (shadeMaterial.albedo * shadeMaterial.emissive);
-            color = selfEmission + (color - selfEmission) * attenuation;
-
+            // material's specular answers. An authored light phase's attenuation then dims reflected light; self-emission
+            // stays.
+            //
             // The local adaptation (SdfExposure.Local): the surface's exposure moves that share of the way from the
             // view's toward the one its own illumination would meter, the light arriving at it (the lights' diffuse
             // terms and the volume's, what a white surface here would show) against the view's meter reading taken as
@@ -354,11 +364,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // display-referred terms below. The self-emission follows the local gain only by the share its emissive
             // adaptation leaves (sdfEmissionAdaptationGain, which the emissive already took against the view's exposure),
             // so a display's face reads the same however the room around it is lit.
-            float incoming = dot((radiance + indirect), PuckRec709Luminance);
+            float incoming = (dot(radiance, PuckRec709Luminance) + indirectLuminance);
             float localGain = sdfLocalAdaptationGain(incoming);
-            float emissionGain = pow(localGain, (1.0 - saturate(sdfMaterialEmissiveAdaptation(material))));
 
-            color = (((color - selfEmission) * localGain) + (selfEmission * emissionGain));
+            color = (((((radiance * radianceGain) + unlit) + (rim + specular)) * (attenuation * localGain)) + (emitted * pow(localGain, emissionExponent)));
             color = sdfShadeComposePhase(shadeBinding, shadeStamp, radiance - ambientTerm, rim, specular, attenuation,
                 indirectTerm + ambientTerm, reflectionTerm, environmentTerm, localGain, color, linework);
 
@@ -369,7 +378,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #if !defined(SDF_VIEWS_OMIT_INK)
             color = sdfShadeInkPhase(shadeBinding, shadeStamp, color, linework, edges);
 #endif
-            if (!sdfStyleEnabled(shadeMaterial) && curvatureShading) {
+            if (curved) {
                 float referenceWhite = (SDF_METER_CALIBRATION / ((100.0 * SDF_SATURATION_HEADROOM) * max(passGroup.localReflectance, 1.0e-4)));
                 float lit = saturate(((incoming * localGain) * passGroup.exposure) / referenceWhite);
 

@@ -150,10 +150,8 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
 #endif
     }
 
-    float3 color = sdfLightStage(p, s, meshHit, surfacePoint, useFinalShading, curvatureShading, material, lights, edges, coverage, reactivity);
-    float3 viewColor = sdfDebugView(p, s, color);
     // The atmosphere along the sample's ray to its surface, evaluated once for the transmittance below and the air the
-    // resolve reads.
+    // resolve reads, before the light stage, so neither the ray nor the atmosphere is live across its light walk.
     float transmittance = 1.0;
 
     if (s.hit) {
@@ -161,6 +159,27 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
 
         transmittance = air.transmittance;
         sampleAir = sdfPackSampleAir(air, s.t);
+    }
+
+    // A debug view that replaces the shading draws from the sample before the light stage, which shades nothing in it
+    // (worldFinalShadingMode), so the sample is not live across the light walk. A view that shades finally reads only the
+    // sample's hit, material and frame slot after it: the tier views tint by them, and every other such mode keeps the
+    // shading (sdfDebugView).
+    float3 viewColor = float3(0.0, 0.0, 0.0);
+
+    if (!useFinalShading) {
+        viewColor = sdfDebugView(p, s, viewColor);
+    }
+
+    float3 color = sdfLightStage(p, s, meshHit, surfacePoint, useFinalShading, curvatureShading, material, lights, edges, coverage, reactivity);
+
+    if (useFinalShading) {
+        SdfSurfaceSample tinted = (SdfSurfaceSample)0;
+
+        tinted.hit = s.hit;
+        tinted.material = s.material;
+        tinted.frameSlot = s.frameSlot;
+        viewColor = sdfDebugView(p, tinted, color);
     }
 
     if (!sdfDebugComposesFinal((uint)p.viewMode) && (p.viewMode != SDF_DEBUG_VIEW_SKY_COST)) {
