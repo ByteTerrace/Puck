@@ -32,31 +32,27 @@
 // again for a new game. `sternhalmaWinner` is -1 while the game goes on, the side that won, or 6 for a game the move limit
 // drew; each table counts each side's wins.
 
-// The holes, row by row from the near tip: a hole is in the star when at least two of its three cube coordinates lie
-// within 4 of the middle.
+// Whether (q, r) is a hole of the star: at least two of its three cube coordinates lie within 4 of the middle.
+function sternhalmaInStar(q, r) = (((((q >= -4) and (q <= 4)) ? 1 : 0) +
+  (((r >= -4) and (r <= 4)) ? 1 : 0) +
+  ((((0 - q) - r) >= -4 and ((0 - q) - r) <= 4) ? 1 : 0)) >=
+  2)
+// The holes, row by row from the near tip.
 let sternhalmaCoordinates = flatMap(
   range(-8, 9),
-  r => map(
-    filter(
-      range(-8, 9),
-      q => (((((q >= -4) and (q <= 4)) ? 1 : 0) +
-        (((r >= -4) and (r <= 4)) ? 1 : 0) +
-        ((((0 - q) - r) >= -4 and ((0 - q) - r) <= 4) ? 1 : 0)) >=
-        2)
-    ),
-    q => [q, r]
-  )
+  r => map(filter(range(-8, 9), q => sternhalmaInStar(q, r)), q => [q, r])
 )
 let sternhalmaHoleCount = length(sternhalmaCoordinates)
 let sternhalmaHoleQ = map(sternhalmaCoordinates, c => c[0])
 let sternhalmaHoleR = map(sternhalmaCoordinates, c => c[1])
+// Each row's first q and the holes before it, rows -8 to 8: a row of the star is one run of holes, so a hole's number
+// is its row's start plus how far along the row it stands.
+let sternhalmaRowFirst = map(range(-8, 9), r => minimum(filter(range(-8, 9), q => sternhalmaInStar(q, r))))
+let sternhalmaRowLength = map(range(-8, 9), r => length(filter(range(-8, 9), q => sternhalmaInStar(q, r))))
+let sternhalmaRowStart = map(range(0, 17), row => sum(range(0, row), before => sternhalmaRowLength[before]))
 // The hole at (q, r), or -1 off the star.
-function sternhalmaHoleAt(q, r) = first(
-  range(0, sternhalmaHoleCount),
-  k => ((sternhalmaHoleQ[k] == q) and (sternhalmaHoleR[k] == r)),
-  k => k,
-  -1
-)
+function sternhalmaHoleAt(q, r) = ((r >= -8) and (r <= 8) and sternhalmaInStar(q, r)) ? (sternhalmaRowStart[r + 8] +
+  (q - sternhalmaRowFirst[r + 8])) : -1
 // The six directions, an axial step each, and the three of them each hole's edges are written along (the other three are
 // their opposites, which the graph fills from them).
 let sternhalmaDirections = [

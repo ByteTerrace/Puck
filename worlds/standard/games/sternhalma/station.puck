@@ -40,11 +40,15 @@ import "rules"
 // The star's spacing: neighbouring holes `sternhalmaStationSpacing` apart, rows `sternhalmaStationRowStep` apart.
 let sternhalmaStationSpacing = 0.1
 let sternhalmaStationRowStep = (sternhalmaStationSpacing * 0.8660254)
-// A hole's centre in the station's frame, [x, z].
-function sternhalmaStationHoleAt(hole) = [
-  (gameStationBoardMid[0] + (sternhalmaStationSpacing * (sternhalmaHoleQ[hole] + (sternhalmaHoleR[hole] / 2))))
-  (gameStationBoardMid[1] + (sternhalmaStationRowStep * sternhalmaHoleR[hole]))
-]
+// Each hole's centre in the station's frame, [x, z], worked out once.
+let sternhalmaStationHoleCentres = map(
+  range(0, sternhalmaHoleCount),
+  hole => [
+    (gameStationBoardMid[0] + (sternhalmaStationSpacing * (sternhalmaHoleQ[hole] + (sternhalmaHoleR[hole] / 2))))
+    (gameStationBoardMid[1] + (sternhalmaStationRowStep * sternhalmaHoleR[hole]))
+  ]
+)
+function sternhalmaStationHoleAt(hole) = sternhalmaStationHoleCentres[hole]
 // The board's panels lie `sternhalmaStationLift` over the glass, `sternhalmaStationSkin` thick.
 let sternhalmaStationSkin = 0.0005
 let sternhalmaStationLift = (gameStationSurface + 0.0007)
@@ -56,19 +60,20 @@ let sternhalmaStationMarble = 0.032
 // The bands of rows the board is cut into: the near point's four rows, each row of the middle on its own, and the far
 // point's four.
 let sternhalmaStationBands = concat([[-8, -5]], concat(map(range(-4, 5), r => [r, r]), [[5, 8]]))
-// The holes of a band, its rows from band[0] to band[1].
-function sternhalmaStationBandHoles(band) = filter(
-  range(0, sternhalmaHoleCount),
-  k => ((sternhalmaHoleR[k] >= band[0]) and (sternhalmaHoleR[k] <= band[1]))
+// The holes of a band, its rows from band[0] to band[1]: holes are numbered row by row, so a band's are one run.
+function sternhalmaStationBandHoles(band) = range(
+  sternhalmaRowStart[band[0] + 8],
+  sternhalmaRowStart[band[1] + 8] + sternhalmaRowLength[band[1] + 8]
 )
 // A band's rectangle in the station's frame: its rows' half-step either side, out to its widest row's holes and a ring
-// beyond.
-function sternhalmaStationBandRect(band) = {
+// beyond; each band's worked out once.
+function sternhalmaStationBandRectOf(band) = {
   x0: (minimum(sternhalmaStationBandHoles(band), k => sternhalmaStationHoleAt(k)[0]) - sternhalmaStationRing - 0.004)
   x1: (maximum(sternhalmaStationBandHoles(band), k => sternhalmaStationHoleAt(k)[0]) + sternhalmaStationRing + 0.004)
   z0: (gameStationBoardMid[1] + (sternhalmaStationRowStep * (band[0] - 0.5)))
   z1: (gameStationBoardMid[1] + (sternhalmaStationRowStep * (band[1] + 0.5)))
 }
+let sternhalmaStationBandRects = map(sternhalmaStationBands, band => sternhalmaStationBandRectOf(band))
 // The score lines' strips, between the board and each edge of the board area.
 let sternhalmaStationNearScore = gameStationNearLine
 let sternhalmaStationFarScore = gameStationFarLine
@@ -208,19 +213,11 @@ template sternhalmaStationPrototype(station, index, look = sternhalmaStationLook
           })
         ]
       )
-      for (band, b) in sternhalmaStationBands {
+      for (rect, b) in sternhalmaStationBandRects {
         shape Box $"band-{b}" {
           material: b
-          position [
-            gameStationMid(sternhalmaStationBandRect(band))[0]
-            sternhalmaStationLift
-            gameStationMid(sternhalmaStationBandRect(band))[1]
-          ]
-          scale [
-            gameStationHalfOf(sternhalmaStationBandRect(band))[0]
-            sternhalmaStationSkin
-            gameStationHalfOf(sternhalmaStationBandRect(band))[1]
-          ]
+          position [gameStationMid(rect)[0], sternhalmaStationLift, gameStationMid(rect)[1]]
+          scale [gameStationHalfOf(rect)[0], sternhalmaStationSkin, gameStationHalfOf(rect)[1]]
         }
       }
       for (strip, s) in [
