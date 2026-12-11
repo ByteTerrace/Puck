@@ -98,15 +98,15 @@ function spiderDrawing() = (spiderTable[$each] == 1 and
   spiderAct1Of[$each].draw >= 0)
 
 // The deck's rows, inside the world's `state.world` block: the 104 cards (`spiderCards`, which every pile holds), each
-// card's rank and its suit among the `suits` the game is played with (1, 2 or 4).
+// card's rank and its suit among the `suits` the game is played with (1, 2 or 4), rule-owned lookups play never changes.
 template spiderDeckState(suits = 4) {
-  table spiderCards capacity(104) = range(0, 104)
-  table spiderRank: Int domain(keysOf(row: spiderCards)) capacity(104) {
+  table spiderCards capacity(104) ruleOwned = range(0, 104)
+  table spiderRank: Int domain(keysOf(row: spiderCards)) capacity(104) ruleOwned {
     for i in range(0, 104) {
       $"{i}" = (i % 13) + 1
     }
   }
-  table spiderSuit: Int domain(keysOf(row: spiderCards)) capacity(104) {
+  table spiderSuit: Int domain(keysOf(row: spiderCards)) capacity(104) ruleOwned {
     for i in range(0, 104) {
       $"{i}" = floor(i / 13) % suits
     }
@@ -130,7 +130,7 @@ template spiderState(count, suits = 4, players = [], playing = 1) {
     computer: false,
     playing: playing
   )
-  table spiderDealTo capacity(length(spiderDealOrder)) = spiderDealOrder
+  table spiderDealTo capacity(length(spiderDealOrder)) ruleOwned = spiderDealOrder
 
   for z in spiderColumns {
     pile $"spiderPile{z}Of"[count] of spiderCards capacity(spiderColumnCap)

@@ -73,11 +73,11 @@ public sealed record RuleCostCalibration(
     /// <returns>The line with <see cref="RuleWorkContributor.CheckUnits"/>, <see cref="RuleWorkContributor.FiringUnits"/>,
     /// <see cref="RuleWorkContributor.WorkUnits"/> and <see cref="RuleWorkContributor.WorstUnits"/> in picoseconds.</returns>
     public RuleWorkContributor Time(RuleWorkContributor line) {
-        var check = ((line.SetupUnits * Setup) + (line.Judged * RuleWork.Known(units: Binding))) + ((line.Judged * line.Cost.Check) * Check);
+        var check = (((line.SetupUnits * Setup) + (line.Judged * RuleWork.Known(units: Binding))) + ((line.Judged * line.Cost.Check) * Check));
         var fire = OneFiring(cost: line.Cost);
         var firing = (line.Firings * fire);
-        var worst = (((line.Cost.Setup * Setup) + (line.Multiplier * RuleWork.Known(units: Binding))) + ((line.Multiplier * line.Cost.Check) * Check))
-            + (line.WorstFirings * fire);
+        var worst = ((((line.Cost.Setup * Setup) + (line.Multiplier * RuleWork.Known(units: Binding))) + ((line.Multiplier * line.Cost.Check) * Check))
+            + (line.WorstFirings * fire));
 
         return line with { CheckUnits = check, FiringUnits = firing, WorkUnits = (check + firing), WorstUnits = worst };
     }
@@ -91,13 +91,15 @@ public sealed record RuleCostCalibration(
     /// <see cref="Time"/> times it.</returns>
     public RuleWorkContributor Recurring(RuleWorkContributor line) {
         var timed = Time(line: line);
-        var check = ((line.RecurringSetupUnits * Setup) + (line.RecurringJudged * RuleWork.Known(units: Binding))) + ((line.RecurringJudged * line.Cost.Check) * Check);
+        var check = (((line.RecurringSetupUnits * Setup) + (line.RecurringJudged * RuleWork.Known(units: Binding))) + ((line.RecurringJudged * line.Cost.Check) * Check));
         var firing = (line.RecurringFirings * OneFiring(cost: line.Cost));
 
         return timed with { CheckUnits = check, FiringUnits = firing, WorkUnits = (check + firing) };
     }
+
     // One firing: its fixed cost, its doors at the door figure, and the rest of its units at the element figure.
     private RuleWork OneFiring(RuleCost cost) => ((RuleWork.Known(units: Firing) + (cost.Doors * RuleWork.Known(units: Door))) + (cost.EffectElements * Effect));
+
     /// <summary>Returns what the host's own passes beside the rules cost, in picoseconds: their units at
     /// <see cref="Host"/>, and each program they evaluate at <see cref="Binding"/> with its check units at
     /// <see cref="Check"/>.</summary>
@@ -147,20 +149,7 @@ public sealed record RuleCostCalibration(
             recurring[index] = Recurring(line: line);
             recurringChecks += recurring[index].CheckUnits;
 
-            // A line's answer to the changes one tick can bring: what one change costs beyond what recurs, once in each
-            // independent share of its sweep, and never more than every binding judged and fired. An unpriced share is
-            // the dearest of all.
-            var change = (timed[index].WorkUnits.IsKnown && recurring[index].WorkUnits.IsKnown)
-                ? RuleWork.Known(units: Math.Max(val1: 0L, val2: (timed[index].WorkUnits.Units - recurring[index].WorkUnits.Units)))
-                : timed[index].WorkUnits;
-
-            if (change.IsKnown && (line.IndependentChanges > 1L)) {
-                var concurrent = Puck.Maths.BinaryIntegerFunctions.MultiplySaturating(left: change.Units, right: line.IndependentChanges);
-
-                change = RuleWork.Known(units: ((timed[index].WorstUnits.IsKnown && recurring[index].WorkUnits.IsKnown)
-                    ? Math.Min(val1: concurrent, val2: Math.Max(val1: change.Units, val2: (timed[index].WorstUnits.Units - recurring[index].WorkUnits.Units)))
-                    : concurrent));
-            }
+            var change = Answer(recurring: recurring[index], timed: timed[index]);
 
             if (RuleWork.Compare(left: change, right: dearest) > 0) {
                 dearest = change;
@@ -180,6 +169,32 @@ public sealed record RuleCostCalibration(
             Worst: RuleTime.FromPicoseconds(picoseconds: worst)
         );
     }
+    /// <summary>Returns a line's answer to the changes one tick can bring, in picoseconds: what one change costs beyond
+    /// what recurs, once in each independent share of its sweep (<see cref="RuleWorkContributor.IndependentChanges"/>:
+    /// a change at each member of a family it sweeps, at each body that moves), and never more than every binding
+    /// judged and fired. The dearest answer of any line is the realistic tick's second part
+    /// (<see cref="RuleTickPrice.DearestChange"/>); an unpriced share is the dearest of all.</summary>
+    /// <param name="line">The line, priced in units.</param>
+    /// <returns>The picoseconds, or a bound nothing prices.</returns>
+    public RuleWork Answer(RuleWorkContributor line) => Answer(recurring: Recurring(line: line), timed: Time(line: line));
+
+    // The answer from a line's time and its recurring share, both already priced in picoseconds.
+    private static RuleWork Answer(RuleWorkContributor timed, RuleWorkContributor recurring) {
+        var change = ((timed.WorkUnits.IsKnown && recurring.WorkUnits.IsKnown)
+            ? RuleWork.Known(units: Math.Max(val1: 0L, val2: (timed.WorkUnits.Units - recurring.WorkUnits.Units)))
+            : timed.WorkUnits);
+
+        if (change.IsKnown && (timed.IndependentChanges > 1L)) {
+            var concurrent = Puck.Maths.BinaryIntegerFunctions.MultiplySaturating(left: change.Units, right: timed.IndependentChanges);
+
+            change = RuleWork.Known(units: ((timed.WorstUnits.IsKnown && recurring.WorkUnits.IsKnown)
+                ? Math.Min(val1: concurrent, val2: Math.Max(val1: change.Units, val2: (timed.WorstUnits.Units - recurring.WorkUnits.Units)))
+                : concurrent));
+        }
+
+        return change;
+    }
+
     /// <summary>Returns what an arena growth of <paramref name="units"/> costs.</summary>
     /// <param name="units">The growth units (<see cref="ArenaReservation.Price"/>).</param>
     /// <returns>The time.</returns>
@@ -245,7 +260,6 @@ public readonly record struct RuleTime {
 
     /// <summary>Gets no time.</summary>
     public static RuleTime Zero { get; } = new(picoseconds: RuleWork.Zero);
-
     /// <summary>Gets a value indicating whether the bound is a known time.</summary>
     public bool IsKnown => m_picoseconds.IsKnown;
     /// <summary>Gets the picoseconds of a known bound.</summary>
@@ -256,8 +270,10 @@ public readonly record struct RuleTime {
     /// <param name="picoseconds">The picoseconds; a negative count is an overflow.</param>
     /// <returns>The bound.</returns>
     public static RuleTime Known(long picoseconds) => new(picoseconds: RuleWork.Known(units: picoseconds));
+
     // The tally's arithmetic is RuleWork's; only this type's own factory reads its result as time.
     internal static RuleTime FromPicoseconds(RuleWork picoseconds) => new(picoseconds: picoseconds);
+
     /// <summary>Orders two bounds by how long they could take: a known time, beneath an unmodeled bound, beneath an
     /// overflow.</summary>
     /// <param name="left">The left bound.</param>

@@ -224,12 +224,12 @@ template crazyEightsGame(seats = 4) {
   for s in range(1, seats + 1) {
     rule $"crazy-eights-sort-shown-{s}" {
       forEach: crazyEightsTable
-      mode: Edge
+      local shown = count($"crazyEightsHand{s}Of"[$each])
       when (crazyEightsTable[$each] == 1 and
         crazyEightsCounted[$each] == 1 and
-        $"crazyEightsSortedShown{s}"[$each] != count($"crazyEightsHand{s}Of"[$each]))
+        $"crazyEightsSortedShown{s}"[$each] != shown)
       transform sort(row: $"crazyEightsHand{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
-      $"crazyEightsSortedShown{s}"[$each] = count($"crazyEightsHand{s}Of"[$each])
+      $"crazyEightsSortedShown{s}"[$each] = shown
     }
   }
 

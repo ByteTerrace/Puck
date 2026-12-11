@@ -331,17 +331,15 @@ template cardTableClock(game) {
 // Each seat's hand kept in suit and rank order, as a player holds one, while `sorting(t)`: its private pile, which only
 // its holder reads, sorted whenever its count changes, which every reader sees, so whether it is sorted says nothing of
 // the cards. The hand as the table shows it is never reordered while it hides a card: where a card stood among the backs
-// would say what it is. It sorts once as the count moves (an Edge), its firing closing its own gate.
+// would say what it is. Its firing writes the count it sorted at, which closes its gate: a sort keeps the hand's count.
 template cardSeatSort(game, seats, sorting) {
   for s in range(1, seats + 1) {
     rule $"{game.rules}-sort-{s}" {
       forEach: $"{game.rows}Table"
-      mode: Edge
-      when cardTablePlaying(game, $each) and sorting($each) and $"{game.rows}Sorted{s}"[$each] != count(
-          $"{game.rows}Held{s}Of"[$each]
-        )
+      local held = count($"{game.rows}Held{s}Of"[$each])
+      when cardTablePlaying(game, $each) and sorting($each) and $"{game.rows}Sorted{s}"[$each] != held
       transform sort(row: $"{game.rows}Held{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
-      $"{game.rows}Sorted{s}"[$each] = count($"{game.rows}Held{s}Of"[$each])
+      $"{game.rows}Sorted{s}"[$each] = held
     }
   }
 }

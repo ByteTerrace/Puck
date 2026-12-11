@@ -116,7 +116,7 @@ template ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, 
   table ticTacToeXOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
   table ticTacToeOOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
   for k in range(0, size) {
-    table $"ticTacToeLineCell{k}" capacity(length(lines)) = map(lines, line => line[k])
+    table $"ticTacToeLineCell{k}" capacity(length(lines)) ruleOwned = map(lines, line => line[k])
   }
   for j in range(0, most) {
     table $"ticTacToeThrough{j}" capacity(cells) = map(
