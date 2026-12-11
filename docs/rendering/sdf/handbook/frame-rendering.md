@@ -432,10 +432,13 @@ After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
 (`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
-included, is over the period (`over-period:yes`), it stands at the floor
-optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
-has no idle time to lend, and an owed unit past the floor still runs through the
-hold. An owed job must fit the owed allowance even with nothing queued; one past
+included, is over the period (`over-period:yes`), it stands at that floor
+(`SdfGpuWorkBudget.OwedFloorOf`): what a frame owes is part of how it looks,
+so it keeps a rate that finishes it, and a frame that already misses its
+refresh misses by more only while the work lasts. Optional work keeps one
+millisecond a period however full the frame is
+(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
+over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
 it (a lattice that never splits) holds the budget, and runs whole once the queue
 has drained and the owed credit, which accrues at the owed allowance's rate of
 wall time and which every owed job debits, has banked its price. So such a unit
