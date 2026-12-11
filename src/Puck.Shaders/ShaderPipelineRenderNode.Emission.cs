@@ -31,7 +31,7 @@ namespace Puck.Shaders;
 public sealed partial class ShaderPipelineRenderNode {
     // A lane is worth cutting off a run only when it holds at least a fork's paying share of last frame's emission time:
     // below it, the fork's hand-off and the extra list cost more than the side-by-side recording saves.
-    private static readonly long MinLaneTicks = PartitionRuns.PayingTicks;
+    private static long MinLaneTicks => PartitionRuns.PayingTicks;
 
     // How many lanes one frame's runs may be cut into: the job pool's threads when a runtime records the node, one
     // otherwise, which emits each emitter's pass in order into the frame's serial list as it is decided.

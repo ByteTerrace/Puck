@@ -57,6 +57,9 @@ public sealed class JobPool : IDisposable {
     // the idle workers no pending signal already serves, so the pending signals never exceed the worker count.
     private int m_pendingWakes;
     private int m_idleWorkers;
+    // The Stopwatch timestamp of the latest wake signal no worker has answered yet, zero once one has: the first worker
+    // to return from its wait takes it and reports how long its wake took.
+    private long m_wakeSignalled;
     private volatile bool m_stopping;
 
     /// <summary>Initializes a new instance of the <see cref="JobPool"/> class with one thread less than the host's
@@ -383,6 +386,7 @@ public sealed class JobPool : IDisposable {
                 return;
             }
             if (Interlocked.CompareExchange(location1: ref m_pendingWakes, value: (pending + add), comparand: pending) == pending) {
+                Volatile.Write(location: ref m_wakeSignalled, value: System.Diagnostics.Stopwatch.GetTimestamp());
                 _ = m_wake.Release(releaseCount: add);
                 return;
             }
@@ -430,6 +434,10 @@ public sealed class JobPool : IDisposable {
             if (!m_stopping && !HasUntaken()) {
                 _ = MemoryAccount.Shared.WaitIdle(state: (m_wake, consumer), wait: static (idle, timeout) => HostWaits.Idle(consumer: idle.consumer, handle: idle.m_wake, timeout: timeout));
                 _ = Interlocked.Decrement(location: ref m_pendingWakes);
+                // The wake this worker took, from the latest signal: what a fork's paying share follows (PartitionRuns).
+                if (Interlocked.Exchange(location1: ref m_wakeSignalled, value: 0L) is var signalled and not 0L) {
+                    PartitionRuns.NoteWake(ticks: (System.Diagnostics.Stopwatch.GetTimestamp() - signalled));
+                }
             }
             _ = Interlocked.Decrement(location: ref m_idleWorkers);
             if (m_stopping) {
