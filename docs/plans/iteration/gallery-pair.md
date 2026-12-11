@@ -70,7 +70,7 @@ relit.
 
 - Glossy floors reflect the room through the screen-space `views-reflections`
   pass, with the probes behind it. It is over its frame-budget share
-  ([the frame budget](../frame-budget.md), step 3) and is being optimized
+  ([the frame budget](../frame-budget.md), steps 7 and 2) and is being optimized
   rather than trimmed: the owner's ruling is that it must perform well, with
   no corners cut.
 - The gallery root has no valley around it, so its windows show white. View-out

@@ -300,9 +300,10 @@ Its windowed check is in the [verification debts](#verification-debts).
 **Engine flaws seen in the gallery, still open:**
 - the entrance's haze, the blocky reflection inside its doorway and a floating
   black blob seen through it;
-- views reading the irradiance volume's relights before they finish
-  ([illumination](illumination.md#after-the-gpu-trace) owes the published
-  table);
+- a lighting jump whose relight spans several batches shows the window partly
+  relit until its last batch lands, since views read only the generations the
+  volume accepted ([illumination](illumination.md#after-the-gpu-trace)'s
+  lighting jump shown whole);
 - the glass lookup's history still reads only at an equal render grid
   (`sdfProbeHistoryReads`), since the glass pool's tiles are numbered by this
   render's grid; a view's own lookup reads across a grid change. Measured on
@@ -1294,8 +1295,8 @@ The frame thread's CPU work, largest first:
   all; with four panes (M2) the share is what a rate should follow.
 - [low] `sdf.creations.registrations.rate-held` counts per rendered frame:
   count it once per tick.
-- [high] The meadow (`debug.go meadow`) is past both bars. Left of
-  [visibility](visibility.md)'s V2a: the 30 Hz tier holds nothing under
+- [high] The meadow (`debug.go meadow`) is past both bars. Left after the
+  placements' rate holds (`SdfUpdateRateTiers`, visibility's former V2a): the 30 Hz tier holds nothing under
   lockstep; a registration is a whole tile at its nearest point's tier
   (`windMeadowTile` is the author's lever); the speed bound is the fastest
   pair of packs seen. It is R1's forcing workload too: measure produce's
@@ -3015,16 +3016,11 @@ Scale at MMO size:
 - [high] Two tick passes follow the awake population, not the bodies that
   moved (a 10,008-body crowd reads about 10,100 `world.tick.fact-slots` and
   20,100 `world.tick.perception-points` a tick):
-  - fact derivation (`WorldPopulation.CollectFactCandidateSlots`) still
-    compares unmoved cadence-deferred bodies: route every write of
-    `WorldBody`'s position, orientation and previous position through a setter
-    that adds the slot to a population-owned moved set; `puck test
-    --reproduce` checks it. [The body-state door](body-state-door.md#steps)'s
-    step D9 (fact derivation driven by slot notes) is the same outcome, and
-    whichever lands first closes both;
+  - fact derivation is [the body-state door](body-state-door.md#steps)'s step
+    D9, which holds the moved-slot setter it needs;
   - `WorldPerceptionImage.Freeze` copies every active body twice a tick, and
     each query width rebuilds `FixedSpatialNeighborhood` over every point: the
-    copy follows the moved set, and the rebuild wants an incremental
+    copy follows D9's moved slots, and the rebuild wants an incremental
     neighbourhood keeping each cell's occupants in slot order.
 - [medium] `WorldAdjacencySceneEmitter.BodyStride` is fixed, so a neighbour
   body past it does not draw across the seam: key the band's state by rank in
