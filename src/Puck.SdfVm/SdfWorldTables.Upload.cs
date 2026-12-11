@@ -42,15 +42,16 @@ public sealed partial class SdfWorldTables {
     // its submission reports to the store.
     private bool m_meshStoreCopies;
 
+    // The parts of opening an upload its diagnostic line names: publishing finished uploads, waiting for the upload two
+    // frames back, completing its shadow readbacks, ending the background leases on the ring slot, and recording the
+    // mesh region's and the probe scenes' owed copies.
+    private static readonly string[] OpenUploadSteps = ["poll", "fence", "shadows", "leases", "owed"];
+
     /// <summary>Opens the frame's upload on the frame thread: waits the previous upload and takes the next ring slot.
     /// <see cref="RecordUpload"/> then records it and <see cref="CloseUpload"/> submits it (or <see cref="QueueUpload"/>,
     /// <see cref="HandOffUpload"/> and <see cref="PublishUpload"/> do, for uploads handed over together), in that order,
     /// once each.</summary>
     /// <exception cref="ObjectDisposedException">The tables are disposed.</exception>
-    // The parts of opening an upload its diagnostic line names: publishing finished uploads, waiting for the upload two
-    // frames back, completing its shadow readbacks and ending the background leases on the ring slot.
-    private static readonly string[] OpenUploadSteps = ["poll", "fence", "shadows", "leases"];
-
     internal void OpenUpload() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
@@ -83,7 +84,6 @@ public sealed partial class SdfWorldTables {
         // The flush below rewrites the slot's buffers, which a background job that leased the slot may still read.
         m_gpuWork.EndLeases(ringSlot: slot);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
-        LongSteps.Note(marks: marks, steps: OpenUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long open");
         m_uploadPreviousSlot = m_currentSlot;
         m_currentSlot = slot;
 
@@ -116,6 +116,8 @@ public sealed partial class SdfWorldTables {
         } else {
             m_probeSceneCopies = false;
         }
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: OpenUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long open");
     }
     // Whether the open upload's recording carries the probe scenes' owed copies (SdfMeshProbeScenes.RecordOwed).
     private bool m_probeSceneCopies;
@@ -133,7 +135,9 @@ public sealed partial class SdfWorldTables {
         var previousSlot = m_uploadPreviousSlot;
         var recorder = m_gpu.Recorder;
         var commandBuffer = m_commandPools[slot].CommandBufferHandle;
+        Span<long> marks = stackalloc long[(RecordUploadSteps.Length + 1)];
 
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         // OpenUpload began the command list and recorded the mesh region's owed copies into it.
         if (m_fillersInitialized) {
             m_work.SkipPass(pass: FillersPass);
@@ -149,8 +153,10 @@ public sealed partial class SdfWorldTables {
         if (!keepsMotion) {
             RecordPreviousTables(commandBuffer: commandBuffer, previousSlot: previousSlot);
         }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Writes the posing's jobs into the pose table, which the copies below carry to the kernel (RecordPosing).
         PlanPosing(slot: slot);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordRegionCopies();
         if (!keepsMotion) {
             CompletePreviousTables(commandBuffer: commandBuffer);
@@ -158,18 +164,26 @@ public sealed partial class SdfWorldTables {
         m_work.LeavePass();
         RecordSkyEnvironmentDecision();
         StampUpload(commandBuffer: commandBuffer, mark: CopiesMark, slot: slot);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // After the region copies and the previous tables' copies and seeds, which the still words compare.
         RecordStill(commandBuffer: commandBuffer, slot: slot, owed: stillOwed);
         StampUpload(commandBuffer: commandBuffer, mark: StillMark, slot: slot);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         // After the region copies, which hand the pose table, the mesh region and the transforms to the pose kernel and the
         // vertex stage the shadows draw with; the shadows read what the kernel posed.
         RecordPosing(commandBuffer: commandBuffer, slot: slot);
         StampUpload(commandBuffer: commandBuffer, mark: PoseMark, slot: slot);
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordShadows(commandBuffer: commandBuffer, slot: slot);
         StampUpload(commandBuffer: commandBuffer, mark: ShadowsMark, slot: slot);
         recorder.EndDebugGroup(commandBufferHandle: commandBuffer);
         recorder.EndCommandBuffer(commandBufferHandle: commandBuffer);
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: RecordUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long record");
     }
+    // The parts of recording an upload its diagnostic line names: the fillers and the previous tables, planning the
+    // posing, the regions' copies, the still words, the posing and the shadow layers.
+    private static readonly string[] RecordUploadSteps = ["previous", "plan", "copies", "still", "posing", "shadows"];
     /// <summary>Submits the recorded upload fenced, hands it to the queue and publishes it to the tables' readers, on the
     /// frame thread: <see cref="QueueUpload"/>, the hand-off, then <see cref="PublishUpload"/>.</summary>
     internal void CloseUpload() {
