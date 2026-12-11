@@ -4,9 +4,9 @@ using System.Globalization;
 
 namespace Puck.Cli;
 
-/// <summary>The marks the shared lease directory keeps about running processes (<see cref="WorldReadiness"/> and
-/// <see cref="StartIdleness"/> and <see cref="StartProfiles"/>): one file per process in a folder, named by the process id and its UTC start ticks, so a
-/// recycled process id never reads as the process that left the mark.</summary>
+/// <summary>The marks the shared lease directory keeps about running processes (<see cref="StartIdleness"/>): one file per
+/// process in a folder, named by the process id and its UTC start ticks, so a recycled process id never reads as the process
+/// that left the mark.</summary>
 internal static class ProcessMarks {
     /// <summary>Names a process's mark file.</summary>
     /// <param name="processId">The process id.</param>

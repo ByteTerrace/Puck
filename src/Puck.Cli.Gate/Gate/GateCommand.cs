@@ -57,7 +57,7 @@ public static class GateCommand {
             The affected step runs its suites side by side up to --suite-jobs. The chosen canaries, side by
             side up to --gpu-jobs legs on the GPU, follow the baseline checks, only with --gpu.
             Checks write nothing.
-            Before each heavy step, admission waits for memory and disk headroom by host load's default thresholds.
+            Before each heavy step, admission waits for disk headroom by host load's default thresholds.
             CPU load is advisory: a step runs whatever the CPU, and the gate prints a load over the threshold.
             A step that opens a device (the --gpu steps) also waits while the GPU's video memory is full beside another working device holder, and a heavy suite
             ({string.Join(separator: ", ", values: HostProcesses.HeavyTestAssemblies)}, also inside affected --run) holds the shared

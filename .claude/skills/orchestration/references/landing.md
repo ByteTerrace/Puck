@@ -58,7 +58,8 @@ machine's memory (the owner's direction).
 
 - **Coding lanes.** Within AGENTS.md's cap, the lead watches measured load (available memory, commit
   charge, CPU, live compilers and Worlds) and holds the next start when memory runs low. Admission
-  holds every heavy and World start to commit headroom by itself
+  holds every heavy and World start to disk, CPU and GPU headroom by itself and never to memory, which
+  a World's own account paces
   ([verification](../../verification/SKILL.md#what-uses-the-gpu),
   [admission](../../../../docs/reference/cli.md#puck-host-loadadmission-lines-for-the-machine)), and
   `puck host load` explains a refusal numerically.

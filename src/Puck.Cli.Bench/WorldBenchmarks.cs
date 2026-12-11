@@ -676,7 +676,7 @@ internal static class WorldBenchmarks {
 
         using (var host = new BenchHostRecorder(entryAssembly: (artifact ?? CliPaths.Tool), sample: sampleHost)) {
             // A build's engine runs in its own load context, where no admission is installed: admit the run once here.
-            using var admission = ((artifact is not null) ? WorldAdmission.WaitInProcess(step: "bench world") : null);
+            if (artifact is not null) { WorldAdmission.WaitInProcess(step: "bench world"); }
 
             payload = ((artifact is null) ? MeasureRepeats(path: path, repeats: repeats) : BenchArtifactContext.MeasureRepeats(artifact: artifact, path: path, repeats: repeats));
             load = host.Finish();

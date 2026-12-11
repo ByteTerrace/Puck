@@ -471,9 +471,9 @@ public sealed class McpAdversarialTests {
                 Checkout: scratch.RootPath,
                 Start: (world, stage, _) => {
                     asked.Add(item: world);
-                    stage(obj: "waiting for memory headroom: commit 90% of limit");
+                    stage(obj: "waiting for disk headroom: freeDisk=4.0GB (admission needs at least 10.0GB)");
 
-                    return Task.FromResult(result: new OperatorWorldStart(Build: null, Lease: new Release(release: () => released = true), Process: null, Refusal: "Refused: the host had no memory, commit or disk headroom within the admission's bound, so no World was started."));
+                    return Task.FromResult(result: new OperatorWorldStart(Build: null, Lease: new Release(release: () => released = true), Process: null, Refusal: "Refused: the host had no disk headroom within the admission's bound, so no World was started."));
                 }
             )
         );
@@ -488,7 +488,7 @@ public sealed class McpAdversarialTests {
         var structured = finished.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
 
         Assert.Equal(expected: "refused", actual: structured.GetProperty(propertyName: "status").GetString());
-        Assert.Contains(expectedSubstring: "no memory, commit or disk headroom", actualString: structured.GetProperty(propertyName: "output").GetString());
+        Assert.Contains(expectedSubstring: "no disk headroom", actualString: structured.GetProperty(propertyName: "output").GetString());
         Assert.False(condition: structured.TryGetProperty(propertyName: "processId", value: out _));
         Assert.Equal(expected: windowed, actual: Assert.Single(collection: asked).Windowed);
         Assert.True(condition: released);
