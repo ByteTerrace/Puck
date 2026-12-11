@@ -59,6 +59,10 @@ float3 sdfScreenImagePoint(SdfPixel p, int material, float3 surfacePoint, out fl
 
 // Defined with the filter record it reads (sdf-views-stage.hlsli).
 void sdfViewsSurfaceShadows(SdfPixel p, inout SdfSurfaceSample s);
+#if defined(SDF_VIEWS_BINNED)
+// Defined with the tile lists it reads (sdf-views-lights.hlsli).
+SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t);
+#endif
 
 // The stage shades a view that shades finally (worldFinalShadingMode) with what the views stage resolved before it
 // (sdfViewsStage): the hit the mesh hit door resolved, the hit's surface point, the material the pixel shades with, the
@@ -201,6 +205,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             }
 
             sdfViewsSurfaceShadows(p, s);
+#if defined(SDF_VIEWS_BINNED)
+            lights = sdfViewsTileLights(p, true, true, surfacePoint, s.t);
+#endif
 
             float4 shadowVisibility = (cascaded ? s.shadows : float4(1.0, 1.0, 1.0, 1.0));
             // The surface pass's occlusion, into the ambient fill and unslotted directionals. A wrapped (skin-like)
@@ -306,7 +313,13 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // What the walk's epilogue reads of the material and the volume: the luminance of the indirect light the local
             // adaptation meters beside the lights' (below), the share of the local gain the self-emission follows, and
             // whether the stylized curvature terms apply.
-            float indirectLuminance = dot(indirect, PuckRec709Luminance);
+            // The ambient term is the radiance the walk starts from, folded here: the walk sums the lights' diffuse terms
+            // alone (`lit`, which the compose phase reads as its radiance), and the compose phase reads the ambient
+            // beside the indirect light.
+            float indirectLuminance = (dot(indirect, PuckRec709Luminance) + dot(ambientTerm, PuckRec709Luminance));
+            float3 composeIndirect = (indirectTerm + ambientTerm);
+
+            unlit += (ambientTerm * radianceGain);
             float emissionExponent = (1.0 - saturate(sdfMaterialEmissiveAdaptation(material)));
             bool curved = (!sdfStyleEnabled(shadeMaterial) && curvatureShading);
 
@@ -329,7 +342,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             shadeSurface.frameSlot = s.frameSlot;
             shadeSurface.lightFloor = lightFloor;
 
-            float3 radiance = ambientTerm;
+            float3 lit = float3(0.0, 0.0, 0.0);
             float3 rim = float3(0.0, 0.0, 0.0);
             float3 specular = float3(0.0, 0.0, 0.0);
             float attenuation = 1.0;
@@ -339,21 +352,29 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             SdfLightSource light;
             SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
 
-            // The directional lights, then the rest (SdfLightSidesDirectional).
+            // The directional lights, then the rest (SdfLightSidesDirectional), each side's lists of the wave's lanes one
+            // at a time (SdfLightVisits): every lane of a view walks its selection, and a tile's lanes its near or its far
+            // list, so the walk and the lights it reads are the wave's, never a lane's.
             SDF_SHADE_LIGHT_SIDES
             for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-                SdfLightWalk walk = sdfLightWalkStart(lights, sides);
+                SdfLightVisits visits = sdfLightVisitsStart(lights);
 
                 [loop]
-                while (sdfLightNext(walk, light, sides)) {
-                    if (!sdfLightOnSide(light, sides)) continue;
-                    SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
+                for (uint visit = 0u; (visit < WaveGetLaneCount()); visit++) {
+                    SdfLightWalk walk = sdfLightWalkStart(sdfLightVisitList(visits), sides);
 
-                    radiance += response.diffuse;
-                    rim += response.rim;
-                    specular += response.specular;
-                    attenuation *= response.attenuation;
-                    linework = max(linework, response.linework);
+                    [loop]
+                    while (sdfLightNext(walk, light, sides)) {
+                        if (!sdfLightOnSide(light, sides) || !sdfLightVisitTakes(visits, walk, light)) continue;
+                        SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
+
+                        lit += response.diffuse;
+                        rim += response.rim;
+                        specular += response.specular;
+                        attenuation *= response.attenuation;
+                        linework = max(linework, response.linework);
+                    }
+                    if (sdfLightVisitsDone(visits)) break;
                 }
             }
 #endif
@@ -370,12 +391,12 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // display-referred terms below. The self-emission follows the local gain only by the share its emissive
             // adaptation leaves (sdfEmissionAdaptationGain, which the emissive already took against the view's exposure),
             // so a display's face reads the same however the room around it is lit.
-            float incoming = (dot(radiance, PuckRec709Luminance) + indirectLuminance);
+            float incoming = (dot(lit, PuckRec709Luminance) + indirectLuminance);
             float localGain = sdfLocalAdaptationGain(incoming);
 
-            color = (((((radiance * radianceGain) + unlit) + (rim + specular)) * (attenuation * localGain)) + (emitted * pow(localGain, emissionExponent)));
-            color = sdfShadeComposePhase(shadeBinding, shadeStamp, radiance - ambientTerm, rim, specular, attenuation,
-                indirectTerm + ambientTerm, reflectionTerm, environmentTerm, localGain, color, linework);
+            color = (((((lit * radianceGain) + unlit) + (rim + specular)) * (attenuation * localGain)) + (emitted * pow(localGain, emissionExponent)));
+            color = sdfShadeComposePhase(shadeBinding, shadeStamp, lit, rim, specular, attenuation,
+                composeIndirect, reflectionTerm, environmentTerm, localGain, color, linework);
 
             // The program's ink is drawn over its composed scene light, which the display pass alone tones. A material
             // with no style takes the stylized curvature terms (cavity darkening, ridge light) at the strength the

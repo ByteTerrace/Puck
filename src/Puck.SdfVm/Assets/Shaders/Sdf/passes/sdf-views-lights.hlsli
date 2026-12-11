@@ -55,14 +55,24 @@ static const uint SdfViewsFilterRateDetail = 3u;
 // lists costs about the same whatever the lights (about 1 ms of the filter pass at 1920x1080 on the RTX 4070, and 0.3 ms
 // of views reading them, at the waystation's five lights), so tiles pay only where the selected lights that cannot reach
 // a tile's points cost a pixel more than that: a visit to such a light costs about 34 µs a light at full coverage (the
-// lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit half). The threshold counts the table, not
-// the selection, which the host knows but the kernel's group decision does not yet read. The count is the pass block's,
-// uniform across a dispatch, so every lane of a group takes the same side of the tile's barriers.
+// lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit half). The threshold counts the
+// view's selection, the lights a pixel without tiles visits (sdfViewSelectedLights), not the table, which holds every
+// light the world streams in whether or not the view reaches it. The count is the pass block's, uniform across a
+// dispatch, so every lane of a group takes the same side of the tile's barriers, and the filter pass and views decide
+// alike.
 static const uint SdfViewsTiledLights = 32u;
 
-// Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a table past SdfViewsTiledLights.
+// The lights a pixel walking its view's selection visits (sdfViewLightList): the pass block's masks' lights, then every
+// light of the table past them.
+uint sdfViewSelectedLights() {
+    uint4 bits = (countbits(passGroup.directionalLightMask) + countbits(passGroup.rangedLightMask));
+    uint tableCount = worldLightCount();
+
+    return ((((bits.x + bits.y) + bits.z) + bits.w) + ((tableCount > SdfLightMaskLights) ? (tableCount - SdfLightMaskLights) : 0u));
+}
+// Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a selection past SdfViewsTiledLights.
 bool sdfViewsTilesLights() {
-    return (worldLightCount() > SdfViewsTiledLights);
+    return (sdfViewSelectedLights() > SdfViewsTiledLights);
 }
 
 #if defined(SDF_VIEWS_BINNED)
@@ -98,7 +108,10 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         list.count = count;
         list.direct = 0u;
     }
-    list.occluders = uint4(sdfShadeTiles[word + 5u], sdfShadeTiles[word + 6u], sdfShadeTiles[word + 7u], sdfShadeTiles[word + 8u]);
+    // The wave's union of its tiles' masks: an occluder a tile's mask leaves out adds nothing at its points
+    // (frame/sdf-occluders.hlsli), so walking it there changes nothing, and the union is the wave's, one record load an
+    // occluder for every lane.
+    list.occluders = WaveActiveBitOr(uint4(sdfShadeTiles[word + 5u], sdfShadeTiles[word + 6u], sdfShadeTiles[word + 7u], sdfShadeTiles[word + 8u]));
 #endif
     return list;
 }

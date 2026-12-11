@@ -39,7 +39,11 @@ void sdfViewsSurfaceShadows(SdfPixel p, inout SdfSurfaceSample s) {
 
 #ifdef SDF_VIEWS_BINNED
     bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
+    uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
 
+    // The record's own, read again here rather than held from the sample's load.
+    s.ambient = f16tof32(sdfVisibilityRecordBuffer[visibilityRecord + SdfVisibilityShadingWord] >> 16u);
+    s.shadows = sdfLoadVisibilityShadows(visibilityRecord);
     if (or(ambientFilter, shadowFilter)) {
         float ambient;
         float4 shadows;
@@ -132,8 +136,13 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     }
 #endif
     // A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
-    // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl).
+    // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl). A binned kernel reads its tile's
+    // lists where its light stage walks them (sdfLightStage), so they are not live across the material.
+#ifdef SDF_VIEWS_BINNED
+    SdfLightList lights = sdfViewLightList();
+#else
     SdfLightList lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+#endif
 
     // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
 #ifdef SDF_VIEWS_BINNED
