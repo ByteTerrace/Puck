@@ -107,7 +107,8 @@ public sealed partial class SdfWorldTables {
         SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.ReseatDependenciesChecked);
         // Every member also uses the root matrix's scale, so the root is a dependency even for fully skinned meshes.
         if (m_meshTransformCutsAll || m_meshTransformReseats.Contains(value: root)) { return true; }
-        if (draw.Mesh.VertexMembers.IsEmpty) { return false; }
+        // A row naming an empty slot of its group's stride resolves to no mesh, so to no member of one.
+        if ((draw.Mesh is null) || draw.Mesh.VertexMembers.IsEmpty) { return false; }
 
         var members = draw.Mesh.Members.Span;
 

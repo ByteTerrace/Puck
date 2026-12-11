@@ -187,8 +187,8 @@ public sealed partial class SdfWorldTables {
     // Takes a staged row's change into the bent casters: a row that bends adds its box, and the count follows the rows
     // that bend, the box going once none does.
     private void NoteBentRow(in SdfMeshDraw was, in SdfMeshDraw now) {
-        var bent = ((now.Bend.Distance > 0f) && !now.CastsNoShadow);
-        var wasBent = ((was.Bend.Distance > 0f) && !was.CastsNoShadow);
+        var bent = BentCaster(draw: in now);
+        var wasBent = BentCaster(draw: in was);
 
         m_bentRows += ((bent ? 1 : 0) - (wasBent ? 1 : 0));
         if (m_bentRows <= 0) {
@@ -202,6 +202,9 @@ public sealed partial class SdfWorldTables {
             m_bentCasters = ((m_bentCasters is { } held) ? SdfMeshBox.Enclosing(first: in held, second: in box) : box);
         }
     }
+    // Whether a draw casts a bent shadow: it bends, casts, and shows a mesh. A row naming an empty slot of its group's
+    // stride resolves to no mesh and has nothing to bend.
+    private static bool BentCaster(in SdfMeshDraw draw) => ((draw.Mesh is not null) && (draw.Bend.Distance > 0f) && !draw.CastsNoShadow);
     // The bent casters' flow moved since they were staged: their surfaces move inside the box that holds them, which the
     // world's shadows owe and every scope whose cull keeps it meets; one that rides its slot has no such box, and the
     // change reaches every entry and scope. Called once a staging, after its other changes.
