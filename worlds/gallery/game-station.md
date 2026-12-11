@@ -71,14 +71,33 @@ that anchors them), and the pieces and cards its games stand on it.
 
 ## How a station is built
 
-[`game-stations.puck`](game-stations.puck) is the set's library: the catalog
-and what a world holds for every station, expanded once over the world's list
-of stations by `gameStationSet`. Every station plays one set of rules: each
-rule sweeps the stations, and a station is its place `i` in the list (`$member`
-in a rule, `0` for the first in the console), so a change at one station wakes
-and costs that station's bindings alone
-([analysis](../../docs/reference/state/analysis.md)), and twelve stations price
-as one set of rules plus each station's own change ([Cost](#cost)).
+[`game-stations.puck`](game-stations.puck) is the set's library: the catalog,
+a list of the games' records, and the room that stands stations on their own.
+Each game's station module hands over one record
+([`../standard/game-station-set.puck`](../standard/game-station-set.puck)'s
+`gameStationGameOf`): its title, description and emblem, the bodies it stands
+at a station, the kits it shares (the card deck, the solitaires' outlines), its
+board paints, and the templates of what the world holds for it, its rules of
+play and its play at the glass. `gameStationSet` expands them once over the
+world's list of stations (the standard's `gameStationSetOf`), each kit once
+however many games list it, and `gameStationRoomBodies` sizes the population
+from the records' bodies.
+
+**Adding a game** is writing its station module with its record and listing the
+record in the catalog: the set, the room and every world that stands stations
+take it from there. Its rules sweep the stations as the others' do
+(`forEach: gameStationOf`, or a family a member a station), its constant lookup
+tables are `ruleOwned` so a read of one wakes no other station
+([analysis](../../docs/reference/state/analysis.md#price-by-change)), and its
+computer player's gates open with the station's own conditions (whose turn,
+whether the computer plays it) so the station's guard spares its scoring while
+it waits.
+
+Every station plays one set of rules: each rule sweeps the stations, and a
+station is its place `i` in the list (`$member` in a rule, `0` for the first in
+the console), so a change at one station wakes and costs that station's bindings
+alone ([analysis](../../docs/reference/state/analysis.md)), and twelve stations
+cost at most twelve times one station's costliest change ([Cost](#cost)).
 
 - **Each station's own things**, named by its id: its table prototype (its
   paints read the world's rows at the station's place), its placement and pick
@@ -137,8 +156,9 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   `chessAt`), the cards in the default ones (`holodeckShown` and the rest), and
   each station's pool of each is keyed by its place in the list. A materialized
   body takes the population's highest free slot, so a world sizes its bodies
-  for the largest token game each station hosts (`gameStationBodies`: the
-  outlines and 52 cards).
+  for the largest token game each station hosts (`gameStationRoomBodies`, from
+  each record's `bodies`: a card game's 52 cards and its markers), and Spider's
+  second deck for its record's `limit` stations.
 
 Worlds that stand stations:
 
@@ -430,31 +450,37 @@ everything.
 
 ## Cost
 
-The rule work sheet the World admits, read from the compiled documents with
-`puck compile <world> --validate --budget <lines>` (`world.budget.rules` reads
-the same sheet live, and `--spent` what it spent):
+A world of stations costs at most what one station's costliest change costs, once for every station that makes it:
+every rule sweeps the stations, so a change at one station wakes its bindings alone, a game no station shows costs
+nothing, and an idle station's rules, judged by change, do no work. Two instruments read it:
 
-| | Sheet (work units a tick, at rest plus one change) |
-|---|---|
-| One station (game-station-root, the board games lab) | 3,569,227 |
-| Twelve stations playing themselves (the stress lab) | 25,495,407 |
-| The debug world with its twelve stations | 27,862,988 |
-| The gallery booted alone with twelve stations | 27,568,382 |
+- **The price sheet** the World admits, from the compiled document with `puck compile <world> --validate --budget
+  <lines>` (`world.budget.rules` reads the same sheet live). Its realistic tick is what recurs every tick plus the
+  dearest answer any one line gives a change at every station at once; the sheet lists each line's answer
+  (`answers to one tick's changes`), and a line whose one change opens every station's bindings names the read that
+  shares it. Readings on the RTX 2060's calibration:
 
-Crazy Eights' lay lines (`eights-lay-<seat>`) are the largest share: one change opens every station's every card.
-A hand's count (`crazy-eights-count-<seat>`) is an Edge rule, adding each card's value once as the hand ends, so it is
-not judged every tick. Checkers' computer weighs one direction a tick (`checkers-computer-weigh-<side>`) so that a
-change at all twelve stations stays under that dearest line: weighing all four at once priced at 22 ms a tick on the
-RTX 2060, past the rules' whole budget. A chair's pointer can move every tick, so each place copies it alone
+  | | Work units a tick | Realistic tick | Dearest change |
+  |---|---|---|---|
+  | One station (game-station-root) | 6,727,470 | 0.681 ms | `go-station-stone`, every stone of a board at once |
+  | Twelve stations, each a computer game (the stress lab) | 22,762,684 | 3.639 ms | `sudoku-clash`, a digit at every station |
+  | The gallery booted alone with twelve stations | 24,943,277 | 3.914 ms | |
+  | The official world | 26,174,730 | 3.845 ms | |
+
+- **What a tick spends**: `world.budget.rules --spent` (each rule's evaluations, firings and the evaluations a
+  station's guard closed, `guarded=`) and `puck bench world worlds/debug/labs/board-games-stress.puck` (the whole tick
+  headless). The stress lab's idle tick is 1.2 ms on the RTX 4070 machine under the quiet lease; its rules' work is
+  mostly the computer players weighing moves (Go, Sternhalma and backgammon each spread a turn's weighing over ticks,
+  `goWeighSpan` points a tick and the like), and a side whose turn it is not costs only its guard.
+
+Checkers' computer weighs one direction a tick (`checkers-computer-weigh-<side>`) so that a change at all twelve
+stations stays under the dearest line: weighing all four at once priced at 22 ms a tick on the RTX 2060, past the
+rules' whole budget. A chair's pointer can move every tick, so each place copies it alone
 (`game-station-pointer-<place>`, one cell); its buttons' rule reads the copy and so is judged only when they change.
 
 The tick admits the rules a quarter of its period on the slowest device the world authors (`WorldRuleTimePricing`;
-`world.budget.rules` prints each device's time). Every station plays one set of rules, so a station past the first adds what every
-line's checks cost for its bindings and nothing for its firings: the sheet
-prices a line at rest plus one change, and one change is one station's. A
-line whose firing does not provably close its own gate (a Level gate that holds
-fires again, such as `chess-put` waiting for the board to settle) is charged a
-firing for every station, which makes those lines the set's largest. A piece
+`world.budget.rules` prints each device's time). A line whose firing does not provably close its own gate (a Level
+gate that holds fires again, such as a deal gathering four cards a tick) is charged a firing for every station. A piece
 rule reads the piece's own cells (`chessPieceCellOf[$member][$each]`), which a
 move of one piece reaches for that piece's binding alone. Every cell a firing
 writes is priced (about 512 units), so a game switch is one firing of the

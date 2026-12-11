@@ -397,6 +397,14 @@ An always-open `Level` rule that adds a coin adds one every evaluation. An
 always-open `Edge` rule adds one coin, once. A rule that writes a row usually
 wants `Edge`, since a `Level` write lands on every tick the gate holds.
 
+A rule whose firing closes its own gate, such as `when laid[$each] != slot`
+with `laid[$each] = slot`, wants `Level`: its firing closes the gate, so it fires
+once a change, and the price model proves it ([Price by
+change](analysis.md#price-by-change)). As an `Edge` it misses a change that comes
+on the very next tick: the gate it observed open has not been observed closed
+since, so the new opening is no crossing. A hand's rack that relays a card every
+tick while a deal lands one card a tick is that case.
+
 An `Edge` rule latches its whole gate, not any one input the gate reads. A
 gate is open or closed as a unit, so the crossing that fires the rule is
 whichever term opens the gate last. Suppose a gate reads a held button and a

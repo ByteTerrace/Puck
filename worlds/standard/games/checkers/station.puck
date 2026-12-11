@@ -7,14 +7,7 @@
 // A module library: what the world holds per station (its board's creation and placement and its pool of men), what it
 // holds for every station, and the rules, which sweep the stations (`$member` a station's place in the world's list) as
 // the game's own rules sweep their tables, station i playing table i.
-//
-//   import "../standard/games/checkers/station"
-//   checkersStationSet()                                                // at the world's top level: the men's looks and kit
-//   prototypes { checkersStationPrototype(station: s, index: i)  checkersStationPrototypes() }
-//   placements { checkersStationBoard(station: s, index: i, game: g) }  // each station's; g the game's catalog row
-//   state { world { checkersStationState(stations: ss) } }
-//   checkersStationRules(game: g)                                       // after gameStationRules
-//   commands: checkersCommands(ss)
+// A room of stations takes it by listing `checkersStationGame` (../../game-station-set.puck).
 //
 // The board is 15 cm squares centred on the board area, a creation of its own a millimetre over the glass, which the
 // station's board placement wears while it shows checkers; the placement also anchors the station's square grid
@@ -27,7 +20,7 @@
 // jump, the door judging); a pick on the selected man again, or on another of its own, changes the selection. While a
 // man must jump again its selection stays on it. A drag from a man to a square is the same two picks. The keys step the
 // cursor and pick at it. Once the game is decided a pick starts the next, and NEW GAME starts one at any time.
-import "../../game-station"
+import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
 import "rules"
@@ -631,3 +624,40 @@ function checkersCommands(stations) = [
     ]
   }
 ]
+
+// Checkers in a room of stations (../../game-station-set.puck): the men's looks and kit, each station's board and its
+// creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'.
+template checkersStationWorld(stations, row, game, options) {
+  checkersStationSet()
+  placements {
+    for (station, index) in stations {
+      checkersStationBoard(station: station, index: index, game: row)
+    }
+  }
+  prototypes {
+    for (station, index) in stations {
+      checkersStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
+    }
+    checkersStationPrototypes()
+  }
+  state {
+    world {
+      checkersStationState(stations: stations)
+    }
+  }
+}
+template checkersStationGamePlay(stations, row, game, options) {
+  checkersStationRules(game: row)
+}
+let checkersStationGame = gameStationGameOf(
+  {
+    id: "checkers"
+    title: "CHECKERS"
+    description: "Move diagonally and jump your opponent's pieces to capture them.\nReach the far side to crown a king."
+    emblem: "checkersEmblem"
+    bodies: checkersStationBodies
+    world: checkersStationWorld
+    play: checkersStationGamePlay
+    commands: checkersCommands
+  }
+)

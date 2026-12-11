@@ -4434,12 +4434,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- [high] Spider plays at one station at a time (`gameStationSpiderTables`). The
+- [high] Spider plays at one station at a time (its record's `limit`,
+  `spiderStationGame`). The
   time field no longer prices every body at a cast as one sweep: each field's
   hold on a body is its own rule (`time-field-cover-<k>`), so a cast reopens one
   field's rule. That rule still judges every body the room holds, so a room's
   bodies still cost each cast. Re-measure Spider at all twelve stations
-  (`gameStationSpiderTables = 12`) against official's realistic tick, and give
+  (`spiderStationGame with { limit: 12 }`) against official's realistic tick, and give
   Spider's second deck the station's pool, sized to the largest game's bodies.
 - [medium] A body sweep over the bodies near a point: `forEach` over the bodies
   within a radius of a centre the rules write (a time field, an explosion, an

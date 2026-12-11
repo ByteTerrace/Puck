@@ -14,11 +14,11 @@
 //   middle of the glass, and its pick (cardStationPlay).
 // - The status line and each seated place's score line (cardStationStatus, cardStationScoreLines).
 //
-//   import "../standard/games/cards/card-station"
-//   cardStationDeck()                              // the faces, the outlines, their looks and the cards' kit, once a world
-//   cardStationCards(station: s, index: i)         // one station's cards, a holodeck pool keyed by its place in the list
-//   state { world { cardStationState(stations) } } // the deck's rows and the racks' layout, once a world
-//   cardStationRules(games: [1, 2, 3])             // the cards stand while a station shows one of these catalog rows
+// A card game's record (../../game-station-set.puck) lists `cardStationKit` among its kits, which stands the deck once a
+// world however many card games a room holds: the faces, the outlines, their looks and the cards' kit
+// (cardStationDeck), each station's cards as a holodeck pool keyed by its place in the list (cardStationCards), the deck's
+// rows and the racks' layout (cardStationState), and the rule that stands a station's cards while it shows a game whose
+// record says `deck: true` (cardStationRules), with the cards' patterns.
 //
 // Station `index` (its place in the world's list) plays table `index` of each game. Seat s sits at the place on side
 // s - 1 (gameStationPlaces): seat 1 at the near place, seat 2 on its left, seat 3 at the far place and seat 4 on its
@@ -33,7 +33,7 @@
 // every card afresh while the cards stay standing. Each body is public: its face is its card's. A game that hides a card
 // never stands its body where the card lies hidden, but keeps every body it does not show inside the cap, whichever pile
 // the card is in, and shows a hidden card in a rack instead.
-import "../../game-station"
+import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
 import "faces"
@@ -290,6 +290,26 @@ template cardStationRules(games) {
     holodeckShow(pool: $member, shown: shown)
   }
 }
+
+// The deck every card game of a room of stations stands on (../../game-station-set.puck's kits), expanded once a world:
+// the deck's faces, looks and kit, each station's cards and the deck's rows; and, before every game's rules, the rule
+// standing a station's cards while it shows a game whose record says `deck: true`, with the cards' patterns.
+template cardStationKitWorld(stations, games) {
+  cardStationDeck()
+  for (station, index) in stations {
+    cardStationCards(station: station, index: index)
+  }
+  state {
+    world {
+      cardStationState(stations: stations)
+    }
+  }
+}
+template cardStationKitRules(stations, games) {
+  cardStationRules(games: filter(range(0, length(games)), row => (games[row].deck ?? false)))
+  cardPatterns()
+}
+let cardStationKit = { id: "cards", world: cardStationKitWorld, rules: cardStationKitRules }
 
 // A card game's names (`game`): `rows`, the prefix of its rows (`crazyEights`), and `rules`, the prefix of its rules and
 // bodies (`crazy-eights`). A rack's names (`rack`) are the same pair: `{ rows: "Rack", rules: "rack" }`.

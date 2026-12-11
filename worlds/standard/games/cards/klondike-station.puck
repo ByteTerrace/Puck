@@ -1,16 +1,8 @@
 // Klondike on a game station's glass (../../game-station.puck): the standard's game (klondike.puck) laid out by the
 // solitaire station (solitaire-station.puck) from Klondike's layout, played from the station's near chair. A module
-// library: what the world holds per station and the one set of rules every station plays:
-//
-//   import "../standard/games/cards/klondike-station"
-//   klondikeStationSet(stations)                       // each station's outlines and markers, once a world
-//   state { klondikeSlotsGraph()  world { klondikeStationState(stations) } }
-//   cardPatterns()  klondikeGame()
-//   klondikeStationRules(row: 1)                       // after the stations' own rules; `row` is the catalog row
-//   commands: klondikeCommands(stations)
-//
-// with the card stations' (card-station.puck) and `solitaireStationPrototypes()`. Station `index` (its place in the world's
-// list) plays table `index` of the game.
+// library: what the world holds per station and the one set of rules every station plays, which a room of stations
+// takes by listing `klondikeStationGame` (../../game-station-set.puck). Station `index` (its place in the world's list)
+// plays table `index` of the game.
 //
 // The layout: the top row runs along the far side from the player's left: the stock, the waste, a gap and the four
 // foundations; the seven tableau columns fan toward the player, each its face-down part under its face-up one. The pick on
@@ -128,3 +120,37 @@ function klondikeCommands(stations) = [
     ]
   }
 ]
+
+// Klondike in a room of stations (../../game-station-set.puck): each station's outlines and markers, its slots and its
+// table's state, the game's rules of play, and the station's own rules after the stations'.
+template klondikeStationWorld(stations, row, game, options) {
+  klondikeStationSet(stations: stations)
+  state {
+    klondikeSlotsGraph()
+    world {
+      klondikeStationState(stations: stations)
+    }
+  }
+}
+template klondikeStationGameRules(stations, row, game, options) {
+  klondikeGame()
+}
+template klondikeStationGamePlay(stations, row, game, options) {
+  klondikeStationRules(row: row)
+}
+function klondikeStationBodies(station) = solitaireStationBodies(klondikeLayout, station)
+let klondikeStationGame = gameStationGameOf(
+  {
+    id: "klondike"
+    title: "KLONDIKE"
+    description: "The classic solitaire. Build each suit from ace to king\non the foundations, turning cards up from the stock as you go."
+    emblem: "klondikeEmblem"
+    bodies: klondikeStationBodies
+    kits [cardStationKit, solitaireStationKit]
+    deck: true
+    world: klondikeStationWorld
+    rules: klondikeStationGameRules
+    play: klondikeStationGamePlay
+    commands: klondikeCommands
+  }
+)

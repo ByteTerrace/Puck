@@ -2,17 +2,9 @@
 // seats round the station, SOUTH at the near place, WEST on its left, NORTH at the far place and EAST on its right, play
 // passing south, west, north, east. A module library over the game and what every card game's station shares
 // (card-station.puck): what the world holds per station and the one set of rules every station plays, beside the deck's
-// own:
-//
-//   import "../standard/games/cards/crazy-eights-station"
-//   crazyEightsStationSet(stations)                     // each station's racks and markers, once a world
-//   state { crazyEightsSlotsGraph()  world { crazyEightsStationState(stations) } }
-//   crazyEightsGame(seats: 4)  crazyEightsComputer(seats: 4)
-//   crazyEightsStationRules(game: 3)                    // after the stations' own rules; `game` is the catalog row
-//   commands: crazyEightsCommands(stations)
-//
-// and adds `crazyEightsStationPaints(station, index)` to the paints of the station's board panels
-// (gameStationBoardPanels). Station `index` (its place in the world's list) plays table `index` of the game.
+// own, which a room of stations takes by listing `crazyEightsStationGame` (../../game-station-set.puck), its score
+// lines among the paints of the station's board panels. Station `index` (its place in the world's list) plays table
+// `index` of the game.
 //
 // Who plays: whoever holds a place's chair plays its seat, each hand read by its holder alone, since the station writes
 // the holder's principal (`chairPrincipal`) into the seat's audience row; the computer plays every seat whose chair
@@ -489,3 +481,39 @@ let offer = sum(gameStationPlaces, place => (place.side + 1 == naming) * crazyEi
   ((crazyEightsReshuffling[t] == 1) ? 33 : (1 + 4 * (crazyEightsTurn[t] - 1) + clamp(crazyEightsSuit[t], 0, 3)))) : ((stage ==
   4) ? 34 :
   ((stage == 5) ? (34 + crazyEightsWinner[t]) : (38 + crazyEightsWinner[t]))))
+
+// Crazy Eights in a room of stations (../../game-station-set.puck): each station's racks and markers, its slots and its
+// table's state, the game's rules and its computer's, and the station's own rules after the stations'.
+template crazyEightsStationWorld(stations, row, game, options) {
+  crazyEightsStationSet(stations: stations)
+  state {
+    crazyEightsSlotsGraph()
+    world {
+      crazyEightsStationState(stations: stations)
+    }
+  }
+}
+template crazyEightsStationGameRules(stations, row, game, options) {
+  crazyEightsGame(seats: 4)
+  crazyEightsComputer(seats: 4)
+}
+template crazyEightsStationGamePlay(stations, row, game, options) {
+  crazyEightsStationRules(game: row)
+}
+function crazyEightsStationBodies(station) = concat(cardStationPool(station), crazyEightsMarkers(station))
+let crazyEightsStationGame = gameStationGameOf(
+  {
+    id: "crazy-eights"
+    title: "CRAZY EIGHTS"
+    description: "Match the top card by suit or rank and be the first to empty\nyour hand. Eights are wild: play one to call the next suit."
+    emblem: "crazyEightsEmblem"
+    bodies: crazyEightsStationBodies
+    kits [cardStationKit]
+    deck: true
+    paints: crazyEightsStationPaints
+    world: crazyEightsStationWorld
+    rules: crazyEightsStationGameRules
+    play: crazyEightsStationGamePlay
+    commands: crazyEightsCommands
+  }
+)
