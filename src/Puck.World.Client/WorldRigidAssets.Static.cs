@@ -625,7 +625,9 @@ public sealed partial class WorldRigidAssets {
 
             var (position, orientation) = WorldTurnedPose.Root(orientation: occurrence.Orientation, position: occurrence.Position, reads: m_ridingReads, row: occurrence.Placement, source: source);
 
-            if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range)) {
+            // A riding copy keeps the draw tag it was placed with: a copy one reader's disclosure chose is drawn into that
+            // reader's views alone, whatever its pose.
+            if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range, audience: occurrence.Audience)) {
                 m_changedCopies.Add(item: copyIndex);
             }
         }

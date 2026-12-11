@@ -379,6 +379,13 @@ public sealed class ReductionOperand : RuleOperand {
                 RowOrdinal: FilterOrdinal
             ));
         }
+        // An arrangement rank reads its domain row too.
+        if (DomainOrdinal >= 0) {
+            into.Add(item: new CellAccess(
+                Key: default,
+                RowOrdinal: DomainOrdinal
+            ));
+        }
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => (((long)((RowFrom is { } live)

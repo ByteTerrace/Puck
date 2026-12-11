@@ -330,7 +330,9 @@ public static partial class RuleCompiler {
             expression: expression,
             instructions: expression.Instructions,
             kind: kind,
-            memberKind: null,
+            // An expression compiled inside a fold's body (a key computed from the member) reads the member the body
+            // binds; anywhere else there is none.
+            memberKind: context.FoldMember,
             result: out result,
             resultKind: resultKind,
             ruleName: ruleName,

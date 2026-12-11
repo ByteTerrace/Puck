@@ -92,8 +92,7 @@ function gameStationBodiesOf(count, games) = (count * gameStationBaseBodies(game
     [0],
     map(
       filter(games, game => game.limit != null),
-      game => maximum(0, gameStationBodyCount(game) - gameStationBaseBodies(games)) *
-        minimum(count, game.limit)
+      game => maximum(0, gameStationBodyCount(game) - gameStationBaseBodies(games)) * minimum(count, game.limit)
     )
   )
 )
