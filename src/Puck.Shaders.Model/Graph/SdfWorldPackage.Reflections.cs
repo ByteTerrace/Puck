@@ -21,6 +21,11 @@ public static partial class SdfWorldPackage {
     public const string ReflectionPixels = "sdfReflectionPixels";
     /// <summary>The per-pixel reflections (<see cref="ReflectionPixels"/>) as the reflection pass writes them.</summary>
     public const string ReflectionPixelsWritten = "sdfReflectionPixelsRW";
+    /// <summary>The reflection pass's tile survey as its kernels write and read it: per view a header word, nonzero where the
+    /// survey listed any render tile, then a word a render tile, nonzero where any of its pixels may reflect the screen
+    /// (<c>passes/sdf-views-reflections.hlsli</c> owns the layout). The pass's prefilter runs only for a view with a listed
+    /// tile, and its tracing and answering kernels only over listed tiles.</summary>
+    public const string ReflectionTilesWritten = "sdfReflectionTilesRW";
     /// <summary>The words of one pixel's reflection (<see cref="ReflectionPixels"/>). <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_REFLECTION_PIXEL_WORDS</c>.</summary>
     public const uint ReflectionPixelWords = 2;
@@ -216,8 +221,9 @@ public static partial class SdfWorldPackage {
                     new ResourceReference(Name: Parts.ReflectionDepth),
                 ],
                 Name: Parts.ViewsReflections,
-                OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
-                Outputs: [new ResourceReference(Name: Parts.Reflections), new ResourceReference(Name: Parts.ReflectionColor), new ResourceReference(Name: Parts.ReflectionPixels)]
+                OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
+                Outputs: [new ResourceReference(Name: Parts.Reflections), new ResourceReference(Name: Parts.ReflectionColor), new ResourceReference(Name: Parts.ReflectionPixels),
+                    new ResourceReference(Name: Parts.ReflectionTiles)]
             ));
             passes.Add(item: pass with {
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
@@ -233,6 +239,11 @@ public static partial class SdfWorldPackage {
                 visibility with {
                     Name = Parts.ReflectionPixels, StrideBytes = sizeof(uint),
                     Count = PerTile(pixels: visibility.Count!, elements: (ShaderPipelineStorageCounts.TileEdge * ShaderPipelineStorageCounts.TileEdge * ReflectionPixelWords)),
+                },
+                // The tile survey's header word a view, then a word a render tile.
+                visibility with {
+                    Name = Parts.ReflectionTiles, StrideBytes = sizeof(uint),
+                    Count = [Term(1, ShaderPipelineCountBasis.Viewports), .. PerTile(pixels: visibility.Count!, elements: 1)],
                 },
                 // One pyramid serves the view's every viewport, as the occlusion's pyramid does.
                 visibility with { Name = Parts.ReflectionDepth, StrideBytes = sizeof(uint), Count = PerTile(pixels: visibility.Count!, elements: ReflectionDepthWordsPerTile, perViewport: false) },
@@ -252,6 +263,8 @@ public static partial class SdfWorldPackage {
         /// <summary>The per-pixel reflections the reflection pass writes and views reads
         /// (<see cref="SdfWorldPackage.ReflectionPixels"/>).</summary>
         public const string ReflectionPixels = "reflectionPixels";
+        /// <summary>The reflection pass's tile survey (<see cref="SdfWorldPackage.ReflectionTilesWritten"/>).</summary>
+        public const string ReflectionTiles = "reflectionTiles";
         /// <summary>The reflection pyramid the pyramid pass writes (<see cref="SdfWorldPackage.ReflectionDepth"/>).</summary>
         public const string ReflectionDepth = "reflectionDepth";
         /// <summary>The prefiltered history colour the reflection pass writes and reads (<see cref="SdfWorldPackage.ReflectionColorWritten"/>).</summary>

@@ -83,6 +83,19 @@ uint2 sdfViewsReflectionPixelPack(SdfViewsScreenRead read) {
     return (read.kept ? uint2(puckPackSharedExponent(read.color), ((shares.x | (shares.y << 8u)) | SdfViewsReflectionPixelKept)) : uint2(0u, 0u));
 }
 
+#if defined(SDF_VIEWS_REFLECTIONS_PASS)
+#include "../frame/sdf-view-tiles.hlsli"
+// The reflection pass's tile survey (SdfWorldPackage.ReflectionTilesWritten): per view a header word, nonzero where the
+// survey listed any render tile, then a word a render tile in the order the shade bins count tiles in (sdfShadeTileOf),
+// nonzero where the survey listed it.
+uint sdfReflectTilesHeaderWord(uint viewIndex) {
+    return (viewIndex * (1u + sdfShadeTileCount()));
+}
+uint sdfReflectTileWord(uint viewIndex, uint tile) {
+    return ((sdfReflectTilesHeaderWord(viewIndex) + 1u) + tile);
+}
+#endif
+
 // The passes that trace records read none of them.
 #if defined(SDF_VIEWS_REFLECTIONS_PASS) && !defined(sdfReflectionRecordAt)
 // The reflection pass's last step reads the records its tracing step wrote.

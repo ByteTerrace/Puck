@@ -852,20 +852,35 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsReflections: {
-                    // The prefilter (a group a 32 by 32 block of the history colour, which follows the output extent)
-                    // writes the preceding frame's history colour into every level of the reflection colour; the tracing
-                    // kernel (an invocation a cell of the records) traces one mirror ray a cell once every level is
-                    // written; the answering kernel (an invocation a render pixel) answers each pixel from the cells
-                    // about it once every record is written (sdf-views-reflections-stage.hlsli says why three kernels).
+                    // The tile survey (a group a render tile) lists the tiles any pixel of which may reflect, from a header
+                    // cleared first; the prefilter (a group a 32 by 32 block of the history colour, which follows the
+                    // output extent) writes the preceding frame's history colour into every level of the reflection
+                    // colour where any tile is listed; the tracing kernel (an invocation a cell of the records) traces one
+                    // mirror ray a listed cell once every level is written; the answering kernel (an invocation a render
+                    // pixel) answers each listed pixel from the cells about it once every record is written
+                    // (sdf-views-reflections-stage.hlsli says why four kernels).
                     var colour = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionColorWritten)].Buffer!;
                     var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsReflectionsWritten)].Buffer!;
+                    var listed = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionTilesWritten)].Buffer!;
+                    var survey = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsTiles);
                     var prefilter = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsPrefilter);
                     var trace = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
                     var answer = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsAnswer);
                     var block = (1u << (int)SdfWorldPackage.ReflectionColorLevels);
 
+                    // The header of the one view a residency's view counts (SdfWorldResidency.CountsFor).
+                    recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: listed.BufferHandle, sizeBytes: sizeof(uint));
+                    BindCompute(pipeline: survey, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: survey.LayoutHandle, index: 0u,
+                        groupCountX: recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
+                        groupCountY: recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
+                    recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: listed.BufferHandle);
+                    // The glass shading pass of a program that holds glass reads the levels too (SdfWorldPackage.WithGlass),
+                    // whatever the views' tiles list, so its prefilter runs whatever the survey found.
+                    var glassReads = (m_view.Residency.Frame?.Program.HasGlass ?? true);
+
                     BindCompute(pipeline: prefilter, recording: in recording, tables: tables, sets: m_sets!);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: prefilter.LayoutHandle, index: 0u,
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: prefilter.LayoutHandle, index: (glassReads ? 1u : 0u),
                         groupCountX: recording.FrameWidth.CeilingDivide(divisor: block), groupCountY: recording.FrameHeight.CeilingDivide(divisor: block));
                     recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: colour.BufferHandle);
                     BindCompute(pipeline: trace, recording: in recording, tables: tables, sets: m_sets!);
@@ -1273,6 +1288,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.ReflectionPixels => SdfWorldPackage.ReflectionPixelsWritten,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepthWritten,
         SdfWorldPackage.Parts.ReflectionColor => SdfWorldPackage.ReflectionColorWritten,
+        SdfWorldPackage.Parts.ReflectionTiles => SdfWorldPackage.ReflectionTilesWritten,
         SdfWorldPackage.Parts.ShadeTiles or SdfWorldPackage.Parts.ShadeBinned => SdfWorldPackage.ShadeTilesWritten,
         SdfWorldPackage.Parts.ShadeArguments => SdfWorldPackage.ShadeArgumentsWritten,
         SdfWorldPackage.Parts.FieldColors => SdfWorldPackage.FieldColorsWritten,

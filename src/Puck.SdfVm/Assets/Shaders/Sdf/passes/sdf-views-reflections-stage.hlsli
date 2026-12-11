@@ -26,24 +26,38 @@ struct SdfReflectSurface {
     float glossy;
 };
 
-// Whether the pixel `p` reflects the screen, and how (`surface`): a covered pixel of a material with a specular response
-// whose glossiest point (sdfMaterialEnvelope) returns at least SdfReflectLeast of what it reflects, along a mirror ray that
-// leaves its surface.
-bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
-    uint record = worldVisibilityRecord(p.pixel, p.viewIndex);
-
-    surface = (SdfReflectSurface)0;
-    surface.visibility = sdfLoadVisibility(record);
-    if (!sdfDebugComposesFinal(passGroup.debugMode) || !sdfVisibilityHit(surface.visibility) || (surface.visibility.material >= SDF_SCREEN_MATERIAL)) {
+// Whether the pixel whose visibility record starts at `record` may reflect the screen, its record (`visibility`) and its
+// material at its glossiest point (`material`, sdfMaterialEnvelope): a covered pixel of a material with a specular
+// response the screen answers any share of (sdfReflectGlossy). It reads no normal and no view, so the tile survey asks it
+// of every pixel; sdfReflectSurfaceAt asks it first, so a pixel it refuses is one no kernel traces or answers.
+bool sdfReflectMayReflect(uint record, out SdfVisibility visibility, out SdfMaterialData material) {
+    visibility = sdfLoadVisibility(record);
+    material = (SdfMaterialData)0;
+    // or() keeps the dispatch-wide debug predicate from branching ahead of the tile survey's group barrier.
+    if (or(or(!sdfDebugComposesFinal(passGroup.debugMode), !sdfVisibilityHit(visibility)), (visibility.material >= SDF_SCREEN_MATERIAL))) {
         return false;
     }
-
-    SdfMaterialData material = sdfMaterialLoad(surface.visibility.material);
-
+    material = sdfMaterialLoad(visibility.material);
     // Views runs the material's program later: the ray is traced at the glossiest lobe the program can write, and views
     // takes the share its written roughness keeps (sdfViewsScreenAt).
-    sdfMaterialEnvelope(surface.visibility.material, material);
-    if ((material.specular <= 0.0) && (material.metal <= 0.0)) {
+    sdfMaterialEnvelope(visibility.material, material);
+    return (((material.specular > 0.0) || (material.metal > 0.0)) && (sdfReflectGlossy(material.roughness) > 0.0));
+}
+bool sdfReflectMayReflect(uint record) {
+    SdfVisibility visibility;
+    SdfMaterialData material;
+
+    return sdfReflectMayReflect(record, visibility, material);
+}
+
+// Whether the pixel `p` reflects the screen, and how (`surface`): a pixel that may (sdfReflectMayReflect) whose
+// glossiest point returns at least SdfReflectLeast of what it reflects, along a mirror ray that leaves its surface.
+bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
+    uint record = worldVisibilityRecord(p.pixel, p.viewIndex);
+    SdfMaterialData material;
+
+    surface = (SdfReflectSurface)0;
+    if (!sdfReflectMayReflect(record, surface.visibility, material)) {
         return false;
     }
     surface.normalWord = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];

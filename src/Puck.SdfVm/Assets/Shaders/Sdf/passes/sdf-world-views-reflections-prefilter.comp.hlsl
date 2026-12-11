@@ -4,6 +4,7 @@
 // a mirror ray's hit from.
 #define SDF_VIEWS_REFLECTIONS_PASS
 #include "sdf-pixel-pass.hlsli"
+#include "sdf-views-reflections.hlsli"
 #include "../frame/sdf-reflection-color.hlsli"
 
 // The sums of the level-two texels the group's lanes hold and the history pixels each sum counts.
@@ -89,9 +90,13 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
 
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
 void CSMain(uint3 lane : SV_GroupThreadID, uint3 group : SV_GroupID) {
-    // A history of another epoch holds light at another scale, which the tracing step reads nothing of (sdfReflectAlong).
-    // The condition reads the pass block alone, so every lane of a group reaches the barriers or none does.
-    if (and((passGroup.historyFrames != 0u), all(passGroup.viewsRate.zw != 0u))) {
+    // A history of another epoch holds light at another scale, which the tracing step reads nothing of (sdfReflectAlong),
+    // and a view whose tile survey listed no tile reads none, unless its glass panes trace mirror rays through the levels
+    // (a nonzero pushed index, SdfWorldPassRecorder.RecordCompute). The condition reads the pass block, the pushed index and
+    // one word every lane reads alike, so every lane of a group reaches the barriers or none does.
+    bool read = or((pushedIndex.index != 0u), (sdfReflectionTilesRW[sdfReflectTilesHeaderWord(worldViewOf(0u))] != 0u));
+
+    if (and(and((passGroup.historyFrames != 0u), all(passGroup.viewsRate.zw != 0u)), read)) {
         sdfReflectPrefilter(group.xy, lane.xy);
     }
 }

@@ -169,8 +169,12 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     if (viewIndex >= passGroup.viewportCount) {
         return;
     }
-    // A pixel it answered counts as a texel, and each re-aimed read of the history as a step, in the re-aimed detail row.
-    if (all(id.xy < dims)) {
+    // A group is a render tile, so whether the tile survey listed it is uniform over the group; it wrote every answer of a
+    // tile it did not list. A pixel answered counts as a texel, and each re-aimed read of the history as a step, in the
+    // re-aimed detail row.
+    bool listed = (sdfReflectionTilesRW[sdfReflectTileWord(viewIndex, sdfShadeTileOf(id.xy))] != 0u);
+
+    if (listed && all(id.xy < dims)) {
         SdfViewsScreenRead read = sdfReflectPixel(sdfPixelAt(worldView(), id.xy, viewIndex));
 
         sdfReflectionPixelsRW[sdfViewsReflectionCell(id.xy, viewIndex, 1u)] = sdfViewsReflectionPixelPack(read);
