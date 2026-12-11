@@ -4857,12 +4857,11 @@ state.
   - Next: take that five-world reading again, cold, under `puck measure`.
   - Then: move what each worker still derives afresh into the persisted kept
     store, until a cold rerun nears the warm figure.
-- [high] Check the shared GPU lease (`HostStartProfile`, slots shared by
-  measured headroom, an exclusive hold for timing): two warm windowed Worlds
-  run side by side and a third waits its turn rather than being refused. The
-  device gate (`HostGpuMeter`) does not predict a further World's take, so a
-  crowded device sets `HostLoadThresholds.DeviceFullPercent` or measures a
-  per-profile peak.
+- [high] Check the shared GPU lease (slots shared by measured headroom, an
+  exclusive hold for timing): two warm windowed Worlds run side by side and a
+  third waits its turn rather than being refused. The device gate
+  (`HostGpuMeter`) does not predict a further World's take, so a crowded
+  device sets `HostLoadThresholds.DeviceFullPercent`.
 - [high] The CLI is built and installed in several places that drift (the
   global tool, each lane's copy, the MCP hook's build, the Azure extension), so
   a lease protocol bump strands stale copies: [iteration](iteration.md)'s step

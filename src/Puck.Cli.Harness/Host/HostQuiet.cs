@@ -57,7 +57,7 @@ public static class HostQuiet {
         // Every process's CPU time when the current idle run began, for the baseline.
         ProcessCpuSnapshot? idleOpening = null;
 
-        progress.WriteLine(value: $"lease quiet: waiting for {settle.TotalSeconds:0} seconds of idle machine (at most {timeout.TotalSeconds:0}): no GPU work, no heavy test run, cpu mean under {thresholds.CapacityCpuPercent:0.#}%, no memory pressure.");
+        progress.WriteLine(value: $"lease quiet: waiting for {settle.TotalSeconds:0} seconds of idle machine (at most {timeout.TotalSeconds:0}): no GPU work, no heavy test run, cpu mean under {thresholds.CapacityCpuPercent:0.#}%, free disk above {thresholds.PressureDiskGb:0.#}GB.");
 
         while (true) {
             cancellationToken.ThrowIfCancellationRequested();

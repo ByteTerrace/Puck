@@ -24,7 +24,7 @@ boots, bakes and timings run once per lane and collide.
   record of who owns the GPU; a GPU that looks idle is not a grant.
 - **The lead's GPU legs are batched and short.** One warm boot on the integration head checks several
   lanes' verification requests. `puck lease gpu` shares its slots between windowed Worlds while host
-  admission covers each one's measured need and video memory is not full; a timing leg takes the
+  admission leaves each one disk and CPU room and video memory is not full; a timing leg takes the
   lease `--exclusive`. A windowed leg is a boot, the place a request names, a presented burst while
   moving and the counters, then the World stops; two backends are two short runs. A windowed World
   holds a large share of memory within a minute of boot (`host.memory` reads it), so tune on a

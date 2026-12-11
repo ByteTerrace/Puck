@@ -49,8 +49,7 @@ The bake had no `work failed` lines and 11 `readmitted` lines, and finished in a
 - No `work failed` lines. RADV maps no driver cache: `host.mapped` is the runtime's code and libraries (.NET's double-mapped JIT at 167 MiB, then the libraries).
 - `/tmp` is tmpfs here, and held 5.4 GB of a bake store placed there and about 4.6 GB of logs. `MemAvailable` counts tmpfs as used, which is most of the machine limit's fall from 7.27 to 5.34 GB: memory no owner names and the process cannot refuse.
 
-Earlier, the official world's whole-world CPU audit was once killed by earlyoom. Freed workspace stayed in glibc's arenas until the CLI installed mimalloc. Its audit peak reached admission only as a fixed fallback (`HostLoadThresholds.DefaultPeakGb`), because a hold never teaches `HostStartTracker` a learned window.
-
+Earlier, the official world's whole-world CPU audit was once killed by earlyoom. Freed workspace stayed in glibc's arenas until the CLI installed mimalloc.
 ## What the measurements say
 
 1. **What a driver maps differs by machine.** On the RTX 4070 the shader cache is mapped whole when the device opens: 8 GB resident before any bake work, following the cache's accumulated size, not this run's compiles. On the RTX 2060 it is mapped a megabyte at a time and stays under 0.3 GB. RADV maps none, and there tmpfs is the unseen memory instead. It is memory the process does not own and cannot refuse, so it can only be read from the OS's available memory, and every budget has to start from that rather than assume either case.
@@ -60,21 +59,18 @@ Earlier, the official world's whole-world CPU audit was once killed by earlyoom.
    - runtime and driver private memory of about 0.7–1.0 GB.
 3. **Admission thrashes instead of scheduling.** In one three-minute bake there were 3,761 refusals and 2,345 forced jobs. Work asks, is refused, and is forced through, so the account's answer is neither a budget the bake plans to nor a limit it keeps.
 4. **Admitted work can still be refused.** On the RTX 2060, a job admitted before its GPU submit asks for its decode memory after the GPU work is done, and a refusal there discards the work. Admission does not reserve what an admitted job needs to finish. The 2060's failure is inside the account (refusals and forced jobs growing through the bake while live lags the allocator's and the collector's commit); the 4070's is that and the memory outside it. One design covers both.
-5. **Other admissions are blind to the same memory.** The CLI's start admission (`HostProbe`) reads private resident bytes only, and an audit's peak reaches admission only as a fixed fallback.
 
 ## Questions the design answers
 
 - What is the one budget a bake plans to, starting from the OS's available memory less a margin, with the memory the process cannot refuse (driver caches, mapped files, code) taken first?
 - How does every byte the bake holds reach the account, so that live plus slack equals what the process holds within a stated tolerance? This covers the native allocator's slack and the managed heap.
 - How is a job admitted once for everything it needs through to completion, decode included, so that nothing past admission can be refused and no GPU work is discarded? What does a job do when it cannot be admitted: wait, or step to a cheaper tier, with no force path?
-- How do the CLI's start admission and the audit read the same answer?
 - What does the bake degrade to when the machine has less memory than the scene wants, and how does it say so?
 
 ## Why it happens, read from the code
 
 - **The RTX 2060's lost work.** A group's admission reserved `AdmissionPeakOf` (its final lattice's samples and plan) as an absolute peak, but the group's owner already held bytes from earlier stages, so the promise left (`MemoryAccount.Owner`'s `Promise`, the peak less what it holds) was short of the lattice. A readmitted group made it shorter: `Readmit` emptied `Points`, `CreaseTolerances` and `PointMaterials` with `Resize(0)`, which keeps their capacity charged. The final lattice's `Values` and `Materials` were allocated lazily, by the first slab's decode on the GPU reader thread, so that allocation ran past the promise and `TryAcquire` refused it at the machine's floor. The refused sizes (49,140 and 185,900 bytes) are final-lattice shapes. The reader's catch abandoned the whole batch as sampled, and the group, still admitted with the same slab, was dispatched again and refused again. The stage catch that calls `Readmit` never sees a decode, so nothing ever changed.
 - **The RTX 4070's thrash.** Admission came in two parts: a small one at the take, and the refinement's at a second door (`Refinement`) once the plan was known. Each part could be refused, and each refusal had a force path: up to four groups a bake admitted as forced jobs, and the refinement door's own forced job. So a group asked, was refused and was forced through at both doors, and a forced step handed the allowance on through a passed total with a cap. The 3,761 refusals and 2,345 forced jobs are those two doors answering every take.
-- **The Steam Machine's audit.** A hold (a heavy verb under `WorldAdmission.HoldHeavy`) is followed by `HostStartTracker` while it runs, but dropped without a recorded observation when it ends, so an offline bake's profile never leaves its fixed fallback.
 
 ## Inventory: every memory mechanism the bake and host admission use
 
@@ -102,9 +98,6 @@ Each row is a mechanism as the code had it, the question it answered, and what i
 | Reclaim (`ReclaimForAuthoring`) | Is the room short only because of the process's own garbage? | Nothing, but it ran at every refusal |
 | Pressure and trims (`NotePressure`, `ServicePressure`) | When do play's caches give back? | Authoring standing past the room, which the forced totals were subtracted from to keep it quiet |
 | `HostMemory.HeldBytes` and the beyond figure (`ReadBeyond`) | What does the process hold that no owner names? | Nothing; it reads what the OS's free memory already counts |
-| `HostLoadThresholds` | May the CLI start another process? | The account: its pressure floor was a separate eighth of the machine |
-| `HostStartTracker` | How much will a start grow? | Holds: followed while they ran and never recorded, so an audit stayed on its fallback |
-| `HostProbe` | What does each running Puck process hold? | The account: it read the private working set, where the account reads held bytes |
 
 The known fights are refusal against force, readmission against admission, and the play bar against authoring. A fourth sits under them: every admission read the OS's free memory at the moment it asked, so the budget moved under the bake with every allocation, the bake's own included.
 
@@ -184,10 +177,7 @@ A refinement waiting at the door holds back every new sampling admission, so the
 
 ### One answer for every admission
 
-- **The margin.** `HostLoadThresholds`' pressure floor (`PressureRamGb`) is the account's margin (`MemoryAccount.AuthoringMarginOf`). The CLI's start admission and a process's own pool leave the machine the same free memory.
-- **What a process holds.** `HostProbe` reads each start and each hold by `HostMemory.HeldBytes`, the figure the account samples, not the private working set alone.
-- **What an audit reaches.** A hold teaches `HostStartTracker` its peak as a start does: other processes record a live hold's tree and its last peaks when it ends, and the holding process records its own peaks as its hold ends (`WorldAdmission.HoldHeavy`'s hold calls `HostStartTracker.Finish`), since no process reads its own hold. An offline bake's admission then uses a learned window, not `HostLoadThresholds.DefaultPeakGb`.
-- **Which window an audit teaches.** An offline bake's profile keeps its document (`HostStartProfile.Class`): a whole-world run of `official` (about 6.6 GB on the Steam Machine) and a selection of its prototypes (about 3.5 GB) would otherwise share one window. A whole-world run names its world; a selection names none, so selections share the document-less window. Only a windowed World's observations also teach, and its estimate falls back to, the any-document window (`SharesAnyDocument`); an offline bake of a document this machine has not measured starts from the fallback.
+- **The margin.** `MemoryAccount.AuthoringMarginOf` is the free memory a process's own pool leaves the machine. The CLI's start admission judges no memory, so no second margin exists.
 - **The audit's own work is not admitted yet.** Its per-mesh audit tasks (`MeshCommand`'s `AuditAt`) run beside the bake outside the account, about 0.45 GiB above a serial run on the Steam Machine's nine-prototype set. Admitting them means metering what `SdfMeshAudit` allocates (its evaluators and sample arrays are managed and unowned) and estimating it per mesh; until then the pool's budget, read before they start, does not see them. Open work below.
 - **Linux memory pressure** (`/proc/pressure/memory`) is not read: the carving reads the OS's available memory once and no admission waits on a pressure signal, so a faster pressure trigger has nothing to drive. It becomes useful if the carving ever re-reads mid-bake.
 - **The CPU audit** (`MeshCpuBake`) runs the same `SdfMeshPathBake` on `MemoryAccount.Shared`, so its groups take slots from the same pool by the same rules as a World's.
@@ -219,11 +209,8 @@ Admission decides only when a job runs, never what it computes. The deleted `Rea
 | A store read's wait | Stays. With no forced job, a store read waits, or is admitted alone while no other host owner holds a promise. |
 | Reclaim | Runs before a carving: the native pages every time, a managed collection when enough was allocated since the last. |
 | Pressure and trims | Stay, for play. |
-| `HostMemory.HeldBytes` | The one figure for what a process holds, read by the account and the CLI. |
+| `HostMemory.HeldBytes` | The one figure for what a process holds, read by the account. |
 | `HostMemory.PrivateResidentBytes` | A row input and a reading; no admission reads it. |
-| `HostLoadThresholds` | Reads the one margin. |
-| `HostStartTracker` | Learns from holds as from starts: a hold's tree reports its working set (`HostLeaseHold.WorkingSetGb`), so its peaks are an observation, and an offline bake is no longer exempt from being taught. |
-| `HostProbe` | Reads `HeldBytes`. |
 | `OwnedBuffer.Grow` | Unchanged. Its refusal can no longer come from authoring storage. |
 | `SdfMeshPathBakeRoomLawTests` | Rewritten for the pool. |
 
@@ -251,7 +238,7 @@ A findings-only audit of the same code, by another model family, was read agains
 
 1. Account: `Puck.Hosting` builds. The account laws build; laws pinning the forced allowance are deleted, and a law shows an authoring charge past its slot is granted and counted.
 2. Bake: `Puck.SdfVm` builds, and `SdfMeshPathBakeRoomLawTests` builds.
-3. CLI: `Puck.Cli` builds, and the host-admission laws build.
+3. CLI: `Puck.Cli` builds.
 4. The whole: Release builds of `Puck.World` (with SPIR-V) and `Puck.Cli`, `puck scan --only duplicates` and `puck docs links`.
 5. Readings, the lead's: below.
 
