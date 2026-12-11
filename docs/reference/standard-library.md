@@ -1544,6 +1544,81 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 
 Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationSettleTicks`, `chessStationGame`.
 
+## games/dominoes/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `dominoTileCount(maxPip = 6)` | The tile count for a double-'maxPip' set: 28 for double-six. |
+| `dominoDefaultHandSize(seats = 4, maxPip = 6)` | The default hand size for 'seats' seats over a double-'maxPip' set: 7 for two players, 5 for three or four (clamped so the boneyard stays non-empty on smaller sets). |
+| `dominoTilePairs(maxPip = 6)` | Every tile of a double-'maxPip' set in canonical order: (0,0), (0,1), (1,1), (0,2), ..., (maxPip, maxPip). |
+| `dominoKey(a, b)` | A tile's canonical key from its two pip values (in either order). |
+| `dominoChainCentre(maxPip = 6)` | The centre slot of the line-of-play chain for a double-'maxPip' set: room for every tile on either side. |
+| `dominoChainSlots(maxPip = 6)` |  |
+| `dominoDeckState(maxPip = 6)` | The constant rule-owned lookup tables for a double-'maxPip' set, expanded once in 'state.world': each tile's lower and higher pip values, its pip total, whether it is a double, and one filter per pip value so a rule checks in O(1) whether a hand holds any tile matching an open end. |
+| `dominoSeatPlayer(players, t, s)` | The principal seat s's player at table t starts as, or "" when absent. |
+| `dominoPlaying(t)` | Whether table t is playing, and whether its pace deadline has passed. |
+| `dominoPaced(t)` |  |
+| `dominoFitsEnd(tile, endVal, boardCount)` | Whether tile 'tile' matches open end value 'endVal' (or any tile when the line is empty). |
+| `dominoHeldMatching(s, t, pip, maxPip)` | How many tiles in seat s's hand at table t match 'pip' (-1 matches nothing). |
+| `dominoCanPlay(s, t, maxPip)` | Whether seat s at table t holds at least one playable tile. |
+| `dominoesGrants(players, t = 0, budget = 1024)` | The grants players of standalone table t need to act through console cell writes. |
+| `dominoesState(count, seats = 4, maxPip = 6, handSize = null, target = 100, pace = 30, playing = 1, players = [], computers = [], auto = 0)` | The state for 'count' tables of 'seats' seats (2 to 4), inside 'state.world' beside 'dominoDeckState(maxPip)': 'maxPip' sets the tile set (6 for double-six, 28 tiles), 'handSize' tiles per seat (null picks 7 for 2 seats or 5 for 3-4 seats), and 'target' the match-winning score (100 by default). |
+| `dominoCommitPlay(t, s, seats, tile, empty, useRight, slot, flip, nextLeft, nextRight, centre)` | Plays tile 'tile' from seat s onto end 'endChoice' (0 left/first, 1 right) at table t, using precomputed locals. |
+| `dominoesGame(seats = 4, maxPip = 6)` | The rules of draw dominoes for tables of 'seats' seats over a double-'maxPip' set, once at the world's top level. |
+| `dominoComputerActs(s, t)` | ---- Computer player ----------------------------------------------------------------------------------------------- Whether the computer acts for seat s at table t this tick. |
+| `dominoComputerWorth(s, tile, endChoice, t, maxPip)` | Weighs playing 'tile' on 'endChoice' (0 left, 1 right) for seat s at table t: dumps heavier tiles first, sheds doubles early, and prefers leaving an open end the seat still holds matches for. |
+| `dominoesComputer(seats = 4, maxPip = 6)` | Bounded per-turn computer player: reads only its own hidden hand and the public open ends, never another seat's hand. |
+
+## games/dominoes/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `dominoArmSlot(k)` | Builds one arm of 'half' steps (0 = centre, 1..half outward along the right arm): step 0..4:   row 0 (z = 0, x = 0..-0.36, yaw 90) step 5:      corner 1 (x = -0.36, z = 0.095, yaw 180) step 6..14:  row 1 (z = 0.19, x = -0.36..+0.36, yaw 270) step 15:     corner 2 (x = +0.36, z = 0.285, yaw 180) step 16..24: row 2 (z = 0.38, x = +0.36..-0.36, yaw 90) step 25..27: overflow along z = 0.45 (x = -0.36, -0.27, -0.18, yaw 270) |
+| `dominoChainAt(slot, centre)` | Slot 'slot' of '0 .. |
+| `dominoOnYard(x, z)` |  |
+| `dominoStationHome(station)` | Where every domino body of a station spawns: at the station's centre just under its glass, turned with it. |
+| `dominoStationLocal(x, z, lift)` | A point over the glass in a domino body's home frame: 'lift' metres above the glass surface. |
+| `dominoRackHalf(places)` |  |
+| `dominoRackStart(n, places)` |  |
+| `dominoRackOrigin(rack, places)` |  |
+| `dominoRackLiftOrigin(rack, places)` |  |
+| `dominoRackAlong(side, x, z, places)` |  |
+| `dominoRackToward(side, x, z)` |  |
+| `dominoTileBodies(station, maxPip = 6)` | One station's played-tile bodies and two boneyard markers. |
+| `dominoMarkerBodies(station)` |  |
+| `dominoStationBodies(station, maxPip = 6)` |  |
+| `dominoStationOutline()` | ---- Prototypes, emblem and looks ---------------------------------------------------------------------------------- Cyan outline for the boneyard cursor marker. |
+| `dominoesStationEmblem()` | The hologram the station's chooser turns for dominoes ('dominoesEmblem'): two tiles standing upright in the hologram's cyan glass, one leaning into the other as a double-six with glowing amber pips and divider bar. |
+| `dominoStationAssets(maxPip = 6)` | Shared tile prototypes, looks and kits: 'dominoTile' is a rigid body (pieceKit) so played tiles rest on the glass and can be stood up and knocked over; 'dominoMarker' is a still overlap body for the boneyard back and outline. |
+| `dominoRackDeal(station, id, rack, origin, row, faces, places, maxPip = 6)` | ---- Rack placements ----------------------------------------------------------------------------------------------- One upright rack placement: deals 'row' slots along a single row, each showing its face from 'faces' (or 'domino-back' for any reader 'faces' withholds from). |
+| `dominoStationPlacements(stations, maxPip = 6)` |  |
+| `dominoSlotsGraph(maxPip = 6)` | ---- Shared slot graph for chain tiles and boneyard markers -------------------------------------------------------- |
+| `dominoStationState(stations, maxPip = 6, handSize = 5, target = 100)` | ---- Station state ------------------------------------------------------------------------------------------------- |
+| `dominoesStationPaints(station, index)` | Score lines on station 'index''s board panels: every seat's match score and the boneyard tile count. |
+| `dominoesCommands(stations)` | ---- Console commands ---------------------------------------------------------------------------------------------- |
+| `dominoBetween(m)` | Helper: whether station m stands between hands. |
+| `dominoShown(m, s)` | Helper: whether seat s's hand at station m has been revealed for the public shown rack. |
+| `dominoStationRules(game, maxPip = 6)` | ---- Station rules ------------------------------------------------------------------------------------------------- |
+| `dominoesStationWorld(stations, row, game, options)` | ---- Room-of-stations record --------------------------------------------------------------------------------------- |
+| `dominoesStationGameRules(stations, row, game, options)` |  |
+| `dominoesStationGamePlay(stations, row, game, options)` |  |
+| `dominoesStationPool(station)` |  |
+
+Values: `dominoSeatNames`, `dominoStepX`, `dominoStepZ`, `dominoYardAt`, `dominoFlatLift`, `dominoRackOut`, `dominoRacks`, `dominoRackStep`, `dominoRackLiftRise`, `dominoRackLiftToward`, `dominoRackReach`, `dominoHoloRows`, `dominoMarkerRows`, `dominoLineTexts`, `dominoesStationGame`.
+
+## games/dominoes/tiles.puck
+
+| Declaration | What it does |
+|---|---|
+| `dominoTilePrototype(low, high)` | Canonical prototype name for tile k of a double-'maxPip' set. |
+| `dominoTileNames(maxPip = 6)` |  |
+| `dominoFaceVariants(row, maxPip = 6)` | A domino face's variant map for a placement's 'deal' block: maps tile index 0..tileCount-1 in 'row' to its prototype. |
+| `dominoTileBase()` | The base ivory slab and recessed back emblem shared by every tile and 'domino-back'. |
+| `dominoHalfPips(tag, pips, halfY)` | One half of a domino's pip face: 'halfY' is the half's centre (+0.021 for high, -0.021 for low). |
+| `dominoTilePrototypes(maxPip = 6)` | Emits 'domino-back' and every 'domino-<low>-<high>' prototype for a double-'maxPip' set. |
+
+Values: `dominoHalfWidth`, `dominoHalfLength`, `dominoHalfThick`, `dominoPipRadius`, `dominoPipStep`, `dominoTilePalette`, `dominoPipLayouts`.
+
 ## games/go/rules.puck
 
 | Declaration | What it does |
@@ -1601,6 +1676,48 @@ Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goR
 | `goStationGamePlay(stations, row, game, options)` |  |
 
 Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`, `goStationGame`.
+
+## games/snake/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `snakeStartRow(s, size)` | Starting geometry of snake s (1..4) on a 'size x size' grid: each starts three cells long moving left-to-right from its own chair (side s - 1) with half the board of open runway and no intersecting start lines. |
+| `snakeStartCol(s, size)` |  |
+| `snakeStartHeading(s)` |  |
+| `snakeCellAt(col, row, size)` |  |
+| `snakeStartTail(s, size)` | The three starting cells of snake s from tail to head. |
+| `snakeStartMid(s, size)` |  |
+| `snakeStartHead(s, size)` |  |
+| `snakeStepCell(head, heading, size, wrap)` | Next cell from 'head' along 'heading' on a 'size x size' grid with 'wrap' (0 walls -> -1 off-edge, 1 wrap). |
+| `snakeQueueTurn(t, s, req)` | Enqueues heading 'req' (0..3) into snake s's two-slot turn queue at table 't', refusing duplicates and 180-degree reversals against the last effective heading. |
+| `snakeState(count, size = 16, wrap = false, startPeriod = 12, minPeriod = 5, speedStep = 3, playing = 1, seatsMask = 1)` | State for 'count' Snake tables inside 'state.world'. |
+| `snakeGame(count, size = 16)` | The rules of Snake for 'count' tables of size 'size x size', once at the world's top level. |
+
+## games/snake/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `snakeCellSpan(size)` |  |
+| `snakeCellX(col, size)` |  |
+| `snakeCellZ(row, size)` |  |
+| `snakeAxisRanges(size)` | Split the 'size x size' grid into blocks of at most 4x4 cells (16 cell paints + 1 ground = 17 paints per material, well under the 32-paint limit per material). |
+| `snakeBoardBlocks(size)` |  |
+| `snakeBlockRect(block, size)` |  |
+| `snakeCellInks(look)` | Ink table indexed directly by 'snakeCellOf<index>.<cell>' (0 empty, 1..4 body, 5..8 head, 9 food). |
+| `snakeScoreLine(index)` | Score line template shown inboard of every seated player's console. |
+| `snakeBlockPaints(index, block, size, look)` | ---- Board creation prototype -------------------------------------------------------------------------------------- |
+| `snakeStationPrototype(station, index, size = 16, wrap = false, look = snakeStationLook)` |  |
+| `snakeStationEmblem()` | The hologram the station's chooser turns for Snake ('snakeEmblem'): a coiled luminous serpent chasing an amber orb inside a glowing arena frame. |
+| `snakeStationPrototypes()` |  |
+| `snakeStationBoard(station, index, game)` |  |
+| `snakeStationState(stations, size = 16, wrap = false, startPeriod = 12, minPeriod = 5, speedStep = 3)` | ---- Station state ------------------------------------------------------------------------------------------------- |
+| `snakeCommands(stations)` | ---- Console commands ---------------------------------------------------------------------------------------------- |
+| `snakeStationRules(stations, game)` | ---- Station rules ------------------------------------------------------------------------------------------------- |
+| `snakeStationWorld(stations, row, game, options)` | ---- Room-of-stations record --------------------------------------------------------------------------------------- |
+| `snakeStationGameRules(stations, row, game, options)` |  |
+| `snakeStationGamePlay(stations, row, game, options)` |  |
+
+Values: `snakeBoardExtent`, `snakeBoardHalf`, `snakeBoardSkin`, `snakeBoardLift`, `snakeBoardTop`, `snakeBorderWidth`, `snakeStationLook`, `snakeSeatLabels`, `snakeStationLineTexts`, `snakeStationGame`.
 
 ## games/sternhalma/rules.puck
 

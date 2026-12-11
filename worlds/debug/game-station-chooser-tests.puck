@@ -3,8 +3,8 @@
 // hologram showing the catalog's first game. A finger is laid on the glass as a world ray straight down (`source.contact`,
 // a touch unless named), the glass at y = 0.95 with the station's frame on the world's: the near console's buttons at
 // z = -0.91 (‹ and GAMES at x = 0.67, PLAY at 0, › and NEW GAME at -0.67), the far console's at z = 0.91 (mirrored), the
-// left place's at x = 0.91 (its ‹ at z = 0.67, its › at -0.67), the projector's ring at (0, 0) and pip i of the thirteen at
-// x = -0.225 sin(360 i / 13), z = -0.225 cos(360 i / 13).
+// left place's at x = 0.91 (its ‹ at z = 0.67, its › at -0.67), the projector's ring at (0, 0) and pip i of the fifteen at
+// x = -0.225 sin(360 i / 15), z = -0.225 cos(360 i / 15).
 
 schema: "puck.world.definition.v1"
 documentId: "game-station-chooser-tests"
@@ -55,8 +55,8 @@ test "a finger on ‹ wraps to the last game" {
     ticks 3
   }
   expect {
-    gameStationBrowse[0] == 12
-    gameStationTitle[0] == "POKER"
+    gameStationBrowse[0] == 14
+    gameStationTitle[0] == "SNAKE"
   }
 }
 
@@ -96,14 +96,14 @@ test "a swipe across the glass browses" {
   }
 }
 
-// The fourth of thirteen pips stands about 83 degrees round the projector's ring from the near chair's.
+// The fourth of fifteen pips stands 72 degrees round the projector's ring from the near chair's.
 test "a tap on a pip browses to its game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.2234 3 -0.0271 0 -1 0
+    seat1: source.contact 1 down -0.2140 3 -0.0695 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.2234 3 -0.0271 0 -1 0
+    seat1: source.contact 1 up -0.2140 3 -0.0695 0 -1 0
     ticks 3
   }
   expect {

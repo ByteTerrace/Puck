@@ -32,7 +32,7 @@ Remaining gaps on `test` blocks and `puck test`:
 - Ship authored tests for every reusable debug-world module (green under `--reproduce`) and delete C# laws pinning those worlds' gameplay.
 - Add concise surface syntax for standing/walking/channel steps and yaw in pose steps, plus a rule operand over recorded command refusals.
 - Add browser-host test execution to prove server-vs-browser determinism: `puck test` (`src/Puck.Cli.Worlds/Test/TestCommand.cs`) has no browser host, and the browser host has no command ingress or authoritative server for one.
-- Close remaining game-test coverage: guarded `phaseOf` advance in Hidden ranks and Hearts, `player.leave` in Arena, `nearest` args in Word spy; when ported to debug exhibits, grow Snake past 6 segments via `history(row, age)` and play a full Word spy round.
+- Close remaining game-test coverage: guarded `phaseOf` advance in Hidden ranks and Hearts, `player.leave` in Arena, `nearest` args in Word spy; when ported to debug exhibits, play a full Word spy round.
 
 ### S9 — The authoring consensus
 

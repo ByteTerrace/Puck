@@ -7,11 +7,11 @@
 // Every station is a game table that swaps games through its chooser, the way a display station swaps shapes, and holds
 // its own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass
 // as real bodies (chess's pieces, the cards every card game shares, checkers' men, Sternhalma's marbles, backgammon's
-// checkers and dice) and the station releases them when it shows another; Sudoku, tic-tac-toe and Go draw their boards
-// on a creation the station wears while it shows them, and Crazy Eights, Hearts and poker deal their hidden hands as
-// placements each reader is shown as it may read them. Each game is its station module's record
-// (`chessStationGame` and the rest), so the catalog below is the whole of what the set says about its games: a new game
-// joins it as one more record.
+// checkers and dice, dominoes' played tiles) and the station releases them when it shows another; Sudoku, tic-tac-toe,
+// Go and Snake draw their boards on a creation the station wears while it shows them, and Crazy Eights, Hearts, poker
+// and dominoes deal their hidden hands as placements each reader is shown as it may read them. Each game is its station
+// module's record (`chessStationGame` and the rest), so the catalog below is the whole of what the set says about its
+// games: a new game joins it as one more record.
 //
 // Every station plays one set of rules: each rule sweeps the stations, `$member` (or a game table rule's `$each`) a
 // station's place in the world's list, and each station's state is a cell under its place or its member of a family of
@@ -40,6 +40,8 @@ import "../standard/games/checkers/station"
 import "../standard/games/go/station"
 import "../standard/games/sternhalma/station"
 import "../standard/games/backgammon/station"
+import "../standard/games/dominoes/station"
+import "../standard/games/snake/station"
 
 // The catalog, in the order the chooser browses it. Each record carries its game's title, the description the chooser
 // shows each seated player and the hologram it turns; a world overrides one with `with` (Spider played in two suits:
@@ -58,6 +60,8 @@ let gameStationCatalog = [
   backgammonStationGame
   spiderStationGame
   pokerStationGame
+  dominoesStationGame
+  snakeStationGame
 ]
 // The catalog's games whose ids `ids` names, in the catalog's order: what a test world composes when it plays only
 // those, each at its place in that list.

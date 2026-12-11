@@ -1907,6 +1907,8 @@ Sternhalma's (`sternhalma-tests.puck`, `sternhalma-station-tests.puck`) and
 backgammon's (`backgammon-tests.puck`, `backgammon-station-tests.puck`),
 Spider's (`spider-tests.puck`, `spider-station-tests.puck`, `spider-tables-tests.puck`),
 poker's (`poker-tests.puck`, `poker-computer-tests.puck`, `poker-station-tests.puck`),
+dominoes' (`dominoes-tests.puck`, `dominoes-station-tests.puck`),
+and Snake's (`snake-tests.puck`, `snake-station-tests.puck`),
 beside it run with the same flags. Live scope
 control is [`replay.scope`](state/worlds.md#hashes-checkpoints-and-replay).
 

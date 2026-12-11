@@ -832,8 +832,10 @@ Places: `hero` on the floor and `figure` just before the figure.
 
 ### Board games
 
-[board-games.puck](board-games.puck): the physical chess table beside a game
-station playing chess, Klondike and FreeCell; its header says what it holds.
+[board-games.puck](board-games.puck): a game station showing every game of its
+catalog (chess, Klondike, FreeCell, Sudoku, Crazy Eights, tic-tac-toe, checkers,
+Hearts, Go, Sternhalma, backgammon, Spider, poker, dominoes and Snake); its
+header says what it holds.
 The station's two chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
 station-table` lists who holds which;

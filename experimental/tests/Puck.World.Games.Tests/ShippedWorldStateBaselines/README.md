@@ -103,7 +103,6 @@ with — optionally adding rows a sibling district would have supplied
 | arena | `games/arena.puck` | fixture `minimal-arena-host.puck` | 224 | yes |
 | billiards | `games/billiards.puck` | fixture `minimal-billiards-host.puck` | 510 | yes |
 | bowling | `games/bowling.puck` | spliced | 600 | no |
-| dominoes | `games/dominoes.puck` | spliced | 600 | no |
 | freecell | `games/freecell.puck` | spliced | 610 | yes |
 | hexlines | `games/hexlines.puck` | fixture `minimal-hexlines-host.puck` | 600 | yes |
 | hiddenranks | `games/hiddenranks.puck` | fixture `minimal-hiddenranks-host.puck` | 190 | yes |
@@ -113,7 +112,6 @@ with — optionally adding rows a sibling district would have supplied
 | moth-courtyard | `moth-courtyard.puck` | document | 600 | yes |
 | paddleball | `games/paddleball.puck` | fixture `minimal-paddleball-host.puck` | 2941 | yes |
 | pipeline | `pipeline.puck` | document | 600 | no |
-| snake | `games/snake.puck` | fixture `minimal-snake-host.puck` | 635 | yes |
 | solitaire | `games/solitaire.puck` | spliced | 600 | no |
 | tetromino | `games/tetromino.puck` | document | 130 | yes |
 | tictactoe | `games/tictactoe.puck` | fixture `twin-tictactoe-host.puck` | 600 | yes |
@@ -123,8 +121,8 @@ with — optionally adding rows a sibling district would have supplied
 state hash must move it, and one declared not to must leave it exactly as it
 booted. A sequence that exercised nothing therefore cannot pass silently.
 
-The four worlds that move nothing do so for stated reasons. `bowling`,
-`dominoes` and `pipeline` declare no state rows at all. `solitaire` declares one
+The three worlds that move nothing do so for stated reasons. `bowling` and
+`pipeline` declare no state rows at all. `solitaire` declares one
 `table` cell and no rules.
 
 `billiards` and `hexlines` each need a host that completes them. `billiards`
@@ -163,16 +161,6 @@ Its sequence joins both seats, enters the second into the live match through the
 `arenaEnter` submission, plays a 2–1 match with two same-tick exchanges, two
 deaths a side's respawn deadline covers, two shots the rules refuse outright,
 and one medkit carried into the plaza by a `pose` step and taken.
-
-`snake` needs a host for its input rather than its geometry: its four turn rules
-read seat 1's `strafe`/`forward` channels, so its minimal host supplies the seat
-kit, the `walk` program and those two bipolar channels. Its sequence joins the
-seat, presses a reversal the game refuses, then plays two full runs — four meals,
-two deaths on the snake's own body, and the respawn deadline between them — with
-one turn driven through the console submission door instead of a press. It stops
-before the second deadline passes and off the beat, so the export pins
-`snakeRespawn`'s armed deadline tick beside two `snakeTempo` cells resolving to 5
-and 10 from a stored phase of zero, which is what the two `cycle` powers compute.
 
 `paddleball` needs a host for its input and its population: its serve rule reads seat
 1's `attack` channel, and its five bodies — the ball, two paddles and two serve

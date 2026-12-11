@@ -269,6 +269,23 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   cursor (cyan near, pink far), a selected man (amber) and the last move's two
   squares (terracotta), and each seated player's score line lies inboard of their
   console.
+- **Dominoes** seats SOUTH at the near chair, WEST on its left, NORTH at the far
+  chair and EAST on its right
+  ([`../standard/games/dominoes/station.puck`](../standard/games/dominoes/station.puck)).
+  Each hand stands upright on edge along its seat's edge with its pip faces
+  turned toward its holder and shown as `domino-back` to every other reader; the
+  tile under a chair's cursor rises, and once the hand is counted every
+  remaining hand stands face up in a public shown rack. Played tiles materialize
+  as rigid bodies laid flat along a serpentine line of play across the middle of
+  the glass so matching pips meet end to end (players may stand them up and
+  knock them over), while unplayed tiles stay unmaterialized and the boneyard
+  lies face down in a corner clear of the racks.
+- **Snake** draws its board on a creation the station wears while it shows Snake
+  ([`../standard/games/snake/station.puck`](../standard/games/snake/station.puck)):
+  a dark field framed by a solid rim (or muted border when wrapping is authored),
+  painted directly from the grid in seat colours (cyan near, amber left, pink
+  far, green right) with bright heads and amber food, and each seated player's
+  score and best-score strip along their edge.
 
 ## Playing at a station
 
@@ -411,11 +428,31 @@ side pots split among the seats each covers. On your turn your console's buttons
 fold, check or call, raise by the least raise, half the pot or the pot, or put in
 everything.
 
+In dominoes, draw dominoes is played on a double-six set of 28 tiles (set size,
+hand size and target score are authored parameters) for two to four players,
+with the computer at every empty chair. Point at a tile of your hand or step
+along it with left and right, and pick on your turn to play it onto the matching
+end; if a tile fits both distinct open ends, step or point left or right and
+pick to choose the end, or cancel to keep it. Point at the boneyard (or press
+ahead) and pick to draw when you cannot play, or to pass once the boneyard is
+empty. A hand ends when a seat plays its last tile or all seats pass in a row;
+the winner scores the pips left in the other hands toward the target score, and
+a pick deals the next hand.
+
+In Snake, one snake spawns for each seated chair: alone it plays classic Snake
+for the station's best score, and with two to four seated players the last snake
+moving wins (field size, walls or wrap, starting speed and acceleration are
+authored parameters, with no length cap). Each snake steps on real-time beats of
+the world's tick; turn with the stick, d-pad, keys or a swipe across the glass,
+and two quick turns between beats are both kept through sub-tick input ingress.
+Running into a wall (when not wrapping), yourself or another snake ends your
+snake; once the round ends, a pick or NEW GAME starts the next.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider` or `poker` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider`, `poker`, `dominoes` or `snake` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -447,6 +484,10 @@ everything.
 | Read a station's backgammon | `world.state backgammonTurn`, `backgammonDie1`, `backgammonDie2`, `backgammonLeft1`, `backgammonLeft2`, `backgammonBar1`, `backgammonBar2`, `backgammonOff1`, `backgammonOff2`, `backgammonCube`, `backgammonOwner`, `backgammonOffer`, `backgammonWinner`, `backgammonPoints`, `backgammonScore1`, `backgammonScore2`, `backgammonRefusal` (one cell a station), `world.state backgammonPointOf<i>` (each point's checkers, White's positive), `backgammonSpotOf<i>` (where each checker stands) |
 | Play a station's Spider | `spider.deal <i>`, `spider.draw <i>`, `spider.move <i> ...` (the station's number first, as every station command takes; `help spider.move` names the piles) |
 | Play a station's poker | `poker.fold`, `poker.call`, `poker.raise`, `poker.allin` (a station and a seat), `poker.deal <i>`, `poker.match <i>` |
+| Play a station's dominoes | `domino.play <i> <seat> <tile>`, `domino.play.left <i> <seat> <tile>`, `domino.play.right <i> <seat> <tile>`, `domino.draw <i> <seat>`, `domino.pass <i> <seat>`, `domino.deal <i>`, `domino.match <i>` |
+| Read a station's dominoes | `world.state dominoStage`, `dominoTurn`, `dominoLeftEnd`, `dominoRightEnd`, `dominoCount`, `dominoWinner`, `dominoScore1` to `4`, `dominoYardCount` (one cell a station), `world.state dominoBoardOf<i>`, `dominoHand1Of<i>` (backs to whoever does not hold the seat), `dominoRack1Of<i>`, `dominoHoloLive` |
+| Play a station's Snake | `snake.turn <i> <seat> <dir>` (dir 0 east, 1 south, 2 west, 3 north), `snake.new <i>` |
+| Read a station's Snake | `world.state snakeStage`, `snakeMode`, `snakeWinner`, `snakeBest`, `snakePeriod`, `snakeFood`, `snakeScore1` to `4`, `snakeLen1` to `4`, `snakeAlive1` to `4` (one cell a station), `world.state snakeCellOf<i>` |
 
 ## Cost
 
@@ -565,5 +606,14 @@ rules, its glass and the quota of stations that stand it at once;
 [`poker-tests.puck`](../debug/poker-tests.puck),
 [`poker-computer-tests.puck`](../debug/poker-computer-tests.puck) and
 [`poker-station-tests.puck`](../debug/poker-station-tests.puck) hold poker's
-betting, side pots, showdowns and computer, and its glass. Run them with
+betting, side pots, showdowns and computer, and its glass.
+[`dominoes-tests.puck`](../debug/dominoes-tests.puck),
+[`dominoes-station-tests.puck`](../debug/dominoes-station-tests.puck) and
+[`dominoes-disclosure.puck`](../debug/dominoes-disclosure.puck) hold draw
+dominoes' rules, its holodeck tiles and racks at the glass, and its
+noninterference proof (`puck disclosure worlds/debug/dominoes-disclosure.puck`);
+[`snake-tests.puck`](../debug/snake-tests.puck) and
+[`snake-station-tests.puck`](../debug/snake-station-tests.puck) hold Snake's
+uncapped growth, collisions, wrap, versus play, speed-up, best score, sub-tick
+double-turn ingress and swipe steering at the glass. Run them with
 `puck test <file> --reproduce --jobs 1`.
