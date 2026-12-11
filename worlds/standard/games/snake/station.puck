@@ -25,12 +25,15 @@ function snakeCellSpan(size) = (snakeBoardExtent / size)
 function snakeCellX(col, size) = ((gameStationBoardMid[0] - snakeBoardHalf) + (snakeCellSpan(size) * (col + 0.5)))
 function snakeCellZ(row, size) = ((gameStationBoardMid[1] - snakeBoardHalf) + (snakeCellSpan(size) * (row + 0.5)))
 
-// Split the `size x size` grid into blocks of at most 4x4 cells (16 cell paints + 1 ground = 17 paints per material,
-// well under the 32-paint limit per material).
-function snakeAxisRanges(size) = map(range(0, ceil(size / 4)), b => [(b * 4), minimum((b + 1) * 4, size)])
+// Split the `size x size` grid into blocks of at most 5x6 cells (30 cell paints + 1 ground = 31 paints per material,
+// under the 32-paint limit per material, and 12 blocks instead of 16 for 16x16).
+function snakeAxisRanges(size, step) = map(
+  range(0, ceil(size / step)),
+  b => [(b * step), minimum((b + 1) * step, size)]
+)
 function snakeBoardBlocks(size) = flatMap(
-  snakeAxisRanges(size),
-  rows => map(snakeAxisRanges(size), cols => { rows: rows, cols: cols })
+  snakeAxisRanges(size, 5),
+  rows => map(snakeAxisRanges(size, 6), cols => { rows: rows, cols: cols })
 )
 function snakeBlockRect(block, size) = let span = snakeCellSpan(size) in
 {
@@ -71,6 +74,7 @@ function snakeCellInks(look) = [
   look.head4
   look.food
 ]
+let snakeDefaultInks = snakeCellInks(snakeStationLook)
 
 // Status line texts by code:
 //   0: SIT TO PLAY  -  OR PICK TO START
@@ -97,29 +101,45 @@ let snakeStationLineTexts = concat(
 function snakeScoreLine(index) = $"BEST {{state.snakeBest.{index}}}      CYAN {{state.snakeScore1.{index}}}    AMBER {{state.snakeScore2.{index}}}    PINK {{state.snakeScore3.{index}}}    GREEN {{state.snakeScore4.{index}}}"
 
 // ---- Board creation prototype --------------------------------------------------------------------------------------
-function snakeBlockPaints(index, block, size, look) = let rect = snakeBlockRect(block, size) in
-let span = snakeCellSpan(size) in
-let halfCell = (span * 0.44) in
-concat(
+function snakeBlockPaints(index, block, rect, size, span, cellScale, corner, originX, originZ, fieldColor, inks) = concat(
   [
-    displayFill([gameStationMid(rect)[0], snakeBoardTop, gameStationMid(rect)[1]], gameStationHalfOf(rect), look.field)
+    {
+      type: "Box"
+      position [((rect.x0 + rect.x1) / 2), snakeBoardTop, ((rect.z0 + rect.z1) / 2)]
+      rotation: displayReading
+      scale [((rect.x1 - rect.x0) / 2), ((rect.z1 - rect.z0) / 2), 0.03]
+      rounding: 0
+      color: fieldColor
+    }
   ],
   flatMap(
     range(block.rows[0], block.rows[1]),
-    r => map(
+    r => let z = originZ + (span * r) in
+    let rowBase = r * size in
+    map(
       range(block.cols[0], block.cols[1]),
-      c => displayFill(
-        [snakeCellX(c, size), snakeBoardTop, snakeCellZ(r, size)],
-        [halfCell, halfCell],
-        $"state.snakeCellOf{index}.{(r * size) + c}",
-        (halfCell * 0.28)
-      ) with { inks: snakeCellInks(look) }
+      c => {
+        type: "Box"
+        position [(originX + (span * c)), snakeBoardTop, z]
+        rotation: displayReading
+        scale: cellScale
+        rounding: corner
+        color: $"state.snakeCellOf{index}.{rowBase + c}"
+        inks: inks
+      }
     )
   )
 )
 
 template snakeStationPrototype(station, index, size = 16, wrap = false, look = snakeStationLook) {
-  let blocks = snakeBoardBlocks(size)
+  let blocks = map(snakeBoardBlocks(size), block => { block: block, rect: snakeBlockRect(block, size) })
+  let span = snakeCellSpan(size)
+  let halfCell = (span * 0.44)
+  let cellScale = [halfCell, halfCell, 0.03]
+  let corner = (halfCell * 0.28)
+  let originX = ((gameStationBoardMid[0] - snakeBoardHalf) + (span * 0.5))
+  let originZ = ((gameStationBoardMid[1] - snakeBoardHalf) + (span * 0.5))
+  let inks = (look == snakeStationLook) ? snakeDefaultInks : snakeCellInks(look)
   let rimColor = wrap ? look.wrapEdge : look.wall
   let scoreMid = (gameStationInner - 0.03)
   let scoreHalf = [0.6, 0.022]
@@ -129,7 +149,24 @@ template snakeStationPrototype(station, index, size = 16, wrap = false, look = s
       name: $"{station.id}-snake"
       schema: "puck.creation.v2"
       palette: concat(
-        map(blocks, block => (look.glass with { paints: snakeBlockPaints(index, block, size, look) })),
+        map(
+          blocks,
+          entry => (look.glass with {
+            paints: snakeBlockPaints(
+              index,
+              entry.block,
+              entry.rect,
+              size,
+              span,
+              cellScale,
+              corner,
+              originX,
+              originZ,
+              look.field,
+              inks
+            )
+          })
+        ),
         [
           { color: rimColor, roughness: 0.35, specular: 0.25, emissive: (wrap ? 80 : 360) }
         ],
@@ -144,12 +181,12 @@ template snakeStationPrototype(station, index, size = 16, wrap = false, look = s
           })
         )
       )
-      for (block, b) in blocks {
-        let rect = snakeBlockRect(block, size)
+      for (entry, b) in blocks {
+        let rect = entry.rect
         shape Box $"block-{b}" {
           material: b
-          position [gameStationMid(rect)[0], snakeBoardLift, gameStationMid(rect)[1]]
-          scale [gameStationHalfOf(rect)[0], snakeBoardSkin, gameStationHalfOf(rect)[1]]
+          position [((rect.x0 + rect.x1) / 2), snakeBoardLift, ((rect.z0 + rect.z1) / 2)]
+          scale [((rect.x1 - rect.x0) / 2), snakeBoardSkin, ((rect.z1 - rect.z0) / 2)]
         }
       }
       // Four wall/boundary bars framing the field.

@@ -115,30 +115,20 @@ let dominoMarkerRows = {
 }
 
 // One station's played-tile bodies and two boneyard markers.
-function dominoTileBodies(station, maxPip = 6) = map(
-  dominoTileNames(maxPip),
-  (name, k) => {
-    id: $"{station.id}-domino{k}"
-    prototype: name
-    look: name
-    at: dominoStationHome(station)
-    yaw: gameStationYaw(station)
-  }
-)
-function dominoMarkerBodies(station) = [
-  {
-    id: $"{station.id}-domino-yard"
-    prototype: "domino-back"
-    look: "domino-back"
-    at: dominoStationHome(station)
-    yaw: gameStationYaw(station)
-  }
+function dominoTileBodies(station, maxPip = 6) = let home = dominoStationHome(station) in
+let yaw = gameStationYaw(station) in
+let names = (maxPip == 6) ? dominoSixTileNames : dominoTileNames(maxPip) in
+map(names, (name, k) => { id: $"{station.id}-domino{k}", prototype: name, look: name, at: home, yaw: yaw })
+function dominoMarkerBodies(station) = let home = dominoStationHome(station) in
+let yaw = gameStationYaw(station) in
+[
+  { id: $"{station.id}-domino-yard", prototype: "domino-back", look: "domino-back", at: home, yaw: yaw }
   {
     id: $"{station.id}-domino-cursor"
     prototype: "dominoStationCursor"
     look: "dominoStationCursor"
-    at: dominoStationHome(station)
-    yaw: gameStationYaw(station)
+    at: home
+    yaw: yaw
   }
 ]
 function dominoStationBodies(station, maxPip = 6) = concat(

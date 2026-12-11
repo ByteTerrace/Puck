@@ -27,6 +27,8 @@ let dominoTilePalette = [
 // Canonical prototype name for tile k of a double-`maxPip` set.
 function dominoTilePrototype(low, high) = $"domino-{low}-{high}"
 function dominoTileNames(maxPip = 6) = map(dominoTilePairs(maxPip), pair => dominoTilePrototype(pair.low, pair.high))
+let dominoSixTileNames = dominoTileNames(6)
+let dominoPipRotation = rotate([1, 0, 0], 90)
 
 // Pip offsets `[x, y]` in unit grid steps (`dominoPipStep`) within one square half of a domino face, for pip counts
 // 0 to 9 (supports double-six and double-nine sets).
@@ -45,7 +47,7 @@ let dominoPipLayouts = [
 
 // A domino face's variant map for a placement's `deal` block: maps tile index 0..tileCount-1 in `row` to its prototype.
 template dominoFaceVariants(row, maxPip = 6) {
-  let names = dominoTileNames(maxPip)
+  let names = (maxPip == 6) ? dominoSixTileNames : dominoTileNames(maxPip)
   variants {
     row: row
     map {
@@ -83,7 +85,7 @@ template dominoHalfPips(tag, pips, halfY) {
     shape Cylinder $"{tag}-pip-{i}" {
       material: 2
       position [(pt[0] * dominoPipStep), (halfY + (pt[1] * dominoPipStep)), (dominoHalfThick + 0.0003)]
-      rotation: rotate([1, 0, 0], 90)
+      rotation: dominoPipRotation
       scale [dominoPipRadius, 0.0009, dominoPipRadius]
     }
   }

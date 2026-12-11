@@ -1617,7 +1617,7 @@ Values: `dominoSeatNames`, `dominoStepX`, `dominoStepZ`, `dominoYardAt`, `domino
 | `dominoHalfPips(tag, pips, halfY)` | One half of a domino's pip face: 'halfY' is the half's centre (+0.021 for high, -0.021 for low). |
 | `dominoTilePrototypes(maxPip = 6)` | Emits 'domino-back' and every 'domino-<low>-<high>' prototype for a double-'maxPip' set. |
 
-Values: `dominoHalfWidth`, `dominoHalfLength`, `dominoHalfThick`, `dominoPipRadius`, `dominoPipStep`, `dominoTilePalette`, `dominoPipLayouts`.
+Values: `dominoHalfWidth`, `dominoHalfLength`, `dominoHalfThick`, `dominoPipRadius`, `dominoPipStep`, `dominoTilePalette`, `dominoSixTileNames`, `dominoPipRotation`, `dominoPipLayouts`.
 
 ## games/go/rules.puck
 
@@ -1700,12 +1700,12 @@ Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin
 | `snakeCellSpan(size)` |  |
 | `snakeCellX(col, size)` |  |
 | `snakeCellZ(row, size)` |  |
-| `snakeAxisRanges(size)` | Split the 'size x size' grid into blocks of at most 4x4 cells (16 cell paints + 1 ground = 17 paints per material, well under the 32-paint limit per material). |
+| `snakeAxisRanges(size, step)` | Split the 'size x size' grid into blocks of at most 5x6 cells (30 cell paints + 1 ground = 31 paints per material, under the 32-paint limit per material, and 12 blocks instead of 16 for 16x16). |
 | `snakeBoardBlocks(size)` |  |
 | `snakeBlockRect(block, size)` |  |
 | `snakeCellInks(look)` | Ink table indexed directly by 'snakeCellOf<index>.<cell>' (0 empty, 1..4 body, 5..8 head, 9 food). |
 | `snakeScoreLine(index)` | Score line template shown inboard of every seated player's console. |
-| `snakeBlockPaints(index, block, size, look)` | ---- Board creation prototype -------------------------------------------------------------------------------------- |
+| `snakeBlockPaints(index, block, rect, size, span, cellScale, corner, originX, originZ, fieldColor, inks)` | ---- Board creation prototype -------------------------------------------------------------------------------------- |
 | `snakeStationPrototype(station, index, size = 16, wrap = false, look = snakeStationLook)` |  |
 | `snakeStationEmblem()` | The hologram the station's chooser turns for Snake ('snakeEmblem'): a coiled luminous serpent chasing an amber orb inside a glowing arena frame. |
 | `snakeStationPrototypes()` |  |
@@ -1717,7 +1717,7 @@ Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin
 | `snakeStationGameRules(stations, row, game, options)` |  |
 | `snakeStationGamePlay(stations, row, game, options)` |  |
 
-Values: `snakeBoardExtent`, `snakeBoardHalf`, `snakeBoardSkin`, `snakeBoardLift`, `snakeBoardTop`, `snakeBorderWidth`, `snakeStationLook`, `snakeSeatLabels`, `snakeStationLineTexts`, `snakeStationGame`.
+Values: `snakeBoardExtent`, `snakeBoardHalf`, `snakeBoardSkin`, `snakeBoardLift`, `snakeBoardTop`, `snakeBorderWidth`, `snakeStationLook`, `snakeDefaultInks`, `snakeSeatLabels`, `snakeStationLineTexts`, `snakeStationGame`.
 
 ## games/sternhalma/rules.puck
 
