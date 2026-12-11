@@ -83,9 +83,9 @@ public static partial class WorldDocumentEmitter {
     }
     // Whether a name is a placement's instance template: a name under the placements section spelling the instance token,
     // from which the load generates one name an instance (WorldPlacementInstances), so the token is the generated spelling
-    // that section's author writes.
+    // that section's author writes, and the names its instances read are authored names.
     private static bool IsInstanceTemplate(string name, JsonNode node) =>
-        (WorldPlacementInstances.Spells(text: name) && PointerOf(node: node).StartsWith(value: "/placements/", comparisonType: StringComparison.Ordinal));
+        (WorldPlacementInstances.IsAuthoredTemplate(name: name) && PointerOf(node: node).StartsWith(value: "/placements/", comparisonType: StringComparison.Ordinal));
     // The JSON pointer a lowered node sits at, the key the source map registers spans under.
     internal static string PointerOf(JsonNode node) {
         var segments = new List<string>();

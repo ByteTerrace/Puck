@@ -172,10 +172,10 @@ public sealed partial record WorldDefinition(
     /// <summary>The creations the world can place, each a shape a placement row instantiates.</summary>
     [JsonPropertyName("prototypes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<WorldPrototype>? CreationsRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Prototypes); return field; } init; } = CreationsRaw;
-    // A document constructed from its members stands its instanced placements once an instance: the one door from the
-    // authored form (WorldPlacementInstances.Expand), so no reader past construction meets an instanced row.
-    private readonly WorldPlacementsSection? m_placements = WorldPlacementInstances.Expand(section: PlacementsRaw);
-    /// <summary>The placed creation instances and the policy for growing and moving them live.</summary>
+    private readonly WorldPlacementsSection? m_placements = PlacementsRaw;
+    /// <summary>The placed creation instances and the policy for growing and moving them live. An authored document's
+    /// instanced rows stand once an instance before any reader meets them (<see cref="WorldPlacementInstances.TryStand"/>,
+    /// run by the authored parse).</summary>
     [JsonPropertyName("placements"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorldPlacementsSection? PlacementsRaw { get { WorldDocumentReads.Note(inputs: WorldDocumentInputs.Placements); return m_placements; } init => m_placements = value; }
     /// <summary>The placeable speakers sound plays from.</summary>

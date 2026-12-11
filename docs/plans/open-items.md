@@ -1222,15 +1222,24 @@ engine's systems, loading them as real use does.
   ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
   Each game still stands its own holodeck pool, so a station holds every game's
   tokens (about 530 bodies, hidden ranks' 160 face rows among them) where it
-  shows one game at a time and needs its largest game's. One pool a station
-  shared by its games needs a body's kit chosen when it is admitted
-  (`WorldPlacementInhabit.Kit` read from a Text cell the game writes, as
-  `holodeckLooks` already reads the look's creation), each game's rows keyed by
-  the pool's tokens
-  (`station<i>-token<k>`) and its doors writing one shared `live` and `shown`
-  row, and an attachment that shows only for its game (hidden ranks' faces).
-  Next: the kit read at admission, then the card games (one deck already), then
-  each board game. Go's computer as a paced fold
+  shows one game at a time and needs its largest game's. An inhabit's kit and
+  look are each read from a Text cell as a body is admitted
+  (`WorldPlacementInhabit.Kit` and `.Look`, `state.<row>.<key>`; chess's pawns
+  wear the look their `holodeckLookOf` cell names), so one pool a station can
+  stand each token under its game's kit and look. What remains: the station
+  shell owns the pool (members `station$instance-token<k>`, k below the largest
+  game's `gameStationBodyCount`, counted by one shared `live` row and admitted
+  by one `shown` cell a station, with a kit and a look cell a token), and owns
+  the switch, which writes `shown` 0 for one tick and clears every token's
+  `live` before the next game writes its own, since a body keeps the kit and
+  look it was admitted under; each game keys its rows by the pool's tokens,
+  writes `live`, kit and look only while its station shows it, keeps its own
+  `at` marks, and spawns its tokens off the board until its first pose (they
+  share one spawn point); and an attachment shows only for its game (hidden
+  ranks' faces). The card games share one deck already (`cardStationKit`); the
+  board games then convert one by one, each against its station test world
+  (`puck test worlds/debug/<game>-station-tests.puck --reproduce`). Go's
+  computer as a paced fold
   (`argmax(goPointNo, p -> goWorthAt(p, size), perTick: goWeighSpan)` into a
   paced `goChoice`, deleting `goPhase`, `goBest` and the spans) passes
   `go-tests` and `go-station-tests`, but the price sheet charges its firing

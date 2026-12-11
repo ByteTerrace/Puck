@@ -156,11 +156,14 @@ public sealed partial record WorldPrototype(
     public string Hash => (HashRaw ?? CanonicalHash);
 
     /// <summary>Returns whether <paramref name="other"/> differs from this row only in what shading reads: its
-    /// palette's colours and materials, with the palette keeping its length and every slot its glass, so nothing a
-    /// simulation, a collider, a contact field or a bake's geometry reads differs.</summary>
+    /// palette's colours and materials, with the palette keeping its length and every slot its glass, and every paint
+    /// reading a placement's instance (<see cref="WorldPlacementInstances.ReadsInstance(Puck.World.Authoring.PalettePaintDocument)"/>)
+    /// as it was, so nothing a simulation, a collider, a contact field, a bake's geometry or a check of the placements
+    /// wearing the row reads differs.</summary>
     /// <remarks>Every member but the palette is compared by the bytes of its normalized form, motion included, with the
     /// mesh and identifier, so a row a field edit rebuilt from JSON compares equal to the one it replaced. A document the
-    /// normalizer refuses differs.</remarks>
+    /// normalizer refuses differs. A paint reading an instance binds where a placement shows the row at its instance,
+    /// which the placements partition judges, so a change to one is never the prototype's alone.</remarks>
     /// <param name="other">The replacement row.</param>
     /// <returns><see langword="true"/> when only shading differs.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="other"/> is <see langword="null"/>.</exception>
@@ -188,8 +191,36 @@ public sealed partial record WorldPrototype(
             }
         }
 
-        return true;
+        return (InstanceDigest(row: this) == InstanceDigest(row: other));
     }
+
+    // The digest of the paints of a row's palette that read a placement's instance, slot by slot, once per row; zero for
+    // a row with none, so two rows reading no instance compare equal without serializing anything.
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, UInt128[]> InstanceDigests = new();
+
+    private static UInt128 InstanceDigest(WorldPrototype row) => (!WorldPlacementInstances.ReadsInstance(creation: row)
+        ? UInt128.Zero
+        : InstanceDigests.GetValue(key: row, derive: static row => {
+            var info = Puck.World.Authoring.CreationJsonContext.Document.GetTypeInfo(type: typeof(Puck.World.Authoring.PalettePaintDocument))
+                ?? throw new InvalidOperationException(message: "the creation serializer describes no palette paint.");
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+
+            using (var writer = new Utf8JsonWriter(bufferWriter: buffer)) {
+                writer.WriteStartArray();
+                foreach (var entry in (row.Document.Palette ?? [])) {
+                    writer.WriteStartArray();
+                    foreach (var paint in (entry?.Paints ?? [])) {
+                        if ((paint is not null) && WorldPlacementInstances.ReadsInstance(paint: paint)) {
+                            JsonSerializer.Serialize(jsonTypeInfo: info, value: paint, writer: writer);
+                        }
+                    }
+                    writer.WriteEndArray();
+                }
+                writer.WriteEndArray();
+            }
+
+            return [IdentityKeyBuilder.Of(content: buffer.WrittenSpan)];
+        })[0]);
 
     // The digest of a row with its palette removed, once per row; null for a row the normalizer refuses.
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, UInt128?[]> UnshadedDigests = new();
@@ -227,12 +258,15 @@ public sealed record WorldPlacementMirror(DocumentVector3 Normal, float Offset);
 /// kit, and is addressable as <see cref="WorldAnchor.Entity"/> like any avatar. Its stamp rides the body's pose instead
 /// of the row's static transform; the row's position/yaw become its spawn pose. Absent (null) = decoration, the
 /// unchanged furniture behaviour.</summary>
-/// <param name="Kit">The <see cref="WorldKit.Name"/> the bodies move under. Null resolves the creation's own
+/// <param name="Kit">The <see cref="WorldKit.Name"/> the bodies move under, authored literally or through a Text state
+/// cell (<c>state.&lt;row&gt;.&lt;key&gt;</c>), which is read as each body is admitted, so a pool shared by several
+/// games stands each body under the kit its game names. Null resolves the creation's own
 /// <see cref="Puck.World.Authoring.CreationBehaviorDocument.Locomotion"/> token AS a kit name — a creation declaring "swim"
 /// inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world
-/// declares.</param>
-/// <param name="Look">The <see cref="WorldLook.Name"/> the bodies wear, or null to wear an implicit creation look on
-/// this placement's own <c>PrototypeId</c>.</param>
+/// declares; a cell naming no kit when a body is admitted admits no body.</param>
+/// <param name="Look">The <see cref="WorldLook.Name"/> the bodies wear, authored literally or through a Text state cell
+/// read as each body is admitted, as <paramref name="Kit"/> is; or null to wear an implicit creation look on this
+/// placement's own <c>PrototypeId</c>.</param>
 /// <param name="Source">The live, idle, or named producer source the bodies wake on.</param>
 /// <param name="Count">How many bodies: an authored literal, or a live cell reference naming an Int
 /// <c>state.world</c> row whose value the population admits and retires bodies to track
@@ -252,8 +286,8 @@ public sealed record WorldPlacementMirror(DocumentVector3 Normal, float Offset);
 /// on one write of it (<c>WorldPopulation.ReconcileInhabitCounts</c>), however many there are. Absent: the count
 /// alone decides. Refused as a literal and beside <paramref name="Role"/>.</param>
 public sealed record WorldPlacementInhabit(
-    [property: DocumentText("a kit in the composed world")] string? Kit,
-    [property: DocumentText("a look in the composed world")] string? Look,
+    DocumentIdentifier? Kit,
+    DocumentIdentifier? Look,
     Puck.World.Protocol.IntentSource Source,
     WorldPlacementInhabitCount? Count = null,
     WorldDistribution? Distribution = null,

@@ -7,8 +7,8 @@
 // chess, games/cards/card-station.puck's cards).
 //
 // A pool is a list of bodies, each `{ id, prototype, look, at, yaw }`: `id` names its placement and keys its cells in the
-// pool's rows, `prototype` the creation its placement names, `look` the look it wears (the prototype's own look, or one
-// of `holodeckLooks` when the game changes it), `at` its spawn point and `yaw` its placement's yaw in degrees (absent for
+// pool's rows, `prototype` the creation its placement names, `look` the look it wears (the prototype's own look, or
+// `holodeckLookOf(id)` when the game changes it), `at` its spawn point and `yaw` its placement's yaw in degrees (absent for
 // none), both in its parent's frame when the pool has one. Each pool is named by a key of its own (`pool`), which keys
 // its cells in the pool rows.
 //
@@ -67,8 +67,8 @@ import "kits"
 // How a body of a pool shows and goes (form-transition.puck): it builds from its foot up behind a bright edge as the
 // board materializes it, motes settling onto it, and dissolves from the top down into motes as the board releases it, so
 // a game set out or cleared away is seen to happen rather than popping. Sized to tabletop pieces: a few centimetres
-// tall, so short sweeps, fine motes and few of them. A game's own looks carry it (`transition: holodeckTransition`), and
-// `holodeckLooks` does for the looks it makes; the rigid copies play it as a body arrives and leaves.
+// tall, so short sweeps, fine motes and few of them. A game's own looks carry it (`transition: holodeckTransition`); the
+// rigid copies play it as a body arrives and leaves.
 let holodeckTransition = {
   arrive: formMaterialize(seconds: 0.45, delay: 0, motes: 90, size: 0.004)
   leave: formDissolve(seconds: 0.4, motes: 90, size: 0.004)
@@ -162,22 +162,17 @@ template holodeckState(bodies, pools, shown = 0, rows = holodeckRows) {
   }
 }
 
-// Looks a game changes while its body stands (a pawn queened on the last rank): each a look whose creation is read from
-// its cell of the world's Text row `holodeckLook`, keyed by the look's name, at `scale`. A world expands
-// `holodeckLooks` where its `looks` list is written and `holodeckLookState` in its `state.world` block; a rule changes a
-// body's look by writing the cell and asking for the body afresh (released one tick, asked for the next), so the
-// presentation reads the new creation when the body is admitted again. `looks` is a list of `{ name, prototype }`, the
-// prototype the look starts with.
-function holodeckLooks(looks, scale = 1) = map(
-  looks,
-  look => stillLook(look.name, creation(prototypeId: $"state.holodeckLook.{look.name}"), scale) with {
-    transition: holodeckTransition
-  }
-)
-template holodeckLookState(looks) {
+// A body whose look a game changes while it stands (a pawn queened on the last rank) wears the look its cell of the
+// world's Text row `holodeckLook` names, keyed by the body's id: its pool body's `look` is `holodeckLookOf(id)`, which
+// the population reads as it admits the body (WorldPlacementInhabit.Look). A world expands `holodeckLookState` in its
+// `state.world` block; a rule changes a body's look by writing the cell and asking for the body afresh (released one
+// tick, asked for the next), so the body is admitted again wearing the look the cell names now. `bodies` is a list of
+// `{ id, look }`, the look each starts wearing.
+function holodeckLookOf(id) = $"state.holodeckLook.{id}"
+template holodeckLookState(bodies) {
   table holodeckLook capacity(auto) {
-    for look in looks {
-      [look.name] = look.prototype
+    for body in bodies {
+      [body.id] = body.look
     }
   }
 }

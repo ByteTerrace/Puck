@@ -5995,8 +5995,8 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.World.WorldPlacementInhabit), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("kit", typeof(global::System.String), typeof(global::Puck.World.WorldPlacementInhabit), "Kit", Read | Write, static value => ((global::Puck.World.WorldPlacementInhabit)value).Kit, text: "a kit in the composed world"),
-                M("look", typeof(global::System.String), typeof(global::Puck.World.WorldPlacementInhabit), "Look", Read | Write, static value => ((global::Puck.World.WorldPlacementInhabit)value).Look, text: "a look in the composed world"),
+                M("kit", typeof(global::Puck.Assets.Documents.DocumentIdentifier), typeof(global::Puck.World.WorldPlacementInhabit), "Kit", Read | Write, static value => ((global::Puck.World.WorldPlacementInhabit)value).Kit, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
+                M("look", typeof(global::Puck.Assets.Documents.DocumentIdentifier), typeof(global::Puck.World.WorldPlacementInhabit), "Look", Read | Write, static value => ((global::Puck.World.WorldPlacementInhabit)value).Look, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
                 M("source", typeof(global::Puck.World.Protocol.IntentSource), typeof(global::Puck.World.WorldPlacementInhabit), "Source", Read | Write | Required, static value => ((global::Puck.World.WorldPlacementInhabit)value).Source),
                 M("count", typeof(global::Puck.World.WorldPlacementInhabitCount), typeof(global::Puck.World.WorldPlacementInhabit), "Count", Read | Write, static value => ((global::Puck.World.WorldPlacementInhabit)value).Count),
                 M("distribution", typeof(global::Puck.World.WorldDistribution), typeof(global::Puck.World.WorldPlacementInhabit), "Distribution", Read | Write, static value => ((global::Puck.World.WorldPlacementInhabit)value).Distribution),

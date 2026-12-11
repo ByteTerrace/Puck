@@ -176,6 +176,7 @@ public sealed record WorldPlacementDeal(
             YawDegrees = (transform ? child.YawDegrees : seed.YawDegrees),
             Scale = (transform ? child.Scale : seed.Scale),
             PrototypeId = ((Preserve?.Prototype == true) ? child.PrototypeId : prototype),
+            Instance = template.Instance,
         };
     }
 

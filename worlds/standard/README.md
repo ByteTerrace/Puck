@@ -647,7 +647,8 @@ its own module and its record, with nothing in any world's set to change: `games
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,
 written through `holodeckSet`), and posed once it exists (`holodeckStands`, `holodeckMark`),
-with looks a game can change while a body stands (`holodeckLooks`). It knows no game; a station's chess pieces and cards
+with a look a game can change while a body stands (`holodeckLookOf`, a Text cell the body's look is read from as it is
+admitted). It knows no game; a station's chess pieces and cards
 are its worked pools. The debug world's station (`../debug/game-station.md`) is the worked example. A pool's bodies
 materialize and dissolve as the board shows and releases them (`holodeckTransition`, which a game's looks carry).
 

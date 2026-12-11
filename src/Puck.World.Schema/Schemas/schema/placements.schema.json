@@ -1,5 +1,5 @@
 {
-  "description": "The placed creation instances and the policy for growing and moving them live.",
+  "description": "The placed creation instances and the policy for growing and moving them live. An authored document\u0027s instanced rows stand once an instance before any reader meets them (TryStand, run by the authored parse).",
   "type": [
     "object",
     "null"

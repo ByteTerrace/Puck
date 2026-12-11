@@ -401,7 +401,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
                 placements: placements
             );
             var prototypeId = (placement?.PrototypeId ?? "?");
-            var kit = ((placement?.Inhabit?.Kit) ?? "(locomotion)");
+            var kit = ((placement?.Inhabit?.Kit is { } named) ? (named.Reference ?? named.Value) : "(locomotion)");
             var source = (placement?.Inhabit?.Source.ToString() ?? "?");
             var position = body.Position;
 
