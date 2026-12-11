@@ -691,7 +691,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     // visits are uniform across the group (`jobs` is read after a barrier), so each one's wave count meets every lane.
     uint base = sdfProbeExtraBase;
 
-    [loop] for (uint visit = 0u; ((visit < SdfProbeCellJobs) && ((visit * SdfProbeGroupCells) < jobs)); visit++) {
+    [loop] for (uint visit = 0u; and((visit < SdfProbeCellJobs), ((visit * SdfProbeGroupCells) < jobs)); visit++) {
         uint at = ((visit * SdfProbeGroupCells) + groupLane);
         bool missed = false;
         uint missEntry = 0u;
