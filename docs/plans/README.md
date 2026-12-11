@@ -5,8 +5,7 @@ architecture lives under `docs/architecture/`, and settled design choices live
 in [the decision registers](../decisions/README.md).
 
 - **[Open items](open-items.md)** is the queue: hand-off, ranked [Next](open-items.md#next),
-  work [beside the queue](open-items.md#beside-the-queue),
-  [owner decisions](open-items.md#owner-decisions) and
+  work [beside the queue](open-items.md#beside-the-queue) and
   [work packets](open-items.md#work-packets).
 - **[The current wave](wave.md)** holds the active wave's goals and machine
   assignments.

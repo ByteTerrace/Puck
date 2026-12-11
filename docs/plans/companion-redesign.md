@@ -229,7 +229,8 @@ captures demonstrate the composed behavior.
 - A companion that follows its player into a world reachable from home but whose hop home
   refuses as `Pending` for longer than the destination holds the lease crosses later or not
   at all (the player goes on alone and is told). Whether the player should be able to wait
-  at the door for the hop is a product call.
+  at the door for the hop is a product call, which waits on the owner
+  ([for the owner](owner.md#decide)).
 
 ---
 

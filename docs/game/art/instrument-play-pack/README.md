@@ -3,7 +3,7 @@
 The Moth plays a wind instrument built into her left gauntlet, then drops her
 hands straight into a dance move. Use these sheets to model the instrument,
 pose the fingers and block out the dance on four beats. The
-[instrument and dance plan](../../../plans/instrument-play.md#the-concept-art-brief)
+[instrument and dance plan](../../../plans/instrument-play.md#what-the-owner-asked-for)
 owns the play requirements. The [Moth concept pack](../moth-concept-pack/README.md)
 owns her proportions and construction. The stage uses the warm stone, cream
 modules and deep teal supports of the [Canyon Workshop direction](../valley-and-gallery.md#selected-art-treatment).

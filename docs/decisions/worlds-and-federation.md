@@ -1586,8 +1586,8 @@ a fresh install, and treats a client's boot launchpad as a federated world.
 Three questions stay the owner's, deferred until the systems they depend on
 mature. Nothing in the order of work waits on them: the engine builds each
 option as a mechanism, and an answer picks the standard package's values or
-funds a bounded prototype. [Owner decisions](../plans/open-items.md#owner-decisions)
-lists them with the condition that brings each back.
+funds a bounded prototype. [For the owner](../plans/owner.md#deferred)
+lists them; each returns under the condition given below.
 
 1. **The casino product**: table-local score, earned chips, purchased chips,
    tradeable stakes or real money, for which territories and ages, a business

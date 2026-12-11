@@ -112,6 +112,11 @@ first proof follows them.
 
 Built mechanisms: radial terrain octants, radial `WorldGravityArea`, `InfinityViewSpec` (`Follows`, `Bound`, `GeometryCoverage`, `FarProduct` / `SdfFarProduct`), `WorldClockView` (`altitude`), nested keyed clocks (`IWorldKeyTrack.NestedAt`), `WorldMount` rider/camera/boarding/crossing (`WorldMountBoard`, `EntitySnapshot.Mount`), `WorldAdjacencyPresentation.Apart`, `WorldRouteStep.Fly`, `jetpack` template, `ActionFact.Weightless`, and followed `day`.
 
+The round trip flew only in the old debug world (prior art), and not
+continuously: the valley's exposure blew out above about 1,500 m, the valley
+dropped out of view below at the seam, and the crossing stalled. The ship and
+its route are not rebuilt, so no live world has flown it.
+
 Open gaps on the trip (in priority order):
 1. **The moon door's boot-time moon residency, and the crossing stall.** A door's glass that joins the moon's endpoint scene makes a full routed residency of the moon (`routed$<n>~global4~moon`, as large as the moon's own), which the debug world held from boot with the body at spawn, never sighted and never parked. Two mechanisms are meant to close it, neither yet checked in a run: a routed residency is judged by sight from its first frame (`SdfWorldResidency.JudgeBySight`), so one no view sees parks; and the door's glass draws the moon's far product while it stands under `farProductBelow` pixels on the display (`worlds/moon/link.puck`'s `moonDoorFarBelow`), joining the moon's scene only once it is larger. Done when a cold boot at spawn lists no moon residency in `world.residency`, walking to the door makes one once its glass passes the threshold, walking away releases it, and settled captures either side of the threshold show no pop. Unverified: whether a windowed trip still stalls on crossing; measure it on the trip before working on it.
 2. **Full-frame crossings (non-up-aligned).** `WorldFrameIsometry` and adjacency validation currently admit yaw only, forcing moon arrival at the far pole; carry full 3D orientation, up and angular velocity (Phase 6).

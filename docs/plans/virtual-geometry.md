@@ -22,6 +22,7 @@ Tiers (`SdfMeshTier.PixelShare = 0.5`) and collapse levels (`SdfMeshDetail.Coars
 | G7. Stand parents (measured exception) | Contoured far-field parent over repeated static copies, adopted only if it beats the rung chain and V1b buckets on bytes, derivation and frame cost | Overlook forest reads at sub-pixel error and beats shared path on cost |
 | G8. Demand-tier arrival contract | Velocity lookahead, cancellation and one in-flight budget (owned by [streaming](streaming-and-memory.md#open-build-order) step 10) | Owed error stays within one tier past landing budget; peak bytes stay under budget |
 | G9. Cascade clusters and cluster hierarchy | Extend built view-side clusters to shadow cascade passes and add a seam-moving cluster hierarchy | Cascade draws cull per cluster with zero seam cracks in presented bursts |
+| G10. Glass levels | The glass pass draws each mesh's own triangles (`SdfMeshDetail`), so the gallery's glass draws 1.77M triangles, all at collapse level 0, and the RTX 2060 runs at half rate at the glass. Give glass the opaque draws' level selection | The gallery's glass draws at the coarsest level its error allows, as an opaque draw does |
 
 *Parked:* G2 (level source past collapse floor) reopens only if a candidate cuts coarsest triangle totals by an order of magnitude at equal recorded error. *Measurement owed:* far-cascade receiver-mask occupancy under moving sun and wind (D8).
 

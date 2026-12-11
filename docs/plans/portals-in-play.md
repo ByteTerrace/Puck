@@ -218,7 +218,7 @@ verb admits an offer over a socket (step 12).
 
 ## Build order
 
-No step is built. A [multi-seat](multi-seat-client.md) seat in another world
+Every step is open. A [multi-seat](multi-seat-client.md) seat in another world
 and [the moon on another authority](open-items.md#the-debug-world-at-mmo-scale)
 both cross doors, and so wait on this work.
 
@@ -236,7 +236,7 @@ both cross doors, and so wait on this work.
 12. **Sockets & door leases in one process:** extend static followed-row sockets to pooled doors posed by destination rules; pick the grant verb admitting offers.
 13. **Two-process & Azure leases:** verify followed-row door leases with source killed mid-lease and destination killed mid-lease.
 14. **Navigation edges through open doors:** expose open door pairs as `world.navigation route` edges and remove them when closed.
-15. **Combat yard station & moon door:** sentries sighting/redirecting projectiles through pairs; valley-to-moon cross-gravity door (once owner approves content).
+15. **Combat yard station & moon door:** sentries sighting/redirecting projectiles through pairs; valley-to-moon cross-gravity door (once the owner approves its content, [for the owner](owner.md#decide)).
 16. **Dynamic destination at opening:** allow opening a door onto a world address carried in the opener's identity facts, refusing unauthorized addresses by name.
 
 ## Static portals, panels and the way home

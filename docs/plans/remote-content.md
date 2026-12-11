@@ -180,6 +180,18 @@ Order: step 8 needs step 7, and step 9 needs step 6.
   every correction lands in the carriers, every restore is inexact, and the
   authority's clock falls behind the seat's. Fix prediction and clock sync
   until the counters hold on the route with `--remote`.
+- [high, M1] **A loopback join of the gallery root** (the Steam Machine's
+  client/server work) showed four red steps. Two have fixes no live join has
+  confirmed yet: a remote human now arrives at the world's seat spawns rather
+  than its origin, and the client draws the gallery once its routed scene has
+  baked, now that its own boot world's residency parks like any other. Driving
+  still moved the remote body almost nowhere, and a plain `--connect` without
+  the namespace was refused. The self-admit work left filtered mesh runs
+  composing before admission, a workaround owed its proper fix. Beside it, the
+  wire-records work waits on the lead's verification runs: a headless boot of
+  the gallery root, a checkpoint round-trip state hash
+  ([code size](code-size.md)'s step 3) and own-body prediction over a remote
+  seat.
 - [high, M1] **A player's seat in the hosted world, seen on the deployment.**
   A closed rewind group admits a signed-in party as a guest
   ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests));

@@ -187,7 +187,7 @@ walk all the same.
 | A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: [iteration's boot](iteration.md#6-boot) |
 | A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | [Arrival proportional to change](arrival-proportional.md) and the [visibility plan](visibility.md)'s instance split |
 | A light leak, black or popping indirect light, a relight wave, a missing offscreen caster | Lighting ready before first sight, a trace tier apart from view tiers, support kept though offscreen (9) | What the light computes: [illumination](illumination.md) and [lighting and GI](open-items.md#lighting-and-gi); the cold shaft's difference between backends: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
-| An exposure, sky, atmosphere or tone snap at the gate | Nothing; a window already shows unexposed luminance its viewer exposes | Exposure blended at a seam: [awaiting the owner's review](open-items.md#awaiting-the-owners-review); continuous exposure and the frame handoff: [the valley and the moons](valley-and-moons.md). An authored change is judged against what was authored |
+| An exposure, sky, atmosphere or tone snap at the gate | Nothing; a window already shows unexposed luminance its viewer exposes | Exposure blended at a seam: [rendering's colour conversion remainder](rendering.md#open-packages); continuous exposure and the frame handoff: [the valley and the moons](valley-and-moons.md). An authored change is judged against what was authored |
 | A stale temporal image, a ghost, a change of scale, camera or up at the handoff | Nothing | [The valley and the moons](valley-and-moons.md)'s approach and handoff; row generations in [arrival proportional to change](arrival-proportional.md) |
 | A reserve or commit delay, a body absent or doubled, a snapshot gap, a correction | Nothing: presentation demand stays out of authority | [Seams](../decisions/worlds-and-federation.md#seams) and [transfers](open-items.md#transfers-federation-and-server) |
 | Held movement stopping, a tap or hold edge repeating, focus or target changing | Nothing. A crossing between authorities resets input holds and edges today (`WorldTransferActionContinuity`) | [Transfers](open-items.md#transfers-federation-and-server), through the seat's existing command path, never a second input route |
@@ -2223,6 +2223,15 @@ that closes it.
   as stale-scene evidence (`SdfMeshProbeGpuWork`'s `AdmissionWait`,
   `m_traceOwed`), so the scene cannot rebuild while a bake is pending: count
   the timeout as evidence.
+- [high] The gallery's fixed device targets: shadow layers about 370 MB on the
+  RTX 4070 (three of 101 MB plus a 67 MB spare) and screen-size targets about
+  650 MB. Cut both so each device holds its bars in play.
+- [medium] Ambertide's mesh region: a running match holds about 940 MB in the
+  mesh region for some 8,900 draws (`world.budget` on the Steam Machine), with
+  4,600 moving slots: every entity of both courts is resident at the detail
+  the play camera asks, the parked reserve included. A strategy view never
+  stands closer than twelve metres, so the detail a body's distance asks for
+  should bound what is resident.
 
 ## The owner's questions
 

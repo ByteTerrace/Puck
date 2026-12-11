@@ -2,6 +2,8 @@
 
 Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside the 16.7 ms frame bar and under 1,000 MiB of per-pixel screen storage.
 
+The views chain is the largest GPU cost on every machine (probes, glass and views lead the gallery's timings on the Steam Machine). The structural answer, not shaving: views-probes at a lower rate or resolution, reused while their inputs stand, and a moved-only frame shading only the tiles its moved draws cover. [The per-pixel section](open-items.md#the-gallerys-per-pixel-cost-and-its-leads) holds the leads.
+
 ## Open steps
 
 0. **A program tile costs what its program adds.** At the waystation's lantern view on the Steam Machine (Vulkan,

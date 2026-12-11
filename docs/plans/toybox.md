@@ -28,7 +28,7 @@ Level 1 of `worlds/gallery`: a colourful gaming floor where stairs and the lift 
 
 ## Proposed: the flaw remembers your size
 
-A proposal for the full-size puzzle, for the owner to judge. It uses only mechanics a player has already met.
+A proposal for the full-size puzzle, for the owner to judge ([for the owner](owner.md#decide)). It uses only mechanics a player has already met.
 
 1. **The flaw imprints the size of whoever touches it.** Touching the flaw anywhere stores your current size in
    it, shown in its light as a glowing silhouette of you at that size, which follows you along the tube for a
@@ -52,6 +52,7 @@ A proposal for the full-size puzzle, for the owner to judge. It uses only mechan
   - Extend rack slots and handheld insertion to HGB/AGB (`cgb`/`dmg`/`agb` and `roms/hgb`, `roms/agb`) via per-body `contentBy`.
   - Add an on-screen library picker/eject menu on television sets using the presentation-side title list.
   - Review rack (bay 9) and console (0.9 m `+x`) placements on a walk/captures; show a blank label or refusal tone when a cartridge title is missing locally.
+  - A World booted from a worktree finds only shipped homebrew, because `toyboxLibrary` reads the checkout's untracked `roms/`: make the local content folder one per-user setting every checkout reads.
 - **The flaw & full-size entry puzzle (awaiting owner approval of proposal):** build the hollow interior, tiny-body openings, exits and size-imprint mechanic (touching the flaw imprints your current size as a silhouette; entering tiny and leaving via an exit restores the imprinted full size inside level 1) to replace the free level-3 wonder key. The flaw itself is tabled (the owner's call): no floor in `worlds/gallery/building/layout.puck` enables the `flaw` module, and its route (`flawRoute`) and look stay authored. Picking it up: name `flaw` on a floor, judge it at night, and take the owner's direction on the route.
 - [low] **Draw the carried wonder key again:** the owner removed it because it got in the way of shots and wants it back later, on a cord at the chest, lit (`rental-key-lit`) while on and dull (`rental-key`) while off, a body-attached placement per seat in `galleryRentals` (`worlds/gallery/building/rentals.puck`); git history holds the rows.
 - **Barrier & wonder key look pass:** once the key is drawn again, inspect key chest offset/scale across body sizes, barrier glass from both sides, and off-state readability.
