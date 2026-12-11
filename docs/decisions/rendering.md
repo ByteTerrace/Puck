@@ -1309,7 +1309,12 @@ while the store stays the shared physical placement.
   decides when a group's draws move to another product: its ahead products,
   their bounded exchange and their yield to a coarser tier, the in-place
   exchange of an exclusive predecessor, and the floor's fallback on eviction.
-  The dresser publishes that look as the group's entries, and the tables stage
+  The dresser publishes that look as the group's entries, and every input of
+  that look moves only with a touch of the group, so a dress that skips an
+  untouched group skips no change: the trace judge's verdict reaches the look
+  only when a frame takes it and touches the groups in one step
+  (`TraceVerdict.Declined`), and an appearance that moves a material's emission
+  touches them too. The tables stage
   an entry absent where its mesh does not stand under the store's gate in the
   same staging, as a row was. There is no second handoff in the tables. The
   ahead path keeps its own names; the store names a mesh once an entry, and

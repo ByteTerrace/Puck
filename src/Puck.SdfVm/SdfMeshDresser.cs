@@ -531,7 +531,11 @@ public sealed class SdfMeshDresser : IDisposable {
         // look's pieces, as a rebuild from empty does.
         var expired = (state.HasLook && (pieces < state.Stride) && ((m_dress - state.FullStrideDress) >= StrideShrinkDresses));
 
-        if (!relook && !moved && !expired) { return; }
+        if (!relook && !moved && !expired) {
+            // A group a due visit found unchanged keeps its shrink queued.
+            QueueShrink(group: group, state: state);
+            return;
+        }
         state.WrittenDress = m_dress;
         var stride = ((!state.HasLook || canonical || (pieces > state.Stride) || expired) ? pieces : state.Stride);
         var restride = (state.HasLook && (stride != state.Stride));
@@ -608,13 +612,18 @@ public sealed class SdfMeshDresser : IDisposable {
 
         m_slack += (slack - state.Slack);
         state.Slack = slack;
-        // A stride with empty slots is due to shrink a while after its look last used it whole.
-        var due = ((pieces < state.Stride) ? (state.FullStrideDress + StrideShrinkDresses) : 0L);
+        QueueShrink(group: group, state: state);
+    }
+    // Queues a group whose stride holds empty slots for the dress its shrink is due, StrideShrinkDresses after its look
+    // last used the whole stride, and never this dress or before, so a due visit that finds nothing to shrink queues the
+    // group again rather than visiting it twice. Every exit of DressGroup passes here, so a group with slack is always
+    // queued (OwnerState.ShrinkDue names its live queue entry; zero while it has none to wait for).
+    private void QueueShrink(SdfMeshBakeGroup group, OwnerState state) {
+        var due = ((state.HasLook && (state.Look.Pieces < state.Stride)) ? Math.Max(val1: (state.FullStrideDress + StrideShrinkDresses), val2: (m_dress + 1L)) : 0L);
 
-        if (due != state.ShrinkDue) {
-            state.ShrinkDue = due;
-            if (due > 0L) { m_shrinkDue.Enqueue(element: group, priority: due); }
-        }
+        if (due == state.ShrinkDue) { return; }
+        state.ShrinkDue = due;
+        if (due > 0L) { m_shrinkDue.Enqueue(element: group, priority: due); }
     }
     // Visits the groups whose stride's shrink is due by this dress (m_shrinkDue) and still drawn, as a dress that touched
     // them would.
