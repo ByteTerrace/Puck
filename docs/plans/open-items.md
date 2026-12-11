@@ -2938,7 +2938,8 @@ lifecycle lows as one pass.
   slot order (after T2 measures the rigid share; check: the replay hash is
   identical at one, two and sixteen threads); contact recycling across steps,
   the cached transform and manifold as checkpointed continuation state and the
-  tolerance an authored parameter (measured on the Go knock scene); and sleep
+  tolerance an authored parameter (measured on a scene of knocked-over
+  pieces, since the Go knock scene this item named is prior art); and sleep
   folding in position correction beside `WorldBody.RigidSurfaceSpeed`.
 
 ### The valley's terrain
@@ -4406,9 +4407,6 @@ duplicate is fixed when found; this packet holds one only between waves. A
   resolution answering both.
 - `WorldKinematicsVocabulary` and `WorldNetVocabulary` each keep an enum-order
   name array with `All`, `TryResolve` and `KindOf`: one generic name table.
-- Go and Reversi (prior art) are whole documents of the board game room, so the
-  board games lab cannot stand them: make each a game station's game, as chess
-  is, and move `go-tests.puck` and `reversi-tests.puck` with them.
 - `CompiledActionStateEnvelope` (`Puck.Physics`) and `ValueBounds`
   (`Puck.State.Rules`) both answer "is this raw value in a set or range"
   (`WorldBodyStateReads.TryCounterBounds` converts between them): a raw-value
@@ -4716,10 +4714,8 @@ Klondike, FreeCell and the solitaire collection, physical chess (the game
 station's holodeck chess), the arcade cabinets and handhelds, the studio, the
 picture-frame doors, the Wonderland shrink, the wanderer and companion, the
 beacon probe track, the capture stations (`puck sweep`), and the sky and
-indirect-light rooms. Go, Reversi and Alchemy were listed here too, but they
-left with the old debug world (`experimental/debug-world/`) and stand in no
-live world; whether they return, as game-station games or otherwise, is open.
-The quarantined gates and fixtures are [quarantined gates](#quarantined-gates)'.
+indirect-light rooms. Go, Reversi and Alchemy are not ported at all
+([the owner's ruling](../decisions/play.md#tabletop)). The quarantined gates and fixtures are [quarantined gates](#quarantined-gates)'.
 
 ### Card tables in the board game room
 
@@ -5188,10 +5184,6 @@ the owner's call.
   to every panel and driven by the lift's state, after confirming a generic
   world-to-machine channel; its ride an authored motion profile with easing and
   a settle.
-- Tabletop chairs beyond the game station's (the granaries'; Go, Reversi and
-  Alchemy too if they return) take a `setback` when their boards are next
-  touched, and an addon's seat is
-  checked against a chair's occupant (`world.tabletop`).
 - The faerie: small, abstract and original beside the Moth, rich reactive
   animation, dodging a swat through one generic threat input
   (`companion.threat`).

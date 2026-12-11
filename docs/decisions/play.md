@@ -775,6 +775,13 @@ the board is dynamic and ephemeral but physical while it stands. The old
 physical chess table is retired with no side-by-side comparison kept, and the
 single-purpose game displays retire as the owner migrates them.
 
+**Go, Reversi and Alchemy are let go** (the owner's ruling). They left the live
+worlds with the old debug world, and no plan rebuilds them, as game-station
+games or otherwise. The owner's words: "Let them go: delete every plan item that
+depends on them, the tabletop chairs item included. They remain as prior art in
+experimental/." Their documents and tests stay in `experimental/debug-world/`
+as prior art.
+
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of
 presentation (the standard's chess rules, `worlds/standard/games/chess/rules.puck`,
