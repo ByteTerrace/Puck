@@ -114,7 +114,8 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, height = 900)` | A fixed camera row for a 'cameras' section: 'eye' looking at 'target', 'fov' radians wide, focused 'focusDistance' metres out and rendered 'width' by 'height' pixels. |
 | `overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = pi / 3, focusDistance = 20, width = 1280, height = 900)` | An elevated overview camera over 'origin': the standard framing for a world with no local seat or session camera, which a world wires as 'views { defaultCamera: "overview" }' and places in 'cameras'. |
 | `ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, clock = "World", width = 960, height = 540)` | A camera row that rides one thing in the world and frames another, as a camera operator does, for a 'cameras' section. |
-| `cameraFeedPanel(id, camera)` | A HUD panel, for a 'hud' section's 'panels', showing the camera 'camera' in the window's top-right corner beside the player's own view: a riding camera's shot of what it films, say. |
+| `cameraFeedPanel(id, camera, visible = null)` | A HUD panel, for a 'hud' section's 'panels', showing the camera 'camera' in the window's top-right corner beside the player's own view: a riding camera's shot of what it films, say. |
+| `cameraFeedFrame(id, camera)` |  |
 | `cameraPod(name = "camera-pod", size = 1)` | A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at 'size' 1. |
 | `cameraOperatorResponse(frequency = 1.4, damping = 0.8)` | The 'camera-operator' response a 'ridingCamera' eases on: a filming hand's lag, slower than the chase camera's boom and a little under-damped, so the shot trails a turn and settles just past it. |
 | `cameraLayout(name, camera = name)` | A 'views' layout that shows one fixed camera of a 'cameras' section across the whole window, for inspecting a creation or framing a place from the same eye every time: 'name' is the layout's, 'camera' the camera's (the same by default). |
@@ -209,6 +210,46 @@ Values: `rigidSettling`, `overlapSensing`, `bodyCollision`.
 
 Values: `colorHexDigits`.
 
+## companion-expression.puck
+
+| Declaration | What it does |
+|---|---|
+| `companionMoodId(name)` |  |
+| `companionMoodCurve(name, values)` | A world 'curves' row keyed by mood: 'values' holds one number a mood, in 'companionMoods'' order, and a swing whose wave is 'curve:<name>', on a driver whose phase is the mood's turn ('companionMoodTurn'), reads that mood's number. |
+| `companionMoodLevels(name, values)` |  |
+| `companionMoodSwings(curve, axis, pivot, amplitude = 1)` | A part's pose by mood: swings (or slides) on the mood shown and the mood left, cross-fading, each reading 'curve' (a 'companionMoodCurve' row's name) as radians (or metres) times 'amplitude'. |
+| `companionMoodSlides(curve, axis, amplitude = 1)` |  |
+| `companionNearSwings(curve, axis, pivot, amplitude = 1)` | A one-sided pose by mood: a swing that turns one way while the companion attends to its right and the other way while it attends to its left. |
+| `companionAccentSwing(curve, axis, pivot, amplitude = 1)` | A part's kick as a mood arrives: a swing (or a slide) on the accent, reading 'curve' as the mood curves are read. |
+| `companionAccentSlide(curve, axis, amplitude = 1)` |  |
+| `companionFlapDriver(seconds, pace)` | A hover beat's driver: 'seconds' a beat at rest, quicker by the mood and the speed, its reach by the mood. |
+| `companionRadians(degrees)` | A list of degrees as radians, for a mood curve of angles. |
+| `companionShadeFace()` | The lanes, read back: the mood shown and the mood left, the near side (1 right, 2 left), the syllable, the beat, the age of the mood shown in beats, and the blend. |
+| `companionShadeMood()` |  |
+| `companionShadeMoodFrom()` |  |
+| `companionShadeNear()` |  |
+| `companionShadeSpeech()` |  |
+| `companionShadeBeat()` |  |
+| `companionShadeAge()` |  |
+| `companionShadeBlend()` |  |
+| `companionEmittedShares(shown, adaptation)` | The shares of a mood's emission that parts emit, from how bright each is meant to show beside the brightest ('shown', rows of numbers in 0 .. |
+| `companionShadePick(mood, rows)` | One mood's row from a list of them, a number or a vector: a tree of choices on the four bits of the mood's position, so every table a program reads shares four tests, where a chain of comparisons would be a test a row. |
+| `companionShadeHalf(high, upper, lower)` |  |
+| `companionShadeQuarter(mood, rows, first)` |  |
+| `companionShadePair(mood, rows, first)` |  |
+| `companionShadeOne(mood, rows, first)` |  |
+| `companionShadeSwell(beat, at, over)` | A swell: 1 at 'at', easing to 0 half of 'over' either side, repeating each beat. |
+| `companionShadeEnvelope(mood, beat)` | A mood's level over its beat, 0 to 1. |
+| `companionShadeNits(row, level, motion, beat, age, along, anchor, soft)` | The nits a mood lights a region's point to: 'row' is the mood's row of the region's table, 'level' its envelope now ('companionShadeEnvelope'), 'motion' its row of 'companionMoodMotions', 'beat' the beat, 'age' the mood's age in beats, 'along' the point's coordinate, 0 to 1, 'anchor' where the span is anchored (0 at the coordinate's start, 1 at its end) and 'soft' the width of its edges. |
+| `companionShadeRegion(mood, age, along, table, anchor, soft)` | The same for a region that reads one table: the mood's light at 'along'. |
+| `companionShadeGlow(from, to, more)` | The light of the mood left and of the mood shown, 'from' and 'to' nits, cross-faded: the tint in its first three members, times the nits, and the nits in its fourth. |
+| `companionShadeLit(base, glow, full, cover)` | A surface of 'base' colour under a glow ('companionShadeGlow'): the glow's own tint, by 'cover' of the surface once the glow reaches 'full' nits. |
+| `companionExpressionRig()` | What a world whose bodies wear an expressive companion declares, once: the registers a companion's body keeps its expression in, and the curves and followers its rig reads them through. |
+| `companionExpressionMoods()` | What the rules that choose a companion's mood share: the console's cue commands. |
+| `companionExpression(owner, blinkRest = [70, 190], glowAt = [0, 0.06, -0.02])` | One owner's companion's expression (companion.puck's 'companion(owner:)' is expanded beside it). |
+
+Values: `companionMoods`, `companionMoodScared`, `companionMoodAngry`, `companionMoodWorried`, `companionMoodFocused`, `companionMoodDetermined`, `companionMoodDelighted`, `companionMoodTired`, `companionMoodCurious`, `companionMoodContent`, `companionTickSeconds`, `companionMoodBeatTicks`, `companionMoodFadeTicks`, `companionMoodRates`, `companionMoodFadeRates`, `companionMoodReaches`, `companionBlinkSeconds`, `companionStartleSeconds`, `companionAgeSpan`, `companionPoseFade`, `companionAccentSeconds`, `companionMoodFlapRates`, `companionMoodFlapReaches`, `companionMoodLumens`, `companionMoodHexes`, `companionMoodHold`, `companionDelightHold`, `companionMoodSlots`, `companionMoodGain`, `companionMoodTurn`, `companionMoodStep`, `companionRunSpan`, `companionExpressionCurves`, `companionExpressionDynamics`, `companionExpressionDrivers`, `companionMoodTints`, `companionMoodEnvelopes`, `companionMoodEchoes`, `companionMoodMotions`, `companionShadeAged`.
+
 ## companion-roster.puck
 
 | Declaration | What it does |
@@ -230,6 +271,63 @@ Values: `rosterLimit`.
 | `companionEye(owner, name = null, eyeOffset = [0, 0.13, -0.1], fov = 1.0, focusDistance = 6, response = "camera-operator")` | The companion's eye: a camera that sees what the companion sees, riding its body and looking the way it faces (camera.puck's 'ridingCamera' with nothing framed), so a screen, a HUD frame or a seat framing that names it shows the world from the companion's own perspective. |
 
 Values: `companionSenseKeys`.
+
+## companions/kinds.puck
+
+| Declaration | What it does |
+|---|---|
+| `companionKindCreations()` | The kinds' creations, and the curves their rigs share (parts.puck), for a world's document. |
+
+Values: `companionKinds`.
+
+## companions/mintstitch.puck
+
+| Declaration | What it does |
+|---|---|
+| `mintGroupAntenna(side)` |  |
+| `mintGroupWing(upper, side)` |  |
+| `mintWingSwings(sweep, pivot, beat, lag, curve, kick, dart, hold, flare)` | A wing's swings about its hinge: 'sweep' is the axis that sweeps it toward the rear, 'beat' its hover beat in degrees, 'lag' how far behind the upper pair it beats, 'curve' its mood curve, 'kick' its accent's, and 'dart', 'hold' and 'flare' its sweep in degrees at full acceleration, in a full glide and at a startle's peak. |
+| `mintArc(t, from, via, to)` | An arc of embroidery across a wing: the height at 't' along it of the quadratic through 'from', 'via' and 'to'. |
+| `mintWeave(color, share)` | A wing's surface, on every slot a wing wears: its three cream arcs and dashed ochre hem on both faces, the root seam (a dark welt behind, a light channel in front), and the mood's light in the stitches and through the felt. |
+| `mintWingNits(mood, age, wing, stitch, wash, along)` | The nits one mood lights a wing's point to: on its stitches and in its felt, 'stitch' and 'wash' their share of the point, at 'along' from root to tip, by the share of the mood the wing takes ('wing' picks it from the four). |
+| `mintWingShade()` |  |
+| `mintRuffShade()` | The ruff's lobes: the mood's light through their faces, across the throat from the left cheek to the right, and a syllable through the middle of it. |
+| `mintstitchShapes()` |  |
+| `mintstitchCreature()` |  |
+
+Values: `mintFelt`, `mintRuff`, `mintLobeLight`, `mintLobeDark`, `mintKnuckle`, `mintUpperWing`, `mintLowerWing`, `mintQuiltMiddle`, `mintQuiltSide`, `mintBrassDark`, `mintBrass`, `mintGasket`, `mintEye`, `mintLid`, `mintGroupBody`, `mintGroupEye`, `mintGroupLid`, `mintEyeAt`, `mintEyeRadius`, `mintLidRadius`, `mintWings`, `mintLidTravel`, `mintMoodLid`, `mintMoodElevation`, `mintMoodYaw`, `mintMoodBank`, `mintMoodPitch`, `mintMoodUpper`, `mintMoodLower`, `mintMoodNear`, `mintMoodFar`, `mintMoodAntenna`, `mintMoodSplay`, `mintAccentUpper`, `mintMoodHover`, `mintCurves`, `mintDrivers`, `mintLightAdaptation`, `mintStitches`, `mintWash`, `mintRuffLight`, `mintEyeLight`, `mintWingAnchors`, `mintWingShown`, `mintWingShares`, `mintEyeTurns`.
+
+## companions/parts.puck
+
+| Declaration | What it does |
+|---|---|
+| `companionPoint(p)` |  |
+| `degreesSine(degrees)` |  |
+| `degreesCosine(degrees)` |  |
+| `companionAnnulus(name, at, radius, bore, halfDepth, edge, material, group, parentName)` | A bored cylinder about the creation's Z axis: an outer cylinder 'halfDepth' either way from 'at', its bore cut a millimetre past both faces, in a bake group of its own so the cut reaches nothing else. |
+| `companionEyeShapes(at, radius, lidRadius, lidOpen, lidTravel, lidCurve, elevCurve, yawCurve, eyeMaterial, lidMaterial, eyeGroup, lidGroup, parentName, lidDrop = 0.11)` | The eye: a globe that turns with the gaze, and an upper lid, a cap of a sphere concentric with it. |
+| `companionEyePaints(radius, limbus, iris, pupil, limbusColor, irisColor, pupilColor, catchlightColor)` | The globe's ocular paints, riding the gaze: a limbus, an iris and a pupil about its forward axis, each a disc projected onto the front hemisphere, and one catchlight up and to the viewer's left. |
+| `companionEyeDisc(radius, disc, color)` |  |
+| `companionLidPaints(lidRadius, rimColor, lidDrop = 0.11)` | The lid's darker closing edge: a band along the cap's cut. |
+| `companionShadeLine(away, half, pixel)` | A line 'half' wide either side of a curve a point lies 'away' from, its edge a pixel soft. |
+| `companionRingShade(radius, half, height, front, speech, table, turns)` | A channel of light round the eye, on the brass about it: a ring 'half' either side of 'radius' about the eye's axis, 'height' above the rig pivot, on the face in front of 'front', all in centimetres. |
+
+Values: `companionCm`, `companionPivot`, `companionAccentLifts`, `companionAccentPitches`, `companionAccentCurves`.
+
+## companions/tangerine.puck
+
+| Declaration | What it does |
+|---|---|
+| `tangGroupFlipper(side)` |  |
+| `tangDomeNits(mood, age, up, side)` | The nits one mood lights the dome's point to, 'up' from the skirt to the crown, by the share its cheek takes of the mood ('side' is 1 on the near cheek and 0 on the far). |
+| `tangDomeShade()` | The dome's enamel, lit from inside by the mood: up it from the skirt to the crown, a one-sided mood on one cheek, and a syllable through its lower middle. |
+| `tangKeelShade()` | The skirt, with the keel lamp set flush in its front: a dark gasket about a milk-blue diffuser, which the mood lights from its middle outward and a syllable lights along its length, a little of the lamp's own cyan in every mood's tint. |
+| `tangFlipperShade()` | A flipper: cream enamel, burnt orange past the tip of its bowl, and the mood's light in a channel round the bowl's outer lip, from its leading edge round the tip to its trailing edge. |
+| `tangerineShapes()` |  |
+| `tangChip(x, y)` | A chip in the dome's enamel at 'x', 'y' on its front, in centimetres from the rig pivot: a small ellipse projected onto the shell. |
+| `tangerineCreature()` |  |
+
+Values: `tangEnamel`, `tangSeat`, `tangSkirt`, `tangBrassDark`, `tangBrass`, `tangBrassBright`, `tangBezel`, `tangEar`, `tangEarInset`, `tangCream`, `tangEye`, `tangLid`, `tangGroupBody`, `tangGroupDome`, `tangGroupEye`, `tangGroupLid`, `tangEyeAt`, `tangEyeRadius`, `tangLidRadius`, `tangDomeAt`, `tangDomeHalf`, `tangSkirtAt`, `tangHinge`, `tangBowlAt`, `tangBowlCant`, `tangLidTravel`, `tangMoodLid`, `tangMoodElevation`, `tangMoodYaw`, `tangMoodBank`, `tangMoodPitch`, `tangMoodFlipper`, `tangMoodNear`, `tangMoodFar`, `tangAccentFlipper`, `tangMoodHover`, `tangCurves`, `tangDrivers`, `tangLightAdaptation`, `tangDomeLight`, `tangBezelLight`, `tangKeelLight`, `tangFlipperLight`, `tangDomeAnchors`, `tangDomeShown`, `tangDomeShares`, `tangBezelTurns`.
 
 ## conifer.puck
 
@@ -1562,7 +1660,7 @@ Values: `noAction`, `notFlying`.
 | `formFacing(form)` | The form's facing, with the turn-around its actions grant. |
 | `formFall(form, hold)` | A row of the form's kit that falls, under the form's own arc and sink speed. |
 | `playerKit(form, bodyContact = "Solid")` | The kit a form wears: its capsule standing 'height' tall from the ground on spheres of 'radius', the form's walk with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them), every action's shaping ahead of the walk's own, and every action's programs. |
-| `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid", chase = true)` | The player: everything the module authors from one avatar's contract (see the head of this file). |
+| `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid", chase = true, companions = null, granted = [])` | The player: everything the module authors from one avatar's contract (see the head of this file). |
 | `playerCompanion(avatar, owner, attention = 4, lead = 3, roster = false)` | The player's companion: the standard companion (../companion.puck) for the seat 'owner', arriving at the avatar's companion offset; its body is its placement's inhabitant, wherever the world's census seats it. |
 
 Values: `playerSplits`.

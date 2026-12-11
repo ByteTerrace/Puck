@@ -130,8 +130,16 @@ swaps the active companion.
 its palette slots, and the screen brings its geometry, cover, glass, the arm's raise and the camera's focus.
 [companion-roster.puck](companion-roster.puck) is the companions a character keeps, one active at a time:
 `companionRoster(kinds, granted)` keeps them on body registers saved as the character's facts and records, and dresses a
-companion (`companion(roster: true)`) as the active kind. The debug world set's Moth wears all three
-(`../gallery/avatars/moth/moth.puck`), and its lab is `../debug/labs/menu.puck`.
+companion (`companion(roster: true)`) as the active kind.
+[companions/](companions/kinds.puck) holds the standard's companions, Mintstitch and Tangerine: `companionKinds` is the
+roster's list of them and `companionKindCreations()` writes their creations. A world offers them by passing the kinds to
+its player (`player(companions:, granted:)` in [player/player.puck](player/player.puck)), which then authors the menu
+and the roster whatever avatar it wears; the debug world set's player does (`../gallery/player.puck`), and the menu's
+lab is `../debug/labs/menu.puck`.
+[companion-expression.puck](companion-expression.puck) is how a roster companion shows its mood: the registers its body
+keeps the mood in, the rules that choose it from its owner's cues and its own senses, the drivers and curves a
+creation's rig poses by it, the lanes and shade functions its materials light by it, and the two lights it carries.
+Its lab is `../debug/labs/companion.puck`.
 
 [lockon.puck](lockon.puck) is lock-on targeting: `lockOn(targets)` declares what
 can be targeted (the `lockable` row), the lock and cycle keys, the rules that pick

@@ -45,7 +45,7 @@
 // shows the menu of the body `key` names (`menuScreenPaints`), the first seat by default.
 //
 //   import "../standard/menu"
-//   menuPlay(kinds: rosterKinds)
+//   menuPlay(kinds: companionKinds)
 //   // in the avatar's or suit's creation, the worn screen (worn-screen.puck), whose glass wears `menuScreenPaints`
 //   // in a world with input modes: families [menuFamily(), ...] and `menu` among a family's channels
 //

@@ -33,6 +33,7 @@
 import "kits"
 import "rig"
 import "camera"
+import "companion-expression"
 
 // The sense row's cells, in the order the driver reads them (addons/companion.wat's key table).
 let companionSenseKeys = [
@@ -45,6 +46,9 @@ let companionSenseKeys = [
 // neighbour the companion keeps clear of. `interests` are the points worth a look, each `{ x, y, z, kind }` (kind is
 // the world's own label, 1 or more). `threatSeconds` is how long a swing stays a threat.
 template companionDesign(population, interests = [], threatSeconds = 0.6s) {
+  // The moods a roster companion shows, and the console's cues for them (companion-expression.puck).
+  companionExpressionMoods()
+
   prototypes {
     // A 24 cm seed of warm light in a continuous ivory eye. Four connected sweeps ride one root, so banking opens no
     // attachment.
@@ -316,6 +320,10 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
 // every rule here that writes the body gates on, and the grants reach no body.
 template companion(owner, position, attention = 4, lead = 3, ping = 6s, roster = false) {
   if roster {
+    // A roster companion shows its mood in its eye, pose and light (companion-expression.puck, whose registers the
+    // roster declares).
+    companionExpression(owner: owner)
+
     rule $"companion{owner}-kind" {
       local self = bodyIndex(placement, $"companion{owner}")
       local active = bodyState(body, owner, companionActive)
@@ -499,6 +507,7 @@ template companion(owner, position, attention = 4, lead = 3, ping = 6s, roster =
   }
 
   // A tick-driven glow pulse, quickening and brightening with flight, and pulsing wide while it marks (guide mode 2).
+  // It is the seed's own light, so it rests while the companion wears a roster kind, whose light is its mood's.
   rule $"companion{owner}-glow" {
     local cx = bodyPosition(placement, $"companion{owner}", x)
     local cy = bodyPosition(placement, $"companion{owner}", y)
@@ -508,7 +517,7 @@ template companion(owner, position, attention = 4, lead = 3, ping = 6s, roster =
     local dz = cz - $"companionGlow{owner}"["z"]
     local pace = clamp((dx * dx + dy * dy + dz * dz) * 300, 0, 1)
     local marking = $"companionGuiding{owner}"["mode"] == 2
-    when 1
+    when not roster or bodyState(placement, $"companion{owner}", companionKind) == 0
     mode: Level
     $"companionGlow{owner}"["phase"] += 0.013 + pace * 0.023 + marking * 0.02
     if $"companionGlow{owner}"["phase"] >= 1 {
@@ -622,12 +631,10 @@ template companionTorch(owner, carry = [0, -0.05, -0.1], ahead = 4) {
     local fz = bodyPosition(body, owner, z) + bodyForward(body, owner, z) * ahead
     local moved = (
       absolute(bodyState(placement, $"companion{owner}", faceAtX) - fx) +
-        absolute(bodyState(placement, $"companion{owner}", faceAtZ) - fz)
+      absolute(bodyState(placement, $"companion{owner}", faceAtZ) - fz)
     )
-    when (
-      self >= 0 and $"companionTorch{owner}" == 1 and
-        (bodyState(placement, $"companion{owner}", faceAt) == 0 or moved > 0.25)
-    )
+    when self >= 0 and $"companionTorch{owner}" == 1 and (bodyState(placement, $"companion{owner}", faceAt) == 0 or
+        moved > 0.25)
     mode: Level
     setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAt", expression: 1)
     setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAtX", expression: fx)

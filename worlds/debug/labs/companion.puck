@@ -14,6 +14,7 @@
 //   gadgets   each companion carries the standard hand torch (`companion.torch <owner> 1`, best seen with the sky held at
 //             night, `lab.sky.night`).
 //   its eye   what seat 1's companion sees (`companion0-eye`, the camera at its own eye, nothing carried): a HUD frame
+//             (`lab.feed.off` hides it for a capture)
 //             in the window's corner shows it, and so does the left wrist glass of her worn screen while her menu is
 //             open.
 //   players   each seat's companion follows its own owner and wears that owner's active roster kind; the menu's
@@ -111,7 +112,49 @@ cameras [
     fov: 1.05,
     response: "camera-operator"
   )
+  // Each companion's portrait: before its face and a little to one side, riding it rigidly, so its eye, its pose and
+  // its light are read at palm scale wherever it flies.
+  ridingCamera(
+    name: "companion-portrait",
+    rides: placement(placementId: "companion0"),
+    eyeOffset: [0.12, 0.17, -0.42],
+    frames: placement(placementId: "companion0"),
+    aim: [0, 0.13, 0],
+    fov: 0.6,
+    response: null
+  )
+  // Seat 1's companion from its right side, riding it rigidly: its pitch, its wings' sweep and its antennae in profile.
+  ridingCamera(
+    name: "companion-side",
+    rides: placement(placementId: "companion0"),
+    eyeOffset: [0.5, 0.16, -0.02],
+    frames: placement(placementId: "companion0"),
+    aim: [0, 0.13, 0],
+    fov: 0.6,
+    response: null
+  )
+  ridingCamera(
+    name: "companion-portrait-2",
+    rides: placement(placementId: "companion1"),
+    eyeOffset: [0.12, 0.17, -0.42],
+    frames: placement(placementId: "companion1"),
+    aim: [0, 0.13, 0],
+    fov: 0.6,
+    response: null
+  )
 ]
+
+// Both portraits side by side, for judging the two companions' expressions at once
+// (`view.override layout companion-portraits`).
+views {
+  cameraGridLayout("companion-portraits", ["companion-portrait", "companion-portrait-2"])
+  // The motion scenarios' layout (companion-motion.scenarios.json): both portraits, seat 1's companion from its right
+  // side, and the chase behind it.
+  cameraGridLayout(
+    "companion-motion",
+    ["companion-portrait", "companion-portrait-2", "companion-side", "companion-chase"]
+  )
+}
 
 // The route's seat program: the standard's walk-and-fly hands (../../standard/seat-programs.puck), which walk on foot
 // and fly a jetpack through its rise controls, the boost pace held on Left Shift.
@@ -123,6 +166,8 @@ state {
     { name: "labSwing", kind: "Int", value: 0, min: 0, max: 1 }
     // The tick the bell next rings at.
     { name: "labBellAt", kind: "Int", value: 0 }
+    // Whether the window shows what seat 1's companion sees.
+    { name: "labFeed", kind: "Int", value: 1, min: 0, max: 1 }
   ]
 }
 
@@ -195,6 +240,16 @@ commands [
     help: "Poses a body at one of the companion lab's places (hero, second, course, tower, bell, guides) and returns the view to the play layout's chase camera."
   )
   {
+    name: "lab.feed.off"
+    help: "Hides the window's feed of what seat 1's companion sees, so a capture shows the scene alone."
+    lines ["world.state.cell.set labFeed $value 0"]
+  }
+  {
+    name: "lab.feed.on"
+    help: "Shows the window's feed of what seat 1's companion sees."
+    lines ["world.state.cell.set labFeed $value 1"]
+  }
+  {
     name: "lab.swing"
     help: "Swings a hand at seat 1's companion from its west at 4 m/s; it evades."
     lines [
@@ -219,9 +274,16 @@ grants: map(
 // companion sees while her menu raises the arm and opens its cover.
 screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-eye`), look: "moth")]
 
-// What the companion sees, in the window's top-right corner.
+// What the companion sees, in the window's top-right corner, while `labFeed` is 1: `lab.feed.off` clears the window
+// for judging a capture, and `lab.feed.on` brings it back.
 hud {
-  panels [cameraFeedPanel(id: "companion-feed", camera: "companion0-eye")]
+  panels [
+    cameraFeedPanel(
+      id: "companion-feed",
+      camera: "companion0-eye",
+      visible: { $type: "state", binding: "state.labFeed", comparison: "Equal", value: 1 }
+    )
+  ]
 }
 
 // ---- The course and the stations ----

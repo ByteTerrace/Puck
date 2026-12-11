@@ -10,7 +10,7 @@ import "../../../standard/equipment/power-suit/colourways"
 import "../../../standard/equipment/power-suit/power-suit"
 import "../../../standard/equipment/power-suit/sets"
 import "colourways" { mothColourways, mothSuitIds, mothSuitColourwayId }
-import "../../companion-roster"
+import "../../../standard/companions/kinds"
 import "suit-wearer"
 import "contract"
 
@@ -26,7 +26,7 @@ exports {
 // worn screen lists the roster's kinds, and her rig plays her forms' mantle and turn-around over their own seconds.
 let mothWearer = mothSuitWearer(
   "state.mothStyle",
-  rosterKinds,
+  companionKinds,
   {
     mantleSeconds: mothMantleSeconds
     turnSeconds: mothTurnSeconds

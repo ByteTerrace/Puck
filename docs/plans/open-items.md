@@ -1718,9 +1718,11 @@ Next: fill the engine gaps first:
 - [low] A tier between a group's narrowed final cell and its planned one is a
   second key for one mesh (`SdfMeshBakeGroup.CoarsestTier`): count how many a
   tour writes first.
-- [high] A tapered tip thinner than about 1.5 bake cells does not bake, so a
-  small creation cannot have a needle point (`WorldShapeDetail.FinestDetail`);
-  a finer floor for small creations needs its cost measured.
+- [high] A tapered tip thinner than about 1.5 bake cells does not bake. A
+  creation authors its finest cell (`finestDetail`, 2 mm by default,
+  `CreationDocument.DefaultFinestDetail`) down to the mesh ladder's 1 mm base
+  (`CreationDocument.MinFinestDetail`), so a needle point under 1.5 mm still
+  cannot be had; a rung under 1 mm needs its cost measured.
 - [low] No console command names a bake's pending groups or maps a slot to
   its creation.
 - [high] The gallery tree, from the owner's walk of the gallery root, met
@@ -4850,6 +4852,49 @@ never booted. The water feature's lab is [the water plan](water.md)'s.
   11 m ahead, because `faceAt` turns yaw only: the carried light needs a pitch
   aim at its target (an attached light that tracks a point, or a pitched
   `faceAt` for a flying body), reusing an existing look-at.
+- **Companion looks** (Mintstitch and Tangerine,
+  `worlds/standard/companions/`, and their expression,
+  `worlds/standard/companion-expression.puck`, built to
+  [the build specification](../game/art/companion-concept-pack/build-spec.md)
+  and judged in the companion lab on its portrait cameras). Remaining:
+  - [medium] Both creations author a 1 mm bake floor (`finestDetail`,
+    `CreationDocument.FinestDetail`), the mesh ladder's finest cell
+    (`SdfMeshTier.BaseCell`). At 0.4 m through an 11° lens their rivets and
+    stalks contour round and the lens seat's 0.4 mm rim still steps; a rung
+    under 1 mm would resolve it, and renumbers every tier.
+  - [medium] The shade interpreter's register file is 32 (`SdfShadeProgram.MaxRegisters`), raised from 16 so a
+    program can hold two moods' light at once. Only programs still compiling, and glass stacks of mixed programs, run
+    through the interpreter; its dispatch time and occupancy at 32 registers are not measured on any bar device
+    (`world.shaders.status` on Vulkan, `puck kernel-statistics`).
+  - [low] The carried lights are two points under the body (`companionExpression`'s `glowAt`), one a mood's tint,
+    trading power through a change; the specification asks Mintstitch a short tube under its wings. At the
+    specification's 2 to 10 lumens they show at night and indoors, not under a midday sun.
+  - [low] Speech: `companionCue<owner>.speech` lights the syllable regions
+    and nothing writes it until a voice does. Thought's orbit round the four
+    wings and round the bezel is one band inside the mood's span. The worn
+    screen's roster portraits and the specification's worn screen itself are
+    not built here.
+  - [low] A companion keeps every roster kind's look resident
+    (`companionRoster`'s `resident`), so each body holds each kind's
+    instances: two companions of two kinds are four sets. At many players a
+    kind worn by no body in view wants to leave residency.
+  - [medium] `puck motion`'s clearance check judges a camera that rides a
+    placement other than body 0 (the lab's portrait, side and chase cameras)
+    only at the eye the seat's camera read names (`MotionClearance.Check`),
+    since the tool cannot pose the ridden placement. The World should name
+    each slot camera's eye and aim on its `[still] slot` line
+    (`WorldSlotStills.Write`, from the composer's slot), so the check reads
+    every slot from the World and compiles no rig of its own.
+  - [low] The lab's bell wears an emissive material for the 0.4 s it rings.
+    Each change of which scene materials emit is a scene build
+    (`SdfMeshIrradiance.EmittersStand`) that relights the whole volume, about
+    230 000 probe relights each way on the lab's 73 728 probes, paid from the
+    frame budget. A brief emitter (a blinking lamp, a struck bell) wants to
+    relight only the probes its patches reach.
+  - Not yet judged: Direct3D 12, a frame verdict from a benchmark route (the
+    lab authors none; its quiet-lease reading on the Steam Machine holds the
+    refresh with both portraits shown), a remote seat's view of a mood, and
+    the gallery.
 - **Diegetic benchmark walkthroughs in the gallery** (the gallery integration
   the owner described): the player's route (lifts, the climbing wall,
   terminals, the button and its net, seats, the toybox, the portals' mirrors)

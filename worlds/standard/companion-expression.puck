@@ -1,0 +1,823 @@
+// A companion's expression: which mood it shows and how its eye, pose and light say so (companion.puck owns what a
+// companion does; this owns how it looks while doing it). A module library: it hands its importers templates and emits
+// no document.
+//
+// The simulation decides the mood and keeps it on the companion's body, so every observer sees one expression:
+//
+//   companionMood, companionMoodFrom   the mood shown and the one it is leaving, each a position in `companionMoods`
+//   companionNearRight, companionNearLeft   1 on the side of what it attends to, which a one-sided mood leans toward
+//   companionGazeYaw, companionGazePitch    where its eye tracks, in radians from its own forward: right and up
+//   companionSpeech                    the syllable it is speaking, 0 to 1
+//
+// What it shows runs at the display's rate, whatever the simulation's: the rules above start timers, which every
+// observer counts down between ticks, and the rig and the look read those.
+//
+//   companionBlink, companionStartle   timers: a blink and a startle each play while theirs runs
+//   companionPhase                     a timer that runs out as the beat ends: the beat is 1 less it times
+//                                      `companionRate`, the mood's beats a second
+//   companionAge                       a timer started at each change of mood, `companionAgeSpan` long: what has run
+//                                      of it is the mood's age, and that times `companionFadeRate` the blend
+//   companionLaneFace                  the two moods and the near side packed for the look's first render lane
+//
+// A companion's creation turns those into a face. Its rig reads them through drivers (`companionExpressionDrivers`)
+// and poses its own parts by curves it keys by mood (`companionMoodCurve`), and its look carries them to its materials
+// as render lanes (companion-roster.puck), which a shade program reads back (`companionShadeMood` and its siblings).
+// Nothing here names a kind of companion: the standard's own seed wears no face and ignores all of it.
+//
+// What moves the mood is the owner's row of cues, which a world's rules write:
+//
+//   companionCue<owner>   Int: mood (a mood to show, or -1 for none) and until (the tick the cue lapses at)
+//                         Fixed: danger (0 to 1: worried above 0, scared from 0.72 until it falls under 0.5), combat (1
+//                         while fighting), energy (1 rested; tired under 0.2) and speech (the syllable, 0 to 1)
+//
+// Beside it stand what the companion already senses (companion.puck): a swing at it scares it, a lock focuses it, a
+// route it leads makes it determined, a new interest delights it and an interest it studies makes it curious. With
+// none of those it is content. The console writes a cue with `companion.mood` and clears it with `companion.mood.clear`.
+//
+// The mood also lights what stands near the companion: it carries two small lights (`companionExpression`'s
+// `glowAt`), one in the tint of the mood shown and one in the tint of the mood left, which trade power through a
+// change, so a glove, a wall or a stone beside it takes the mood's colour.
+import "rig"
+import "shading"
+import "player/actions"
+
+// The moods, in the order every table here is keyed by. `beat` is beats a second; `fade` the seconds a change into the
+// mood takes; `reach` how far, in radians, the eye tracks what
+// the companion attends to, a locked target the full travel.
+let companionMoods = [
+  { name: "content", beat: 0.45, fade: 0.33, reach: 0.18 }
+  { name: "happy", beat: 1.6, fade: 0.18, reach: 0.18 }
+  { name: "delighted", beat: 2, fade: 0.12, reach: 0.12 }
+  { name: "curious", beat: 1.2, fade: 0.18, reach: 0.1 }
+  { name: "thinking", beat: 0.72, fade: 0.18, reach: 0.06 }
+  { name: "worried", beat: 1.8, fade: 0.18, reach: 0.14 }
+  { name: "scared", beat: 2.5, fade: 0.09, reach: 0.2 }
+  { name: "angry", beat: 1.3, fade: 0.18, reach: 0.2 }
+  { name: "sad", beat: 0.4, fade: 0.33, reach: 0.06 }
+  { name: "tired", beat: 0.3, fade: 0.18, reach: 0.06 }
+  { name: "sleepy", beat: 0.2, fade: 0.33, reach: 0 }
+  { name: "proud", beat: 0.58, fade: 0.18, reach: 0.1 }
+  { name: "sheepish", beat: 0.92, fade: 0.18, reach: 0.04 }
+  { name: "determined", beat: 1.05, fade: 0.18, reach: 0.16 }
+  { name: "focused", beat: 1, fade: 0.18, reach: 0.4 }
+]
+function companionMoodId(name) = indexOf(map(companionMoods, m => m.name), name)
+// The moods the senses and cues below choose between, by position.
+let companionMoodScared = companionMoodId("scared")
+let companionMoodAngry = companionMoodId("angry")
+let companionMoodWorried = companionMoodId("worried")
+let companionMoodFocused = companionMoodId("focused")
+let companionMoodDetermined = companionMoodId("determined")
+let companionMoodDelighted = companionMoodId("delighted")
+let companionMoodTired = companionMoodId("tired")
+let companionMoodCurious = companionMoodId("curious")
+let companionMoodContent = companionMoodId("content")
+
+// One simulation tick, in seconds: the beat and the blend advance by it.
+let companionTickSeconds = 1 / 30
+// Each mood's beat and fade in ticks, its beats and fades a second, and how far its eye tracks, as lists a rule
+// indexes by the mood shown.
+let companionMoodBeatTicks = map(companionMoods, m => 1 / (m.beat * companionTickSeconds))
+let companionMoodFadeTicks = map(companionMoods, m => m.fade / companionTickSeconds)
+let companionMoodRates = map(companionMoods, m => m.beat)
+let companionMoodFadeRates = map(companionMoods, m => 1 / m.fade)
+let companionMoodReaches = map(companionMoods, m => m.reach)
+
+// How long a blink and a startle run, in seconds, and how long each mood is held before another may take it.
+let companionBlinkSeconds = 0.2
+let companionStartleSeconds = 0.3
+// How long the timer a change of mood starts runs, in seconds: the longest a mood's age is told apart.
+let companionAgeSpan = 4
+// The seconds the rig's poses take to cross-fade at a change, and the seconds its accent, the kick a mood arrives
+// with, runs.
+let companionPoseFade = 0.18
+let companionAccentSeconds = 0.4
+// How each mood beats its wings: the rate of its hover beat against the creation's own, and how much of the beat's
+// reach it uses. Delight and fear flutter; tiredness and sleep barely stir.
+let companionMoodFlapRates = [0.9, 1.15, 1.45, 1.05, 0.8, 1.25, 1.6, 1.2, 0.7, 0.55, 0.45, 0.9, 0.85, 1.15, 1]
+let companionMoodFlapReaches = [0.8, 0.9, 1, 0.85, 0.7, 0.85, 1, 0.9, 0.6, 0.5, 0.35, 0.8, 0.7, 0.9, 0.75]
+// The light each mood casts on what stands near, in lumens, and its tint.
+let companionMoodLumens = [2, 4, 10, 5, 2.5, 4, 8, 7, 3, 1.5, 1, 7, 3, 5, 3]
+let companionMoodHexes = [
+  "#70DBC3", "#FFD659", "#C8FF54", "#37DAFF", "#A95CFA", "#FF8A45", "#EBE3FF", "#FF3E4C", "#527DFF", "#B9792E"
+  "#6563BD", "#EB58D1", "#FF8DB7", "#3BF89A", "#C5F0FF"
+]
+let companionMoodHold = 0.3s
+// How long a discovery delights before curiosity takes over.
+let companionDelightHold = 1.2s
+
+// ---- The rig's side: curves and drivers a companion's creation reads its expression through ----
+
+// The slots a mood curve spans: one a mood, and one more so the last mood's key is not the curve's end.
+let companionMoodSlots = length(companionMoods) + 1
+
+// A world `curves` row keyed by mood: `values` holds one number a mood, in `companionMoods`' order, and a swing whose
+// wave is `curve:<name>`, on a driver whose phase is the mood's turn (`companionMoodTurn`), reads that mood's number.
+// A curve wave is read along the row's length, so the row is drawn long against its heights for a mood's turn to land
+// on its key: each number is stored a `companionMoodGain`th of itself, and the swings below turn by that much more.
+function companionMoodCurve(name, values) = easedCurve(
+  name,
+  map(
+    range(0, companionMoodSlots + 1),
+    i => [i / companionMoodSlots, values[minimum(i, length(values) - 1)] / companionMoodGain]
+  ),
+  span: 100
+)
+let companionMoodGain = 3
+// The cadence that turns a mood's position into its place on a mood curve.
+let companionMoodTurn = (2 * pi) / companionMoodSlots
+// A curve of one number a mood that a driver's rate or weight reads (`cadenceBy`, `weightBy`): such a read is by the
+// row's own X, so the row is drawn `companionMoodStep` a mood and the `moodLevel` driver turns by as much.
+let companionMoodStep = 4
+function companionMoodLevels(name, values) = easedCurve(
+  name,
+  map(range(0, companionMoodSlots + 1), i => [i / companionMoodSlots, values[minimum(i, length(values) - 1)]]),
+  span: companionMoodStep * companionMoodSlots
+)
+
+// The curves every companion's rig shares: the blend's two shares, a blink's closure over its run and a startle's
+// kick over its run.
+// A run's curve is drawn `companionRunSpan` long, and the driver that reads a run's progress turns it by as much.
+let companionRunSpan = 20
+let companionExpressionCurves = [
+  easedCurve("companion-rise", [[0, 0], [1, 1]], span: 1)
+  easedCurve("companion-fall", [[0, 1], [1, 0]], span: 1)
+  easedCurve("companion-blink", [[0, 0], [0.35, 1], [0.48, 1], [1, 0]])
+  easedCurve("companion-startle", [[0, 0], [0.27, 1], [1, 0]])
+  easedCurve("companion-accent", [[0, 0], [0.3, 1], [1, 0]])
+  companionMoodLevels("companion-flap-rate", companionMoodFlapRates)
+  companionMoodLevels("companion-flap-reach", companionMoodFlapReaches)
+  // The hover beat quickens with its speed, up to four metres a second.
+  easedCurve("companion-flap-pace", [[0, 1], [1, 1.35]], span: 4)
+]
+
+// The followers a companion's rig eases through: its eye onto a new target, its lean into its own acceleration and
+// its pace between a hover and a glide.
+let companionExpressionDynamics = [
+  { name: "companion-gaze", f: 5, zeta: 0.85, r: 0 }
+  { name: "companion-lean", f: 2.4, zeta: 0.6, r: 0 }
+  { name: "companion-pace", f: 1.6, zeta: 1, r: 0 }
+  // A light part on a stalk: it trails its body's acceleration and rings as it settles.
+  { name: "companion-spring", f: 3.2, zeta: 0.22, r: 0 }
+]
+
+// The drivers that carry the expression into a rig, for a creation's `drivers` ahead of its own:
+//
+//   moodTo, moodFrom     the mood shown and the one left, each weighted by its share of the blend: a swing on either
+//                        with a mood curve as its wave poses a part by mood, and the two cross-fade
+//   nearRight, nearLeft  the mood shown, while the companion attends to that side: a one-sided pose's driver
+//   gazeYaw, gazePitch   the eye's tracking, in radians (a `linear` swing of amplitude 1 turns by it)
+//   blink                a replacing layer whose weight is the blink's closure: a `constant` swing on it closes a lid
+//                        from wherever the mood holds it
+//   startle              a layer whose weight is the startle's kick
+//   accent               the mood shown, weighted by the kick a mood arrives with: a swing on it with a mood curve
+//                        springs a part past its pose and back as the mood takes hold
+//   moodLevel            the mood shown, eased, for a driver's `cadenceBy` or `weightBy` to read a
+//                        `companionMoodLevels` curve by (the standard's `companion-flap-rate` and `companion-flap-reach`)
+let companionExpressionDrivers = [
+  {
+    name: "moodBlend"
+    signal: "state.bodyState.companionAge"
+    range [companionAgeSpan, companionAgeSpan - companionPoseFade]
+    cadence: 1
+    when ["always"]
+  }
+  {
+    name: "moodTo"
+    signal: "state.bodyState.companionMood"
+    cadence: companionMoodTurn
+    blendInSeconds: 0.04
+    blendOutSeconds: 0.04
+    weightBy { driver: "moodBlend", curve: "companion-rise" }
+    when ["always"]
+  }
+  {
+    name: "moodFrom"
+    signal: "state.bodyState.companionMoodFrom"
+    cadence: companionMoodTurn
+    blendInSeconds: 0.04
+    blendOutSeconds: 0.04
+    weightBy { driver: "moodBlend", curve: "companion-fall" }
+    when ["always"]
+  }
+  {
+    name: "nearRight"
+    signal: "state.bodyState.companionMood"
+    cadence: companionMoodTurn
+    blendInSeconds: 0.1
+    blendOutSeconds: 0.1
+    when ["state.bodyState.companionNearRight"]
+  }
+  {
+    name: "nearLeft"
+    signal: "state.bodyState.companionMood"
+    cadence: companionMoodTurn
+    blendInSeconds: 0.1
+    blendOutSeconds: 0.1
+    when ["state.bodyState.companionNearLeft"]
+  }
+  {
+    name: "gazeYaw"
+    signal: "state.bodyState.companionGazeYaw"
+    cadence: 1
+    dynamics: "companion-gaze"
+    when ["always"]
+  }
+  {
+    name: "gazePitch"
+    signal: "state.bodyState.companionGazePitch"
+    cadence: 1
+    dynamics: "companion-gaze"
+    when ["always"]
+  }
+  {
+    name: "blinkRun"
+    signal: "state.bodyState.companionBlink"
+    range [companionBlinkSeconds, 0]
+    cadence: companionRunSpan
+    when ["always"]
+  }
+  {
+    name: "blink"
+    signal: "time"
+    cadence: 0
+    mode: "replace"
+    blendInSeconds: 0.02
+    blendOutSeconds: 0.03
+    weightBy { driver: "blinkRun", curve: "companion-blink" }
+    when ["always"]
+  }
+  {
+    name: "startleRun"
+    signal: "state.bodyState.companionStartle"
+    range [companionStartleSeconds, 0]
+    cadence: companionRunSpan
+    when ["always"]
+  }
+  {
+    name: "startle"
+    signal: "time"
+    cadence: 0
+    blendInSeconds: 0.03
+    blendOutSeconds: 0.06
+    weightBy { driver: "startleRun", curve: "companion-startle" }
+    when ["always"]
+  }
+  {
+    name: "accentRun"
+    signal: "state.bodyState.companionAge"
+    range [companionAgeSpan, companionAgeSpan - companionAccentSeconds]
+    cadence: companionRunSpan
+    when ["always"]
+  }
+  {
+    name: "accent"
+    signal: "state.bodyState.companionMood"
+    cadence: companionMoodTurn
+    blendInSeconds: 0.02
+    blendOutSeconds: 0.04
+    weightBy { driver: "accentRun", curve: "companion-accent" }
+    when ["always"]
+  }
+  {
+    name: "moodLevel"
+    signal: "state.bodyState.companionMood"
+    cadence: companionMoodStep
+    dynamics: "companion-pace"
+    when ["always"]
+  }
+]
+
+// A part's pose by mood: swings (or slides) on the mood shown and the mood left, cross-fading, each reading `curve`
+// (a `companionMoodCurve` row's name) as radians (or metres) times `amplitude`.
+function companionMoodSwings(curve, axis, pivot, amplitude = 1) = [
+  swing("moodTo", axis, amplitude * companionMoodGain, pivot) with { wave: $"curve:{curve}" }
+  swing("moodFrom", axis, amplitude * companionMoodGain, pivot) with { wave: $"curve:{curve}" }
+]
+function companionMoodSlides(curve, axis, amplitude = 1) = [
+  { driver: "moodTo", axis: axis, amplitude: amplitude * companionMoodGain, wave: $"curve:{curve}" }
+  { driver: "moodFrom", axis: axis, amplitude: amplitude * companionMoodGain, wave: $"curve:{curve}" }
+]
+// A one-sided pose by mood: a swing that turns one way while the companion attends to its right and the other way
+// while it attends to its left.
+function companionNearSwings(curve, axis, pivot, amplitude = 1) = [
+  swing("nearRight", axis, amplitude * companionMoodGain, pivot) with { wave: $"curve:{curve}" }
+  swing("nearLeft", axis, 0 - amplitude * companionMoodGain, pivot) with { wave: $"curve:{curve}" }
+]
+// A part's kick as a mood arrives: a swing (or a slide) on the accent, reading `curve` as the mood curves are read.
+function companionAccentSwing(curve, axis, pivot, amplitude = 1) = swing(
+  "accent",
+  axis,
+  amplitude * companionMoodGain,
+  pivot
+) with { wave: $"curve:{curve}" }
+function companionAccentSlide(curve, axis, amplitude = 1) = {
+  driver: "accent"
+  axis: axis
+  amplitude: amplitude * companionMoodGain
+  wave: $"curve:{curve}"
+}
+// A hover beat's driver: `seconds` a beat at rest, quicker by the mood and the speed, its reach by the mood. `pace` is
+// an earlier driver whose phase is the body's speed in metres a second.
+function companionFlapDriver(seconds, pace) = {
+  name: "flap"
+  signal: "time"
+  cadence: (2 * pi) / seconds
+  cadenceBy [
+    { driver: "moodLevel", curve: "companion-flap-rate" }
+    { driver: pace, curve: "companion-flap-pace" }
+  ]
+  weightBy { driver: "moodLevel", curve: "companion-flap-reach" }
+  when ["always"]
+}
+// A list of degrees as radians, for a mood curve of angles.
+function companionRadians(degrees) = map(degrees, d => (d * pi) / 180)
+
+// ---- The look's side: the lanes a companion's materials read its expression from ----
+//
+// A roster kind's look (companion-roster.puck) carries the body's expression as its four render lanes, each read at
+// the display's rate. Lane 0 is `companionLaneFace` (mood + 16 x mood left + 256 x near side, 1 right and 2 left) and,
+// in its fraction, half the syllable; lane 1 the beat, 0 to 1; lane 2 the mood's age in beats; lane 3 the blend, 0 at
+// a change and 1 once the mood has faded in.
+
+// ---- The light's side: what a material's shade program makes of the lanes ----
+//
+// A companion's light is a few regions of its surface (a row of stitches, a wash through a wing, a ring about its eye),
+// each with a coordinate running 0 to 1 along it. A mood lights a span of each region between a floor and a peak, in
+// nits, under the mood's tint: its envelope moves the level over its beat, and its motion moves the span along the
+// region. A region's own table says how much of it each mood lights, and the functions below turn the lanes into the
+// light at a point: the mood shown and the mood left, cross-faded by the blend.
+
+// Each mood's tint, in linear RGB (the build specification's sRGB colours: seafoam, gold, chartreuse, cyan, violet,
+// orange, icy lavender, scarlet, cobalt, ochre, indigo, orchid, rose, spring green and ice blue).
+let companionMoodTints = [
+  [0.162, 0.7084, 0.5457], [1, 0.6724, 0.0999], [0.5776, 1, 0.0887], [0.0382, 0.7011, 1], [0.3968, 0.107, 0.956]
+  [1, 0.2542, 0.0595], [0.8308, 0.7682, 1], [1, 0.0482, 0.0723], [0.0844, 0.2051, 1], [0.4851, 0.1912, 0.0273]
+  [0.1301, 0.1248, 0.5089], [0.8308, 0.0976, 0.6376], [1, 0.2664, 0.4735], [0.0437, 0.9387, 0.3231]
+  [0.5583, 0.8714, 1]
+]
+// Each mood's envelope over its beat, `[hold, swell, at, over]` and `[echo, echoAt, echoOver]`: a level it holds, and
+// two swells, each a height, the beat it peaks at and how much of the beat it spans. Content breathes; worry catches
+// twice, the second weaker; anger beats twice a third of a beat apart; tiredness lifts once and fades; a blush comes
+// near a quarter beat.
+let companionMoodEnvelopes = [
+  [0, 1, 0.5, 1], [1, 0, 0, 1], [0.85, 0.15, 0.5, 1], [1, 0, 0, 1], [1, 0, 0, 1], [0, 1, 0.18, 0.24]
+  [0.55, 0.45, 0.5, 0.8], [0, 1, 0.1, 0.26], [0.55, 0.45, 0.5, 1], [0, 1, 0.16, 0.3], [0, 1, 0.3, 0.6]
+  [0.9, 0.1, 0.5, 1], [0, 1, 0.24, 0.4], [1, 0, 0, 1], [1, 0, 0, 1]
+]
+let companionMoodEchoes = [
+  [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0.68, 0.45, 0.24], [0, 0, 1], [1, 0.43, 0.26], [0, 0, 1]
+  [0.5, 0.4, 0.7], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]
+]
+// How each mood's span moves along a region, `[bands, rate, grow, close]`: `bands` above 0 sends that many bands
+// through it, `rate` of a band's spacing a beat, outward when positive; `grow` above 0 opens it from its anchor at
+// that many spans a beat and holds it; `close` above 0 starts it over the whole region and draws it in to its span at
+// that rate; all zero holds it where its region anchors it. Happiness skips outward twice a beat, delight blooms and
+// holds, curiosity and thought send one band, worry draws one inward, a scare snaps in, pride and resolve rise and hold.
+let companionMoodMotions = [
+  [0, 0, 0, 0], [2, 2, 0, 0], [0, 0, 4, 0], [1, 1, 0, 0], [1, 1, 0, 0], [1, -1, 0, 0], [0, 0, 0, 4], [0, 0, 0, 0]
+  [1, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 1.6, 0], [0, 0, 0, 0], [0, 0, 1.8, 0], [0, 0, 0, 0]
+]
+
+// A region's table is a row a mood, in `companionMoods`' order: `[span, floor, peak]`, the share of the region lit
+// and the nits it runs between; a mood that leaves the region dark is `[0, 0, 0]`.
+
+// The lanes, read back: the mood shown and the mood left, the near side (1 right, 2 left), the syllable, the beat,
+// the age of the mood shown in beats, and the blend.
+function companionShadeFace() = floor(lanes.slot0) - 256 * floor(lanes.slot0 / 256)
+function companionShadeMood() = companionShadeFace() - 16 * floor(companionShadeFace() / 16)
+function companionShadeMoodFrom() = floor(companionShadeFace() / 16)
+function companionShadeNear() = floor(lanes.slot0 / 256)
+function companionShadeSpeech() = saturate((lanes.slot0 - floor(lanes.slot0)) * 2)
+function companionShadeBeat() = lanes.slot1
+function companionShadeAge() = lanes.slot2
+function companionShadeBlend() = saturate(lanes.slot3)
+// The age a mood left is read at: every motion it had has run.
+let companionShadeAged = 64
+
+// The shares of a mood's emission that parts emit, from how bright each is meant to show beside the brightest
+// (`shown`, rows of numbers in 0 .. 1), on a material whose `emissiveAdaptation` is `adaptation`. Such a material shows
+// an emission to the power of one less its adaptation (the engine's `SdfPhotometry.AdaptedLuminance`), so a part emits
+// its share to the inverse power.
+function companionEmittedShares(shown, adaptation) = map(shown, row => map(row, s => pow(s, 1 / (1 - adaptation))))
+
+// One mood's row from a list of them, a number or a vector: a tree of choices on the four bits of the mood's
+// position, so every table a program reads shares four tests, where a chain of comparisons would be a test a row.
+function companionShadePick(mood, rows) = companionShadeHalf(
+  mood > 7.5,
+  companionShadeQuarter(mood, rows, 8),
+  companionShadeQuarter(mood, rows, 0)
+)
+function companionShadeHalf(high, upper, lower) = high ? upper : lower
+function companionShadeQuarter(mood, rows, first) = (fraction(mood * 0.125) > 0.4375) ? companionShadePair(
+  mood,
+  rows,
+  first + 4
+) : companionShadePair(mood, rows, first)
+function companionShadePair(mood, rows, first) = (fraction(mood * 0.25) > 0.375) ? companionShadeOne(
+  mood,
+  rows,
+  first + 2
+) : companionShadeOne(mood, rows, first)
+function companionShadeOne(mood, rows, first) = (fraction(mood * 0.5) > 0.25) ? rows[minimum(
+  first + 1,
+  length(rows) - 1
+)] : rows[minimum(first, length(rows) - 1)]
+// A swell: 1 at `at`, easing to 0 half of `over` either side, repeating each beat.
+function companionShadeSwell(beat, at, over) = let away = abs(fraction(beat - at + 0.5) - 0.5) in
+smoothstep(0, 1, 1 - away / max(over * 0.5, 0.0001))
+// A mood's level over its beat, 0 to 1.
+function companionShadeEnvelope(mood, beat) = let swell = companionShadePick(mood, companionMoodEnvelopes) in
+let echo = companionShadePick(mood, companionMoodEchoes) in
+saturate(
+  swell.x + swell.y * companionShadeSwell(beat, swell.z, swell.w) + echo.x * companionShadeSwell(beat, echo.y, echo.z)
+)
+// The nits a mood lights a region's point to: `row` is the mood's row of the region's table, `level` its envelope
+// now (`companionShadeEnvelope`), `motion` its row of `companionMoodMotions`, `beat` the beat, `age` the mood's age in
+// beats, `along` the point's coordinate, 0 to 1, `anchor` where the span is anchored (0 at the coordinate's start, 1
+// at its end) and `soft` the width of its edges.
+function companionShadeNits(row, level, motion, beat, age, along, anchor, soft) = let low = anchor * (1 - row.x) in
+let opened = (motion.z > 0) ? saturate(age * motion.z) : 1 in
+let drawn = (motion.w > 0) ? saturate(age * motion.w) : 1 in
+shadeRange(along, low * drawn, mix(1, low + row.x * opened, drawn), soft) *
+  ((motion.x > 0) ? companionShadeSwell(((along - low) / max(row.x, 0.0001)) * motion.x - beat * motion.y, 0.5, 0.75) :
+    1) *
+  (row.y + (row.z - row.y) * level)
+// The same for a region that reads one table: the mood's light at `along`.
+function companionShadeRegion(mood, age, along, table, anchor, soft) = companionShadeNits(
+  companionShadePick(mood, table),
+  companionShadeEnvelope(mood, companionShadeBeat()),
+  companionShadePick(mood, companionMoodMotions),
+  companionShadeBeat(),
+  age,
+  along,
+  anchor,
+  soft
+)
+// The light of the mood left and of the mood shown, `from` and `to` nits, cross-faded: the tint in its first three
+// members, times the nits, and the nits in its fourth. `more` nits in the tint of the mood shown are added (a syllable).
+function companionShadeGlow(from, to, more) = let blend = companionShadeBlend() in
+let shown = companionShadePick(companionShadeMood(), companionMoodTints) in
+let left = companionShadePick(companionShadeMoodFrom(), companionMoodTints) * (from * (1 - blend)) in
+let lit = to * blend + more in
+[left.x + shown.x * lit, left.y + shown.y * lit, left.z + shown.z * lit, from * (1 - blend) + lit]
+// A surface of `base` colour under a glow (`companionShadeGlow`): the glow's own tint, by `cover` of the surface once
+// the glow reaches `full` nits.
+function companionShadeLit(base, glow, full, cover) = mix(
+  base,
+  [glow.x, glow.y, glow.z] / max(glow.w, 0.0001),
+  saturate(glow.w / full) * cover
+)
+
+// ---- The simulation's side ----
+
+// What a world whose bodies wear an expressive companion declares, once: the registers a companion's body keeps its
+// expression in, and the curves and followers its rig reads them through. The roster expands it (companion-roster.puck).
+template companionExpressionRig() {
+  curves: companionExpressionCurves
+  dynamics: companionExpressionDynamics
+
+  state {
+    body [
+      { name: "companionMood", kind: "Counter", initial: 0 }
+      { name: "companionMoodFrom", kind: "Counter", initial: 0 }
+      { name: "companionRate", kind: "Counter", initial: companionMoodRates[0] }
+      { name: "companionFadeRate", kind: "Counter", initial: companionMoodFadeRates[0] }
+      flagRegister("companionNearRight", initial: 1)
+      flagRegister("companionNearLeft")
+      { name: "companionGazeYaw", kind: "Counter", initial: 0 }
+      { name: "companionGazePitch", kind: "Counter", initial: 0 }
+      { name: "companionSpeech", kind: "Counter", initial: 0 }
+      { name: "companionLaneFace", kind: "Counter", initial: 256 }
+      timerRegister("companionBlink")
+      timerRegister("companionStartle")
+      timerRegister("companionPhase")
+      timerRegister("companionAge")
+    ]
+  }
+}
+
+// What the rules that choose a companion's mood share: the console's cue commands. The
+// companion's design expands it once (companion.puck's `companionDesign`), before any `companionExpression`.
+template companionExpressionMoods() {
+  commands [
+    {
+      name: "companion.mood"
+      help: $"Cue an owner's companion to show a mood for some seconds: {join(map(companionMoods, m => m.name), ", ")}, by position from 0."
+      parameters [{ name: "owner", kind: Number }, { name: "mood", kind: Number }, { name: "seconds", kind: Number }]
+      lines [
+        "world.state.cell.set companionCue{owner} seconds {seconds}", "world.state.cell.set companionCue{owner} mood -1"
+        "world.state.cell.set companionCue{owner} mood {mood}"
+      ]
+    }
+    {
+      name: "companion.mood.clear"
+      help: "Clear an owner's companion's cued mood."
+      parameters [{ name: "owner", kind: Number }]
+      lines ["world.state.cell.set companionCue{owner} mood -1"]
+    }
+  ]
+}
+
+// One owner's companion's expression (companion.puck's `companion(owner:)` is expanded beside it). `blinkRest` is the
+// span of ticks between blinks, each owner's drawn from its own place in the stream so two companions never blink in
+// step, and `glowAt` where its two lights ride it, in its own frame.
+template companionExpression(owner, blinkRest = [70, 190], glowAt = [0, 0.06, -0.02]) {
+  state {
+    world {
+      table $"companionCue{owner}": Fixed {
+        mood = -1
+        seconds = 4
+        until = 0
+        danger = 0
+        combat = 0
+        energy = 1
+        speech = 0
+      }
+      // The tick the mood shown may next change at, the tick a discovery's delight lasts to, whether an interest was
+      // noticed last tick, the tick of the next blink, and which of its two lights is in the tint of the mood shown.
+      table $"companionFace{owner}" {
+        hold = 0
+        delight = 0
+        noticed = 0
+        blinkAt = 90 + owner * 37
+        light = 0
+      }
+      // The tick the beat ends at, and the ticks the lights' fade began and ends at.
+      table $"companionPulse{owner}": Fixed {
+        beatAt = 0
+        fadeFrom = 0
+        fadeTo = 0
+      }
+      // The two lights' power, in lumens, and their tints.
+      table $"companionGlowPower{owner}": Fixed {
+        first = companionMoodLumens[0]
+        second = 0
+      }
+      table $"companionGlowTint{owner}": Text {
+        first = companionMoodHexes[0]
+        second = companionMoodHexes[0]
+      }
+      slot $"companionBlinkRest{owner}": Int = 90 draw(
+        generator: {
+          bound: 1
+          mode: WithReplacement
+          rangeMax: blinkRest[1]
+          rangeMin: blinkRest[0]
+          source: UniformRange
+        },
+        skip: owner * 11,
+        timing: Event
+      )
+    }
+  }
+
+  // The two lights it carries: a placement riding its own, whose creation is only the lights.
+  prototypes {
+    prototype $"companion{owner}-glow" {
+      document {
+        name: $"companion{owner}-glow"
+        schema: "puck.creation.v2"
+        palette [{ color: "#000000" }]
+      }
+      lights [
+        point(
+          name: "first",
+          position: [0, 0, 0],
+          color: $"state.companionGlowTint{owner}.first",
+          power: $"state.companionGlowPower{owner}.first"
+        )
+        point(
+          name: "second",
+          position: [0, 0, 0],
+          color: $"state.companionGlowTint{owner}.second",
+          power: $"state.companionGlowPower{owner}.second"
+        )
+      ]
+    }
+  }
+  placements {
+    placement $"companion{owner}-glow" {
+      prototype: $"companion{owner}-glow"
+      position [0, 0, 0]
+      attach {
+        placement: $"companion{owner}"
+        localOffset: glowAt
+        localYawDegrees: 0
+      }
+    }
+  }
+
+  // A cue lapses `seconds` after it is written.
+  rule $"companion{owner}-cue" {
+    when $"companionCue{owner}"["mood"] >= 0
+    mode: Edge
+    $"companionCue{owner}"["until"] = $tick + $"companionCue{owner}"["seconds"] / companionTickSeconds
+  }
+  rule $"companion{owner}-cue-lapse" {
+    when $"companionCue{owner}"["mood"] >= 0 and $tick >= $"companionCue{owner}"["until"]
+    mode: Level
+    $"companionCue{owner}"["mood"] = -1
+  }
+
+  // A newly noticed interest is a discovery: delight for a moment, before curiosity takes over.
+  rule $"companion{owner}-discover" {
+    local noticed = $"companionSense{owner}"["kind"] > 0
+    when noticed != $"companionFace{owner}"["noticed"]
+    mode: Level
+    $"companionFace{owner}"["noticed"] = noticed
+    if noticed {
+      schedule $"companionFace{owner}"["delight"] in companionDelightHold
+    }
+  }
+
+  // A swing at it startles it.
+  rule $"companion{owner}-startle" {
+    local self = bodyIndex(placement, $"companion{owner}")
+    when self >= 0 and $"companionSense{owner}"["active"] == 1
+    mode: Edge
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionStartle",
+      expression: companionStartleSeconds
+    )
+  }
+
+  // The mood the cues and senses ask for, taken when the mood shown has been held long enough; a scare waits for
+  // nothing. The beat keeps its place through the change at the new mood's rate, the age and the lights' fade start
+  // over, and the light that was fading out takes the new mood's tint.
+  rule $"companion{owner}-mood" {
+    local self = bodyIndex(placement, $"companion{owner}")
+    local shown = bodyState(placement, $"companion{owner}", companionMood)
+    local danger = $"companionCue{owner}"["danger"]
+    local scared = (
+      ($"companionSense{owner}"["active"] == 1) or
+      (danger >= 0.72) or
+      ((shown == companionMoodScared) and (danger >= 0.5))
+    )
+    local guiding = $"companionGuiding{owner}"["mode"]
+    local asked = (
+      scared ? companionMoodScared :
+      ($"companionCue{owner}"["combat"] > 0) ? companionMoodAngry :
+      (danger > 0) ? companionMoodWorried :
+      ((guiding > 0) and ($"companionGuiding{owner}"["body"] >= 0)) ? companionMoodFocused :
+      (guiding == 3) ? companionMoodDetermined :
+      ($tick < $"companionFace{owner}"["delight"]) ? companionMoodDelighted :
+      ($"companionCue{owner}"["energy"] < 0.2) ? companionMoodTired :
+      ($"companionSense{owner}"["kind"] > 0) ? companionMoodCurious :
+      ($"companionCue{owner}"["mood"] >= 0) ? $"companionCue{owner}"["mood"] :
+      companionMoodContent
+    )
+    local light = $"companionFace{owner}"["light"]
+    local left = (
+      maximum(0, $"companionPulse{owner}"["beatAt"] - $tick) *
+      (companionMoodBeatTicks[asked] / companionMoodBeatTicks[shown])
+    )
+    when self >= 0 and asked != shown and (scared or $tick >= $"companionFace{owner}"["hold"])
+    mode: Level
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionMoodFrom", expression: shown)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionMood", expression: asked)
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionLaneFace",
+      expression: asked + shown * 16 +
+        (bodyState(placement, $"companion{owner}", companionNearRight) +
+          bodyState(placement, $"companion{owner}", companionNearLeft) * 2) * 256
+    )
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionRate",
+      expression: companionMoodRates[asked]
+    )
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionFadeRate",
+      expression: companionMoodFadeRates[asked]
+    )
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionAge", expression: companionAgeSpan)
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionPhase",
+      expression: left * companionTickSeconds
+    )
+    $"companionPulse{owner}"["beatAt"] = $tick + left
+    $"companionPulse{owner}"["fadeFrom"] = $tick
+    $"companionPulse{owner}"["fadeTo"] = $tick + companionMoodFadeTicks[asked] + 1
+    for (hex, i) in companionMoodHexes {
+      if asked == i and light == 0 {
+        $"companionGlowTint{owner}"["second"] = hex
+      }
+      if asked == i and light == 1 {
+        $"companionGlowTint{owner}"["first"] = hex
+      }
+    }
+    $"companionFace{owner}"["light"] = 1 - light
+    schedule $"companionFace{owner}"["hold"] in companionMoodHold
+  }
+
+  // The beat: as each ends, its timer starts over for as long as the next lasts.
+  rule $"companion{owner}-beat" {
+    local self = bodyIndex(placement, $"companion{owner}")
+    local next = (
+      maximum($"companionPulse{owner}"["beatAt"], $tick - 1) +
+      companionMoodBeatTicks[bodyState(placement, $"companion{owner}", companionMood)]
+    )
+    when self >= 0 and $tick >= $"companionPulse{owner}"["beatAt"]
+    mode: Level
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionPhase",
+      expression: (next - $tick) * companionTickSeconds
+    )
+    $"companionPulse{owner}"["beatAt"] = next
+  }
+
+  // The lights it carries trade power through a change: the one in the tint of the mood shown rises to that mood's
+  // lumens as the other falls from the mood left's.
+  rule $"companion{owner}-lights" {
+    local shown = bodyState(placement, $"companion{owner}", companionMood)
+    local blend = clamp(($tick - $"companionPulse{owner}"["fadeFrom"]) / companionMoodFadeTicks[shown], 0, 1)
+    local rising = companionMoodLumens[shown] * blend
+    local falling = companionMoodLumens[bodyState(placement, $"companion{owner}", companionMoodFrom)] * (1 - blend)
+    when $tick <= $"companionPulse{owner}"["fadeTo"]
+    mode: Level
+    $"companionGlowPower{owner}"["first"] = ($"companionFace{owner}"["light"] == 0) ? rising : falling
+    $"companionGlowPower{owner}"["second"] = ($"companionFace{owner}"["light"] == 0) ? falling : rising
+  }
+
+  // Where its eye tracks: the interest it has noticed, its guide while it is guided, else its owner's face, as angles
+  // from its own forward, within the reach its mood allows, written as they move. The side it attends to follows once
+  // the target is clearly off its nose.
+  rule $"companion{owner}-gaze" {
+    local self = bodyIndex(placement, $"companion{owner}")
+    local guided = $"companionSense{owner}"["guide"] > 0
+    local tx = guided ? $"companionSense{owner}"["gx"] : $"companionSense{owner}"["ix"]
+    local ty = guided ? $"companionSense{owner}"["gy"] : $"companionSense{owner}"["iy"]
+    local tz = guided ? $"companionSense{owner}"["gz"] : $"companionSense{owner}"["iz"]
+    local dx = tx - bodyPosition(placement, $"companion{owner}", x)
+    local dy = ty - (bodyPosition(placement, $"companion{owner}", y) + 0.13)
+    local dz = tz - bodyPosition(placement, $"companion{owner}", z)
+    local fx = bodyForward(placement, $"companion{owner}", x)
+    local fz = bodyForward(placement, $"companion{owner}", z)
+    local across = fx * dz - fz * dx
+    local along = fx * dx + fz * dz
+    local reach = companionMoodReaches[bodyState(placement, $"companion{owner}", companionMood)]
+    local yaw = clamp(arcTangent2(across, along), 0 - reach, reach)
+    local pitch = clamp(arcTangent2(dy, hypotenuse(across, along)), 0 - reach, reach)
+    local right = bodyState(placement, $"companion{owner}", companionNearRight)
+    when self >= 0 and (absolute(yaw - bodyState(placement, $"companion{owner}", companionGazeYaw)) > 0.008 or absolute(
+          pitch - bodyState(placement, $"companion{owner}", companionGazePitch)
+        ) > 0.008 or (across > 0.25 and right == 0) or (across < -0.25 and right == 1))
+    mode: Level
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionGazeYaw", expression: yaw)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionGazePitch", expression: pitch)
+    if across > 0.25 and right == 0 {
+      setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionNearRight", expression: 1)
+      setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionNearLeft", expression: 0)
+      setBodyState(
+        key: bodyIndex(placement, $"companion{owner}"),
+        state: "companionLaneFace",
+        expression: bodyState(placement, $"companion{owner}", companionMood) +
+          bodyState(placement, $"companion{owner}", companionMoodFrom) * 16 +
+          256
+      )
+    }
+    if across < -0.25 and right == 1 {
+      setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionNearRight", expression: 0)
+      setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionNearLeft", expression: 1)
+      setBodyState(
+        key: bodyIndex(placement, $"companion{owner}"),
+        state: "companionLaneFace",
+        expression: bodyState(placement, $"companion{owner}", companionMood) +
+          bodyState(placement, $"companion{owner}", companionMoodFrom) * 16 +
+          512
+      )
+    }
+  }
+
+  // Its syllable, as its owner's cue row holds it.
+  rule $"companion{owner}-speech" {
+    local self = bodyIndex(placement, $"companion{owner}")
+    when self >= 0 and bodyState(placement, $"companion{owner}", companionSpeech) != $"companionCue{owner}"["speech"]
+    mode: Level
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionSpeech",
+      expression: $"companionCue{owner}"["speech"]
+    )
+  }
+
+  // A blink now and then: its timer runs, and the next waits a random rest.
+  rule $"companion{owner}-blink" {
+    local self = bodyIndex(placement, $"companion{owner}")
+    when self >= 0 and $tick >= $"companionFace{owner}"["blinkAt"]
+    mode: Level
+    setBodyState(
+      key: bodyIndex(placement, $"companion{owner}"),
+      state: "companionBlink",
+      expression: companionBlinkSeconds
+    )
+    generate(row: $"companionBlinkRest{owner}")
+    $"companionFace{owner}"["blinkAt"] = $tick + $"companionBlinkRest{owner}"
+  }
+}

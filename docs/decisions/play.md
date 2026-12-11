@@ -308,7 +308,8 @@ reads. Whether the world pauses while it is open is the world's pause policy.
 **Companions live on the menu's companions page (the owner's ruling).** The
 player keeps companions in a roster, a page of the menu, and swaps the active
 one at will. The first two are Mintstitch and Tangerine
-(`docs/game/art/companion-concept-pack/`), which are content names and stay.
+(`docs/game/art/companion-concept-pack/`), which are content names and stay;
+their creations are the standard's (`worlds/standard/companions/`).
 One companion is active at a time; the roster is owned by the character and
 travels with them across worlds.
 
@@ -854,7 +855,9 @@ document. The standard's player module (`worlds/standard/player/player.puck`) re
 - **An avatar** is a body form, the suits it owns, the one it is born wearing and its companion's offset.
 
 The module authors the kits, the registers the actions use (once), the `form` selectors the worn-suit register drives,
-the suit switch, the chase camera, the play layout and the companion. Switching suits is a register write, so a
+the suit switch, the chase camera, the play layout and the companion. Given the kinds of companion a world offers
+(`player(companions:, granted:)`), it also authors the menu and the companion roster, so a player has them whatever
+avatar it wears and no avatar document authors either. Switching suits is a register write, so a
 rule, a replay, the console and a crossing switch it alike, and a world that reads more than the suit (noclip, a craft)
 refines the `form` selectors by name. An avatar or a suit authors no world setting: light, air, floor, gravity, bodies
 and spawn points are the world's (the debug world set's settings are `worlds/gallery/set.puck`, and each world of the
