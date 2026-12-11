@@ -53,9 +53,6 @@ public sealed class SdfBandedFieldEvaluator : IWorldQuery, IFieldEvaluator, ISdf
         );
     }
 
-    /// <inheritdoc/>
-    QueryCapabilities IWorldQuery.Capabilities => ((IWorldQuery)m_exact).Capabilities;
-
     /// <summary>Gets the field value below which <see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/> always answers the exact evaluator.</summary>
     public FixedQ4816 Band { get; }
     /// <inheritdoc/>
