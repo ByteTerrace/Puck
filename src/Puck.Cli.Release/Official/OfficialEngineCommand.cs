@@ -1,8 +1,6 @@
 using System.CommandLine;
 using System.Globalization;
 
-using Puck.Cli.Host;
-
 namespace Puck.Cli.Official;
 
 // The `puck official engine` verb: publishes the browser engine's AppBundle ahead of time, the one door by which a checkout

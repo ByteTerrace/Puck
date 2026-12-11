@@ -319,9 +319,12 @@ public sealed partial class SdfShadeProgram {
         // including recomputation, is priced before admission.
         // Values are computed on demand: each output's instruction is emitted at its turn in source order, which is the
         // only place it writes its output (so two writes of one output keep their order), and pulls in what it reads, the
-        // operand needing the most registers first. A value's register is released once its last reader has been emitted.
-        // When the registers are full, the value evicted is a dead one, else the one cheapest to recompute (its work and
-        // its operands', by power of two), else the one read again latest.
+        // operand needing the most registers first. A value is wanted while a reader of it is yet to be emitted, or has
+        // been and is itself still wanted: that reader evicted is computed again from the value. A value's register is
+        // released once it is no longer wanted. When the registers are full, the value evicted is one not wanted, else the
+        // one cheapest to recompute for the reads it still owes (its work and that of each operand no register holds,
+        // times those reads, by power of two), else the one read again latest. Without the second kind of read a field many chains read (a lane's decoded
+        // mood under every table's comparisons) is released after the first chain and recomputed for each later one.
         private static SdfShadeInstruction[] Allocate(SdfShadeInstruction[] instructions, SdfShadePhase phase, List<SdfShadeBinding> bindings) {
             var count = instructions.Length;
             var slots = Enumerable.Repeat(count: count, element: -1).ToArray();
@@ -329,7 +332,8 @@ public sealed partial class SdfShadeProgram {
             var masks = new uint[count];
             var outputSlots = new int[count];
             var pressure = new int[count];
-            var cost = new int[count];
+            var work = new int[count];
+            var recompute = new Dictionary<int, long>();
             var readers = new List<int>[count];
             var remaining = new int[count];
             var nextReader = new int[count];
@@ -338,7 +342,7 @@ public sealed partial class SdfShadeProgram {
             for (var i = 0; (i < count); i++) {
                 readers[i] = [];
                 pressure[i] = Math.Max(val1: 1, val2: instructions[i].Operands.Select(selector: a => pressure[a.Index]).OrderDescending().Select(selector: (need, held) => (need + held)).DefaultIfEmpty(defaultValue: 1).Max());
-                cost[i] = ((int)Math.Min(val1: (1 << 20), val2: (SdfShadeOps.Get(op: instructions[i].Op).Work + instructions[i].Operands.Select(selector: a => a.Index).Distinct().Sum(selector: a => ((long)cost[a])))));
+                work[i] = ((int)SdfShadeOps.Get(op: instructions[i].Op).Work);
                 foreach (var operand in instructions[i].Operands.Select(selector: a => a.Index).Distinct()) { readers[operand].Add(item: i); }
             }
             foreach (var output in bindings.Where(predicate: b => (b.Phase == phase))) { masks[output.Value.Index] |= (1u << ((int)OutputIndex(phase, output.Name))); }
@@ -353,6 +357,36 @@ public sealed partial class SdfShadeProgram {
             // An operand an instruction still being gathered holds stays put; it is evicted first once free.
             void Release(int index) {
                 if ((slots[index] >= 0) && !protectedValues.Contains(item: index)) { owners[slots[index]] = -1; slots[index] = -1; }
+            }
+            // The reads a value still owes: its readers not yet emitted, and those emitted that are themselves still
+            // wanted, since one of those evicted is computed again from this value.
+            int Owed(int index) {
+                var owed = remaining[index];
+
+                foreach (var reader in readers[index]) {
+                    if (emitted[reader] && (remaining[reader] > 0)) { owed++; }
+                }
+                return owed;
+            }
+            bool Wanted(int index) => (Owed(index: index) > 0);
+            // What computing a value again would cost as the registers stand: its own work, and the same of each operand
+            // no register holds. One table serves a whole choice of victim, during which no register changes hands.
+            long Recompute(int index) {
+                if (recompute.TryGetValue(key: index, value: out var known)) { return known; }
+                var total = ((long)work[index]);
+
+                recompute[index] = total;
+                foreach (var operand in instructions[index].Operands) {
+                    if ((slots[operand.Index] < 0) && recompute.TryAdd(key: operand.Index, value: 0L)) {
+                        recompute.Remove(key: operand.Index);
+                        total += Recompute(index: operand.Index);
+                    } else if (slots[operand.Index] < 0) {
+                        total += recompute[operand.Index];
+                    }
+                }
+                total = Math.Min(val1: total, val2: (1L << 20));
+                recompute[index] = total;
+                return total;
             }
             int NextRead(int index) {
                 var readersOf = readers[index];
@@ -380,14 +414,15 @@ public sealed partial class SdfShadeProgram {
                 emitted[index] = true;
                 foreach (var operand in instruction.Operands.Select(selector: a => a.Index).Distinct()) {
                     if (first) { remaining[operand]--; }
-                    if (remaining[operand] <= 0) { Release(index: operand); }
+                    if (!Wanted(index: operand)) { Release(index: operand); }
                 }
                 var slot = ((slots[index] >= 0) ? slots[index] : Array.IndexOf(array: owners, value: -1));
 
                 if (slot < 0) {
+                    recompute.Clear();
                     slot = Enumerable.Range(count: MaxRegisters, start: 0).Where(predicate: s => !protectedValues.Contains(item: owners[s]))
-                        .OrderBy(keySelector: s => ((remaining[owners[s]] <= 0) ? 0 : 1))
-                        .ThenBy(keySelector: s => System.Numerics.BitOperations.Log2(value: ((uint)Math.Max(val1: 1, val2: cost[owners[s]]))))
+                        .OrderBy(keySelector: s => (Wanted(index: owners[s]) ? 1 : 0))
+                        .ThenBy(keySelector: s => System.Numerics.BitOperations.Log2(value: (((ulong)Recompute(index: owners[s])) * ((ulong)Math.Max(val1: 1, val2: Owed(index: owners[s]))))))
                         .ThenByDescending(keySelector: s => NextRead(index: owners[s]))
                         .DefaultIfEmpty(defaultValue: -1).First();
                     if (slot < 0) { Fail(code: "PUCK129", message: $"Shade expression needs more than {MaxRegisters} simultaneously held operands."); }
@@ -396,7 +431,8 @@ public sealed partial class SdfShadeProgram {
                 owners[slot] = index; slots[index] = slot; outputSlots[index] = slot;
                 if (allocated.Count >= MaxOps) { Fail(code: "PUCK129", message: "Shade rematerialization exceeds its instruction capacity."); }
                 allocated.Add(item: new(instruction.Op, new(index: slot, type: instruction.Result.Type), operands, instruction.Immediate, (write ? masks[index] : 0u)));
-                if (write && (--remaining[index] <= 0)) { Release(index: index); }
+                if (write) { remaining[index]--; }
+                if (write && !Wanted(index: index)) { Release(index: index); }
                 return slot;
             }
             for (var binding = 0; (binding < bindings.Count); binding++) {

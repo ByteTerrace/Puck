@@ -24,6 +24,7 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 - A palette paint with a `parent` is placed from that shape's middle, in its frame. One with none sits in the frame of the moving part it falls on, so a paint placed in the creation's frame on a rigged creation draws nothing: name the plate it rides.
 - A symmetry plane satisfies `dot(p, normal) = -offset`. For a +Y normal and a plane at y = 0.99, use `offset: -0.99`.
 - A sweep's quadratic curve passes `(a + 2*b + c)/4` at its middle: to sag by d from the endpoint midpoint, move `b` by 2d.
+- A creation's small round or thin features bake no finer than its `finestDetail`, 2 mm when it authors none (`CreationDocument.FinestSpacing`). A palm-sized creation seen at palm scale authors 1 mm, the least, so a rivet or a stalk a few millimetres across contours round; a view too far to resolve the spacing never bakes it.
 
 [Authoring scenes](../../../docs/rendering/sdf/handbook/authoring-scenes.md) and the [`.puck` language reference](../../../docs/reference/dsl.md) hold the document forms.
 

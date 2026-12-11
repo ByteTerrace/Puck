@@ -631,7 +631,7 @@ public static partial class WorldPlacementStamper {
         for (var index = 0; (index < shapes.Count); index++) {
             if ((hidden is not null) && hidden[index]) { continue; }
 
-            var own = WorldShapeDetail.Of(scale: scale, shape: shapes[index]);
+            var own = WorldShapeDetail.Of(finest: document.FinestSpacing(), scale: scale, shape: shapes[index]);
 
             if (own > 0f) { detail = MathF.Min(x: detail, y: own); }
         }
@@ -809,7 +809,7 @@ public static partial class WorldPlacementStamper {
 
                     var box = CreationStampEmitter.ShapeStampBox(document: creation, shapeIndex: shapeIndex, transform: stampTransform);
                     var margin = new Vector3(value: PlacementBoundMargin);
-                    var detail = WorldShapeDetail.Of(scale: scale, shape: shape);
+                    var detail = WorldShapeDetail.Of(finest: creation.FinestSpacing(), scale: scale, shape: shape);
 
                     if (!alone && !union) {
                         _ = builder.BeginBakeUnion();

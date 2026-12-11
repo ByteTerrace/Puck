@@ -20,6 +20,12 @@ Each acceptance is a generation of the publication (`m_generation`); the device 
 
 A probe cache is asked for room, never promised it (`ProbeCache.Request`): the demand stands until the cache's upkeep has published a table that holds it. Count a row that is listed and not accepted through `NoteRefused`, which is what keeps a lockstep drain from certifying a pass that missed one.
 
+## What a lockstep drain owes
+
+A lighting-converged frame drains the volume when work is owed or its drain key moved (`DrainKey`: the geometry, the lighting version, the windows and the layout). A drain lights every probe in an order the windows alone set (`CompareDrainOrder`), so its light is a function of that key and never of the readers. A frame whose cameras alone moved therefore owes no drain while the key stands; the staging only moves the readers' guard. Keep any new cause of a drain in the key, or a riding camera pays a whole volume's relight a tick.
+
+The `[sdf.mesh-gi] done` line's `owed-by` names what took the volume out of its settled state: `lighting`, `geometry`, `windows`, `readers`, `guard`, `publication`, `withdrawal`, `age-budget` or `light-check`. Read it before guessing why a volume keeps relighting.
+
 ## Lighting-switch convergence checks
 
 In a settled test view, hold geometry and camera, change one authored light, and read the relight age and pending work through `world.budget`. Hold a second still after convergence and compare its pixels with the settled starting frame. For a fast-changing light, check the age budget and geometry readiness in the same measurement window. Exposure meters the view image. Test with fixed exposure when isolating changes in irradiance. [Measurement](../../verification/SKILL.md#readings-and-measurement)

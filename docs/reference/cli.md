@@ -2715,7 +2715,11 @@ the camera, where the eye and the point are and the placement nearest the
 obstruction (`scenario 'against-the-wall' tick 612 (t+0): camera 'motion-turn' is
 blocked: the line from the eye (…) to the aim point (…) meets geometry …, nearest
 placement 'avatar-studio' …`), exits 1 and writes no contact sheet for that
-scenario; its stills stay in `raw/` as evidence. The check is built before the
+scenario; its stills stay in `raw/` as evidence. A camera whose program anchors
+on something other than its reference (a placement it rides, an entity, a
+point) stands where that subject is, which body 0's pose does not say: it is
+judged only at the eye the still's `world.view.camera` read names for it, and
+fails only an eye inside geometry. The check is built before the
 World boots, so a world it cannot read refuses the run. The shipped scenarios keep
 the eye offsets of the `motion` layout (profile 5.2 m to her left, front 5.2 m
 ahead, feet 2.2 m to the left, turn 3.8 m west and south of her in world axes) in

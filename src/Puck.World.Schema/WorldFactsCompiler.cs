@@ -674,12 +674,11 @@ public static partial class WorldFactsCompiler {
             }
         }
 
-        if (
-            (slot < 0) ||
-            (bodyState[slot].Kind != ActionStateKind.Counter)
-        ) {
+        // A counter takes the value as it is; a timer takes it as seconds and starts counting down from them
+        // (WorldBody.ApplyRuleState).
+        if (slot < 0) {
             throw new RuleException(
-                detail: $"'{Verb}' state '{effect.State}' names no Counter state.body declares",
+                detail: $"'{Verb}' state '{effect.State}' names no register state.body declares",
                 refusal: WorldRuleRefusal.BodyStateUnwritable,
                 ruleName: ruleName
             );

@@ -1719,6 +1719,10 @@ export type CreationDocument = {
    * The creation's named colours (null = none), each a name and a colour (see CreationColorDocument). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or paint tone written @<name> takes the named colour when the creation is normalized (CreationColors). An attachment's colours replace its base's colours of the same names, so an attachment that carries only colours recolours every surface and paint naming them.
    */
   colors?: (CreationColorDocument | null)[] | null;
+  /**
+   * The finest spacing, in metres at the creation's drawn size, its bake contours a small feature at (null = DefaultFinestDetail): a rounding, a thin plate or a small round shape asks for a spacing its size implies, and bakes no finer than this. A palm-sized creation seen at palm scale authors a finer one so its rivets and stalks contour round; a view too far to resolve the spacing never bakes it. Between MinFinestDetail and MaxFinestDetail.
+   */
+  finestDetail?: number | null;
   [k: string]: unknown;
 };
 
@@ -9272,7 +9276,7 @@ export type WorldEffectScaleVerticalVelocity = {
 };
 
 /**
- * Writes one state.body counter of a world-addressed body: the register a kit's own setState writes, in the arena's participant lane, settled through the register's envelope. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.
+ * Writes one state.body register of a world-addressed body: the register a kit's own setState or startTimer writes, in the arena's participant lane, settled through the register's envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops it. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.
  */
 export type WorldEffectSetBodyState = {
   $type?: "setBodyState";
@@ -9281,7 +9285,7 @@ export type WorldEffectSetBodyState = {
    */
   key: StateChannelRefNonNullable;
   /**
-   * The state.body counter.
+   * The state.body register, a counter or a timer.
    */
   state: string;
   /**

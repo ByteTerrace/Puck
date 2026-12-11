@@ -28,6 +28,8 @@ import "../kits"
 import "../motion"
 import "../camera"
 import "../companion"
+import "../companion-roster"
+import "../menu"
 import "actions"
 
 // The chase camera's offsets on a body `height` metres tall, in its own frame: the look's pivot, the targets it
@@ -204,9 +206,26 @@ let playerSplits = [
 // push one another apart by default, and `"Overlap"` lets them pass through one another. The `suit` register holds the
 // worn form's value, and the `suit` channel's press steps it to the next the avatar owns, its own body counting as one.
 // `chase: false` leaves the seat's camera to the world, which then authors `views.seatRig` itself (a side-on seat's
-// ../side-on.puck `sideOnCamera`); the kits, looks, suits and layouts are the same either way.
-template player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid", chase = true) {
+// ../side-on.puck `sideOnCamera`); the kits, looks, suits and layouts are the same either way. `companions` are the
+// kinds the player's roster offers (../companion-roster.puck; the standard's are ../companions/kinds.puck's
+// `companionKinds`) and `granted` the kinds every character starts with: given them, the player has the menu on its
+// worn screen and the roster, whatever avatar it wears; null, the default, gives it neither.
+template player(
+  avatar,
+  rig = "player-camera",
+  wall = wallFraming(),
+  focus = null,
+  bodyContact = "Solid",
+  chase = true,
+  companions = null,
+  granted = []
+) {
   walkMotion()
+
+  if companions != null {
+    menuPlay(kinds: companions)
+    companionRoster(kinds: companions, granted: granted)
+  }
 
   let worn = wornForm(avatar)
   let unworn = filter(avatar.forms, f => (f.value != avatar.worn))

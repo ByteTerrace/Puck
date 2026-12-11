@@ -456,7 +456,7 @@ public sealed class RowSelectorLawTests {
             actualString: Refusal(definition: Document(suitKind: ActionStateKind.Timer))
         );
         Assert.Contains(
-            expectedSubstring: "'setBodyState' state 'cape' names no Counter state.body declares",
+            expectedSubstring: "'setBodyState' state 'cape' names no register state.body declares",
             actualString: Refusal(definition: Document(rules: [Once(
                 effects: [Write(state: "cape", value: 0m)],
                 name: "cape"

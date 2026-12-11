@@ -803,6 +803,11 @@ public sealed record CreationFlowBendDocument(int Slot, float Height, float Dist
 /// paint tone written <c>@&lt;name&gt;</c> takes the named colour when the creation is normalized
 /// (<see cref="CreationColors"/>). An attachment's colours replace its base's colours of the same names, so an
 /// attachment that carries only colours recolours every surface and paint naming them.</param>
+/// <param name="FinestDetail">The finest spacing, in metres at the creation's drawn size, its bake contours a small
+/// feature at (null = <see cref="DefaultFinestDetail"/>): a rounding, a thin plate or a small round shape asks for a
+/// spacing its size implies, and bakes no finer than this. A palm-sized creation seen at palm scale authors a finer one
+/// so its rivets and stalks contour round; a view too far to resolve the spacing never bakes it. Between
+/// <see cref="MinFinestDetail"/> and <see cref="MaxFinestDetail"/>.</param>
 public sealed record CreationDocument(
     string? Schema,
     DocumentIdentifier? Name,
@@ -829,8 +834,23 @@ public sealed record CreationDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CreationContact? Contact = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? SizeAbout = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PaletteAttachDocument>? PaletteAttach = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationColorDocument>? Colors = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationColorDocument>? Colors = null,
+    [property: DocumentUnit("m")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FinestDetail = null
 ) {
+    /// <summary>The finest spacing a creation's bake contours it at when it authors none, in metres: a body a camera
+    /// comes within arm's reach of resolves its curves at it.</summary>
+    public const float DefaultFinestDetail = 0.002f;
+    /// <summary>The least <see cref="FinestDetail"/> a creation may author, in metres: the mesh ladder's finest cell.</summary>
+    public const float MinFinestDetail = 0.001f;
+    /// <summary>The greatest <see cref="FinestDetail"/> a creation may author, in metres.</summary>
+    public const float MaxFinestDetail = 0.05f;
+
+    /// <summary>Returns the finest spacing the creation's bake contours it at, in metres at its drawn size:
+    /// <see cref="FinestDetail"/>, or <see cref="DefaultFinestDetail"/> when it authors none.</summary>
+    /// <returns>The spacing, within <see cref="MinFinestDetail"/> and <see cref="MaxFinestDetail"/>.</returns>
+    public float FinestSpacing() => Math.Clamp(value: (FinestDetail ?? DefaultFinestDetail), min: MinFinestDetail, max: MaxFinestDetail);
+
     /// <summary>Returns the creation-space point <see cref="SizeBy"/> scales about: <see cref="SizeAbout"/>'s literal
     /// point, or the origin when it names none.</summary>
     /// <returns>The point, in the creation's own units.</returns>

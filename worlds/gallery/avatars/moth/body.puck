@@ -26,7 +26,7 @@ import "head"
 import "../../../standard/rig"
 import "../../../standard/mirror"
 import "../../../standard/worn-screen"
-import "../../companion-roster"
+import "../../../standard/companions/kinds"
 import "contract"
 
 let pilotHeadScale = 0.68
@@ -725,8 +725,8 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight) {
           { color: "#2C5E8C", roughness: 0.35, specular: 0.05, coat: 0.3 }
           { color: "#FF3A2A", emissive: 400, roughness: 0.3 }
           // Her worn screens' glass, lettered with the menu's interface, and their covers.
-          wornScreenGlass("left", rosterKinds, mothBodyScreenShape)
-          wornScreenGlass("right", rosterKinds, mothBodyScreenShape)
+          wornScreenGlass("left", companionKinds, mothBodyScreenShape)
+          wornScreenGlass("right", companionKinds, mothBodyScreenShape)
           { color: "@lavender", roughness: 0.6, specular: 0.05, coat: 0.2 }
         ]
 

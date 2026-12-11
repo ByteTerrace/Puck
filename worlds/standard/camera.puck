@@ -183,8 +183,11 @@ function groupCamera(
 }
 
 // A HUD panel, for a `hud` section's `panels`, showing the camera `camera` in the window's top-right corner beside the
-// player's own view: a riding camera's shot of what it films, say. `id` is the panel's.
-function cameraFeedPanel(id, camera) = {
+// player's own view: a riding camera's shot of what it films, say. `id` is the panel's, and `visible` the predicate it
+// shows under, or null to show always.
+function cameraFeedPanel(id, camera, visible = null) = (visible == null) ? cameraFeedFrame(id, camera) :
+  cameraFeedFrame(id, camera) with { visible: visible }
+function cameraFeedFrame(id, camera) = {
   id: id
   rect { x: 0.74, y: 0.04, width: 0.24, height: 0.24 }
   layer: Over

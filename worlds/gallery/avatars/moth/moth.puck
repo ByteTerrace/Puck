@@ -18,9 +18,6 @@ import "pilot-rig"
 import "body"
 import "suits"
 import "colourways" { mothColourwayChoice }
-import "../../../standard/menu"
-import "../../../standard/companion-roster"
-import "../../companion-roster"
 import "../../../standard/player/player"
 import "../../../standard/inter"
 import "contract"
@@ -30,17 +27,7 @@ import "contract"
 exports {
   reads [pilotHold]
   actions [pilotHold]
-  // The worn screen's raise, which the player's camera focus reads (player.puck's `wornScreenFocus`).
-  bindings [menuRaiseLeft, menuRaiseRight]
 }
-
-// Her menu, shown on a screen worn on her forearm (../../../standard/menu.puck, ../../../standard/worn-screen.puck),
-// and the companions she keeps in the roster (../../companion-roster.puck): every character of the set starts with
-// Mintstitch and Tangerine. The screen mounts on both suits' forearms (the standard power suit's `suitWristMount`) and, slimmer,
-// on her own body's (`mothBodyWristMount`).
-menuPlay(kinds: rosterKinds)
-companionRoster(kinds: rosterKinds, granted: [1, 2])
-rosterCreatures()
 
 // Her unsuited body (body.puck, with her own stride) and the rows her rig and her suits' rigs read (pilot-rig.puck):
 // the gait, mantle and turn-around curves, the followers of her pace, turn, lean and vertical speed, and the blink.

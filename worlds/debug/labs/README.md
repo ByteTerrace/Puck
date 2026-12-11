@@ -462,6 +462,46 @@ that index:
   `world.view.pick` or a presented burst shows it facing its travel, turning
   through a heading change over a few tenths of a second, never snapping; while
   it hovers it keeps the heading it last flew on.
+- **The expression.** Each companion wears its roster kind's creation
+  ([Mintstitch](../../standard/companions/mintstitch.puck) and
+  [Tangerine](../../standard/companions/tangerine.puck), built to
+  [the build specification](../../../docs/game/art/companion-concept-pack/build-spec.md)),
+  and shows its mood in its eye, its pose and its light
+  ([companion-expression.puck](../../standard/companion-expression.puck)).
+  `companion.mood <owner> <mood> <seconds>` cues a mood by its position in
+  `companionMoods` (0 content to 14 focused) and `companion.mood.clear <owner>`
+  drops it; `body.state <body>` reads `companionMood`, and `body.rig <body> lid`
+  the lid's turn. The cameras `companion-portrait` and `companion-portrait-2`
+  ride before each companion's face (`view.override camera companion-portrait`).
+  Windowed, in presented bursts: its wings or flippers beat as it hovers, its
+  eye follows what it attends to and blinks, `lab.swing` startles and scares
+  seat 1's companion, a noticed interest delights it and then holds its
+  curiosity, a lock focuses it and the guided flight makes it determined, and
+  each cued mood lights the regions the build specification names in that
+  mood's tint. A change of mood cross-fades the two moods' light, with no dark
+  frame between them (pause a few ticks after a cue to hold one), and the
+  beat, the blink and the startle move at the display's rate between ticks.
+  `lab.sky.night` shows the light as a glow, and `world.lighting` lists the
+  two lights each companion carries (`companion0-glow`), which trade power
+  and tint through a change (`world.state companionGlowPower0`).
+  `view.override layout companion-portraits` shows both portraits side by
+  side. Mintstitch's antennae lean by mood, trail its acceleration and ring;
+  each mood arrives with a kick (delight springs open, a scare recoils); and
+  the hover beat quickens with a lively mood and with speed.
+  [companion-tests.puck](companion-tests.puck) reads what the simulation
+  decides headless (`puck test worlds/debug/labs/companion-tests.puck --jobs 1
+  --reproduce`): the mood each cue and sense asks for, a cue's lapse, danger's
+  hold, the startle, the blink's rest and the lights' power.
+  [companion-motion.scenarios.json](companion-motion.scenarios.json) is the
+  companions' motion judged on pinned ticks (`puck motion --world
+  worlds/debug/labs/companion.puck --scenarios
+  worlds/debug/labs/companion-motion.scenarios.json`): the hover, the blink,
+  the startle, each of the fifteen moods as it arrives and as it holds, and a
+  dart and a walk beside its owner for each kind, on the `companion-motion`
+  layout (both portraits, seat 1's companion from its side, and the chase).
+  Each scenario's note says what its sheet should show. `lab.feed.off` hides
+  the window's feed of the companion's eye, which otherwise covers a corner
+  of every capture; the scenarios switch it off themselves.
 - **The guided flight.** Windowed on `companion-chase`, both laps play in one
   unbroken shot from behind her companion as it leads her, turning toward each point
   as she nears the last, through the tower's pylons and back over the start,

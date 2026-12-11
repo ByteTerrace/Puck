@@ -11,7 +11,7 @@ public sealed partial class SdfShadeProgram {
     /// <summary>The maximum weighted work across explicit phases. Dispatch overhead and helper loops are work, not instructions.</summary>
     public const uint MaxPhaseWork = ((uint)(MaxWork / 128UL));
     /// <summary>The static register-file capacity per phase.</summary>
-    public const int MaxRegisters = 16;
+    public const int MaxRegisters = 32;
     /// <summary>The maximum number of runtime slots; slots are data, not simultaneously live registers.</summary>
     public const int MaxParameters = 256;
     /// <summary>The maximum per-pixel light walk priced by admission and the dispatch planner.</summary>
