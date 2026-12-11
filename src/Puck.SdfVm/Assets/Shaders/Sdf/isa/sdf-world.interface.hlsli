@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/5fd7c6def85198f168e1b9033352343c33b9495ccbd991ff0a9cfd464b9e270e). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/77e1949d1527dd959e76df5b3f9aefc5db7d363e40ded9657d76d174864690d6). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -367,6 +367,7 @@ struct SdfWorldPass {
 [[vk::binding(174, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t174, space3);
 [[vk::binding(175, 3)]] StructuredBuffer<uint2> sdfReflectionPixels : register(t175, space3);
 [[vk::binding(176, 3)]] RWStructuredBuffer<uint2> sdfReflectionPixelsRW : register(u176, space3);
+[[vk::binding(177, 3)]] RWStructuredBuffer<uint> sdfReflectionTilesRW : register(u177, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfWorldPushedIndex {
