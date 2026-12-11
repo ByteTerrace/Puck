@@ -71,11 +71,54 @@ public sealed class ContinuationSectionLawTests {
         ];
     }
 
+    // A strike writes its serial always and its lanes, clocks and met set only while it holds a strike, so those leaves
+    // are varied against an active strike, as a timed move's are; holding one at all is its own leaf.
+    private static List<(string Path, object? Baseline, object? Mutated)> StrikeVariants() {
+        var strike = new FixedStrike(
+            Name: "jab",
+            Radius: FixedQ4816.One,
+            From: FixedVector3.UnitX,
+            To: FixedVector3.UnitY,
+            Arc: FixedVector3.UnitZ,
+            Yaw: FixedQ4816.One,
+            Curve: BodyMotionCurve.Linear,
+            StartupTicks: 2UL,
+            ActiveTicks: 3UL
+        );
+
+        WorldBodyStrike Active(FixedStrike? held = null, long previous = 1L, long elapsed = 2L, ulong[]? met = null, ulong serial = 1UL) =>
+            new(elapsedTicks: elapsed, met: [.. (met ?? [1UL])], previousTicks: previous, serial: serial, strike: (held ?? strike));
+
+        var active = Active();
+
+        return [
+            (".Serial", default(WorldBodyStrike), new WorldBodyStrike(elapsedTicks: 0L, met: default, previousTicks: 0L, serial: 1UL, strike: null)),
+            (".active", default(WorldBodyStrike), active),
+            (".Serial.active", active, Active(serial: 2UL)),
+            (".Strike.Name", active, Active(held: strike with { Name = "hook" })),
+            (".Strike.Radius", active, Active(held: strike with { Radius = (FixedQ4816.One + FixedQ4816.One) })),
+            (".Strike.From", active, Active(held: strike with { From = FixedVector3.UnitY })),
+            (".Strike.To", active, Active(held: strike with { To = FixedVector3.UnitZ })),
+            (".Strike.Arc", active, Active(held: strike with { Arc = FixedVector3.UnitX })),
+            (".Strike.Yaw", active, Active(held: strike with { Yaw = FixedQ4816.Zero })),
+            (".Strike.Curve", active, Active(held: strike with { Curve = BodyMotionCurve.Smoothstep })),
+            (".Strike.StartupTicks", active, Active(held: strike with { StartupTicks = 4UL })),
+            (".Strike.ActiveTicks", active, Active(held: strike with { ActiveTicks = 5UL })),
+            (".PreviousTicks", active, Active(previous: 0L)),
+            (".ElapsedTicks", active, Active(elapsed: 3L)),
+            (".m_met[0]", active, Active(met: [3UL])),
+            (".m_met.Length", active, Active(met: [1UL, 1UL])),
+        ];
+    }
+
     // Every way a value of the type can differ from its unset value in one leaf: the path to the leaf, the value
     // without the difference and the value with it.
     private static List<(string Path, object? Baseline, object? Mutated)> Variants(Type type) {
         if (type == typeof(WorldTimedBodyMove)) {
             return TimedMoveVariants();
+        }
+        if (type == typeof(WorldBodyStrike)) {
+            return StrikeVariants();
         }
         if (Samples.TryGetValue(key: type, value: out var sample)) {
             return [(string.Empty, sample.Baseline, sample.Mutated)];
