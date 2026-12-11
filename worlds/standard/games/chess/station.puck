@@ -82,17 +82,15 @@ function chessStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
   right
 )
 function chessStationAim(x, z, seat) = boardStationGridAim(chessStationGrid, x, z)
-let chessOnStation = boardStation(
-  {
-    rows: "chess"
-    rules: "chess"
-    chairs [{ place: gameStationPlaces[0], seat: 0, cursor: 11 }, { place: gameStationPlaces[2], seat: 1, cursor: 51 }]
-    step: chessStationStep
-    aim: chessStationAim
-    door: false
-    searched: true
-  }
-)
+let chessOnStation = {
+  rows: "chess"
+  rules: "chess"
+  chairs [{ place: "near", seat: 0, cursor: 11 }, { place: "far", seat: 1, cursor: 51 }]
+  step: chessStationStep
+  aim: chessStationAim
+  door: false
+  searched: true
+}
 
 // The pieces' two sides: ivory with amber trim, charcoal with teal trim, each glowing faintly as the glass's content does.
 let chessStationPieces = [
@@ -573,10 +571,10 @@ template chessStationHolodeck(game) {
   // A sweep binds one family's member and key, so the hover sweeps the pieces a rule a chair rather than the pieces and the
   // chairs together.
   for chair in chessOnStation.chairs {
-    rule $"chess-station-hover-{chair.place.name}" {
+    rule $"chess-station-hover-{chair.place}" {
       when (search(ply) == 0 and
-        chessPickedOf[$member][chair.place.name] >= 0 and
-        chessPieceCellOf[$member][$each] == chessPickedOf[$member][chair.place.name] and
+        chessPickedOf[$member][chair.place] >= 0 and
+        chessPieceCellOf[$member][$each] == chessPickedOf[$member][chair.place] and
         holodeckStands($member, chessLive, chessAt, chessShown, chessSince))
       forEach: chessPieceCodeOf
       mode: Level
@@ -585,7 +583,7 @@ template chessStationHolodeck(game) {
       poseCell(
         key: `placement:$each`,
         topology: chessBoard[$member],
-        expression: chessCursorOf[$member][chair.place.name],
+        expression: chessCursorOf[$member][chair.place],
         offset: [0, chessStationHover, 0]
       )
       holodeckTidy(at: chessAt)

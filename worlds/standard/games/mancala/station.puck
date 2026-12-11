@@ -272,7 +272,6 @@ template mancalaStationWorld(stations, row, game, options) {
 // The cups as the station plays them (../board-station.puck): the near chair sows from pits 0 to 5 and the far chair from
 // 7 to 12, each cursor starting on its row's third pit and stepping along that row alone; a pick on the chair's own row
 // picks the pit under it, on its turn once the cups have settled, and anywhere else on the glass picks nothing.
-let mancalaNames = { rows: "mancala", rules: "mancala" }
 function mancalaStationStep(m, side, cursor, ahead, right) = clamp(
   cursor + right,
   (side == 0) ? 0 : 7,
@@ -283,15 +282,15 @@ function mancalaStationAim(x, z, seat) = (abs(z - mancalaCupZ(7 * seat)) < 0.12 
     ) :
     (12 - toInt(3 - x / mancalaPitch))) :
   -1
-let mancalaOnStation = boardStation(
-  mancalaNames with {
-    chairs [{ place: gameStationPlaces[0], seat: 0, cursor: 2 }, { place: gameStationPlaces[2], seat: 1, cursor: 9 }]
-    step: mancalaStationStep
-    aim: mancalaStationAim
-    door: false
-    strict: true
-  }
-)
+let mancalaOnStation = {
+  rows: "mancala"
+  rules: "mancala"
+  chairs [{ place: "near", seat: 0, cursor: 2 }, { place: "far", seat: 1, cursor: 9 }]
+  step: mancalaStationStep
+  aim: mancalaStationAim
+  door: false
+  strict: true
+}
 function mancalaStationMay(m, chair, seat) = mancalaGlassOf[m].ready and mancalaMoveOf[m].turn == seat
 rule template mancalaStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
   mancalaCursorOf[m][chair] = cell

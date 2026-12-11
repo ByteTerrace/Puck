@@ -2,31 +2,32 @@
 // module holds only its board's geometry, its cell mapping and its own judgement of a pick. A module library over the
 // station and the board door (board-door.puck), as card-station.puck is the card games'.
 //
-// A game is described by a record, `boardStation({ ... })`, which fills each field it leaves out:
+// A game is described by a record, each field after `row` optional:
 //
 //   rows, rules       the prefixes of its rows (`ticTacToe`) and of its rules (`tic-tac-toe`), as board-door.puck names a
 //                     game; its station rows are `<rows>CursorOf`, `<rows>StationStatus` and so on
 //   row               its place in the station's catalog, which its play template sets (`board with { row: row }`)
-//   chairs            the chairs that play it, each `{ place, seat, cursor }`: a place of gameStationPlaces, the seat its
-//                     holder plays in the game's rules (the number a request names its mover by) and the cell its cursor
-//                     starts on
+//   chairs            the chairs that play it (none by default), each `{ place, seat, cursor }`: the name of a place of
+//                     gameStationPlaces, the seat its holder plays in the game's rules (the number a request names its
+//                     mover by) and the cell its cursor starts on
 //   step(m, side, cursor, ahead, right)   the cell a step moves a cursor to from `cursor`, for the chair on side `side`
 //                     at station `m`, `ahead` and `right` each -1, 0 or 1 in the chair's own frame (boardStationGridStep
 //                     for a square grid)
 //   aim(x, z, seat)   the cell under the glass point `x` across and `z` away in the station's frame, for the chair playing
 //                     `seat`, or -1 off the board (boardStationGridAim for a square grid)
-//   stops             whether a step can find no cell (`step` -1), which leaves the cursor where it is
+//   stops             whether a step can find no cell (`step` -1), which leaves the cursor where it is (false)
 //   door              whether the game takes its requests through a board door, so a pick waits until the door is clear
-//   strict            whether a press on the glass off the board picks nothing; otherwise it picks at the cursor
-//   searched          whether a search judges the game's rules, so every station rule holds while it searches
+//                     (true)
+//   strict            whether a press on the glass off the board picks nothing; otherwise it picks at the cursor (false)
+//   searched          whether a search judges the game's rules, so every station rule holds while it searches (false)
 //
 // Each chair's state is a cell of a row a station keyed by the chair's place (`near`, `far`, ...), and every per-chair rule
 // sweeps that row (`forEach: <rows>CursorOf`, `$member` the station and `$each` the chair), so one rule plays every chair
 // of every station and a change at one chair wakes that chair's binding alone. The chair's side is
 // `gameStationSideOf[$each]` and its seat `<rows>SeatAt[$each]`.
 //
-//   let ticTacToeBoard = boardStation({ rows: "ticTacToe", rules: "tic-tac-toe", chairs: [...], step: ..., aim: ... })
-//   boardStationState(board: ticTacToeBoard, count: n, lines: [...])          // state.world
+//   let ticTacToeOnStation = { rows: "ticTacToe", rules: "tic-tac-toe", chairs: [...], step: ..., aim: ... }
+//   boardStationState(board: ticTacToeOnStation, count: n, lines: [...])      // state.world
 //   gameStationFollow(game: board, row: board.row)                             // the table follows the station
 //   boardStationComputers(board: board)  boardStationNew(board: board)
 //   boardStationStep(board: board)  boardStationPick(board: board, picked: ticTacToeStationPicked)
@@ -35,15 +36,6 @@
 import "../game-station-set"
 import "board-door"
 
-let boardStationParts = {
-  chairs []
-  stops: false
-  door: true
-  strict: false
-  searched: false
-}
-function boardStation(board) = boardStationParts with board
-
 // Whether station `m` shows the game.
 function boardStationLive(board, m) = gameStationGame[m] == board.row
 
@@ -51,16 +43,17 @@ function boardStationLive(board, m) = gameStationGame[m] == board.row
 // it has picked up (`picks`, -1 for none), the pick cell its pointer last followed (`pointers`) and the cell its cursor's
 // mark was last put on (`marks`); each chair's seat; and the status line's last code and its lines, one a code.
 template boardStationState(board, count, lines = [], picks = false, pointers = false, marks = false) {
-  let chairs = length(board.chairs)
+  let seated = board.chairs ?? []
+  let chairs = length(seated)
   if chairs > 0 {
     table $"{board.rows}CursorOf"[count] capacity(chairs) {
-      for chair in board.chairs {
-        [chair.place.name] = chair.cursor
+      for chair in seated {
+        [chair.place] = chair.cursor
       }
     }
     table $"{board.rows}SeatAt" capacity(chairs) ruleOwned {
-      for chair in board.chairs {
-        [chair.place.name] = chair.seat
+      for chair in seated {
+        [chair.place] = chair.seat
       }
     }
   }
@@ -70,8 +63,8 @@ template boardStationState(board, count, lines = [], picks = false, pointers = f
   )
   for row in kept {
     table $"{board.rows}{row.name}"[count] capacity(chairs) {
-      for chair in board.chairs {
-        [chair.place.name] = -1
+      for chair in seated {
+        [chair.place] = -1
       }
     }
   }
@@ -87,12 +80,12 @@ template boardStationComputers(board) {
   rule $"{board.rules}-station-computers" {
     when any(
       board.chairs,
-      chair -> $"{board.rows}Computer{chair.seat}"[$member] != 1 - gameStationChairOf[$member][chair.place.name]
+      chair -> $"{board.rows}Computer{chair.seat}"[$member] != 1 - gameStationChairOf[$member][chair.place]
     )
     mode: Level
     forEach: gameStationOf
     for chair in board.chairs {
-      $"{board.rows}Computer{chair.seat}"[$member] = 1 - gameStationChairOf[$member][chair.place.name]
+      $"{board.rows}Computer{chair.seat}"[$member] = 1 - gameStationChairOf[$member][chair.place]
     }
   }
 }
@@ -104,7 +97,7 @@ rule template boardStationAskNew(board, m) {
 }
 template boardStationNew(board, ask = boardStationAskNew) {
   rule $"{board.rules}-station-new" {
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and gameStationFresh($member)
@@ -124,11 +117,11 @@ template boardStationStep(board) {
     local side = gameStationSideOf[$each]
     local cursor = $"{board.rows}CursorOf"[$member][$each]
     local next = step($member, side, cursor, ahead, right)
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and (ahead or right)
-    if board.stops {
+    if (board.stops ?? false) {
       when next >= 0
     }
     mode: Level
@@ -146,7 +139,7 @@ template boardStationPoint(board) {
     local aimed = (
       (pointed >= 0) ? aim(gameStationCellX(pointed), gameStationCellZ(pointed), $"{board.rows}SeatAt"[$each]) : -1
     )
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and pointed != $"{board.rows}PointerOf"[$member][$each]
@@ -175,7 +168,7 @@ template boardStationPick(board, picked, may = boardStationAlways) {
     local seat = $"{board.rows}SeatAt"[$each]
     local aimed = (pointed >= 0) ? aim(px, pz, seat) : -1
     local cell = (aimed >= 0) ? aimed : $"{board.rows}CursorOf"[$member][$each]
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and (gameStationEdgesOf[$member][$each] & gameStationBits.pick) != 0 and may(
@@ -183,10 +176,10 @@ template boardStationPick(board, picked, may = boardStationAlways) {
         $each,
         seat
       )
-    if board.door {
+    if (board.door ?? true) {
       when boardDoorClear(board, $member)
     }
-    if board.strict {
+    if (board.strict ?? false) {
       when pointed < 0 or aimed >= 0
     }
     mode: Edge
@@ -200,13 +193,13 @@ template boardStationPick(board, picked, may = boardStationAlways) {
 template boardStationCancel(board, cancelled, may = boardStationAlways) {
   rule $"{board.rules}-station-cancel" {
     local seat = $"{board.rows}SeatAt"[$each]
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when (boardStationLive(board, $member) and
       (gameStationEdgesOf[$member][$each] & gameStationBits.cancel) != 0 and
       may($member, $each, seat))
-    if board.door {
+    if (board.door ?? true) {
       when boardDoorClear(board, $member)
     }
     mode: Edge
@@ -222,7 +215,7 @@ template boardStationKeep(board, kept) {
     local picked = $"{board.rows}PickedOf"[$member][$each]
     local seat = $"{board.rows}SeatAt"[$each]
     local want = kept($member, $each, seat, picked)
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and picked != want
@@ -267,7 +260,7 @@ template boardStationCursorMarks(board, going, shown = true) {
 template boardStationStatus(board, code) {
   rule $"{board.rules}-station-status" {
     local now = boardStationLive(board, $member) ? code($member) : -1
-    if board.searched {
+    if (board.searched ?? false) {
       when search(ply) == 0
     }
     when $"{board.rows}StationStatus"[$member] != now

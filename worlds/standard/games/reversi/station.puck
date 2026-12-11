@@ -262,7 +262,6 @@ rule template reversiPut(point) {
 // The board as the station plays it (../board-station.puck): black from the near chair and white from the far, each
 // cursor starting beside the opening four and stepping as the step grid does (contexts/tabletop.puck's); a pick on the
 // board picks the square under it, and anywhere else on the glass picks nothing. A search judges the game.
-let reversiNames = { rows: "reversi", rules: "reversi" }
 let reversiStationGrid = { columns: 8, rows: 8, turn: "none" }
 function reversiStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
   reversiStationGrid,
@@ -275,16 +274,16 @@ function reversiStationAim(x, z, seat) = (abs(x) < reversiEdge and abs(z) < reve
   (z + reversiEdge) / reversiPitch
 ) * 8 +
   toInt((x + reversiEdge) / reversiPitch)) : -1
-let reversiOnStation = boardStation(
-  reversiNames with {
-    chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 19 }, { place: gameStationPlaces[2], seat: 2, cursor: 44 }]
-    step: reversiStationStep
-    aim: reversiStationAim
-    door: false
-    strict: true
-    searched: true
-  }
-)
+let reversiOnStation = {
+  rows: "reversi"
+  rules: "reversi"
+  chairs [{ place: "near", seat: 1, cursor: 19 }, { place: "far", seat: 2, cursor: 44 }]
+  step: reversiStationStep
+  aim: reversiStationAim
+  door: false
+  strict: true
+  searched: true
+}
 // A pick moves the cursor to the square, and on the chair's turn with the board settled puts a disc there, or counts a
 // refusal on a square that holds one.
 rule template reversiStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {

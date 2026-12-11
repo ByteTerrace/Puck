@@ -382,18 +382,18 @@ function sternhalmaStationAim(x, z, seat) = sternhalmaStationNearest(
   x - gameStationBoardMid[0],
   z - gameStationBoardMid[1]
 )
-let sternhalmaOnStation = boardStation(
-  sternhalmaNames with {
-    chairs: map(
-      sternhalmaStationSeats,
-      seat => { place: seat.place, seat: seat.side, cursor: sternhalmaPointHoles[seat.side][9] }
-    )
-    step: sternhalmaStationStep
-    aim: sternhalmaStationAim
-    stops: true
-    strict: true
-  }
-)
+let sternhalmaOnStation = {
+  rows: "sternhalma"
+  rules: "sternhalma"
+  chairs: map(
+    sternhalmaStationSeats,
+    seat => { place: seat.place.name, seat: seat.side, cursor: sternhalmaPointHoles[seat.side][9] }
+  )
+  step: sternhalmaStationStep
+  aim: sternhalmaStationAim
+  stops: true
+  strict: true
+}
 
 // What the world holds for the stations' Sternhalma, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's chairs, their selections, their cursors'

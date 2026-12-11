@@ -290,13 +290,13 @@ function sudokuStationStep(m, side, cursor, ahead, right) = boardStationGridStep
   right
 )
 function sudokuStationAim(x, z, seat) = boardStationGridAim(sudokuStationGrid, x, z)
-let sudokuOnStation = boardStation(
-  sudokuNames with {
-    chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 40 }, { place: gameStationPlaces[2], seat: 2, cursor: 40 }]
-    step: sudokuStationStep
-    aim: sudokuStationAim
-  }
-)
+let sudokuOnStation = {
+  rows: "sudoku"
+  rules: "sudoku"
+  chairs [{ place: "near", seat: 1, cursor: 40 }, { place: "far", seat: 2, cursor: 40 }]
+  step: sudokuStationStep
+  aim: sudokuStationAim
+}
 
 // What the world holds for the stations' Sudoku, inside its `state.world` block: the game's tables, one a station
 // (rules.puck), and for the glass each station's chairs and status line (boardStationState), its pencil mode and its

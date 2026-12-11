@@ -343,13 +343,13 @@ function checkersStationStep(m, side, cursor, ahead, right) = boardStationGridSt
   right
 )
 function checkersStationAim(x, z, seat) = boardStationGridAim(checkersStationGrid, x, z)
-let checkersOnStation = boardStation(
-  checkersNames with {
-    chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 19 }, { place: gameStationPlaces[2], seat: 2, cursor: 44 }]
-    step: checkersStationStep
-    aim: checkersStationAim
-  }
-)
+let checkersOnStation = {
+  rows: "checkers"
+  rules: "checkers"
+  chairs [{ place: "near", seat: 1, cursor: 19 }, { place: "far", seat: 2, cursor: 44 }]
+  step: checkersStationStep
+  aim: checkersStationAim
+}
 
 // What the world holds for the stations' checkers, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board

@@ -666,17 +666,14 @@ function backgammonStationAim(x, z, seat) = backgammonStationAimed(
   x - gameStationBoardMid[0],
   z - gameStationBoardMid[1]
 )
-let backgammonOnStation = boardStation(
-  backgammonNames with {
-    chairs: map(
-      backgammonStationSeats,
-      seat => { place: seat.place, seat: seat.side, cursor: (seat.side == 1) ? 7 : 16 }
-    )
-    step: backgammonStationStepped
-    aim: backgammonStationAim
-    strict: true
-  }
-)
+let backgammonOnStation = {
+  rows: "backgammon"
+  rules: "backgammon"
+  chairs [{ place: "near", seat: 1, cursor: 7 }, { place: "far", seat: 2, cursor: 16 }]
+  step: backgammonStationStepped
+  aim: backgammonStationAim
+  strict: true
+}
 
 // What the world holds for the stations' backgammon, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's chairs, their selections and its status

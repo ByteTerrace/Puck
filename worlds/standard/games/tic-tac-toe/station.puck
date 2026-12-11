@@ -242,13 +242,13 @@ function ticTacToeStationStep(m, side, cursor, ahead, right) = boardStationGridS
   right
 )
 function ticTacToeStationAim(x, z, seat) = boardStationGridAim(ticTacToeStationGrid, x, z)
-let ticTacToeOnStation = boardStation(
-  ticTacToeNames with {
-    chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 4 }, { place: gameStationPlaces[2], seat: 2, cursor: 4 }]
-    step: ticTacToeStationStep
-    aim: ticTacToeStationAim
-  }
-)
+let ticTacToeOnStation = {
+  rows: "ticTacToe"
+  rules: "tic-tac-toe"
+  chairs [{ place: "near", seat: 1, cursor: 4 }, { place: "far", seat: 2, cursor: 4 }]
+  step: ticTacToeStationStep
+  aim: ticTacToeStationAim
+}
 
 // What the world holds for the stations' tic-tac-toe, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's chairs and status line

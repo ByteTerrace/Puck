@@ -581,15 +581,12 @@ function hiddenRanksStationStep(m, side, cursor, ahead, right) = let stepped = s
 ) in
 (((side == 0) ? (stepped < 10) : (stepped >= 100)) ? ((hiddenRanksPhase[m] == 0) ? ((side == 0) ? (100 + stepped) :
   stepped) : (cursor % 100)) : ((side == 0) ? (stepped - 10) : stepped))
-let hiddenRanksOnStation = boardStation(
-  hiddenRanksNames with {
-    chairs: map(
-      hiddenRanksStationSeats,
-      seat => { place: seat.place, seat: seat.side, cursor: (seat.side == 1) ? 34 : 65 }
-    )
-    step: hiddenRanksStationStep
-  }
-)
+let hiddenRanksOnStation = {
+  rows: "hiddenRanks"
+  rules: "hidden-ranks"
+  chairs [{ place: "near", seat: 1, cursor: 34 }, { place: "far", seat: 2, cursor: 65 }]
+  step: hiddenRanksStationStep
+}
 // Which button of the line a cursor of 100 plus a column stands on for side `side`: SHUFFLE at the player's left (the
 // near player's high columns, the far player's low), READY at their right.
 function hiddenRanksStationShuffles(side, column) = (side == 1) ? (column >= 5) : (column < 5)

@@ -310,16 +310,13 @@ function goStationAim(x, z, seat) = let across = ((goStationLeft - x) / goStatio
 let along = ((z - goStationNear) / goStationSpacing) + 0.5 in
 ((across >= 0 and across < goStationSize and along >= 0 and along < goStationSize) ? ((goStationSize * toInt(along)) +
   toInt(across)) : -1)
-let goOnStation = boardStation(
-  goNames with {
-    chairs [
-      { place: gameStationPlaces[0], seat: 1, cursor: 180 }
-      { place: gameStationPlaces[2], seat: 2, cursor: 180 }
-    ]
-    step: goStationStep
-    aim: goStationAim
-  }
-)
+let goOnStation = {
+  rows: "go"
+  rules: "go"
+  chairs [{ place: "near", seat: 1, cursor: 180 }, { place: "far", seat: 2, cursor: 180 }]
+  step: goStationStep
+  aim: goStationAim
+}
 
 // What the world holds for the stations' Go, inside its `state.world` block: the game's tables, one a station, none
 // playing until its station shows the game (rules.puck); each station's chairs, their cursors' marks and its status line
