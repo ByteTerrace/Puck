@@ -70,8 +70,8 @@ public static partial class SdfWorldPackage {
     /// an occluder left it no share; <c>behind-surface</c> met only what lies behind its own surface's plane;
     /// <c>open-sky</c> passed in front of everything and answered the open sky; <c>march-missed</c> passed to its end
     /// meeting nothing it could answer, or gave up behind an occluder; <c>march-exhausted</c> ran out of reads first; and
-    /// <c>unmarched</c> had no segment on the screen to march. The last row, <c>re-aimed</c>, is the pass's last step's: a
-    /// pixel it answered counts as a texel, and each read of the history where a cell's ray re-aimed along the pixel's own
+    /// <c>unmarched</c> had no segment on the screen to march. The last row, <c>re-aimed</c>, is the pass's answering kernel's:
+    /// a pixel it answered counts as a texel, and each read of the history where a cell's ray re-aimed along the pixel's own
     /// mirror ray lands as a step. <c>SdfIsaHlsl</c> generates each row's index as
     /// <c>SDF_REFLECT_OUTCOME_&lt;LABEL&gt;</c>.</summary>
     public static IReadOnlyList<string> ReflectionOutcomes { get; } = [
