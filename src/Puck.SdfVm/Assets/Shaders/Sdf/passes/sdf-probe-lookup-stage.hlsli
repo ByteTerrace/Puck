@@ -412,7 +412,7 @@ void sdfProbeMissAppend(bool missed, uint entry) {
 }
 
 #if defined(SDF_PROBE_GATHERS_PASS)
-// The gathers kernel: SDF_VIEWS_PROBE_GATHER_GROUPS groups whose lanes stride the view's misses, a job a lane, each
+// The gathers kernel: sdfViewsProbeGatherGroups() groups whose lanes stride the view's misses, a job a lane, each
 // gathered (sdfMeshProbesAtComplete), kept in the history where it is a representative's, and resolved into its slot. It
 // holds no group state, so its lanes run apart and its registers are the gather's alone.
 [numthreads(SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE, 1, 1)]
@@ -429,7 +429,7 @@ void CSMain(uint3 groupId : SV_GroupID, uint groupLane : SV_GroupIndex) {
     uint capacity = sdfViewsProbeMissCapacity();
     // At most the capacity, so each lane's loop ends within capacity / stride visits.
     uint count = min(SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbeMissWord(), SdfGlassSiteProbePoolCount), capacity);
-    uint stride = (SDF_VIEWS_PROBE_GATHER_GROUPS * SdfProbeGroupCells);
+    uint stride = (sdfViewsProbeGatherGroups() * SdfProbeGroupCells);
 
     [loop] for (uint at = ((groupId.x * SdfProbeGroupCells) + groupLane); (at < count); at += stride) {
         uint extras;

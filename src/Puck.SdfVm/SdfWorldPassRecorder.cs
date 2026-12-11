@@ -977,11 +977,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // entries the lookup left to it.
     private void RecordProbeGathers(nint commandBuffer, in RenderGraphPackageRecording recording, IGpuRecorder recorder, SdfWorldTables tables) {
         var pipeline = tables.Pipeline(kernel: ((m_part == SdfWorldPackage.Parts.GlassProbes) ? SdfKernel.GlassProbeGathers : SdfKernel.ViewsProbeGathers));
+        var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeRecordsWritten)].Buffer!;
 
-        recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeRecordsWritten)].Buffer!.BufferHandle);
+        recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle);
         recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeHistoryWritten)].Buffer!.BufferHandle);
         BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: SdfWorldPackage.ViewsProbeGatherGroups, groupCountY: 1, groupCountZ: 1);
+        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: SdfWorldPackage.ViewsProbeGatherGroupsOf(recordsWords: (records.SizeBytes / sizeof(uint))), groupCountY: 1, groupCountZ: 1);
     }
     private void RecordMesh(in RenderGraphPackageRecording recording, SdfWorldTables tables, in SdfMeshCull cull, in SdfMeshDetail detail, bool occlude) {
         var count = tables.MeshDrawCount;

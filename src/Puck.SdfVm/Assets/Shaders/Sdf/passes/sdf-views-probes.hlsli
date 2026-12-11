@@ -189,7 +189,12 @@ uint sdfViewsProbeMissWord() {
     return ((((SDF_VIEWS_PROBE_RECORD_WORDS + SDF_VIEWS_PROBE_POOL_WORDS) + (SDF_VIEWS_PROBE_RATE * SDF_VIEWS_PROBE_RATE))) * sdfViewsProbePlane());
 }
 uint sdfViewsProbeMissCapacity() {
-    return ((SDF_VIEWS_PROBE_MISS_WORDS * sdfViewsProbePlane()) - 1u);
+    return (max((SDF_VIEWS_PROBE_MISS_WORDS * sdfViewsProbePlane()), 1u) - 1u);
+}
+// The groups the recorder dispatches the gathers kernel with, whose lanes stride the misses: as many as the capacity
+// needs, at most SDF_VIEWS_PROBE_GATHER_GROUPS. KEEP IN SYNC with SdfWorldPackage.ViewsProbeGatherGroupsOf.
+uint sdfViewsProbeGatherGroups() {
+    return clamp(((sdfViewsProbeMissCapacity() + (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE) - 1u) / (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)), 1u, SDF_VIEWS_PROBE_GATHER_GROUPS);
 }
 // The lower cell on each axis of the four a pixel blends, which is one before the first cell for the first pixels of an
 // axis, and in `fraction` the pixel's share of the cell after it: the bilinear shares of cells whose centres lie a cell
