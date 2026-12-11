@@ -269,10 +269,11 @@ public sealed class RuleRefusalLawTests {
         [RuleRefusal.ReadsPastAudience] = static () => Compile(
             context: VectorFixture.Context(hidden: "score"),
             rule: RulesFixture.Rule(
-                effects: [new ActionEffect.AddState(
+                gate: new ActionPredicate.CompareState(
+                    Comparison: ExpressionOp.Equal,
                     State: "score",
-                    Value: 1m
-                )],
+                    Value: 0m
+                ),
                 name: "peeks"
             ) with { Audience = "seats" }
         ),

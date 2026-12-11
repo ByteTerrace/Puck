@@ -77,7 +77,13 @@ public static partial class ExpressionSpelling {
         _ => ExpressionOp.Sum,
     };
 
-    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null, string? LetPrefix = null);
+    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null, string? LetPrefix = null,
+        FunctionPrinter? Functions = null);
+
+    internal sealed class FunctionPrinter {
+        internal readonly Dictionary<Subprogram, SharedFunction> Definitions = new(ReferenceEqualityComparer.Instance);
+        internal readonly HashSet<Subprogram> Active = new(ReferenceEqualityComparer.Instance);
+    }
 
     private static bool IsReduceSugar(string name) => (name is "count" or "sum" or "max" or "min");
     // A channel argument prints bare when the lexer reads it back as one word or one number.
@@ -332,6 +338,8 @@ public static partial class ExpressionSpelling {
         switch (instruction) {
             case { Payload: InstructionPayload.LetRead read } when read.Index >= 0:
                 return new BoundLetRead(read.Index);
+            case { Payload: InstructionPayload.Call { Bindings: { } } call }:
+                return LowerCall(call, subprograms, context);
             case { Payload: InstructionPayload.Let let } when let.Index >= 0 &&
                     (uint)let.Value < (uint)subprograms.Count && (uint)let.Body < (uint)subprograms.Count &&
                     let.Value < let.Body:
@@ -481,6 +489,33 @@ public static partial class ExpressionSpelling {
             );
         }
         return null;
+    }
+
+    private static BoundCall? LowerCall(InstructionPayload.Call call, IReadOnlyList<Subprogram> subprograms, PrintContext context) {
+        var bindings = call.Bindings!;
+        if (context.Functions is not { } functions || (uint)call.Subprogram >= (uint)subprograms.Count ||
+            bindings.Count == 0 || subprograms[call.Subprogram] is not { Arity: 0 } declaration || !IsBinderName(declaration.Name)) {
+            return null;
+        }
+        if (!functions.Definitions.TryGetValue(declaration, out var function)) {
+            if (!functions.Active.Add(declaration)) { return null; }
+            var body = LowerBody(declaration, context with { Binder = null }, subprograms);
+            functions.Active.Remove(declaration);
+            if (body is null) { return null; }
+            function = new(declaration.Name, [.. bindings.Select(static binding => new BoundLetRead(binding.Index))], body);
+            functions.Definitions.Add(declaration, function);
+        }
+        var arguments = new SyntaxNode[bindings.Count];
+        for (var index = 0; index < arguments.Length; index++) {
+            var binding = bindings[index];
+            if (binding.Index < 0 || index >= function.Parameters.Count || function.Parameters[index].Index != binding.Index ||
+                (uint)binding.Initializer >= (uint)subprograms.Count ||
+                LowerBody(subprograms[binding.Initializer], context, subprograms.Take(binding.Initializer).ToArray()) is not { } argument) {
+                return null;
+            }
+            arguments[index] = argument;
+        }
+        return new(function, arguments);
     }
     // A fold body is a whole program of its own, so it lowers through the same walk against a fresh stack.
     private static SyntaxNode? LowerBody(Subprogram body, PrintContext context, IReadOnlyList<Subprogram> subprograms) {
@@ -1074,13 +1109,13 @@ public static partial class ExpressionSpelling {
             return false;
         }
     }
-    /// <summary>Renders a program in the infix spelling <see cref="TryParse(string?, out ExpressionProgram, out string)"/> reads back to the same program, with
-    /// only the parentheses precedence requires.</summary>
+    /// <summary>Renders a program in infix spelling with the parentheses its precedence requires.
+    /// Authored lexical functions use the same source spelling as <see cref="TryPrintSource(ExpressionProgram, out string)"/>.</summary>
     /// <param name="program">The program.</param>
     /// <param name="text">The spelling, when the program is well-formed.</param>
     /// <returns><see langword="false"/> when the program underflows, leaves more than one value, or carries an
-    /// instruction the infix grammar does not spell — a <see cref="ExpressionOp.Call"/> into a shared subprogram,
-    /// which only the IR form spells.</returns>
+    /// instruction the infix grammar does not spell, such as a stack-operand <see cref="ExpressionOp.Call"/>.
+    /// An authored function prints as a local lambda and its invocations.</returns>
     public static bool TryPrint(ExpressionProgram program, out string text) =>
         TryPrint(
             parentLevel: 0,
@@ -1102,8 +1137,9 @@ public static partial class ExpressionSpelling {
     private static bool TryPrint(ExpressionProgram program, int parentLevel, out string text, PrintContext context = default) {
         ArgumentNullException.ThrowIfNull(program);
 
+        context = context with { Functions = HasCall(program.Instructions) || program.Subprograms.Any(static body => HasCall(body.Instructions)) ? new() : null };
         if (context.LetPrefix is null && (HasLet(program.Instructions) ||
-            program.Subprograms.Any(static body => HasLet(body.Instructions)))) {
+            program.Subprograms.Any(static body => HasLet(body.Instructions)) || context.Functions is not null)) {
             var prefix = LetNamePrefix;
             while (NamesStartWith(program, prefix) ||
                 context.Binder?.StartsWith(prefix, StringComparison.Ordinal) == true ||
@@ -1134,14 +1170,33 @@ public static partial class ExpressionSpelling {
         }
         var builder = new StringBuilder();
 
+        var definitions = context.Functions?.Definitions;
+        var declaresFunctions = definitions is { Count: > 0 };
+        if (declaresFunctions) {
+            if (parentLevel != 0) { builder.Append('('); }
+            foreach (var function in definitions!.Values) {
+                builder.Append("let ").Append(function.Name).Append(" = (");
+                for (var index = 0; index < function.Parameters.Count; index++) {
+                    if (index > 0) { builder.Append(", "); }
+                    builder.Append(function.Parameters[index].PrintedName(context));
+                }
+                builder.Append(") => ");
+                function.Body.Print(builder, 0, false, context);
+                builder.Append(" in ");
+            }
+        }
         stack.Pop().Print(
             into: builder,
-            parentLevel: parentLevel,
+            parentLevel: declaresFunctions ? 0 : parentLevel,
             rightOperand: false,
             context: context
         );
+        if (declaresFunctions && parentLevel != 0) { builder.Append(')'); }
         text = builder.ToString();
         return true;
+
+        static bool HasCall(IReadOnlyList<Instruction> instructions) =>
+            instructions.Any(static instruction => instruction?.Payload is InstructionPayload.Call { Bindings: not null });
 
         static bool HasLet(IReadOnlyList<Instruction> instructions) =>
             instructions.Any(static instruction => instruction?.Operation == ExpressionOp.Let);
@@ -1184,6 +1239,7 @@ public static partial class ExpressionSpelling {
     // Collects the subprograms a fold body emits into, so one parse yields the whole program.
     internal sealed class ProgramBuilder {
         public List<Subprogram> Subprograms { get; } = [];
+        public Dictionary<SharedFunction, int> Functions { get; } = new(ReferenceEqualityComparer.Instance);
 
         public int Add(string name, int arity, List<Instruction> instructions) {
             Subprograms.Add(item: new Subprogram(
@@ -1192,6 +1248,43 @@ public static partial class ExpressionSpelling {
                 Name: name
             ));
             return (Subprograms.Count - 1);
+        }
+    }
+
+    /// <summary>A rule function's bound declaration, held by all calls of it in the operand.</summary>
+    /// <param name="Name">The function's authored name.</param>
+    /// <param name="Parameters">The lexical identities its body reads.</param>
+    /// <param name="Body">The body in the declaring scope.</param>
+    public sealed record SharedFunction(string Name, IReadOnlyList<BoundLetRead> Parameters, SyntaxNode Body);
+
+    /// <summary>A call of a rule function with lazy initializers from the calling scope.</summary>
+    /// <param name="Function">The shared declaration.</param>
+    /// <param name="Arguments">The argument initializers in parameter order.</param>
+    public sealed record BoundCall(SharedFunction Function, IReadOnlyList<SyntaxNode> Arguments) : SyntaxNode {
+        internal override int Level => PrimaryLevel;
+
+        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+            if (!builder.Functions.TryGetValue(Function, out var body)) {
+                var instructions = new List<Instruction>();
+                Function.Body.Emit(instructions, builder);
+                builder.Functions.Add(Function, body = builder.Add(Function.Name, 0, instructions));
+            }
+            var bindings = new CallBinding[Arguments.Count];
+            for (var index = 0; index < bindings.Length; index++) {
+                var instructions = new List<Instruction>();
+                Arguments[index].Emit(instructions, builder);
+                bindings[index] = new(Function.Parameters[index].Index, builder.Add(string.Empty, 0, instructions));
+            }
+            into.Add(new Instruction(ExpressionOp.Call, new InstructionPayload.Call(body, bindings)));
+        }
+
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
+            into.Append(Function.Name).Append('(');
+            for (var index = 0; index < Arguments.Count; index++) {
+                if (index > 0) { into.Append(", "); }
+                Arguments[index].Print(into, 0, false, context);
+            }
+            into.Append(')');
         }
     }
 

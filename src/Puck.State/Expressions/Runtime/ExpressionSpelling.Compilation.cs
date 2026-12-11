@@ -72,10 +72,27 @@ public static partial class ExpressionSpelling {
 
     private static SyntaxNode NumberBindings(SyntaxNode syntax) {
         Dictionary<BoundLetRead, int>? active = null;
+        Dictionary<SharedFunction, SharedFunction>? functions = null;
         var next = 0;
         return Number(syntax);
 
         SyntaxNode Number(SyntaxNode node) {
+            if (node is BoundCall call) {
+                functions ??= new(ReferenceEqualityComparer.Instance);
+                if (!functions.TryGetValue(call.Function, out var function)) {
+                    var parameters = new BoundLetRead[call.Function.Parameters.Count];
+                    active ??= new(ReferenceEqualityComparer.Instance);
+                    for (var index = 0; index < parameters.Length; index++) {
+                        var parameter = call.Function.Parameters[index];
+                        active.Add(parameter, next);
+                        parameters[index] = parameter with { Index = next++ };
+                    }
+                    var body = ResolveSyntax(Number(call.Function.Body), binder: null);
+                    foreach (var parameter in call.Function.Parameters) { active.Remove(parameter); }
+                    functions.Add(call.Function, function = call.Function with { Parameters = parameters, Body = body });
+                }
+                return call with { Function = function, Arguments = [.. call.Arguments.Select(Number)] };
+            }
             if (node is BoundLet let) {
                 var index = next++;
                 var value = Number(let.Value);
@@ -237,7 +254,7 @@ public static partial class ExpressionSpelling {
 
     private static string FamilySelection(SourceName name, SyntaxNode index) => $"{name.Name}[{PrintSyntax(index, static _ => throw new SyntaxException("an unresolved atom cannot select a family member"))}]";
 
-    private static bool ContainsLexicalSyntax(SyntaxNode node) => SourceAny(match: static current => (current is BoundLetRead or BoundLet), node: node);
+    private static bool ContainsLexicalSyntax(SyntaxNode node) => SourceAny(match: static current => (current is BoundLetRead or BoundLet or BoundCall), node: node);
 
     private static SyntaxNode ResolveSyntaxCall(SourceCall call, string? binder) {
         var name = ExpressionVocabulary.Canonical(call.Name);

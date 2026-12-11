@@ -53,8 +53,8 @@ public static class WorldChannelNodes {
     /// <returns>The node.</returns>
     public static JsonNode Node(string spelling) => StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: spelling));
     /// <summary>Rewrites every <see cref="StateChannelRef"/> member that holds a reserved call node into its colon
-    /// spelling, in place: the form a decompile prints from and a name rewrite reads. Typed pool fields stay
-    /// structural.</summary>
+    /// spelling, in place, when the colon reader can reconstruct it. Typed pool fields and channels whose
+    /// expressions require source syntax stay structural.</summary>
     /// <param name="document">The document, or a subtree of one.</param>
     /// <param name="type">The model type <paramref name="document"/> holds.</param>
     /// <exception cref="ArgumentNullException"><paramref name="type"/> is <see langword="null"/>.</exception>
@@ -73,11 +73,17 @@ public static class WorldChannelNodes {
                 ) {
                     var reference = StateChannelRefJsonConverter.FromNode(node: value);
 
-                    if (reference.Call is not null) {
+                    if (reference.Call is { } call && call.Arguments.All(CanRaise)) {
                         holder[propertyName: jsonName] = reference.Spelling;
                     }
                 }
             }
         );
     }
+
+    private static bool CanRaise(ChannelArgument argument) => argument switch {
+        ChannelArgument.Expression expression => ExpressionSpelling.TryParse(expression.Spelling, out _, out _),
+        ChannelArgument.Zone zone => ExpressionSpelling.TryParse(ExpressionSpelling.Print(zone.Program), out _, out _),
+        _ => true,
+    };
 }

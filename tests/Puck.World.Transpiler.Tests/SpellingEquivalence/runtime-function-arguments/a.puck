@@ -1,0 +1,35 @@
+// A shared call reads an argument on demand and carries its value, absence or fault.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    slot on = 1
+    slot off = 0
+    slot value = 3
+    slot zero = 0
+    slot selector = 2
+    table source[1] { item = 5 }
+    slot finite = 0
+    slot closed = 0
+  }
+}
+
+function evaluate(flag, input, unused) = flag ? (input + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18 + 19 + 20 + 21 + 22 + 23 + 24 + 25 + 26 + 27 + 28 + 29 + 30 + 31 + 32 + 33 + 34 + 35 + 36) : 9
+
+rule "value" {
+  local answer = evaluate(on, value * 3, 1 / zero)
+  finite = answer
+}
+rule "unread-branch" {
+  local answer = evaluate(off, 1 / zero, 1 / zero)
+  closed = answer
+}
+rule "absent-argument" {
+  local answer = evaluate(on, source[selector].item, 1 / zero)
+  closed = answer
+}
+rule "faulted-argument" {
+  local answer = evaluate(on, 1 / zero, value)
+  closed = answer
+}

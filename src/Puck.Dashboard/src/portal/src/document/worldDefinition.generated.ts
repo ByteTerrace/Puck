@@ -2118,11 +2118,11 @@ export type ExpressionProgram = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable32[];
+  instructions: ShapeNonNullable33[];
   /**
    * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable33[];
+  subprograms?: ShapeNonNullable34[];
   [k: string]: unknown;
 };
 
@@ -2133,11 +2133,11 @@ export type ExpressionProgramNonNullable = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable42[];
+  instructions: ShapeNonNullable43[];
   /**
    * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable43[];
+  subprograms?: ShapeNonNullable44[];
   [k: string]: unknown;
 };
 
@@ -2148,11 +2148,11 @@ export type ExpressionProgramNonNullable2 = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable52[];
+  instructions: ShapeNonNullable53[];
   /**
    * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable53[];
+  subprograms?: ShapeNonNullable54[];
   [k: string]: unknown;
 };
 
@@ -4995,24 +4995,22 @@ export type ShapeNonNullable15 = {
 };
 
 export type ShapeNonNullable16 = {
-  op: "Call";
-  subprogram: number;
+  index: number;
+  initializer: number;
 };
 
 export type ShapeNonNullable17 = {
+  op: "Call";
+  subprogram: number;
+  bindings?: ShapeNonNullable16[];
+};
+
+export type ShapeNonNullable18 = {
   op: "Constant";
   value: number;
 };
 
-export type ShapeNonNullable18 = "All" | "Any" | "Count" | "Sum" | "ArgMinimum" | "ArgMaximum";
-
-export type ShapeNonNullable19 = {
-  op: ShapeNonNullable18;
-  family: string;
-  binder: string;
-  subprogram: number;
-  perTick?: number;
-};
+export type ShapeNonNullable19 = "All" | "Any" | "Count" | "Sum" | "ArgMinimum" | "ArgMaximum";
 
 export type ShapeNonNullable2 = {
   at: number;
@@ -5021,52 +5019,54 @@ export type ShapeNonNullable2 = {
 };
 
 export type ShapeNonNullable20 = {
-  zone: unknown;
+  op: ShapeNonNullable19;
+  family: string;
+  binder: string;
+  subprogram: number;
+  perTick?: number;
 };
 
 export type ShapeNonNullable21 = {
+  zone: unknown;
+};
+
+export type ShapeNonNullable22 = {
   expression: unknown;
 };
 
-export type ShapeNonNullable22 = string | number | ShapeNonNullable20 | ShapeNonNullable21;
-
-export type ShapeNonNullable23 = {
-  channel: string;
-  arguments?: ShapeNonNullable22[];
-};
+export type ShapeNonNullable23 = string | number | ShapeNonNullable21 | ShapeNonNullable22;
 
 export type ShapeNonNullable24 = {
+  channel: string;
+  arguments?: ShapeNonNullable23[];
+};
+
+export type ShapeNonNullable25 = {
   binding: string;
   field: string;
 };
 
-export type ShapeNonNullable25 = {
+export type ShapeNonNullable26 = {
   pool: string;
   slot: number;
   field: string;
 };
 
-export type ShapeNonNullable26 = {
+export type ShapeNonNullable27 = {
   op: "Operand";
   name: StateChannelRef;
   key?: StateChannelRef;
 };
 
-export type ShapeNonNullable27 = {
+export type ShapeNonNullable28 = {
   $type: "cell";
   name: StateChannelRef;
   key?: StateChannelRef;
 };
 
-export type ShapeNonNullable28 = {
+export type ShapeNonNullable29 = {
   $type: "literal";
   value: string;
-};
-
-export type ShapeNonNullable29 = {
-  $type: "embed";
-  text: string;
-  space?: string;
 };
 
 export type ShapeNonNullable3 = {
@@ -5074,45 +5074,45 @@ export type ShapeNonNullable3 = {
   keys: ShapeNonNullable2[];
 };
 
-export type ShapeNonNullable30 = ShapeNonNullable27 | ShapeNonNullable28 | ShapeNonNullable29 | null;
+export type ShapeNonNullable30 = {
+  $type: "embed";
+  text: string;
+  space?: string;
+};
 
-export type ShapeNonNullable31 = {
+export type ShapeNonNullable31 = ShapeNonNullable28 | ShapeNonNullable29 | ShapeNonNullable30 | null;
+
+export type ShapeNonNullable32 = {
   op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable30;
-  right: ShapeNonNullable30;
+  left: ShapeNonNullable31;
+  right: ShapeNonNullable31;
 };
 
-export type ShapeNonNullable32 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable26 | ShapeNonNullable31 | null;
-
-export type ShapeNonNullable33 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable32[];
-};
+export type ShapeNonNullable33 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable18 | ShapeNonNullable20 | ShapeNonNullable27 | ShapeNonNullable32 | null;
 
 export type ShapeNonNullable34 = {
-  zone: ExpressionProgram;
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable33[];
 };
 
 export type ShapeNonNullable35 = {
+  zone: ExpressionProgram;
+};
+
+export type ShapeNonNullable36 = {
   expression: ExpressionProgram;
 };
 
-export type ShapeNonNullable36 = string | number | ShapeNonNullable34 | ShapeNonNullable35;
-
-export type ShapeNonNullable37 = {
-  channel: string;
-  arguments?: ShapeNonNullable36[];
-};
+export type ShapeNonNullable37 = string | number | ShapeNonNullable35 | ShapeNonNullable36;
 
 export type ShapeNonNullable38 = {
-  op: "Operand";
-  name: unknown;
-  key?: unknown;
+  channel: string;
+  arguments?: ShapeNonNullable37[];
 };
 
 export type ShapeNonNullable39 = {
-  $type: "cell";
+  op: "Operand";
   name: unknown;
   key?: unknown;
 };
@@ -5125,45 +5125,45 @@ export type ShapeNonNullable4 = {
   ease?: "Linear" | "Smooth" | "Step";
 };
 
-export type ShapeNonNullable40 = ShapeNonNullable39 | ShapeNonNullable28 | ShapeNonNullable29 | null;
+export type ShapeNonNullable40 = {
+  $type: "cell";
+  name: unknown;
+  key?: unknown;
+};
 
-export type ShapeNonNullable41 = {
+export type ShapeNonNullable41 = ShapeNonNullable40 | ShapeNonNullable29 | ShapeNonNullable30 | null;
+
+export type ShapeNonNullable42 = {
   op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable40;
-  right: ShapeNonNullable40;
+  left: ShapeNonNullable41;
+  right: ShapeNonNullable41;
 };
 
-export type ShapeNonNullable42 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable38 | ShapeNonNullable41 | null;
-
-export type ShapeNonNullable43 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable42[];
-};
+export type ShapeNonNullable43 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable18 | ShapeNonNullable20 | ShapeNonNullable39 | ShapeNonNullable42 | null;
 
 export type ShapeNonNullable44 = {
-  zone: ExpressionProgramNonNullable;
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable43[];
 };
 
 export type ShapeNonNullable45 = {
+  zone: ExpressionProgramNonNullable;
+};
+
+export type ShapeNonNullable46 = {
   expression: ExpressionProgramNonNullable;
 };
 
-export type ShapeNonNullable46 = string | number | ShapeNonNullable44 | ShapeNonNullable45;
-
-export type ShapeNonNullable47 = {
-  channel: string;
-  arguments?: ShapeNonNullable46[];
-};
+export type ShapeNonNullable47 = string | number | ShapeNonNullable45 | ShapeNonNullable46;
 
 export type ShapeNonNullable48 = {
-  op: "Operand";
-  name: StateChannelRefNonNullable2;
-  key?: StateChannelRefNonNullable2;
+  channel: string;
+  arguments?: ShapeNonNullable47[];
 };
 
 export type ShapeNonNullable49 = {
-  $type: "cell";
+  op: "Operand";
   name: StateChannelRefNonNullable2;
   key?: StateChannelRefNonNullable2;
 };
@@ -5173,25 +5173,31 @@ export type ShapeNonNullable5 = {
   keys: ShapeNonNullable4[];
 };
 
-export type ShapeNonNullable50 = ShapeNonNullable49 | ShapeNonNullable28 | ShapeNonNullable29 | null;
-
-export type ShapeNonNullable51 = {
-  op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable50;
-  right: ShapeNonNullable50;
+export type ShapeNonNullable50 = {
+  $type: "cell";
+  name: StateChannelRefNonNullable2;
+  key?: StateChannelRefNonNullable2;
 };
 
-export type ShapeNonNullable52 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable48 | ShapeNonNullable51 | null;
+export type ShapeNonNullable51 = ShapeNonNullable50 | ShapeNonNullable29 | ShapeNonNullable30 | null;
 
-export type ShapeNonNullable53 = {
+export type ShapeNonNullable52 = {
+  op: "Dot" | "Similarity" | "Identical";
+  left: ShapeNonNullable51;
+  right: ShapeNonNullable51;
+};
+
+export type ShapeNonNullable53 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable18 | ShapeNonNullable20 | ShapeNonNullable49 | ShapeNonNullable52 | null;
+
+export type ShapeNonNullable54 = {
   name?: string;
   arity?: number;
-  instructions: ShapeNonNullable52[];
+  instructions: ShapeNonNullable53[];
 };
 
-export type ShapeNonNullable54 = number | string | boolean;
+export type ShapeNonNullable55 = number | string | boolean;
 
-export type ShapeNonNullable55 = {
+export type ShapeNonNullable56 = {
   epochTick?: number;
   epochEngineTick?: number;
   y0?: string;
@@ -5452,17 +5458,17 @@ export type StateCellClock = {
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRef = string | ShapeNonNullable23 | ShapeNonNullable24 | ShapeNonNullable25;
+export type StateChannelRef = string | ShapeNonNullable24 | ShapeNonNullable25 | ShapeNonNullable26;
 
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRefNonNullable = string | ShapeNonNullable37 | ShapeNonNullable24 | ShapeNonNullable25;
+export type StateChannelRefNonNullable = string | ShapeNonNullable38 | ShapeNonNullable25 | ShapeNonNullable26;
 
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRefNonNullable2 = string | ShapeNonNullable47 | ShapeNonNullable24 | ShapeNonNullable25;
+export type StateChannelRefNonNullable2 = string | ShapeNonNullable48 | ShapeNonNullable25 | ShapeNonNullable26;
 
 /**
  * A row's or cell's tick-indexed rotation trait: the value is a pure function of the server tick through a generator of the symmetry lattice's reflection group — Puck.Maths.SymmetryWord, the lattice's own thirty-step cycle when no Word is authored — raised to Power once per step. The generator's order is the loop's period, derived from the word rather than authored: a word of order twelve is a twelve-position dial, one of order twenty-four a day. Nothing accumulates and nothing is rebased: the mapping is tick-absolute for a fixed epoch/substep pair, so a replay, a reconnect, or a fresh read at any tick lands on the same bits.
@@ -18473,13 +18479,13 @@ export type WorldStateRow = {
    * The closed set of cell value kinds a state row declares, shared by every cell the row carries. Carries no float kind: simulation state is float-free by the determinism contract (see Fixed for how a fractional value still rides here). A counter is represented as Fixed; a timer is Int declaring min zero.
    */
   kind: "Int" | "Fixed" | "Bool" | "Text" | "Vector";
-  value?: ShapeNonNullable54;
+  value?: ShapeNonNullable55;
   /**
    * The row's current cells (default empty). Refused past its effective capacity, and on a duplicate key, by name — unless Evicts is set, in which case a write that would grow past capacity evicts the oldest cell instead of refusing (see Evicts). A slot-shaped row (see IsSlot) holds exactly one cell keyed SlotKey; a keyed row may hold any author-chosen keys except SlotKey itself, which is reserved for the value sugar and refused as an authored cell key.
    */
   cells?: {
     key: string;
-    value: ShapeNonNullable54;
+    value: ShapeNonNullable55;
     advance?: StateAdvance;
     dynamics?: StateDynamics;
     cycle?: StateCycle;
@@ -18487,7 +18493,7 @@ export type WorldStateRow = {
      * Whether a cell's effective value-over-time behavior is its carrying row's own default, or an explicit opt-out — see Behavior and Resolve.
      */
     behavior?: "Inherit" | "None";
-    clock?: ShapeNonNullable55;
+    clock?: ShapeNonNullable56;
     visibility?: StateVisibility;
     /**
      * When a stored token property was last seen and whether the latest observation still sees it.
@@ -18631,7 +18637,7 @@ export type WorldStateRow = {
   };
   dynamics?: StateDynamics;
   cycle?: StateCycle;
-  clock?: ShapeNonNullable55;
+  clock?: ShapeNonNullable56;
   /**
    * The vector space name.
    */

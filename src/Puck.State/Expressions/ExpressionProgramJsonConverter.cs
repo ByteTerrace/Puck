@@ -35,6 +35,11 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
                 break;
             case InstructionPayload.Call call:
                 result["subprogram"] = call.Subprogram;
+                if (call.Bindings is { } bindings) {
+                    result["bindings"] = new JsonArray([.. bindings.Select(static binding => new JsonObject {
+                        ["index"] = binding.Index, ["initializer"] = binding.Initializer,
+                    })]);
+                }
                 break;
             case InstructionPayload.Constant constant:
                 result["value"] = constant.Value;
@@ -123,10 +128,8 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
                     member: "topology"
                 )
             ),
-                PayloadShape.Call => new InstructionPayload.Call(Subprogram: Number(
-                node: obj["subprogram"],
-                member: "subprogram"
-            )),
+                PayloadShape.Call => new InstructionPayload.Call(Number(obj["subprogram"], "subprogram"),
+                    obj.ContainsKey("bindings") ? ReadBindings(obj["bindings"]) : null),
                 PayloadShape.Constant => new InstructionPayload.Constant(Value: Literal(
                 node: obj["value"],
                 member: "value"
@@ -162,6 +165,12 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
         );
     }
 
+    private static CallBinding[] ReadBindings(JsonNode? node) => node is JsonArray bindings
+        ? [.. bindings.Select(static binding => binding is JsonObject { Count: 2 } pair
+            ? new CallBinding(Number(pair["index"], "index"), Number(pair["initializer"], "initializer"))
+            : throw new JsonException("a call binding carries an 'index' and an 'initializer'"))]
+        : throw new JsonException("call 'bindings' is an array");
+
     /// <summary>Returns the member names an instruction of a payload shape carries beside <c>op</c>, spelled as the
     /// writer spells them.</summary>
     /// <remarks>KEEP IN SYNC with <see cref="MemberSchema"/> and <see cref="RequiredMembers"/>: the reader refuses a
@@ -173,7 +182,7 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
         PayloadShape.Argument or PayloadShape.LetRead => ["index"],
         PayloadShape.Let => ["index", "initializer", "body"],
         PayloadShape.Board => ["topology", "index"],
-        PayloadShape.Call => ["subprogram"],
+        PayloadShape.Call => ["subprogram", "bindings"],
         PayloadShape.Constant => ["value"],
         PayloadShape.Fold => ["family", "binder", "subprogram", "perTick"],
         PayloadShape.State => ["name", "key"],
@@ -185,6 +194,17 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
     private static JsonNode MemberSchema(PayloadShape shape, string member, Func<Type, JsonNode> exportType) => ((shape, member) switch {
         (PayloadShape.Argument or PayloadShape.LetRead, "index") or (PayloadShape.Let, _) => new JsonObject { ["type"] = "integer" },
         (PayloadShape.State, "name" or "key") => exportType(arg: typeof(StateChannelRef)),
+        (PayloadShape.Call, "bindings") => new JsonObject {
+            ["type"] = "array",
+            ["items"] = new JsonObject {
+                ["type"] = "object", ["additionalProperties"] = false,
+                ["required"] = new JsonArray("index", "initializer"),
+                ["properties"] = new JsonObject {
+                    ["index"] = new JsonObject { ["type"] = "integer" },
+                    ["initializer"] = new JsonObject { ["type"] = "integer" },
+                },
+            },
+        },
         (_, "subprogram") or (PayloadShape.Fold, "perTick") => new JsonObject { ["type"] = "integer" },
         (_, "value") => new JsonObject { ["type"] = "number" },
         (_, "left" or "right") => VectorOperandSchema(exportType: exportType),
@@ -192,6 +212,7 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
     });
     private static string[] RequiredMembers(PayloadShape shape) => shape switch {
         PayloadShape.State => ["name"],
+        PayloadShape.Call => ["subprogram"],
         PayloadShape.Fold => ["family", "binder", "subprogram"],
         _ => PayloadMembers(shape: shape),
     };
