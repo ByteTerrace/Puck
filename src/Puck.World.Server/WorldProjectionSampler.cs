@@ -1,4 +1,3 @@
-using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.World.Protocol;
 
@@ -14,34 +13,6 @@ namespace Puck.World.Server;
 /// (a paused world's administrative edit) is accepted in record order, charged no time and delivered at once. The image
 /// it returns borrows the sampler's columns until its next projection.</remarks>
 public sealed class WorldProjectionSampler {
-    // One field's coalesced writes since the last image: the latest value of each written cell, a bit a written cell, how
-    // many are set, and the field's cell count once a dense run told it (zero before).
-    private sealed class PendingField {
-        public long[] Values = [];
-        public ulong[] Written = [];
-        public int Count;
-        public int Cells;
-
-        public void Write(int cell, long raw) {
-            if (cell >= Values.Length) {
-                ArrayCapacity.EnsureLength(ref Values, (cell + 1));
-                ArrayCapacity.EnsureLength(ref Written, BitWords.WordsFor(members: Values.Length));
-            }
-            Values[cell] = raw;
-            ref var word = ref Written[cell >> 6];
-            var bit = (1UL << (cell & 63));
-
-            if ((word & bit) != 0UL) { return; }
-            word |= bit;
-            Count++;
-        }
-        public void Clear() {
-            if (Count == 0) { return; }
-            Array.Clear(array: Written);
-            Count = 0;
-        }
-    }
-
     private ulong m_accumulatedStepTicks;
     private bool m_hasDeliveredSnapshot;
     private bool m_hasObservedSnapshot;
@@ -51,9 +22,10 @@ public sealed class WorldProjectionSampler {
     private bool m_pendingPrimer;
     private ulong m_updateTicks;
 
-    // The catalog the pending fields are keyed by, and each field's pending writes by its ordinal in it.
+    // The catalog the pending fields are keyed by, and each field's writes since the last image (the latest value of each
+    // written cell) by its ordinal in it.
     private WorldFieldCatalog? m_catalog;
-    private PendingField?[] m_pendingLattice = [];
+    private WorldFieldCellPage?[] m_pendingLattice = [];
     private readonly WorldFieldChangeBuffer m_composed = new();
     private readonly Dictionary<(int Row, int Cell), DocumentCellDelta> m_pendingCells = [];
     // The keys of m_pendingCells by row, in the order they were added.
@@ -107,15 +79,15 @@ public sealed class WorldProjectionSampler {
 
         foreach (ref readonly var run in fields.Runs.Span) {
             if (((uint)run.Field) >= ((uint)m_pendingLattice.Length)) { continue; }
-            var pending = (m_pendingLattice[run.Field] ??= new PendingField());
+            var pending = (m_pendingLattice[run.Field] ??= new WorldFieldCellPage());
             var source = values.Slice(start: run.ValueStart, length: run.Count);
 
             if (run.Dense) {
                 pending.Cells = run.Count;
-                for (var cell = 0; (cell < run.Count); cell++) { pending.Write(cell: cell, raw: source[cell]); }
+                for (var cell = 0; (cell < run.Count); cell++) { _ = pending.Set(cell: cell, raw: source[cell]); }
                 continue;
             }
-            for (var index = 0; (index < run.Count); index++) { pending.Write(cell: cells[(run.CellStart + index)], raw: source[index]); }
+            for (var index = 0; (index < run.Count); index++) { _ = pending.Set(cell: cells[(run.CellStart + index)], raw: source[index]); }
         }
     }
     private void Recatalog(WorldFieldCatalog catalog) {
@@ -123,7 +95,7 @@ public sealed class WorldProjectionSampler {
         var pending = m_pendingLattice;
 
         m_catalog = catalog;
-        m_pendingLattice = new PendingField?[catalog.Count];
+        m_pendingLattice = new WorldFieldCellPage?[catalog.Count];
         if (held is null) { return; }
         for (var ordinal = 0; (ordinal < catalog.Count); ordinal++) {
             var before = held.Addresses.IndexOf(value: catalog[ordinal]);
@@ -200,13 +172,13 @@ public sealed class WorldProjectionSampler {
         for (var ordinal = 0; (ordinal < m_pendingLattice.Length); ordinal++) {
             if ((m_pendingLattice[ordinal] is not { Count: > 0 } pending)) { continue; }
             if ((pending.Cells > 0) && (pending.Count == pending.Cells)) {
-                pending.Values.AsSpan(start: 0, length: pending.Cells).CopyTo(destination: m_composed.AppendDense(count: pending.Cells, field: ordinal));
+                pending.Values[..pending.Cells].CopyTo(destination: m_composed.AppendDense(count: pending.Cells, field: ordinal));
                 continue;
             }
             var values = m_composed.AppendSparse(cells: out var indices, count: pending.Count, field: ordinal);
             var index = 0;
 
-            foreach (var cell in BitWords.Members(words: pending.Written)) {
+            foreach (var cell in pending.Members) {
                 indices[index] = cell;
                 values[index++] = pending.Values[cell];
             }

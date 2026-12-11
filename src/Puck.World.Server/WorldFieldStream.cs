@@ -34,41 +34,12 @@ public sealed class WorldFieldStream {
     // What the stream last handed its recipient of each field (by authority ordinal) while it disclosed only some of what
     // it reads; whether that image is current (a delivery handed on whole leaves it behind); and whether the stream has
     // delivered at all.
-    private Image?[] m_images = [];
+    private WorldFieldCellPage?[] m_images = [];
     private bool m_imageKept;
     private bool m_started;
 
-    // One field's delivered cells: each cell's raw value and whether the recipient was ever handed it.
-    private sealed class Image {
-        private long[] m_values = [];
-        private ulong[] m_known = [];
-
-        public void Reserve(int cells) {
-            if (cells <= m_values.Length) { return; }
-            Array.Resize(array: ref m_values, newSize: cells);
-            Array.Resize(array: ref m_known, newSize: Puck.Maths.BitWords.WordsFor(members: cells));
-        }
-        // Records a cell's value; true when the recipient did not hold it.
-        public bool Take(int cell, long raw) {
-            ref var word = ref m_known[cell >> 6];
-            var bit = (1UL << (cell & 63));
-
-            if (((word & bit) != 0UL) && (m_values[cell] == raw)) { return false; }
-            word |= bit;
-            m_values[cell] = raw;
-            return true;
-        }
-        public void Forget() => Array.Clear(array: m_known);
-    }
-
-    private Image ImageOf(int authorityOrdinal, int cells) {
-        var image = (m_images[authorityOrdinal] ??= new Image());
-
-        image.Reserve(cells: cells);
-        return image;
-    }
     private void ForgetImage() {
-        foreach (var image in m_images) { image?.Forget(); }
+        foreach (var image in m_images) { image?.Clear(); }
     }
 
     /// <summary>Gets the stream's catalog, or <see langword="null"/> before its first runs.</summary>
@@ -125,7 +96,7 @@ public sealed class WorldFieldStream {
             var reads = disclosure.ReadsWhole(row: row);
             var source = values.Slice(start: run.ValueStart, length: run.Count);
             var stream = m_streamOrdinals[run.Field];
-            var image = ImageOf(authorityOrdinal: run.Field, cells: (run.Dense ? run.Count : (cells[(run.CellStart + run.Count - 1)] + 1)));
+            var image = (m_images[run.Field] ??= new WorldFieldCellPage());
             // Every cell the recipient may read is compared with what the stream last handed it, and only a cell that
             // differs, or one it was never handed, goes.
             var kept = m_fields.AppendSparse(cells: out var keptCells, count: run.Count, field: Math.Max(val1: stream, val2: 0));
@@ -136,7 +107,7 @@ public sealed class WorldFieldStream {
                 var raw = source[index];
 
                 if (!reads && !disclosure.Discloses(key: IndexKeyCache.Get(index: cell), row: row)) { continue; }
-                if (!image.Take(cell: cell, raw: raw)) { continue; }
+                if (!image.Set(cell: cell, raw: raw)) { continue; }
                 keptCells[count] = cell;
                 kept[count++] = raw;
             }
@@ -161,7 +132,7 @@ public sealed class WorldFieldStream {
         m_authorityCatalog = authority;
         m_streamOrdinals = new int[authority.Count];
         // The image is kept by authority ordinal, so a new catalog starts it over.
-        m_images = new Image?[authority.Count];
+        m_images = new WorldFieldCellPage?[authority.Count];
         m_imageKept = false;
         for (var ordinal = 0; (ordinal < m_streamOrdinals.Length); ordinal++) {
             m_streamOrdinals[ordinal] = ((m_catalog is { } held) ? held.Addresses.IndexOf(value: authority[ordinal]) : -1);
