@@ -147,7 +147,10 @@ simplified meshes. A restored contour includes material cuts and skin weights.
 `puck mesh identity --against` reports reuse by stage. `SdfMeshDresser` owns presentation:
 retained topology, poses, clipping, picking and mesh claims. It reads live landed products through the bake's locked
 `PrepareFrame` access and acknowledges the captured product revision only after publishing the dressed frame.
-The one copy-membership index serves both bake demand and dressing. Dresser disposal releases its claims before
+The one copy-membership index serves both bake demand and dressing. Each prepared frame updates it at the copies the
+composition's copy journal names, whose rows stay stable across a change of the copy count, and touches only the
+groups whose copies changed, so the dresser reconciles those groups alone; a change the journal cannot localize rebuilds
+it whole. Dresser disposal releases its claims before
 bake retirement. The shared `ShaderParameterWriter` writes both view and bake
 blocks. `SdfMeshBakeBlock` owns the bake's offsets and packs the same lattice
 rows for both the dispatch and the sample cache key.

@@ -87,8 +87,11 @@ public sealed partial class SdfMeshPathBake {
     private readonly long[] m_demandEpochs = new long[DemandClocks];
     // The bias the watch measured under.
     private int m_demandBias = -1;
-    // Whether a new copy layout asks the shared geometries to be measured again (IndexCopies).
+    // Whether a copy index rebuilt whole asks every shared geometry to be measured again (IndexCopiesWhole), and the keys
+    // whose copies a narrow change moved (TouchCopyKey), whose groups are measured where their copies now stand. Written
+    // under the gate on the frame's thread before the measure is posted, read and emptied by the measure.
     private bool m_demandCopyLayout;
+    private readonly HashSet<(bool Dynamic, int Key)> m_demandCopyKeys = [];
     // How many groups the reset sweep still owes, where it stands, and the prepared frame the latest reset began at,
     // since which a group another route measured needs no measure from the sweep.
     private int m_demandSweepLeft;
@@ -255,9 +258,11 @@ public sealed partial class SdfMeshPathBake {
 
         var copies = frame.MeshInstances;
         var count = copies.Count;
-        var copiesWhole = (reindexed || m_copiesWhole || (m_copyPoses.Length != count));
+        // The journal's rows are stable across a change of the count (SdfFrame.MeshCopyChanges): a position it names
+        // nothing at keeps its pose, the positions the list grew into are named, and those past it are dropped.
+        var copiesWhole = (reindexed || m_copiesWhole);
 
-        if (m_copyPoses.Length != count) { m_copyPoses = ((count == 0) ? [] : new CopyPose[count]); }
+        if (m_copyPoses.Length != count) { Array.Resize(array: ref m_copyPoses, newSize: count); }
         m_firstCopyRoot = ((count > 0) ? copies[0].FrameSlot : int.MaxValue);
         if (count == 0) { return; }
         if (copiesWhole) {
@@ -413,12 +418,17 @@ public sealed partial class SdfMeshPathBake {
             // Every copy may have moved, or another layout seats them: the shared geometries, and those that were, are
             // measured where their copies now stand.
             m_demandCopyLayout = false;
+            m_demandCopyKeys.Clear();
             foreach (var group in m_groups) {
                 if ((CopiesOf(group: group) is not null) || (group.Watch.Measured && !group.Watch.Boxed)) {
                     if (Measure(group: group)) { copied++; }
                 }
             }
         } else {
+            // The groups whose copies a narrow change of the index moved, those that lost copies included, which the
+            // runs below (the copies' layouts now) do not reach.
+            foreach (var key in m_demandCopyKeys) { MeasureOwners(dynamic: key.Dynamic, key: key.Key); }
+            m_demandCopyKeys.Clear();
             for (var run = 0; (run < m_copyRuns.Count); run++) {
                 var end = Math.Min(val1: (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run)), val2: copyCount);
 
