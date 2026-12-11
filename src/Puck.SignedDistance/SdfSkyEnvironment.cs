@@ -21,7 +21,9 @@ namespace Puck.SignedDistance;
 /// each texel weighted by its solid angle (<see cref="SolidAngle"/>) and the sum scaled so the weights total 4π
 /// (<see cref="Project"/>), so a constant sky projects to its colour times √(4π) in the first coefficient and zero in
 /// the rest. The kernels are <c>shade/sdf-sky-environment.hlsli</c>, <c>passes/sdf-sky-environment.comp.hlsl</c>,
-/// <c>passes/sdf-sky-environment-reduce.comp.hlsl</c> and the composite's lookup in <c>passes/sdf-sky-pass.hlsli</c>.
+/// <c>passes/sdf-sky-environment-reduce.hlsli</c> (the candidate's reduction and the publication) and the composite's
+/// lookup in <c>passes/sdf-sky-pass.hlsli</c>. No runtime path renders a sky here: the device renders every map, and
+/// this reference serves laws and tools.
 /// </summary>
 public static partial class SdfSkyEnvironment {
     /// <summary>The map's texels along each axis. SdfRenderHlsl generates it into the kernels as <c>SDF_SKY_ENVIRONMENT_SIZE</c>, read by

@@ -264,13 +264,22 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
             default: sky.First<SdfSkyPanel>().Intensity += 0.00001f; break;
         }
         rig.SourceFrame = rig.SourceFrame with { };
-        rig.Produce();
+        var before = rig.World.FrameCounter;
+
+        // A change of the layers the lighting sees renders a candidate, whose decision a converging view's lighting waits
+        // for (sky-reading-owed) before its frame records: a candidate a display code away is published, and its map read
+        // back, first, so the frame that records reads it.
+        for (var frame = 0; ((rig.World.FrameCounter == before) && (frame < 8)); frame++) { rig.Produce(); }
         Assert.Equal(expected: (renders + ((change == "gradient") ? 1 : 0)), actual: rig.Selected.Tables.SkyEnvironmentRenders);
-        var lit = (change is not ("sub-code-gradient" or "camera-panel"));
-        string[] expected = [.. (lit ? new[] { SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views } : []),
+        // A frame after a hold meters its exposure again, which every shading pass reads, so a held change records the
+        // surface and the views beside the sky's readers whatever the candidate's decision was; the publication count
+        // above is what tells a sub-code candidate from one that crosses.
+        var held = (change is "gradient" or "sub-code-gradient");
+        var lit = (held || (change is not "camera-panel"));
+        string[] expected = [.. (held ? new[] { SdfWorldPackage.Parts.Surface } : []), .. (lit ? new[] { SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views } : []),
             .. ((lit && reduced) ? new[] { SdfWorldPackage.Resolve } : []), SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display];
 
-        Assert.Equal(expected: expected, actual: Executed(work: CadenceWork(rig: rig)));
+        Assert.Equal(expected: string.Join(' ', expected), actual: string.Join(' ', Executed(work: CadenceWork(rig: rig))));
         rig.SettleLighting();
         rig.StandConverged();
     }

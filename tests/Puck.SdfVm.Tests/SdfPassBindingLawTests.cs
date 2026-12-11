@@ -35,7 +35,7 @@ public sealed class SdfPassBindingLawTests {
         (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.SkyEnvironmentPublish, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
     ];
 
     private static ShaderInterfaceGroupLayout Group(ShaderInterfaceLayout layout, ShaderInterfaceGroup group) =>

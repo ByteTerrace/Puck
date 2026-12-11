@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
@@ -18,20 +19,35 @@ public readonly record struct SdfEnvironmentSubmission(object Owner, long Sequen
     /// <summary>Gets the actual source publication identity.</summary>
     public ReferenceRevision Publication => new(Owner: Owner, Revision: Sequence);
 }
-// One map and coefficient table per residency. The graph's environment producer writes both after acquiring its
-// panorama inputs; upload owns only the packed source tables and the CPU candidate projection's host counts.
+// One published map and coefficient table per residency, and one candidate pair beside them. The graph's environment
+// producer renders a changed sky into the candidate, reduces it, and copies a candidate the host decided on into the
+// published pair (SdfSkyEnvironmentGraph); upload owns only the packed source tables. No sky is rendered on the host.
 public sealed partial class SdfWorldTables {
     private readonly SkyEnvironmentPass m_skyEnvironment;
 
-    /// <summary>Gets the map and coefficient payload bytes, one pair however many views read it.</summary>
-    public static int SkyEnvironmentBytes => SdfSkyEnvironment.PayloadBytes;
-    /// <summary>Gets how many environment projections have actually been submitted.</summary>
+    /// <summary>Gets the map and coefficient payload bytes: the published pair the views read and the candidate pair
+    /// beside it, however many views read them.</summary>
+    public static int SkyEnvironmentBytes => (2 * SdfSkyEnvironment.PayloadBytes);
+    /// <summary>Gets how many environment publications have actually been submitted.</summary>
     public long SkyEnvironmentRenders => m_skyEnvironment.Publication.Renders;
+    /// <summary>Gets how many candidate renders have actually been submitted.</summary>
+    public long SkyEnvironmentCandidates => m_skyEnvironment.Candidates;
+    /// <summary>Gets whether a newer publication may still come from the sky the latest pack holds: a candidate's render is
+    /// owed, its coefficients are in flight back to the host, or a candidate decided on awaits its publication. A drift the
+    /// standing candidate holds (<see cref="SdfSkyEnvironmentRefresh.DriftFrames"/>) awaits nothing until its frames
+    /// pass.</summary>
+    public bool SkyEnvironmentAwaiting => (m_skyEnvironment.Demand && (m_skyEnvironment.Awaiting || (m_skyEnvironment.Work != SdfSkyEnvironmentWork.None)));
     /// <summary>Gets the shared two-plane environment map. Its graph producer owns access ordering and borrows it under a
     /// loan, so the tables' disposal leaves it live while a graph still records or publishes it.</summary>
     public GpuLentBuffer SkyEnvironmentMap => m_skyEnvironment.Map;
     /// <summary>Gets the shared nine-coefficient irradiance table, lent as <see cref="SkyEnvironmentMap"/> is.</summary>
     public GpuLentBuffer SkyEnvironmentCoefficients => m_skyEnvironment.Coefficients;
+    /// <summary>Gets the candidate two-plane map a changed sky renders into, lent as <see cref="SkyEnvironmentMap"/> is. No
+    /// view reads it.</summary>
+    public GpuLentBuffer SkyEnvironmentCandidate => m_skyEnvironment.Candidate;
+    /// <summary>Gets the candidate map's nine coefficients, which the host reads back for its decision, lent as
+    /// <see cref="SkyEnvironmentMap"/> is.</summary>
+    public GpuLentBuffer SkyEnvironmentCandidateCoefficients => m_skyEnvironment.CandidateCoefficients;
     /// <summary>Gets the latest submitted projection, or null before any projection. A pending newer submission means
     /// the buffers no longer describe an older completed publication.</summary>
     public SdfEnvironmentSubmission? SubmittedSkyEnvironment => m_skyEnvironment.Publication.Submitted;
@@ -41,18 +57,46 @@ public sealed partial class SdfWorldTables {
 
     internal bool SkyEnvironmentDemand => m_skyEnvironment.Demand;
     internal bool SkyEnvironmentHasImages => SdfSkyEnvironmentRefresh.HasImages(block: m_skyRecord[0], layers: m_skyLayerRecords);
-    internal bool SkyEnvironmentOwes => (m_skyEnvironment.Owes || m_skyEnvironment.Forced);
+    // Whether the producer records anything this frame: a candidate, a publication, or a forced reprojection.
+    internal bool SkyEnvironmentOwes => ((m_skyEnvironment.Work != SdfSkyEnvironmentWork.None) || m_skyEnvironment.Forced);
+    // Whether this frame's recording publishes into the map the views read, which their lighting signature reads
+    // (SkyEnvironmentTerm): a candidate alone moves nothing a view reads.
+    internal bool SkyEnvironmentPublishes => ((m_skyEnvironment.Work & SdfSkyEnvironmentWork.Publish) != 0);
+    // What the producer records this frame, as the latest observation decided (ObserveSources).
+    internal SdfSkyEnvironmentWork SkyEnvironmentWork => m_skyEnvironment.Work;
     internal bool SkyEnvironmentCanRecord => m_skyEnvironment.CanRecord;
     internal UInt128 SkyEnvironmentScreens => m_skyEnvironment.Screens;
 
     private void PrepareSkyEnvironment(bool physical) => m_skyEnvironment.Prepare(physical: physical);
 
-    internal ulong? SkyEnvironmentSignature(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
+    // The signature of one of the producer's sky passes: the candidate passes' moves with each candidate submitted and owed,
+    // the publication's with each publication submitted and owed (and the binding, BindingSignature), so a candidate that
+    // is skipped never makes the publication, or any view reading its buffers, record again.
+    internal ulong? SkyEnvironmentSignature(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch, bool publication) {
         var known = m_skyEnvironment.ObserveSources(latch: in latch, reads: reads, residency: residency, view: view);
 
-        return (known ? BindingSignature(bound: m_skyEnvironmentBound, signature: m_skyEnvironment.Publication.Signature(owes: SkyEnvironmentOwes)) : null);
+        if (!known) { return null; }
+        return (publication
+            ? BindingSignature(bound: m_skyEnvironmentBound, signature: m_skyEnvironment.Publication.Signature(owes: (SkyEnvironmentPublishes || m_skyEnvironment.Forced)))
+            : m_skyEnvironment.CandidateSignature);
     }
-    internal long SubmitSkyEnvironment() => m_skyEnvironment.Publish();
+    // The ticket the candidate recorded this frame carries, which its coefficients' copy is read against.
+    internal long SkyCandidateTicket => m_skyEnvironment.NextTicket;
+    // The ticket of the candidate a publication recorded this frame copies.
+    internal long SkyPublishedTicket => m_skyEnvironment.PublishedTicket;
+    internal void SubmitSkyCandidate(long ticket) => m_skyEnvironment.CandidateSubmitted(ticket: ticket);
+    internal long SubmitSkyEnvironment(long ticket) => m_skyEnvironment.Publish(ticket: ticket);
+    internal void DropSkyCandidate(long ticket) => m_skyEnvironment.Drop(ticket: ticket);
+
+    // The bytes one copy of a candidate's coefficients back to the host reads: nine records of four floats.
+    internal static ulong SkyCandidateBytes => SdfSkyEnvironment.CoefficientBytes;
+
+    // What a copy of a candidate's coefficients is read against: the tables it lands in and the candidate's ticket.
+    internal readonly record struct SkyCandidateReading(SdfWorldTables Tables, long Ticket);
+
+    // Decides on a candidate from a completed copy of its coefficients (SdfSkyEnvironmentRefresh.Decide). On the frame
+    // thread.
+    internal void DecideSkyCandidate(ReadOnlySpan<byte> bytes, long ticket) => m_skyEnvironment.Decide(bytes: bytes, ticket: ticket);
     // Records the projection this frame's recording draws, which a view recorded after it reads (EnvironmentPublication),
     // and returns the sequence its submission will carry.
     internal long RecordSkyEnvironment(long frame) => m_skyEnvironment.Publication.Record(frame: frame, tainted: m_skyEnvironment.Tainted);
@@ -121,8 +165,9 @@ public sealed partial class SdfWorldTables {
     }
     /// <summary>Returns the sky the irradiance volume lights its open rays by: the latest map copied back from the
     /// residency's environment producer that the tables still stand behind, and whether a newer one is owed. A map is owed
-    /// while an environment recorder copies maps back and the map held is not the latest submitted projection's (none is
-    /// held, a submission is in flight, or the projection is owed for the sky the latest pack holds). With no recorder, no
+    /// while an environment recorder copies maps back and the map held is not the latest submitted publication's (none is
+    /// held, a submission is in flight, a publication is owed for the sky the latest pack holds, or a candidate's render or
+    /// decision that may publish one is outstanding). With no recorder, no
     /// map arrives, and none is owed: the views then bind the neutral environment too. On the frame thread, after the
     /// frame's settle.</summary>
     /// <param name="owed">Receives whether a newer map is owed.</param>
@@ -133,7 +178,7 @@ public sealed partial class SdfWorldTables {
 
         if ((reading is not null) && latch.IsLatched && !reading.Label.Allows(latch: in latch)) { reading = null; }
         owed = (m_skyEnvironment.Demand && (Volatile.Read(location: ref m_skyReadbacks) > 0) &&
-            ((reading is null) || SkyEnvironmentOwes || (m_skyEnvironment.Publication.Submitted?.Sequence != reading.Publication.Revision)));
+            ((reading is null) || SkyEnvironmentOwes || m_skyEnvironment.Awaiting || (m_skyEnvironment.Publication.Submitted?.Sequence != reading.Publication.Revision)));
         return reading;
     }
 
@@ -206,16 +251,28 @@ public sealed partial class SdfWorldTables {
     // once more that frame and the views that read it record again against the bound buffer rather than stand on neutral.
     private static ulong BindingSignature(ulong signature, bool bound) => (bound ? signature : (signature ^ (1UL << 63)));
 
+    // What one of the environment producer's passes binds its map and coefficient members to: the candidate pass writes
+    // the candidate map; the reduction reads it and writes the candidate's coefficients; the publication reads it and
+    // writes the map and coefficients the views read (sdf-sky-environment-reduce.hlsli). A member a pass's kernel does not
+    // read is bound to one of the pass's own buffers.
+    internal enum SkyEnvironmentRole : byte { Candidate, Reduce, Publish, Screens }
+
     // A graph slot rewrites only after its own fence retires. These source regions were copied by this frame's upload.
-    internal void BindSkyEnvironment(nint set, IGpuBindings bindings) {
+    internal void BindSkyEnvironment(nint set, IGpuBindings bindings, SkyEnvironmentRole role) {
         var layout = SdfWorldInterfaces.EnvironmentParameters.Layout;
+        var (read, written, coefficients) = role switch {
+            SkyEnvironmentRole.Candidate => (m_skyEnvironment.Candidate, m_skyEnvironment.Candidate, m_skyEnvironment.CandidateCoefficients),
+            SkyEnvironmentRole.Reduce => (m_skyEnvironment.Candidate, m_skyEnvironment.Candidate, m_skyEnvironment.CandidateCoefficients),
+            SkyEnvironmentRole.Publish => (m_skyEnvironment.Candidate, m_skyEnvironment.Map, m_skyEnvironment.Coefficients),
+            _ => (m_skyEnvironment.Map, m_skyEnvironment.Map, m_skyEnvironment.Coefficients),
+        };
 
         WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.Sky, buffer: m_skyRegion.Buffer(slot: CurrentSlot), bindings: bindings);
         WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyLayers, buffer: m_skyLayerRegion.Buffer(slot: CurrentSlot), bindings: bindings);
         WriteInterfaceBuffer(set: set, layout: layout, member: SdfWorldPackage.ScreenMappings, buffer: m_screenMappingRegion.Buffer(slot: CurrentSlot), bindings: bindings);
-        WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyEnvironment, buffer: m_skyEnvironment.Map, bindings: bindings);
-        WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyEnvironmentWritten, buffer: m_skyEnvironment.Map, bindings: bindings);
-        WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyCoefficientsWritten, buffer: m_skyEnvironment.Coefficients, bindings: bindings);
+        WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyEnvironment, buffer: read, bindings: bindings);
+        WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyEnvironmentWritten, buffer: written, bindings: bindings);
+        WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.SkyCoefficientsWritten, buffer: coefficients, bindings: bindings);
         WriteInterfaceBuffer(set: set, layout: layout, member: SdfKernelInterfaces.ScreenEmissionWritten, buffer: ScreenEmission, bindings: bindings);
         // An emitter face's reduction reads its material and paints as the views pass does (sdf-screen-emission.comp.hlsl).
         WriteInterfaceBuffer(set: set, layout: layout, member: SdfWorldPackage.ProgramWords, buffer: m_programRegion.Buffer(slot: CurrentSlot), bindings: bindings);
@@ -240,6 +297,9 @@ public sealed partial class SdfWorldTables {
 
         private bool m_physical;
 
+        // The decoded coefficients a candidate's copy is read into before its decision; the frame thread's alone.
+        private readonly Vector3[] m_candidateCoefficients = new Vector3[SdfSkyEnvironment.CoefficientCount];
+
         public SkyEnvironmentPass(SdfWorldTables tables, GpuDeviceServices gpu, GpuCreationScope scope) {
             m_tables = tables;
             m_watch = new ScreenSourceWatch(tables: tables);
@@ -248,10 +308,24 @@ public sealed partial class SdfWorldTables {
                 sizeBytes: SdfSkyEnvironment.MapBytes, usage: GpuBufferUsage.Storage)));
             Coefficients = scope.Own(created: new GpuLentBuffer(buffer: gpu.BufferFactory.CreateDeviceLocal(name: NameOf(part: "sky-environment", detail: "coefficients"),
                 sizeBytes: SdfSkyEnvironment.CoefficientBytes, usage: GpuBufferUsage.Storage)));
+            Candidate = scope.Own(created: new GpuLentBuffer(buffer: gpu.BufferFactory.CreateDeviceLocal(name: NameOf(part: "sky-environment", detail: "candidate"),
+                sizeBytes: SdfSkyEnvironment.MapBytes, usage: GpuBufferUsage.Storage)));
+            CandidateCoefficients = scope.Own(created: new GpuLentBuffer(buffer: gpu.BufferFactory.CreateDeviceLocal(name: NameOf(part: "sky-environment", detail: "candidate-coefficients"),
+                sizeBytes: SdfSkyEnvironment.CoefficientBytes, usage: GpuBufferUsage.Storage)));
         }
 
         public GpuLentBuffer Coefficients { get; }
         public GpuLentBuffer Map { get; }
+        public GpuLentBuffer Candidate { get; }
+        public GpuLentBuffer CandidateCoefficients { get; }
+        // The candidate renders submitted, whose count the candidate passes' signature reads.
+        public long Candidates { get; private set; }
+        // The candidate passes' signature: the candidates submitted, and one more while a candidate is owed this frame.
+        public ulong CandidateSignature => unchecked((ulong)(Candidates + (((Work & SdfSkyEnvironmentWork.Candidate) != 0) ? 1 : 0)));
+        public long NextTicket => m_refresh.NextTicket;
+        public long PublishedTicket => m_refresh.PublishedTicketOf(direct: ((Work & SdfSkyEnvironmentWork.Candidate) != 0));
+        // Whether a newer publication may come from a candidate whose render or decision is outstanding.
+        public bool Awaiting => m_refresh.Awaiting;
 
         // The screens a lit panorama layer reads, a bit a screen.
         public UInt128 Screens => m_watch.Screens;
@@ -262,14 +336,15 @@ public sealed partial class SdfWorldTables {
         // The union of the labels of the sources the latest observation read.
         public DeliveryLabel Label => m_watch.Label;
         public bool Demand { get; private set; }
-        public bool Owes { get; private set; }
+        // What the producer records this frame, as the latest decision (Prepare, ObserveSources) found it.
+        public SdfSkyEnvironmentWork Work { get; private set; }
         // Whether an observation found a panorama's image changed, or unknown, since the latest submission: the pack's
-        // decision (Prepare) sees no image, so it carries this until a projection is submitted, and the irradiance volume
-        // reading the sky between the pack and the next observation finds the projection still owed (SkyReading).
+        // decision (Prepare) sees no image, so it carries this until a publication is submitted, and the irradiance volume
+        // reading the sky between the pack and the next observation finds the publication still owed (SkyReading).
         private bool m_imageOwed;
 
         public bool CanRecord { get; private set; } = true;
-        // Whether the next observation projects again whatever its sources' publications say: a tainted projection a
+        // Whether the next observation publishes again whatever its sources' publications say: a tainted publication a
         // capture discards (ProjectTaintedSourcesAgain), whose filled replacements may carry no known publication.
         public bool Forced { get; set; }
 
@@ -277,22 +352,15 @@ public sealed partial class SdfWorldTables {
             var sky = m_tables.m_skyRecord[0];
 
             m_physical = physical;
-            Demand = (physical || (sky.Ambient > 0f) || (sky.Reflection > 0f) || (sky.HazeExtinction > 0f) ||
-                ((sky.FogExtinction > 0f) && ((sky.AirFlags & SdfAir.FogColorAuthored) == 0)));
+            Demand = SdfSkyEnvironmentRefresh.Demands(block: in sky, physical: physical);
             m_refresh.Advance();
-            Owes = m_refresh.Owes(block: sky, layers: m_tables.m_skyLayerRecords, physical: physical, imageChanged: m_imageOwed);
-            CountDecision(prepared: true);
-        }
-        // Counts what the latest decision did, process-wide (SdfResidencyWork's sky kinds). A pack's decision is the one
-        // that counts a hold; an observation's repeats it for the same packed sky, but a projection it makes is counted
-        // wherever it ran.
-        private void CountDecision(bool prepared) {
+            Work = m_refresh.Owes(block: sky, layers: m_tables.m_skyLayerRecords, physical: physical, imageChanged: m_imageOwed);
+
             var work = SdfResidencyWork.ProcessWork;
 
-            if (prepared && Demand) { work.Count(kind: SdfResidencyWork.SkyDecisions); }
-            if (prepared && m_refresh.Held) { work.Count(kind: SdfResidencyWork.SkyHeld); }
-            if (m_refresh.Projected) { work.Count(kind: SdfResidencyWork.SkyProjected); }
-            if (m_refresh.Skipped) { work.Count(kind: SdfResidencyWork.SkySkipped); }
+            // A pack's decision is the one that counts; an observation repeats it for the same packed sky.
+            if (Demand) { work.Count(kind: SdfResidencyWork.SkyDecisions); }
+            if (m_refresh.Held) { work.Count(kind: SdfResidencyWork.SkyHeld); }
         }
         public bool ObserveSources(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
             m_watch.Clear();
@@ -327,33 +395,53 @@ public sealed partial class SdfWorldTables {
             }
             CanRecord &= (known || Forced);
             m_imageOwed |= ((m_watch.ChangedScreens() != UInt128.Zero) || !known);
-            Owes = m_refresh.Owes(block: m_tables.m_skyRecord[0], layers: layers, physical: m_physical, imageChanged: (m_imageOwed || Forced));
-            CountDecision(prepared: false);
+            Work = m_refresh.Owes(block: m_tables.m_skyRecord[0], layers: layers, physical: m_physical, imageChanged: (m_imageOwed || Forced));
             return known;
         }
-        public long Publish() {
-            var owed = (Owes || Forced);
+        public void CandidateSubmitted(long ticket) {
+            m_refresh.CandidateSubmitted(ticket: ticket);
+            Candidates++;
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.SkyCandidates);
+            Work &= ~SdfSkyEnvironmentWork.Candidate;
+        }
+        public long Publish(long ticket) {
+            var owed = (((Work & SdfSkyEnvironmentWork.Publish) != 0) || Forced);
 
-            m_refresh.Rendered();
+            m_refresh.PublishSubmitted(ticket: ticket);
             m_watch.Commit();
-            Owes = false;
+            Work &= ~SdfSkyEnvironmentWork.Publish;
             Forced = false;
             m_imageOwed = false;
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.SkyPublished);
             return Publication.Publish(label: m_watch.Label, owed: owed, tainted: m_watch.Tainted);
         }
-        // An unproven submission must be projected again by the next recorder.
+        // Decides on a candidate from a completed copy of its coefficients, each four little-endian floats, the three
+        // channels and a zero (sdf-sky-environment-reduce.hlsli). A decision to publish owes the publication from the next
+        // observation on.
+        public void Decide(ReadOnlySpan<byte> bytes, long ticket) {
+            for (var index = 0; (index < m_candidateCoefficients.Length); index++) {
+                var record = bytes.Slice(start: (index * 16), length: 12);
+
+                m_candidateCoefficients[index] = new Vector3(x: BinaryPrimitives.ReadSingleLittleEndian(source: record),
+                    y: BinaryPrimitives.ReadSingleLittleEndian(source: record[4..]), z: BinaryPrimitives.ReadSingleLittleEndian(source: record[8..]));
+            }
+            m_refresh.Decide(coefficients: m_candidateCoefficients, ticket: ticket);
+            if (m_refresh.Skipped) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.SkySkipped); }
+        }
+        public void Drop(long ticket) => m_refresh.Drop(ticket: ticket);
+        // An unproven submission must be published again by the next recorder.
         public void Withdraw(long sequence) {
             if (Publication.Unproven(sequence: sequence)) { Forget(); }
         }
         // Forgets every submission made so far, and the map read back from any of them (ForgetSkyReading). The refresh keeps
-        // its candidate, a projection of the packed sky alone, so the render owed next projects nothing again.
+        // its candidate sky, derived from the packed sky alone, and owes it rendered and published in one frame.
         public void Forget() {
             m_refresh.Forget();
-            Owes = true;
+            if (Demand) { Work = (SdfSkyEnvironmentWork.Candidate | SdfSkyEnvironmentWork.Publish); }
             m_tables.ForgetSkyReading(through: Publication.Renders);
             Publication.Forget();
         }
-        public void Dispose() { Forget(); Coefficients.Dispose(); Map.Dispose(); }
+        public void Dispose() { Forget(); Coefficients.Dispose(); Map.Dispose(); CandidateCoefficients.Dispose(); Candidate.Dispose(); }
     }
 
     // One lighting source's submissions: the latest submitted, and the latest its render node proved complete while it was

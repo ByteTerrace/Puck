@@ -116,7 +116,7 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
     /// <remarks>Lends the tables the build was made for; a park or release of the residency disposes the tables' own
     /// claims alone, and the graph's loans keep each buffer live until its retirement returns them.</remarks>
     public RenderGraphBorrowedBuffer? BorrowedBuffer(RenderGraphPackageRecorderContext context, IDisposable? built, ShaderPipelineResource resource, IGpuBuffer? previous) =>
-        new((previous as GpuLentBuffer) ?? ((Built)built!).Lent(part: context.Part));
+        new((previous as GpuLentBuffer) ?? ((Built)built!).Lent(part: context.Part, resource: resource));
     /// <inheritdoc/>
     public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) {
         try { return new SdfSkyEnvironmentRecorder(built: ((Built)built!), context: context, groups: groups, views: views); } catch { built?.Dispose(); throw; }
@@ -160,7 +160,8 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
             Residency = residency;
             Tables = tables;
             View = view;
-            GpuLentBuffer[] lent = [tables.SkyEnvironmentMap, tables.SkyEnvironmentCoefficients, tables.ScreenEmission];
+            GpuLentBuffer[] lent = [tables.SkyEnvironmentCandidate, tables.SkyEnvironmentCandidateCoefficients, tables.SkyEnvironmentMap,
+                tables.SkyEnvironmentCoefficients, tables.ScreenEmission];
             var loans = new List<IDisposable>(capacity: lent.Length);
 
             try {
@@ -176,11 +177,14 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
         public SdfWorldTables Tables { get; }
         public int View { get; }
 
-        // The tables' buffer a fragment part writes.
-        public GpuLentBuffer Lent(string? part) => part switch {
-            SdfSkyEnvironmentGraph.Map => Tables.SkyEnvironmentMap,
+        // The tables' buffer a fragment part writes. The publication writes two, told apart by their stride (a map texel's
+        // two words, a coefficient's four floats), since an exported version's declaration is the graph's bound version's.
+        public GpuLentBuffer Lent(string? part, ShaderPipelineResource resource) => part switch {
+            SdfSkyEnvironmentGraph.Candidate => Tables.SkyEnvironmentCandidate,
+            SdfSkyEnvironmentGraph.Reduce => Tables.SkyEnvironmentCandidateCoefficients,
+            SdfSkyEnvironmentGraph.Publish => ((resource.StrideBytes == (sizeof(uint) * 2)) ? Tables.SkyEnvironmentMap : Tables.SkyEnvironmentCoefficients),
             SdfSkyEnvironmentGraph.Screens => Tables.ScreenEmission,
-            _ => Tables.SkyEnvironmentCoefficients,
+            _ => throw new InvalidOperationException(message: $"The environment fragment has no part '{part}'."),
         };
 
         public void Dispose() {

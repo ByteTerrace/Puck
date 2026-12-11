@@ -127,11 +127,15 @@ public enum SdfKernel {
     /// <summary>The glass reflections, on the glass interface: the screen-space mirror ray off each listed pixel's nearest
     /// pane face, which the glass shading pass dispatches over its tiles before it shades.</summary>
     GlassReflections,
-    /// <summary>The sky's environment map, the gradient in every texel's direction, dispatched by the residency's
-    /// <c>sdf.environment</c> graph producer when lighting-visible irradiance crosses one display code.</summary>
+    /// <summary>The sky's candidate environment map, the lit layers in every texel's direction, dispatched by the
+    /// residency's <c>sdf.environment</c> graph producer when the layers its lighting sees change.</summary>
     SkyEnvironment,
-    /// <summary>The environment map's reduction to its spherical-harmonic coefficients, dispatched after the map.</summary>
+    /// <summary>The candidate map's reduction to its spherical-harmonic coefficients, dispatched after the candidate, which
+    /// the host reads back to decide whether the change crosses one display code.</summary>
     SkyEnvironmentReduce,
+    /// <summary>The publication of a decided candidate: one dispatch copying the candidate map into the map the views read
+    /// and reducing it into their coefficients.</summary>
+    SkyEnvironmentPublish,
     /// <summary>One acquired-image reduction per bound screen, which direct lighting reads.</summary>
     ScreenEmission,
     /// <summary>Full-output reconstruction, whose pipeline is acquired only by reduced or variable views.</summary>
