@@ -66,7 +66,15 @@ public sealed class SdfMeshDresser : IDisposable {
         // The dress at which the group's stride is due to shrink to its look's pieces, queued in m_shrinkDue; zero while
         // its look uses its whole stride.
         public long ShrinkDue;
+        // For the row checks' failure lines: the dress that last visited the group and the path that visited it, the
+        // dress that last wrote it (one that passed the unchanged return), and the dress it was adopted at.
+        public long VisitedDress;
+        public string VisitedBy = "none";
+        public long WrittenDress;
+        public long AdoptedDress;
     }
+    // The path dressing groups now, which a visit records (OwnerState.VisitedBy): whole, touched or shrink-due.
+    private string m_dressPath = "none";
     // The groups whose stride holds empty slots, by the dress their shrink is due (OwnerState.ShrinkDue): a group that
     // stands unchanged past it is visited then, so its slack goes without a walk of every group. An entry whose group
     // is gone or due at another dress is stale and skipped.
@@ -419,6 +427,7 @@ public sealed class SdfMeshDresser : IDisposable {
     // Reconciles every group the bake lists with the look it shows and its copies, and lets go of the groups the bake no
     // longer lists.
     private void DressGroups(in SdfMeshPathBake.FrameAccess access, SdfFrame frame, ref int matrices, ref int visited, ref int updated) {
+        m_dressPath = "whole";
         foreach (var state in m_groups.Values) { state.Seen = false; }
         for (var g = 0; (g < access.GroupCount); g++) {
             var group = access.GroupAt(index: g);
@@ -456,6 +465,7 @@ public sealed class SdfMeshDresser : IDisposable {
     // The groups that give up their rows are let go of after every group that draws is reconciled, so a replacement takes
     // its predecessor's state (Adopt) whichever of the two the bake touched first.
     private void DressTouched(in SdfMeshPathBake.FrameAccess access, SdfFrame frame, ref int matrices, ref int visited, ref int updated) {
+        m_dressPath = "touched";
         for (var t = 0; (t < access.TouchedCount); t++) {
             var group = access.TouchedAt(index: t);
 
@@ -506,6 +516,7 @@ public sealed class SdfMeshDresser : IDisposable {
 
         if (!m_groups.TryGetValue(key: group, value: out var state)) { state = Adopt(access: in access, adopted: out adopted, group: group); }
         state.Seen = true;
+        (state.VisitedDress, state.VisitedBy) = (m_dress, m_dressPath);
         var copies = access.CopiesOf(group: group);
         var look = LookOf(access: in access, copies: copies, group: group, mesh: mesh);
         var canonical = frame.TickLocked;
@@ -521,6 +532,7 @@ public sealed class SdfMeshDresser : IDisposable {
         var expired = (state.HasLook && (pieces < state.Stride) && ((m_dress - state.FullStrideDress) >= StrideShrinkDresses));
 
         if (!relook && !moved && !expired) { return; }
+        state.WrittenDress = m_dress;
         var stride = ((!state.HasLook || canonical || (pieces > state.Stride) || expired) ? pieces : state.Stride);
         var restride = (state.HasLook && (stride != state.Stride));
         // A canonical dress whose group already lies as a rebuild lays it (one page of exactly its placements' rows, in
@@ -609,6 +621,7 @@ public sealed class SdfMeshDresser : IDisposable {
     private int DressShrinksDue(in SdfMeshPathBake.FrameAccess access, SdfFrame frame, ref int matrices, ref int visited, ref int updated) {
         var dressed = 0;
 
+        m_dressPath = "shrink-due";
         while (m_shrinkDue.TryPeek(element: out var group, priority: out var due) && (due <= m_dress)) {
             _ = m_shrinkDue.Dequeue();
             if (!m_groups.TryGetValue(key: group, value: out var state) || (state.ShrinkDue != due)) { continue; }
@@ -777,6 +790,7 @@ public sealed class SdfMeshDresser : IDisposable {
             m_groups.Add(key: group, value: held!);
             m_bySelector[key] = group;
             m_adopted++;
+            held!.AdoptedDress = m_dress;
             // The predecessor's queued shrink is keyed by it: the dress that adopts queues the replacement's again.
             held!.ShrinkDue = 0L;
             foreach (var page in held.Pages) {
@@ -986,6 +1000,19 @@ public sealed class SdfMeshDresser : IDisposable {
     // entries a rebuild from empty would name, compared as staged content, matched within buckets of mesh and object key.
     // A group's rows are rebuilt at the placements it holds (each checked against the copies the bake names), and through
     // the entries it holds, whose run a rebuild would lay elsewhere; their contents are what the first comparison checked.
+    // The row checks' failure lines name a mesh by its identity hash and size, an entry and a look by every field the
+    // comparison reads, and a group's state by what dressed it last.
+    private static string Describe(SdfMesh? mesh) =>
+        ((mesh is null) ? "none" : $"#{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: mesh):x8}({mesh.TriangleCount}t,{mesh.PieceCount}p)");
+    private static string Describe(in SdfMeshEntry entry) =>
+        $"mesh {Describe(mesh: entry.Mesh)} piece {entry.Piece} tier {entry.Tier} trace {Describe(mesh: entry.Trace)} material {entry.Material} band {entry.Band}";
+    private static string Describe(in GroupLook look) =>
+        $"mesh {Describe(mesh: look.Mesh)} floor {Describe(mesh: look.Floor)} tier {look.Tier} floor-tier {look.FloorTier} trace {Describe(mesh: look.Trace)} " +
+        $"material {look.Material} floor-material {look.FloorMaterial} band {look.Band} chunked {look.Chunked} pieces {look.Pieces}";
+    private string DescribeState(in GroupLook look, OwnerState state) =>
+        $"stride {state.Stride} pieces {look.Pieces} entries {state.Entries.Start}+{state.Entries.Count} placements {state.Placed.Count} " +
+        $"shrink-due {state.ShrinkDue} full-stride-dress {state.FullStrideDress} dress {m_dress} visited {state.VisitedDress} by {state.VisitedBy} " +
+        $"written {state.WrittenDress} adopted {state.AdoptedDress}";
     private void CheckDress(SdfFrame frame, SdfMeshPathBake.FrameAccess access) {
         var expected = new List<SdfMeshDraw>(collection: frame.MeshDraws);
         var matrices = 0;
@@ -1002,21 +1029,24 @@ public sealed class SdfMeshDresser : IDisposable {
                 SdfRowChecks.DressFailure(message: $"group {group.Selector} listed with no entries");
                 continue;
             }
-            if (state.Stride < look.Pieces) { SdfRowChecks.DressFailure(message: $"group {group.Selector} stride {state.Stride} under its look's {look.Pieces} pieces"); }
+            if (state.Stride < look.Pieces) { SdfRowChecks.DressFailure(message: $"group {group.Selector} stride {state.Stride} under its look's {look.Pieces} pieces; {DescribeState(look: in look, state: state)}"); }
             var drawn = ((copies?.Count ?? 1) > 0);
 
             for (var slot = 0; (slot < state.Entries.Count); slot++) {
                 SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Entries);
                 var held = m_rows.Entry(entry: (state.Entries.Start + slot));
+                var rebuilt = (drawn ? EntryOf(entries: state.Entries.Start, look: in look, slot: slot) : SdfMeshEntry.Empty);
 
-                if (held != (drawn ? EntryOf(entries: state.Entries.Start, look: in look, slot: slot) : SdfMeshEntry.Empty)) {
+                if (held != rebuilt) {
                     SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.EntryMismatch);
-                    SdfRowChecks.DressFailure(message: $"group {group.Selector} entry {slot} holds another look");
+                    SdfRowChecks.DressFailure(message:
+                        $"group {group.Selector} entry {slot} holds another look: held [{Describe(entry: in held)}], rebuilt [{Describe(entry: in rebuilt)}]; " +
+                        $"held look [{Describe(look: in state.Look)}], rebuilt look [{Describe(look: in look)}]; drawn={drawn}; {DescribeState(look: in look, state: state)}");
                 }
             }
             var placements = (SamePlacements(canonical: false, copies: copies, state: state) ? state.Placed.Count : 0);
 
-            if (placements != (copies?.Count ?? 1)) { SdfRowChecks.DressFailure(message: $"group {group.Selector} places {state.Placed.Count} copies of {(copies?.Count ?? 1)}"); }
+            if (placements != (copies?.Count ?? 1)) { SdfRowChecks.DressFailure(message: $"group {group.Selector} places {state.Placed.Count} copies of {(copies?.Count ?? 1)}; {DescribeState(look: in look, state: state)}"); }
             for (var placement = 0; (placement < placements); placement++) {
                 var copy = state.Placed[placement];
 
@@ -1058,7 +1088,11 @@ public sealed class SdfMeshDresser : IDisposable {
             if (buckets.TryGetValue(key: (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: live.Mesh), live.ObjectKey), value: out var bucket)) {
                 for (var at = 0; ((found < 0) && (at < bucket.Count)); at++) { if (expected[bucket[at]].SameStagedContent(other: in live)) { found = at; } }
             }
-            if (found < 0) { SdfRowChecks.DressFailure(message: $"unexpected row {row}, owner {m_rows.OwnerOf(row: row)}"); continue; }
+            if (found < 0) {
+                SdfRowChecks.DressFailure(message: $"unexpected row {row}, owner {m_rows.OwnerOf(row: row)}, identity {live.Identity}, entry {live.Entry} " +
+                    $"[{Describe(entry: m_rows.Entry(entry: m_rows.RecordOf(row: row).Entry))}], slot {(live.FrameSlot ?? -1)}, material {live.Material}, object key {live.ObjectKey}");
+                continue;
+            }
             bucket![found] = bucket[^1];
             bucket.RemoveAt(index: (bucket.Count - 1));
             unmatched--;
