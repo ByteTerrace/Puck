@@ -90,11 +90,11 @@ every seat's controls switch to (`worlds/standard/contexts/fighting.puck`'s `fig
 
 | File | What it holds |
 |---|---|
-| `lanternfray.puck` | The root: the gallery's set, the seats and spawn points, and the shared screen's layouts. |
+| `lanternfray.puck` | The root: the gallery's set, the seats and spawn points, the court and the game. |
 | `lantern.puck` | A library of the world's shared values: the court's measures and places, the colours, what each blow wounds for. |
 | `arena.puck` | The court: floor, terrace, walls, trellis, lanterns, and the shutter with the rules that glide it. |
 | `cast.puck` | The Moth's two forms and three fighters' creations, forms and looks, the powered form's halo attachments and nova, and the avatar the standard player seats, with the menu her worn screen shows and its companion roster. |
-| `rules.puck` | The game: the standard's fighting kit and combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera and the status panel. |
+| `rules.puck` | The game, over the cast it imports and refines: the standard's fighting kit and combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera, the layouts that show it at every seat count and the status panel. |
 | `dusk.puck` | The hour: the standard's day cycle held at golden hour. |
 | `lanternfray-tests.puck` | The checks: `puck test worlds/concept/lanternfray/lanternfray-tests.puck --reproduce`. |
 

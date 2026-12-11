@@ -156,37 +156,49 @@ public static partial class RuleCompiler {
             !TryFractionalLiteral(program: expression.Left, literal: out _);
         var leftKind = CellKind.Int;
         var rightKind = CellKind.Int;
+        // The side being compiled, so a refusal names the member of the comparison it was drawn under.
+        const string Left = "left";
+        const string Right = "right";
+        var side = Left;
 
-        left = (exactLeft
-            ? [Literal(raw: 0L)]
-            : CompileExpression(expression.Left, carrier, ruleName, "compareValue left", context,
-                resultKind: required, result: out leftKind));
-        right = (exactRight
-            ? [Literal(raw: 0L)]
-            : CompileExpression(expression.Right, carrier, ruleName, "compareValue right", context,
-                resultKind: required, result: out rightKind));
-        var leftCarrier = carrier;
-        var rightCarrier = carrier;
+        try {
+            left = (exactLeft
+                ? [Literal(raw: 0L)]
+                : CompileExpression(expression.Left, carrier, ruleName, "compareValue left", context,
+                    resultKind: required, result: out leftKind));
+            side = Right;
+            right = (exactRight
+                ? [Literal(raw: 0L)]
+                : CompileExpression(expression.Right, carrier, ruleName, "compareValue right", context,
+                    resultKind: required, result: out rightKind));
+            var leftCarrier = carrier;
+            var rightCarrier = carrier;
 
-        if ((leftKind != rightKind) && (expression.Kind is null)) {
-            if (IsConstantExpression(expression: expression.Right)) {
-                rightCarrier = leftKind;
-                right = CompileExpression(expression.Right, leftKind, ruleName, "compareValue right", context);
-                rightKind = leftKind;
-            } else if (IsConstantExpression(expression: expression.Left)) {
-                leftCarrier = rightKind;
-                left = CompileExpression(expression.Left, rightKind, ruleName, "compareValue left", context);
-                leftKind = rightKind;
+            if ((leftKind != rightKind) && (expression.Kind is null)) {
+                if (IsConstantExpression(expression: expression.Right)) {
+                    rightCarrier = leftKind;
+                    right = CompileExpression(expression.Right, leftKind, ruleName, "compareValue right", context);
+                    rightKind = leftKind;
+                } else if (IsConstantExpression(expression: expression.Left)) {
+                    side = Left;
+                    leftCarrier = rightKind;
+                    left = CompileExpression(expression.Left, rightKind, ruleName, "compareValue left", context);
+                    leftKind = rightKind;
+                }
             }
+            if (leftKind != rightKind) {
+                var common = leftKind == CellKind.Fixed || rightKind == CellKind.Fixed ? CellKind.Fixed : leftKind;
+                side = Left;
+                left = CompileExpression(expression.Left, common, ruleName, "comparison left", context);
+                side = Right;
+                right = CompileExpression(expression.Right, common, ruleName, "comparison right", context);
+                leftCarrier = rightCarrier = common;
+                leftKind = common;
+            }
+            return (leftKind, leftCarrier, rightCarrier);
+        } catch (RuleException refusal) {
+            throw refusal.Within(segment: side);
         }
-        if (leftKind != rightKind) {
-            var common = leftKind == CellKind.Fixed || rightKind == CellKind.Fixed ? CellKind.Fixed : leftKind;
-            left = CompileExpression(expression.Left, common, ruleName, "comparison left", context);
-            right = CompileExpression(expression.Right, common, ruleName, "comparison right", context);
-            leftCarrier = rightCarrier = common;
-            leftKind = common;
-        }
-        return (leftKind, leftCarrier, rightCarrier);
     }
     private static bool IsConstantExpression(ExpressionProgram expression) =>
         !expression.Instructions.Concat(second: expression.Subprograms.SelectMany(selector: static subprogram => subprogram.Instructions))
@@ -743,6 +755,15 @@ public static partial class RuleCompiler {
 
         return false;
     }
+    // A nested predicate flattened as any other, its refusal named under the member of its parent it stands in.
+    private static void FlattenWithin(string segment, ActionPredicate predicate, List<GateToken> gate, string ruleName, RuleCompileContext context, int depth) {
+        try {
+            FlattenPredicate(context: context, depth: depth, gate: gate, predicate: predicate, ruleName: ruleName);
+        } catch (RuleException refusal) {
+            throw refusal.Within(segment: segment);
+        }
+    }
+    private static string PredicateSegment(int index) => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicates[{index}]");
     private static void FlattenPredicate(ActionPredicate? predicate, List<GateToken> gate, string ruleName, RuleCompileContext context, int depth = 0) {
         if (depth >= RuleCapacity.MaxPredicateNesting) {
             throw new RuleException(
@@ -777,8 +798,8 @@ public static partial class RuleCompiler {
                     );
                 }
 
-                foreach (var inner in all.Predicates) {
-                    if (inner is null) {
+                for (var index = 0; (index < all.Predicates.Count); index++) {
+                    if (all.Predicates[index] is not { } inner) {
                         throw new RuleException(
                             detail: "an 'all' gate contains a null predicate row",
                             refusal: RuleRefusal.PredicateKindInadmissible,
@@ -786,12 +807,13 @@ public static partial class RuleCompiler {
                         );
                     }
 
-                    FlattenPredicate(
+                    FlattenWithin(
                         context: context,
                         depth: (depth + 1),
                         gate: gate,
                         predicate: inner,
-                        ruleName: ruleName
+                        ruleName: ruleName,
+                        segment: PredicateSegment(index: index)
                     );
                 }
 
@@ -811,8 +833,8 @@ public static partial class RuleCompiler {
                     );
                 }
 
-                foreach (var inner in any.Predicates) {
-                    if (inner is null) {
+                for (var index = 0; (index < any.Predicates.Count); index++) {
+                    if (any.Predicates[index] is not { } inner) {
                         throw new RuleException(
                             detail: "an 'any' gate contains a null predicate row",
                             refusal: RuleRefusal.PredicateKindInadmissible,
@@ -820,12 +842,13 @@ public static partial class RuleCompiler {
                         );
                     }
 
-                    FlattenPredicate(
+                    FlattenWithin(
                         context: context,
                         depth: (depth + 1),
                         gate: gate,
                         predicate: inner,
-                        ruleName: ruleName
+                        ruleName: ruleName,
+                        segment: PredicateSegment(index: index)
                     );
                 }
 
@@ -845,12 +868,13 @@ public static partial class RuleCompiler {
                     );
                 }
 
-                FlattenPredicate(
+                FlattenWithin(
                     context: context,
                     depth: (depth + 1),
                     gate: gate,
                     predicate: not.Predicate,
-                    ruleName: ruleName
+                    ruleName: ruleName,
+                    segment: "predicate"
                 );
                 gate.Add(item: Logical(
                     arity: 1,

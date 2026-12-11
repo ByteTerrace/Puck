@@ -647,6 +647,11 @@ public static partial class RuleCompiler {
             _ => null,
         };
     }
+    // Where an instruction stands in its program, as the program's document spells it: in the program's own list, or in
+    // the subprogram the walk has open (the last of `calling`).
+    private static string InstructionPath(IReadOnlyList<int> calling, int index) => ((calling.Count == 0)
+        ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"instructions[{index}]")
+        : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"subprograms[{calling[^1]}].instructions[{index}]"));
     // The one walk every program, subprogram and fold body enters through. `memberKind` is the kind a bound family
     // member reads as inside a fold body; `argumentKinds` are the kinds a subprogram's own operands carry;
     // `calling` is the chain of subprograms already open, which is what makes the call graph a proven DAG; and
@@ -692,31 +697,37 @@ public static partial class RuleCompiler {
                 current = index;
                 var instruction = (authored[index] ?? throw Malformed(detail: "contains a null instruction"));
 
-                tokens[index] = (instruction switch {
-                    { Payload: InstructionPayload.Constant constant } => PushConstant(
-                        constant: constant,
-                        index: index
-                    ),
-                    { Payload: InstructionPayload.State state } => ResolveState(state: state),
-                    { Payload: InstructionPayload.Board board } => ResolveBoard(
-                        board: board,
-                        operation: instruction.Operation
-                    ),
-                    { Payload: InstructionPayload.Vector vector } => ResolveVectorCall(
-                        call: vector,
-                        operation: instruction.Operation
-                    ),
-                    { Payload: InstructionPayload.Fold fold } => ResolveFold(
-                        fold: fold,
-                        operation: instruction.Operation
-                    ),
-                    { Payload: InstructionPayload.Call call } => ResolveCall(call: call),
-                    { Payload: InstructionPayload.Argument argument } => ResolveArgument(argument: argument),
-                    { Operation: ExpressionOp.Let, Payload: InstructionPayload.Let let } => ResolveLet(let),
-                    { Operation: ExpressionOp.LetRead, Payload: InstructionPayload.LetRead read } => ResolveLetRead(read),
-                    { Operation: ExpressionOp.Member } => ResolveMember(),
-                    _ => ResolveOperator(instruction: instruction),
-                });
+                // A refusal of one instruction names it, so a source language that knows where the instruction was
+                // authored places the refusal there.
+                try {
+                    tokens[index] = (instruction switch {
+                        { Payload: InstructionPayload.Constant constant } => PushConstant(
+                            constant: constant,
+                            index: index
+                        ),
+                        { Payload: InstructionPayload.State state } => ResolveState(state: state),
+                        { Payload: InstructionPayload.Board board } => ResolveBoard(
+                            board: board,
+                            operation: instruction.Operation
+                        ),
+                        { Payload: InstructionPayload.Vector vector } => ResolveVectorCall(
+                            call: vector,
+                            operation: instruction.Operation
+                        ),
+                        { Payload: InstructionPayload.Fold fold } => ResolveFold(
+                            fold: fold,
+                            operation: instruction.Operation
+                        ),
+                        { Payload: InstructionPayload.Call call } => ResolveCall(call: call),
+                        { Payload: InstructionPayload.Argument argument } => ResolveArgument(argument: argument),
+                        { Operation: ExpressionOp.Let, Payload: InstructionPayload.Let let } => ResolveLet(let),
+                        { Operation: ExpressionOp.LetRead, Payload: InstructionPayload.LetRead read } => ResolveLetRead(read),
+                        { Operation: ExpressionOp.Member } => ResolveMember(),
+                        _ => ResolveOperator(instruction: instruction),
+                    });
+                } catch (RuleException refusal) when (refusal.Path.Length == 0) {
+                    throw refusal.Within(segment: InstructionPath(calling: calling, index: index));
+                }
                 var arity = tokens[index].Call?.Arity ?? ExpressionOperators.Arity(tokens[index].Operation);
                 inputs[index] ??= new int[arity];
                 for (var argument = arity - 1; argument >= 0; argument--) { inputs[index][argument] = producers.Pop(); }
@@ -1261,7 +1272,11 @@ public static partial class RuleCompiler {
                 throw Malformed(detail: $"folds '{fold.Family}' through subprogram {fold.Subprogram}, which the program does not carry");
             }
             if (context.FindRow(name: fold.Family) is not { } family) {
-                throw Malformed(detail: $"folds '{fold.Family}', which the section does not declare");
+                throw new RuleException(
+                    detail: $"'{verb}' expression folds '{fold.Family}', which the section does not declare{RowSuggestion(context: context, name: fold.Family)}",
+                    refusal: RuleRefusal.StateRowUnknown,
+                    ruleName: ruleName
+                );
             }
             if (family.EffectiveDomain is StateDomain.Tally) {
                 throw Malformed(detail: $"folds tally '{fold.Family}', whose cells are the engine's table — read a count by key");
@@ -1437,7 +1452,7 @@ public static partial class RuleCompiler {
                     operand: name,
                     site: (site with { AbsenceAnswered = true })
                 );
-                (undeclared ??= [])[current] = refused;
+                (undeclared ??= [])[current] = ((refused.Path.Length == 0) ? refused.Within(segment: InstructionPath(calling: calling, index: current)) : refused);
             }
 
             // Reads retain their own encoding. Arithmetic checks matching kinds; truth conversion

@@ -151,7 +151,8 @@ public static partial class WorldDocumentEmitter {
                 return Syntax.MapSourceChildren(map: child => Inline(node: child, operand: operand, shareFunctions: shareFunctions), node: node);
             }
             var expression = PuckParser.OperandSource(node: node, operand: operand);
-            var inlined = DocumentLowering.InlineFunctions(bindsOnce: true, expression: expression, scope: scope, shareFunctions: shareFunctions);
+            // Traced, so a rule refusal of what an inlined body emits lands on the body's line, its calls related.
+            var inlined = DocumentLowering.InlineFunctions(bindsOnce: true, expression: expression, scope: scope, shareFunctions: shareFunctions, traceOrigins: true);
 
             if (ReferenceEquals(objA: inlined, objB: expression)) { return node; }
             var converted = PuckParser.CreateOperand(expression: inlined, form: DocumentValueForm.Expression);
@@ -235,8 +236,8 @@ public static partial class WorldDocumentEmitter {
         internal ExpressionProgram BindProgram(OperandExpressionNode operand) => Compile(BindFolded(operand), operand);
 
         internal ExpressionProgram Compile(Syntax.SyntaxNode syntax, OperandExpressionNode operand) {
-            if (Syntax.TryCompileSyntax(syntax, out var program, out var error)) {
-                return ResolveEmbeddedOperands(program, expectedSpace: null, scope, operand.Span);
+            if (Syntax.TryCompileSyntax(syntax, out var program, out var origins, out var error)) {
+                return Traced(origins: origins, program: ResolveEmbeddedOperands(program, expectedSpace: null, scope, operand.Span));
             }
             Refuse(message: $"'{operand.Text}' {error}", span: operand.Span);
             return new ExpressionProgram(Instructions: [Instruction.Constant(0m)]);
@@ -517,7 +518,10 @@ public static partial class WorldDocumentEmitter {
             }
             return new Syntax.Literal(0m);
         }
-        private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) {
+        // What a node binds to stands where the node was authored, unless its binding placed it nearer.
+        private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) =>
+            Syntax.Carrying(rewritten: WriteNode(form: form, node: node, operand: operand), source: node);
+        private Syntax.SyntaxNode WriteNode(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) {
             if ((node is Syntax.SourceAccess) && !HasRuntimeRoot(node: node) && (QualifiedName.From(syntax: node)?.ToString() is { } qualified) &&
                 scope.TryLowerBinding(qualified, out var qualifiedValue)) {
                 return WriteValue(form: form, value: qualifiedValue, span: operand.Span);

@@ -311,7 +311,10 @@ Fix: use the name of another shape in the same array. The message suggests the n
 An import graph cannot be composed. The diagnostic names the missing
 document, cycle, conflicting path or invalid link. A composition has one
 `entry world`. For a conflict between imports, the importing document can
-write the disputed member or mark an import as a source of defaults.
+write the disputed member, mark an import as a source of defaults, or let the
+import that means to refine the other import it and import only that one. A
+name a module declares and does not export is refused with the `export`
+statement that offers it.
 See [document imports](dsl.md#composing-document-imports).
 
 ### PUCK041
@@ -1007,7 +1010,9 @@ error PUCK030: 'render.farDistance' is 0.5, which is outside [1, 8192]. Write a 
 ```
 
 Fix: apply the correction the message gives. The report is placed on the line of the source that wrote the member, even
-when an import wrote it.
+when an import wrote it. A rule refusal of what a function's body wrote into a rule operand is placed on the body's
+line, in the function's own file, and lists each call that inlined it, innermost first, as a related location (`from
+rules.puck(5,10): Called 'lightOn' here.`).
 
 Capacity messages name what used the capacity. For example, `render.lights` holds at most 128 lights; the message lists
 how many are written, which index is the first that does not fit, and how many of each kind the section holds.

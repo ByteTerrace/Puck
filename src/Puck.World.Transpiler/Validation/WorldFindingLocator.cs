@@ -191,7 +191,7 @@ internal sealed class WorldFindingLocator(JsonObject composed, JsonObject? sourc
             : WorldDocumentBasis.TraceToLayer(composed: composed, layer: source, pointer: composedPointer));
 
         if ((layerPointer is { Length: > 1 }) && (sourceMap.OriginOf(jsonPointer: layerPointer, includeValues: true) is { } own)) {
-            return (diagnostic with { SourcePath = (IsRoot(path: own.SourcePath) ? null : own.SourcePath), Span = own.Span });
+            return (diagnostic with { Related = own.Related, SourcePath = (IsRoot(path: own.SourcePath) ? null : own.SourcePath), Span = own.Span });
         }
         // A finding the source's own layer does not author and its one writer acknowledges costs no composition.
         if ((composedPointer.Length > 1) && (severity != DiagnosticSeverity.Error) && AcknowledgedBySoleWriter(diagnostic: diagnostic, pointer: composedPointer)) {
@@ -207,7 +207,7 @@ internal sealed class WorldFindingLocator(JsonObject composed, JsonObject? sourc
         }
 
         var located = ((documentPointer.Length > 1) ? authored.Map.OriginOf(jsonPointer: documentPointer, includeValues: true) : null);
-        var placed = (diagnostic with { SourcePath = (located?.SourcePath ?? documentPath), Span = (located?.Span ?? SourceSpan.None) });
+        var placed = (diagnostic with { Related = located?.Related, SourcePath = (located?.SourcePath ?? documentPath), Span = (located?.Span ?? SourceSpan.None) });
 
         return (authored.Acknowledgements.Acknowledges(diagnostic: placed) ? null : placed);
     }

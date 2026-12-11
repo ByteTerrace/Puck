@@ -21,6 +21,7 @@ public static partial class WorldDocumentEmitter {
 
         var ruleIdx = rulesArr.Count;
         var rulePointer = DocumentJsonPointer.Child(index: ruleIdx, pointer: DocumentJsonPointer.Child(name: "rules", pointer: scope.CurrentPointer));
+        var markedBefore = Marked;
 
         scope.SourceMap?.Register(
             jsonPointer: rulePointer,
@@ -331,7 +332,72 @@ public static partial class WorldDocumentEmitter {
             if (assignedPool) { RestoreBoundPool(alias: rule.PoolBinding!, pools: bindingPools, previous: previousPool); }
             scope.CurrentPointer = oldPointer;
         }
+        if ((scope.SourceMap is { } map) && (Marked != markedBefore)) {
+            var remaining = (Marked - markedBefore);
+
+            RegisterInstructionOrigins(map: map, node: obj, pointer: rulePointer, remaining: ref remaining);
+        }
         rulesArr.AppendNode(item: obj);
+    }
+
+    // Each instruction node a bound program wrote whose syntax was authored elsewhere (an inlined function's body),
+    // with that place, until the rule holding it registers it at its pointer. Only ProgramNode adds to it, and only
+    // RegisterInstructionOrigins reads it, once the rule's tree, and so each node's pointer, is final.
+    [Puck.SideTable(reason: "attaches to each instruction node of one lowering the place its syntax was authored, which the node does not carry")]
+    private static readonly ConditionalWeakTable<JsonObject, SourceOrigin> InstructionOrigins = new();
+    // Where each bound program's instructions were authored, for a program whose syntax carried origins: recorded as the
+    // binder compiles it (Traced) and read when it is written into the document (ProgramNode).
+    [Puck.SideTable(reason: "attaches to each bound program of one lowering the places its syntax was authored, which the program does not carry")]
+    private static readonly ConditionalWeakTable<ExpressionProgram, IReadOnlyList<InstructionOrigin>> ProgramOrigins = new();
+    // How many instruction nodes this thread has marked, so a rule that marked none walks nothing.
+    [ThreadStatic]
+    private static int Marked;
+
+    // A bound program as the document holds it, each instruction its syntax places elsewhere marked with that place.
+    private static ExpressionProgram Traced(ExpressionProgram program, IReadOnlyList<InstructionOrigin> origins) {
+        if (origins.Count > 0) { ProgramOrigins.AddOrUpdate(key: program, value: origins); }
+        return program;
+    }
+    private static IReadOnlyList<InstructionOrigin> OriginsOf(ExpressionProgram program) =>
+        (ProgramOrigins.TryGetValue(key: program, value: out var origins) ? origins : []);
+    private static JsonObject ProgramNode(ExpressionProgram program) {
+        var node = ExpressionProgramJsonConverter.ToNode(program: program);
+
+        foreach (var (subprogram, instruction, origin) in OriginsOf(program: program)) {
+            var list = ((subprogram < 0) ? node["instructions"] : node["subprograms"]?[subprogram]?["instructions"]);
+
+            if ((origin is SourceOrigin authored) && ((list as JsonArray)?[instruction] is JsonObject written)) {
+                InstructionOrigins.AddOrUpdate(key: written, value: authored);
+                Marked++;
+            }
+        }
+        return node;
+    }
+    // Registers every marked instruction under `node` at its own pointer, so a rule refusal of that instruction is placed
+    // on the line that authored it, with the calls that brought it there as related locations. The walk ends once it has
+    // met the `remaining` marks the rule's lowering made.
+    private static void RegisterInstructionOrigins(SourceMap map, JsonNode? node, string pointer, ref int remaining) {
+        switch (node) {
+            case JsonObject members:
+                if (InstructionOrigins.TryGetValue(key: members, value: out var origin)) {
+                    map.Register(jsonPointer: pointer, origin: origin);
+                    remaining--;
+                }
+                foreach (var (name, child) in members) {
+                    if (remaining <= 0) { return; }
+                    if (child is JsonObject or JsonArray) {
+                        RegisterInstructionOrigins(map: map, node: child, pointer: DocumentJsonPointer.Child(name: name, pointer: pointer), remaining: ref remaining);
+                    }
+                }
+                break;
+            case JsonArray items:
+                for (var index = 0; ((index < items.Count) && (remaining > 0)); index++) {
+                    if (items[index] is JsonObject or JsonArray) {
+                        RegisterInstructionOrigins(map: map, node: items[index], pointer: DocumentJsonPointer.Child(index: index, pointer: pointer), remaining: ref remaining);
+                    }
+                }
+                break;
+        }
     }
 
     // The model types a rule's own property lines, its decision's and an option's fill, so each line is written in
@@ -395,7 +461,7 @@ public static partial class WorldDocumentEmitter {
         var program = BindOperand(operand: local.Expression, scope: scope);
         var lowered = new JsonObject {
             ["name"] = DocumentLowering.ResolveLocalName(local: local, scope: scope),
-            ["expression"] = ExpressionProgramJsonConverter.ToNode(program),
+            ["expression"] = ProgramNode(program),
         };
 
         WrittenLocals.AddOrUpdate(key: lowered, value: new WrittenLocal(Local: local, SourcePath: scope.SourcePath));
@@ -611,7 +677,7 @@ public static partial class WorldDocumentEmitter {
                         scope: stmtScope,
                         span: score.Span,
                         target: obj,
-                        value: ExpressionProgramJsonConverter.ToNode(BindOperand(operand: score.Expression, scope: stmtScope))
+                        value: ProgramNode(BindOperand(operand: score.Expression, scope: stmtScope))
                     );
                     break;
                 case PropertyNode { Name: "effects" } p: {
@@ -958,8 +1024,8 @@ public static partial class WorldDocumentEmitter {
             return new JsonObject {
                 ["$type"] = "compareValue",
                 ["comparison"] = comparison,
-                ["left"] = ExpressionProgramJsonConverter.ToNode(left!),
-                ["right"] = ExpressionProgramJsonConverter.ToNode(right!),
+                ["left"] = ProgramNode(left!),
+                ["right"] = ProgramNode(right!),
             };
         }
 
@@ -997,8 +1063,8 @@ public static partial class WorldDocumentEmitter {
                 return new JsonObject {
                     ["$type"] = "compareValue",
                     ["comparison"] = comparison,
-                    ["left"] = ExpressionProgramJsonConverter.ToNode(left!),
-                    ["right"] = ExpressionProgramJsonConverter.ToNode(right!),
+                    ["left"] = ProgramNode(left!),
+                    ["right"] = ProgramNode(right!),
                 };
         }
     }
@@ -1613,9 +1679,11 @@ public static partial class WorldDocumentEmitter {
         var key = resolved.Key is { Call: not null } ? StateChannelRef.Parse("$write") : resolved.Key;
         var left = Instruction.Operand(name: StateChannelRefJsonConverter.FromNode(resolved.State), key: key);
         var right = BindOperand(operand.Expression, scope);
-        obj["expression"] = ExpressionProgramJsonConverter.ToNode(right with {
-            Instructions = [left, .. right.Instructions, ExpressionOperators.Binary(compound.Operator)],
-        });
+        obj["expression"] = ProgramNode(Traced(
+            // The read written ahead moves each of the program's own instructions one place on.
+            origins: [.. OriginsOf(program: right).Select(selector: static origin => ((origin.Subprogram < 0) ? (origin with { Instruction = (origin.Instruction + 1) }) : origin))],
+            program: right with { Instructions = [left, .. right.Instructions, ExpressionOperators.Binary(compound.Operator)] }
+        ));
         return obj;
     }
     // `if Gate { ... } [else { ... }]` whose gate still reads something (AppendEffect splices one constants decide)
@@ -1803,7 +1871,7 @@ public static partial class WorldDocumentEmitter {
                 obj["fromState"] = StateChannelRefJsonConverter.ToNode(state.Name);
                 break;
             default:
-                obj["expression"] = ExpressionProgramJsonConverter.ToNode(shared);
+                obj["expression"] = ProgramNode(shared);
                 break;
         }
     }
@@ -1837,14 +1905,14 @@ public static partial class WorldDocumentEmitter {
     // are terminal values, so binding never interprets their contents as further source syntax.
     internal static JsonNode? LowerOperandArgument(OperandExpressionNode operand, DocumentScope scope) {
         if (BindSharedOperand(operand, scope, requireCall: true) is { } shared) {
-            return ExpressionProgramJsonConverter.ToNode(shared);
+            return ProgramNode(shared);
         }
         operand = FoldOperand(operand: operand, scope: scope);
         var binder = new OperandBinder(scope: scope);
 
         if (binder.TryReadWholeValue(operand: operand, value: out var value)) { return value; }
         if (operand.Form == DocumentValueForm.Expression) {
-            return ExpressionProgramJsonConverter.ToNode(binder.BindProgram(operand));
+            return ProgramNode(binder.BindProgram(operand));
         }
         var syntax = binder.BindFolded(operand);
         if (operand.Form == DocumentValueForm.Key) {

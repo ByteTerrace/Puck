@@ -1236,8 +1236,13 @@ public static partial class ExpressionSpelling {
             text: out text
         );
 
-    // Collects the subprograms a fold body emits into, so one parse yields the whole program.
+    // Collects the subprograms a fold body emits into, so one parse yields the whole program, and the authored origin of
+    // each instruction a node carrying one emitted.
     internal sealed class ProgramBuilder {
+        // By the list an instruction was emitted into, the origin of each of its instructions, or null where none was
+        // noted. Every emission appends, so an instruction's index in its list is final when it is noted.
+        private Dictionary<List<Instruction>, List<object?>>? m_origins;
+
         public List<Subprogram> Subprograms { get; } = [];
         public Dictionary<SharedFunction, int> Functions { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -1248,6 +1253,37 @@ public static partial class ExpressionSpelling {
                 Name: name
             ));
             return (Subprograms.Count - 1);
+        }
+        // Gives every instruction from `start` to the end of `into` that has none yet `origin`: a node notes after its
+        // children have noted theirs, so each instruction keeps the innermost origin that emitted it.
+        public void Note(List<Instruction> into, int start, object origin) {
+            if (start >= into.Count) { return; }
+            m_origins ??= new(comparer: ReferenceEqualityComparer.Instance);
+            if (!m_origins.TryGetValue(key: into, value: out var marks)) {
+                m_origins.Add(key: into, value: (marks = []));
+            }
+            while (marks.Count < into.Count) { marks.Add(item: null); }
+            for (var index = start; (index < into.Count); index++) {
+                marks[index] ??= origin;
+            }
+        }
+        // The origins noted for `main` and for every subprogram, in program order.
+        public IReadOnlyList<InstructionOrigin> Origins(List<Instruction> main) {
+            if (m_origins is null) { return []; }
+            var origins = new List<InstructionOrigin>();
+
+            Collect(list: main, subprogram: -1);
+            for (var subprogram = 0; (subprogram < Subprograms.Count); subprogram++) {
+                if (Subprograms[subprogram].Instructions is List<Instruction> list) { Collect(list: list, subprogram: subprogram); }
+            }
+            return origins;
+
+            void Collect(List<Instruction> list, int subprogram) {
+                if (!m_origins.TryGetValue(key: list, value: out var marks)) { return; }
+                for (var index = 0; (index < marks.Count); index++) {
+                    if (marks[index] is { } origin) { origins.Add(item: new InstructionOrigin(Instruction: index, Origin: origin, Subprogram: subprogram)); }
+                }
+            }
         }
     }
 
@@ -1263,7 +1299,7 @@ public static partial class ExpressionSpelling {
     public sealed record BoundCall(SharedFunction Function, IReadOnlyList<SyntaxNode> Arguments) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             if (!builder.Functions.TryGetValue(Function, out var body)) {
                 var instructions = new List<Instruction>();
                 Function.Body.Emit(instructions, builder);
@@ -1292,7 +1328,24 @@ public static partial class ExpressionSpelling {
     public abstract record SyntaxNode {
         internal abstract int Level { get; }
 
-        internal abstract void Emit(List<Instruction> into, ProgramBuilder builder);
+        /// <summary>Gets where the node was authored, as the source language that built it describes the place, or
+        /// <see langword="null"/> for a node no authored place stands behind. Record copies keep it, compiling a tree
+        /// reports it beside each instruction the node emitted (<see cref="InstructionOrigin"/>), and structural identity
+        /// ignores it.</summary>
+        public object? Origin { get; init; }
+
+        /// <inheritdoc/>
+        public virtual bool Equals(SyntaxNode? other) => ((other is not null) && (EqualityContract == other.EqualityContract));
+        /// <inheritdoc/>
+        public override int GetHashCode() => EqualityContract.GetHashCode();
+
+        internal void Emit(List<Instruction> into, ProgramBuilder builder) {
+            var start = into.Count;
+
+            EmitCore(into: into, builder: builder);
+            if (Origin is { } origin) { builder.Note(into: into, origin: origin, start: start); }
+        }
+        internal abstract void EmitCore(List<Instruction> into, ProgramBuilder builder);
         internal void Print(StringBuilder into, int parentLevel, bool rightOperand, PrintContext context) {
             var parenthesize = ((Level < parentLevel) || (rightOperand && (Level == parentLevel)));
 
@@ -1315,7 +1368,7 @@ public static partial class ExpressionSpelling {
         internal override int Level => PrimaryLevel;
         internal string PrintedName(PrintContext context) =>
             (context.LetPrefix ?? LetNamePrefix) + Index.ToString(CultureInfo.InvariantCulture);
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             if (Index < 0) { throw new SyntaxException("a let read has no enclosing declaration"); }
             into.Add(new Instruction(ExpressionOp.LetRead, new InstructionPayload.LetRead(Index)));
         }
@@ -1328,7 +1381,7 @@ public static partial class ExpressionSpelling {
     /// <param name="Body">The body in which the binding is visible.</param>
     public sealed record BoundLet(BoundLetRead Binding, SyntaxNode Value, SyntaxNode Body) : SyntaxNode {
         internal override int Level => TernaryLevel - 1;
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             var initializer = EmitBody(Value);
             var body = EmitBody(Body);
             into.Add(new Instruction(ExpressionOp.Let, new InstructionPayload.Let(Binding.Index, initializer, body)));
@@ -1351,7 +1404,7 @@ public static partial class ExpressionSpelling {
     public sealed record Literal(decimal Value) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Constant(value: Value));
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Constant(value: Value));
         internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(value: Value.ToString(provider: CultureInfo.InvariantCulture));
     }
 
@@ -1361,7 +1414,7 @@ public static partial class ExpressionSpelling {
         public StateChannelRef Reference => TypedName ?? StateChannelRef.Parse(Name);
         public StateChannelRef? ReferenceKey => TypedKey ?? StateChannelRef.OfNullable(Key);
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) =>
             into.Add(Instruction.Operand(name: Reference, key: ReferenceKey));
         internal override void PrintBare(StringBuilder into, PrintContext context) {
             if (TypedName?.Call is { Channel: "family", Arguments: [ChannelArgument.Word family, ChannelArgument.Expression index] } &&
@@ -1430,7 +1483,7 @@ public static partial class ExpressionSpelling {
     private sealed record VectorLiteral(string Value) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) =>
             throw new SyntaxException(message: "a vector literal cannot appear as a scalar expression operand");
         internal override void PrintBare(StringBuilder into, PrintContext context) {
             into.Append(value: "vector(\"").Append(value: Value).Append(value: "\")");
@@ -1439,7 +1492,7 @@ public static partial class ExpressionSpelling {
     private sealed record EmbedLiteral(string Text, string? Space = null) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) =>
             throw new SyntaxException(message: "an embed literal cannot appear as a scalar expression operand");
         internal override void PrintBare(StringBuilder into, PrintContext context) {
             // KEEP IN SYNC with the lexer's double-quoted string rule: it unescapes exactly \\ and \".
@@ -1457,7 +1510,7 @@ public static partial class ExpressionSpelling {
     public sealed record Unary(string Operator, SyntaxNode Operand) : SyntaxNode {
         internal override int Level => Operator == "not" ? ExpressionOperators.Find(ExpressionOp.Not)!.Binding : UnaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             Operand.Emit(
                 builder: builder,
                 into: into
@@ -1488,7 +1541,7 @@ public static partial class ExpressionSpelling {
     public sealed record Binary(string Operator, SyntaxNode Left, SyntaxNode Right) : SyntaxNode {
         internal override int Level => ExpressionSpelling.Level(symbol: Operator);
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             if (Left is not Binary) {
                 Left.Emit(into, builder);
                 Right.Emit(into, builder);
@@ -1545,7 +1598,7 @@ public static partial class ExpressionSpelling {
     public sealed record Ternary(SyntaxNode Condition, SyntaxNode WhenTrue, SyntaxNode WhenFalse) : SyntaxNode {
         internal override int Level => TernaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             Condition.Emit(
                 builder: builder,
                 into: into
@@ -1584,7 +1637,7 @@ public static partial class ExpressionSpelling {
     private sealed record Call(string Name, SyntaxNode[] Arguments, string[] Names) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             if (Name is "dot" or "similarity" or "identical") {
                 if ((Arguments.Length != 2) || (Names.Length != 0)) {
                     throw new SyntaxException(message: $"'{Name}' takes exactly 2 vector arguments");
@@ -1681,7 +1734,7 @@ public static partial class ExpressionSpelling {
     private sealed record Member(string Name) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Of(operation: ExpressionOp.Member));
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Of(operation: ExpressionOp.Member));
         internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(value: Name);
     }
     // `PerTick` is a paced arg fold's members a tick (`argmax(row, x -> score, perTick: 8)`), zero for a fold weighed
@@ -1689,7 +1742,7 @@ public static partial class ExpressionSpelling {
     private sealed record FoldCall(string Name, string Family, string Binder, SyntaxNode Body, int PerTick = 0) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
             var body = new List<Instruction>();
 
             Body.Emit(

@@ -14,6 +14,9 @@ public sealed record SourceOrigin(SourceSpan Span, string? SourcePath, string? M
     public SourceSpan? ValueSpan { get; init; }
     /// <summary>The vocabulary's spelling for a replacement value at this position.</summary>
     public DocumentValueForm ValueForm { get; init; }
+    /// <summary>The places that brought the syntax here, innermost first, such as the calls that inlined a function
+    /// body into a rule operand; a finding placed at this origin reports them as its related locations.</summary>
+    public DiagnosticRelated? Related { get; init; }
 
     /// <summary>Writes the location and spelling information to a binary cache entry.</summary>
     public void Write(BinaryWriter writer) {
@@ -24,6 +27,7 @@ public sealed record SourceOrigin(SourceSpan Span, string? SourcePath, string? M
         writer.Write(value: ValueSpan.HasValue);
         if (ValueSpan is { } value) { value.Write(writer: writer); }
         writer.Write(value: (byte)ValueForm);
+        DiagnosticRelated.WriteChain(writer: writer, related: Related);
     }
     /// <summary>Reads an origin written by <see cref="Write"/>.</summary>
     public static SourceOrigin Read(BinaryReader reader) =>
@@ -31,6 +35,7 @@ public sealed record SourceOrigin(SourceSpan Span, string? SourcePath, string? M
             DefinesNode = reader.ReadBoolean(),
             ValueSpan = (reader.ReadBoolean() ? SourceSpan.Read(reader: reader) : null),
             ValueForm = (DocumentValueForm)reader.ReadByte(),
+            Related = DiagnosticRelated.ReadChain(reader: reader),
         };
 }
 /// <summary>Maintains bidirectional mapping between canonical JSON pointers and source AST origins.</summary>
@@ -190,12 +195,12 @@ public sealed class SourceMap {
     /// <param name="diagnostic">The finding.</param>
     /// <param name="jsonPointer">The pointer of the node the finding is about; a node the map does not know is placed at
     /// its nearest authored ancestor.</param>
-    /// <returns>The finding with its span and source, or <paramref name="diagnostic"/> unchanged when no node at or above
-    /// the pointer is authored.</returns>
+    /// <returns>The finding with its span, source and the origin's related locations, or <paramref name="diagnostic"/>
+    /// unchanged when no node at or above the pointer is authored.</returns>
     public Diagnostic Place(Diagnostic diagnostic, string jsonPointer) {
         ArgumentNullException.ThrowIfNull(diagnostic);
 
-        return ((OriginOf(jsonPointer: jsonPointer) is { } origin) ? (diagnostic with { SourcePath = origin.SourcePath, Span = origin.Span }) : diagnostic);
+        return ((OriginOf(jsonPointer: jsonPointer) is { } origin) ? (diagnostic with { Related = (origin.Related ?? diagnostic.Related), SourcePath = origin.SourcePath, Span = origin.Span }) : diagnostic);
     }
 
     private sealed class OriginScope(SourceMap owner, string? sourcePath, string? moduleInstancePath) : IDisposable {

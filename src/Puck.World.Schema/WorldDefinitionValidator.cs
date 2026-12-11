@@ -32,7 +32,10 @@ public sealed record WorldValidationFinding(string Path, string Message) {
             var message = (path.StartsWith(comparisonType: StringComparison.Ordinal, value: "prototypes[") &&
                 path.Contains(comparisonType: StringComparison.Ordinal, value: "]." + WorldPrototype.DocumentMember + "."))
                 ? body
-                : raw;
+                : (ProgramLocator(path: path) is var at and > 0)
+                    // The instruction a refusal names locates it on its authored line; the author reads the member.
+                    ? $"{path[..at]}: {body}"
+                    : raw;
 
             return new WorldValidationFinding(Path: path, Message: message);
         }
@@ -46,6 +49,13 @@ public sealed record WorldValidationFinding(string Path, string Message) {
         );
     }
 
+    // Where an expression program's own instruction locator starts in a path, or -1 when the path names none.
+    private static int ProgramLocator(string path) {
+        var instructions = path.IndexOf(value: ".instructions[", comparisonType: StringComparison.Ordinal);
+        var subprograms = path.IndexOf(value: ".subprograms[", comparisonType: StringComparison.Ordinal);
+
+        return (((subprograms >= 0) && ((instructions < 0) || (subprograms < instructions))) ? subprograms : instructions);
+    }
     private static bool IsDocumentPath(ReadOnlySpan<char> span) {
         var trimmed = span.Trim();
 

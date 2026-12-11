@@ -1018,6 +1018,8 @@ public static partial class RuleCompiler {
                     ruleName: ruleName,
                     verb: verb
                 );
+            } catch (RuleException refusal) {
+                throw refusal.Within(segment: "expression");
             } finally {
                 context.BindingScope = bindingScope;
             }

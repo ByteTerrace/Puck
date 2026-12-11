@@ -1218,9 +1218,11 @@ import, including an aliased one. Library imports bring in declarations.
 
 A document import composes the fragment's values, not its names. Its `let`
 bindings, templates and functions stay private to it, so an importer cannot
-read them. A value two documents share belongs in a library, a file that emits
-no document, which each of them imports by name (`import "day-system" {
-sunTurn }`).
+read them: the fragment composes at load from its compiled document, and a
+`let`, a template or a function is evaluated away when the fragment compiles,
+so none reaches the document that imports it. A value two documents share
+belongs in a library, a file that emits no document, which each of them
+imports by name (`import "day-system" { sunTurn }`).
 
 An un-faceted `export` declares a library surface. For example, a library
 containing `import "day-system"` and `export sunTurn` re-exports `sunTurn`.
@@ -1239,8 +1241,19 @@ layer refines the one below it: a member it writes replaces or refines the
 inherited one, a keyed row refines the row of the same key, and `null` removes
 what it inherits. The imports within one tier are siblings, so two of them
 writing different values at one place is a refusal unless the importing
-document settles it by writing the disputed value. An import is a module: the
-importing document and its other imports bind only what it `exports`. The one
+document settles it by writing the disputed value. When one of the two means
+to refine the other, it imports the other and refines it there, and the
+document imports only the refining one: a game fragment that shows its own
+camera at every seat count imports the cast whose player module lays out the
+chase panes and refines those layouts by name, so the world's root restates
+nothing. An import is a module: the
+importing document and its other imports bind only what it `exports`. Every
+name a fragment declares (a state row, a prototype, a placement, a kit, a look)
+stands behind that surface; a camera and a spawn point are anchors of the
+whole composition, which every layer names as declared. A fragment offers a
+name with `export read`, `export action` or `export binding`, by the way its
+importer uses it (``export read `lantern-gem` `` lets its importer place the
+prototype), and the refusal of a name a module keeps spells that statement. The one
 exception is a `defaults` import of a world (a document that writes a
 `documentId`) by a document that is that world, which it shows by writing the
 same `documentId` or none of its own, as a world's tests and saved deltas do.

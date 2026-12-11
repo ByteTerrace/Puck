@@ -152,7 +152,7 @@ public sealed class WorldExportsLawTests {
         ));
         Assert.Equal(
             actual: writeReason,
-            expected: "host names 'score' at $.rules[0].effects[0].state, which module declares and does not export under exports.actions; a host binds only what its module exports."
+            expected: "host names 'score' at $.rules[0].effects[0].state, which module declares and does not export under exports.actions; a host binds only what its module exports, so write export action `score` in module to offer it."
         );
 
         var readsAnAction = Host(body: /*lang=json*/ """{ "rules": [ { "name": "host", "effects": [ { "$type": "setState", "state": "own", "expression": "request + 1" } ] } ], "state": { "world": [ { "name": "own", "kind": "Int", "value": 0 } ] } }""");
@@ -389,7 +389,7 @@ public sealed class WorldExportsLawTests {
         );
         Assert.Equal(
             expected: WorldExportFacet.Action,
-            actual: Assert.Single(facets["kits.rows[].actions{*}.onPress.effects[][setState].state"])
+            actual: Assert.Single(facets["kits.rows[].actions{*}.onPress[].effects[][setState].state"])
         );
         Assert.Equal(
             expected: WorldExportFacet.Action,

@@ -113,3 +113,12 @@ public static class NumericLiteral {
         return exact;
     }
 }
+/// <summary>Where one instruction of an <see cref="ExpressionProgram"/> was authored, as
+/// <see cref="ExpressionSpelling.TryCompileSyntax(ExpressionSpelling.SyntaxNode, out ExpressionProgram, out IReadOnlyList{InstructionOrigin}, out string)"/>
+/// reports it for the instructions whose syntax carried an origin.</summary>
+/// <param name="Subprogram">The index of the subprogram holding the instruction, or -1 for the program's own
+/// instructions.</param>
+/// <param name="Instruction">The instruction's index within its list.</param>
+/// <param name="Origin">The origin the authored syntax carried, as the source language that built it describes the
+/// place.</param>
+public readonly record struct InstructionOrigin(int Subprogram, int Instruction, object Origin);

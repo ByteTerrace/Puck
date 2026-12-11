@@ -1,7 +1,7 @@
 // Lanternfray: four-fighter arena combat in a lantern court, a world of its own. The Moth leads a cast of three fighters of
 // the arena's own, on one screen under one camera. The court is arena.puck, the cast cast.puck and the game
-// rules.puck, composing the standard's combat modules (../../standard/combat/). README.md beside this file says how it plays
-// and what each place reads as. Boot it with `--world worlds/concept/lanternfray`.
+// rules.puck, composing the standard's combat modules (../../standard/combat/) over the cast it imports. README.md beside
+// this file says how it plays and what each place reads as. Boot it with `--world worlds/concept/lanternfray`.
 
 schema: "puck.world.definition.v1"
 documentId: "lanternfray"
@@ -12,7 +12,6 @@ import "../../standard/place"
 import "lantern"
 import "dusk"
 import "arena"
-import "cast"
 import "rules"
 
 metadata {
@@ -35,19 +34,3 @@ bodies {
 }
 
 spawnPoints: lanternSpawns
-
-// Every seat count shows the shared camera (rules.puck's `lantern-frame`): the one view the whole window, whoever and however
-// many are seated, in place of the standard player's chase panes, which are restated here so their slots do not merge.
-views {
-  for view in [
-    { name: "play", seats: 0 }
-    { name: "play-2", seats: 2 }
-    { name: "play-3", seats: 3 }
-    { name: "play-4", seats: 4 }
-  ] {
-    layout $"{view.name}" {
-      seatCount: view.seats
-      slots [{ x: 0, y: 0, width: 1, height: 1, camera: "lantern-frame" }]
-    }
-  }
-}

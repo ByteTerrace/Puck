@@ -1,0 +1,14 @@
+// One pane for a seat alone and a split for two.
+views {
+  layout "play" {
+    seatCount: 0
+    slots [{ x: 0, y: 0, width: 1, height: 1 }]
+  }
+  layout "play-2" {
+    seatCount: 2
+    slots [
+      { x: 0, y: 0, width: 0.5, height: 1 }
+      { x: 0.5, y: 0, width: 0.5, height: 1 }
+    ]
+  }
+}

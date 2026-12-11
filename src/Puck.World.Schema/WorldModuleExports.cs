@@ -388,7 +388,10 @@ public static class WorldModuleExports {
                     }
 
                     surfaces = [];
-                    reason = $"{layer.Name} names '{name}' at {site?.GetPath() ?? "a site its held walk no longer names"}, which {module.Name} declares and does not export under {WorldExports.MemberOf(facet: facet)}; a host binds only what its module exports.";
+                    // The module spells its own name without the alias an aliased import qualifies it with.
+                    var spelled = name[(name.LastIndexOf(value: Puck.State.GeneratedName.Joiner) + 1)..];
+
+                    reason = $"{layer.Name} names '{name}' at {site?.GetPath() ?? "a site its held walk no longer names"}, which {module.Name} declares and does not export under {WorldExports.MemberOf(facet: facet)}; a host binds only what its module exports, so write export {facet.ToString().ToLowerInvariant()} `{spelled}` in {module.Name} to offer it.";
 
                     return false;
                 }

@@ -1,0 +1,14 @@
+// A fragment that refines the layouts another fragment lays out, by importing it, composes the world the importing
+// document composes when it imports the two side by side and settles the layout itself: siblings are peers, and the
+// importer of both restates what one of them would refine.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+import "seats"
+import "scores"
+
+views {
+  layout "play-2" {
+    slots [{ x: 0, y: 0, width: 1, height: 1 }]
+  }
+}

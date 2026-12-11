@@ -90,7 +90,7 @@ public static partial class ExpressionSpelling {
     public abstract record SourceNode : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) =>
             throw new InvalidOperationException(message: "Source syntax must be resolved before instruction emission.");
         internal override void PrintBare(StringBuilder into, PrintContext context) => PrintSource(syntax: this, into: into, atom: static _ =>
             throw new InvalidOperationException(message: "An atom must be resolved by its source language before printing."));
@@ -212,7 +212,7 @@ public static partial class ExpressionSpelling {
                     var target = map(arg: index.Target);
                     var key = map(arg: index.Index);
 
-                    return ((ReferenceEquals(objA: target, objB: index.Target) && ReferenceEquals(objA: key, objB: index.Index)) ? index : new SourceIndex(Index: key, Target: target));
+                    return ((ReferenceEquals(objA: target, objB: index.Target) && ReferenceEquals(objA: key, objB: index.Index)) ? index : (index with { Index = key, Target = target }));
                 }
             case SourceAccess access: {
                     var target = map(arg: access.Target);
@@ -254,7 +254,7 @@ public static partial class ExpressionSpelling {
             case SourceSum sum: {
                     var mapped = (SourceList)MapSourceChildren(new SourceList(sum.Terms), map);
 
-                    return ReferenceEquals(mapped.Items, sum.Terms) ? sum : new SourceSum(mapped.Items);
+                    return ReferenceEquals(mapped.Items, sum.Terms) ? sum : (sum with { Terms = mapped.Items });
                 }
             case SourceLet let: {
                     var value = map(arg: let.Value);
@@ -290,7 +290,7 @@ public static partial class ExpressionSpelling {
 
                     return ((ReferenceEquals(objA: condition, objB: ternary.Condition) && ReferenceEquals(objA: whenTrue, objB: ternary.WhenTrue) && ReferenceEquals(objA: whenFalse, objB: ternary.WhenFalse))
                         ? ternary
-                        : new Ternary(Condition: condition, WhenFalse: whenFalse, WhenTrue: whenTrue));
+                        : (ternary with { Condition = condition, WhenFalse = whenFalse, WhenTrue = whenTrue }));
                 }
             default:
                 return node;

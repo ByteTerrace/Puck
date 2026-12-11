@@ -65,10 +65,15 @@ public static partial class PuckParser {
             SyntaxError = error,
         };
 
+        // A node an inlining brought from another place carries that place into the operand (only one with a line: an
+        // argument written where the operand stands has none of its own), so a refusal of what it emits is placed there.
         Syntax.SyntaxNode Convert(ExpressionNode node) {
             var converted = ConvertCore(node: node);
 
-            return (node.Parenthesized ? new Syntax.SourceGroup(Value: converted) : converted);
+            if ((node.Origin is { Span.Line: > 0 } origin) && (converted.Origin is null)) {
+                converted = (converted with { Origin = origin });
+            }
+            return (node.Parenthesized ? new Syntax.SourceGroup(Value: converted) { Origin = converted.Origin } : converted);
         }
         Syntax.SyntaxNode ConvertCore(ExpressionNode node) {
             switch (node) {

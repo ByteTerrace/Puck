@@ -36,9 +36,30 @@ public class SpellingEquivalenceCorpusTests {
         var stem = $"{Path.GetFileNameWithoutExtension(path: path)}~";
 
         return (
-            compilation.Json!.ToJsonString(),
+            Composed(document: compilation.Json!, path: path),
             [.. compilation.TestWorlds.Select(selector: world => $"{world.Name}\n{world.Json.ToJsonString()}".Replace(comparisonType: StringComparison.Ordinal, newValue: "~", oldValue: stem))]
         );
+    }
+    // A document that imports documents is a delta over them, so two spellings that split the same world into different
+    // fragments mean the same thing when the documents they compose to are one: such a pair is compared composed.
+    private static string Composed(JsonObject document, string path) {
+        var json = document.ToJsonString();
+
+        if (document["imports"] is null) {
+            return json;
+        }
+        Assert.True(
+            condition: WorldDefinitionFileSource.TryComposeChainBytes(
+                composedJson: out var composed,
+                reason: out var reason,
+                rootBytes: System.Text.Encoding.UTF8.GetBytes(s: json),
+                rootResolvedName: Path.GetFullPath(path: path),
+                source: WorldCompileSession.Shared
+            ),
+            userMessage: reason
+        );
+
+        return System.Text.Encoding.UTF8.GetString(bytes: composed!);
     }
 
     /// <summary>Gets every pair in the corpus.</summary>
