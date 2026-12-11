@@ -226,11 +226,10 @@ captures demonstrate the composed behavior.
   second embodiment left at the dead destination earns nothing settled and issues claims
   only in that host's namespace, so it costs nothing; waiting forever would let a host with
   a `*` admission row trap every companion and character that visits it. Step 7 builds it.
-- A companion that follows its player into a world reachable from home but whose hop home
+- Ruled by the owner ([the ruling](../decisions/companions.md#the-owners-rulings)): a
+  companion that follows its player into a world reachable from home but whose hop home
   refuses as `Pending` for longer than the destination holds the lease crosses later or not
-  at all (the player goes on alone and is told). Whether the player should be able to wait
-  at the door for the hop is a product call, which waits on the owner
-  ([for the owner](owner.md#decide)).
+  at all, and the player crosses, goes on alone and is told, without waiting at the door.
 
 ---
 

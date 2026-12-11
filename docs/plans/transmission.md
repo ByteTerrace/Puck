@@ -4,6 +4,10 @@ Wrapped materials currently self-shadow inconsistently past the terminator and c
 
 ## The owner's calls
 
+The owner confirmed the first four choices below, and the plan proceeds on
+them. The Steam Deck's budgets wait for hardware readings ([for the
+owner](owner.md#deferred)).
+
 - **A body's own overhangs and hollows shadow its dark side** (the
   next-surface rule): the Moth's wing shadows her torso's dark side as it
   shadows her lit side, a hollow box's outer back is dark, and overlapping
@@ -20,8 +24,8 @@ Wrapped materials currently self-shadow inconsistently past the terminator and c
   `mesh`, for the geometry the test cannot settle.
 - **The Steam Deck's budgets.** The Deck is measured at Full quality for
   three cascades inside its 22.2 ms frame, with a live-byte budget at the
-  portal stop. The owner confirms or sets the budgets once `transmit-identity`
-  measurements exist on the hardware.
+  portal stop. These come back to the owner, who confirms or sets the budgets
+  once `transmit-identity` measurements exist on the hardware.
 
 ## The design
 

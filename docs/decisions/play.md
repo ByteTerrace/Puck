@@ -46,10 +46,9 @@ the selected art direction ([valley and gallery](../game/art/valley-and-gallery.
 so features meet at their seams instead of standing apart. Most of its features
 are debug tools disguised as architecture: the avatar studio is a lawn pavilion
 that visitors use as a photo area. Polish is engine systems doing real work,
-not toy demonstrations. The owner's example is the lift: its displays could be
-an authored cartridge on one emulated machine, mirrored to every screen and
-driven by the lift's own state, and its ride an authored motion program. A
-feature that fakes the system it shows proves nothing.
+not toy demonstrations. A feature that fakes the system it shows proves
+nothing. The owner kept the lift as it is: its displays and its ride stay as
+authored.
 
 **The release launches from a hub.** The debug world models the planned
 release (the owner's ruling). A hub world is the launching point for player

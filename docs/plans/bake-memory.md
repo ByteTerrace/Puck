@@ -6,6 +6,11 @@ The answer is one authoring pool of size-classed slots carved from the machine's
 
 ## Open work
 
+The owner scheduled the next round as open work. It serves the accounting bar below, which the pool does not yet meet: the native allocator holds gigabytes that no owner names at the bake's peak ([the wave's bake-memory row](wave.md#items) holds the latest reading), so the slots cannot bound what the bake holds. It is a diagnosis rather than a fourth design round:
+
+- **Attribute every native allocation to its owner.** Find each by call site, through mimalloc's per-heap statistics or an allocation trace, and bring each into an owner or a slot.
+- **The crossings stage's storage.** It sits outside both `PeakOf` and the contour door; account it and admit it through the pool.
+- **The mesh store's write queue.** It has no slot; give it one, so what waits to be written is held in the account.
 - **A play copy parked holds its product without a slot.** A landed mesh whose copy into the library play's room refused waits parked (`Park`) holding the mesh, with its slot given back, and nothing bounds how many wait. It is play's room that refuses, so the bound belongs with play's, in the streaming plan.
 - **Size the rest of the contour's lists from its crossings.** The quad, corner and axis lists in `SdfDualContouring.ExtractRefined` start at a quad a crossing edge; the partitions' plane and hand-off lists, the merged lists and the speck pass still grow by doubling from empty, which is why a large surface holds more bytes a crossing than a small one (the estimate, `SdfSampledLattice.ContourBytesPerCrossing`, is 960 to cover the largest measured). Started at their final size, the estimate can come down toward the 520 bytes a crossing the contour names, and every finishing job reserves less.
 - **Contour by chunk.** The contour's working set grows with the group's crossings, and no bound on a group's lattice bounds its crossings, so the progress slot grows to the largest finishing job and a job larger than the pool runs past it. Contouring a group in slabs of crossings, each slab's vertices and quads published before the next is built, would bound the contour's working set by the slab and make every finishing job fit a fixed slot. It must leave the mesh's bytes unchanged (vertex and quad order included), which is what makes it its own piece of work.
