@@ -83,7 +83,8 @@ The step: the boot client's placements go through
 the operator's. Check: with one local seat at a Crazy Eights station, the
 screen shows backs for every hand but that seat's, and the operator's view
 still shows every hand. The ruling names the one-seat case; how a screen
-shared by several local seats draws is settled with this step.
+shared by several local seats draws waits on the owner
+([for the owner](owner.md)).
 
 ### 3a. A declaration is judged inside a scope its declarer reads whole
 
