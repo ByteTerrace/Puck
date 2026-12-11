@@ -1,3 +1,4 @@
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
@@ -945,7 +946,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             if (!m_claims.Release()) { return; }
             if (m_sharedAs is { } key) {
                 lock (SharedGate) {
-                    if (SharedGeometries.TryGetValue(key: key, value: out var listed) && ReferenceEquals(objA: listed, objB: this)) { _ = SharedGeometries.Remove(key: key); }
+                    _ = SharedGeometries.Unlist(key: key, listed: this);
                 }
             }
             // A GPU placement can still use the geometry as an identity after its last scene reader leaves.
