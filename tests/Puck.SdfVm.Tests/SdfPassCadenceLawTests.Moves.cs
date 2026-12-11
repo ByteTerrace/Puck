@@ -12,42 +12,63 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
     // The history fill's publications leave the views' signature alone while every probe stays within the convergence
     // bound, and the publication after the fill ends moves it once, so a still view takes one settle with the final
     // corrected probes and then stands (SdfMeshIrradiance.Publish).
+    //
+    // The law owes the fill itself: a slab entering a settled scene traces the probes about it, a traced probe holds no
+    // correction history (SdfMeshIrradiance.Young), and so the volume owes a fill that no frame count or pool timing
+    // decides the start of. Every frame is observed with the volume's host work waited out, so the fill, which one
+    // worker run may finish inside a frame, is read by what it leaves: the revision stands until the fill is owed
+    // nothing, and moves once.
     [Fact]
     public void AHistoryFillMovesTheIrradianceRevisionOnceWhenItEnds() {
         using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, temporal: true);
 
+        var volume = rig.Selected.MeshIrradiance;
         var tables = rig.Selected.Tables!;
+
+        // The rig's construction ends with a frame whose work it does not wait out, so the volume may still be filling
+        // its first histories: the law starts once it owes no fill.
+        TestLiveness.Within(frames: SdfTestSettling.SettleFrames, step: () => {
+            Frame();
+            return (!Filling() && !volume.Settling);
+        }, building: () => volume.HostWorking, reason: () => $"the construction's fill never ended: {volume.Describe()}");
+        rig.StandConverged();
+
         var before = tables.MeshIrradianceRevision;
-        var running = 0;
+        var traced = volume.Counters.Read(kind: SdfMeshIrradiance.Traced);
 
-        // The rig's first lighting leaves the fill running behind the settled volume: every publication it makes is held
-        // back, so the revision stands for as many frames as the fill takes.
-        TestLiveness.Within(frames: 200_000, step: () => {
-            if (!rig.Selected.MeshIrradiance.Describe().Contains(value: "history-fill=running", comparisonType: StringComparison.Ordinal)) {
-                return true;
-            }
-            rig.Produce();
-            running++;
-            if (rig.Selected.MeshIrradiance.Describe().Contains(value: "history-fill=running", comparisonType: StringComparison.Ordinal)) {
-                Assert.Equal(expected: before, actual: tables.MeshIrradianceRevision);
-                return false;
-            }
-            return true;
-        }, building: () => rig.Selected.MeshIrradiance.HostWorking,
-            reason: () => $"the history fill never ended: {rig.Selected.MeshIrradiance.Describe()}");
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Slab()] };
 
-        // The first publication after the fill's worker goes idle carries the final corrected probes and moves the revision
-        // once (SdfMeshIrradiance's flush of a held publication), so the view settles with them, and then stands with the
-        // revision where it is. The loop above stops as soon as the worker is idle, which is usually before the frame that
-        // publishes.
-        Assert.True(condition: (running > 0), userMessage: "the fill had ended before the law began");
-        if (tables.MeshIrradianceRevision == before) { rig.Produce(); }
-        Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
-        Assert.False(condition: rig.Stood());
+        TestLiveness.Within(frames: SdfTestSettling.SettleFrames, step: () => {
+            Frame();
+
+            var revision = tables.MeshIrradianceRevision;
+
+            // A fill that is owed or running publishes nothing a still view renders again for.
+            if (Filling()) { Assert.Equal(expected: before, actual: revision); }
+            // The revision moves once, and only after the fill is owed nothing: a move while one is owed or running would
+            // render the still view again for each of a fill's publications.
+            Assert.InRange(actual: revision, low: before, high: (before + 1));
+            return ((revision == (before + 1)) && !Filling() && !volume.Settling);
+        }, building: () => volume.HostWorking, reason: () => $"the fill never moved the revision once: revision {tables.MeshIrradianceRevision} from {before}, {volume.Describe()}");
+        Assert.True(condition: (volume.Counters.Read(kind: SdfMeshIrradiance.Traced) > traced), userMessage: "the slab traced no probe, so no fill was owed");
+
+        // The view settles with the final corrected probes, and then stands with the revision where it is.
         rig.StandConverged();
         for (var frame = 0; (frame < 30); frame++) { rig.Produce(); }
         Assert.True(condition: rig.Stood());
         Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
+
+        // Produces one frame and waits out the host work it started, so the frame's observation never reads a worker
+        // mid-run.
+        void Frame() {
+            rig.Produce();
+            TestLiveness.Until(step: () => !volume.HostWorking, reason: volume.Describe);
+        }
+        // Whether the volume still owes a history fill, or runs one (SdfMeshIrradiance.Describe's history-fill).
+        bool Filling() => !volume.Describe().Contains(value: "history-fill=none", comparisonType: StringComparison.Ordinal);
+        // A quad four metres square standing at the origin, inside the rig's probe windows.
+        static SdfMeshDraw Slab() => new(identity: "slab", material: 0, objectToWorld: Matrix4x4.CreateScale(scale: 4f),
+            mesh: new SdfMesh(indices: new uint[] { 0, 1, 2, 0, 2, 3 }, positions: new Vector3[] { Vector3.Zero, Vector3.UnitY, (Vector3.UnitY + Vector3.UnitZ), Vector3.UnitZ }));
     }
     // A bounded medium that advects with the presented clock (a body's exhaust, a cloud) packs new words every frame, and a
     // view that only reads them composites again and nothing more: its converged history and ring stand.
