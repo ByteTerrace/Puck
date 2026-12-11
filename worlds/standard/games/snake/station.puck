@@ -1,0 +1,565 @@
+// Snake on a game station (../../game-station.puck): the full arcade game (rules.puck) drawn on a creation the station
+// wears while it shows Snake, as Go's board is. One snake spawns for each seated place (cyan near, amber left, pink
+// far, green right), so a player alone plays the classic high-score game and two to four play against each other; each
+// station keeps its best score across rounds.
+//
+// A module library over rules.puck: a room of stations takes it by listing `snakeStationGame`
+// (../../game-station-set.puck), overriding `size`, `wrap`, `startPeriod`, `minPeriod` or `speedStep` with `with`.
+//
+// Real-time turns arrive from the stick, d-pad and keys through sub-tick ingress (`forEach: inputEvents(chair, ...)`),
+// feeding each snake's two-slot turn queue so two quick turns between beats (including inside a single tick) are both
+// kept in order. Touch and mouse swipes across the glass feed the same queue. Between beats or while idle, the station
+// does no beat work.
+import "../../game-station-set"
+import "rules"
+
+// ---- Board geometry & palette --------------------------------------------------------------------------------------
+let snakeBoardExtent = 1.36
+let snakeBoardHalf = (snakeBoardExtent / 2)
+let snakeBoardSkin = 0.0005
+let snakeBoardLift = (gameStationSurface + 0.0007)
+let snakeBoardTop = (snakeBoardLift + snakeBoardSkin)
+let snakeBorderWidth = 0.014
+
+function snakeCellSpan(size) = (snakeBoardExtent / size)
+function snakeCellX(col, size) = ((gameStationBoardMid[0] - snakeBoardHalf) + (snakeCellSpan(size) * (col + 0.5)))
+function snakeCellZ(row, size) = ((gameStationBoardMid[1] - snakeBoardHalf) + (snakeCellSpan(size) * (row + 0.5)))
+
+// Split the `size x size` grid into blocks of at most 4x4 cells (16 cell paints + 1 ground = 17 paints per material,
+// well under the 32-paint limit per material).
+function snakeAxisRanges(size) = map(range(0, ceil(size / 4)), b => [(b * 4), minimum((b + 1) * 4, size)])
+function snakeBoardBlocks(size) = flatMap(
+  snakeAxisRanges(size),
+  rows => map(snakeAxisRanges(size), cols => { rows: rows, cols: cols })
+)
+function snakeBlockRect(block, size) = let span = snakeCellSpan(size) in
+{
+  x0: ((gameStationBoardMid[0] - snakeBoardHalf) + (span * block.cols[0]))
+  x1: ((gameStationBoardMid[0] - snakeBoardHalf) + (span * block.cols[1]))
+  z0: ((gameStationBoardMid[1] - snakeBoardHalf) + (span * block.rows[0]))
+  z1: ((gameStationBoardMid[1] - snakeBoardHalf) + (span * block.rows[1]))
+}
+
+// Look palette: dark glass field, four seat-coloured snake bodies and brighter heads, glowing coral-gold food, solid
+// wall rim (or subtle edge when wrapping).
+let snakeStationLook = {
+  glass: gameStationLook.glass
+  field: "#0B1D24"
+  grid: "#112B35"
+  wall: "#5ED8EC"
+  wrapEdge: "#1D4A56"
+  body1: "#2FA8BE"
+  body2: "#C88A2E"
+  body3: "#C25E92"
+  body4: "#4FA860"
+  head1: "#8FF0FF"
+  head2: "#FFE08A"
+  head3: "#FFC2E2"
+  head4: "#B6FFB8"
+  food: "#FF6B4A"
+}
+// Ink table indexed directly by `snakeCellOf<index>.<cell>` (0 empty, 1..4 body, 5..8 head, 9 food).
+function snakeCellInks(look) = [
+  look.grid
+  look.body1
+  look.body2
+  look.body3
+  look.body4
+  look.head1
+  look.head2
+  look.head3
+  look.head4
+  look.food
+]
+
+// Status line texts by code:
+//   0: SIT TO PLAY  -  OR PICK TO START
+//   1: SOLO RUN  -  STEER WITH KEYS, STICK OR SWIPE
+//   2: ARENA LIVE  -  LAST SNAKE MOVING WINS
+//   3: GAME OVER  -  PICK FOR A NEW RUN
+//   4: PERFECT BOARD  -  PICK FOR A NEW RUN
+//   5: DRAW  -  PICK FOR A NEW ROUND
+//   6..9: <SEAT> WINS  -  PICK FOR A NEW ROUND
+let snakeSeatLabels = ["CYAN", "AMBER", "PINK", "GREEN"]
+let snakeStationLineTexts = concat(
+  [
+    "SIT TO PLAY  -  OR PICK TO START"
+    "SOLO RUN  -  STEER WITH KEYS, STICK OR SWIPE"
+    "ARENA LIVE  -  LAST SNAKE MOVING WINS"
+    "GAME OVER  -  PICK FOR A NEW RUN"
+    "PERFECT BOARD  -  PICK FOR A NEW RUN"
+    "DRAW  -  PICK FOR A NEW ROUND"
+  ],
+  map(snakeSeatLabels, label => $"{label} WINS  -  PICK FOR A NEW ROUND")
+)
+
+// Score line template shown inboard of every seated player's console.
+function snakeScoreLine(index) = $"BEST {{state.snakeBest.{index}}}      CYAN {{state.snakeScore1.{index}}}    AMBER {{state.snakeScore2.{index}}}    PINK {{state.snakeScore3.{index}}}    GREEN {{state.snakeScore4.{index}}}"
+
+// ---- Board creation prototype --------------------------------------------------------------------------------------
+function snakeBlockPaints(index, block, size, look) = let rect = snakeBlockRect(block, size) in
+let span = snakeCellSpan(size) in
+let halfCell = (span * 0.44) in
+concat(
+  [
+    displayFill([gameStationMid(rect)[0], snakeBoardTop, gameStationMid(rect)[1]], gameStationHalfOf(rect), look.field)
+  ],
+  flatMap(
+    range(block.rows[0], block.rows[1]),
+    r => map(
+      range(block.cols[0], block.cols[1]),
+      c => displayFill(
+        [snakeCellX(c, size), snakeBoardTop, snakeCellZ(r, size)],
+        [halfCell, halfCell],
+        $"state.snakeCellOf{index}.{(r * size) + c}",
+        (halfCell * 0.28)
+      ) with { inks: snakeCellInks(look) }
+    )
+  )
+)
+
+template snakeStationPrototype(station, index, size = 16, wrap = false, look = snakeStationLook) {
+  let blocks = snakeBoardBlocks(size)
+  let rimColor = wrap ? look.wrapEdge : look.wall
+  let scoreMid = (gameStationInner - 0.03)
+  let scoreHalf = [0.6, 0.022]
+  prototype $"{station.id}-snake" {
+    localMaterials: true
+    document {
+      name: $"{station.id}-snake"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(blocks, block => (look.glass with { paints: snakeBlockPaints(index, block, size, look) })),
+        [
+          { color: rimColor, roughness: 0.35, specular: 0.25, emissive: (wrap ? 80 : 360) }
+        ],
+        map(
+          gameStationPlaces,
+          place => (look.glass with {
+            paints [
+              gameStationPlaceLine(station, place, snakeScoreLine(index), gameStationLineInk(index, place), 0.024) with {
+                inks: gameStationLineInks
+              }
+            ]
+          })
+        )
+      )
+      for (block, b) in blocks {
+        let rect = snakeBlockRect(block, size)
+        shape Box $"block-{b}" {
+          material: b
+          position [gameStationMid(rect)[0], snakeBoardLift, gameStationMid(rect)[1]]
+          scale [gameStationHalfOf(rect)[0], snakeBoardSkin, gameStationHalfOf(rect)[1]]
+        }
+      }
+      // Four wall/boundary bars framing the field.
+      for (sign, k) in [-1, 1] {
+        shape Box $"rim-z-{k}" {
+          material: length(blocks)
+          position [
+            gameStationBoardMid[0]
+            (snakeBoardLift + 0.002)
+            (gameStationBoardMid[1] + (sign * (snakeBoardHalf + (snakeBorderWidth / 2))))
+          ]
+          scale [(snakeBoardHalf + snakeBorderWidth), 0.0025, (snakeBorderWidth / 2)]
+        }
+        shape Box $"rim-x-{k}" {
+          material: length(blocks)
+          position [
+            (gameStationBoardMid[0] + (sign * (snakeBoardHalf + (snakeBorderWidth / 2))))
+            (snakeBoardLift + 0.002)
+            gameStationBoardMid[1]
+          ]
+          scale [(snakeBorderWidth / 2), 0.0025, snakeBoardHalf]
+        }
+      }
+      // Four score strips (one per place), connected to the board area so bakes keep every thin strip.
+      for (place, p) in gameStationPlaces {
+        let stripPos = gameStationPlacePoint(place, 0, scoreMid, snakeBoardLift)
+        shape Box $"score-{p}" {
+          material: (length(blocks) + 1 + p)
+          position: stripPos
+          rotation: gameStationPlaceTurn(place)
+          scale [scoreHalf[0], snakeBoardSkin, scoreHalf[1]]
+        }
+      }
+    }
+  }
+}
+
+// The hologram the station's chooser turns for Snake (`snakeEmblem`): a coiled luminous serpent chasing an amber orb
+// inside a glowing arena frame.
+template snakeStationEmblem() {
+  prototype "snakeEmblem" {
+    document {
+      name: "snakeEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (side, k) in [-1, 1] {
+        gameStationHoloBar(name: $"frame-h-{k}", at: [0, (0.14 + (side * 0.118)), 0], half: [0.122, 0.005, 0.006])
+        gameStationHoloBar(name: $"frame-v-{k}", at: [(side * 0.118), 0.14, 0], half: [0.005, 0.122, 0.006])
+      }
+      // Coiled serpent segments.
+      for (seg, i) in [
+        [-0.075, 0.075]
+        [-0.035, 0.075]
+        [0.005, 0.075]
+        [0.045, 0.075]
+        [0.045, 0.115]
+        [0.045, 0.155]
+        [0.005, 0.155]
+        [-0.035, 0.155]
+        [-0.035, 0.195]
+        [0.005, 0.195]
+      ] {
+        gameStationHoloBar(
+          name: $"seg-{i}",
+          at: [seg[0], seg[1], 0.008],
+          half: [0.017, 0.017, 0.01],
+          material: ((i == 9) ? gameStationHoloEdge : gameStationHoloBody)
+        )
+      }
+      // Glowing amber food orb ahead of the serpent's head.
+      gameStationHoloPip(name: "food", at: [0.068, 0.195, 0.012], size: 0.036)
+    }
+  }
+}
+
+template snakeStationPrototypes() {
+  gameStationTokenBlank(id: "snakeStationBlank")
+  snakeStationEmblem()
+}
+
+template snakeStationBoard(station, index, game) {
+  placement $"{station.id}-snake" {
+    prototype: "snakeStationBlank"
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: $"{station.id}-snake"
+      }
+    ]
+  }
+}
+
+// ---- Station state -------------------------------------------------------------------------------------------------
+template snakeStationState(stations, size = 16, wrap = false, startPeriod = 12, minPeriod = 5, speedStep = 3) {
+  let count = length(stations)
+
+  snakeState(
+    count: count,
+    size: size,
+    wrap: wrap,
+    startPeriod: startPeriod,
+    minPeriod: minPeriod,
+    speedStep: speedStep,
+    playing: 0,
+    seatsMask: 0
+  )
+
+  // Per-station per-chair sub-tick axis hysteresis (`Fwd`, `Str`: -1, 0, 1) and swipe start cell (`Swipe`, -1 none).
+  table snakeAxisOf[count] capacity(4 * 3) {
+    for place in gameStationPlaces {
+      $"{place.name}Fwd" = 0
+      $"{place.name}Str" = 0
+      $"{place.name}Swipe" = -1
+    }
+  }
+
+  table snakeStatusCode capacity(count) = map(range(0, count), s => -1)
+  table snakeStatusShown capacity(count) = map(range(0, count), s => -1)
+  table snakeStationLines: Text capacity(length(snakeStationLineTexts)) ruleOwned {
+    for code in range(0, length(snakeStationLineTexts)) {
+      $"{code}" = snakeStationLineTexts[code]
+    }
+  }
+}
+
+// ---- Console commands ----------------------------------------------------------------------------------------------
+function snakeCommands(stations) = [
+  {
+    name: "snake.turn"
+    help: "Queues a heading (0=+X, 1=+Z, 2=-X, 3=-Z) for snake <seat> (1 cyan/near to 4 green/right) at snake station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+      { name: "heading", kind: Choice, values ["0", "1", "2", "3"] }
+    ]
+    lines [
+      "world.state.cell.set snakeTurnReq{seat} {station} {heading}"
+      "world.state.cell.set snakeTurnSer{seat} {station} 1 add"
+    ]
+  }
+  {
+    name: "snake.new"
+    help: "Starts a new game of Snake at station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set snakeAsk {station} 1 add"
+    ]
+  }
+]
+
+// ---- Station rules -------------------------------------------------------------------------------------------------
+template snakeStationRules(stations, game) {
+  let pick = gameStationBits.pick
+
+  // Table follows station game; seats mask mirrors held chairs.
+  rule "snake-station-follow" {
+    local shown = gameStationGame[$member] == game
+    when snakeTable[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    snakeTable[$member] = shown
+  }
+  rule "snake-station-seats" {
+    local mask = (
+      gameStationChairOf[$member].near +
+      2 * gameStationChairOf[$member].left +
+      4 * gameStationChairOf[$member].far +
+      8 * gameStationChairOf[$member].right
+    )
+    when snakeSeatsMask[$member] != mask
+    mode: Level
+    forEach: gameStationOf
+    snakeSeatsMask[$member] = mask
+  }
+
+  // Auto-start when a station shows Snake and at least one player sits down while waiting (stage 0).
+  rule "snake-station-auto-start" {
+    when (snakeTable[$member] == 1 and
+      snakeStage[$member] == 0 and
+      snakeSeatsMask[$member] > 0 and
+      snakeAsk[$member] == snakeAnswered[$member])
+    mode: Level
+    forEach: gameStationOf
+    snakeAsk[$member] += 1
+  }
+
+  // NEW GAME restarts at any time.
+  rule "snake-station-new" {
+    when snakeTable[$member] == 1 and gameStationFresh($member)
+    mode: Level
+    forEach: gameStationOf
+    snakeAsk[$member] += 1
+  }
+
+  // Sub-tick ingress for every chair of every station: reads every `AxisSample` event admitted this tick on `forward`
+  // and `strafe` in chronological order, so two quick turns between beats (or within one tick) are both queued.
+  for (station, index) in stations {
+    for place in gameStationPlaces {
+      let s = place.side + 1
+      let dirAhead = (place.side + 1) % 4
+      let dirRight = (place.side + 2) % 4
+      let dirBehind = (place.side + 3) % 4
+      let dirLeft = place.side
+
+      rule $"snake-input-{station.id}-{place.name}" {
+        forEach: inputEvents(chair, $"gameStationCells{index}", place.side)
+        local isFwd = inputEdge(chair, $"gameStationCells{index}", place.side, forward, AxisSample, each)
+        local isStr = inputEdge(chair, $"gameStationCells{index}", place.side, strafe, AxisSample, each)
+        local valFwd = inputValue(chair, $"gameStationCells{index}", place.side, forward, AxisSample, each) ?? 0.0
+        local valStr = inputValue(chair, $"gameStationCells{index}", place.side, strafe, AxisSample, each) ?? 0.0
+        local nextFwd = (valFwd >= 0.5) ? 1 : ((valFwd <= -0.5) ? -1 : 0)
+        local nextStr = (valStr >= 0.5) ? 1 : ((valStr <= -0.5) ? -1 : 0)
+        local prevFwd = $"snakeAxisOf{index}"[$"{place.name}Fwd"]
+        local prevStr = $"snakeAxisOf{index}"[$"{place.name}Str"]
+        when snakeTable[index] == 1 and (isFwd or isStr)
+        mode: Level
+        if isFwd {
+          $"snakeAxisOf{index}"[$"{place.name}Fwd"] = nextFwd
+          if snakeStage[index] == 1 and $"snakeAlive{s}"[index] == 1 {
+            if nextFwd == 1 and prevFwd != 1 {
+              snakeQueueTurn(t: index, s: s, req: dirAhead)
+            } else if nextFwd == -1 and prevFwd != -1 {
+              snakeQueueTurn(t: index, s: s, req: dirBehind)
+            }
+          }
+        }
+        if isStr {
+          $"snakeAxisOf{index}"[$"{place.name}Str"] = nextStr
+          if snakeStage[index] == 1 and $"snakeAlive{s}"[index] == 1 {
+            if nextStr == 1 and prevStr != 1 {
+              snakeQueueTurn(t: index, s: s, req: dirRight)
+            } else if nextStr == -1 and prevStr != -1 {
+              snakeQueueTurn(t: index, s: s, req: dirLeft)
+            }
+          }
+        }
+      }
+    }
+
+    // Live touch swipe steering (handles single-tick flicks and continuous finger L-swipes without lifting).
+    rule $"snake-touch-swipe-{station.id}" {
+      forEach: contacts($"{station.id}-table")
+      local side = contact(each, side)
+      local phase = contact(each, phase)
+      local cell = contact(each, cell)
+      local fx = gameStationCellX(cell)
+      local fz = gameStationCellZ(cell)
+      local onBoard = cell >= 0 and gameStationBandAt(fx, fz) == -1
+      local from = (
+        (side == 0) ? $"snakeAxisOf{index}".nearSwipe :
+        (
+          (side == 1) ? $"snakeAxisOf{index}".leftSwipe :
+          ((side == 2) ? $"snakeAxisOf{index}".farSwipe : $"snakeAxisOf{index}".rightSwipe)
+        )
+      )
+      local slid = (from >= 0 and cell >= 0) ? gameStationSlid(from, cell) : 0
+      local dx = (from >= 0 and cell >= 0) ? (gameStationColumn(cell) - gameStationColumn(from)) : 0
+      local dz = (from >= 0 and cell >= 0) ? (gameStationRow(cell) - gameStationRow(from)) : 0
+      local req = (absolute(dx) >= absolute(dz)) ? ((dx > 0) ? 0 : 2) : ((dz > 0) ? 1 : 3)
+      when snakeTable[index] == 1 and snakeStage[index] == 1 and contact(each, device) != 1 and side >= 0 and onBoard
+      mode: Level
+      for place in gameStationPlaces {
+        if side == place.side and $"snakeAlive{place.side + 1}"[index] == 1 {
+          if phase == 1 {
+            $"snakeAxisOf{index}"[$"{place.name}Swipe"] = cell
+          } else if phase >= 2 and from >= 0 {
+            if slid >= gameStationDrag {
+              snakeQueueTurn(t: index, s: (place.side + 1), req: req)
+              $"snakeAxisOf{index}"[$"{place.name}Swipe"] = (phase == 2) ? cell : -1
+            } else if phase >= 3 {
+              $"snakeAxisOf{index}"[$"{place.name}Swipe"] = -1
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Pick to restart after game over (or waiting), mouse drag swipe steering, and clearing axis state when chair empties.
+  for place in gameStationPlaces {
+    let s = place.side + 1
+
+    rule $"snake-axis-clear-{place.name}" {
+      when ((snakeTable[$member] == 0 or gameStationChairOf[$member][place.name] == 0) and
+        (snakeAxisOf[$member][$"{place.name}Fwd"] or
+          snakeAxisOf[$member][$"{place.name}Str"] or
+          snakeAxisOf[$member][$"{place.name}Swipe"] != -1))
+      mode: Level
+      forEach: gameStationOf
+      snakeAxisOf[$member][$"{place.name}Fwd"] = 0
+      snakeAxisOf[$member][$"{place.name}Str"] = 0
+      snakeAxisOf[$member][$"{place.name}Swipe"] = -1
+    }
+
+    rule $"snake-pick-{place.name}" {
+      local pressCell = gameStationPressOf[$member][place.name]
+      local pointed = gameStationPointerOf[$member][place.name]
+      local swipeFrom = snakeAxisOf[$member][$"{place.name}Swipe"]
+      local dx = (swipeFrom >= 0 and pointed >= 0) ? (gameStationColumn(pointed) - gameStationColumn(swipeFrom)) : 0
+      local dz = (swipeFrom >= 0 and pointed >= 0) ? (gameStationRow(pointed) - gameStationRow(swipeFrom)) : 0
+      local req = (absolute(dx) >= absolute(dz)) ? ((dx > 0) ? 0 : 2) : ((dz > 0) ? 1 : 3)
+      when snakeTable[$member] == 1 and (gameStationEdgesOf[$member][place.name] & pick) != 0
+      mode: Level
+      forEach: gameStationOf
+      if snakeStage[$member] != 1 {
+        snakeAsk[$member] += 1
+      } else if $"snakeAlive{s}"[$member] == 1 {
+        if pressCell >= 0 {
+          snakeAxisOf[$member][$"{place.name}Swipe"] = pressCell
+        } else if pressCell == gameStationNoCell and swipeFrom >= 0 and pointed >= 0 and gameStationSlid(
+            swipeFrom,
+            pointed
+          ) >= gameStationDrag {
+          snakeQueueTurn(t: $member, s: s, req: req)
+          snakeAxisOf[$member][$"{place.name}Swipe"] = -1
+        }
+      }
+    }
+  }
+
+  // Status line updates only on change.
+  rule "snake-status-code" {
+    local stage = snakeStage[$each]
+    local winner = snakeWinner[$each]
+    local code = (
+      (snakeTable[$each] == 0) ? -1 :
+      (
+        (stage == 0) ? 0 :
+        (
+          (stage == 1) ? ((snakeSolo[$each] == 1) ? 1 : 2) :
+          (
+            (snakeSolo[$each] == 1) ? ((winner == 5) ? 4 : 3) :
+            ((winner >= 1 and winner <= 4) ? (5 + winner) : ((winner == 5) ? 4 : 5))
+          )
+        )
+      )
+    )
+    when snakeStatusCode[$each] != code
+    mode: Level
+    forEach: snakeTable
+    snakeStatusCode[$each] = code
+  }
+  rule "snake-status" {
+    when snakeStatusShown[$each] != snakeStatusCode[$each]
+    mode: Level
+    forEach: snakeTable
+    snakeStatusShown[$each] = snakeStatusCode[$each]
+    if snakeStatusCode[$each] >= 0 {
+      setState(state: gameStationStatus, key: $each, fromState: snakeStationLines, fromKey: snakeStatusCode[$each])
+    }
+  }
+}
+
+// ---- Room-of-stations record ---------------------------------------------------------------------------------------
+template snakeStationWorld(stations, row, game, options) {
+  let size = game.size
+  let wrap = game.wrap
+  prototypes {
+    for (station, index) in stations {
+      let surface = (station with { at [0, 0, 0], yaw: 0 })
+      snakeStationPrototype(station: surface, index: index, size: size, wrap: wrap)
+    }
+    snakeStationPrototypes()
+  }
+  placements {
+    for (station, index) in stations {
+      snakeStationBoard(station: station, index: index, game: row)
+    }
+  }
+  state {
+    world {
+      snakeStationState(
+        stations: stations,
+        size: size,
+        wrap: wrap,
+        startPeriod: game.startPeriod,
+        minPeriod: game.minPeriod,
+        speedStep: game.speedStep
+      )
+    }
+  }
+}
+template snakeStationGameRules(stations, row, game, options) {
+  snakeGame(count: length(stations), size: game.size)
+}
+template snakeStationGamePlay(stations, row, game, options) {
+  snakeStationRules(stations: stations, game: row)
+}
+
+let snakeStationGame = gameStationGameOf(
+  {
+    id: "snake"
+    title: "SNAKE"
+    description: "Steer a growing serpent across the glass, solo for a high score or up to four at once.\nEat food to grow and speed up; walls, tails and rival snakes end the run."
+    emblem: "snakeEmblem"
+    size: 16
+    wrap: false
+    startPeriod: 12
+    minPeriod: 5
+    speedStep: 3
+    world: snakeStationWorld
+    rules: snakeStationGameRules
+    play: snakeStationGamePlay
+    commands: snakeCommands
+  }
+)

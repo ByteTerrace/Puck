@@ -1,0 +1,447 @@
+// Snake — the full arcade game for one to four players on a square grid, as rules over per-table cell and chain rows.
+// A module library needing nothing else: every table plays independently under one set of rules, with authored field
+// size (`size`, default 16), walls or wrap (`wrap`, default false), starting beat period (`startPeriod`, default 12
+// ticks), fastest period (`minPeriod`, default 5 ticks) and meals per speed-up step (`speedStep`, default 3).
+//
+// Each snake has no length cap: `snakeNextOf` stores the linked chain from tail to head right on the grid, so every
+// beat runs in O(1) up to filling the entire field (`size * size`). On each beat (`$tick >= snakeNextBeat`, a deadline
+// gate that costs nothing between beats or at rest):
+//
+//   1. Each alive snake pops one heading from its two-slot turn queue (`snakeQ1`, `snakeQ2`), so two quick turns
+//      entered between beats (including within a single tick via sub-tick ingress) are both preserved in order while
+//      180-degree reversals into the neck are refused.
+//   2. Non-growing snakes vacate their tail cells before collisions are judged, so chasing your own vacating tail is
+//      legal.
+//   3. Walls (when `wrap` is false), self-collisions, collisions with other snakes and simultaneous head-on collisions
+//      end the colliding snake(s); surviving snakes advance, grow and score (+10) when eating food, speeding up as
+//      meals accumulate.
+//   4. Food is placed from each table's own seeded `UniformRange` draw (`snakeFoodDraw<t>`), probing forward on an
+//      occupied draw so food always lands even on a nearly full board.
+//   5. Alone, the run ends on death or when the board is filled, keeping each table's persistent `snakeBest`. With two
+//      to four snakes, the last snake moving wins (or a draw on a simultaneous crash).
+//
+// Cell values in `snakeCellOf[t]`: 0 empty, 1..4 body of snake s, 5..8 head of snake s (4 + s), 9 food.
+// Headings: 0 = +X (col + 1), 1 = +Z (row + 1), 2 = -X (col - 1), 3 = -Z (row - 1). Opposite of h is (h + 2) % 4.
+
+// Starting geometry of snake s (1..4) on a `size x size` grid: each starts three cells long moving left-to-right from
+// its own chair (side s - 1) with half the board of open runway and no intersecting start lines.
+function snakeStartRow(s, size) = let q = maximum(2, floor(size / 4)) in
+let m = floor(size / 2) in
+(s == 1) ? (q - 1) : ((s == 2) ? m : ((s == 3) ? (size - q) : (m - 1)))
+
+function snakeStartCol(s, size) = let q = maximum(2, floor(size / 4)) in
+let m = floor(size / 2) in
+(s == 1) ? m : ((s == 2) ? (size - q) : ((s == 3) ? (m - 1) : (q - 1)))
+
+function snakeStartHeading(s) = (s == 1) ? 2 : ((s == 2) ? 3 : ((s == 3) ? 0 : 1))
+
+function snakeCellAt(col, row, size) = (row * size) + col
+
+// The three starting cells of snake s from tail to head.
+function snakeStartTail(s, size) = let c = snakeStartCol(s, size) in
+let r = snakeStartRow(s, size) in
+(s == 1) ? snakeCellAt(c + 2, r, size) : ((s == 2) ? snakeCellAt(c, r + 2, size) : ((s == 3) ? snakeCellAt(
+  c - 2,
+  r,
+  size
+) : snakeCellAt(c, r - 2, size)))
+
+function snakeStartMid(s, size) = let c = snakeStartCol(s, size) in
+let r = snakeStartRow(s, size) in
+(s == 1) ? snakeCellAt(c + 1, r, size) : ((s == 2) ? snakeCellAt(c, r + 1, size) : ((s == 3) ? snakeCellAt(
+  c - 1,
+  r,
+  size
+) : snakeCellAt(c, r - 1, size)))
+
+function snakeStartHead(s, size) = snakeCellAt(snakeStartCol(s, size), snakeStartRow(s, size), size)
+
+// Next cell from `head` along `heading` on a `size x size` grid with `wrap` (0 walls -> -1 off-edge, 1 wrap).
+function snakeStepCell(head, heading, size, wrap) = let col = head % size in
+let row = floor(head / size) in
+(heading == 0) ? ((col + 1 < size) ? (row * size + col + 1) : (wrap ? (row * size) : -1)) :
+  ((heading == 1) ? ((row + 1 < size) ? ((row + 1) * size + col) : (wrap ? col : -1)) :
+    ((heading == 2) ? ((col > 0) ? (row * size + col - 1) : (wrap ? (row * size + size - 1) : -1)) :
+      ((row > 0) ? ((row - 1) * size + col) : (wrap ? ((size - 1) * size + col) : -1))))
+
+// Enqueues heading `req` (0..3) into snake s's two-slot turn queue at table `t`, refusing duplicates and 180-degree
+// reversals against the last effective heading.
+rule template snakeQueueTurn(t, s, req) {
+  if $"snakeQ1{s}"[t] < 0 {
+    if req != $"snakeHeading{s}"[t] and req != (($"snakeHeading{s}"[t] + 2) % 4) {
+      $"snakeQ1{s}"[t] = req
+    }
+  } else if $"snakeQ2{s}"[t] < 0 {
+    if req != $"snakeQ1{s}"[t] and req != (($"snakeQ1{s}"[t] + 2) % 4) {
+      $"snakeQ2{s}"[t] = req
+    }
+  }
+}
+
+// State for `count` Snake tables inside `state.world`.
+template snakeState(
+  count,
+  size = 16,
+  wrap = false,
+  startPeriod = 12,
+  minPeriod = 5,
+  speedStep = 3,
+  playing = 1,
+  seatsMask = 1
+) {
+  let cells = size * size
+
+  table snakeTable capacity(count) = map(range(0, count), t => playing)
+  table snakeStage capacity(count) = map(range(0, count), t => 0)
+  table snakeAsk capacity(count) = map(range(0, count), t => 0)
+  table snakeAnswered capacity(count) = map(range(0, count), t => 0)
+  table snakeSeatsMask capacity(count) = map(range(0, count), t => seatsMask)
+  table snakeActiveMask capacity(count) = map(range(0, count), t => 0)
+  table snakeSolo capacity(count) = map(range(0, count), t => 1)
+  table snakeWrap capacity(count) = map(range(0, count), t => wrap ? 1 : 0)
+  table snakeStartPeriod capacity(count) = map(range(0, count), t => startPeriod)
+  table snakeMinPeriod capacity(count) = map(range(0, count), t => minPeriod)
+  table snakeSpeedStep capacity(count) = map(range(0, count), t => speedStep)
+  table snakeNextBeat capacity(count) = map(range(0, count), t => 0)
+  table snakeBeatPending capacity(count) = map(range(0, count), t => 0)
+  table snakeMeals capacity(count) = map(range(0, count), t => 0)
+  table snakeFoodPlaced capacity(count) = map(range(0, count), t => 0)
+  table snakeFoodCell capacity(count) = map(range(0, count), t => -1)
+  table snakeWinner capacity(count) = map(range(0, count), t => 0)
+  table snakeBest capacity(count) = map(range(0, count), t => 0)
+
+  // Per-table grid occupancy (with topology for `boardCombine(Clear)`) and linked next-cell pointers (tail -> head).
+  grid snakeCellOf[count] dimensions(width: size, depth: size) cellSize(1) origin(0, 0, 0)
+  for t in range(0, count) {
+    slot $"snakeFoodDraw{t}": Int draw(
+      generator: { source: UniformRange, rangeMin: 0, rangeMax: (cells - 1) },
+      timing: Event
+    )
+  }
+  table snakeNextOf[count] capacity(cells) = map(range(0, cells), c => -1)
+
+  for s in range(1, 5) {
+    table $"snakeAlive{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeHead{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeTail{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeNextCell{s}" capacity(count) = map(range(0, count), t => -1)
+    table $"snakeLength{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeGrow{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeHeading{s}" capacity(count) = map(range(0, count), t => snakeStartHeading(s))
+    table $"snakeQ1{s}" capacity(count) = map(range(0, count), t => -1)
+    table $"snakeQ2{s}" capacity(count) = map(range(0, count), t => -1)
+    table $"snakeScore{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeWins{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeTurnReq{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeTurnSer{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"snakeTurnApp{s}" capacity(count) = map(range(0, count), t => 0)
+  }
+}
+
+// The rules of Snake for `count` tables of size `size x size`, once at the world's top level.
+template snakeGame(count, size = 16) {
+  let cells = size * size
+
+  // ---- Console turn doors ----------------------------------------------------------------------------------------
+  for s in range(1, 5) {
+    rule $"snake-console-turn-{s}" {
+      forEach: snakeTable
+      local req = $"snakeTurnReq{s}"[$each]
+      when snakeTable[$each] == 1 and $"snakeTurnSer{s}"[$each] != $"snakeTurnApp{s}"[$each]
+      $"snakeTurnApp{s}"[$each] = $"snakeTurnSer{s}"[$each]
+      if snakeStage[$each] == 1 and $"snakeAlive{s}"[$each] == 1 and req >= 0 and req <= 3 {
+        snakeQueueTurn(t: $each, s: s, req: req)
+      }
+    }
+  }
+
+  // ---- Start / restart a round -----------------------------------------------------------------------------------
+  rule "snake-start" {
+    forEach: snakeTable
+    local mask = (snakeSeatsMask[$each] > 0) ? snakeSeatsMask[$each] : 1
+    local players = (((mask & 1) != 0) + ((mask & 2) != 0) + ((mask & 4) != 0) + ((mask & 8) != 0))
+    when snakeTable[$each] == 1 and snakeAsk[$each] != snakeAnswered[$each]
+    transform boardCombine(operation: Clear, row: snakeCellOf[$each])
+    for s in range(1, 5) {
+      if (mask & (1 << (s - 1))) != 0 {
+        snakeCellOf[$each][snakeStartTail(s, size)] = s
+        snakeCellOf[$each][snakeStartMid(s, size)] = s
+        snakeCellOf[$each][snakeStartHead(s, size)] = 4 + s
+        snakeNextOf[$each][snakeStartTail(s, size)] = snakeStartMid(s, size)
+        snakeNextOf[$each][snakeStartMid(s, size)] = snakeStartHead(s, size)
+        snakeNextOf[$each][snakeStartHead(s, size)] = -1
+        $"snakeAlive{s}"[$each] = 1
+        $"snakeTail{s}"[$each] = snakeStartTail(s, size)
+        $"snakeHead{s}"[$each] = snakeStartHead(s, size)
+        $"snakeLength{s}"[$each] = 3
+        $"snakeGrow{s}"[$each] = 0
+        $"snakeHeading{s}"[$each] = snakeStartHeading(s)
+      } else {
+        $"snakeAlive{s}"[$each] = 0
+        $"snakeLength{s}"[$each] = 0
+        $"snakeGrow{s}"[$each] = 0
+      }
+      $"snakeNextCell{s}"[$each] = -1
+      $"snakeQ1{s}"[$each] = -1
+      $"snakeQ2{s}"[$each] = -1
+      $"snakeScore{s}"[$each] = 0
+      $"snakeTurnApp{s}"[$each] = $"snakeTurnSer{s}"[$each]
+    }
+    snakeActiveMask[$each] = mask
+    snakeSolo[$each] = (players <= 1) ? 1 : 0
+    snakeMeals[$each] = 0
+    snakeWinner[$each] = 0
+    snakeFoodPlaced[$each] = 0
+    snakeFoodCell[$each] = -1
+    snakeBeatPending[$each] = 0
+    snakeNextBeat[$each] = $tick + snakeStartPeriod[$each]
+    snakeAnswered[$each] = snakeAsk[$each]
+    snakeStage[$each] = 1
+  }
+
+  // ---- Seeded food placement -------------------------------------------------------------------------------------
+  for t in range(0, count) {
+    rule $"snake-food-draw-{t}" {
+      when snakeTable[t] == 1 and snakeStage[t] == 1 and snakeFoodPlaced[t] == 0 and snakeFoodCell[t] < 0
+      generate(row: $"snakeFoodDraw{t}")
+      snakeFoodCell[t] = $"snakeFoodDraw{t}"
+    }
+  }
+  rule "snake-food-place" {
+    forEach: snakeTable
+    local occupied = snakeLength1[$each] + snakeLength2[$each] + snakeLength3[$each] + snakeLength4[$each]
+    local c0 = snakeFoodCell[$each]
+    when snakeTable[$each] == 1 and snakeStage[$each] == 1 and snakeFoodPlaced[$each] == 0 and c0 >= 0
+    if occupied >= cells {
+      snakeFoodPlaced[$each] = 1
+    } else if snakeCellOf[$each][c0] == 0 {
+      snakeCellOf[$each][c0] = 9
+      snakeFoodPlaced[$each] = 1
+    } else {
+      // Probe forward up to 8 cells per tick from the seeded draw so even a nearly full board lands quickly.
+      for step in range(1, 9) {
+        if snakeFoodPlaced[$each] == 0 {
+          if snakeCellOf[$each][(c0 + step) % cells] == 0 {
+            snakeFoodCell[$each] = (c0 + step) % cells
+            snakeCellOf[$each][(c0 + step) % cells] = 9
+            snakeFoodPlaced[$each] = 1
+          }
+        }
+      }
+      if snakeFoodPlaced[$each] == 0 {
+        snakeFoodCell[$each] = (c0 + 8) % cells
+      }
+    }
+  }
+
+  // ---- Real-time beat: prepare (pop turns, compute next cells, vacate non-growing tails) -------------------------
+  rule "snake-beat-prepare" {
+    forEach: snakeTable
+    local h1 = (snakeQ11[$each] >= 0) ? snakeQ11[$each] : snakeHeading1[$each]
+    local h2 = (snakeQ12[$each] >= 0) ? snakeQ12[$each] : snakeHeading2[$each]
+    local h3 = (snakeQ13[$each] >= 0) ? snakeQ13[$each] : snakeHeading3[$each]
+    local h4 = (snakeQ14[$each] >= 0) ? snakeQ14[$each] : snakeHeading4[$each]
+    local n1 = (snakeAlive1[$each] == 1) ? snakeStepCell(snakeHead1[$each], h1, size, snakeWrap[$each]) : -1
+    local n2 = (snakeAlive2[$each] == 1) ? snakeStepCell(snakeHead2[$each], h2, size, snakeWrap[$each]) : -1
+    local n3 = (snakeAlive3[$each] == 1) ? snakeStepCell(snakeHead3[$each], h3, size, snakeWrap[$each]) : -1
+    local n4 = (snakeAlive4[$each] == 1) ? snakeStepCell(snakeHead4[$each], h4, size, snakeWrap[$each]) : -1
+    local eat1 = n1 >= 0 and snakeCellOf[$each][maximum(n1, 0)] == 9
+    local eat2 = n2 >= 0 and snakeCellOf[$each][maximum(n2, 0)] == 9
+    local eat3 = n3 >= 0 and snakeCellOf[$each][maximum(n3, 0)] == 9
+    local eat4 = n4 >= 0 and snakeCellOf[$each][maximum(n4, 0)] == 9
+    when (snakeTable[$each] == 1 and
+      snakeStage[$each] == 1 and
+      snakeBeatPending[$each] == 0 and
+      $tick >= snakeNextBeat[$each])
+    // Pop queued turn for each alive snake and record its target cell.
+    if snakeAlive1[$each] == 1 {
+      snakeHeading1[$each] = h1
+      snakeQ11[$each] = snakeQ21[$each]
+      snakeQ21[$each] = -1
+      snakeNextCell1[$each] = n1
+      if n1 >= 0 and not eat1 and snakeGrow1[$each] == 0 {
+        snakeCellOf[$each][snakeTail1[$each]] = 0
+        snakeTail1[$each] = snakeNextOf[$each][snakeTail1[$each]]
+      }
+    }
+    if snakeAlive2[$each] == 1 {
+      snakeHeading2[$each] = h2
+      snakeQ12[$each] = snakeQ22[$each]
+      snakeQ22[$each] = -1
+      snakeNextCell2[$each] = n2
+      if n2 >= 0 and not eat2 and snakeGrow2[$each] == 0 {
+        snakeCellOf[$each][snakeTail2[$each]] = 0
+        snakeTail2[$each] = snakeNextOf[$each][snakeTail2[$each]]
+      }
+    }
+    if snakeAlive3[$each] == 1 {
+      snakeHeading3[$each] = h3
+      snakeQ13[$each] = snakeQ23[$each]
+      snakeQ23[$each] = -1
+      snakeNextCell3[$each] = n3
+      if n3 >= 0 and not eat3 and snakeGrow3[$each] == 0 {
+        snakeCellOf[$each][snakeTail3[$each]] = 0
+        snakeTail3[$each] = snakeNextOf[$each][snakeTail3[$each]]
+      }
+    }
+    if snakeAlive4[$each] == 1 {
+      snakeHeading4[$each] = h4
+      snakeQ14[$each] = snakeQ24[$each]
+      snakeQ24[$each] = -1
+      snakeNextCell4[$each] = n4
+      if n4 >= 0 and not eat4 and snakeGrow4[$each] == 0 {
+        snakeCellOf[$each][snakeTail4[$each]] = 0
+        snakeTail4[$each] = snakeNextOf[$each][snakeTail4[$each]]
+      }
+    }
+    snakeBeatPending[$each] = 1
+  }
+
+  // ---- Real-time beat: resolve collisions, advance survivors, score, schedule next beat --------------------------
+  rule "snake-beat-resolve" {
+    forEach: snakeTable
+    local n1 = snakeNextCell1[$each]
+    local n2 = snakeNextCell2[$each]
+    local n3 = snakeNextCell3[$each]
+    local n4 = snakeNextCell4[$each]
+    local a1 = snakeAlive1[$each] == 1
+    local a2 = snakeAlive2[$each] == 1
+    local a3 = snakeAlive3[$each] == 1
+    local a4 = snakeAlive4[$each] == 1
+    local headOn1 = a1 and n1 >= 0 and ((a2 and n2 == n1) or (a3 and n3 == n1) or (a4 and n4 == n1))
+    local headOn2 = a2 and n2 >= 0 and ((a1 and n1 == n2) or (a3 and n3 == n2) or (a4 and n4 == n2))
+    local headOn3 = a3 and n3 >= 0 and ((a1 and n1 == n3) or (a2 and n2 == n3) or (a4 and n4 == n3))
+    local headOn4 = a4 and n4 >= 0 and ((a1 and n1 == n4) or (a2 and n2 == n4) or (a3 and n3 == n4))
+    local c1 = (n1 >= 0) ? snakeCellOf[$each][maximum(n1, 0)] : 0
+    local c2 = (n2 >= 0) ? snakeCellOf[$each][maximum(n2, 0)] : 0
+    local c3 = (n3 >= 0) ? snakeCellOf[$each][maximum(n3, 0)] : 0
+    local c4 = (n4 >= 0) ? snakeCellOf[$each][maximum(n4, 0)] : 0
+    local hit1 = a1 and (n1 < 0 or headOn1 or (c1 >= 1 and c1 <= 8))
+    local hit2 = a2 and (n2 < 0 or headOn2 or (c2 >= 1 and c2 <= 8))
+    local hit3 = a3 and (n3 < 0 or headOn3 or (c3 >= 1 and c3 <= 8))
+    local hit4 = a4 and (n4 < 0 or headOn4 or (c4 >= 1 and c4 <= 8))
+    local ok1 = a1 and not hit1
+    local ok2 = a2 and not hit2
+    local ok3 = a3 and not hit3
+    local ok4 = a4 and not hit4
+    local ate1 = ok1 and c1 == 9
+    local ate2 = ok2 and c2 == 9
+    local ate3 = ok3 and c3 == 9
+    local ate4 = ok4 and c4 == 9
+    local mealsAfter = snakeMeals[$each] + ate1 + ate2 + ate3 + ate4
+    local period = maximum(
+      snakeMinPeriod[$each],
+      snakeStartPeriod[$each] - floor(mealsAfter / maximum(snakeSpeedStep[$each], 1))
+    )
+    local liveAfter = ok1 + ok2 + ok3 + ok4
+    local lenAfter = (
+      (snakeLength1[$each] + ate1) +
+      (snakeLength2[$each] + ate2) +
+      (snakeLength3[$each] + ate3) +
+      (snakeLength4[$each] + ate4)
+    )
+    local lone = ok1 ? 1 : (ok2 ? 2 : (ok3 ? 3 : (ok4 ? 4 : 0)))
+    local bestNow = maximum(
+      snakeBest[$each],
+      maximum(
+        maximum(snakeScore1[$each] + 10 * ate1, snakeScore2[$each] + 10 * ate2),
+        maximum(snakeScore3[$each] + 10 * ate3, snakeScore4[$each] + 10 * ate4)
+      )
+    )
+    when snakeTable[$each] == 1 and snakeStage[$each] == 1 and snakeBeatPending[$each] == 1
+    if hit1 {
+      snakeAlive1[$each] = 0
+    } else if ok1 {
+      snakeNextOf[$each][snakeHead1[$each]] = n1
+      snakeCellOf[$each][snakeHead1[$each]] = 1
+      snakeCellOf[$each][n1] = 5
+      snakeNextOf[$each][n1] = -1
+      snakeHead1[$each] = n1
+      if ate1 {
+        snakeLength1[$each] += 1
+        snakeScore1[$each] += 10
+      } else if snakeGrow1[$each] > 0 {
+        snakeGrow1[$each] -= 1
+      }
+    }
+    if hit2 {
+      snakeAlive2[$each] = 0
+    } else if ok2 {
+      snakeNextOf[$each][snakeHead2[$each]] = n2
+      snakeCellOf[$each][snakeHead2[$each]] = 2
+      snakeCellOf[$each][n2] = 6
+      snakeNextOf[$each][n2] = -1
+      snakeHead2[$each] = n2
+      if ate2 {
+        snakeLength2[$each] += 1
+        snakeScore2[$each] += 10
+      } else if snakeGrow2[$each] > 0 {
+        snakeGrow2[$each] -= 1
+      }
+    }
+    if hit3 {
+      snakeAlive3[$each] = 0
+    } else if ok3 {
+      snakeNextOf[$each][snakeHead3[$each]] = n3
+      snakeCellOf[$each][snakeHead3[$each]] = 3
+      snakeCellOf[$each][n3] = 7
+      snakeNextOf[$each][n3] = -1
+      snakeHead3[$each] = n3
+      if ate3 {
+        snakeLength3[$each] += 1
+        snakeScore3[$each] += 10
+      } else if snakeGrow3[$each] > 0 {
+        snakeGrow3[$each] -= 1
+      }
+    }
+    if hit4 {
+      snakeAlive4[$each] = 0
+    } else if ok4 {
+      snakeNextOf[$each][snakeHead4[$each]] = n4
+      snakeCellOf[$each][snakeHead4[$each]] = 4
+      snakeCellOf[$each][n4] = 8
+      snakeNextOf[$each][n4] = -1
+      snakeHead4[$each] = n4
+      if ate4 {
+        snakeLength4[$each] += 1
+        snakeScore4[$each] += 10
+      } else if snakeGrow4[$each] > 0 {
+        snakeGrow4[$each] -= 1
+      }
+    }
+    if ate1 or ate2 or ate3 or ate4 {
+      snakeMeals[$each] = mealsAfter
+      snakeFoodPlaced[$each] = 0
+      snakeFoodCell[$each] = -1
+    }
+    snakeBest[$each] = bestNow
+    snakeBeatPending[$each] = 0
+    snakeNextBeat[$each] = $tick + period
+
+    // Check round end: solo ends on death or full board; multiplayer ends at 0 or 1 snake moving.
+    if snakeSolo[$each] == 1 {
+      if liveAfter == 0 {
+        snakeWinner[$each] = 0
+        snakeStage[$each] = 2
+      } else if lenAfter >= cells {
+        snakeWinner[$each] = 5
+        snakeStage[$each] = 2
+      }
+    } else if liveAfter <= 1 {
+      snakeWinner[$each] = lone
+      if lone == 1 {
+        snakeWins1[$each] += 1
+      } else if lone == 2 {
+        snakeWins2[$each] += 1
+      } else if lone == 3 {
+        snakeWins3[$each] += 1
+      } else if lone == 4 {
+        snakeWins4[$each] += 1
+      }
+      snakeStage[$each] = 2
+    } else if lenAfter >= cells {
+      snakeWinner[$each] = 5
+      snakeStage[$each] = 2
+    }
+  }
+}
