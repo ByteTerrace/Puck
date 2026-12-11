@@ -86,8 +86,8 @@ public sealed class ContinuationSectionLawTests {
             ActiveTicks: 3UL
         );
 
-        WorldBodyStrike Active(FixedStrike? held = null, long previous = 1L, long elapsed = 2L, ulong[]? met = null, ulong serial = 1UL) =>
-            new(elapsedTicks: elapsed, met: [.. (met ?? [1UL])], previousTicks: previous, serial: serial, strike: (held ?? strike));
+        WorldBodyStrike Active(FixedStrike? held = null, long previous = 1L, long elapsed = 2L, ulong[]? met = null, ulong serial = 1UL, int owner = -1) =>
+            new(elapsedTicks: elapsed, met: [.. (met ?? [1UL])], owner: owner, previousTicks: previous, serial: serial, strike: (held ?? strike));
 
         var active = Active();
 
@@ -106,6 +106,7 @@ public sealed class ContinuationSectionLawTests {
             (".Strike.ActiveTicks", active, Active(held: strike with { ActiveTicks = 5UL })),
             (".PreviousTicks", active, Active(previous: 0L)),
             (".ElapsedTicks", active, Active(elapsed: 3L)),
+            (".m_ownerPlusOne", active, Active(owner: 2)),
             (".m_met[0]", active, Active(met: [3UL])),
             (".m_met.Length", active, Active(met: [1UL, 1UL])),
         ];

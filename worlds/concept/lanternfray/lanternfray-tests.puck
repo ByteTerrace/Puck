@@ -1,6 +1,8 @@
-// Lanternfray's checks: four local seats in the court, each read from `world.state` and `body.where`'s own cells. The
-// hit rules read the strike stand-ins (cast.puck's jab, swing and nova) the standard's fighting kit will replace, so the
-// checks that need the kit's moves (a grab, a timed defense, a thrown fighter) wait for it. Run them with
+// Lanternfray's checks: four local seats in the court, each read from `world.state`, the fighters' registers and
+// `body.where`'s own cells. Every blow is the standard fighting kit's (cast.puck's forms, rules.puck's `fighting`), so a
+// check presses its moves (`body.press <channel> <value> <seconds> <body>`) and reads what the kit's rules left: a
+// fighter's `fightHealth`, its latest grade (`fightGrade`, 0 hit, 1 block, 2 parry, 3 evaded) and the tick that grade
+// was taken (`fightGradeTick`). Run them with
 //
 //   puck test worlds/concept/lanternfray/lanternfray-tests.puck --reproduce
 //
@@ -12,7 +14,34 @@ documentId: "lanternfray"
 
 import "lanternfray" defaults
 
-// Four seats join as the cast, each in its own form: the Moth's body (0), then Tallow (2), Cinder (3) and Gnat (4).
+// What a thrown prop's latest meeting named: its striker (the thrower) and the body that met (the prop). `knockOut[b]`
+// set to 1 takes fighter b's health to nothing, the checks' stand-in for a beating.
+state {
+  world {
+    slot thrownBy = -1
+    slot thrownBody = -1
+    slot thrownMet = -1
+    table knockOut capacity(4) = [0, 0, 0, 0]
+  }
+}
+rule "lanternfray-knock-out" {
+  forEach: knockOut
+  when knockOut[$each] == 1
+  mode: Level
+  setBodyState(key: $each, state: "fightHealth", value: 0)
+  knockOut[$each] = 0
+}
+rule "lanternfray-record-thrown" {
+  forEach: strikes()
+  when strike(each, name, thrown) == 1
+  mode: Level
+  thrownBy = strike(each, striker)
+  thrownBody = strike(each, body)
+  thrownMet = strike(each, struck)
+}
+
+// Four seats join as the cast, each in its own form and at full health: the Moth's body (0), then Tallow (2), Cinder (3)
+// and Gnat (4), on the fight page.
 test "four seats stand as the cast" {
   when {
     ticks 12
@@ -22,43 +51,126 @@ test "four seats stand as the cast" {
     bodyState(body, 1, suit) == 2
     bodyState(body, 2, suit) == 3
     bodyState(body, 3, suit) == 4
-    combatHealth[0] == 100
-    combatHealth[3] == 100
+    bodyState(body, 0, fightHealth) == 100
+    bodyState(body, 3, fightHealth) == 100
+    (fighting["0"] ?? 0) == 1
+    (fighting["3"] ?? 0) == 1
     gemLive["gem0"] == 1
     gemLive["gem5"] == 1
-    weaponLive["pole"] == 1
+    bodyPosition(placement, pole, z) > 9
   }
 }
 
-// A jab wounds, shoves and holds the struck body's own clock for a moment; the striker's own clock runs on.
-test "a jab wounds the fighter it meets and freezes it for a moment" {
+// The Moth's light strike meets Tallow 1.4 m ahead: 8 off, a hit, and Tallow's clock held from the hit's own tick for
+// the blow's three ticks.
+test "a light strike wounds the fighter it meets and freezes it for a moment" {
   when {
     ticks 12
     seat1: body.pose 0 0 6 0 0 0 0
-    seat2: body.pose 0 0 4 180 0 0 1
+    seat2: body.pose 0 0 4.6 180 0 0 1
     ticks 8
-    seat1: body.press dash 1 0.05 0
-    ticks 6
+    seat1: body.press strikeLight 1 0.05 0
+    ticks 8
   }
   expect {
-    combatHealth[1] == 92
-    combatLast[1] == 0
-    bodyState(body, 1, combatRate) == 0
-    bodyState(body, 0, combatRate) == 1
+    bodyState(body, 1, fightHealth) == 92
+    bodyState(body, 1, fightGrade) == 0
+    bodyState(body, 1, fightGradeTick) > 20
+    bodyState(body, 1, fightTimeUntil) == (bodyState(body, 1, fightGradeTick) + 3)
   }
 }
 test "a frozen fighter thaws" {
   when {
     ticks 12
     seat1: body.pose 0 0 6 0 0 0 0
-    seat2: body.pose 0 0 4 180 0 0 1
+    seat2: body.pose 0 0 4.6 180 0 0 1
     ticks 8
-    seat1: body.press dash 1 0.05 0
+    seat1: body.press strikeLight 1 0.05 0
     ticks 24
   }
   expect {
-    combatHealth[1] == 92
-    bodyState(body, 1, combatRate) == 1
+    bodyState(body, 1, fightHealth) == 92
+    bodyState(body, 1, fightTime) == 1
+    bodyState(body, 0, fightTime) == 1
+  }
+}
+
+// Tallow guards two ticks after the Moth's jab is pressed, inside the parry window of its contact: turned aside, no damage.
+test "a guard pressed just before the blow parries" {
+  when {
+    ticks 12
+    seat1: body.pose 0 0 6 0 0 0 0
+    seat2: body.pose 0 0 4.6 180 0 0 1
+    ticks 8
+    seat1: body.press strikeLight 1 0.05 0
+    ticks 2
+    seat2: body.press guard 1 0.5 1
+    ticks 20
+  }
+  expect {
+    bodyState(body, 1, fightGrade) == 2
+    bodyState(body, 1, fightGradeLead) >= 0
+    bodyState(body, 1, fightGradeLead) <= 3
+    bodyState(body, 1, fightHealth) == 100
+  }
+}
+
+// Tallow's guard is up long before the jab: blocked, a point of chip damage.
+test "a guard held long before the blow blocks" {
+  when {
+    ticks 12
+    seat1: body.pose 0 0 6 0 0 0 0
+    seat2: body.pose 0 0 4.6 180 0 0 1
+    ticks 4
+    seat2: body.press guard 1 1 1
+    ticks 4
+    seat1: body.press strikeLight 1 0.05 0
+    ticks 20
+  }
+  expect {
+    bodyState(body, 1, fightGrade) == 1
+    bodyState(body, 1, fightGradeLead) > 3
+    bodyState(body, 1, fightHealth) == 99
+  }
+}
+
+// Tallow evades on the jab's own tick: it steps back out of reach, and the jab passes through its evade's first moments.
+test "an evade on the blow's tick takes no damage" {
+  when {
+    ticks 12
+    seat1: body.pose 0 0 6 0 0 0 0
+    seat2: body.pose 0 0 4.6 180 0 0 1
+    ticks 8
+    seat1: body.press strikeLight 1 0.05 0
+    seat2: body.press evade 1 0.05 1
+    ticks 20
+  }
+  expect {
+    bodyState(body, 1, fightHealth) == 100
+    bodyPosition(body, 1, z) < 3.6
+  }
+}
+
+// The Moth grabs Tallow 0.9 m ahead and throws it: released and launched in one operation from the carry point 0.95 m
+// ahead, Tallow flies north, more than a metre and a half on, and lands on its feet on the plaza.
+test "a grabbed fighter is thrown and lands" {
+  when {
+    ticks 12
+    seat1: body.pose 0 0 6 0 0 0 0
+    seat2: body.pose 0 0 5.1 180 0 0 1
+    ticks 8
+    seat1: body.press grab 1 0.05 0
+    ticks 20
+    seat1: body.press throw 1 0.05 0
+    ticks 60
+  }
+  expect {
+    carry(body, 0, carrying) == -1
+    carry(body, 1, carriedBy) == -1
+    bodyState(body, 1, fightHealth) == 96
+    bodyPosition(body, 1, z) < 3.5
+    bodyPosition(body, 1, y) < 0.1
+    kinematics(body, 1, landings) >= 1
   }
 }
 
@@ -82,21 +194,21 @@ test "a hit knocks a held stone loose" {
     ticks 12
     seat1: body.pose -7 0 5 180 0 0 0
     ticks 8
-    seat2: body.pose -7 0 7 0 0 0 1
+    seat2: body.pose -7 0 6.3 0 0 0 1
     ticks 4
-    seat2: body.press dash 1 0.05 1
+    seat2: body.press strikeLight 1 0.05 1
     ticks 10
   }
   expect {
-    combatHealth[0] == 92
+    bodyState(body, 0, fightHealth) == 92
     gemCount[0] == 0
     gemTop[0] == -1
     gemLive["gem0"] == 1
   }
 }
 
-// Three stones, taken once each, become the powered form: the stones are spent, the register steps to the form's value and
-// the form has its seconds.
+// Three stones, taken once each, become the powered form: the stones are spent, the register steps to the form's value,
+// the form adds its damage to every blow and has its seconds.
 test "three stones taken change the fighter into its powered form" {
   when {
     ticks 12
@@ -116,7 +228,7 @@ test "three stones taken change the fighter into its powered form" {
     gemLive["gem2"] == 0
     gemLive["gem3"] == 1
     powerFormBonus[0] == 6
-    combatBonus[0] == 6
+    bodyState(body, 0, fightBonus) == 6
     powerFormLeft[0] >= 11
   }
 }
@@ -135,13 +247,13 @@ test "the form's expiry restores the base kit" {
   expect {
     powerFormOn[0] == 0
     bodyState(body, 0, suit) == 0
-    combatBonus[0] == 0
+    bodyState(body, 0, fightBonus) == 0
     powerFormLeft[0] == 0
     gemLive["gem0"] == 0
   }
 }
 
-// The powered form lands heavier hits: the Moth, powered, wounds Tallow for 8 plus the form's 6.
+// The powered form lands heavier blows: the Moth, powered, wounds Tallow for the jab's 8 plus the form's 6.
 test "a powered fighter's hit is heavier" {
   when {
     ticks 12
@@ -152,44 +264,92 @@ test "a powered fighter's hit is heavier" {
     seat1: body.pose 0 0 0.5 0 0 0 0
     ticks 10
     seat1: body.pose 0 0 6 0 0 0 0
-    seat2: body.pose 0 0 4 180 0 0 1
+    seat2: body.pose 0 0 4.6 180 0 0 1
     ticks 8
-    seat1: body.press dash 1 0.05 0
-    ticks 6
+    seat1: body.press strikeLight 1 0.05 0
+    ticks 8
   }
   expect {
-    combatHealth[1] == 86
+    bodyState(body, 1, fightHealth) == 86
   }
 }
 
-// The weapon: two fighters at its pad, one takes it and is armed.
-test "two fighters at the pole's pad: one takes it and is armed" {
+// The powered form's own move is the nova on the heavy strike's button: a wide burst that wounds for 20 and more.
+test "a powered fighter's heavy strike is the nova" {
   when {
     ticks 12
-    seat1: body.pose 0 0 9.5 0 0 0 0
-    seat2: body.pose 0.3 0 9.5 0 0 0 1
+    seat1: body.pose -7 0 5 0 0 0 0
+    ticks 6
+    seat1: body.pose 7 0 5 0 0 0 0
+    ticks 6
+    seat1: body.pose 0 0 0.5 0 0 0 0
+    ticks 10
+    seat1: body.pose 0 0 6 0 0 0 0
+    seat2: body.pose 0 0 4.6 180 0 0 1
     ticks 8
+    seat1: body.press strikeHeavy 1 0.05 0
+    ticks 20
   }
   expect {
-    (armedOn[0] + armedOn[1]) == 1
-    weaponLive["pole"] == 0
-    (combatBonus[0] + combatBonus[1]) == 4
+    bodyState(body, 1, fightHealth) == 74
   }
 }
 
-// A swing that meets the paper lantern throws it along the striker's facing, while a round is on.
-test "a swing throws the lantern globe" {
+// The pole: a fighter grabs it off its pad and is armed while it holds it, every blow heavier by 4.
+test "a fighter that grabs the pole is armed with it" {
+  when {
+    ticks 12
+    seat1: body.pose 0 0 10.3 0 0 0 0
+    ticks 8
+    seat1: body.press grab 1 0.05 0
+    ticks 20
+  }
+  expect {
+    carry(body, 0, carrying) >= 4
+    armedOn[0] == 1
+    bodyState(body, 0, fightBonus) == 4
+  }
+}
+
+// A heavy swing that meets the paper lantern knocks it flying along the striker's facing, and flying it wounds Tallow
+// beyond it, the Moth its striker.
+test "a globe knocked flying wounds the fighter it meets" {
   when {
     ticks 12
     seat1: body.pose 4 0 3.1 0 0 0 0
+    seat2: body.pose 4 0 0.4 0 0 0 1
     ticks 20
-    seat1: body.press mantle 1 0.05 0
+    seat1: body.press strikeHeavy 1 0.05 0
     ticks 40
   }
   expect {
     propThrows == 1
     propThrower == 0
-    bodyPosition(placement, `lantern-ball`, z) < 1.5
+    thrownBy == 0
+    thrownMet == 1
+    thrownBody > 3
+    bodyState(body, 1, fightHealth) == 88
+  }
+}
+
+// The Moth grabs the globe and throws it at Tallow: thrown, it flies with the Moth as its thrower and wounds the fighter it
+// meets.
+test "a thrown globe wounds" {
+  when {
+    ticks 12
+    seat1: body.pose 4 0 2.75 0 0 0 0
+    seat2: body.pose 4 0 0.95 0 0 0 1
+    ticks 20
+    seat1: body.press grab 1 0.05 0
+    ticks 20
+    seat1: body.press throw 1 0.05 0
+    ticks 30
+  }
+  expect {
+    thrownBy == 0
+    thrownMet == 1
+    bodyState(body, 1, fightHealth) == 88
+    carry(body, 0, carrying) == -1
   }
 }
 
@@ -197,9 +357,9 @@ test "a swing throws the lantern globe" {
 test "a knock-out ends the round and the pause resets it" {
   when {
     ticks 12
-    seat1: world.state.cell.set combatHealth 1 0
-    seat1: world.state.cell.set combatHealth 2 0
-    seat1: world.state.cell.set combatHealth 3 0
+    seat1: world.state.cell.set knockOut 1 1
+    seat1: world.state.cell.set knockOut 2 1
+    seat1: world.state.cell.set knockOut 3 1
     ticks 6
   }
   expect {
@@ -218,9 +378,9 @@ test "the reset stands every fighter at its spawn at full health and puts every 
     ticks 12
     seat1: body.pose -7 0 5 0 0 0 0
     ticks 6
-    seat1: world.state.cell.set combatHealth 1 0
-    seat1: world.state.cell.set combatHealth 2 0
-    seat1: world.state.cell.set combatHealth 3 0
+    seat1: world.state.cell.set knockOut 1 1
+    seat1: world.state.cell.set knockOut 2 1
+    seat1: world.state.cell.set knockOut 3 1
     ticks 120
   }
   expect {
@@ -228,8 +388,8 @@ test "the reset stands every fighter at its spawn at full health and puts every 
     combatRound == 2
     combatWins[0] == 1
     combatAlive == 4
-    combatHealth[1] == 100
-    combatHealth[3] == 100
+    bodyState(body, 1, fightHealth) == 100
+    bodyState(body, 3, fightHealth) == 100
     downOn[2] == 0
     gemLive["gem0"] == 1
     gemCount[0] == 0

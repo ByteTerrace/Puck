@@ -645,9 +645,9 @@ export type ActionEffectTransformState = {
   transform: StateTransform;
 };
 
-export type ActionFact = "Grounded" | "Airborne" | "Rising" | "Falling" | "AffectedBy" | "InMedium" | "AtMediumBand" | "HoldingUnwalkable" | "Unsupported" | "Resting" | "Weightless";
+export type ActionFact = "Grounded" | "Airborne" | "Rising" | "Falling" | "AffectedBy" | "InMedium" | "AtMediumBand" | "HoldingUnwalkable" | "Unsupported" | "Resting" | "Weightless" | "Carrying" | "Carried";
 
-export type ActionFactNullable = "Grounded" | "Airborne" | "Rising" | "Falling" | "AffectedBy" | "InMedium" | "AtMediumBand" | "HoldingUnwalkable" | "Unsupported" | "Resting" | "Weightless";
+export type ActionFactNullable = "Grounded" | "Airborne" | "Rising" | "Falling" | "AffectedBy" | "InMedium" | "AtMediumBand" | "HoldingUnwalkable" | "Unsupported" | "Resting" | "Weightless" | "Carrying" | "Carried";
 
 export type ActionFactTrigger = {
   /**
@@ -8142,11 +8142,7 @@ export type WorldCarry = {
    */
   offset: DocumentVector3;
   /**
-   * The carrier's own notional mass, in the same units Mass uses. A locomotion kit authors no mass of its own (Mass is gravitational, not inertial), so this stands in for it when deriving MaxCarryFraction's ceiling. Must be strictly positive.
-   */
-  massEquivalent: number;
-  /**
-   * The fraction of MassEquivalent — scaled by the carrier's own live Scale under the same mass ∝ Scale³ law WorldRigid derives against — a candidate body's own scaled Mass may not exceed. Non-negative; 1 (the default) admits a body up to the carrier's own mass-equivalent.
+   * The fraction of the carrier's own mass (its kit's OwnMass, scaled by its live Scale under the mass ∝ Scale³ law WorldRigid derives against) a body it picks up may weigh at most: a rigid body its scaled Mass, a walker its kit's scaled inertial mass. Non-negative; 1 (the default) admits a body up to the carrier's own mass.
    */
   maxCarryFraction?: number;
   /**
@@ -8920,7 +8916,7 @@ export type WorldEffectApplyRigidImpulse = {
 };
 
 /**
- * Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier's kit authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier's ceiling; a kinematic one (a walker) weighs nothing against it. While carried, the target follows the carrier's carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.
+ * Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier's kit authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier's ceiling, and a kinematic one (a walker) its kit's InertialMass. While carried, the target follows the carrier's carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.
  */
 export type WorldEffectCarryBody = {
   $type?: "carryBody";
@@ -9132,6 +9128,10 @@ export type WorldEffectPlanarImpulse = {
    * Uses the normalized current movement command when nonzero, falling back to the authored body direction.
    */
   useMoveDirection?: boolean;
+  /**
+   * The body whose attitude turns BodyDirection in place of the pushed body's own, read when the effect fires: a hit's push along its striker's facing whichever way the struck body faces. A world rule's only, addressed as Key is; null (the default) turns the direction by the pushed body's attitude.
+   */
+  headingKey?: StateChannelRefNonNullable;
 };
 
 /**
@@ -11689,6 +11689,7 @@ export type WorldKit = {
   autonomy?: WorldAutonomyCadence | null;
   mount?: WorldMount | null;
   pushCompliance?: number;
+  inertialMass?: number;
 };
 
 export type WorldKitsSection = {
@@ -16569,6 +16570,21 @@ export type WorldRigid = {
    * The angular-velocity decay rate, per second, on the same terms as LinearDamping. Non-negative; zero (the default) applies none.
    */
   angularDamping?: number;
+  /**
+   * Whether the body strikes while it flies (WorldRigidStrike), or null (the default) for a body that meets nothing however fast it moves.
+   */
+  strike?: WorldRigidStrike | null;
+};
+
+export type WorldRigidStrike = {
+  /**
+   * The strike's name, which a rule's strike(each, name, <name>) reads.
+   */
+  name: string;
+  /**
+   * The speed, in metres a second, the body's centre must exceed to strike. Non-negative.
+   */
+  speed: number;
 };
 
 export type WorldRole = {

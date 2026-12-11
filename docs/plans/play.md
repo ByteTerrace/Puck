@@ -90,13 +90,15 @@ Strikes, their predicted sweep and their first contact are the engine's ([physic
 action fires at its press's judged time inside the tick, a strike counts from there, and rules read the firing to grade
 it against a meeting ([input](../reference/input.md#when-a-press-acts)). The standard's fighting kit plays on them
 (`worlds/standard/fighting/`, proven in `worlds/debug/labs/fighting-kit.puck`): strikes, an evade, a grab and a throw
-released and launched in one operation (`releaseCarried`), and a guard graded by press time. What they leave open: a
+released and launched in one operation (`releaseCarried`), and a guard graded by press time; a rigid body flying past
+its authored speed is a striker of the same stage, its thrower the meeting's striker, so a thrown prop wounds as a blow
+(`worlds/concept/lanternfray/`, the arena on the kit). What they leave open: a
 presentation read of the strike itself for the telegraph (the kit's tell is a timer started from the strike's own
 startup, which the avatar's rig animates; reading the strike's phase and sweep straight from the body's snapshot would
 need no second timer), V2c reading the sweep's conservative box as
 its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), a predicted
-sweep for a whole motion program's moving part, of which a strike's sphere is the first instance, and a moving rigid
-body as a striker, so a thrown prop meeting a fighter makes a witness the way a strike does.
+sweep for a whole motion program's moving part, of which a strike's sphere is the first instance, and a flying body
+met as its own collider rather than the sphere that bounds it (exact for a ball, generous for a pole or a crate).
 
 | Step | Lands | Check |
 |---|---|---|
@@ -122,11 +124,11 @@ health and knock-outs over rounds), never its look, names or assets. The Moth le
 makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
 that makes a fighter's windup readable (the predicted sweep).
 
-[Lanternfray](../../worlds/concept/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the gems with
-their powered form, the weapon pool and the throwable prop on the standard's `combat/` modules, with the strikes lab's jab
-and swing standing in for the fighting kit's moves until the kit is wired in. Its README names what is open: the kit's
-grab, evade and timed defense, a fighter carrying and throwing the prop, the moving scenery's path drawn from its own
-motion, and the occlusion of a framed fighter by foreground scenery.
+[Lanternfray](../../worlds/concept/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the
+gems with their powered form, the weapon and the throwable prop on the standard's fighting kit and `combat/` modules:
+every fighter strikes, evades, guards, grabs and throws with the kit's moves, and a thrown globe or pole wounds through
+the strike stage. Its README names what is open: the moving scenery's path drawn from its own motion, a grab that
+reaches for a prop lying on the floor, and the occlusion of a framed fighter by foreground scenery.
 
 The first playable slice is one compact two-level arena with the Moth and three fighters on the fighting kit, one
 throwable prop, one spawned weapon, one climbable route and the three-gem form with its own move and a visible expiry,

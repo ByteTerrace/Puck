@@ -97,6 +97,7 @@ public sealed partial class WorldPopulation {
         }
         m_kits = m_inputKits[InputCatalog.DefaultMapping.Id];
         m_kitsStrike = m_inputKits.Any(predicate: static kits => (kits is not null) && kits.Any(predicate: static kit => kit.Actions.Any(predicate: static action => (action?.Strikes.Length ?? 0) != 0)));
+        m_rigidsStrike = m_inputKits.Any(predicate: static kits => (kits is not null) && kits.Any(predicate: static kit => kit.Rigid is { Flight: not null }));
 
         CompileFlocks();
 

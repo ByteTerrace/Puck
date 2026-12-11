@@ -1108,10 +1108,15 @@ draw band (`WorldHudLayer`: under, over, or replace) as a document property.
 binds one named cell in ANY row shape, with a gauge's fraction still read from
 the ROW's own declared `min`/`max` (cells carry no envelope of their own)—
 the split on the FIRST dot after `state.` is unambiguous because a row/cell
-name can never itself hold a dot (`CellName`, below). `HudValidation.cs`
+name can never itself hold a dot (`CellName`, below).
+`state.bodyState.<slot>.<body>` binds one body's action-state slot by its
+population index (a fighter's `fightHealth` on a shared screen), through the
+slot's body-state row (`WorldBodyStateReads.BindingRow`) keyed by the body,
+the row a look's render lane reads from the snapshots. `HudValidation.cs`
 gates capacities, ids, and—for a `state.*` binding—that the named row (and,
 for the cell form, the named cell) actually exists in the document's own
-`state` section. An owned identity world may carry the same HUD and binding
+`state` section, or, for the body-state form, that the slot is declared in
+`state.body` or `state.identity`. An owned identity world may carry the same HUD and binding
 primitives as any other world.
 
 `reading.<name>` resolves a registered `PresentationReadings` source and
@@ -3100,19 +3105,21 @@ the
 for integration, contact, checkpoint/hash coverage, and the transfer refusal
 mechanism.
 
-A kit's optional `carry` facet (`WorldCarry.cs`: `offset`, `massEquivalent`,
-`maxCarryFraction` default 1, `maxReach` default 1.5) is a distinct facet
+A kit's optional `carry` facet (`WorldCarry.cs`: `offset`,
+`maxCarryFraction` default 1, `maxReach`) is a distinct facet
 from `rigid`—presence lets a body pick up another one via
-`body.carry`/`body.release`. `offset` is the full-scale carry point in the
-carrier's own body-local axes and scales with the carrier's live `Scale`;
-`massEquivalent` stands in for a locomotion kit's own
-inertial mass, which `WorldKit.Mass` (gravitational) does not carry;
-`maxCarryFraction` scales `massEquivalent` into the carry-mass ceiling
-`WorldBody.TryBeginCarry` compares a candidate's own live-scaled `RigidMass`
-against; `maxReach` bounds the carrier-to-target distance the same call
-admits. All four must fit the engine's fixed-point representation (including
-the derived mass product); `massEquivalent`/`maxReach` are strictly positive
-after fixed-point compilation, and `maxCarryFraction` is non-negative. See the
+`body.carry`/`body.release` and a rule's `carryBody`/`releaseCarried`. `offset`
+is the full-scale carry point in the carrier's own body-local axes and scales
+with the carrier's live `Scale`; `maxCarryFraction` scales the carrier's own
+mass (`WorldKit.OwnMass`: its rigid facet's mass, or a locomotion kit's
+`inertialMass`, which `WorldKit.Mass`, gravitational, is not) into the
+carry-mass ceiling `WorldBody.TryBeginCarry` compares a candidate's own
+live-scaled `CarriedMass` against (a rigid body's mass, a walker's kit's
+`inertialMass`, zero by default); `maxReach` bounds the carrier-to-target
+distance the same call admits. All must fit the engine's fixed-point
+representation (including the derived mass product); `maxReach` is strictly
+positive after fixed-point compilation, and `inertialMass` and
+`maxCarryFraction` are non-negative. A rigid kit authors no `inertialMass`. See the
 [server reference](../Puck.World.Server/README.md#carry-as-attachment-worldbodycarrycs-worldpopulationcarrycs)
 for the attachment mechanics.
 

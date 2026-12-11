@@ -7322,7 +7322,9 @@
         "HoldingUnwalkable",
         "Unsupported",
         "Resting",
-        "Weightless"
+        "Weightless",
+        "Carrying",
+        "Carried"
       ],
       "title": "ActionFact"
     },
@@ -9302,6 +9304,11 @@
           "description": "Uses the normalized current movement command when nonzero, falling back to the authored body direction.",
           "type": "boolean",
           "default": false
+        },
+        "headingKey": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body whose attitude turns BodyDirection in place of the pushed body\u0027s own, read when the effect fires: a hit\u0027s push along its striker\u0027s facing whichever way the struck body faces. A world rule\u0027s only, addressed as Key is; null (the default) turns the direction by the pushed body\u0027s attitude.",
+          "default": null
         }
       },
       "required": [
@@ -9679,7 +9686,7 @@
       "title": "WorldEffectApplyRigidImpulse"
     },
     "WorldEffectCarryBody": {
-      "description": "Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier\u0027s kit authors a carry facet, the target has a collider and stands within the carrier\u0027s reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier\u0027s ceiling; a kinematic one (a walker) weighs nothing against it. While carried, the target follows the carrier\u0027s carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.",
+      "description": "Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier\u0027s kit authors a carry facet, the target has a collider and stands within the carrier\u0027s reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier\u0027s ceiling, and a kinematic one (a walker) its kit\u0027s InertialMass. While carried, the target follows the carrier\u0027s carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.",
       "properties": {
         "$type": {
           "const": "carryBody"
@@ -17293,6 +17300,8 @@
         "Unsupported",
         "Resting",
         "Weightless",
+        "Carrying",
+        "Carried",
         null
       ],
       "title": "ActionFact"

@@ -7,7 +7,8 @@
 //   strikes-record   counts the meetings, keeps the latest jab's striker, struck body, tick, fraction, angle and speed,
 //                    and counts the meetings each Moth's strikes made
 //   strikes-push     a jab pushes the struck body back along its own facing (`planarImpulse`)
-//   strikes-throw    a swing throws what it meets along the striker's facing (`applyRigidImpulse`), so a rigid prop flies
+//   strikes-throw    a swing throws what it meets along the striker's facing (`applyRigidImpulse`), so a rigid prop
+//                    flies; the ball, flying, is a striker itself (its kit's `flyingStrike`), its thrower the striker
 //
 // The strikes, each a channel the lab declares beside the standard's:
 //
@@ -152,7 +153,9 @@ prototypes {
   }
 }
 looks: stillLooks(["strikes-ball", "strikes-stone"])
-pieceKit(name: "strikesBall", collider: sphere(radius: 0.3), mass: 1)
+// The ball strikes while it flies faster than 2 m/s (`flyingStrike`): thrown, it meets the bodies in its path as
+// `flight`, its thrower the striker. The stones meet nothing however fast they move, the default.
+pieceKit(name: "strikesBall", collider: sphere(radius: 0.3), mass: 1, strike: flyingStrike(name: "flight", speed: 2))
 pieceKit(name: "strikesStone", collider: sphere(radius: 0.15), mass: 0.2)
 // Seventeen stones in three rows round a point 2 m ahead of a Moth standing at x = -5 facing north.
 let strikesCrowdStones = concat(
@@ -189,6 +192,10 @@ state {
     slot sweepTime = 0.0
     // The meetings the crowd made.
     slot crowdMet = 0
+    // The latest flying ball's meeting: its striker (the thrower), the body that met (the ball) and the body it met.
+    slot flightStriker = -1
+    slot flightBody = -1
+    slot flightStruck = -1
     // The impulse a swing throws a rigid body with, in newton seconds.
     slot strikesKick = 6.0
   }
@@ -224,6 +231,11 @@ rule "strikes-record" {
   }
   if strike(each, name, crowd) == 1 {
     crowdMet = crowdMet + 1
+  }
+  if strike(each, name, flight) == 1 {
+    flightStriker = strike(each, striker)
+    flightBody = strike(each, body)
+    flightStruck = strike(each, struck)
   }
 }
 
@@ -337,6 +349,26 @@ test "a swing meets the rigid ball and the rule throws it" {
     strikesMet == 1
     strikesByFirst == 1
     bodyPosition(placement, `strikes-ball`, z) < -2
+  }
+}
+
+// The same swing throws the ball at Moth 1, 2.4 m beyond it: flying at 6 m/s, past its 2 m/s, the ball is a striker of
+// the same stage, and its meeting with her names Moth 0, who threw it, as the striker and the ball as the body that met.
+test "a thrown ball meets the Moth in its path with its thrower as the striker" {
+  when {
+    ticks 10
+    seat1: body.pose 6 0 0 0 0 0 0
+    seat2: body.pose 6 0 -3.5 180 0 0 1
+    ticks 30
+    seat1: body.press mantle 1 0.05 0
+    ticks 40
+  }
+  expect {
+    strikesMet == 2
+    strikesByFirst == 2
+    flightStriker == 0
+    flightStruck == 1
+    flightBody > 1
   }
 }
 

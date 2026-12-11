@@ -137,6 +137,10 @@ public interface IWorldFacts : IFacet {
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>
     Fact Read(ProducerOperand operand);
+    /// <summary>Returns one side of a body's carry: the other party's index, or -1 for none.</summary>
+    /// <param name="operand">The operand.</param>
+    /// <returns>The fact.</returns>
+    Fact Read(CarryOperand operand);
     /// <summary>Returns the board cell under a body, or -1 off the board.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>

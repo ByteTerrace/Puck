@@ -330,6 +330,7 @@ public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
     public Fact Read(NavigationOperand operand) => Unserved();
     /// <inheritdoc/>
     public Fact Read(ProducerOperand operand) => Unserved();
+    public Fact Read(CarryOperand operand) => Unserved();
     /// <inheritdoc/>
     public Fact Read(BoardCellOfOperand operand) => Unserved();
     public Fact Read(BoardSeatOperand operand) => Unserved();

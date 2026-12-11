@@ -461,6 +461,20 @@ public sealed partial class WorldRuleHost {
             StateSlot: -1,
             Value: operation.Value
         );
+        if (operation.Headed) {
+            // A headed push is turned by the heading body's attitude as it fires, and rides in world axes.
+            var headingIndex = BodyIndexOf(source: values[WorldBodyMotionEffect.TargetSource]);
+
+            if (Host.Body(index: headingIndex) is not { } heading) {
+                return Refuse(
+                    code: WorldRuleEffectRefusal.BodyTargetInvalid,
+                    reason: $"planarImpulse headingKey body:{headingIndex} is inactive",
+                    refusal: out refusal
+                );
+            }
+
+            instruction = instruction with { Direction = heading.FixedOrientation.Rotate(vector: operation.Direction), WorldFrame = true };
+        }
         if ((operation.Operation == BodyMotionOp.TimedMove) && (operation.Point is { } destination)) {
             // A move toward a placement travels from where the body stands now to the point the placement stands at
             // now, in world axes.
@@ -636,6 +650,8 @@ public sealed partial class WorldRuleHost {
                 impulse: impulse,
                 velocityCeiling: Host.Population.RigidVelocityCeiling
             );
+            // A rigid body sent past its flight speed flies with the body whose facing sent it as its thrower.
+            if (accepted) { target.LaunchFlight(thrower: headingIndex); }
         }
         if (!accepted) {
             return Refuse(

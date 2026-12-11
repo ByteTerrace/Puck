@@ -91,15 +91,16 @@ that chooses where a body stands by where it fell lays the depths alone with
 sector. The physics lab (`../debug/labs/physics.puck`) recovers its pieces
 with it.
 
-[combat/](combat/) holds the rules of a match of a few fighters on one screen, as data a world imports and gives its
-values to. [combat/match.puck](combat/match.puck) is health, the wounds a strike deals (read from the tick's strike
-meetings, `forEach: strikes()`), hitstop (the struck body's own clock), knock-outs, and rounds that end with one fighter
-standing, score, and reset every fighter to its spawn. [combat/gems.puck](combat/gems.puck) is stones on pads, taken by the
-first fighter in a reach, knocked back by a hit, and spent three at a time to change a fighter into a powered form for a
-while, through the player's `suit` register. [combat/props.puck](combat/props.puck) is a weapon that spawns from a holodeck
-pool and arms the fighter that takes it, and a rigid prop a strike throws. They read each other's rows by name
-(`downOn`, `combatPhase`, `combatEpoch`, `combatBonus`), so a world takes the match first. The Lanternfray world
-(`../concept/lanternfray/`) composes them; its tests (`../concept/lanternfray/lanternfray-tests.puck`) read each rule.
+[combat/](combat/) holds the rules of a match of a few fighters on one screen, over the fighting kit below, as data a
+world imports and gives its values to. [combat/match.puck](combat/match.puck) is knock-outs over the kit's health
+(`fightHealth`), and rounds that end with one fighter standing, score, and reset every fighter to its spawn.
+[combat/gems.puck](combat/gems.puck) is stones on pads, taken by the first fighter in a reach, knocked back by a hit, and
+spent three at a time to change a fighter into a powered form for a while, through the player's `suit` register.
+[combat/props.puck](combat/props.puck) is a weapon a fighter grabs and is armed with while it holds it, and rigid props a
+blow knocks flying; thrown or knocked flying, each wounds as the kit's blow of its flight's name. A powered form and a
+weapon add to the kit's `fightBonus`. They read each other's rows by name (`downOn`, `combatPhase`, `combatEpoch`), so a
+world takes the match first. The Lanternfray world (`../concept/lanternfray/`) composes them; its tests
+(`../concept/lanternfray/lanternfray-tests.puck`) read each rule.
 
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
@@ -317,15 +318,18 @@ power suits worn from the equipment kit below; the plain walker (`walker.puck`) 
 [`fighting/`](fighting/fighting.puck) is the fighting kit: a fighter is a player form whose action list adds the kit's
 moves ([`fighting/moves.puck`](fighting/moves.puck)'s `fighterForm`, a library): a light strike, a heavy strike that
 swings round the body, an evade, a grab, a throw and a guard, each on its own channel, each strike the engine's
-(`strike`), its windup on a `tell` timer the avatar's rig and look animate. The document
-[`fighting/fighting.puck`](fighting/fighting.puck) declares the channels, the fighter's registers and the tuning, and
-holds what a meeting does as rules a world overrides by name: a hit's damage, push and hitstop (through each body's
-own clock, `bodies.localTimeRate: fightTime`), an evade's window, a guard graded by its press's time against the
-contact (`fired(…)` against `strike(each, …)`: a parry inside `fightParryTicks`, a block outside it), a grab that
-picks up the fighter it meets (`carryBody`) and a throw that releases and launches it in one operation
-(`releaseCarried`). [`contexts/fighting.puck`](contexts/fighting.puck)'s `fightingControls()` binds the moves to the
-keyboard beside the on-foot page. The fighting-kit lab proves it
-([`../debug/labs/fighting-kit.puck`](../debug/labs/fighting-kit.puck)).
+(`strike`), its windup on a `tell` timer the avatar's rig and look animate, and the fighter's own `mass`, which a
+grabber weighs against its lift. The template [`fighting/fighting.puck`](fighting/fighting.puck)'s `fighting(blows)`
+declares the channels, the fighter's registers and the tuning, and holds what a meeting does as rules a world overrides
+by name, for every blow it lists (`fightingBlow`: the kit's strikes, a form's own heavy move, a prop's flight): a hit's
+damage plus the striker's `fightBonus`, a push along the striker's facing and hitstop (through each body's own clock,
+`bodies.localTimeRate: fightTime`), an evade's window, a guard graded by its press's time against the contact
+(`fired(…)` against `strike(each, …)`: a parry inside `fightParryTicks`, a block outside it), a grab that picks up the
+body it meets (`carryBody`) and a throw that releases and launches it in one operation (`releaseCarried`); what a
+fighter holds is the carry itself (`carry(each, carrying)`, the `Carrying` fact). [`contexts/fighting.puck`](contexts/fighting.puck)'s
+`fightingPlay()` is the seat context an arena world declares: every player's body fights, and its seat's controls switch
+to the fight page, which binds the moves to the keyboard and to the pad's face buttons over the on-foot page. The
+fighting-kit lab proves it ([`../debug/labs/fighting-kit.puck`](../debug/labs/fighting-kit.puck)).
 
 ## Equipment
 

@@ -14,9 +14,10 @@
 // economy reads (../../standard/combat/gems.puck). No press cycles the register: a rule seats each fighter in its form once, and the gems
 // move it after.
 //
-// The strikes the forms fight with (`lanternStandIn`) are the arena's stand-in until the standard's fighting kit is wired
-// in: the strikes lab's (../../debug/labs/strikes.puck) jab, swing and a wide burst for the powered form, on the channels the
-// lab uses. They are the only moves written here, and they are replaced, not extended, when the kit lands.
+// Every form fights with the standard's fighting kit (../../standard/fighting/moves.puck's `fighterForm`): a light
+// strike, a heavy strike, an evade, a grab and a throw and a guard, and a carry point. A powered form's heavy strike is its
+// own move, the nova (`lanternNova`), the kit's heavy swing under a name of its own, and each fighter weighs its own `mass`
+// against a grabber's lift.
 
 import "../../standard/inputs"
 import "../../standard/kits"
@@ -27,71 +28,11 @@ import "../../standard/rig"
 import "../../standard/form-transition"
 import "../../standard/player/player"
 import "../../standard/player/actions"
+import "../../standard/fighting/moves"
+import "../../standard/companions/kinds"
 import "../../gallery/avatars/moth/contract"
 import "../../gallery/avatars/moth/moth"
 import "lantern"
-
-// ---- the strikes the forms fight with ---------------------------------------------------------------------------------
-
-// A straight jab at chest height, at once and for a tenth of a second.
-let lanternJab = noAction with {
-  name: "jab"
-  actions {
-    dash {
-      onPress [
-        {
-          latchSeconds: 0
-          effects [
-            strike(name: "jab", radius: 0.25, from: [0, 1.0, -0.3], to: [0, 1.0, -1.5], activeSeconds: 0.1)
-          ]
-        }
-      ]
-    }
-  }
-}
-// A low swing a quarter turn round the body, after a twentieth of a second's windup, over a fifth of a second.
-let lanternSwing = noAction with {
-  name: "swing"
-  actions {
-    mantle {
-      onPress [
-        {
-          latchSeconds: 0
-          effects [
-            strike(
-              name: "lowSwing",
-              radius: 0.25,
-              from: [0.6, 0.35, -0.6],
-              to: [0.6, 0.35, -0.6],
-              yawDegrees: 90,
-              startupSeconds: 0.05,
-              activeSeconds: 0.2,
-              curve: Smoothstep
-            )
-          ]
-        }
-      ]
-    }
-  }
-}
-// The powered form's own move: a wide burst of light at the body's front, the radius of a lantern's glow.
-let lanternNova = noAction with {
-  name: "nova"
-  actions {
-    flight {
-      onPress [
-        {
-          latchSeconds: 0
-          effects [
-            strike(name: "nova", radius: 1.1, from: [0, 1.0, -0.2], to: [0, 1.0, -0.9], activeSeconds: 0.25)
-          ]
-        }
-      ]
-    }
-  }
-}
-let lanternStandIn = [lanternJab, lanternSwing]
-let lanternPoweredStandIn = [lanternJab, lanternSwing, lanternNova]
 
 // ---- the forms ------------------------------------------------------------------------------------------------------
 
@@ -103,46 +44,70 @@ function lanternMoves(jump, airJumps = 0) = [
   climbAction()
 ]
 
-// The Moth's two forms, from her contract: her pilot's body with the arena's strikes, and the mech suit worn as the form
-// she takes with three gems. Both keep her own actions beside the strikes (her rigs and rules read their registers), the
-// strikes after them so they hold the channels.
-let lanternMoth = mothBody with {
-  kit: "lantern-moth"
-  actions: concat(mothBody.actions, lanternStandIn)
-}
-let lanternMothPowered = mothMechSuit with {
-  name: "mech"
-  kit: "lantern-moth-power"
-  value: 1
-  actions: concat(mothMechSuit.actions, lanternPoweredStandIn)
-}
+// The powered form's own move, on the heavy strike's button: a wide burst of light at the body's front, the radius of a
+// lantern's glow, the kit's heavy swing under its own name (lantern.puck's `lanternBlows` wounds with it).
+function lanternNova(tell = "fightWindup") = heavyStrike(
+  name: "nova",
+  radius: 1.1,
+  reach: [0, 1.0, -0.2],
+  reachTo: [0, 1.0, -0.9],
+  turnDegrees: 0,
+  startup: 0.15,
+  active: 0.25,
+  recovery: 0.45,
+  tell: tell
+)
 
-// One fighter's pair of forms: the body at `value` and the powered form at `power`.
-function lanternFighter(name, value, power, height, radius, speed, jump) = {
-  body: playerForm(
-    name: name,
-    kit: $"lantern-{name}",
-    look: $"lantern-{name}",
-    height: height,
-    radius: radius,
-    value: value,
-    speed: speed,
-    actions: concat(lanternMoves(jump), lanternStandIn)
+// The Moth's two forms, from her contract: her pilot's body as a fighter, and the mech suit worn as the form she takes with
+// three gems, whose heavy strike is the nova. Both keep her own actions ahead of the kit's moves (her rigs and rules read
+// their registers), and every strike's windup runs on her dash hook, which her rig leans her into and her back pods burn
+// on, so her tell is her own.
+let lanternMoth = fighterForm(
+  mothBody with { kit: "lantern-moth" },
+  actions: fightingActions(tell: "dashActive"),
+  mass: 55
+)
+let lanternMothPowered = fighterForm(
+  mothMechSuit with { name: "mech", kit: "lantern-moth-power", value: 1 },
+  actions: fightingActions(tell: "dashActive", heavy: lanternNova(tell: "dashActive")),
+  mass: 70
+)
+
+// One fighter's pair of forms: the body at `value` and the powered form at `power`, each a fighter of the standard kit
+// weighing `mass`, the powered form's heavy strike the nova. Their windups run on the kit's own `fightWindup`, which their
+// creations' `windup` driver reads (`lanternDrivers`).
+function lanternFighter(name, value, power, height, radius, speed, jump, mass) = {
+  body: fighterForm(
+    playerForm(
+      name: name,
+      kit: $"lantern-{name}",
+      look: $"lantern-{name}",
+      height: height,
+      radius: radius,
+      value: value,
+      speed: speed,
+      actions: lanternMoves(jump)
+    ),
+    mass: mass
   )
-  powered: playerForm(
-    name: $"{name}-power",
-    kit: $"lantern-{name}-power",
-    look: $"lantern-{name}-power",
-    height: height,
-    radius: radius,
-    value: power,
-    speed: speed * 1.2,
-    actions: concat(lanternMoves(jump * 1.15, 1), lanternPoweredStandIn)
+  powered: fighterForm(
+    playerForm(
+      name: $"{name}-power",
+      kit: $"lantern-{name}-power",
+      look: $"lantern-{name}-power",
+      height: height,
+      radius: radius,
+      value: power,
+      speed: speed * 1.2,
+      actions: lanternMoves(jump * 1.15, 1)
+    ),
+    actions: fightingActions(heavy: lanternNova()),
+    mass: mass
   )
 }
-let lanternTallow = lanternFighter("tallow", 2, 5, 1.9, 0.28, 4.6, 5)
-let lanternCinder = lanternFighter("cinder", 3, 6, 1.35, 0.42, 3.6, 4.2)
-let lanternGnat = lanternFighter("gnat", 4, 7, 1.15, 0.22, 6, 6)
+let lanternTallow = lanternFighter("tallow", 2, 5, 1.9, 0.28, 4.6, 5, 50)
+let lanternCinder = lanternFighter("cinder", 3, 6, 1.35, 0.42, 3.6, 4.2, 90)
+let lanternGnat = lanternFighter("gnat", 4, 7, 1.15, 0.22, 6, 6, 30)
 
 let lanternAvatar = playerAvatar(
   name: "lantern-cast",
@@ -161,10 +126,12 @@ let lanternAvatar = playerAvatar(
 
 // ---- the creations ----------------------------------------------------------------------------------------------------
 
-// Every fighter's drivers: its legs and arms swing with its stride, and a slow breath moves it while it stands.
+// Every fighter's drivers: its legs and arms swing with its stride, a slow breath moves it while it stands, and a strike's
+// windup (the kit's `fightWindup` timer, its seconds left) draws it back from the press to the release, its tell.
 function lanternDrivers(stride) = [
   { name: "gait", signal: "planarTravel", cadence: 2 * pi / stride, blendOutSeconds: 0.25, when ["moving"] }
   { name: "breath", signal: "time", cadence: 1.7, when ["still"] }
+  { name: "windup", signal: "state.bodyState.fightWindup", cadence: 5, when ["always"] }
 ]
 
 prototypes {
@@ -243,7 +210,8 @@ prototypes {
         material: 1
         position [0.27, 0.78, 0]
         scale [0.045, 0.72, 0.045]
-        swings [swing("gait", [1, 0, 0], -0.5, [0.27, 1.5, 0])]
+        // Drawn up and back over a windup, the tell of a strike to come.
+        swings [swing("gait", [1, 0, 0], -0.5, [0.27, 1.5, 0]), swing("windup", [1, 0, 0], 1.6, [0.27, 1.5, 0])]
       }
       shape Box "foot-left" {
         id: 11
@@ -330,7 +298,11 @@ prototypes {
         position [-0.12, 0.5, -0.7]
         rotation: rotate([1, 0, 0], -90)
         scale [0.05, 0.14, 0.05]
-        swings [swing("breath", [0, 1, 0], 0.18, [-0.12, 0.5, -0.56])]
+        // The mandibles gape over a windup.
+        swings [
+          swing("breath", [0, 1, 0], 0.18, [-0.12, 0.5, -0.56])
+          swing("windup", [0, 1, 0], 0.7, [-0.12, 0.5, -0.56])
+        ]
       }
       shape Cone "mandible-right" {
         id: 9
@@ -338,7 +310,10 @@ prototypes {
         position [0.12, 0.5, -0.7]
         rotation: rotate([1, 0, 0], -90)
         scale [0.05, 0.14, 0.05]
-        swings [swing("breath", [0, 1, 0], -0.18, [0.12, 0.5, -0.56])]
+        swings [
+          swing("breath", [0, 1, 0], -0.18, [0.12, 0.5, -0.56])
+          swing("windup", [0, 1, 0], -0.7, [0.12, 0.5, -0.56])
+        ]
       }
       for (side, s) in [-1, 1] {
         for (reach, r) in [-0.34, 0, 0.34] {
@@ -415,7 +390,11 @@ prototypes {
         rotation: rotate([0, 0, 1], 18)
         scale [0.2, 0.012, 0.28]
         rounding: 0.006
-        swings [swing("breath", [0, 0, 1], 0.22, [-0.12, 0.62, 0.1])]
+        // The wings spread high over a windup.
+        swings [
+          swing("breath", [0, 0, 1], 0.22, [-0.12, 0.62, 0.1])
+          swing("windup", [0, 0, 1], 0.9, [-0.12, 0.62, 0.1])
+        ]
       }
       shape Box "wing-right" {
         id: 8
@@ -424,7 +403,10 @@ prototypes {
         rotation: rotate([0, 0, 1], -18)
         scale [0.2, 0.012, 0.28]
         rounding: 0.006
-        swings [swing("breath", [0, 0, 1], -0.22, [0.12, 0.62, 0.1])]
+        swings [
+          swing("breath", [0, 0, 1], -0.22, [0.12, 0.62, 0.1])
+          swing("windup", [0, 0, 1], -0.9, [0.12, 0.62, 0.1])
+        ]
       }
       shape Capsule "leg-left" {
         id: 9
@@ -512,8 +494,11 @@ looks [
 ]
 
 // The Moth's own looks, kits and rows come from her module; her powered form is the mech suit's look, which she wears in
-// her gallery as it plays the plate-by-plate form change.
-player(avatar: lanternAvatar, rig: "moth-camera", focus: wornScreenFocus())
+// her gallery as it plays the plate-by-plate form change. Her worn screen shows the player's menu, which lists the
+// standard's companions, so the player has the menu and its roster as every world that seats her does
+// (../../gallery/player.puck), and the camera focuses in on the screen while it is open.
+player(avatar: lanternAvatar, rig: "moth-camera", focus: wornScreenFocus(), companions: companionKinds, granted: [1, 2])
+companionKindCreations()
 
 // A fighter wears its own form from the first tick: seat k takes the k-th of the cast, once.
 state {

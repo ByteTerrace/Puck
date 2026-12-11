@@ -5,7 +5,8 @@ using Puck.Physics.Motion;
 namespace Puck.World.Server;
 
 /// <summary>One strike meeting a body: what a rule sweeping <c>forEach: strikes()</c> reads.</summary>
-/// <param name="Striker">The striker's population index.</param>
+/// <param name="Striker">The striker's population index: the body whose strike met, or the body that threw a flying one
+/// (<see cref="WorldBodyStrike.Owner"/>).</param>
 /// <param name="Struck">The struck body's population index.</param>
 /// <param name="Strike">The strike's name.</param>
 /// <param name="Tick">The authority tick the meeting happened in.</param>
@@ -16,8 +17,10 @@ namespace Puck.World.Server;
 /// in, in world units a second.</param>
 /// <param name="Bearing">The signed angle from the struck body's facing to where it was met, about its up, in radians
 /// (<see cref="FixedStrikeMeeting.Bearing"/>).</param>
+/// <param name="Body">The population index of the body that met: the striker for a kit's strike, the flying body for a
+/// thrown one.</param>
 public readonly record struct WorldStrikeWitness(int Striker, int Struck, string Strike, ulong Tick, FixedQ4816 Fraction, FixedVector3 Point,
-    FixedVector3 Normal, FixedVector3 RelativeVelocity, FixedQ4816 Bearing);
+    FixedVector3 Normal, FixedVector3 RelativeVelocity, FixedQ4816 Bearing, int Body);
 
 /// <summary>The strike stage: the one place a strike meets a body. It runs once per authority tick, after the bodies'
 /// motion step (<see cref="StepBodies"/>) and before the world's rules, and writes the tick's meetings
@@ -44,7 +47,12 @@ public readonly record struct WorldStrikeWitness(int Striker, int Struck, string
 /// radius and the tolerance, and each is met by <see cref="FixedStrikeContact"/> over the sub-steps.</para>
 /// <para>A strike meets each body once over its whole window and every body it reaches: its met set is a bitset over
 /// population slots, and the tick's meetings are every meeting, at most the strikers times the bodies, in the total
-/// order striker, strike, struck body.</para>
+/// order striking body, strike, struck body.</para>
+/// <para>A rigid body flying past its flight speed (<see cref="FixedWorldRigid.Flight"/>) is one more striker: its
+/// flight is settled as the tick begins (<see cref="WorldBody.SettleFlight"/>) or started by the throw that sent it
+/// (<see cref="WorldBody.LaunchFlight"/>), it is a sphere of its bounding radius about its centre moving the straight
+/// path its velocity held as the tick began, searched over the whole tick, and its thrower is the meeting's striker
+/// and is never met.</para>
 /// </remarks>
 public sealed partial class WorldPopulation {
     /// <summary>The most sub-steps a strike's searched span is cut into for one body.</summary>
@@ -61,6 +69,9 @@ public sealed partial class WorldPopulation {
     // Whether any kit's action can start a strike, from the compiled kits: a world whose kits strike keeps every pose as
     // its tick begins, so a strike started this tick meets bodies at once.
     private bool m_kitsStrike;
+    // Whether any kit's rigid facet flies (FixedWorldRigid.Flight): a world whose kits do settles every rigid body's
+    // flight as its tick begins.
+    private bool m_rigidsStrike;
     // The bodies that left the population while the stage was open, each on the path it took before it left.
     private readonly List<StrikeDeparture> m_strikeDepartures = [];
     private FixedSweepGrid? m_strikeGrid;
@@ -70,7 +81,8 @@ public sealed partial class WorldPopulation {
     private readonly StrikeSamples m_strikeSamples = new();
     private readonly StrikeSamples m_strikePairSamples = new();
 
-    private readonly record struct StrikeStart(FixedVector3 Position, FixedQuaternion Orientation, WorldBodyStrike Strike);
+    // A flying body's velocity as the tick began is the path its flight is searched along.
+    private readonly record struct StrikeStart(FixedVector3 Position, FixedQuaternion Orientation, WorldBodyStrike Strike, FixedVector3 Velocity);
     private sealed record StrikeDeparture(int Slot, FixedVector3 StartPosition, FixedQuaternion StartOrientation, FixedVector3 EndPosition,
         FixedQuaternion EndOrientation, FixedBodyColliderVolume[] Volumes, FixedQ4816 BroadphaseRadius);
     // One candidate for the stage: a live body or a departed one, on its path over the tick.
@@ -96,8 +108,12 @@ public sealed partial class WorldPopulation {
         m_strikeWitnesses.Clear();
         m_strikeDepartures.Clear();
         m_strikeStageOpen = m_kitsStrike;
-        for (var index = 0; (!m_strikeStageOpen && (index < m_entries.Length)); index++) {
-            m_strikeStageOpen = (m_entries[index].Active && (m_entries[index].Body is { Strike.IsActive: true }));
+        for (var index = 0; (index < m_entries.Length); index++) {
+            if (!m_entries[index].Active || (m_entries[index].Body is not { } body)) { continue; }
+            // A rigid body's flight is settled from the velocity it enters the tick with; one a kit no longer flies with
+            // (a live edit took its strike away) ends here too.
+            if (body.IsRigid && (m_rigidsStrike || body.IsFlying)) { body.SettleFlight(); }
+            m_strikeStageOpen |= body.Strike.IsActive;
         }
         if (!m_strikeStageOpen) { return; }
 
@@ -174,8 +190,9 @@ public sealed partial class WorldPopulation {
     private void ResolveStriker(int striker, WorldBody body, FixedStrike strike, ulong tick, ulong stepTicks) {
         var began = m_strikeStarts[striker];
         var clock = body.Strike;
-        // A body that did not step this tick holds its clock where it stood.
-        var held = (began.Strike == clock);
+        var flight = body.IsFlying;
+        // A body that did not step this tick holds its clock where it stood, as a flight always does.
+        var held = (flight || (began.Strike == clock));
         var (from, to) = (held ? (clock.ElapsedTicks, clock.ElapsedTicks) : (clock.PreviousTicks, clock.ElapsedTicks));
 
         if (!strike.TryClip(end: out var end, fromElapsed: from, start: out var start, toElapsed: to)) { return; }
@@ -184,11 +201,18 @@ public sealed partial class WorldPopulation {
         var spanStart = (held ? FixedQ4816.Zero : FixedQ4816.FromRawBits(value: (long)FixedDirectedRounding.FloorQuotient(numerator: (((Int128)(start - from)) << FixedQ4816.FractionBitCount), denominator: (to - from))));
         var spanEnd = (held ? FixedQ4816.One : FixedQ4816.FromRawBits(value: (long)FixedDirectedRounding.CeilingQuotient(numerator: (((Int128)(end - from)) << FixedQ4816.FractionBitCount), denominator: (to - from))));
         var share = (spanEnd - spanStart);
-        var reach = body.StrikeReach;
-        var radius = (strike.Radius * reach);
+        // A flight is a sphere of the body's bounding radius about its centre, padded by the band its contacts rest in,
+        // moving the straight path its velocity held as the tick began: the path it was thrown along, which the solve's
+        // own bounce off what it met does not take back.
+        var reach = (flight ? FixedQ4816.One : body.StrikeReach);
+        var radius = (flight ? (body.RigidBoundingRadius + RigidRestBand) : (strike.Radius * reach));
         var tolerance = FixedQ4816.Max(x: FixedQ4816.FromRawBits(value: (radius.Value >> 4)), y: MinimumTolerance);
-        var (startPosition, startOrientation) = (began.Position, began.Orientation);
-        var (endPosition, endOrientation) = (body.FixedPosition, body.FixedOrientation);
+        var (startPosition, startOrientation) = (flight
+            ? ((began.Position + began.Orientation.Rotate(vector: body.RigidCenterOffset)), FixedQuaternion.Identity)
+            : (began.Position, began.Orientation));
+        var (endPosition, endOrientation) = (flight
+            ? ((startPosition + Travel(velocity: began.Velocity, stepTicks: stepTicks)), FixedQuaternion.Identity)
+            : (body.FixedPosition, body.FixedOrientation));
         // The strike's own path in time, and the striker's turn carrying it, over the span.
         var (slope, curvature) = strike.TimeBounds(spanTicks: (ulong)(end - start));
         var lever = Product(left: strike.Bounds.Reach.Value, right: reach.Value);
@@ -217,7 +241,7 @@ public sealed partial class WorldPopulation {
         foreach (var candidate in hits) {
             var target = m_strikeTargets[candidate];
 
-            if ((target.Slot == striker) || body.Strike.HasMet(body: target.Slot)) { continue; }
+            if ((target.Slot == striker) || (target.Slot == clock.Owner) || body.Strike.HasMet(body: target.Slot)) { continue; }
 
             var volumes = ((target.Departed is { } departed) ? departed.Volumes : m_entries[target.Slot].Body!.ScaledColliderVolumes());
             var samples = m_strikeSamples;
@@ -226,6 +250,7 @@ public sealed partial class WorldPopulation {
             // The struck body's turn carries the strike's path in its frame: bend it by the turn at the distance the
             // samples stand from the body and the speed they move at in its frame.
             var targetTurn = Product(left: TurnBound(from: target.StartOrientation, to: target.EndOrientation), right: share.Value);
+            var pairBend = strikerBend;
 
             if (targetTurn != 0L) {
                 var (distance, motion) = RelativeReach(samples: samples);
@@ -233,7 +258,10 @@ public sealed partial class WorldPopulation {
                     left: Product(left: Product(left: targetTurn, right: targetTurn), right: distance),
                     right: Product(left: (2L << FixedQ4816.FractionBitCount), right: Product(left: targetTurn, right: motion))
                 );
-                var pairSteps = SubSteps(bend: Sum(left: strikerBend, right: targetBend), tolerance: tolerance.Value);
+
+                pairBend = Sum(left: strikerBend, right: targetBend);
+
+                var pairSteps = SubSteps(bend: pairBend, tolerance: tolerance.Value);
 
                 if (pairSteps > steps) {
                     samples = m_strikePairSamples;
@@ -242,6 +270,8 @@ public sealed partial class WorldPopulation {
                     SampleTarget(samples: samples, target: in target);
                 }
             }
+            // A pair whose bend the most sub-steps cannot hold to the tolerance is searched at the cap, and counted.
+            if (!WithinTolerance(bend: pairBend, steps: MaxSubSteps, tolerance: tolerance.Value)) { FixedStaticContactWork.Process.CountStrikeCapped(); }
             if (!FixedStrikeContact.TryFirstContact(
                 centres: samples.Centres.AsSpan(length: samples.Count, start: 0),
                 meeting: out var meeting,
@@ -258,6 +288,7 @@ public sealed partial class WorldPopulation {
             var relative = ((samples.Centres[(step + 1)] - samples.Centres[step]) - (samples.Positions[(step + 1)] - samples.Positions[step]));
 
             m_strikeWitnesses.Add(item: new WorldStrikeWitness(
+                Body: striker,
                 Bearing: meeting.Bearing,
                 Fraction: meeting.Fraction,
                 Normal: meeting.Normal,
@@ -265,7 +296,7 @@ public sealed partial class WorldPopulation {
                 RelativeVelocity: PerSecond(displacement: relative, share: (samples.Times[(step + 1)] - samples.Times[step]), stepTicks: stepTicks),
                 Strike: strike.Name,
                 Struck: target.Slot,
-                Striker: striker,
+                Striker: ((clock.Owner >= 0) ? clock.Owner : striker),
                 Tick: tick
             ));
             body.NoteStrikeMet(body: target.Slot);
@@ -325,10 +356,11 @@ public sealed partial class WorldPopulation {
     // The least sub-step count whose chord bound bend/(8n²) is within the tolerance, at most MaxSubSteps.
     private static int SubSteps(long bend, long tolerance) {
         for (var steps = 1; (steps < MaxSubSteps); steps++) {
-            if (((Int128)bend) <= ((((Int128)tolerance) * 8) * (steps * steps))) { return steps; }
+            if (WithinTolerance(bend: bend, steps: steps, tolerance: tolerance)) { return steps; }
         }
         return MaxSubSteps;
     }
+    private static bool WithinTolerance(long bend, int steps, long tolerance) => (((Int128)bend) <= ((((Int128)tolerance) * 8) * (steps * steps)));
     // A bound on the angle, in radians, between two orientations: the angle θ of their difference satisfies
     // |q₁ − q₀| = 2·sin(θ/4) with q₀'s sign chosen nearer q₁, and sin x ≥ 2x/π on [0, π/2], so θ ≤ π·|q₁ − q₀|.
     private static long TurnBound(FixedQuaternion from, FixedQuaternion to) {
@@ -373,7 +405,7 @@ public sealed partial class WorldPopulation {
         m_strikeStarted[index] = 0;
     }
     private void KeepStrikeStart(int index, WorldBody body) {
-        m_strikeStarts[index] = new StrikeStart(Orientation: body.FixedOrientation, Position: body.FixedPosition, Strike: body.Strike);
+        m_strikeStarts[index] = new StrikeStart(Orientation: body.FixedOrientation, Position: body.FixedPosition, Strike: body.Strike, Velocity: body.RigidVelocity);
         m_strikeStarted[index] = m_strikeMark;
     }
 
@@ -387,6 +419,12 @@ public sealed partial class WorldPopulation {
     private (FixedVector3 Position, FixedQuaternion Orientation) StrikeStartPose(int index, WorldBody body) => ((m_strikeStarted[index] == m_strikeMark)
         ? (m_strikeStarts[index].Position, m_strikeStarts[index].Orientation)
         : (body.FixedPosition, body.FixedOrientation));
+    // How far a velocity carries over a tick of stepTicks engine ticks, lane by lane (FixedTickConversion.ShareOfStep).
+    private static FixedVector3 Travel(FixedVector3 velocity, ulong stepTicks) => new(
+        X: FixedTickConversion.ShareOfStep(perSecond: velocity.X, stepTicks: stepTicks),
+        Y: FixedTickConversion.ShareOfStep(perSecond: velocity.Y, stepTicks: stepTicks),
+        Z: FixedTickConversion.ShareOfStep(perSecond: velocity.Z, stepTicks: stepTicks)
+    );
     // A displacement over a share of a tick as a velocity, each lane's exact quotient truncated toward zero.
     private static FixedVector3 PerSecond(FixedVector3 displacement, FixedQ4816 share, ulong stepTicks) {
         var duration = ((((Int128)share.Value) * stepTicks));

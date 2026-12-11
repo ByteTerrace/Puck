@@ -824,12 +824,13 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                     StrikeParty? party = value switch {
                         "striker" => StrikeParty.Striker,
                         "struck" => StrikeParty.Struck,
+                        "body" => StrikeParty.Body,
                         _ => null,
                     };
 
                     if ((party is null) || (Iteration is not WorldStrikeIteration)) {
                         throw new RuleException(
-                            detail: $"'{channel}' names 'strike:{value}' — spell 'strike:striker' or 'strike:struck' inside 'forEach: strikes()'",
+                            detail: $"'{channel}' names 'strike:{value}' — spell 'strike:striker', 'strike:struck' or 'strike:body' inside 'forEach: strikes()'",
                             refusal: WorldRuleRefusal.StrikeMalformed,
                             ruleName: ruleName
                         );

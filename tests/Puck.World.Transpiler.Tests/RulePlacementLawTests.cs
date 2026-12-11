@@ -1163,6 +1163,7 @@ public class RulePlacementLawTests {
         public Fact Read(NearestOperand operand) => throw new NotSupportedException();
         public Fact Read(NavigationOperand operand) => throw new NotSupportedException();
         public Fact Read(ProducerOperand operand) => throw new NotSupportedException();
+        public Fact Read(CarryOperand operand) => throw new NotSupportedException();
         public Fact Read(BoardCellOfOperand operand) => throw new NotSupportedException();
         public Fact Read(BoardSeatOperand operand) => throw new NotSupportedException();
         public bool TryReadHostOwnedCell(int rowOrdinal, int cell, out long value) => throw new NotSupportedException();

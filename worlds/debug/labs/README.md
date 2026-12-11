@@ -360,21 +360,24 @@ north facing it.
 ([fighting/](../../standard/fighting/fighting.puck)) on two Moths on the stage,
 each in her mech suit as a fighter (`fighterForm`): a light strike, a rotating
 heavy strike, an evade, a grab, a throw and a guard beside her own walk, jump
-and suit actions, and a carry point. Seat 1 fights on the keyboard (J light, K
-heavy, L evade, U grab and throw, I guard, from `fightingControls()`); every move
-is also `body.press <channel>`. Everything a hit does is the standard's rules:
-damage, a push, hitstop through each fighter's own clock (`fightTime`), and a
-guard graded by its press's time against the strike's contact, inside the
-three-tick parry window a parry, outside it a block. The tell: every windup
-runs on her dash hook, which leans her and burns her back pods over the strike's
-own startup. What to read: `body.state 1` for the struck Moth's `fightHealth`,
-`fightGrade` (0 hit, 1 block, 2 parry, 3 evaded), `fightGradeLead` and
-`fightTime`; `body.where` for `strike=` and, through a grab and a throw,
-`carrying=` and `carriedBy=`. Its `test` blocks prove a hit, a rotating strike,
-a near miss, a trade, an evade, a guard either side of the parry window by
-seven ten-thousandths of a second, and a grab then a throw (`puck test
-worlds/debug/labs/fighting-kit.puck --reproduce`). Places: `start`, and `ahead`,
-1.5 m north facing it.
+and suit actions, and a carry point. Both seats fight on the standard's fight
+page (`fightingPlay()`: J or the pad's West light, K or North heavy, L or the
+right trigger evade, U or East grab and throw, I or the left shoulder guard);
+every move is also `body.press <channel>`. Everything a hit does is the
+standard's rules (`fighting()`): damage, a push along the striker's facing,
+hitstop through each fighter's own clock (`fightTime`), and a guard graded by
+its press's time against the strike's contact, inside the three-tick parry
+window a parry, outside it a block. The tell: every windup runs on her dash
+hook, which leans her and burns her back pods over the strike's own startup,
+one eased cell per seat's body. What to read: `body.state 1` for the struck
+Moth's `fightHealth`, `fightGrade` (0 hit, 1 block, 2 parry, 3 evaded),
+`fightGradeLead` and `fightTime`; `body.where` for `strike=` and, through a grab
+and a throw, `carrying=` and `carriedBy=` (a rule's `carry(each,
+carrying|carriedBy)`). Its `test` blocks prove a hit, a rotating strike, a hit
+from behind pushed away from the striker, a near miss, a trade, an evade, a
+guard either side of the parry window by seven ten-thousandths of a second, and
+a grab then a throw (`puck test worlds/debug/labs/fighting-kit.puck
+--reproduce`). Places: `start`, and `ahead`, 1.5 m north facing it.
 
 ### Companion
 

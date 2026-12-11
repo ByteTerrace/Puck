@@ -30,7 +30,10 @@ namespace Puck.World;
 /// a pair's depenetration is shared in proportion to the two compliances, so equal compliances (the default, 1, on
 /// both) split it evenly, and 0 makes the body immovable by other locomotion bodies (a stationed guard, a turret, a
 /// boss). Two bodies of compliance 0 keep their overlap. Non-negative; rigid bodies take their contacts from the rigid
-/// solver and never read it.</remarks>
+/// solver and never read it. <see cref="InertialMass"/> is a locomotion body's own mass, in the units
+/// <see cref="WorldRigid.Mass"/> uses: what it weighs against the ceiling of a carrier that picks it up, and what its own
+/// <see cref="Carry"/> ceiling is a fraction of. Zero (the default) weighs nothing and carries only what weighs
+/// nothing; a rigid kit's mass is its rigid facet's, and it authors none here.</remarks>
 public sealed record WorldKit(
     [property: DocumentText("a kit name")] string Name,
     [property: DocumentText("a body motion program name")] string BodyMotionProgram,
@@ -46,7 +49,8 @@ public sealed record WorldKit(
     [property: JsonPropertyName("pad"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, WorldPadElement>? PadRaw = null,
     [property: JsonPropertyName("autonomy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAutonomyCadence? AutonomyRaw = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMount? Mount = null,
-    float PushCompliance = 1f
+    float PushCompliance = 1f,
+    float InertialMass = 0f
 ) {
     /// <summary>Gets the kit's composition bindings, keyed by declared channel name (validated against the world's
     /// channel table — a kit naming an undeclared channel is a dead name; a declared composition channel with no
@@ -54,6 +58,11 @@ public sealed record WorldKit(
     /// resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyDictionary<string, ActionSpec> Actions => (ActionsRaw ?? EmptyActions);
+    /// <summary>Gets the body's own mass at scale one, in the units <see cref="WorldRigid.Mass"/> uses: its rigid facet's
+    /// mass, or its <see cref="InertialMass"/> for a locomotion kit. A <see cref="Carry"/> ceiling is a fraction of
+    /// it.</summary>
+    [JsonIgnore]
+    public float OwnMass => (Rigid?.Mass ?? InertialMass);
     /// <summary>Gets the cadence policy for locally simulated, non-human bodies wearing this kit. ABSENT preserves
     /// full-rate motion and producer steering.</summary>
     [JsonIgnore]
@@ -168,13 +177,14 @@ public enum WorldBodyContactMode : byte {
 /// <param name="AutonomousSteeringTicks">The non-human producer cadence in engine ticks; zero means every authority tick.</param>
 /// <param name="PushCompliance">The compiled <see cref="WorldKit.PushCompliance"/>.</param>
 /// <param name="Rigid">The kit's compiled rigid-dynamics facet, or <see langword="null"/> for a locomotion kit.</param>
-/// <param name="Carry">The kit's compiled carry facet, or <see langword="null"/> for a kit that cannot pick up a
-/// rigid body.</param>
+/// <param name="Carry">The kit's compiled carry facet, or <see langword="null"/> for a kit that cannot pick up
+/// another body.</param>
 /// <param name="Channels">The compiled typed input table.</param>
 /// <param name="Tether">The kit's compiled tether facet, or <see langword="null"/> for a kit that carries no rope.</param>
 /// <param name="Mount">The kit's compiled mount facet, or <see langword="null"/> for a kit whose bodies carry no rider.</param>
 /// <param name="AutonomousFar">The cadences a non-human body takes while it stands far from everyone, or
 /// <see langword="null"/> for a kit that authors none.</param>
+/// <param name="InertialMass">The compiled <see cref="WorldKit.InertialMass"/>, at scale one.</param>
 public readonly record struct FixedWorldKit(
     CompiledBodyMotionProgram BodyMotionProgram,
     IReadOnlyDictionary<string, CompiledBodyProducer> Producers,
@@ -197,7 +207,8 @@ public readonly record struct FixedWorldKit(
     FixedWorldTether? Tether = null,
     WorldChannelTable? Channels = null,
     FixedWorldMount? Mount = null,
-    FixedAutonomyFar? AutonomousFar = null
+    FixedAutonomyFar? AutonomousFar = null,
+    FixedQ4816 InertialMass = default
 ) {
     /// <summary>Compiles the world's named action-state register file: every <c>state.body</c> declaration in
     /// document order, then every <c>state.identity</c> one.</summary>
@@ -388,7 +399,7 @@ public readonly record struct FixedWorldKit(
             : (FixedWorldRigid?)null
         );
         var carry = ((kit.Carry is { } carryRow)
-            ? FixedWorldCarry.Compile(carry: carryRow)
+            ? FixedWorldCarry.Compile(carry: carryRow, ownMass: kit.OwnMass)
             : (FixedWorldCarry?)null
         );
         var tether = FixedWorldTether.Compile(
@@ -432,7 +443,8 @@ public readonly record struct FixedWorldKit(
             Mount: ((kit.Mount is { } mountRow)
             ? FixedWorldMount.Compile(mount: mountRow)
             : (FixedWorldMount?)null),
-            PushCompliance: FixedQ4816.FromDouble(value: kit.PushCompliance)
+            PushCompliance: FixedQ4816.FromDouble(value: kit.PushCompliance),
+            InertialMass: FixedQ4816.FromDouble(value: kit.InertialMass)
         );
     }
 }

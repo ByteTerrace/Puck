@@ -152,8 +152,18 @@ let walkerMotion = {
   }
 }
 
-// A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays.
-template pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002) {
+// A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays. A
+// `strike` (`flyingStrike`) makes it strike while it flies; with none, the default, it meets nothing however fast it moves.
+template pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002, strike = null) {
+  let rigidRow = {
+    angularDamping: 0.05
+    friction: friction
+    linearDamping: 0.05
+    mass: mass
+    restitution: restitution
+    rollingResistance: rollingResistance
+  }
+
   kits [
     {
       bodyContact: Solid
@@ -161,17 +171,14 @@ template pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, roll
       collider: collider
       motion: stillMotion with { facing {}, holds [airHold] }
       name: name
-      rigid {
-        angularDamping: 0.05
-        friction: friction
-        linearDamping: 0.05
-        mass: mass
-        restitution: restitution
-        rollingResistance: rollingResistance
-      }
+      rigid: ((strike == null) ? rigidRow : (rigidRow with { strike: strike }))
     }
   ]
 }
+// A piece's strike while it flies (`pieceKit`'s `strike`): moving faster than `speed` metres a second, it meets bodies as
+// the strike `name`, its thrower the striker, which a world's rules read (`forEach: strikes()`) and the fighting kit wounds
+// with as a blow (../fighting/fighting.puck's `fightingBlow`).
+function flyingStrike(name, speed = 4) = { name: name, speed: speed }
 
 // A look that plays no motion: `source` (a creation) shown at `scale`, under `name`.
 function stillLook(name, source, scale = 1) = {

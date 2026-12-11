@@ -1,8 +1,8 @@
-// Lanternfray's shared values: the court's measures and places, the colours its pieces share and what each strike wounds
+// Lanternfray's shared values: the court's measures and places, the colours its pieces share and what each blow wounds
 // for. A library: it hands its importers lets and emits no document, since a document import composes its values and none
 // of its names (the court is arena.puck, the cast cast.puck and the game rules.puck, each of which imports this).
 
-import "../../standard/combat/match"
+import "../../standard/fighting/fighting"
 
 // ---- the court's measures ---------------------------------------------------------------------------------------------
 
@@ -72,13 +72,18 @@ let lanternInlay = { color: lanternInlayColour, roughness: 0.5, specular: 0.04, 
 
 // ---- the fighters ------------------------------------------------------------------------------------------------------
 
-// The damage and shove each strike deals (../../standard/combat/match.puck's `combatHit`), and the hitstop it holds the struck
-// body for.
-let lanternHits = [
-  combatHit(name: "jab", damage: 8, push: 9, stop: 0.1)
-  combatHit(name: "lowSwing", damage: 14, push: 6, stop: 0.12)
-  combatHit(name: "nova", damage: 20, push: 12, stop: 0.16)
-]
+// The blows that wound (../../standard/fighting/fighting.puck's `fightingBlow`): the kit's light strike 8 and heavy 14, the
+// powered form's nova 20 with a long shove and hold, and a prop thrown or knocked flying (the globe, the pole) 12, whose
+// far-off thrower is not held. A fighter's powered form and the pole add to every hit through the kit's `fightBonus`.
+let lanternBlows = concat(
+  fightingBlows(light: 8, heavy: 14),
+  [
+    fightingBlow(name: "nova", damage: 20, push: 12, pushSeconds: 0.25, stopTicks: 5)
+    fightingBlow(name: "thrown", damage: 12, push: 7, pushSeconds: 0.2, stopsStriker: false)
+  ]
+)
+// How fast a globe or the pole must fly to wound, metres a second.
+let lanternThrownSpeed = 4
 
 // The `suit` register's value each seat's fighter wears at rest, in body order, and the powered form each takes: the two
 // lists a gem economy pairs (../../standard/combat/gems.puck). The Moth is 0 and her powered form 1; the fighters follow.

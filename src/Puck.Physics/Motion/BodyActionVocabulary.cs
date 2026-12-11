@@ -52,6 +52,13 @@ public enum ActionFact : byte {
     /// ambient pull everywhere, so no body in it is weightless. A kit reads it to change its motion in vacuum (a
     /// ship's space mode).</summary>
     Weightless,
+
+    /// <summary>The body carries another: from the carry that picked it up to the release that let it go. A kit's
+    /// gate reads it so one button picks up with empty hands and throws with full ones.</summary>
+    Carrying,
+
+    /// <summary>Another body carries this one.</summary>
+    Carried,
 }
 /// <summary>The publishable per-body fact set — one bit per body-state <see cref="ActionFact"/>, so the simulation's
 /// predicates and the wire share one vocabulary rather than a parallel enum. <see cref="ActionFact.AffectedBy"/> has
@@ -94,8 +101,14 @@ public enum BodyFacts : ushort {
     /// <inheritdoc cref="ActionFact.Weightless"/>
     Weightless = (1 << 9),
 
+    /// <inheritdoc cref="ActionFact.Carrying"/>
+    Carrying = (1 << 10),
+
+    /// <inheritdoc cref="ActionFact.Carried"/>
+    Carried = (1 << 11),
+
     /// <summary>Every declared bit — the decoder's admission mask.</summary>
-    All = Grounded | Airborne | Rising | Falling | InMedium | AtMediumBand | HoldingUnwalkable | Unsupported | Resting | Weightless,
+    All = Grounded | Airborne | Rising | Falling | InMedium | AtMediumBand | HoldingUnwalkable | Unsupported | Resting | Weightless | Carrying | Carried,
 }
 /// <summary>The one mapping between the predicate vocabulary, its publishable bit, and the wire spelling every
 /// read-back echoes — a single ordered table, so a new fact is added in exactly one place.</summary>
@@ -113,6 +126,8 @@ public static class BodyFactVocabulary {
         (ActionFact.Unsupported, BodyFacts.Unsupported, "unsupported"),
         (ActionFact.Resting, BodyFacts.Resting, "resting"),
         (ActionFact.Weightless, BodyFacts.Weightless, "weightless"),
+        (ActionFact.Carrying, BodyFacts.Carrying, "carrying"),
+        (ActionFact.Carried, BodyFacts.Carried, "carried"),
     ];
     private static readonly ActionFact[] PublishableValue = Array.ConvertAll(
         array: Rows,

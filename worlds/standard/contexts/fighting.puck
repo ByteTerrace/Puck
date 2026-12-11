@@ -1,37 +1,82 @@
-// Fighting: the keys a fighter's moves are bound to (../fighting/moves.puck), beside the on-foot page's walk, jump and
-// sprint. A library: it hands its importers one function and emits no document.
+// Fighting: the controls of a fighter (../fighting/moves.puck's moves), on the keyboard and the pad. A library: it hands
+// its importers a function and a template and emits no document.
 //
-// `fightingControls()` is a binding overlay row adding the fighting channels (../fighting/fighting.puck declares them)
-// to the resting page of the default group, so a fighter walks on WASD and fights under the right hand: J the light
-// strike, K the heavy strike, L the evade, U the grab and, with a fighter held, the throw, and I the guard. A world lists
-// it in its `bindingOverlays` after the on-foot row and refines an entry by overlay id, page id and source.
+// The pad's face buttons are the on-foot page's (a dash, a jetpack's flight, a jump, a descent), so a fighter's moves take
+// them over on a context of their own: `fightingPlay()` authors it for an arena world, the `fighting` row, 1 for each
+// player's body once it stands, the rule that keeps it, and the `fight` binding group the seat's controls switch to while its body's cell is 1. The page inherits the on-foot
+// page (`restingPage`), so the sticks, the movement keys, the run and the jump stay its own:
+//
+//              keyboard   pad
+//   light      J          West
+//   heavy      K          North
+//   evade      L          right trigger
+//   grab/throw U          East (one button grabs with empty hands and throws with full ones: each move's gate reads
+//                         the carry)
+//   guard      I          left shoulder
 //
 //   import "../standard/contexts/fighting"
-//   bindingOverlays [fightingControls()]
+//   fightingPlay()
+//
+// A world that keeps the `fighting` row itself lists `fightingControls()` in its `bindingOverlays` instead.
 
-function fightingControls() = {
+// The fight page as a binding overlay row, switched to while the seat's body's `fighting` cell is 1.
+function fightingControls(restingPage = "base") = {
   id: "fighting"
   document {
     version: "puck.input.bindings.v1"
     modifiers []
+    contexts [
+      { family: "state:fighting", state: "1", group: "fight" }
+    ]
     chords [
       {
         chord []
-        group: "play"
+        group: "fight"
         page {
-          id: "base"
-          label: "Move"
+          id: "fight"
+          inherits: restingPage
+          label: "Fight"
           entries [
-            { channel: "strikeLight", id: "strikeLight", label: "Light", scale: 1, sources ["keyboard.j"] }
-            { channel: "strikeHeavy", id: "strikeHeavy", label: "Heavy", scale: 1, sources ["keyboard.k"] }
-            { channel: "evade", id: "evade", label: "Evade", scale: 1, sources ["keyboard.l"] }
-            // One button grabs with empty hands and throws with full ones: each move's gate reads the holding register.
-            { channel: "grab", id: "grab", label: "Grab", scale: 1, sources ["keyboard.u"] }
-            { channel: "throw", id: "throw", label: "Throw", scale: 1, sources ["keyboard.u"] }
-            { channel: "guard", id: "guard", label: "Guard", scale: 1, sources ["keyboard.i"] }
+            {
+              channel: "strikeLight"
+              id: "strikeLight"
+              label: "Light"
+              scale: 1
+              sources ["keyboard.j", "gamepad.buttonWest"]
+            }
+            {
+              channel: "strikeHeavy"
+              id: "strikeHeavy"
+              label: "Heavy"
+              scale: 1
+              sources ["keyboard.k", "gamepad.buttonNorth"]
+            }
+            { channel: "evade", id: "evade", label: "Evade", scale: 1, sources ["keyboard.l", "gamepad.rightTrigger"] }
+            { channel: "grab", id: "grab", label: "Grab", scale: 1, sources ["keyboard.u", "gamepad.buttonEast"] }
+            { channel: "throw", id: "throw", label: "Throw", scale: 1, sources ["keyboard.u", "gamepad.buttonEast"] }
+            { channel: "guard", id: "guard", label: "Guard", scale: 1, sources ["keyboard.i", "gamepad.leftShoulder"] }
           ]
         }
       }
     ]
   }
+}
+
+// The fighting context for an arena world: every player's body fights, and its seat's controls are the fight page.
+template fightingPlay(restingPage = "base") {
+  state {
+    world {
+      table fighting
+    }
+  }
+
+  // Written once for each player's body, the first tick it stands.
+  rule "fighting" {
+    forEach: $players
+    when (fighting[$each] ?? 0) != 1
+    mode: Level
+    fighting[$each] = 1
+  }
+
+  bindingOverlays [fightingControls(restingPage: restingPage)]
 }
