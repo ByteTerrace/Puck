@@ -55,9 +55,9 @@ static const uint SdfViewsFilterRateDetail = 3u;
 // lists costs about the same whatever the lights (about 1 ms of the filter pass at 1920x1080 on the RTX 4070, and 0.3 ms
 // of views reading them, at the waystation's five lights), so tiles pay only where the selected lights that cannot reach
 // a tile's points cost a pixel more than that: a visit to such a light costs about 34 µs a light at full coverage (the
-// lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit half). The threshold counts the table, not
-// the selection, which the host knows but the kernel's group decision does not yet read. The count is the pass block's,
-// uniform across a dispatch, so every lane of a group takes the same side of the tile's barriers.
+// lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit half). The threshold counts the
+// table. The count is the pass block's, uniform across a dispatch,
+// so every lane of a group takes the same side of the tile's barriers, and the filter pass and views decide alike.
 static const uint SdfViewsTiledLights = 32u;
 
 // Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a table past SdfViewsTiledLights.
@@ -66,12 +66,13 @@ bool sdfViewsTilesLights() {
 }
 
 #if defined(SDF_VIEWS_BINNED)
-// Points a binned views pixel's probes at its tile's traced-light shares (sdfViewsStoreTileShares), so its walk reads a
-// resolved traced light's share of its slots from the tile's words (sdfViewsLightVisibility); a pixel that reads an extra,
-// or none, keeps its slots' own words, as does every pixel of a view whose lights are not tiled.
+// Points a binned views pixel's probes at its tile's traced-light shares, which its filter pass stored for its tile's
+// lists (sdfViewsStoreTileShares) or, in a view whose lights are not tiled, its view's selection
+// (sdfViewsStoreSelectionShares), so its walk reads a resolved traced light's share of its slots from the tile's words
+// (sdfViewsLightVisibility); a pixel that reads an extra, or none, keeps its slots' own words.
 void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 #if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (sdfViewsTilesLights() && sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
+    if (sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
         probes.tileShares = (sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + SdfShadeTileShareHeaderWords);
     }
 #endif
@@ -79,28 +80,45 @@ void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 // A binned kernel's depth-cluster light list and narrowed occluder mask, as the filter pass stored them for the pixel's
 // tile and ray distance `t`; the view's whole table for a tile whose lists found no room in the pool
 // (SdfShadeTileUnpooled), under the same mask, which the tile narrowed by every light its lists keep, and for every pixel of
-// a view whose lights are not tiled (sdfViewsTilesLights).
+// a view whose lights are not tiled (sdfViewsTilesLights), under the mask its filter pass narrowed to the tile for its
+// selection (sdfViewsNarrowSelectionOccluders), where the view's mask holds any occluder.
 SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t) {
     SdfLightList list = sdfViewLightList();
 
 #if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (!shades || !sdfViewsTilesLights()) {
+    bool tiled = sdfViewsTilesLights();
+
+    if (!shades || (!tiled && !any(list.occluders != 0u))) {
         return list;
     }
 
     uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
-    float split = asfloat(sdfShadeTiles[word + 4u]);
-    bool farCluster = (max(t, 0.0) > split);
-    uint count = sdfShadeTiles[word + (farCluster ? 3u : 1u)];
 
-    if (count != SdfShadeTileUnpooled) {
-        list.offset = sdfShadeTiles[word + (farCluster ? 2u : 0u)];
-        list.count = count;
-        list.direct = 0u;
+    if (tiled) {
+        float split = asfloat(sdfShadeTiles[word + 4u]);
+        bool farCluster = (max(t, 0.0) > split);
+        uint count = sdfShadeTiles[word + (farCluster ? 3u : 1u)];
+
+        if (count != SdfShadeTileUnpooled) {
+            list.offset = sdfShadeTiles[word + (farCluster ? 2u : 0u)];
+            list.count = count;
+            list.direct = 0u;
+        }
     }
-    list.occluders = uint4(sdfShadeTiles[word + 5u], sdfShadeTiles[word + 6u], sdfShadeTiles[word + 7u], sdfShadeTiles[word + 8u]);
+    // The wave's union of its tiles' masks: an occluder a tile's mask leaves out adds nothing at its points
+    // (frame/sdf-occluders.hlsli), so walking it there changes nothing, and the union is the wave's, one record load an
+    // occluder for every lane.
+    list.occluders = WaveActiveBitOr(uint4(sdfShadeTiles[word + 5u], sdfShadeTiles[word + 6u], sdfShadeTiles[word + 7u], sdfShadeTiles[word + 8u]));
 #endif
     return list;
+}
+// The run a binned pixel's tile list lies in (SdfLightVisits): its tile's pool run, which starts at its near list, so the
+// tile's near and far lanes walk it in one visit; the list's own first entry for a list of the view's selection.
+uint sdfViewsTileRun(SdfPixel p, SdfLightList list) {
+    if (list.direct != 0u) {
+        return list.offset;
+    }
+    return sdfShadeTiles[sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel))];
 }
 #else
 
@@ -225,6 +243,56 @@ void sdfViewsAppendClusterCells(uint lane, SdfLightGridInfo grid, uint lightLimi
 }
 
 #if defined(SDF_VIEWS_FILTER_PASS)
+// Whether a light's share of the probes about a surface is read where it shades (sdfLightInputs' `traced`), so a tile
+// may resolve it once (sdfViewsStoreShares): a traced ranged light (sdfLightTraces), and a directional whose record asks
+// for shadows, which the probes answer wherever no cascade holds the point.
+bool sdfViewsLightShared(SdfLight record) {
+    return (sdfLightTraces(record) || ((record.Kind == SDF_LIGHT_DIRECTIONAL) && (record.Shadows != 0u)));
+}
+// Adds a traced light to the tile's shared identifiers (sdfViewsStoreShares), the `count`th of them.
+void sdfViewsShareAdd(inout uint4 packedIds, inout uint count, uint lightIndex) {
+    uint id = (lightIndex + 1u);
+    uint wordIdx = (count >> 1u);
+    uint shift = ((count & 1u) * 16u);
+
+    [unroll]
+    for (uint w = 0u; (w < SdfShadeTileShareHeaderWords); w++) {
+        if (wordIdx == w) {
+            packedIds[w] |= (id << shift);
+        }
+    }
+    count++;
+}
+void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count);
+// Stores the shared lights' shares of a tile of a view whose lights are not tiled (sdfViewsTilesLights), which walks its
+// view's selection: up to SDF_SHADE_TILE_SHARED_LIGHTS of the selection's shared lights (sdfViewsLightShared), the
+// masks' directional lights and then their ranged lights, each side in ascending order, as a tiled view's tile stores its
+// lists' (sdfViewsStoreTileShares). The choice reads only the pass block and the lights table, so every lane makes it
+// alike.
+void sdfViewsStoreSelectionShares(SdfPixel p, uint lane) {
+    uint4 packedIds = uint4(0u, 0u, 0u, 0u);
+    uint count = 0u;
+    uint words = sdfLightMaskWords();
+
+    [unroll]
+    for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+        [loop]
+        for (uint word = 0u; (word < words) && (count < SDF_SHADE_TILE_SHARED_LIGHTS); word++) {
+            uint bits = sdfLightMaskWord(sides, word);
+
+            [loop]
+            while ((bits != 0u) && (count < SDF_SHADE_TILE_SHARED_LIGHTS)) {
+                uint lightIndex = ((word * 32u) + firstbitlow(bits));
+
+                bits &= (bits - 1u);
+                if ((lightIndex < SdfViewsProbeMaxLightIndex) && sdfViewsLightShared(sdfLights[lightIndex])) {
+                    sdfViewsShareAdd(packedIds, count, lightIndex);
+                }
+            }
+        }
+    }
+    sdfViewsStoreShares(p, lane, packedIds, count);
+}
 // Stores the tile's traced-light shares into the shade bins (SDF_SHADE_TILE_SHARE_WORDS words at sdfShadeTileSharesWord):
 // up to SDF_SHADE_TILE_SHARED_LIGHTS distinct traced lights from the tile's sorted near and far cluster lists as four
 // words of packed 16-bit (lightIndex + 1) identifiers, then for each cell of the four by four the tile's pixels blend
@@ -255,23 +323,16 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
 
         uint lightIndex = (chosen >> 1u);
 
-        if (((chosen & 1u) == 0u) || (lightIndex >= SdfViewsProbeMaxLightIndex)) {
+        // An entry's low bit marks a traced ranged light; a shadowing directional is shared as well.
+        if ((lightIndex >= SdfViewsProbeMaxLightIndex) || (((chosen & 1u) == 0u) && !sdfViewsLightShared(sdfLights[lightIndex]))) {
             continue;
         }
-
-        uint id = (lightIndex + 1u);
-        uint wordIdx = (count >> 1u);
-        uint shift = ((count & 1u) * 16u);
-
-        [unroll]
-        for (uint w = 0u; (w < SdfShadeTileShareHeaderWords); w++) {
-            if (wordIdx == w) {
-                packedIds[w] |= (id << shift);
-            }
-        }
-        count++;
+        sdfViewsShareAdd(packedIds, count, lightIndex);
     }
-
+    sdfViewsStoreShares(p, lane, packedIds, count);
+}
+// Writes a tile's shared identifiers and, a word a lane, each of its cells' shares of them (sdfViewsStoreTileShares).
+void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count) {
     uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
     if (lane < SdfShadeTileShareHeaderWords) {
@@ -283,8 +344,10 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
     int2 cell = (((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE)) - 1) + int2((cellIndex % 4u), (cellIndex / 4u)));
     float2 shares = float2(0.0, 0.0);
 
-    if (((2u * pair) < count) && all(cell >= 0) && all(cell < int2(sdfViewsProbeCells()))) {
-        uint record = sdfViewsProbeRecord(uint2(cell), p.viewIndex);
+    // A cell outside the view reads the nearest one inside it, as the probe lookup reads a pixel's corner there
+    // (sdfViewsProbesAt), so a tile at the view's edge answers its pixels as their own slots would.
+    if ((2u * pair) < count) {
+        uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), (int2(sdfViewsProbeCells()) - 1))), p.viewIndex);
         uint stride = sdfViewsProbePlane();
 
         if ((sdfViewsProbeRecordBuffer[record + (SdfViewsProbeStateWord * stride)] & 0xFFFFu) != 0u) {
@@ -336,21 +399,125 @@ uint sdfViewsSharedBefore(uint maskBase, uint index) {
 }
 #endif
 
+// Whether an occluder's shadow toward a ranged light of the view's selection (sdfViewLightList: the masks' ranged lights,
+// then every light of the table past them) can darken a point of the box `low`..`high`, as the tile's cluster lists test
+// theirs (sdfClusterNarrowOccluders).
+bool sdfViewsSelectionShadows(SdfOccluder record, float3 low, float3 high) {
+    uint words = sdfLightMaskWords();
+
+    [loop]
+    for (uint word = 0u; (word < words); word++) {
+        uint bits = sdfLightMaskWord(SdfLightSidesRanged, word);
+
+        [loop]
+        while (bits != 0u) {
+            uint index = ((word * 32u) + firstbitlow(bits));
+
+            bits &= (bits - 1u);
+            if (sdfOccluderReachesLight(record, sdfLights[index], low, high)) {
+                return true;
+            }
+        }
+    }
+
+    uint tableCount = worldLightCount();
+
+    [loop]
+    for (uint index = SdfLightMaskLights; (index < tableCount); index++) {
+        if (sdfOccluderReachesLight(record, sdfLights[index], low, high)) {
+            return true;
+        }
+    }
+    return false;
+}
+// The view's occluder mask narrowed to a tile that walks its view's selection: the occluders whose ambient sphere, or whose
+// shadow toward a light of the selection, reaches the box of the tile's lit points (frame/sdf-occluders.hlsli's
+// invariant), none where no lit point lies in it. Every lane of the group calls it, since it holds the group's barriers.
+uint4 sdfViewsNarrowSelectionOccluders(uint lane, uint4 viewOccluders, bool lit, float3 surfacePoint) {
+    if (lane < 6u) {
+        sdfViewsLightBoxes[lane] = ((lane < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
+    }
+    if (lane < 4u) {
+        sdfClusterOccluders[lane] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lit) {
+        [unroll]
+        for (uint axis = 0u; (axis < 3u); axis++) {
+            uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
+
+            InterlockedMin(sdfViewsLightBoxes[axis], ordered);
+            InterlockedMax(sdfViewsLightBoxes[3u + axis], ordered);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // Read from group memory after its barrier, so uniform across the group.
+    if (!(sdfViewsLightBoxes[0] <= sdfViewsLightBoxes[3])) {
+        return uint4(0u, 0u, 0u, 0u);
+    }
+
+    float3 low = float3(puckFloatFromOrdered(sdfViewsLightBoxes[0]), puckFloatFromOrdered(sdfViewsLightBoxes[1]), puckFloatFromOrdered(sdfViewsLightBoxes[2]));
+    float3 high = float3(puckFloatFromOrdered(sdfViewsLightBoxes[3]), puckFloatFromOrdered(sdfViewsLightBoxes[4]), puckFloatFromOrdered(sdfViewsLightBoxes[5]));
+    uint occluderCount = worldOccluderCount();
+
+    [loop]
+    for (uint occluder = lane; (occluder < occluderCount); occluder += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+        uint word = (occluder / 32u);
+        uint bit = (1u << (occluder % 32u));
+
+        if ((puckComponent(viewOccluders, word) & bit) == 0u) {
+            continue;
+        }
+
+        SdfOccluder record = sdfOccluders[occluder];
+
+        if (sdfOccluderReachesBox(record, low, high) || ((record.Shadow > 0.0) && sdfViewsSelectionShadows(record, low, high))) {
+            InterlockedOr(sdfClusterOccluders[word], bit);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    return uint4(sdfClusterOccluders[0], sdfClusterOccluders[1], sdfClusterOccluders[2], sdfClusterOccluders[3]);
+}
 // Decides the tile's near and far depth-clustered light lists and narrowed occluder mask. Every lane of the 8x8 group
 // calls it, lanes past the render extent included, since it holds the group's barriers. A view whose lights are not tiled
-// (sdfViewsTilesLights) decides nothing: its whole group leaves before the first barrier.
+// (sdfViewsTilesLights) walks its selection and decides no lists: its group narrows the view's occluders to the tile
+// (sdfViewsNarrowSelectionOccluders) and, in the filter pass, stores them in the tile's words with its traced-light
+// shares, which the binned views kernels read (sdfViewsTileLights).
 SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t) {
     SdfLightList viewList = sdfViewLightList();
 
 #if defined(SDF_VIEWS_OMIT_LIGHTS) || defined(SDF_VIEWS_OMIT_LIGHT_TILES)
     return viewList;
 #endif
+    uint2 corner = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+    uint lane = ((corner.y * SDF_VISIBILITY_GROUP_EDGE) + corner.x);
+
     if (or(!shades, !sdfViewsTilesLights())) {
+        // The mode, the levers and the view's masks are uniform across the dispatch, so every lane reaches the
+        // narrowing's barriers or none does.
+        if (and(shades, any(viewList.occluders != 0u))) {
+            viewList.occluders = sdfViewsNarrowSelectionOccluders(lane, viewList.occluders, lit, surfacePoint);
+#if defined(SDF_VIEWS_FILTER_PASS)
+            if (lane == 0u) {
+                uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
+
+                sdfShadeTilesRW[word + 5u] = viewList.occluders.x;
+                sdfShadeTilesRW[word + 6u] = viewList.occluders.y;
+                sdfShadeTilesRW[word + 7u] = viewList.occluders.z;
+                sdfShadeTilesRW[word + 8u] = viewList.occluders.w;
+            }
+#endif
+        }
+#if defined(SDF_VIEWS_FILTER_PASS) && !defined(SDF_VIEWS_OMIT_PROBES)
+        // A binned view walking its selection still reads its tile's traced-light shares (sdfViewsProbesTile).
+        if (shades) {
+            sdfViewsStoreSelectionShares(p, lane);
+        }
+#endif
         return viewList;
     }
 
-    uint2 corner = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
-    uint lane = ((corner.y * SDF_VISIBILITY_GROUP_EDGE) + corner.x);
 
     if (lane < 12u) {
         sdfViewsLightBoxes[lane] = (((lane % 6u) < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
