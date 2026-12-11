@@ -4,36 +4,12 @@ namespace Puck.Hosting.Jobs;
 /// fork: partition <c>p</c> holds items <c>[p * run, min(count, (p + 1) * run))</c>, so which items a partition holds
 /// never depends on the thread that takes it.</summary>
 public static class PartitionRuns {
-    // The least a partition must hold on a machine whose workers wake at once: 200 microseconds, four wakes of a sleeping
-    // worker on an idle host.
-    private static readonly long LeastPayingTicks = (System.Diagnostics.Stopwatch.Frequency / 5_000L);
-    // The most the measured wake may raise the share to: 2 milliseconds, so one stalled wake never runs a frame's forks
-    // on one thread.
-    private static readonly long MostPayingTicks = (System.Diagnostics.Stopwatch.Frequency / 500L);
-    // The running mean of the pool's wakes, in Stopwatch ticks (NoteWake); zero until a worker has been woken.
-    private static long WakeTicks;
-
-    /// <summary>Gets the Stopwatch ticks of work a partition must hold to pay for its fork: below it, waking a worker, its
-    /// cold start and the join cost more than running the work beside the rest saves. It is four times the wake the
-    /// pool's workers lately took from their signal to their first look for work (<see cref="NoteWake"/>), between 200
-    /// microseconds and 2 milliseconds, so it follows the host: workers of an idle machine wake in tens of microseconds,
-    /// and workers that share their cores with background threads take many times that. A caller that weighs its items
-    /// by their last measured ticks cuts them with <see cref="CutByWeight"/> at this target, so a fork whose whole work
-    /// is below it runs as one partition, inline.</summary>
-    public static long PayingTicks =>
-        Math.Clamp(value: (4L * Volatile.Read(location: ref WakeTicks)), min: LeastPayingTicks, max: MostPayingTicks);
-
-    /// <summary>Folds one worker's wake into the running mean <see cref="PayingTicks"/> reads: the time from the pool's
-    /// signal to the worker's return from its wait. Thread-safe; a lost update drops one sample.</summary>
-    /// <param name="ticks">The wake's length, in Stopwatch ticks; a negative value is ignored.</param>
-    public static void NoteWake(long ticks) {
-        if (ticks < 0L) { return; }
-
-        var held = Volatile.Read(location: ref WakeTicks);
-
-        // An eighth of the way to each sample, and the whole sample for the first.
-        Volatile.Write(location: ref WakeTicks, value: ((held == 0L) ? ticks : (held + ((ticks - held) / 8L))));
-    }
+    /// <summary>The Stopwatch ticks of work a partition must hold to pay for its fork: below it, waking a worker, its
+    /// cold start and the join cost more than running the work beside the rest saves (about 50 microseconds, the order
+    /// of a sleeping worker's wake on Windows and Linux). A caller that weighs its items by their last measured ticks
+    /// cuts them with <see cref="CutByWeight"/> at this target, so a fork whose whole work is below it runs as one
+    /// partition, inline.</summary>
+    public static readonly long PayingTicks = (System.Diagnostics.Stopwatch.Frequency / 20_000L);
 
     /// <summary>Returns how many partitions cover <paramref name="count"/> items in runs of <paramref name="run"/>.</summary>
     /// <param name="count">The item count; zero or less needs no partition.</param>
