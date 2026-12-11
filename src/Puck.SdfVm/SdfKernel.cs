@@ -58,12 +58,9 @@ public enum SdfKernel {
     MeshStill,
     /// <summary>The pyramid pass: the mesh depth pyramid the surface pass's occlusion reads, from the mesh target.</summary>
     MeshPyramid,
-    /// <summary>The surface pass's record kernel: every pixel's visibility record from the mesh target, all but its
-    /// occlusion and shadows, with no field query.</summary>
+    /// <summary>The surface pass: every pixel's visibility record from the mesh target, screen-space occlusion and the
+    /// shadow cascades, with no field query.</summary>
     Surface,
-    /// <summary>The surface pass's occlusion kernel, dispatched after <see cref="Surface"/>: each hit's screen-space
-    /// ambient occlusion and shadow cascade visibility into its record, with no field query.</summary>
-    SurfaceOcclusion,
     /// <summary>The probe lookup: the irradiance volume's gather once a cell of the render extent, into the probe records
     /// views reads.</summary>
     ViewsProbes,

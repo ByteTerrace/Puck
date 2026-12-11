@@ -1,23 +1,17 @@
-// The surface pass's two stages (SDF_SURFACE_PASS), which read no field, each a kernel of its own dispatched one after the
-// other over the render extent in 16x16 groups (SdfWorldPassRecorder).
+// The surface pass's stage (SDF_SURFACE_PASS), which reads no field. Each 16x16 workgroup builds every pixel's visibility
+// record (frame/sdf-visibility.hlsli) from the rasterized mesh target and stores all of it but its lighting at once, then
+// answers each hit's ambient occlusion and shadow roles as jobs and stores them.
 //
-// The record stage (sdf-world-surface.comp.hlsl, sdfSurfaceRecordStage) builds every pixel's visibility record
-// (frame/sdf-visibility.hlsli) from the rasterized mesh target, all but its occlusion and shadows: in their place it leaves
-// the pixel's geometric face normal and the kinds of answer it takes in the K word (sdfSurfaceCarryPack). A view that
-// decides its shading rate surveys each 8x8 tile the group holds there too (sdf-views-rate.hlsli). It holds no group
-// memory of its own and few registers, so as many of its groups run at once as the device holds, which its chain of
-// dependent reads (the target, the draw, the triangle) asks for.
-//
-// The occlusion stage (sdf-world-surface-occlusion.comp.hlsl, SDF_SURFACE_OCCLUSION, sdfSurfaceOcclusionStage) answers each
-// hit's ambient occlusion and each shadow role as jobs. Each kind of answer (the occlusion, each shadow role) elects one
-// representative pixel a cell of its rate (`passGroup.surfaceQuality`) among the pixels it serves; a representative takes
-// a job, and so does a pixel no representative of the cells it blends lies on its surface. The jobs are compacted onto the
-// group's lanes kind by kind, each kind starting on a wave of its own, and every pixel blends its cells' answers by a
-// tangent-plane bilateral weight (sdfSurfaceBlendOf), or takes its own job's. A shadow job selects its cascade, classifies
-// its receiver against the shadow block bounds (lit and umbra end there), searches the blockers for the contact-hardening
-// penumbra and filters it, each tap a single-instruction 2x2 GatherRed quad and the taps gathered four at a time,
-// reconstructed by the cubic B-spline over 4x4 texels where the penumbra is narrower than the map resolves
-// (sdfMeshShadowSplineTap).
+// Each kind of answer (the occlusion, each shadow role) elects one representative pixel a cell of its rate
+// (`passGroup.surfaceQuality`) among the pixels it serves (sdfSurfaceElect); a representative takes a job, and so does a
+// pixel no representative of the cells it blends lies on its surface. The jobs are compacted onto the group's lanes kind
+// by kind, each kind starting on a wave of its own, so a wave runs one kind's code and no lane runs a job no pixel asked
+// for; every pixel then blends its cells' answers by a tangent-plane bilateral weight (sdfSurfaceBlendOf), or takes its own
+// job's. A shadow job selects its cascade, classifies its receiver against the shadow block bounds (lit and umbra end
+// there), searches the blockers for the contact-hardening penumbra and filters it, each tap a single-instruction 2x2
+// GatherRed quad and the taps gathered four at a time, reconstructed by the cubic B-spline over 4x4 texels where the
+// penumbra is narrower than the map resolves (sdfMeshShadowSplineTap). Once the records are stored, a view that decides
+// its shading rate surveys each 8x8 tile the group holds (sdf-views-rate.hlsli).
 #ifndef PASSES_SDF_SURFACE_STAGE_HLSLI
 #define PASSES_SDF_SURFACE_STAGE_HLSLI
 #ifdef SDF_SURFACE_PASS
@@ -60,14 +54,16 @@ static const uint SdfSurfaceLanes = (SDF_SURFACE_TILE_EDGE * SDF_SURFACE_TILE_ED
 // says the kind serves it: it hits, for the occlusion; it queries the role, for a role.
 static const uint SdfSurfaceKinds = (1u + SDF_SHADOW_ROLES);
 static const uint SdfSurfaceKindAmbient = 0u;
+// The surface pass's job rows (SdfWorldPassRecorder.SurfaceDetails), after the rate survey's (SdfSurfaceRateDetail).
+static const uint SdfSurfaceAmbientDetail = 1u;
+static const uint SdfSurfaceShadowDetail = 2u;
 
 #if (SDF_SHADOW_ROLES != 2) || (SDF_SURFACE_TILE_EDGE != 16)
 #error A 16x16 group's pixels carry, queue and answer the occlusion and two shadow roles.
 #endif
 
-// What the record stage leaves in a hit's K word for the occlusion stage, which writes K in its place: the hit's
-// geometric face normal as two 14-bit signed octahedral coordinates, and above them its flags (SdfSurfaceKinds). A miss
-// carries no flags and no normal.
+// What a lane keeps of its hit for the jobs in one word of group memory: its geometric face normal as two 14-bit signed
+// octahedral coordinates, and above them its flags (SdfSurfaceKinds). A miss keeps no flags and no normal.
 static const float SdfSurfaceCarryScale = 8191.0;
 static const uint SdfSurfaceCarryFlagsShift = 28u;
 uint sdfSurfaceCarryPack(float3 face, uint flags) {
@@ -82,6 +78,16 @@ float3 sdfSurfaceCarriedFace(uint carry) {
 }
 uint sdfSurfaceCarriedFlags(uint carry) {
     return ((carry >> SdfSurfaceCarryFlagsShift) & ((1u << SdfSurfaceKinds) - 1u));
+}
+// A lane's shading normal in one word of group memory, ten signed bits a component: the blends' matches and the
+// occlusion's elevation read it within a part in five hundred, without an octahedral decode.
+uint sdfSurfaceNormalPack(float3 normal) {
+    uint3 q = (uint3)((int3)round(clamp(normal, -1.0, 1.0) * 511.0) + 512);
+
+    return ((q.x | (q.y << 10u)) | (q.z << 20u));
+}
+float3 sdfSurfaceNormalOf(uint word) {
+    return ((float3(((uint3(word, word, word) >> uint3(0u, 10u, 20u)) & 0x3FFu)) - 512.0) * (1.0 / 511.0));
 }
 
 // The first light entry of shadow role `role`, SDF_MESH_SHADOW_ENTRIES where the frame holds none. It reads only the pass
@@ -105,7 +111,6 @@ bool sdfSurfaceShadowsOn() {
     return and(!worldSoftShadowsDisabled(), (passGroup.meshShadowCount > 0u));
 }
 
-#if defined(SDF_SURFACE_OCCLUSION)
 // The cells of a tile at a rate of 2 or 4 (at most 8x8). At a rate of 1 every pixel is its own cell's representative.
 static const uint SdfSurfaceMaxCells = ((SDF_SURFACE_TILE_EDGE / 2u) * (SDF_SURFACE_TILE_EDGE / 2u));
 static const uint SdfSurfaceLaneMask = 0xFFu;
@@ -115,9 +120,10 @@ static const uint SdfSurfaceLaneMask = 0xFFu;
 static const float SdfSurfaceAmbientBlendFloor = 1.0e-4;
 static const float SdfSurfaceShadowBlendFloor = 0.05;
 
-// Each lane's pixel as the elections, the jobs and the blends read it: its ray distance, its shading normal as the
-// visibility record packs it, and what the record stage carried (sdfSurfaceCarryPack), zero for a miss.
-groupshared float sdfSurfaceDistances[SdfSurfaceLanes];
+// Each lane's pixel as the elections, the jobs and the blends read it: its depth along its unnormalized camera ray
+// (sdfSurfaceRayAt), so its point is the eye plus the ray times it; its shading normal (sdfSurfaceNormalPack); and its
+// face normal and flags (sdfSurfaceCarryPack). A miss holds zeros.
+groupshared float sdfSurfaceDepths[SdfSurfaceLanes];
 groupshared uint sdfSurfaceNormals[SdfSurfaceLanes];
 groupshared uint sdfSurfaceCarries[SdfSurfaceLanes];
 // Each kind's representative lane of each cell at a rate of 2 or 4, a byte each, kind after kind: a cell the kind serves
@@ -151,6 +157,28 @@ float2 sdfMeshPattern(uint2 pixel) {
 
 // The ambient occlusion at a surface point: `sampleCount` taps of the depth pyramid on the rotated golden spiral of the
 // pattern (sdfMeshPattern), each the coarsest level its reach allows, their reads issued SdfSurfaceTapBatch at a time.
+// The view's camera rays as an affine function of a pixel's coordinates, unnormalized: the ray through the centre of
+// pixel (x, y) is base + (x + 0.5) stepX + (y + 0.5) stepY, cameraRayDirection's ray before it normalizes it.
+struct SdfSurfaceRays {
+    float3 base;
+    float3 stepX;
+    float3 stepY;
+};
+SdfSurfaceRays sdfSurfaceRaysOf(ViewportData view, uint2 extent) {
+    float tanHalfFov = view.right.w;
+    float aspect = view.up.w;
+    float2 invDims = (1.0 / float2(extent));
+    SdfSurfaceRays rays;
+
+    rays.base = ((view.forward.xyz + (((-aspect * tanHalfFov) + view.lens.y) * view.right.xyz)) + ((tanHalfFov + view.lens.z) * view.up.xyz));
+    rays.stepX = (((2.0 * aspect * tanHalfFov) * invDims.x) * view.right.xyz);
+    rays.stepY = (((-2.0 * tanHalfFov) * invDims.y) * view.up.xyz);
+    return rays;
+}
+float3 sdfSurfaceRayAt(SdfSurfaceRays rays, float2 coordinate) {
+    return ((rays.base + ((coordinate.x + 0.5) * rays.stepX)) + ((coordinate.y + 0.5) * rays.stepY));
+}
+
 float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3 normal, float t, float pixelFootprint, uint sampleCount, uint pyramidLevels) {
     float3 rayDir = normalize(surfacePoint - view.position.xyz);
     float forward = (t * dot(rayDir, view.forward.xyz));
@@ -169,12 +197,7 @@ float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3
     float rotation = (pattern.x * 6.2831853);
     uint2 extent = worldViewDims(view);
     float2 dims = float2(extent);
-    float2 invDims = (1.0 / dims);
-    float tanHalfFov = view.right.w;
-    float aspect = view.up.w;
-    float3 baseDir = ((view.forward.xyz + (((-aspect * tanHalfFov) + view.lens.y) * view.right.xyz)) + ((tanHalfFov + view.lens.z) * view.up.xyz));
-    float3 stepX = (((2.0 * aspect * tanHalfFov) * invDims.x) * view.right.xyz);
-    float3 stepY = (((-2.0 * tanHalfFov) * invDims.y) * view.up.xyz);
+    SdfSurfaceRays rays = sdfSurfaceRaysOf(view, extent);
     float occlusion = 0.0;
 
     [loop]
@@ -215,8 +238,7 @@ float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3
         [unroll]
         for (uint k = 0u; (k < SdfSurfaceTapBatch); k++) {
             if (tapT[k] > 0.0) {
-                float2 sampleCoord = (float2(sourceX[k], sourceY[k]) + 0.5);
-                float3 tapDir = normalize((baseDir + (sampleCoord.x * stepX)) + (sampleCoord.y * stepY));
+                float3 tapDir = normalize(sdfSurfaceRayAt(rays, float2(sourceX[k], sourceY[k])));
                 float3 offset = ((view.position.xyz + (tapDir * tapT[k])) - surfacePoint);
                 float distance2 = dot(offset, offset);
 
@@ -592,12 +614,20 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
 // others' only where none do.
 static const float SdfMeshShadowOutOfCone = 0.0625;
 
-// One blocker-search tap: the 2x2 texels about `texel + offset` (the gathered `quad`), each a blocker where its caster
-// stands in front of the receiver's plane carried to it, weighed by its bilinear share, so a tap's blockers come and go
-// continuously as the receiver moves rather than a texel at a time, its glass read once at its centre. Adds each
+// The bilinear quad about `texel + offset` whose depths `raw` were gathered (sdfMeshShadowSpiralGather).
+SdfShadowBilinearQuad sdfMeshShadowTapQuad(SdfShadowReceiver r, float2 offset, float4 raw) {
+    SdfShadowBilinearQuad quad = sdfMeshShadowQuadAbout((r.texel + offset) - 0.5);
+
+    quad.raw = raw;
+    return quad;
+}
+// One blocker-search tap: the 2x2 texels about `texel + offset` (their gathered depths `raw`), each a blocker where its
+// caster stands in front of the receiver's plane carried to it, weighed by its bilinear share, so a tap's blockers come
+// and go continuously as the receiver moves rather than a texel at a time, its glass read once at its centre. Adds each
 // blocker's weight (its share, times SdfMeshShadowOutOfCone outside the light's cone over the receiver) to `blockers.x`
 // and that weight over its gap to `blockers.y`.
-void sdfMeshShadowSearchTap(SdfShadowReceiver r, SdfShadowBilinearQuad quad, float2 offset, inout float2 blockers) {
+void sdfMeshShadowSearchTap(SdfShadowReceiver r, float2 offset, float4 raw, inout float2 blockers) {
+    SdfShadowBilinearQuad quad = sdfMeshShadowTapQuad(r, offset, raw);
     SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
@@ -620,14 +650,16 @@ void sdfMeshShadowSearchTap(SdfShadowReceiver r, SdfShadowBilinearQuad quad, flo
         }
     }
 }
-// One filter tap: the bilinearly weighted 2x2 texels about `texel + offset` (the gathered `quad`), its glass read once at
-// its centre, each weighed by `share` over the tap.
-void sdfMeshShadowFilterTap(SdfShadowReceiver r, SdfShadowBilinearQuad quad, float2 offset, float invSoft, inout SdfShadowSums sums) {
+// One filter tap: the bilinearly weighted 2x2 texels about `texel + offset` (their gathered depths `raw`), weighed by
+// `share`, the tap's part of the filter, its glass read once at its centre.
+void sdfMeshShadowFilterTap(SdfShadowReceiver r, float2 offset, float4 raw, float share, float invSoft, inout SdfShadowSums sums) {
+    SdfShadowBilinearQuad quad = sdfMeshShadowTapQuad(r, offset, raw);
     SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
-        sdfMeshShadowTexelTerm(r, (quad.base + sdfMeshShadowCornerOffset(corner)), sdfMeshShadowQuadDepth(quad.raw, corner), quad.weights[corner], invSoft, glass, sums);
+        sdfMeshShadowTexelTerm(r, (quad.base + sdfMeshShadowCornerOffset(corner)), sdfMeshShadowQuadDepth(quad.raw, corner), (share * quad.weights[corner]), invSoft, glass,
+            sums);
     }
 }
 // Tap `tap` of `taps` on the rotated golden spiral of the 4x4 pattern synced with `views-filter` (sdfMeshPattern, its
@@ -638,20 +670,16 @@ float2 sdfMeshShadowSpiralOffset(uint tap, uint taps, float rotation, float radi
 
     return (float2(cos(angle), sin(angle)) * (radius * reach));
 }
-// The quads of four spiral taps (sdfMeshShadowSpiralOffset) from `first`, gathered together: their offsets, and the
-// quads about them.
-void sdfMeshShadowSpiralQuads(SdfShadowReceiver r, float invSide, uint first, uint taps, float rotation, float radial, float reach,
-    out float2 offset0, out float2 offset1, out float2 offset2, out float2 offset3,
-    out SdfShadowBilinearQuad quad0, out SdfShadowBilinearQuad quad1, out SdfShadowBilinearQuad quad2, out SdfShadowBilinearQuad quad3) {
+// Four spiral taps (sdfMeshShadowSpiralOffset) from `first`, gathered together: their offsets, and the depths of the quads
+// about them, which each tap rebuilds its quad around (sdfMeshShadowTapQuad), so a batch holds no more than these.
+void sdfMeshShadowSpiralGather(SdfShadowReceiver r, float invSide, uint first, uint taps, float rotation, float radial, float reach,
+    out float2 offset0, out float2 offset1, out float2 offset2, out float2 offset3, out float4 raw0, out float4 raw1, out float4 raw2, out float4 raw3) {
     offset0 = sdfMeshShadowSpiralOffset(first, taps, rotation, radial, reach);
     offset1 = sdfMeshShadowSpiralOffset((first + 1u), taps, rotation, radial, reach);
     offset2 = sdfMeshShadowSpiralOffset((first + 2u), taps, rotation, radial, reach);
     offset3 = sdfMeshShadowSpiralOffset((first + 3u), taps, rotation, radial, reach);
-    quad0 = sdfMeshShadowQuadAbout((r.texel + offset0) - 0.5);
-    quad1 = sdfMeshShadowQuadAbout((r.texel + offset1) - 0.5);
-    quad2 = sdfMeshShadowQuadAbout((r.texel + offset2) - 0.5);
-    quad3 = sdfMeshShadowQuadAbout((r.texel + offset3) - 0.5);
-    sdfMeshShadowGatherQuads(r.cascade, r.exit, invSide, quad0.base, quad1.base, quad2.base, quad3.base, quad0.raw, quad1.raw, quad2.raw, quad3.raw);
+    sdfMeshShadowGatherQuads(r.cascade, r.exit, invSide, floor((r.texel + offset0) - 0.5), floor((r.texel + offset1) - 0.5),
+        floor((r.texel + offset2) - 0.5), floor((r.texel + offset3) - 0.5), raw0, raw1, raw2, raw3);
 }
 // The contact-hardening blocker search over a disc of SdfMeshShadowMaxTexels texels, its taps on the rotated spiral of
 // the 4x4 pattern synced with `views-filter` (sdfMeshPattern): the world-space penumbra radius, in metres, the light's
@@ -668,14 +696,14 @@ float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, 
     [loop]
     for (uint first = 0u; (first < searchTaps); first += SdfSurfaceTapBatch) {
         float2 offset0, offset1, offset2, offset3;
-        SdfShadowBilinearQuad quad0, quad1, quad2, quad3;
+        float4 raw0, raw1, raw2, raw3;
 
-        sdfMeshShadowSpiralQuads(r, invSide, first, searchTaps, rotation, pattern.y, SdfMeshShadowMaxTexels,
-            offset0, offset1, offset2, offset3, quad0, quad1, quad2, quad3);
-        sdfMeshShadowSearchTap(r, quad0, offset0, blockers);
-        if ((first + 1u) < searchTaps) { sdfMeshShadowSearchTap(r, quad1, offset1, blockers); }
-        if ((first + 2u) < searchTaps) { sdfMeshShadowSearchTap(r, quad2, offset2, blockers); }
-        if ((first + 3u) < searchTaps) { sdfMeshShadowSearchTap(r, quad3, offset3, blockers); }
+        sdfMeshShadowSpiralGather(r, invSide, first, searchTaps, rotation, pattern.y, SdfMeshShadowMaxTexels,
+            offset0, offset1, offset2, offset3, raw0, raw1, raw2, raw3);
+        sdfMeshShadowSearchTap(r, offset0, raw0, blockers);
+        if ((first + 1u) < searchTaps) { sdfMeshShadowSearchTap(r, offset1, raw1, blockers); }
+        if ((first + 2u) < searchTaps) { sdfMeshShadowSearchTap(r, offset2, raw2, blockers); }
+        if ((first + 3u) < searchTaps) { sdfMeshShadowSearchTap(r, offset3, raw3, blockers); }
     }
 
     return ((blockers.x > 0.0) ? max(((blockers.x / blockers.y) * r.slope), 1.0e-5) : 0.0);
@@ -686,13 +714,13 @@ float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, 
 // taps' binary tests, draws the texel lattice along every edge as a staircase: a shadow map resolves an edge no finer than
 // its texel, and the spline's read of it is smooth across texels at about the width of one, where a sharper penumbra
 // than the map holds is the texel's edge.
-SdfShadowSums sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float invSoft) {
+// Its texels' shares are weighed by `share`, the spline's part of the filter.
+void sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float invSoft, float share, inout SdfShadowSums sums) {
     float2 centre = (r.texel - 0.5);
     float2 corner = floor(centre);
-    float4 wx = puckCubicBSplineWeights(centre.x - corner.x);
+    float4 wx = (share * puckCubicBSplineWeights(centre.x - corner.x));
     float4 wy = puckCubicBSplineWeights(centre.y - corner.y);
     SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel)));
-    SdfShadowSums sums = sdfMeshShadowSumsNone();
     float4 raw[4];
 
     sdfMeshShadowGatherQuads(r.cascade, r.exit, invSide, (corner - 1.0), (corner + float2(1.0, -1.0)), (corner + float2(-1.0, 1.0)), (corner + 1.0),
@@ -710,7 +738,6 @@ SdfShadowSums sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float i
             sdfMeshShadowTexelTerm(r, (base + sdfMeshShadowCornerOffset(texel)), sdfMeshShadowQuadDepth(raw[quad], texel), (wx[at.x] * wy[at.y]), invSoft, glass, sums);
         }
     }
-    return sums;
 }
 
 // The visibility of a role's filtered tests, `lit` over `known` (sdfMeshShadowTexelTerm), the most of any channel, and the
@@ -734,14 +761,10 @@ float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, 
     float invSide = (1.0 / float(r.side));
     float invSoft = (1.0 / (SdfMeshShadowSoftTexels * r.texelWorld));
     float spline = saturate(2.0 - filterTexels);
-    float3 lit = float3(0.0, 0.0, 0.0);
-    float3 known = float3(0.0, 0.0, 0.0);
+    SdfShadowSums sums = sdfMeshShadowSumsNone();
 
     if (spline > 0.0) {
-        SdfShadowSums sums = sdfMeshShadowSplineTap(r, invSide, invSoft);
-
-        lit += (spline * sdfMeshShadowSumsLit(sums));
-        known += (spline * sdfMeshShadowSumsKnown(sums));
+        sdfMeshShadowSplineTap(r, invSide, invSoft, spline, sums);
     }
     if (spline < 1.0) {
         float2 pattern = sdfMeshPattern(pixel);
@@ -749,35 +772,34 @@ float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, 
         uint minTaps = min(4u, maxFilterTaps);
         float tapShare = saturate((filterTexels - contactTexels) / max(((SdfMeshShadowMaxTexels * 0.65) - contactTexels), 0.25));
         uint taps = clamp(uint(round(lerp(float(minTaps), float(maxFilterTaps), tapShare))), minTaps, maxFilterTaps);
-        SdfShadowSums sums = sdfMeshShadowSumsNone();
+        float share = ((1.0 - spline) / float(taps));
 
         [loop]
         for (uint first = 0u; (first < taps); first += SdfSurfaceTapBatch) {
             float2 offset0, offset1, offset2, offset3;
-            SdfShadowBilinearQuad quad0, quad1, quad2, quad3;
+            float4 raw0, raw1, raw2, raw3;
 
-            sdfMeshShadowSpiralQuads(r, invSide, first, taps, rotation, pattern.y, filterTexels,
-                offset0, offset1, offset2, offset3, quad0, quad1, quad2, quad3);
-            sdfMeshShadowFilterTap(r, quad0, offset0, invSoft, sums);
-            if ((first + 1u) < taps) { sdfMeshShadowFilterTap(r, quad1, offset1, invSoft, sums); }
-            if ((first + 2u) < taps) { sdfMeshShadowFilterTap(r, quad2, offset2, invSoft, sums); }
-            if ((first + 3u) < taps) { sdfMeshShadowFilterTap(r, quad3, offset3, invSoft, sums); }
+            sdfMeshShadowSpiralGather(r, invSide, first, taps, rotation, pattern.y, filterTexels,
+                offset0, offset1, offset2, offset3, raw0, raw1, raw2, raw3);
+            sdfMeshShadowFilterTap(r, offset0, raw0, share, invSoft, sums);
+            if ((first + 1u) < taps) { sdfMeshShadowFilterTap(r, offset1, raw1, share, invSoft, sums); }
+            if ((first + 2u) < taps) { sdfMeshShadowFilterTap(r, offset2, raw2, share, invSoft, sums); }
+            if ((first + 3u) < taps) { sdfMeshShadowFilterTap(r, offset3, raw3, share, invSoft, sums); }
         }
-        lit += (((1.0 - spline) / float(taps)) * sdfMeshShadowSumsLit(sums));
-        known += (((1.0 - spline) / float(taps)) * sdfMeshShadowSumsKnown(sums));
     }
-    return sdfMeshShadowFiltered(lit, known, transmitted);
+    return sdfMeshShadowFiltered(sdfMeshShadowSumsLit(sums), sdfMeshShadowSumsKnown(sums), transmitted);
 }
 
 // One shadow role's answer at a surface point with geometric normal `face`, its pattern that of `pixel`: its visibility,
 // with its cascade coverage and the colour it transmits. The first entry of the role that holds the point answers; the
 // shadow block bounds settle a lit or an umbral receiver; any other searches its blockers for the penumbra's width and
-// filters over it. A point no entry of the role holds is fully visible with no coverage.
+// filters over it (`filtered`). A point no entry of the role holds is fully visible with no coverage.
 float sdfSurfaceShadowAnswer(uint2 pixel, float3 surfacePoint, float3 face, uint role, uint searchTaps, uint filterTaps, float contactTexels,
-    out float coverage, out float3 transmitted) {
+    out float coverage, out float3 transmitted, out bool filtered) {
     uint cascade;
 
     transmitted = float3(1.0, 1.0, 1.0);
+    filtered = false;
     if (!sdfMeshShadowSelectCascade(surfacePoint, face, role, cascade, coverage)) {
         return 1.0;
     }
@@ -799,6 +821,7 @@ float sdfSurfaceShadowAnswer(uint2 pixel, float3 surfacePoint, float3 face, uint
 
     float filterTexels = clamp((sdfMeshShadowSearchPenumbraWorld(pixel, r, searchTaps) / r.texelWorld), contactTexels, maxFilterTexels);
 
+    filtered = true;
     return sdfMeshShadowFilter(pixel, r, filterTexels, contactTexels, filterTaps, transmitted);
 }
 // A lane's three answer words: the occlusion as a half beside the first role's visibility as UNORM16; the second role's
@@ -806,6 +829,9 @@ float sdfSurfaceShadowAnswer(uint2 pixel, float3 surfacePoint, float3 face, uint
 static const uint SdfSurfaceAnswerAmbient = 0u;
 static const uint SdfSurfaceAnswerShadows = SdfSurfaceLanes;
 static const uint SdfSurfaceAnswerTint = (2u * SdfSurfaceLanes);
+// The tint word's two bits above the colour: whether each role's job searched and filtered, for the pass's detail rows.
+static const uint SdfSurfaceAnswerFilteredShift = 30u;
+static const uint SdfSurfaceAnswerFiltered = (1u << SdfSurfaceAnswerFilteredShift);
 uint sdfSurfaceUnorm(float value, float scale) {
     return (uint)round(saturate(value) * scale);
 }
@@ -814,11 +840,30 @@ uint sdfSurfaceUnorm(float value, float scale) {
 bool sdfSurfaceServes(uint kind, uint at) {
     return (((sdfSurfaceCarriedFlags(sdfSurfaceCarries[at]) >> kind) & 1u) != 0u);
 }
-// The surface point of lane `at`'s pixel, its tile's first pixel at `tileOrigin`.
-float3 sdfSurfacePointOf(ViewportData view, float2 invExtent, uint2 tileOrigin, uint at) {
-    float2 pixel = float2(tileOrigin + uint2((at % SDF_SURFACE_TILE_EDGE), (at / SDF_SURFACE_TILE_EDGE)));
+// The pixel of lane `at`, its tile's first pixel at `tileOrigin`.
+uint2 sdfSurfacePixelOf(uint2 tileOrigin, uint at) {
+    return (tileOrigin + uint2((at % SDF_SURFACE_TILE_EDGE), (at / SDF_SURFACE_TILE_EDGE)));
+}
+// A pixel's tangent plane as the matches read it: its normal, and the normal's components along the camera rays' terms
+// (sdfSurfaceRays), so another lane's height over the plane is that lane's depth times its ray along the normal less the
+// pixel's own (`own`): four operations a representative, with no ray built.
+struct SdfSurfacePlane {
+    float3 normal;
+    float alongBase;
+    float2 alongStep;
+    float own;
+};
+float sdfSurfaceAlong(SdfSurfacePlane plane, uint2 pixel) {
+    return ((plane.alongBase + ((float(pixel.x) + 0.5) * plane.alongStep.x)) + ((float(pixel.y) + 0.5) * plane.alongStep.y));
+}
+SdfSurfacePlane sdfSurfacePlaneOf(SdfSurfaceRays rays, uint2 pixel, float depth, float3 normal) {
+    SdfSurfacePlane plane;
 
-    return (view.position.xyz + (cameraRayDirection(view, ((pixel + 0.5) * invExtent)) * sdfSurfaceDistances[at]));
+    plane.normal = normal;
+    plane.alongBase = dot(rays.base, normal);
+    plane.alongStep = float2(dot(rays.stepX, normal), dot(rays.stepY, normal));
+    plane.own = (depth * sdfSurfaceAlong(plane, pixel));
+    return plane;
 }
 
 // The 2x2 cells of a tile's `rate x rate` grid a pixel at `local` within its tile blends, and its bilinear fractions
@@ -878,30 +923,38 @@ uint sdfSurfaceRepresentative(uint kind, uint cell, uint rate) {
     return ((sdfSurfaceRepresentatives[slot / 4u] >> (8u * (slot % 4u))) & SdfSurfaceLaneMask);
 }
 
-// How closely the representative of `kind` at lane `at` matches a pixel's surface, zero to one: its point on the pixel's
-// tangent plane, within a cell's footprint (`invPlaneScale` its reciprocal), and its normal near the pixel's; zero where
-// the kind does not serve it.
-float sdfSurfaceMatch(ViewportData view, float2 invExtent, uint2 tileOrigin, uint kind, uint at, float3 surfacePoint, float3 normal, float invPlaneScale) {
-    if (!sdfSurfaceServes(kind, at)) {
-        return 0.0;
-    }
+// How closely a representative's surface matches a pixel's: its point's height over the pixel's tangent plane (`gap`),
+// and its normal's turn from the pixel's (`facing`, zero past 60 degrees, one within none).
+struct SdfSurfaceMatch {
+    float gap;
+    float facing;
+};
+SdfSurfaceMatch sdfSurfaceMatchOf(SdfSurfacePlane plane, uint2 tileOrigin, uint at) {
+    SdfSurfaceMatch match;
 
-    float3 repNormal = sdfVisibilityUnpackNormal(sdfSurfaceNormals[at]);
-    float normalMatch = saturate((dot(repNormal, normal) - 0.5) * 2.0);
-    float planeGap = (abs(dot((sdfSurfacePointOf(view, invExtent, tileOrigin, at) - surfacePoint), normal)) * invPlaneScale);
+    match.gap = abs((sdfSurfaceDepths[at] * sdfSurfaceAlong(plane, sdfSurfacePixelOf(tileOrigin, at))) - plane.own);
+    match.facing = saturate((dot(sdfSurfaceNormalOf(sdfSurfaceNormals[at]), plane.normal) - 0.5) * 2.0);
+    return match;
+}
+// The match as a weight, zero to one: the point within a cell's footprint of the plane (`invPlaneScale` its reciprocal)
+// and the normals near.
+float sdfSurfaceMatchWeight(SdfSurfaceMatch match, float invPlaneScale) {
+    float planeGap = (match.gap * invPlaneScale);
     float planeMatch = saturate(1.0 - (2.0 * (planeGap * planeGap)));
 
-    return ((planeMatch * planeMatch) * (normalMatch * normalMatch));
+    return ((planeMatch * planeMatch) * (match.facing * match.facing));
 }
 // A pixel's blend of one kind: the lanes of the representatives of the four cells it blends (sdfSurfaceCellFootprint's
-// order, a byte each) and how closely each matches it (sdfSurfaceMatch, eight bits each, zero where a cell has none), so a
-// lane keeps two words a kind through the jobs and the blend reads the weights its job decision read.
+// order, a byte each) and how closely each matches it (sdfSurfaceMatchWeight, eight bits each, zero where a cell has
+// none), so a lane keeps two words a kind through the jobs and the blend reads the weights its job decision read. The
+// kinds of a pixel mostly elect the same representatives, so a pixel measures a representative once (`seen`, `seenMatch`)
+// and every kind that elected it reads that.
 struct SdfSurfaceBlend {
     uint representatives;
     uint matches;
 };
-SdfSurfaceBlend sdfSurfaceBlendOf(ViewportData view, float2 invExtent, uint2 tileOrigin, uint kind, uint2 local, uint rate, float3 surfacePoint,
-    float3 normal, float invPlaneScale) {
+SdfSurfaceBlend sdfSurfaceBlendOf(uint kind, uint2 local, uint2 tileOrigin, uint rate, SdfSurfacePlane plane, float invPlaneScale,
+    inout uint4 seen, inout float4 seenGap, inout float4 seenFacing) {
     uint cellsAcross = (SDF_SURFACE_TILE_EDGE / rate);
     uint2 baseCell;
     float2 frac;
@@ -915,10 +968,24 @@ SdfSurfaceBlend sdfSurfaceBlendOf(ViewportData view, float2 invExtent, uint2 til
     for (uint corner = 0u; (corner < 4u); corner++) {
         uint2 next = uint2((corner & 1u), (corner >> 1u));
         uint representative = sdfSurfaceRepresentative(kind, (((baseCell.y + next.y) * cellsAcross) + (baseCell.x + next.x)), rate);
-        uint match = sdfSurfaceUnorm(sdfSurfaceMatch(view, invExtent, tileOrigin, kind, representative, surfacePoint, normal, invPlaneScale), 255.0);
+        uint weight = 0u;
 
+        if (sdfSurfaceServes(kind, representative)) {
+            SdfSurfaceMatch match;
+
+            if (seen[corner] == representative) {
+                match.gap = seenGap[corner];
+                match.facing = seenFacing[corner];
+            } else {
+                match = sdfSurfaceMatchOf(plane, tileOrigin, representative);
+                seen[corner] = representative;
+                seenGap[corner] = match.gap;
+                seenFacing[corner] = match.facing;
+            }
+            weight = sdfSurfaceUnorm(sdfSurfaceMatchWeight(match, invPlaneScale), 255.0);
+        }
         blend.representatives |= (representative << (8u * corner));
-        blend.matches |= (match << (8u * corner));
+        blend.matches |= (weight << (8u * corner));
     }
     return blend;
 }
@@ -999,13 +1066,9 @@ float2 sdfSurfaceShadowAnswerOf(uint role, uint at) {
         ? float2((float(first >> 16u) / 65535.0), (float((second >> 16u) & 0xFFu) / 255.0))
         : float2((float(second & 0xFFFFu) / 65535.0), (float(second >> 24u) / 255.0)));
 }
-#endif
 
-#if !defined(SDF_SURFACE_OCCLUSION)
-// The record stage: the pixel's record, all but its occlusion, its shadows and its tint, which a hit leaves to the occlusion
-// stage with what it needs in K (sdfSurfaceCarryPack); a miss's are final here: an occlusion of one, full visibility and
-// white.
-void sdfSurfaceRecordStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {    ViewportData view = worldView();
+void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
+    ViewportData view = worldView();
     uint2 extent = worldViewDims(view);
     bool active = all(pixel < extent);
     float farDistance = worldFarDistance(view);
@@ -1060,71 +1123,42 @@ void sdfSurfaceRecordStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) 
         value.normal = normal;
     }
 
-    // The rate survey's reads overlap the record's stores; its own barrier publishes its anchors.
+    // The rate survey starts here, so its reads overlap the jobs; their barriers publish its anchors (`fenced`).
     bool rateDecides = sdfViewsRateDecides(sdfViewMode(view));
     uint2 rateKeys = uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask));
     bool rateSmooth = sdfViewsRateSurveyBegin(rateDecides, local, active, hit, rateKeys, surfacePoint, value.normal, resolved);
+    bool fenced = false;
+    bool ambientOn = sdfSurfaceAmbientOn();
+    bool shadowsOn = sdfSurfaceShadowsOn();
 
     // The kinds of answer a hit takes: the occlusion, and each shadow role it queries, which is every role with an entry
     // where the hit's material demands no facing (a demand of -1 or less), else each it faces more than the demand.
-    uint flags = (1u << SdfSurfaceKindAmbient);
+    uint served = 0u;
 
     if (hit) {
         float demand = sdfMaterialShadowDemand(value.visibility.material);
-        bool shadowsOn = sdfSurfaceShadowsOn();
 
+        served = (ambientOn ? (1u << SdfSurfaceKindAmbient) : 0u);
         [unroll]
         for (uint role = 0u; (role < SDF_SHADOW_ROLES); role++) {
             uint entry = sdfMeshShadowRoleEntry(role);
 
             if (shadowsOn && (entry < SDF_MESH_SHADOW_ENTRIES) && ((demand <= -1.0) || (dot(value.normal, -sdfMeshCascadeAt(entry).forward) > demand))) {
-                flags |= (2u << role);
+                served |= (2u << role);
             }
         }
     }
+    // All of the record but its lighting is final, so it is stored now and the jobs carry none of it.
     if (active) {
-        sdfStoreVisibilityRecord(record, value, curvature);
-        if (hit) {
-            sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfSurfaceCarryPack(face, flags);
-        } else {
-            sdfStoreVisibilityLighting(record, 1.0, float4(1.0, 1.0, 1.0, 1.0), float3(1.0, 1.0, 1.0));
-        }
+        sdfStoreVisibilityRecord(record, value);
     }
-    sdfViewsRateSurveyEnd(rateDecides, false, pixel, local, viewIndex, active, hit, rateKeys, surfacePoint, value.normal, rateSmooth,
-        view.position.xyz, pixelFootprint);
-}
-#else
-// The occlusion stage: each hit's occlusion, shadows and tint from the jobs of its group (the file's head), over what the
-// record stage carried in K.
-void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
-    ViewportData view = worldView();
-    uint2 extent = worldViewDims(view);
-    float2 invExtent = (1.0 / float2(extent));
-    bool active = all(pixel < extent);
-    float pixelFootprint = ((2.0 * view.right.w) / max(float(extent.y), 1.0));
-    uint record = worldVisibilityRecord(pixel, viewIndex);
+
     uint2 tileOrigin = (pixel - local);
-    bool ambientOn = sdfSurfaceAmbientOn();
-    bool shadowsOn = sdfSurfaceShadowsOn();
-    bool hit = false;
-    float t = 0.0;
-    uint packedNormal = SDF_VISIBILITY_ZERO_NORMAL;
-    uint served = 0u;
-    uint carry = 0u;
-
-    if (active) {
-        hit = (sdfVisibilityKind(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord]) != SDF_VISIBILITY_KIND_BACKGROUND);
-        if (hit) {
-            t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
-            packedNormal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
-            carry = sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord];
-            served = (sdfSurfaceCarriedFlags(carry) & (ambientOn ? 0xFFu : ~(1u << SdfSurfaceKindAmbient)));
-            carry = ((carry & ((1u << SdfSurfaceCarryFlagsShift) - 1u)) | (served << SdfSurfaceCarryFlagsShift));
-        }
-    }
-
-    float3 surfacePoint = (view.position.xyz + (cameraRayDirection(view, ((float2(pixel) + 0.5) * invExtent)) * t));
-    float3 normal = sdfVisibilityUnpackNormal(packedNormal);
+    SdfSurfaceRays rays = sdfSurfaceRaysOf(view, extent);
+    float3 ray = sdfSurfaceRayAt(rays, float2(pixel));
+    float depth = (hit ? (meshHit.t * rsqrt(dot(ray, ray))) : 0.0);
+    uint packedNormal = (hit ? sdfSurfaceNormalPack(value.normal) : 0u);
+    uint carry = (hit ? sdfSurfaceCarryPack(face, served) : 0u);
     uint aoRate = max((passGroup.surfaceQuality.x & 0xFFu), 1u);
     uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
     uint shadowRate = max((passGroup.surfaceQuality.y & 0xFFu), 1u);
@@ -1132,12 +1166,14 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
     uint shadowFilterTaps = max((passGroup.surfaceQuality.z & 0xFFu), 4u);
     float shadowContactTexels = max(asfloat(passGroup.surfaceQuality.w), 0.25);
     float ambient = 1.0;
-    float4 shadows = (shadowsOn ? float4(-1.0, -1.0, -1.0, -1.0) : float4(1.0, 1.0, 1.0, 1.0));
+    float4 shadows = (and(shadowsOn, hit) ? float4(-1.0, -1.0, -1.0, -1.0) : float4(1.0, 1.0, 1.0, 1.0));
     float3 shadowTint = float3(1.0, 1.0, 1.0);
 
-    // Both levers are uniform across the dispatch, so every lane reaches every barrier below or none does.
+    // The occlusion and the shadows as jobs (the file's head). Both levers are uniform across the dispatch, so every lane
+    // reaches every barrier below or none does.
     if (or(ambientOn, shadowsOn)) {
-        sdfSurfaceDistances[lane] = t;
+        fenced = true;
+        sdfSurfaceDepths[lane] = depth;
         sdfSurfaceNormals[lane] = packedNormal;
         sdfSurfaceCarries[lane] = carry;
         sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + lane] = 0u;
@@ -1165,11 +1201,16 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // A pixel takes a kind's job where it represents its own cell, or where no cell it blends matches it. Every lane
-        // keeps its blends for after the jobs.
-        float footprint = ((2.0 * pixelFootprint) * t);
+        // A pixel takes a kind's job where it represents its own cell, or where no cell it blends matches it. The blends
+        // are measured again after the jobs, from the same words, rather than held through them.
+        float footprint = ((2.0 * pixelFootprint) * meshHit.t);
+        SdfSurfacePlane plane = sdfSurfacePlaneOf(rays, pixel, depth, normalize(sdfSurfaceNormalOf(packedNormal)));
+        uint4 seen = uint4(SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes);
+        float4 seenGap = float4(0.0, 0.0, 0.0, 0.0);
+        float4 seenFacing = float4(0.0, 0.0, 0.0, 0.0);
+        // The kinds whose jobs the pixel takes, and those of them it takes alone.
+        uint took = 0u;
         uint alone = 0u;
-        SdfSurfaceBlend blends[SdfSurfaceKinds];
 
         [unroll]
         for (uint kind = 0u; (kind < SdfSurfaceKinds); kind++) {
@@ -1177,19 +1218,19 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
             float blendFloor = ((kind == SdfSurfaceKindAmbient) ? SdfSurfaceAmbientBlendFloor : SdfSurfaceShadowBlendFloor);
             bool takes = false;
 
-            blends[kind] = (SdfSurfaceBlend)0;
             if (((served >> kind) & 1u) != 0u) {
                 uint2 own = (local / rate);
+                SdfSurfaceBlend blend = sdfSurfaceBlendOf(kind, local, tileOrigin, rate, plane, (1.0 / max((footprint * float(rate)), 1.0e-4)), seen, seenGap,
+                    seenFacing);
 
-                blends[kind] = sdfSurfaceBlendOf(view, invExtent, tileOrigin, kind, local, rate, surfacePoint, normal,
-                    (1.0 / max((footprint * float(rate)), 1.0e-4)));
                 takes = (sdfSurfaceRepresentative(kind, ((own.y * (SDF_SURFACE_TILE_EDGE / rate)) + own.x), rate) == lane);
-                if (!takes && (dot(sdfSurfaceBlendWeights(blends[kind], local, rate), float4(1.0, 1.0, 1.0, 1.0)) <= blendFloor)) {
+                if (!takes && (dot(sdfSurfaceBlendWeights(blend, local, rate), float4(1.0, 1.0, 1.0, 1.0)) <= blendFloor)) {
                     takes = true;
                     alone |= (1u << kind);
                 }
             }
             if (takes) {
+                took |= (1u << kind);
                 InterlockedOr(sdfSurfaceJobs[(kind * (SdfSurfaceLanes / 32u)) + (lane / 32u)], (1u << (lane % 32u)));
             }
         }
@@ -1218,11 +1259,13 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
 
             if (index < jobs) {
                 uint at = sdfSurfaceJobLane(kind, index);
-                uint2 atPixel = (tileOrigin + uint2((at % SDF_SURFACE_TILE_EDGE), (at / SDF_SURFACE_TILE_EDGE)));
-                float3 atPoint = sdfSurfacePointOf(view, invExtent, tileOrigin, at);
+                uint2 atPixel = sdfSurfacePixelOf(tileOrigin, at);
+                float3 atRay = sdfSurfaceRayAt(rays, float2(atPixel));
+                float atDepth = sdfSurfaceDepths[at];
+                float3 atPoint = (view.position.xyz + (atRay * atDepth));
 
                 if (kind == SdfSurfaceKindAmbient) {
-                    float answer = sdfMeshAmbient(view, atPixel, atPoint, sdfVisibilityUnpackNormal(sdfSurfaceNormals[at]), sdfSurfaceDistances[at],
+                    float answer = sdfMeshAmbient(view, atPixel, atPoint, normalize(sdfSurfaceNormalOf(sdfSurfaceNormals[at])), (atDepth * length(atRay)),
                         pixelFootprint, aoSamples, pyramidLevels);
 
                     InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + at], (f32tof16(answer) & 0xFFFFu));
@@ -1230,8 +1273,13 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
                     uint role = (kind - 1u);
                     float coverage;
                     float3 transmitted;
+                    bool filtered;
                     float visibility = sdfSurfaceShadowAnswer(atPixel, atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role,
-                        shadowSearchTaps, shadowFilterTaps, shadowContactTexels, coverage, transmitted);
+                        shadowSearchTaps, shadowFilterTaps, shadowContactTexels, coverage, transmitted, filtered);
+
+                    if (filtered) {
+                        InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerTint + at], (SdfSurfaceAnswerFiltered << role));
+                    }
 
                     if (role == 0u) {
                         InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + at], (sdfSurfaceUnorm(visibility, 65535.0) << 16u));
@@ -1245,13 +1293,30 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
         }
         GroupMemoryBarrierWithGroupSync();
 
+        // The jobs this lane's pixel took, for the pass's detail rows.
+        uint filteredRoles = ((sdfSurfaceAnswers[SdfSurfaceAnswerTint + lane] >> SdfSurfaceAnswerFilteredShift) & (took >> 1u));
+        uint2 ambientCounts = uint2((((took & ~alone) & 1u) != 0u) ? 1u : 0u, (((alone & 1u) != 0u) ? 1u : 0u));
+        uint3 shadowCounts = uint3(countbits((took & ~alone) >> 1u), countbits(alone >> 1u), countbits(filteredRoles));
+
+        if (WaveActiveAnyTrue((took != 0u))) {
+            puckCountDetail(SdfSurfaceAmbientDetail, ambientCounts.x, ambientCounts.y, 0u, 0u, 0u);
+            puckCountDetail(SdfSurfaceShadowDetail, shadowCounts.x, shadowCounts.y, shadowCounts.z, 0u, 0u);
+        }
+
         // Each pixel takes its own job's answer, or blends its cells' representatives' by their weights.
+        SdfSurfacePlane blendPlane = sdfSurfacePlaneOf(rays, pixel, depth, normalize(sdfSurfaceNormalOf(packedNormal)));
+        uint4 blendSeen = uint4(SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes);
+        float4 blendGap = float4(0.0, 0.0, 0.0, 0.0);
+        float4 blendFacing = float4(0.0, 0.0, 0.0, 0.0);
+
         [unroll]
         for (uint kind = 0u; (kind < SdfSurfaceKinds); kind++) {
             if (((served >> kind) & 1u) != 0u) {
-                SdfSurfaceBlend blend = blends[kind];
+                uint rate = ((kind == SdfSurfaceKindAmbient) ? aoRate : shadowRate);
+                SdfSurfaceBlend blend = sdfSurfaceBlendOf(kind, local, tileOrigin, rate, blendPlane, (1.0 / max((footprint * float(rate)), 1.0e-4)), blendSeen,
+                    blendGap, blendFacing);
                 bool own = (((alone >> kind) & 1u) != 0u);
-                float4 weights = sdfSurfaceBlendWeights(blend, local, ((kind == SdfSurfaceKindAmbient) ? aoRate : shadowRate));
+                float4 weights = sdfSurfaceBlendWeights(blend, local, rate);
                 float total = (own ? 1.0 : dot(weights, float4(1.0, 1.0, 1.0, 1.0)));
 
                 if (kind == SdfSurfaceKindAmbient) {
@@ -1305,11 +1370,14 @@ void sdfSurfaceOcclusionStage(uint2 pixel, uint2 local, uint lane, uint viewInde
         }
     }
 
-    if (hit) {
-        sdfStoreVisibilityLighting(record, ambient, shadows, shadowTint);
+    if (active) {
+        sdfStoreVisibilityLighting(record, curvature, ambient, shadows, shadowTint);
     }
+    // The survey's point and normal are taken again from what the jobs kept, so neither is held through them.
+    sdfViewsRateSurveyEnd(rateDecides, fenced, pixel, local, viewIndex, active, hit, rateKeys,
+        (view.position.xyz + (sdfSurfaceRayAt(rays, float2(pixel)) * depth)), normalize(sdfSurfaceNormalOf(packedNormal)), rateSmooth,
+        view.position.xyz, pixelFootprint);
 }
-#endif
 
 #endif
 #endif
