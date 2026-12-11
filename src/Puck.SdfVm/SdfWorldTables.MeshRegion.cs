@@ -541,6 +541,7 @@ public sealed partial class SdfWorldTables {
     private void FinishMeshStaging(SdfFrame frame) {
         AccountMeshOwed(frame: true);
         CheckMeshRows(frame: frame);
+        CheckExchangedRows(draws: frame.DrawRows);
         if ((m_skipDrawThrough > 0) && (frame.DrawRows.Serial <= m_skipDrawThrough)) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Skipped);
         } else { m_drawCursor.Commit(); m_skipDrawThrough = 0; }
@@ -758,7 +759,40 @@ public sealed partial class SdfWorldTables {
     }
 
     internal bool TryExchangeMeshes(object previous, object next, IReadOnlyList<SdfMeshRegionStore.ExchangeRelease> releases,
-        IReadOnlyList<SdfMesh> successors) => m_meshStore.TryExchange(this, previous, next, releases, successors, m_meshesAhead);
+        IReadOnlyList<SdfMesh> successors) {
+        if (!m_meshStore.TryExchange(this, previous, next, releases, successors, m_meshesAhead)) { return false; }
+        // The exchange took back the storage of the released meshes only their named rows drew, trusting the next rows
+        // published to replace those rows; the row checks hold it to that (CheckExchangedRows).
+        foreach (var release in releases) {
+            for (var piece = 0; (piece < release.Mesh.PieceCount); piece++) { m_exchangedMeshes.Add(item: (release.Mesh.Piece(index: piece), m_meshSourceSerial)); }
+        }
+        return true;
+    }
+    // The pieces of the meshes a committed exchange released, each with the serial of the rows staged when it committed.
+    private readonly List<(SdfMesh Mesh, long Serial)> m_exchangedMeshes = [];
+
+    // Holds the mesh exchange to its contract at the first staging of rows published after it: a released piece that no
+    // longer stands is drawn by no row, since a row naming it would draw absent though its copy is drawn. Under the
+    // store's gate, after the staging named its rows.
+    private void CheckExchangedRows(SdfMeshDraws draws) {
+        if (m_exchangedMeshes.Count == 0) { return; }
+        var kept = 0;
+
+        for (var index = 0; (index < m_exchangedMeshes.Count); index++) {
+            var (mesh, serial) = m_exchangedMeshes[index];
+
+            if (draws.Serial == serial) {
+                m_exchangedMeshes[kept++] = m_exchangedMeshes[index];
+                continue;
+            }
+            if (!SdfRowChecks.Enabled) { continue; }
+            SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Exchanged);
+            if (!MeshStands(mesh: mesh) && (m_rowsByMesh.First(key: mesh) is var row and >= 0)) {
+                RowMismatch(SdfRowChecks.ExchangeMismatch, row, m_stagedDraws[row].Identity, "exchange");
+            }
+        }
+        m_exchangedMeshes.RemoveRange(index: kept, count: (m_exchangedMeshes.Count - kept));
+    }
     /// <summary>Describes the residency's landing: this residency's part of the bytes its draws name, the bytes of its
     /// draws' meshes the store still owes, the frames and seconds it spent owing them, the draw-record bytes the frame
     /// uploads staged (the latest, the most one staged and at which upload, and their sum), the uploads submitted and the
