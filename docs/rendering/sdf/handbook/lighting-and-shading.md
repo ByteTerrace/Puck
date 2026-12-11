@@ -538,7 +538,7 @@ sphere grown by the penumbra (`sdfOccluderShadowsBox`). The culling is the
 lights' own on those two rules: each view's pass block carries a mask of the
 occluders whose sphere of reach its frustum may see, or whose shadow toward a
 ranged light the view shades (a point, spot, line or face light) may fall where
-it sees (`SdfLightSelection.SelectOccluders`, `SdfWorldTables.OccluderMaskOf`);
+it sees (`SdfLightSelection.SelectOccluders`, `SdfWorldTables.ViewLightsOf`);
 each views tile, once its walk stands (the probes' answer included), narrows it
 to those whose sphere meets one of the tile's two boxes or whose shadow toward
 one of the cluster's listed lights can (`sdfOccluderReachesLight` in `sdfClusterNarrowOccluders`,
@@ -600,12 +600,17 @@ range `r`, and a spot's cone multiplies it by
 `Shadows`, `SdfLight.IsTraced`) is scaled by the irradiance volume's visibility
 of it at the surface. The range is where the light shows
 1/256 of display white on a white surface at the world's darkest exposure
-(`SdfPhotometry.RangeOf`). Each view's pass block carries a mask of the table's
-lights it shades (`SdfLightSelection`): a light whose sphere of range the view's
-frustum cannot see changes none of its pixels and is skipped, so a world holds up
-to 128 lights and a view pays only for those near what it shows. The views pass
-narrows the mask once more for each 8×8 tile (`sdfViewsTileLights` in
-`passes/sdf-views-lights.hlsli`): it bounds the tile's hit points by two boxes,
+(`SdfPhotometry.RangeOf`). Each view's pass block carries masks of the table's
+lights it shades (`SdfLightSelection.SelectView`, `SdfViewLights`), its
+directional lights and those of every other kind apart: a light whose sphere of
+range the view's frustum cannot see, or whose light stays under the view's
+cutoff wherever the frustum reaches, changes none of its pixels and is left out,
+so a pixel walking its view's selection visits each light of each side once and
+none the view leaves out, and a view pays only for the lights near what it
+shows. The masks hold the table's first 128 lights; a pixel visits every light
+past them, testing its kind. A view whose table holds more than
+`SdfViewsTiledLights` lights builds a narrower list for each 8×8 tile
+(`sdfViewsTileLights` in `passes/sdf-views-lights.hlsli`): it bounds the tile's hit points by two boxes,
 the hits nearer than the middle of the tile's depth range and the rest, and keeps
 a light whose sphere of range meets a box and, for a spot, whose cone meets the
 sphere about it. A face is kept where a box reaches in front of it within its

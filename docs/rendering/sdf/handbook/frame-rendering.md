@@ -350,8 +350,10 @@ measured timestamps, and only while a bake is pending ([the bake](#the-bake)).
 Background work takes the share of the GPU's time the frame's own work leaves
 free (`SdfGpuWorkBudget.Share`): each frame the presentation hands the budget
 the display's period and the GPU time every node of the render graph took, read
-from their timestamps (`WorldBackgroundAllowance`), and the share follows what
-their mean leaves of the period short of a tenth, between one millisecond a
+from their timestamps (`WorldBackgroundAllowance`), each residency hands it the
+GPU time of its frame upload (copies, still and pose kernels and the shadow
+layers, `SdfGpuWorkBudget.Uploaded`), and the share follows what the two
+together leave of the period short of a tenth, between half a millisecond a
 period (`SdfGpuWorkBudget.LeastFrameSeconds`) and `SdfGpuWork.GpuShare`. It
 falls at once when the frame needs more and climbs back by steps. Background
 jobs are timed apart from the frame, so they never push their own share down,
@@ -365,21 +367,21 @@ background job whole before the frame submitted after it, so the jobs queued
 ahead of one frame together fit one frame's allowance: each take is handed what
 is left of `SdfGpuWorkBudget.FrameAllowanceSeconds` after the charged jobs
 still in flight on the queue, whichever residency's service submitted them
-(`SdfGpuWorkBudget.AllowanceOf`, an `SdfGpuWorkAllowance`), and while work is
-queued a client takes no job priced past it, deciding before it takes
+(`SdfGpuWorkBudget.AllowanceOf`, an `SdfGpuWorkAllowance`), and a client takes
+no job priced past it, however little is queued, deciding before it takes
 anything. A client whose job waits for room keeps its turn in its service, so
 the bake's batches, cut to whatever is left, do not starve the irradiance
 volume's queries, which the coordinator cuts to the whole allowance. A bake
 job prices each lattice's samples by the compiled instruction spans selected
 for its field. When the first lattice costs more than the allowance, the
 bake submits a sample window and sizes each remaining window to the allowance
-at its next take. Contouring reads the reassembled lattice. If even one
-sample costs more than the allowance, it can run alone on an empty queue.
-The first service whose indivisible work does not fit what is left holds the
-presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
-the `work-budget` line): every other budgeted job waits, so the queue drains
-for it, and while the frame is over its period (`over-period:yes`) the credit
-also banks the job's price at the share's rate before it runs. Each client
+at its next take. Contouring reads the reassembled lattice. The first service
+whose indivisible work does not fit what is left (one sample costlier than the
+allowance) holds the presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:`
+and `holding:` on the `work-budget` line): every other budgeted job waits, so
+the queue drains for it, and the credit banks the job's price at the share's
+rate before it runs alone, so such work costs frames at the share's pace and
+no faster. Each client
 cuts jobs at its measured rate (`SdfGpuWorkRate`), whose mean-following kinds
 fit a job's time as a fixed part a dispatch plus a part for each feature it
 holds, by an outlier-resistant decayed least-squares fit
@@ -424,7 +426,11 @@ the last three frames, or when a frame is judged missed behind background work.
 After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
-(`SdfGpuWorkBudget.OwedCeilingOf`). The frames' GPU time is scaled by the
+(`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
+included, is over the period (`over-period:yes`), it stands at the floor
+optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
+has no idle time to lend, and an owed unit past the floor still runs through the
+hold. The frames' GPU time is scaled by the
 clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
 lets down-clock stretches every timestamp. Owed jobs join the same queue, so
 the ordinary jobs behind them still fit the frame allowance less everything
