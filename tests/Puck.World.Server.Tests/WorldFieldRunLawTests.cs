@@ -238,8 +238,9 @@ public sealed class WorldFieldRunLawTests {
             var tick = Take(consumes: true);
 
             _ = stream.Advance(disclosure: visibleOnly, fields: in tick);
-            // The cell goes back to what it was, by a restore of the checkpoint or by a reseed of the whole lattice.
-            if (reseed) { lattice.Reseed(worldSeed: 0UL); } else { lattice.Restore(checkpoint: checkpoint); }
+            // The cell goes back to what it was: by a restore of the checkpoint (in both executions, moving a cell only in
+            // one), or by a reseed of the whole lattice, a resync that hands the stream a full image only where it was run.
+            if (!reseed) { lattice.Restore(checkpoint: checkpoint); } else if (hidden) { lattice.Reseed(worldSeed: 0UL); }
             var after = Take(consumes: true);
             var handed = stream.Advance(disclosure: visibleOnly, fields: in after);
             var snapshot = new WorldSnapshot(Tick: 3UL, Revision: 0, StepTicks: 1UL, Entries: default, Authority: "wire", Fields: handed);
