@@ -1232,6 +1232,13 @@ and D7's rebuild preservation, none of which exists yet.
   the other. The Crazy Eights fixture (`worlds/debug/crazy-eights-disclosure.puck`, passing) reaches no reveal yet:
   extend it through a hand's end, where every hand is shown, trace which hidden change orders the presentation
   stream's doors, and fix the stream so its order is a function of the recipient's view alone.
+- **A rule deciding for an audience reads as that audience reads:** `RuleAudience` refuses a row or containing zone
+  whose cells may carry their own visibility, and does not judge world facts beyond rows (bodies, fields, placements,
+  hosted screens). Both need the binding evaluated over its audience's view, withheld cells absent as their hidden
+  policy shows them and a fact answered only where that view holds its reach, so a computer at a hand kept in one row
+  of per-cell policies decides as its seat would. A refusal at the firing is not the fix: it would tell the audience a
+  withheld cell exists. A transform's and a search's firing refusal (`ArenaTransforms.TryEncloseAudience`,
+  `ArenaSearch`) tell a destination's readers the same today; settle whether they owe the same treatment.
 - **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
 - **Growth reservation leak:** a growth's price (`ArenaReservation.Price`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
 - **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).
