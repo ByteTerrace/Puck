@@ -435,14 +435,20 @@ tenth less the frames' own GPU time at the adapter's highest clock
 included, is over the period (`over-period:yes`), it stands at the floor
 optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
 has no idle time to lend, and an owed unit past the floor still runs through the
-hold. The frames' GPU time is scaled by the
+hold. An owed job must fit the owed allowance even with nothing queued; one past
+it (a lattice that never splits) holds the budget, and runs whole once the queue
+has drained and the owed credit, which accrues at the owed allowance's rate of
+wall time and which every owed job debits, has banked its price. So such a unit
+costs frames at most at the owed allowance's pace, and its first detail lands
+later by its price over that rate. The frames' GPU time is scaled by the
 clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
 lets down-clock stretches every timestamp. Owed jobs join the same queue, so
 the ordinary jobs behind them still fit the frame allowance less everything
 queued, and they never draw on the credit, so landing and lighting keep their
 share beside them. The `work-budget` line prints the frames' `interval`, the
 `owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
-`missed-refreshes` the readings saw, and the owed jobs' count and GPU time, and
+`missed-refreshes` the readings saw, the owed jobs' count and GPU time and the
+`owed-credit`, and
 the `gpu-work` line counts `owed-jobs`. The three cascades and `mesh`
 scale with the triangles drawn and the fragments they cover. `surface` and
 `views` scale with the render grid's pixels: every pixel runs the same fixed

@@ -29,7 +29,12 @@ internal sealed partial class SdfMeshBakeGpuWork {
             pending = null;
             return null;
         }
-        if (!field.SharesField(other: pending.Field) || !m_bake.CanResume(pending.LogicalBatch, field, out var owesFrame)) {
+        var owesFrame = false;
+        var deferred = false;
+
+        if (!field.SharesField(other: pending.Field) || !m_bake.CanResume(pending.LogicalBatch, field, out owesFrame, out deferred)) {
+            // A gate a worker holds leaves the lattice as it stands, for the take its release offers.
+            if (deferred) { return null; }
             pending.Cancel(m_bake);
             if (pending.Finished) { pending = null; }
             return null;

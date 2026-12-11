@@ -166,8 +166,12 @@ public sealed partial class ShaderPipelineRenderNode {
             return;
         }
 
-        runtime.PackageInputs = new RenderGraphPackageResource[runtime.Inputs.Length];
-        runtime.PackageOutputs = new RenderGraphPackageResource[runtime.Outputs.Length];
+        runtime.PackageInputs = new RenderGraphPackageResource[PortTurns][];
+        runtime.PackageOutputs = new RenderGraphPackageResource[PortTurns][];
+        for (var turn = 0; (turn < PortTurns); turn++) {
+            runtime.PackageInputs[turn] = new RenderGraphPackageResource[runtime.Inputs.Length];
+            runtime.PackageOutputs[turn] = new RenderGraphPackageResource[runtime.Outputs.Length];
+        }
         runtime.PackageInputLayouts = LayoutsOf(
             accesses: runtime.Accesses,
             ports: runtime.Inputs
@@ -535,10 +539,10 @@ public sealed partial class ShaderPipelineRenderNode {
             RenderWidth: m_renderWidth,
             RenderHeight: m_renderHeight,
             Height: pass.Height,
-            Inputs: pass.PackageInputs!,
+            Inputs: pass.PackageInputs![m_portTurn],
             Leases: m_frameLeases,
             MayStandIn: mayStandIn,
-            Outputs: pass.PackageOutputs!,
+            Outputs: pass.PackageOutputs![m_portTurn],
             PassBlock: passBlock,
             Reads: Reads,
             Recorder: recorder,
@@ -565,10 +569,14 @@ public sealed partial class ShaderPipelineRenderNode {
         );
         pass.Drew = (outcome == RenderGraphPackageOutcome.Drew);
     }
-    // Resolves the versions a package pass's ports bind this frame into its port arrays, which its recording reads.
+    // Resolves the versions a package pass's ports bind this frame into the frame's turn of its port arrays, which its
+    // recording reads. A port whose resolution stands (PortStands) is left as it is, so a frame resolves only the ports
+    // whose storage moved since the turn last recorded: a host's image or buffer, a history whose writer missed a frame,
+    // an input that began or stopped standing for another, a borrowed buffer its owner replaced.
     private void ResolvePackagePorts(RuntimePass pass, int slot) {
-        var inputs = pass.PackageInputs!;
-        var outputs = pass.PackageOutputs!;
+        var inputs = pass.PackageInputs![m_portTurn];
+        var outputs = pass.PackageOutputs![m_portTurn];
+        var resolved = 0;
 
         // An input standing for another is handed over as the one it stands for, which the planned read of that one
         // left in the shader-readable layout every image read leaves.
@@ -578,23 +586,62 @@ public sealed partial class ShaderPipelineRenderNode {
                 slot: slot
             );
 
+            if (PortStands(instance: instance, name: name, port: in inputs[index], resource: resource)) { continue; }
             inputs[index] = Resolve(
                 index: instance,
                 layout: pass.PackageInputLayouts![index],
                 name: name,
                 resource: resource
             );
+            resolved++;
         }
         for (var index = 0; (index < outputs.Length); index++) {
-            var output = pass.Outputs[index];
+            var name = pass.Outputs[index].Name;
+            var resource = m_resourceLookup[name];
+            var instance = HistoryIndex(resource: resource, slot: slot, previous: false);
 
+            if (PortStands(instance: instance, name: name, port: in outputs[index], resource: resource)) { continue; }
             outputs[index] = Resolve(
-                index: HistoryIndex(resource: m_resourceLookup[output.Name], slot: slot, previous: false),
+                index: instance,
                 layout: pass.PackageOutputLayouts![index],
-                name: output.Name,
-                resource: m_resourceLookup[output.Name]
+                name: name,
+                resource: resource
             );
+            resolved++;
         }
+        m_portsResolved += resolved;
+        m_portsStood += ((inputs.Length + outputs.Length) - resolved);
+    }
+    // The ports the node's recordings resolved, and those they left standing, since the node was made; read on the frame
+    // thread between frames (AppendRecordTimes), written by the one thread that walks the node's passes.
+    private long m_portsResolved;
+    private long m_portsStood;
+    // How many frames bring every storage a port can name back to the instance it named: a slot's own instance returns
+    // every m_inFlight frames and a history's every two or every m_inFlight (InstancesOf), so both return together every
+    // least common multiple of the two. A pass keeps one array of resolved ports a turn. The count only decides how
+    // often a port stands; whether one stands is judged against its storage every frame (PortStands).
+    private int PortTurns => checked((int)(((m_inFlight % 2u) == 0u) ? m_inFlight : (m_inFlight * 2u)));
+    // The turn the frame being recorded resolves its ports in, fixed before its first pass so a lane's emission reads the
+    // ports its pass's decision resolved.
+    private int m_portTurn;
+
+    // Whether a port already holds what resolving it now would write. A resolved port is a cache of its storage, never the
+    // truth: for storage the instance owns or borrows it is a function of the storage object alone (its handles, extent
+    // and format, fixed for the object's life), the port's own layout, which its access fixes when the graph installs, and
+    // the version's name, so the port stands while it names the same object under the same name. A replaced borrowed
+    // buffer and a graph's install bring another object, and so a miss. An image or buffer a host binds is read at the
+    // frame's latch, whose answer no object identity proves, so it never stands and is resolved every frame. This is the
+    // one place the cache is judged, and Resolve the one place it is filled.
+    private static bool PortStands(in RenderGraphPackageResource port, RuntimeResource resource, string name, int instance) {
+        if (resource.Spec.IsExternal || !string.Equals(a: port.Version, b: name, comparisonType: StringComparison.Ordinal)) {
+            return false;
+        }
+
+        var at = InstanceAt(index: instance, resource: resource);
+
+        return ((resource.Spec.Kind == ShaderPipelineResourceKind.Buffer)
+            ? ((port.Buffer is { } buffer) && (resource.Buffers is { } buffers) && ReferenceEquals(objA: buffer, objB: buffers[at]))
+            : ((port.Owned is { } image) && (resource.Images is { } images) && ReferenceEquals(objA: image, objB: images[at])));
     }
     // Whether a package pass's recording may draw nothing and leave each output standing for its input.
     private bool MayStandIn(RuntimePass pass, int slot) =>
