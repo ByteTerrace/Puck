@@ -296,7 +296,9 @@ public sealed partial class SdfWorldTables {
         var reseat = MeshTransformWasReseated(draw: in draw);
 
         if (reseat) { _ = m_namedRowCuts.Add(item: index); }
-        var observation = m_meshHistory.Observe(draw: in record, index: index, reseat: reseat, occupancy: m_currentDrawRows.Occupancy(row: index), table: m_currentDrawRows.Rows);
+        var was = (((index < m_stagedCount) && m_stagedDraws[index].NamesEntry) ? m_stagedDraws[index].Entry : -1);
+        var observation = m_meshHistory.Observe(draw: in record, index: index, reseat: reseat, occupancy: m_currentDrawRows.Occupancy(row: index), table: m_currentDrawRows.Rows,
+            surfaceShift: SurfaceShiftOf(now: entry, was: was));
 
         if (observation.PoseCut) { ReseatRiddenSlot(draw: in draw); }
         var work = SdfMeshRegion.WriteRecordIncremental(draw: in record, entry: entry, generation: observation.Generation, mesh: draw.Mesh, record: words);

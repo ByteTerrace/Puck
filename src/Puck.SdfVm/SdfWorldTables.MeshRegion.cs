@@ -507,6 +507,8 @@ public sealed partial class SdfWorldTables {
             m_stagingCause = (((draws.Serial != m_meshSourceSerial) || !ReferenceEquals(objA: m_meshCauseSource, objB: draws.Roster))
                 ? draws.Cause : null);
             changed = StageChangedDraws(candidates: m_owedDraws, count: count, draws: draws);
+            // A marked row past the extent was unnamed: nothing is left to write for it.
+            m_restagedRecords.Clear();
             marks[5] = Stopwatch.GetTimestamp();
             if (m_meshDrawCount != ((uint)count)) { m_meshRevision++; }
             m_meshDrawCount = ((uint)count);
@@ -594,7 +596,9 @@ public sealed partial class SdfWorldTables {
                 // change of look alone was fed to the rows naming its entry as the entries were staged (NoteRowLook).
                 var draw = (row.NamesEntry ? row.WithLook(look: StagedLook(entry: row.Entry)) : row);
 
-                if (!sameRoster || !recordStands || (m_reseatedDraws.Contains(value: index) && MeshTransformWasReseated(draw: in draw))) {
+                // A row whose look changed how its record's words are written (NoteEntryRows) is written again though its
+                // record compares equal.
+                if ((m_restagedRecords.Remove(item: index) | !sameRoster) || !recordStands || (m_reseatedDraws.Contains(value: index) && MeshTransformWasReseated(draw: in draw))) {
                     var record = records.Slice(length: SdfMeshRecord.DrawWords, start: (index * SdfMeshRecord.DrawWords));
                     var previous = StagedDraw(row: index);
                     var entry = (row.NamesEntry ? row.Entry : -1);

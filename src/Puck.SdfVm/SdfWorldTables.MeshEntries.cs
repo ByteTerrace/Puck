@@ -17,10 +17,20 @@ namespace Puck.SdfVm;
 // record naming no live entry reads as empty. StageChangedEntries is the one place an entry is staged, inside
 // StageMeshRegion's hold of the store's gate, from the entry's names to its words.
 //
-// Invariant: an entry's generation (SdfMeshRecord.EntryGenerationWord) moves whenever the surface it shows starts anew:
-// another mesh, a return from absent or empty, a new entry at its index (another occupancy), or another roster. Enforced
-// by StageChangedEntries, the one writer of m_entryGenerations, which takes each new generation from one counter the
-// tables alone advance, so no two surfaces share one; an address-only move of the mesh keeps it.
+// Invariant: an entry index's generation (SdfMeshRecord.EntryGenerationWord) counts up by one whenever the surface it
+// shows starts anew (another mesh, a return from absent or empty, a new entry at its index) and never otherwise: not for
+// an address-only move of the mesh, not for another roster showing the same surface at the same occupancy, and never
+// back, since an index keeps its count across its occupants and its retirement (UnnameEntry clears its words, not its
+// count). A draw's histories key on its record's generation plus its entry's (sdfMeshSurfaceGeneration), so each step
+// on either side moves the sum by one, and a reprojection tag (the sum modulo SdfMeshRecord.SurfaceTagPeriod) repeats
+// only after a period of steps on that row and entry; a row that names another entry index aligns its record's step to
+// the two entries' counts so the sum still moves by one (SdfMeshHistory.Observe's surfaceShift, from SurfaceShiftOf).
+// Enforced by StageChangedEntries, the one writer of m_entryGenerations, and checked by the row checks' entry ledger.
+//
+// Invariant: every staged row naming an entry is fed each change of the entry's look (NoteRowLook): a change staged
+// here, an entry retired past the extent (UnnameEntry, fed before its words go), and an entry the region newly holds
+// after a refused growth (fed with the empty look as the one before). A change of look that changes how its records'
+// words are written (SdfMeshRegion.RecordFacetsOf) restages those records (m_restagedRecords).
 public sealed partial class SdfWorldTables {
     private const int MeshEntryRegionIndex = 16;
     /// <summary>The fewest look entries the entry region holds.</summary>
@@ -31,13 +41,12 @@ public sealed partial class SdfWorldTables {
     private uint[] m_entryWords = [];
     private readonly GpuUploadRuns m_entryDifferences = new(capacity: GpuRegion.MaxCopyRuns, mergeGap: GpuRegion.StagedMergeGapWords);
     private int m_entryCapacity;
-    // The entries the latest staging staged: their looks, their rows' table's occupancies and their generations, and how
-    // many there are; and the counter generations are taken from.
+    // The entries the latest staging staged: their looks, their rows' table's occupancies and how many there are; and each
+    // index's generation count, kept past the staged extent (the generation invariant).
     private int m_stagedEntryCount;
     private SdfMeshEntry[] m_stagedEntries = [];
     private ulong[] m_stagedEntryOccupancies = [];
     private uint[] m_entryGenerations = [];
-    private uint m_entryGeneration;
     private object? m_entrySource;
     // The entry journal's consumer cursor and the entries a staging owes: those the journal names and those whose mesh
     // the store changed since (NoteStoreChange), written and read under the store's gate.
@@ -54,8 +63,13 @@ public sealed partial class SdfWorldTables {
     private long m_entriesWritten;
     private long m_entriesSwitched;
     private long m_entryRowsVisited;
-    // The staging's entry words before it wrote them, for the rows naming a changed entry (NoteRowLook).
+    // The staging's entry words before it wrote them, for the rows naming a changed entry (NoteRowLook), and the words of
+    // an entry the region holds none of, which read as absent.
     private readonly uint[] m_entryWordsBefore = new uint[SdfMeshRecord.EntryWords];
+    private static readonly uint[] NoEntryWords = new uint[SdfMeshRecord.EntryWords];
+    // The rows whose look changed how their records' words are written (SdfMeshRegion.RecordFacetsOf): the record staging
+    // that follows writes each again though its record compares equal, then the set is cleared.
+    private readonly HashSet<int> m_restagedRecords = [];
 
     /// <summary>Gets the look entries the latest staging staged.</summary>
     public int MeshEntryCount => m_stagedEntryCount;
@@ -103,6 +117,7 @@ public sealed partial class SdfWorldTables {
     // is a new entry at its index, names its new mesh before it lets go of its old one, so a mesh two entries swap keeps
     // its place. Under the store's gate.
     private int NameChangedEntries(SdfMeshDraws draws, bool rosterChanged) {
+        (m_entriesWritten, m_entriesSwitched, m_entryRowsVisited) = (0L, 0L, 0L);
         var count = EnsureMeshEntryCapacity(count: draws.EntryCount);
 
         if (m_stagedEntries.Length < Math.Max(val1: count, val2: m_entryCapacity)) {
@@ -145,9 +160,13 @@ public sealed partial class SdfWorldTables {
         }
         return count;
     }
-    // An entry past the staged extent: its name goes, and its words and generation with it.
+    // An entry past the staged extent: its name and its words go, its generation's count stays (the generation invariant),
+    // and each staged row still naming it is fed the loss of its look before the rows are staged, so the box, caster and
+    // glass the row drew are given up while the staging still knows them.
     private void UnnameEntry(int entry) {
-        if (m_stagedEntries[entry].Mesh is { } mesh) {
+        var old = m_stagedEntries[entry];
+
+        if (old.Mesh is { } mesh) {
             m_meshStore.Unname(client: this, mesh: mesh);
             m_meshClaims!.Release(mesh: mesh);
             m_clusterCommands -= (((long)m_entryRows[entry]) * ClusterCommandsOf(mesh: mesh));
@@ -157,15 +176,36 @@ public sealed partial class SdfWorldTables {
         _ = m_absentEntries.Remove(item: entry);
         m_stagedEntries[entry] = SdfMeshEntry.Empty;
         m_stagedEntryOccupancies[entry] = 0;
-        m_entryGenerations[entry] = 0;
-        if (entry < m_entryCapacity) { m_entryWords.AsSpan(start: (entry * SdfMeshRecord.EntryWords), length: SdfMeshRecord.EntryWords).Clear(); }
+
+        var before = m_entryWordsBefore.AsSpan();
+
+        if (entry < m_entryCapacity) {
+            var words = m_entryWords.AsSpan(start: (entry * SdfMeshRecord.EntryWords), length: SdfMeshRecord.EntryWords);
+
+            words.CopyTo(destination: before);
+            words.Clear();
+        } else {
+            before.Clear();
+        }
+        NoteEntryRows(after: NoEntryWords, before: before, entry: entry, look: SdfMeshEntry.Empty, lookChanged: true, previous: in old);
+    }
+    // Feeds every staged row naming an entry its change of look (NoteRowLook), and marks for record staging the rows whose
+    // records the change writes otherwise (SdfMeshRegion.RecordFacetsOf).
+    private void NoteEntryRows(int entry, ReadOnlySpan<uint> before, ReadOnlySpan<uint> after, in SdfMeshEntry previous, in SdfMeshEntry look, bool lookChanged) {
+        var refacet = (lookChanged && (SdfMeshRegion.RecordFacetsOf(mesh: previous.Mesh) != SdfMeshRegion.RecordFacetsOf(mesh: look.Mesh)));
+
+        for (var row = m_rowsByEntry.First(key: entry); (row >= 0); row = m_rowsByEntry.Next(row: row)) {
+            if (row >= m_stagedCount) { continue; }
+            m_entryRowsVisited++;
+            NoteRowLook(after: after, before: before, previous: in previous, look: in look, lookChanged: lookChanged, row: row);
+            if (refacet && m_restagedRecords.Add(item: row)) { m_owedDraws.Add(length: 1, start: row); }
+        }
     }
 
     // Stages the words of the entries a staging owes, after its plan, from the store's placements and standing, and feeds
     // each changed entry's rows what their look feeds besides the GPU (NoteRowLook). Under the store's gate.
     private void StageChangedEntries(SdfMeshDraws draws, int count) {
         m_entryDifferences.Clear();
-        (m_entriesWritten, m_entriesSwitched, m_entryRowsVisited) = (0L, 0L, 0L);
         var before = m_entryWordsBefore.AsSpan();
 
         for (var run = 0; (run < m_owedEntries.Count); run++) {
@@ -183,13 +223,17 @@ public sealed partial class SdfWorldTables {
                 // showed at the same occupancy draws what it drew (an undressed producer hands a new list every revision),
                 // and any other look, occupancy or standing takes a new generation below.
                 var renewed = (!known || (occupancy != m_stagedEntryOccupancies[entry]));
-                // A surface that starts anew takes a generation no surface has held; one that stands as it stood keeps it.
-                var generation = (!stands ? 0u : ((renewed || !shows || !old.SameSurface(other: in look)) ? NextEntryGeneration() : m_entryGenerations[entry]));
+                // A surface that starts anew counts the index's generation up by one; one that stands as it stood keeps it.
+                // The words hold it only while the entry shows its mesh.
+                var held = m_entryGenerations[entry];
+                var steps = (stands && (renewed || !shows || !old.SameSurface(other: in look)));
+                var generation = (steps ? NextEntryGeneration(held: held) : held);
                 var placement = default(SdfMeshRegionMesh);
 
-                words.CopyTo(destination: before);
+                // An entry the region did not hold before (a new one, or one a refused growth left out) was read as absent.
+                if (known) { words.CopyTo(destination: before); } else { before.Clear(); }
                 if (stands) { _ = m_meshStore.TryPlacement(mesh: look.Mesh!, placement: out placement); }
-                SdfMeshRegion.WriteEntry(entry: in look, generation: generation, placement: placement, stands: stands, words: words);
+                SdfMeshRegion.WriteEntry(entry: in look, generation: (stands ? generation : 0u), placement: placement, stands: stands, words: words);
                 if ((look.Mesh is not null) && !stands) {
                     _ = m_absentEntries.Add(item: entry);
                     m_meshStore.TouchLanding(mesh: look.Mesh);
@@ -198,26 +242,25 @@ public sealed partial class SdfWorldTables {
                     _ = m_absentEntries.Remove(item: entry);
                 }
                 var mask = (known ? BitWords.DifferenceMask(left: words, right: before) : (ulong.MaxValue >> (64 - SdfMeshRecord.EntryWords)));
-                var lookChanged = (renewed || (old != look) || (shows != stands) || (generation != m_entryGenerations[entry]));
+                var lookChanged = (renewed || (old != look) || (shows != stands) || steps);
 
-                if (generation != m_entryGenerations[entry]) { m_entriesSwitched++; }
+                if (steps) { m_entriesSwitched++; }
                 if (known && stands && !shows && (old.Mesh is not null)) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.ReturnedLive); }
                 m_stagedEntries[entry] = look;
                 m_stagedEntryOccupancies[entry] = occupancy;
                 m_entryGenerations[entry] = generation;
-                if (mask == 0UL) { continue; }
-                m_entriesWritten++;
-                _ = m_entryDifferences.AddMask(mask, start: (entry * SdfMeshRecord.EntryWords));
-                m_meshRevision++;
-                m_meshPublicationOwed |= (lookChanged || (look.Mesh is not null));
-                if (!known) { continue; }
-                // The rows whose staged records name the entry draw its new words: each is fed its change of look, or, for a
-                // mesh that only moved, the posed rows the move's words reach.
-                for (var row = m_rowsByEntry.First(key: entry); (row >= 0); row = m_rowsByEntry.Next(row: row)) {
-                    if (row >= m_stagedCount) { continue; }
-                    m_entryRowsVisited++;
-                    NoteRowLook(after: words, before: before, previous: in old, look: in look, lookChanged: lookChanged, row: row);
+                if (mask != 0UL) {
+                    m_entriesWritten++;
+                    _ = m_entryDifferences.AddMask(mask, start: (entry * SdfMeshRecord.EntryWords));
+                    m_meshRevision++;
+                    m_meshPublicationOwed |= (lookChanged || (look.Mesh is not null));
+                } else if (!lookChanged) {
+                    continue;
                 }
+                // The rows whose staged records name the entry draw its new words: each is fed its change of look, or, for a
+                // mesh that only moved, the posed rows the move's words reach. A new entry's rows are the staged rows a
+                // refused growth left naming it (EnsureMeshEntryCapacity); rows staged with it are fed by their records.
+                NoteEntryRows(after: words, before: before, entry: entry, look: in look, lookChanged: lookChanged, previous: in old);
             }
         }
         if (m_entryDifferences.Count > 0) { _ = m_entryRegion.WriteRuns(runs: m_entryDifferences, words: m_entryWords.AsSpan(length: (count * SdfMeshRecord.EntryWords), start: 0)); }
@@ -270,10 +313,16 @@ public sealed partial class SdfWorldTables {
             m_rowsByEntry.Remove(row: row);
         }
     }
-    // The next entry generation: nonzero, and held by no other surface until the counter wraps after 2^32 switches.
-    private uint NextEntryGeneration() {
-        if (++m_entryGeneration == 0u) { m_entryGeneration = 1u; }
-        return m_entryGeneration;
+    // An entry index's next generation: one past the count it holds, nonzero (the generation invariant).
+    private static uint NextEntryGeneration(uint held) => ((held == uint.MaxValue) ? 1u : (held + 1u));
+    // The step a row's record generation takes past one when the row names another entry index (SdfMeshHistory.Observe):
+    // the one that keeps its surface generation (record plus entry, sdfMeshSurfaceGeneration) one past the sum it drew,
+    // modulo the reprojection tag's period, whatever the two entries' counts, so naming another entry is one step too.
+    private uint SurfaceShiftOf(int was, int now) {
+        var from = (((uint)was < (uint)m_entryGenerations.Length) ? m_entryGenerations[was] : 0u);
+        var to = (((uint)now < (uint)m_entryGenerations.Length) ? m_entryGenerations[now] : 0u);
+
+        return ((((from % SdfMeshRecord.SurfaceTagPeriod) + SdfMeshRecord.SurfaceTagPeriod) - (to % SdfMeshRecord.SurfaceTagPeriod)) % SdfMeshRecord.SurfaceTagPeriod);
     }
     // The commands past the first a row naming an entry of a mesh adds to a view's selection.
     private static long ClusterCommandsOf(SdfMesh? mesh) => ((mesh is null) ? 0L : (((long)(mesh.Clusters?.Count ?? 1)) - 1L));

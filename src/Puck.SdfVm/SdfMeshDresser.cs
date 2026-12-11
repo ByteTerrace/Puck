@@ -63,7 +63,14 @@ public sealed class SdfMeshDresser : IDisposable {
         public long FullStrideDress;
         // The rows of empty slots the group's placements hold: (Stride - Look.Pieces) * Placed.Count.
         public long Slack;
+        // The dress at which the group's stride is due to shrink to its look's pieces, queued in m_shrinkDue; zero while
+        // its look uses its whole stride.
+        public long ShrinkDue;
     }
+    // The groups whose stride holds empty slots, by the dress their shrink is due (OwnerState.ShrinkDue): a group that
+    // stands unchanged past it is visited then, so its slack goes without a walk of every group. An entry whose group
+    // is gone or due at another dress is stale and skipped.
+    private readonly PriorityQueue<SdfMeshBakeGroup, long> m_shrinkDue = new();
 
     private readonly Dictionary<SdfMeshBakeGroup, OwnerState> m_groups = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly Dictionary<int, OwnerState> m_own = [];
@@ -286,6 +293,7 @@ public sealed class SdfMeshDresser : IDisposable {
             groupsVisited = access.TouchedCount;
             DressTouched(access: in access, frame: frame, matrices: ref matrices, updated: ref updated, visited: ref visited);
         }
+        groupsVisited += DressShrinksDue(access: in access, frame: frame, matrices: ref matrices, updated: ref updated, visited: ref visited);
         if (localized) { ForceTouched(access: in access); }
         // Every group read is done and the rows and entries claim every mesh they draw: the rest of the dress (copies' own
         // meshes, poses, clips, publishing) reads no group, so the bake's workers publish meanwhile. The row checks read
@@ -505,13 +513,15 @@ public sealed class SdfMeshDresser : IDisposable {
         var wasCopyless = ((state.Placed.Count == 1) && (state.Placed[0] < 0));
         var relook = (!state.HasLook || adopted || !look.SameAs(other: in state.Look));
         var moved = (state.HasLook && ((m_layout != access.CopyLayoutRevision) || adopted) && !SamePlacements(copies: copies, state: state, canonical: canonical));
-
-        if (!relook && !moved) { return; }
         var pieces = look.Pieces;
         // The stride grows with a look of more pieces and holds while the looks stay under it, until they have stayed
-        // under it for StrideShrinkDresses dresses; a canonical dress lays the group at its look's pieces, as a rebuild
-        // from empty does.
-        var stride = ((!state.HasLook || canonical || (pieces > state.Stride) || ((m_dress - state.FullStrideDress) >= StrideShrinkDresses)) ? pieces : state.Stride);
+        // under it for StrideShrinkDresses dresses, read before an unchanged group returns, so a group that settled with
+        // empty slots gives them back when its shrink comes due (m_shrinkDue); a canonical dress lays the group at its
+        // look's pieces, as a rebuild from empty does.
+        var expired = (state.HasLook && (pieces < state.Stride) && ((m_dress - state.FullStrideDress) >= StrideShrinkDresses));
+
+        if (!relook && !moved && !expired) { return; }
+        var stride = ((!state.HasLook || canonical || (pieces > state.Stride) || expired) ? pieces : state.Stride);
         var restride = (state.HasLook && (stride != state.Stride));
         // A canonical dress whose group already lies as a rebuild lays it (one page of exactly its placements' rows, in
         // the copies' order) changes its look as any dress does: in its entries alone.
@@ -586,6 +596,28 @@ public sealed class SdfMeshDresser : IDisposable {
 
         m_slack += (slack - state.Slack);
         state.Slack = slack;
+        // A stride with empty slots is due to shrink a while after its look last used it whole.
+        var due = ((pieces < state.Stride) ? (state.FullStrideDress + StrideShrinkDresses) : 0L);
+
+        if (due != state.ShrinkDue) {
+            state.ShrinkDue = due;
+            if (due > 0L) { m_shrinkDue.Enqueue(element: group, priority: due); }
+        }
+    }
+    // Visits the groups whose stride's shrink is due by this dress (m_shrinkDue) and still drawn, as a dress that touched
+    // them would.
+    private int DressShrinksDue(in SdfMeshPathBake.FrameAccess access, SdfFrame frame, ref int matrices, ref int visited, ref int updated) {
+        var dressed = 0;
+
+        while (m_shrinkDue.TryPeek(element: out var group, priority: out var due) && (due <= m_dress)) {
+            _ = m_shrinkDue.Dequeue();
+            if (!m_groups.TryGetValue(key: group, value: out var state) || (state.ShrinkDue != due)) { continue; }
+            if (!access.Lists(group: group) || (access.MeshOf(group: group) is not { } mesh)) { continue; }
+            state.ShrinkDue = 0L;
+            DressGroup(access: in access, frame: frame, group: group, matrices: ref matrices, mesh: mesh, updated: ref updated, visited: ref visited);
+            dressed++;
+        }
+        return dressed;
     }
     // The pages a whole dress lays again, kept across dresses so a dress allocates none.
     private readonly List<SdfMeshRows.Run> m_heldPages = [];
@@ -745,7 +777,9 @@ public sealed class SdfMeshDresser : IDisposable {
             m_groups.Add(key: group, value: held!);
             m_bySelector[key] = group;
             m_adopted++;
-            foreach (var page in held!.Pages) {
+            // The predecessor's queued shrink is keyed by it: the dress that adopts queues the replacement's again.
+            held!.ShrinkDue = 0L;
+            foreach (var page in held.Pages) {
                 for (var row = page.Start; (row < (page.Start + page.Count)); row++) {
                     if ((row < m_bindings.Length) && (m_bindings[row] is { } binding)) { binding.Retarget(group: group); }
                 }
@@ -888,7 +922,7 @@ public sealed class SdfMeshDresser : IDisposable {
     }
     private void StartOver() {
         m_writer.StartOver();
-        m_groups.Clear(); m_own.Clear(); m_bindingsByOwner.Clear(); m_orders.Clear(); m_bySelector.Clear();
+        m_groups.Clear(); m_own.Clear(); m_bindingsByOwner.Clear(); m_orders.Clear(); m_bySelector.Clear(); m_shrinkDue.Clear();
         foreach (var binding in m_bindings) { if (binding is not null) { m_releasedBindings.Push(item: binding.Release()); } }
         Array.Clear(array: m_bindings);
         m_host = default; m_program = null; m_layout = -1; m_layoutWhole = -1; m_product = -1; m_slotEnd = 0; m_slack = 0;

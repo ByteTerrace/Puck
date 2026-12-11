@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/cc7d7e8d1111b33eb1cddbe3898e21e975ee4fe07e29c32c2d101f55bc4145c2). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/16c6eacf4599691b120791e768fd52a54a9e34c684d6e2bb84e2ca8d5feb02de). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -314,8 +314,8 @@ struct SdfResolvePass {
     [[vk::offset(3788)]] uint _pad3788;
     [[vk::offset(3792)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa54262B85 : register(b0, space3);
-#define passGroup passGroupIsa54262B85
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa1AE212F6 : register(b0, space3);
+#define passGroup passGroupIsa1AE212F6
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);

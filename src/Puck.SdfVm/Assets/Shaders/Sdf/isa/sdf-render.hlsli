@@ -216,6 +216,7 @@
 #define SDF_MESH_CLIP_PLANE_WORD        24u
 #define SDF_MESH_SELECTION_FLAGS_WORD   35u
 #define SDF_MESH_GENERATION_WORD        36u
+#define SDF_MESH_SURFACE_TAG_PERIOD     511u
 #define SDF_MESH_BOUND_WORD             37u
 #define SDF_MESH_GROW_WORD              37u
 #define SDF_MESH_JOIN_LOW_WORD          38u

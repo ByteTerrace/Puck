@@ -82,10 +82,15 @@ public static class SdfMeshRecord {
     /// <see cref="WindingFlag"/>, <see cref="DynamicFlag"/>, <see cref="SlotBoxFlag"/>, <see cref="NoShadowFlag"/>,
     /// <see cref="PreviewFlag"/>, <see cref="SkinBoundFlag"/> and the audience from <see cref="AudienceShift"/>.</summary>
     public const int SelectionFlagsWord = 35;
-    /// <summary>The draw's generation: nonzero, moved by every change of what copy, slot interpretation, clip, carry or
-    /// flags the row draws (<c>SdfMeshHistory.Observe</c>). Every history compares it with its entry's
-    /// (<see cref="EntryGenerationWord"/>) through one surface generation (<c>sdfMeshSurfaceGeneration</c>).</summary>
+    /// <summary>The draw's generation: nonzero, stepped by every change of what copy, slot interpretation, clip, carry,
+    /// flags or entry index the row draws (<c>SdfMeshHistory.Observe</c>). Every history keys on it plus its entry's
+    /// (<see cref="EntryGenerationWord"/>), one surface generation (<c>sdfMeshSurfaceGeneration</c>).</summary>
     public const int GenerationWord = 36;
+    /// <summary>The period of a draw's reprojection tag: its surface generation (its record's generation plus its entry's)
+    /// modulo this, plus one, so the tag fits the history surface's nine generation bits (<c>SdfHistoryGenMask</c>, which
+    /// is at least this). Each change of either generation steps the sum by one (a change of entry index included, which
+    /// the record's step aligns), so a tag repeats only after this many changes of one draw's surface.</summary>
+    public const uint SurfaceTagPeriod = 511u;
     /// <summary>The first of the bound words (<see cref="BoundWords"/>). A skinned draw (<see cref="SkinBoundFlag"/>)
     /// holds its placed world bound there: center, then three half axes, then its stretch. Any other holds the growth its
     /// deformation adds to its look's object box: <see cref="GrowWord"/>'s uniform growth, then a box it is joined with
@@ -174,8 +179,9 @@ public static class SdfMeshRecord {
     /// <summary>The entry word holding the look's material, as a signed integer, which a record's
     /// <see cref="MaterialWord"/> offsets and a mesh's triangle materials add to.</summary>
     public const int EntryMaterialWord = 8;
-    /// <summary>The entry's generation: nonzero while it shows a mesh, moved whenever the surface it shows starts anew
-    /// (another mesh, a return from absent or empty, a new entry) and never by an address-only move of its mesh.</summary>
+    /// <summary>The entry's generation: its index's count, held while it shows a mesh (zero otherwise), stepped by one
+    /// whenever the surface it shows starts anew (another mesh, a return from absent or empty, a new entry at the index)
+    /// and never by an address-only move of its mesh; an index keeps its count across its occupants.</summary>
     public const int EntryGenerationWord = 9;
     /// <summary>The first of three floats: the least corner of the piece's mesh's positions, in object space.</summary>
     public const int EntryLowWord = 10;

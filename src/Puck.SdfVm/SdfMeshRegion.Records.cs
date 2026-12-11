@@ -57,6 +57,13 @@ public static partial class SdfMeshRegion {
         writer[SdfMeshRecord.SelectionFlagsWord] = ((writer[SdfMeshRecord.SelectionFlagsWord] & ~SdfMeshRecord.WindingFlag) | (draw.KeepsWinding ? SdfMeshRecord.WindingFlag : 0u));
         return Commit(next: writer, record: record, retained: true);
     }
+    // The facts of a look's mesh a record's words are written from (WriteRecordCore), packed so two looks that write a
+    // record alike compare equal: whether there is a mesh and whether it has members (skinned: the bound words, the skin
+    // bound, unboxed and slot box flags), and whether it has vertex members (SdfMeshDraw.StaticWith: the dynamic flag). A
+    // change of look between two meshes that differ here writes its records again (SdfWorldTables.NoteEntryRows); a new
+    // mesh fact WriteRecordCore reads is added here, or that change of look leaves its records stale.
+    internal static int RecordFacetsOf(SdfMesh? mesh) =>
+        ((mesh is null) ? 0 : (1 | (mesh.Members.IsEmpty ? 0 : 2) | (mesh.VertexMembers.IsEmpty ? 0 : 4)));
     // Takes a packed record into the retained one: the words that differ by exact bits, so a signed zero or a NaN
     // payload change is a change, or every word of a record packed whole.
     private static SdfMeshDrawPacking Commit(ReadOnlySpan<uint> next, Span<uint> record, bool retained) {
@@ -77,6 +84,7 @@ public static partial class SdfMeshRegion {
         var shift = draw.CarryTranslation;
         var clip = draw.ClipPlane;
         Span<uint> writer = stackalloc uint[SdfMeshRecord.DrawWords];
+        // What the record reads of its look's mesh is RecordFacetsOf's, no more.
         var skinned = ((mesh is not null) && !mesh.Members.IsEmpty);
         var rides = draw.RidesSlot;
         var held = (retained ? record[SdfMeshRecord.SelectionFlagsWord] : 0u);

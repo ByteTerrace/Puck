@@ -251,6 +251,7 @@ public sealed class SdfMeshHistory {
         public object? Table;
         public object? Key;
         public uint Generation;
+        public int Entry;
         public int? FrameSlot;
         public bool Dynamic;
         public bool Glass;
@@ -277,20 +278,26 @@ public sealed class SdfMeshHistory {
         m_cells[index].Table = null;
         ProcessWork.Count(kind: Retired);
     }
-    /// <summary>Observes a surface at its staged index. Ordinary matrix motion and a change of look retain its
-    /// generation; changes to stable motion key, slot interpretation, clipping/carry or semantic flags, and explicit
-    /// transform cuts, seed both CPU and GPU history.</summary>
+    /// <summary>Observes a surface at its staged index. Ordinary matrix motion and a change of its entry's look retain
+    /// its generation; changes to stable motion key, slot interpretation, clipping/carry or semantic flags, the entry
+    /// index it names, and explicit transform cuts, seed both CPU and GPU history. A seed steps the generation by one,
+    /// and a change of entry index by <paramref name="surfaceShift"/> more.</summary>
     /// <param name="index">The staged draw index.</param>
     /// <param name="draw">The surface, with a stable motion key or a stable picking identity.</param>
     /// <param name="reseat">Whether a root or used skin-member transform starts a new history interpretation, even
     /// when the surface's packed pose and metadata are unchanged.</param>
     /// <param name="occupancy">The row allocation's incarnation, zero for an undressed host list.</param>
     /// <param name="table">The producer table owning the occupancy sequence.</param>
+    /// <param name="surfaceShift">The steps past one a change of the entry index the draw names adds, below
+    /// <see cref="SdfMeshRecord.SurfaceTagPeriod"/>: those that keep the draw's surface generation (its generation plus
+    /// its entry's) one past the one it drew, modulo the period.</param>
     /// <returns>The generation to write into that exact record and its matrix seed decision.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The index is outside the draw representation.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the draw representation, or
+    /// <paramref name="surfaceShift"/> is not below <see cref="SdfMeshRecord.SurfaceTagPeriod"/>.</exception>
     /// <exception cref="ArgumentException">The draw names no identity.</exception>
     /// <exception cref="InvalidOperationException">This cell exhausted its uint generation lifetime.</exception>
-    public SdfMeshObservation Observe(int index, in SdfMeshDraw draw, bool reseat = false, ulong occupancy = 0, object? table = null) {
+    public SdfMeshObservation Observe(int index, in SdfMeshDraw draw, bool reseat = false, ulong occupancy = 0, object? table = null, uint surfaceShift = 0u) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(surfaceShift, SdfMeshRecord.SurfaceTagPeriod);
         if ((index < 0) || (index >= SdfMeshRegion.MaxDraws)) { throw new ArgumentOutOfRangeException(paramName: nameof(index)); }
         var key = ((draw.MotionIdentity ?? draw.Identity) ?? throw new ArgumentException(message: "A mesh draw needs a stable surface identity.", paramName: nameof(draw)));
 
@@ -300,11 +307,16 @@ public sealed class SdfMeshHistory {
             (cell.FrameSlot != draw.FrameSlot) || (cell.Dynamic != draw.IsDynamic) ||
             (cell.Clip != draw.ClipPlane) || (cell.CarryRotation != draw.CarryRotation) ||
             (cell.CarryTranslation != draw.CarryTranslation) || (cell.CarryScale != draw.CarryScale));
-        var seed = (poseCut || (cell.UsesRootMaterialFrame != draw.UsesRootMaterialFrame) || (cell.Glass != draw.Glass));
+        // Another entry index is another surface at this row, though no pose cut: the copy kept its place.
+        var rebound = (cell.Entry != draw.Entry);
+        var seed = (poseCut || rebound || (cell.UsesRootMaterialFrame != draw.UsesRootMaterialFrame) || (cell.Glass != draw.Glass));
 
         if (seed) {
-            if (cell.Generation == uint.MaxValue) { throw new InvalidOperationException(message: "A staged mesh cell exhausted its generation lifetime; its GPU history cannot safely reuse a token."); }
-            cell.Generation++;
+            var step = (1u + (rebound ? surfaceShift : 0u));
+
+            if (cell.Generation > (uint.MaxValue - step)) { throw new InvalidOperationException(message: "A staged mesh cell exhausted its generation lifetime; its GPU history cannot safely reuse a token."); }
+            cell.Generation += step;
+            cell.Entry = draw.Entry;
             cell.Occupancy = occupancy;
             cell.Table = table;
             cell.Key = key;

@@ -44,11 +44,13 @@ uint sdfMeshLookFlags(uint record) {
 bool sdfMeshShows(uint record) {
     return ((sdfMeshLookFlags(record) & SDF_MESH_ENTRY_SHOWS_FLAG) != 0u);
 }
-// The generation every history of a draw is keyed by: its record's (the copy, its slot interpretation, clip and carry)
-// mixed with its entry's (the surface its look shows), so a change of either starts every history anew and a change of
-// look writes no record. Nonzero for a draw that draws.
+// The generation every history of a draw is keyed by: its record's (the copy, its slot interpretation, clip, carry and
+// entry index) plus its entry's (the surface its look shows), so a change of either starts every history anew and a
+// change of look writes no record. Each change steps the sum by one, so a tag of it modulo SDF_MESH_SURFACE_TAG_PERIOD
+// repeats only after that many changes of the draw's surface (SdfMeshRecord.SurfaceTagPeriod). Nonzero for a draw that
+// draws.
 uint sdfMeshSurfaceGeneration(uint record) {
-    uint generation = sdfMeshRecordWord(record + SDF_MESH_GENERATION_WORD) ^ (sdfMeshLookWord(record, SDF_MESH_ENTRY_GENERATION_WORD) * 0x9E3779B1u);
+    uint generation = sdfMeshRecordWord(record + SDF_MESH_GENERATION_WORD) + sdfMeshLookWord(record, SDF_MESH_ENTRY_GENERATION_WORD);
     return ((generation == 0u) ? 1u : generation);
 }
 #define sdfMeshDraws sdfMeshDraws_is_read_through_sdfMeshRecordWord

@@ -1330,14 +1330,24 @@ while the store stays the shared physical placement.
   the blend reach, the overlay union and the unbounded fallback as before.
 - **Generations cover the entry's lifetime.** Every history (visibility, level
   hysteresis, clusters, reprojection's tag) keys on the record's generation
-  mixed with its entry's (`sdfMeshSurfaceGeneration`). An entry takes a new
-  generation, from one counter the tables alone advance, whenever its surface
-  starts anew (another mesh, a return from absent or empty, another occupancy
-  of its index), never for an address-only move; an index of another roster
-  showing the same surface at the same occupancy keeps it, so a producer
-  handing a new list each revision resets no history. The record's
-  generation stays through a change of look, so a tier swap keeps the copy's
-  pose history continuous.
+  plus its entry's (`sdfMeshSurfaceGeneration`). An entry index counts its
+  generation up by one whenever its surface starts anew (another mesh, a return
+  from absent or empty, another occupancy of its index) and keeps its count
+  across its occupants and its retirement, never for an address-only move; an
+  index of another roster showing the same surface at the same occupancy keeps
+  it, so a producer handing a new list each revision resets no history. The
+  record's generation stays through a change of look, so a tier swap keeps the
+  copy's pose history continuous, and steps when the row names another entry
+  index, by as much as keeps the sum one past the one the row drew modulo the
+  reprojection tag's period (`SdfMeshRecord.SurfaceTagPeriod`). So every change
+  of a draw's surface steps the sum by one, and its nine-bit tag repeats only
+  after a period of changes, as a per-row count did.
+- **A change of look that changes how a record is written restages it.** A
+  record reads its look's mesh for whether it is skinned (its bound words and
+  the skin-bound, unboxed and slot-box flags) and whether it has vertex
+  members (the dynamic flag) (`SdfMeshRegion.RecordFacetsOf`). A change of look
+  between meshes that differ there writes the records naming the entry again;
+  every other change of look writes none.
 - **An entry change is a dependency event.** The rows table journals entries
   apart from rows (`SdfMeshRows.EntryChanges`), and a consumer that derives
   anything from a row's look collects both journals through one door
@@ -1349,12 +1359,17 @@ while the store stays the shared physical placement.
   and the absent caster's epoch), its bent box, its posed vertices and its glass
   membership. A changed static surface owes its damage at every placement, so
   this stays per row, counted (`sdf.instances.entries.rows-visited`), and costs
-  a box and a judgement a row rather than a rebind and a restage.
+  a box and a judgement a row rather than a rebind and a restage. An entry
+  retired past the table's extent feeds its rows the loss of its look before
+  its words go, and an entry the region holds again after a refused growth
+  feeds the rows already naming it, with the empty look as the one before.
 - **Stride and pages.** A group's stride is the most pieces any of its looks has
   had: it grows with a look of more pieces (one relay of its placements) and
   shrinks to its look's pieces once its looks have stayed under it for
-  `SdfMeshDresser.StrideShrinkDresses` dresses; a slot past the look's pieces
-  names an empty entry. Empty slots past half the allocated rows lay every
+  `SdfMeshDresser.StrideShrinkDresses` dresses, a group that stands unchanged
+  meanwhile being visited when its shrink comes due; a slot past the look's
+  pieces names an empty entry, which every reader of a resolved draw takes as a
+  draw with no mesh. Empty slots past half the allocated rows lay every
   group again from empty. A group's placements lie in pages (`OwnerState`'s
   pages, each a run of placements at the stride), so growth adds a page of half
   again the room and moves no placement, an empty last page with a page's room

@@ -46,7 +46,7 @@ public sealed partial class SdfWorldTables {
         if (!m_ledgerEnabled) { (m_rowLedger, m_ledgerExtent, m_entryLedger, m_entryLedgerExtent, m_ledgerEnabled) = ([], 0, [], 0, true); }
         var rosterChanged = !ReferenceEquals(objA: m_ledgerRoster, objB: draws.Rows);
 
-        CheckEntries(draws: draws, rosterChanged: rosterChanged);
+        CheckEntries(draws: draws);
         // A staging that shed rows (EnsureMeshDrawCapacity) holds records for the first m_stagedCount alone.
         var extent = Math.Min(val1: draws.Count, val2: m_stagedCount);
 
@@ -76,7 +76,8 @@ public sealed partial class SdfWorldTables {
             var known = (row < m_ledgerExtent);
             // Deliberately independent of Observe's identity predicate and of its cells. Ordinary matrix, material,
             // bounds, displacement and look changes are not incarnation changes: a look's are its entry's generation's.
-            var changed = (known && (!last.Live || rosterChanged || (last.Occupancy != draws.Occupancy(row: row)) ||
+            // Naming another entry index is one, so two entries' counts never alias in the surface generation's sum.
+            var changed = (known && (!last.Live || rosterChanged || (last.Occupancy != draws.Occupancy(row: row)) || (last.Draw.Entry != draw.Entry) ||
                 !Equals(objA: (last.Draw.MotionIdentity ?? last.Draw.Identity), objB: (draw.MotionIdentity ?? draw.Identity)) ||
                 (last.Draw.FrameSlot != draw.FrameSlot) || (last.Draw.IsDynamic != draw.IsDynamic) || (last.Draw.Glass != draw.Glass) ||
                 (last.Draw.UsesRootMaterialFrame != draw.UsesRootMaterialFrame) || (last.Draw.ClipPlane != draw.ClipPlane) ||
@@ -100,9 +101,11 @@ public sealed partial class SdfWorldTables {
     }
     // Rebuilds every staged entry from the look its rows' table holds and the store's standing and placement, compares
     // its words (an empty slot against an absent mesh included), and checks its generation: nonzero exactly while it
-    // shows its mesh, moved exactly where the surface starts anew (another mesh, a return to showing, another occupancy
-    // or roster), and kept across an address-only move.
-    private void CheckEntries(SdfMeshDraws draws, bool rosterChanged) {
+    // shows its mesh, one past the count its index last showed exactly where the surface starts anew (another mesh, a
+    // return to showing, another occupancy) and that count otherwise (an address-only move, another roster showing the
+    // same surface). The ledger keeps an index's count across its absence and its retirement, so a count that went back
+    // is caught.
+    private void CheckEntries(SdfMeshDraws draws) {
         var extent = Math.Min(val1: draws.EntryCount, val2: m_stagedEntryCount);
         Span<uint> expected = stackalloc uint[SdfMeshRecord.EntryWords];
 
@@ -125,17 +128,18 @@ public sealed partial class SdfWorldTables {
             var last = m_entryLedger[entry];
             var known = (entry < m_entryLedgerExtent);
             var occupancy = draws.EntryOccupancy(entry: entry);
-            var renewed = (known && (rosterChanged || (last.Occupancy != occupancy) || !last.Shows || !ReferenceEquals(objA: last.Mesh, objB: look.Mesh)));
+            // An index the ledger saw show a surface holds its count; one it never saw may start anywhere.
+            var counted = (last.Generation != 0u);
+            var renews = (!known || (last.Occupancy != occupancy) || !last.Shows || !ReferenceEquals(objA: last.Mesh, objB: look.Mesh));
+            var next = ((last.Generation == uint.MaxValue) ? 1u : (last.Generation + 1u));
 
-            if (stands ? ((generation == 0) || (known && last.Shows && ((generation != last.Generation) != renewed))) : (generation != 0)) {
+            if (stands ? ((generation == 0) || (counted && (generation != (renews ? next : last.Generation)))) : (generation != 0)) {
                 RowMismatch(SdfRowChecks.EntryMismatch, entry, look.Mesh, "entry generation");
             }
-            // The ledger keeps the last generation the entry showed across its absence, so a return to showing that
-            // revived it is caught.
-            if (known && stands && !last.Shows && (generation == last.Generation)) { RowMismatch(SdfRowChecks.EntryMismatch, entry, look.Mesh, "entry generation revived"); }
             m_entryLedger[entry] = new(Empty: look.IsEmpty, Generation: (stands ? generation : last.Generation), Mesh: look.Mesh, Occupancy: occupancy, Shows: stands);
         }
-        for (var entry = extent; (entry < m_entryLedgerExtent); entry++) { m_entryLedger[entry] = default; }
+        // A retired index keeps the count it last showed.
+        for (var entry = extent; (entry < m_entryLedgerExtent); entry++) { m_entryLedger[entry] = new(Empty: true, Generation: m_entryLedger[entry].Generation, Mesh: null, Occupancy: 0, Shows: false); }
         m_entryLedgerExtent = extent;
     }
     private void RowMismatch(WorkKind kind, int row, object? owner, string comparison) {

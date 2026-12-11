@@ -119,7 +119,7 @@ uint sdfHistoryIdentityGeneration(uint identity) {
     if (draw >= passGroup.meshDraws) return 0u;
     uint record = sdfMeshRecord(draw);
     if (!sdfMeshShows(record)) return 0u;
-    return ((sdfMeshSurfaceGeneration(record) % SdfHistoryGenMask) + 1u);
+    return ((sdfMeshSurfaceGeneration(record) % SDF_MESH_SURFACE_TAG_PERIOD) + 1u);
 }
 // Where a draw's index `k` stood in the preceding consumed frame: displaced by a height field's previous heights, skinned
 // under its members' previous transforms (sdfMeshSkinPose), then under the draw's previous pose and its carry, as its

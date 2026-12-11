@@ -494,6 +494,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_CLIP_PLANE_WORD", value: SdfMeshRecord.ClipPlaneWord);
         declarations.Count(name: "SDF_MESH_SELECTION_FLAGS_WORD", value: SdfMeshRecord.SelectionFlagsWord);
         declarations.Count(name: "SDF_MESH_GENERATION_WORD", value: SdfMeshRecord.GenerationWord);
+        declarations.Count(name: "SDF_MESH_SURFACE_TAG_PERIOD", value: checked((int)SdfMeshRecord.SurfaceTagPeriod));
         declarations.Count(name: "SDF_MESH_BOUND_WORD", value: SdfMeshRecord.BoundWord);
         declarations.Count(name: "SDF_MESH_GROW_WORD", value: SdfMeshRecord.GrowWord);
         declarations.Count(name: "SDF_MESH_JOIN_LOW_WORD", value: SdfMeshRecord.JoinLowWord);
