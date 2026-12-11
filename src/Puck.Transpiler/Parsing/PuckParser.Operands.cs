@@ -204,6 +204,11 @@ public static partial class PuckParser {
             program: out var parsed,
             text: text
         )) {
+            // A key can carry the source operand grammar, including lexical function declarations.
+            if (CreateOperand(context, text, span) is { Syntax: ExpressionSpelling.SourceIndex index } indexed) {
+                var name = index.Target is ExpressionSpelling.SourceName row ? row.Name : text;
+                return new RowRefNode(name, null, span.Offset, span.Length, span.Line, span.Column, Operand: indexed);
+            }
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.OperandParse,
                 message: $"'{text}' {error}",

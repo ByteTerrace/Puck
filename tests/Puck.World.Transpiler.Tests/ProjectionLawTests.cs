@@ -110,16 +110,20 @@ public class ProjectionLawTests {
                 slot value = 2
                 slot other = 3
                 slot result = 0
+                table results capacity(2) = [0, 0]
               }
             }
             function score(x) = (((((x * 2 + 3) * 4 + 5) * 6 + 7) * 8 + 9) * 10 + 11) * 12 + 13 + 14
             rule "score" {
               local combined = score(value) + score(other)
               result = combined
+              results[(score(value) + score(other)) % 2] = combined
             }
             """;
         var document = Compile(Source, nameof(ASharedRuleFunctionProjects));
         Assert.True(Holds(document, static node => node["op"]?.GetValue<string>() == "Call"));
+        Assert.True(Holds(document, static node => node["channel"]?.GetValue<string>() == "expr" &&
+            Holds(node, static nested => nested["op"]?.GetValue<string>() == "Call")));
         AssertPrintsBackToItself(document, nameof(ASharedRuleFunctionProjects));
         AssertFormattingKeepsTheDocument(Source, document, nameof(ASharedRuleFunctionProjects));
     }
