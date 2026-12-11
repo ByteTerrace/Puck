@@ -79,6 +79,13 @@ public sealed class BitmapIndex {
 
         return ((Math.Min(val1: count, val2: (width - count)) + 1) * BitWords.WordsFor(members: lanes));
     }
+    /// <summary>Returns the most words one <see cref="Range"/> call over a window reads for any range: the greatest
+    /// <see cref="RangeReads"/> over every range, reached by a range that covers half the window, so a range chosen
+    /// while the program runs is priced before it is known.</summary>
+    /// <param name="width">How many values the window holds.</param>
+    /// <param name="lanes">How many lanes the index holds.</param>
+    /// <returns>The words read.</returns>
+    public static int MostRangeReads(int width, int lanes) => (((width / 2) + 1) * BitWords.WordsFor(members: lanes));
     /// <summary>Sets every lane from <paramref name="values"/>, rebuilding the planes in one pass.</summary>
     /// <param name="values">One value per lane; at least <see cref="Lanes"/> long, and only that many are read.</param>
     /// <exception cref="ArgumentException"><paramref name="values"/> is shorter than <see cref="Lanes"/>.</exception>

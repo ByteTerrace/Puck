@@ -279,9 +279,10 @@ public static partial class ExpressionSpelling {
             throw new SyntaxException($"'{call.Name}' takes positional channel arguments");
         }
         var bound = new List<ChannelArgument>(arguments.Count);
+        var channelOperation = (arguments is [{ Value: SourceName first }, ..]) ? first.Name : null;
         for (var index = 0; index < arguments.Count; index++) {
             var argument = arguments[index].Value;
-            if (ChannelSpelling.TakesExpressionAt(call.Name, index)) {
+            if (ChannelSpelling.TakesExpressionAt(call.Name, index, channelOperation)) {
                 bound.Add(ChannelSpelling.ExpressionArgument(EmitProgram(ResolveSyntax(argument, binder))));
             } else if (ZoneArgument(argument, binder) is { } zone) {
                 bound.Add(zone);

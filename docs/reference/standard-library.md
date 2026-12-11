@@ -1646,8 +1646,8 @@ Values: `dominoHalfWidth`, `dominoHalfLength`, `dominoHalfThick`, `dominoPipRadi
 | `goLineWorth(line)` | A quiet stone's worth by the line it stands on, counted in from the edge: the third and fourth lines best. |
 | `goWorthOf(point, size, last, moves, open, taken, breath, rescue, eye)` | The worth from what the weighing read of the point: whether a stone may go there ('open'), the stones it would capture and the liberties it would have (-2 past the computer's visits: a capture too large to judge, which it leaves, and a group too large to be in danger), whether it rescues a group of its own in atari, and whether it fills its own eye. |
 | `goThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `goPlays(side)` | Whether a computer plays side 'side' at the table under '$member'. |
 | `goComputer(size = 19)` | The computer's play at the sides 'goComputer1' and 'goComputer2' name on boards of 'size' lines, expanded at the world's top level after the game's rules. |
-| `goComputerSide(side, foe, size)` | The computer's rules for side 'side' against 'foe', both literal, since a board query reads its colours as numbers. |
 
 Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goRescueVisits`.
 
