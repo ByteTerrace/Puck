@@ -1,6 +1,7 @@
-// The surface pass (sdf-surface-stage.hlsli): one 16x16 shared-tile workgroup builds every pixel's visibility record from
-// the mesh target, evaluates reduced-rate screen-space occlusion and shadow penumbra widths with edge-aware upsampling,
-// and compacts penumbra filtering onto active lanes. It calls no field query, so the interpreter compiles out of it.
+// The surface pass (sdf-surface-stage.hlsli): one 16x16 workgroup a tile builds every pixel's visibility record from the
+// mesh target, and answers its hits' screen-space occlusion and shadows as jobs compacted onto its lanes, one a cell of
+// each answer's rate and one for each pixel its cell's representative does not lie on the surface of. It calls no field
+// query, so the interpreter compiles out of it.
 #define SDF_SURFACE_PASS
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-surface-stage.hlsli"

@@ -1035,7 +1035,7 @@ still shades one sample a 2×2 cell ([how the rate is decided](../rendering/sdf/
   four whole tiles, so it writes one survey word a tile. What the ring and the
   edge search would say needs neighbouring tiles that another group writes, but
   the edge search's reach (`SDF_EDGE_REACH`) lies inside the eight neighbours,
-  so the filter's first lane qualifies a tile from its neighbours' surveys and
+  so the filter qualifies a tile from its neighbours' surveys and
   anchors instead of running the search. The neighbour test is stricter than
   the ring: a tile beside one holding an edge stays at full rate. The one seed
   it does not exclude outright is a draw folded back over itself whose far

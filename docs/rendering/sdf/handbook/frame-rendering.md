@@ -177,6 +177,11 @@ cascade holding the point: a blocker search sizes the penumbra from the light's
 penumbra slope and the gap to the blockers, and a filter of that width answers,
 each tap against the receiver's own plane from the hit triangle's normal
 ([soft shadows](lighting-and-shading.md#soft-shadows-cascades-and-a-penumbra-filter)).
+Each 16×16 group stores all of a record but its lighting first, then answers
+the occlusion and each shadow as jobs at the quality's rates: a representative
+hit a cell answers for the cell, a pixel whose cell's representative does not
+lie on its surface answers alone, and the jobs run compacted onto the group's
+lanes a kind to a wave ([ambient occlusion and shadows](../reference/shading-ao-shadows.md)).
 The occlusion and each shadow are one tap pattern's estimate per pixel: each
 pixel turns and spaces its taps (the occlusion's spiral, the shadow's blocker
 search and filter disks) by its cell of a 4×4 ordered-dither tile
@@ -430,14 +435,20 @@ tenth less the frames' own GPU time at the adapter's highest clock
 included, is over the period (`over-period:yes`), it stands at the floor
 optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
 has no idle time to lend, and an owed unit past the floor still runs through the
-hold. The frames' GPU time is scaled by the
+hold. An owed job must fit the owed allowance even with nothing queued; one past
+it (a lattice that never splits) holds the budget, and runs whole once the queue
+has drained and the owed credit, which accrues at the owed allowance's rate of
+wall time and which every owed job debits, has banked its price. So such a unit
+costs frames at most at the owed allowance's pace, and its first detail lands
+later by its price over that rate. The frames' GPU time is scaled by the
 clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
 lets down-clock stretches every timestamp. Owed jobs join the same queue, so
 the ordinary jobs behind them still fit the frame allowance less everything
 queued, and they never draw on the credit, so landing and lighting keep their
 share beside them. The `work-budget` line prints the frames' `interval`, the
 `owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
-`missed-refreshes` the readings saw, and the owed jobs' count and GPU time, and
+`missed-refreshes` the readings saw, the owed jobs' count and GPU time and the
+`owed-credit`, and
 the `gpu-work` line counts `owed-jobs`. The three cascades and `mesh`
 scale with the triangles drawn and the fragments they cover. `surface` and
 `views` scale with the render grid's pixels: every pixel runs the same fixed
@@ -1153,8 +1164,8 @@ and whether that pixel's draw has not moved, its material is no screen and can
 show no narrow specular lobe (by its glossiest point, the least roughness its
 row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
 onto the receiver the
-preceding resolve marked smooth along both axes. The filter's first lane
-qualifies a tile whose own survey holds both and whose eight neighbours each
+preceding resolve marked smooth along both axes. The filter's lanes qualify a
+tile, reading the nine tiles' surveys and anchors together, whose own survey holds both and whose eight neighbours each
 show one surface continuing it, which keeps every edge out of the edge search's
 reach. A qualified tile goes to its bin's quarter twin
 (`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell

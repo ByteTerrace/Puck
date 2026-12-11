@@ -10,8 +10,8 @@
 // narrow specular lobe that could glint as the camera turns and every pixel reprojecting into the preceding resolve's
 // output onto the receiver it showed there, which marked its footprint smooth along both axes (the resolve's rate bits,
 // sdf-resolve.comp.hlsl); and whether the anchor's draw has not moved (SdfViewsRateUnmoved), which the resolve reads
-// in place of each sample's draw. The filter's first lane then reads the tile's survey and its eight neighbours' with their
-// anchors (sdfViewsRateDecide): a tile qualifies when its own survey holds both and every neighbour shows one surface
+// in place of each sample's draw. The filter's lanes then read the tile's survey and its eight neighbours' with their
+// anchors (sdfViewsRateVerdictOf): a tile qualifies when its own survey holds both and every neighbour shows one surface
 // with its identity and material, an anchor normal within SdfViewsRateAnchorFacing of its own and an anchor point on its
 // tangent plane. The neighbours hold every pixel within the edge search's reach (SDF_EDGE_REACH), and over the block no
 // pixel misses, no identity or material changes and no two neighbours turn as far as a crease, so no edge reaches the
@@ -198,55 +198,48 @@ bool sdfViewsRateOpens(SdfPixel own) {
             ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) != 0u)));
 }
 
-// Whether the tile's own survey qualified it, and whether it qualifies with its neighbours'. The tile's first lane reads
-// the nine surveys and the neighbours' anchors and writes both before the barrier that publishes them; every other lane
-// reads them after it.
-groupshared uint sdfViewsRateVerdict;
+// The tile's verdict: SdfViewsRateOwn where its own survey qualifies it, and SdfViewsRateQuarter where, besides, every
+// neighbour shows its anchor's surface; none for a tile that does not open (sdfViewsRateOpens). Every lane of the tile
+// decides it alike from the same words, the nine tiles' reads issued together, so the decision waits on memory once and
+// needs no group memory or barrier.
 static const uint SdfViewsRateOwn = 1u;
 static const uint SdfViewsRateQuarter = 2u;
 
-// The tile's decision, which every lane calls with whether the tile opens (sdfViewsRateOpens) before the barrier that
-// publishes sdfViewsRateVerdict.
-void sdfViewsRateDecide(SdfPixel own, bool opens) {
-    if (any((own.pixel % SDF_VISIBILITY_GROUP_EDGE) != 0u)) {
-        return;
+uint sdfViewsRateVerdictOf(SdfPixel own, bool opens) {
+    if (!opens) {
+        return 0u;
     }
 
-    uint verdict = 0u;
+    uint2 tileOrigin = (own.pixel - (own.pixel % SDF_VISIBILITY_GROUP_EDGE));
+    uint record = worldVisibilityRecord(tileOrigin, own.viewIndex);
+    float2 invDims = (1.0 / float2(worldViewDims(own.view)));
+    uint2 anchorKeys = uint2(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord],
+        (sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
+    float3 anchorPoint = (own.rayOrigin + (cameraRayDirection(own.view, ((float2(tileOrigin) + 0.5) * invDims))
+        * asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord])));
+    float3 anchorNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
+    bool qualifies = ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))] & (SdfViewsRateSurface | SdfViewsRateStill))
+        == (SdfViewsRateSurface | SdfViewsRateStill));
+    bool neighbours = true;
 
-    if (opens) {
-        uint across = sdfShadeTilesAcross();
-        uint centre = sdfShadeTileOf(own.pixel);
-        uint record = worldVisibilityRecord(own.pixel, own.viewIndex);
-        uint2 anchorKeys = uint2(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord],
-            (sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
-        float3 anchorPoint = (own.rayOrigin + (own.rayDirection * asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord])));
-        float3 anchorNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-        bool qualifies = ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, centre)] & (SdfViewsRateSurface | SdfViewsRateStill))
-            == (SdfViewsRateSurface | SdfViewsRateStill));
-
-        verdict = (qualifies ? SdfViewsRateOwn : 0u);
-
-        [loop] for (uint neighbour = 0u; (qualifies && (neighbour < 9u)); neighbour++) {
-            if (neighbour == 4u) {
-                continue;
-            }
-
-            uint2 pixel = ((own.pixel + (uint2((neighbour % 3u), (neighbour / 3u)) * SDF_VISIBILITY_GROUP_EDGE)) - SDF_VISIBILITY_GROUP_EDGE);
+    [unroll]
+    for (uint neighbour = 0u; (neighbour < 9u); neighbour++) {
+        if (neighbour != 4u) {
+            uint2 pixel = ((tileOrigin + (uint2((neighbour % 3u), (neighbour / 3u)) * SDF_VISIBILITY_GROUP_EDGE)) - SDF_VISIBILITY_GROUP_EDGE);
             uint at = worldVisibilityRecord(pixel, own.viewIndex);
             uint2 keys = uint2(sdfVisibilityRecordBuffer[at + SdfVisibilityIdentityWord],
                 (sdfVisibilityRecordBuffer[at + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
-            float3 direction = cameraRayDirection(own.view, ((float2(pixel) + 0.5) / float2(worldViewDims(own.view))));
-            float3 surfacePoint = (own.rayOrigin + (direction * asfloat(sdfVisibilityRecordBuffer[at + SdfVisibilityTWord])));
+            float3 surfacePoint = (own.rayOrigin + (cameraRayDirection(own.view, ((float2(pixel) + 0.5) * invDims))
+                * asfloat(sdfVisibilityRecordBuffer[at + SdfVisibilityTWord])));
             float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[at + SdfVisibilityNormalWord]);
 
-            qualifies = (((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))] & SdfViewsRateSurface) != 0u)
-                && (dot(normal, anchorNormal) >= SdfViewsRateAnchorFacing)
-                && sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint));
+            // and() keeps every neighbour's reads unconditional, so none waits on the one before it.
+            neighbours = and(and(neighbours, ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))] & SdfViewsRateSurface) != 0u)),
+                and((dot(normal, anchorNormal) >= SdfViewsRateAnchorFacing),
+                    sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint)));
         }
-        verdict |= (qualifies ? SdfViewsRateQuarter : 0u);
     }
-    sdfViewsRateVerdict = verdict;
+    return ((qualifies ? SdfViewsRateOwn : 0u) | ((qualifies && neighbours) ? SdfViewsRateQuarter : 0u));
 }
 #endif
 #endif

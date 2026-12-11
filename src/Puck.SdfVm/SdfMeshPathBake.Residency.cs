@@ -121,6 +121,31 @@ public sealed partial class SdfMeshPathBake {
     // bake's work an offer.
     private int m_deferredEntry;
 
+    // Takes the gate for a frame's step that a later frame may do in its place (ObserveResidency, ExchangeAhead): at once
+    // when no other thread holds it; otherwise false, deferring the step, unless the step has been deferred MostDeferred
+    // frames in a row, when it waits for the gate. So the frame waits behind a worker's hold at most one frame in
+    // MostDeferred + 1 for each such step, and the step is never put off for good.
+    private bool EnterGateOrDefer(SdfMeshBakeReport.Gate site, ref int deferred, out GateScope scope) {
+        if (TryEnterGateNow(scope: out scope, site: site)) {
+            deferred = 0;
+            return true;
+        }
+        if (deferred < MostDeferred) {
+            deferred++;
+            m_accounts.FrameGateDeferred();
+            return false;
+        }
+        deferred = 0;
+        scope = EnterGate(site: site);
+        return true;
+    }
+    // The frames in a row a frame's step may defer for a held gate (EnterGateOrDefer).
+    private const int MostDeferred = 3;
+    // The frames in a row ObserveResidency and ExchangeAhead have deferred. Read and written on the thread that runs the
+    // step, one at a time.
+    private int m_observeDeferred;
+    private int m_exchangeDeferred;
+
     // The outermost holds of the gate most lately released, each with the site it ended at, its thread and its span.
     // A hold writes its own as it leaves and an entry that waited reads them as it enters, both under the gate, so a
     // long wait names the holds it stood behind.
@@ -572,8 +597,9 @@ public sealed partial class SdfMeshPathBake {
     public void ObserveResidency(SdfWorldTables tables) {
         ArgumentNullException.ThrowIfNull(argument: tables);
 
-        // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue).
-        var scope = EnterGate(site: BakeGate.Observe);
+        // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue). A gate a
+        // worker holds defers the observation to a later frame rather than hold the frame behind the worker.
+        if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_observeDeferred, scope: out var scope)) { return; }
 
         try {
             if (!ReferenceEquals(m_observedTables, tables)) {
@@ -672,7 +698,9 @@ public sealed partial class SdfMeshPathBake {
     internal void JoinDemandMeasure() => m_measure.JoinMeasure();
 
     internal bool ExchangeAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
-        using (EnterGate(site: BakeGate.Observe)) {
+        // A gate a worker holds defers the exchange to a later frame, which then dresses it.
+        if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_exchangeDeferred, scope: out var entered)) { return false; }
+        using (entered) {
             foreach (var group in m_ahead) {
                 if (!group.Done || !group.Listed || group.Retired || !group.Ahead || group.RetryPending ||
                     group.Shown is not { } previous || group.Mesh is not { } next ||
