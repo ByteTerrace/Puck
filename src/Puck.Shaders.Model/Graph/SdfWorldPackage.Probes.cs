@@ -37,9 +37,19 @@ public static partial class SdfWorldPackage {
     /// <summary>The words a cell's pixels' mixes take, which follow the pool: one a pixel, naming the slots the pixel
     /// blends and their shares.</summary>
     public const uint ViewsProbeMixWords = (ViewsProbeRate * ViewsProbeRate);
-    /// <summary>The words the records' buffer holds for each cell: its record, its share of the pool and its pixels'
-    /// mixes. <c>SdfIsaHlsl</c> generates it as <c>SDF_VIEWS_PROBE_WORDS</c>.</summary>
-    public const uint ViewsProbeWords = ((ViewsProbeRecordWords + ViewsProbePoolWords) + ViewsProbeMixWords);
+    /// <summary>The words a cell adds to the lookup's misses, which follow the mixes: a count of the jobs no history entry
+    /// served, which <c>SdfWorldPassRecorder</c> zeroes before each lookup, then a word a job, which the gathers kernel
+    /// gathers and resolves. Two a cell hold every representative's job and every pool slot's, the most one dispatch
+    /// sends. <c>SdfIsaHlsl</c> generates it as <c>SDF_VIEWS_PROBE_MISS_WORDS</c>.</summary>
+    public const uint ViewsProbeMissWords = 2;
+    /// <summary>The words the records' buffer holds for each cell: its record, its share of the pool, its pixels' mixes
+    /// and its share of the misses. <c>SdfIsaHlsl</c> generates it as <c>SDF_VIEWS_PROBE_WORDS</c>.</summary>
+    public const uint ViewsProbeWords = (((ViewsProbeRecordWords + ViewsProbePoolWords) + ViewsProbeMixWords) + ViewsProbeMissWords);
+    /// <summary>The groups of the probe lookup's gathers kernel, which <c>SdfWorldPassRecorder</c> dispatches after the
+    /// lookup and whose lanes stride the lookup's misses: enough to fill the device when every job misses (a cold view),
+    /// few enough that a frame whose history served every job costs little more than their launch. <c>SdfIsaHlsl</c>
+    /// generates it as <c>SDF_VIEWS_PROBE_GATHER_GROUPS</c>.</summary>
+    public const uint ViewsProbeGatherGroups = 256;
 
     /// <summary>The preceding render's probe gathers a view's probe lookup reuses: <see cref="ViewsProbeHistoryWords"/>
     /// words a cell, the gather the cell's representative read and the receiver and volume state it was taken at

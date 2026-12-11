@@ -915,12 +915,15 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: depth.BufferHandle, sizeBytes: ((end - first) * sizeof(uint)), offsetBytes: (first * sizeof(uint)));
                     }
                     if (m_part is SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes) {
-                        // The pool's count of extra slots starts from zero before any group takes one; it follows the
-                        // records' planes (sdfViewsProbePoolWord in sdf-views-probes.hlsli).
+                        // The pool's count of extra slots starts from zero before any group takes one, and so does the
+                        // count of misses before any group lists one; each follows the records' planes
+                        // (sdfViewsProbePoolWord and sdfViewsProbeMissWord in sdf-views-probes.hlsli).
                         var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeRecordsWritten)].Buffer!;
-                        var count = (((records.SizeBytes / sizeof(uint)) / SdfWorldPackage.ViewsProbeWords) * SdfWorldPackage.ViewsProbeRecordWords);
+                        var plane = ((records.SizeBytes / sizeof(uint)) / SdfWorldPackage.ViewsProbeWords);
+                        var misses = (plane * ((SdfWorldPackage.ViewsProbeRecordWords + SdfWorldPackage.ViewsProbePoolWords) + SdfWorldPackage.ViewsProbeMixWords));
 
-                        recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle, sizeBytes: sizeof(uint), offsetBytes: (count * sizeof(uint)));
+                        recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle, sizeBytes: sizeof(uint), offsetBytes: ((plane * SdfWorldPackage.ViewsProbeRecordWords) * sizeof(uint)));
+                        recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle, sizeBytes: sizeof(uint), offsetBytes: (misses * sizeof(uint)));
                     }
                     if (m_fieldBands is not null) {
                         // The band's evaluation count starts from zero, and the whole of the colours with it on the band
@@ -945,14 +948,17 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
                         recorder.DispatchIndirect(commandBufferHandle: commandBuffer, argumentBufferHandle: arguments.BufferHandle,
                             argumentBufferOffset: ((records - SdfWorldPackage.GlassProbeArgumentsRecord) * ShaderPipelineDispatch.ArgumentBytes));
-                        return;
+                    } else {
+                        recorder.Dispatch(
+                            commandBufferHandle: commandBuffer,
+                            groupCountX: x,
+                            groupCountY: y,
+                            groupCountZ: 1
+                        );
                     }
-                    recorder.Dispatch(
-                        commandBufferHandle: commandBuffer,
-                        groupCountX: x,
-                        groupCountY: y,
-                        groupCountZ: 1
-                    );
+                    if (m_part is SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes) {
+                        RecordProbeGathers(commandBuffer: commandBuffer, recording: in recording, recorder: recorder, tables: tables);
+                    }
                     return;
                 }
         }
@@ -965,6 +971,18 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // Selects draws and levels on the GPU, then draws one indirect phase (two for opaque occlusion), pulling triangles
     // from the shared mesh region. A frame with no draws records the render pass alone, which clears the target; the glass
     // pass has no target, and draws over the recording's grid inside its framebuffer.
+    // The probe lookup's second step: the gathers kernel, a fixed count of groups whose lanes stride the misses the lookup
+    // listed, each gathered, kept in the history and resolved into its slot (passes/sdf-probe-lookup-stage.hlsli). It
+    // reads the misses and the extra slots each cell's record names, which the lookup wrote, and writes the history
+    // entries the lookup left to it.
+    private void RecordProbeGathers(nint commandBuffer, in RenderGraphPackageRecording recording, IGpuRecorder recorder, SdfWorldTables tables) {
+        var pipeline = tables.Pipeline(kernel: ((m_part == SdfWorldPackage.Parts.GlassProbes) ? SdfKernel.GlassProbeGathers : SdfKernel.ViewsProbeGathers));
+
+        recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeRecordsWritten)].Buffer!.BufferHandle);
+        recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeHistoryWritten)].Buffer!.BufferHandle);
+        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: SdfWorldPackage.ViewsProbeGatherGroups, groupCountY: 1, groupCountZ: 1);
+    }
     private void RecordMesh(in RenderGraphPackageRecording recording, SdfWorldTables tables, in SdfMeshCull cull, in SdfMeshDetail detail, bool occlude) {
         var count = tables.MeshDrawCount;
         var slot = recording.Slot;
