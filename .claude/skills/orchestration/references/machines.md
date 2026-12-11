@@ -33,7 +33,7 @@ boots, bakes and timings run once per lane and collide.
   window) goes ahead of the GPU queue for a minute or two, and any timing it overlapped is
   discounted.
 - **The benchmark runs once per batch** on the merged tip, never once per lane
-  ([what the lead runs](../../../../docs/plans/benchmark.md#what-the-lead-runs)). The standing set
+  ([what the lead runs](../../../../docs/development/contributing.md#frame-verdicts)). The standing set
   (`puck benchmark` with no `--world` or `--route`) plays the official world's `gallery-quick` and
   `gallery` routes. A batch that needs a lab's own route plays it, such as `puck lease quiet --holder
   lead --wait 600 -- <puck's absolute path> benchmark --world worlds/debug/labs/tree.puck --route tree-walk` (the tunnel lab's

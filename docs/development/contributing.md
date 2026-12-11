@@ -205,6 +205,17 @@ Each battery pins its corpora in its `corpora.json`; `--fetch-corpora` fills the
 
 Judge a performance change by counts first, with timing beside them only from a quiet machine ([verification](../../.claude/skills/verification/SKILL.md#readings-and-measurement)). In a live World, sample `world.counters` after frames render: its `gpu` section is per-pass counted work, and every other section is a registered engine counter. `world.budget` separates live program size from reserved capacity. For a repeatable reading, [`puck counters`](../reference/cli.md#puck-counterswork-counter-collector) boots the counters workload on each backend and `puck counters compare` compares two reports. The agent maps for cost are [.NET performance](../../.claude/skills/dotnet-performance/SKILL.md#measure-the-path-that-changes) and [GPU performance and cost](../../.claude/skills/rendering/SKILL.md#performance-and-cost).
 
+### Frame verdicts
+
+A frame verdict comes from [`puck benchmark`](../reference/cli.md#puck-benchmarkthe-route-benchmark), which plays a world's authored routes in real time. The lead runs it on the RTX 4070, under an exclusive quiet lease, at the start of a session, whenever a campaign says it is near its line, and after each merge batch:
+
+```sh
+puck lease quiet --holder lead --wait 600 -- <puck's absolute path> benchmark
+puck benchmark compare <earlier report directory> <this report directory>
+```
+
+Without `--world` or `--route` the verb opens the [official world](../../worlds/official/official.puck) and plays `gallery-quick` and `gallery`, each in a fresh World on each backend; `--route gallery-quick` or `--route gallery` runs one alone, and the [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes the walks. The remote and four-seat legs are named explicitly (`--route <route> --remote local --seats 4`). On the RTX 2060's consumer install, point the checkout's CLI at the installed player artifact and cache (`puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/gallery/gallery.puck --cache-dir <install>/cache`), or fold a run typed into the player build's console (`puck benchmark fold <run.json>`). [The benchmark plan](../plans/benchmark.md) holds the instrument's open stages.
+
 ### Browser engine changes
 
 Remove `C_INCLUDE_PATH` from the shell first if a Cosmocc toolchain set it ([cautions](#hardware-and-toolchain-cautions)).
