@@ -47,26 +47,31 @@ void PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) {
     uint2 pixel = uint2(input.position.xy);
     float t = length(input.world - view.position.xyz);
     uint record = sdfMeshRecord(input.draw);
-    uint triangleIndex = sdfMeshRasterTriangle(input, primitive);
-    uint first = (3u * triangleIndex);
-    float3 a = sdfMeshWorldPosition(record, first);
-    bool front = (dot(cross((sdfMeshWorldPosition(record, (first + 1u)) - a), (sdfMeshWorldPosition(record, (first + 2u)) - a)), (input.world - view.position.xyz)) < 0.0);
 
     // Only a covered pixel addresses the per-pixel records and sums: a helper lane of a quad that straddles the grid's
-    // last row or column lies outside the grid, where its record is past the end of the buffers.
+    // last row or column lies outside the grid, where its record is past the end of the buffers. Nothing below takes a
+    // derivative, so the facing, the material and the sums are all a covered pixel's alone.
     if (!IsHelperLane()) {
         SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, passGroup.imageExtent));
         float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
-        float3 ray = cameraRayDirection(view, (float2(pixel) + 0.5) / float2(passGroup.imageExtent));
-        float start = worldSurfaceNearDistance(view) / dot(ray, view.forward.xyz);
-        int materialId = sdfMeshRasterMaterial(input.draw, triangleIndex);
-        SdfMaterialData material = sdfMaterialLoad(materialId);
         // A draw a portal plane cuts, and one no ray starts inside, accumulate from the opaque hit, so a face of either
-        // behind the opaque hit writes nothing and marks no tile.
+        // behind the opaque hit writes nothing and marks no tile: such a fragment leaves before it reads its triangle's
+        // vertices or its material.
         bool relative = (any(sdfMeshClipPlane(record) != 0.0) || sdfGlassBeyondNear(record, view));
 
-        sdfGlassAccumulate(pixel, passGroup.imageExtent, t, start, opaque, front, material.absorption,
-            materialId, input.draw, triangleIndex, relative);
+        if (!relative || (t < opaque)) {
+            uint triangleIndex = sdfMeshRasterTriangle(input, primitive);
+            uint first = (3u * triangleIndex);
+            float3 a = sdfMeshWorldPosition(record, first);
+            bool front = (dot(cross((sdfMeshWorldPosition(record, (first + 1u)) - a), (sdfMeshWorldPosition(record, (first + 2u)) - a)), (input.world - view.position.xyz)) < 0.0);
+            float3 ray = cameraRayDirection(view, (float2(pixel) + 0.5) / float2(passGroup.imageExtent));
+            float start = worldSurfaceNearDistance(view) / dot(ray, view.forward.xyz);
+            int materialId = sdfMeshRasterMaterial(input.draw, triangleIndex);
+            SdfMaterialData material = sdfMaterialLoad(materialId);
+
+            sdfGlassAccumulate(pixel, passGroup.imageExtent, t, start, opaque, front, material.absorption,
+                materialId, input.draw, triangleIndex, relative);
+        }
     }
     puckCountFragmentWork(0u, 1u);
 }
