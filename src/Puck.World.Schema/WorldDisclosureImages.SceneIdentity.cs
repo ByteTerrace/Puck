@@ -7,15 +7,14 @@ using Puck.World.Protocol;
 namespace Puck.World;
 
 public sealed partial class WorldDisclosureImages {
-    // One audience's scene identity (SceneIdentity) and the parts it digests. While nothing it was computed from can
-    // have moved (the same source document, arena and policy revision, the same frame identity, and either the same move
-    // sequence or every row the scene reads standing at the version and dependency versions it was computed at) it is
-    // answered without reading a row; after that the parts are read again and the pin is spelled again only when they
-    // differ, so a tick that moved no scene input spells none.
+    // One audience's scene identity (SceneIdentity) and the parts it digests, filed under the audience key, which a
+    // policy edit drops. While the same source document, arena and move sequence stand it is answered without reading
+    // a row; while the frame identity also stands, only the scene rows the moves since Moves name (each row and the rows
+    // whose policies read it) are read again, against the version and dependency versions each part was taken at, and
+    // the pin is spelled again only when a part differs, so a tick that moved no scene input spells none.
     private sealed class SceneEntry {
         public WorldDefinition? Source;
         public StateArena? Arena;
-        public long Revision = -1L;
         public long Moves = -1L;
         public ContentPin Frame;
         public ContentPin Identity;
@@ -26,16 +25,58 @@ public sealed partial class WorldDisclosureImages {
         public ulong[] Dependencies = [];
         public object? RowsOf;
     }
-    // Whether every row the entry's scene reads stands at the version it was computed at, with its dependencies.
-    private bool SceneRowsStand(SceneEntry entry, StateArena arena) {
+    // Brings an entry whose source, store, definition and frame stand current to the store, from the rows that moved
+    // since its place: a scene row answers differently only after its own version or one of its dependencies' moved,
+    // so only the moved rows and the rows whose policies read them are read again, and the pin is spelled again only
+    // when a part differs. False when the store cannot name the rows that moved (every version restarted), for a
+    // whole reading.
+    private bool AdvanceScene(SceneEntry entry, AudienceKey audience, StateArena arena, bool replica, ref WorldStateDisclosure.Observer observer) {
         var rows = entry.Rows;
+        var moved = m_sceneMoved;
+        var place = entry.Moves;
 
-        if (entry.Versions.Length != rows.Length) { return false; }
-        for (var index = 0; index < rows.Length; index++) {
-            if ((arena.RowVersion(rows[index]) != entry.Versions[index]) || (DependencyVersions(arena, rows[index]) != entry.Dependencies[index])) { return false; }
+        moved.Clear();
+        if ((entry.Versions.Length != rows.Length) || (entry.PartsLength != (SHA256.HashSizeInBytes + (rows.Length * ScenePartBytes))) ||
+            !arena.TryReadMoves(ref place, moved)) { return false; }
+        var affected = m_sceneAffected;
+
+        affected.Clear();
+        AddAffected(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(moved), int.MaxValue, affected);
+        m_work.Add(RowVisits, affected.Count);
+        Span<byte> part = stackalloc byte[ScenePartBytes];
+        var changed = false;
+
+        foreach (var row in affected.Members) {
+            var index = Array.BinarySearch(rows, row);
+
+            if (index < 0) { continue; }
+            var version = arena.RowVersion(row);
+            var dependencies = DependencyVersions(arena, row);
+
+            if ((version == entry.Versions[index]) && (dependencies == entry.Dependencies[index])) { continue; }
+            entry.Versions[index] = version; entry.Dependencies[index] = dependencies;
+            WriteScenePart(part, audience, row, replica, ref observer);
+            var held = entry.Parts.AsSpan(SHA256.HashSizeInBytes + (index * ScenePartBytes), ScenePartBytes);
+
+            if (part.SequenceEqual(held)) { continue; }
+            part.CopyTo(held);
+            changed = true;
         }
+        if (changed) { entry.Identity = ContentPin.Compute(entry.Parts.AsSpan(0, entry.PartsLength)); }
+        entry.Moves = place;
         return true;
     }
+    // One scene row's part of the identity: a marker byte and a digest slot, the slot left zero for a row the view reads
+    // whole and the row's image digest otherwise. At a replica a row is included whenever the view observes, so
+    // ReadsWhole is the observer's answer.
+    private void WriteScenePart(Span<byte> part, AudienceKey audience, int row, bool replica, ref WorldStateDisclosure.Observer observer) {
+        part.Clear();
+        if (replica ? observer.ReadsWhole(row) : audience.View.ReadsWhole(row)) { part[0] = WholeMarker; return; }
+        RowDigest(audience, row).CopyTo(part[1..]);
+    }
+    private const int ScenePartBytes = (1 + SHA256.HashSizeInBytes);
+    private readonly List<int> m_sceneMoved = [];
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_sceneAffected = new();
     private readonly Dictionary<string, SceneEntry> m_scenes = new(comparer: StringComparer.Ordinal);
     // The rows a source document's scene reads by name (SceneInputRows), resolved once per source.
     private WorldDefinition? m_sceneRowsSource;
@@ -59,18 +100,22 @@ public sealed partial class WorldDisclosureImages {
         var settled = Settled(arena);
         var held = (settled ? m_scenes.GetValueOrDefault(audience.Text) : null);
 
+        // Every structure or audience write moves a row's version with it, so the move sequence standing proves the
+        // disclosure revision stands too; a policy edit drops every entry (Prepare).
         if ((held is not null) && (held.RowsOf is not null) && ReferenceEquals(held.Source, source) && ReferenceEquals(held.Arena, arena) &&
-            (held.Revision == arena.DisclosureRevision) && (held.Moves == arena.MoveSequence)) {
+            (held.Moves == arena.MoveSequence)) {
             return held.Identity;
         }
+        m_work.Count(SceneReadings);
         var definition = Framed(audience);
         var frame = definition.Frame;
+        var replica = (view.Observes && (view.Ceiling == WorldDisclosureTier.Replica));
+        var observer = view.Observer;
 
-        // A row elsewhere in the arena moves the sequence on most ticks, so an entry also stands while its own rows do.
-        if ((held is not null) && ReferenceEquals(held.Source, source) && ReferenceEquals(held.Arena, arena) &&
-            (held.Revision == arena.DisclosureRevision) && (held.Frame == frame) &&
-            ((held.Moves == arena.MoveSequence) || (ReferenceEquals(held.RowsOf, definition) && SceneRowsStand(held, arena)))) {
-            held.Moves = arena.MoveSequence;
+        // A row elsewhere in the arena moves the sequence on most ticks, so an entry whose frame stands is brought
+        // current from the rows that moved since it was taken.
+        if ((held is not null) && ReferenceEquals(held.Source, source) && ReferenceEquals(held.Arena, arena) && (held.Frame == frame) &&
+            ReferenceEquals(held.RowsOf, definition) && AdvanceScene(held, audience, arena, replica, ref observer)) {
             return held.Identity;
         }
         var entry = (held ?? new SceneEntry());
@@ -86,19 +131,18 @@ public sealed partial class WorldDisclosureImages {
         var at = 0;
         definition.FrameDigest.CopyTo(parts[at..]); at += SHA256.HashSizeInBytes;
         // The view's admissions are read once for the whole walk, at this one instant, never once a row.
-        var replica = (view.Observes && (view.Ceiling == WorldDisclosureTier.Replica));
-        var observer = view.Observer;
         if (entry.Versions.Length != entry.Rows.Length) { entry.Versions = new ulong[entry.Rows.Length]; entry.Dependencies = new ulong[entry.Rows.Length]; }
+        // Read before any row: a row that moves after this place is one the next pass visits.
+        var moves = arena.MoveSequence;
+        m_work.Add(RowVisits, entry.Rows.Length);
         for (var index = 0; index < entry.Rows.Length; index++) {
             var row = entry.Rows[index];
             entry.Versions[index] = arena.RowVersion(row);
             entry.Dependencies[index] = DependencyVersions(arena, row);
-            // At a replica a row is included whenever the view observes, so ReadsWhole is the observer's answer.
-            if (replica ? observer.ReadsWhole(row) : view.ReadsWhole(row)) { parts[at] = WholeMarker; at += 1 + SHA256.HashSizeInBytes; continue; }
-            at += 1;
-            RowDigest(audience, row).CopyTo(parts[at..]); at += SHA256.HashSizeInBytes;
+            WriteScenePart(parts.Slice(at, ScenePartBytes), audience, row, replica, ref observer);
+            at += ScenePartBytes;
         }
-        entry.Source = source; entry.Arena = arena; entry.Revision = arena.DisclosureRevision; entry.Moves = arena.MoveSequence;
+        entry.Source = source; entry.Arena = arena; entry.Moves = moves;
         entry.Frame = frame;
         if ((entry.PartsLength != length) || !parts.SequenceEqual(entry.Parts.AsSpan(0, length))) {
             ArrayCapacity.EnsureLength(ref entry.Parts, length);
