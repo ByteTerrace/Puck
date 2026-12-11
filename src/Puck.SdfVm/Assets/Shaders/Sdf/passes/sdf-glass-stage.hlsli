@@ -247,6 +247,31 @@ void sdfGlassDirect(SdfMaterialData material, float3 position, float3 normal, fl
     }
 }
 
+// Walks specular highlights alone over `lights` for a curved or tilted inner glass interface that reuses the nearest
+// interface's diffuse lighting and resolved probes.
+float3 sdfGlassSpecularHighlights(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, SdfLightList lights) {
+    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
+    SdfLightSource light;
+    float3 highlights = float3(0.0, 0.0, 0.0);
+
+    // The directional lights, then the rest (SdfLightSidesDirectional).
+    [unroll]
+    for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+        SdfLightWalk walk = sdfLightWalkStart(lights, sides);
+
+        [loop]
+        while (sdfLightNext(walk, light, sides)) {
+            if (!sdfLightOnSide(light, sides)) continue;
+            SdfLightInputs inputs = sdfLightInputs(light, surface, false, false);
+            SdfLightResponse response = sdfLightResponse(light, surface, inputs, (SdfLightReplacesDiffuse | SdfLightReplacesRim | SdfLightReplacesAttenuation));
+
+            highlights += response.specular;
+        }
+    }
+
+    return highlights;
+}
+
 // The layer list's entries past the first, which the near interface is (sdfGlassFrontAt): a face enters a pixel's list
 // once, so none of them repeats it.
 uint sdfGlassLayersBeyond(uint word) {
@@ -444,23 +469,22 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     float3 scatterReceived = float3(0.0, 0.0, 0.0);
     float scatterIncoming = 0.0;
 
-    // The light of the nearest layer before the one shading that walked the tile's lights (the near layer, until a far
-    // layer walks), which a far layer reuses where its face and material allow; its material is what a far layer
-    // compares its program with (sdfShadeBinding).
-    int walkedMaterialId = 0;
-    float3 walkedNormal = float3(0.0, 0.0, 1.0);
-    float walkedRoughness = 0.0;
-    float walkedWrap = 0.0;
-    float walkedSpecular = 0.04;
-    float3 walkedRadiance = float3(0.0, 0.0, 0.0);
-    float3 walkedIndirect = float3(0.0, 0.0, 0.0);
-    float3 walkedHighlights = float3(0.0, 0.0, 0.0);
-    float3 walkedRim = float3(0.0, 0.0, 0.0);
-    float walkedAttenuation = 1.0;
-    float walkedLinework = 0.0;
-    float3 walkedEnvironment = float3(0.0, 0.0, 0.0);
-    float walkedIncoming = 0.0;
-    float walkedAnalyticOcclusion = 1.0;
+    // The near layer's light, which a far layer reuses where its face and material allow; its material is what a far
+    // layer compares its program with (sdfShadeBinding).
+    int nearMaterialId = 0;
+    float3 nearNormal = float3(0.0, 0.0, 1.0);
+    float nearRoughness = 0.0;
+    float nearWrap = 0.0;
+    float nearSpecular = 0.04;
+    float3 nearRadiance = float3(0.0, 0.0, 0.0);
+    float3 nearIndirect = float3(0.0, 0.0, 0.0);
+    float3 nearHighlights = float3(0.0, 0.0, 0.0);
+    float3 nearRim = float3(0.0, 0.0, 0.0);
+    float nearAttenuation = 1.0;
+    float nearLightLinework = 0.0;
+    float3 nearEnvironment = float3(0.0, 0.0, 0.0);
+    float nearIncoming = 0.0;
+    float nearAnalyticOcclusion = 1.0;
 
     if (glass || scatterAlone) {
         float3 depth = max(sdfGlassOpticalDepthAt(word) - insideDepth, 0.0);
@@ -609,48 +633,49 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             float3 reflectDirection = reflect(rayDirection, normal);
             float3 environment = float3(0.0, 0.0, 0.0);
             bool needsEnv = (revealed < 0.999);
-            // The near layer walks the tile's lights, and a far layer does where it can reuse none of the walked layer's
+            // The near layer walks the tile's lights, and a far layer does where it can reuse none of the near layer's
             // light; the walk is one site below, so its state is live once in the loop rather than once per branch.
             bool walks = isNear;
-            // Whether this layer reads its own environment rather than the walked layer's; it is read at one site below.
+            // Whether this layer reads its own environment rather than the near layer's; it is read at one site below.
             bool readsEnvironment = isNear;
             // Likewise whether it reads its own indirect light, under `occlusion`.
             bool readsIndirect = false;
-            float occlusion = walkedAnalyticOcclusion;
+            float occlusion = nearAnalyticOcclusion;
 
             if (!isNear) {
-                float alignment = dot(normal, walkedNormal);
-                bool sameProgram = (!sdfShadeHas(shadeBinding, 0u) && all(shadeBinding.range == sdfShadeBinding(walkedMaterialId).range));
-                bool aligned = (sameProgram && (alignment >= 0.985) && (abs(roughness - walkedRoughness) <= 0.02) && (abs(material.wrap - walkedWrap) <= 0.02));
+                float alignment = dot(normal, nearNormal);
+                bool sameProgram = (!sdfShadeHas(shadeBinding, 0u) && all(shadeBinding.range == sdfShadeBinding(nearMaterialId).range));
+                bool aligned = (sameProgram && (alignment >= 0.985) && (abs(roughness - nearRoughness) <= 0.02) && (abs(material.wrap - nearWrap) <= 0.02));
                 float passedWeight = (max(passedSoFar.x, max(passedSoFar.y, passedSoFar.z)) * (1.0 - revealed));
-                // A far layer that shows too little to need its own light, or whose own highlights would blur away,
-                // takes the walked layer's light over the hemisphere the two faces share; one that shows enough of
-                // itself walks its lights (a clear unbound face's highlights are its own).
-                bool approximates = (boundShade ? (sameProgram && (passedWeight < 0.04)) : ((passedWeight < 0.02) || (roughness >= 0.65)));
 
                 farReused++;
                 if (aligned) {
-                    radiance = walkedRadiance;
-                    indirect = walkedIndirect;
-                    incoming = walkedIncoming;
-                    highlights = (walkedHighlights * (f0 / walkedSpecular));
-                    rim = walkedRim;
-                    attenuation = walkedAttenuation;
-                    linework = walkedLinework;
+                    radiance = nearRadiance;
+                    indirect = nearIndirect;
+                    incoming = nearIncoming;
+                    highlights = (nearHighlights * (f0 / nearSpecular));
+                    rim = nearRim;
+                    attenuation = nearAttenuation;
+                    linework = nearLightLinework;
                     if (needsEnv) {
-                        environment = walkedEnvironment;
+                        environment = nearEnvironment;
                     }
                     received = (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
-                } else if (approximates) {
+                } else if (!boundShade || (sameProgram && (passedWeight < 0.04))) {
                     float hemisphereShare = lerp(0.35, 1.0, saturate(0.5 + (0.5 * alignment)));
 
-                    radiance = (walkedRadiance * hemisphereShare);
+                    radiance = (nearRadiance * hemisphereShare);
                     readsIndirect = true;
                     readsEnvironment = needsEnv;
-                    highlights = (walkedHighlights * ((f0 / walkedSpecular) * saturate(alignment)));
-                    rim = (walkedRim * saturate(alignment));
-                    attenuation = walkedAttenuation;
-                    linework = walkedLinework;
+                    if (!boundShade && (passedWeight >= 0.02) && (roughness < 0.65)) {
+                        farLightWalks++;
+                        highlights = sdfGlassSpecularHighlights(material, surfacePoint, normal, rayDirection, nearProbes, tileLights);
+                    } else {
+                        highlights = (nearHighlights * ((f0 / nearSpecular) * saturate(alignment)));
+                        rim = (nearRim * saturate(alignment));
+                        attenuation = nearAttenuation;
+                        linework = nearLightLinework;
+                    }
                 } else {
                     farLightWalks++;
                     walks = true;
@@ -660,8 +685,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 sdfGlassDirect(material, surfacePoint, normal, rayDirection, nearProbes, tileLights, shadeBinding, shadeStamp,
                     highlights, radiance, occlusion, rim, attenuation, linework);
                 readsIndirect = true;
-                // A walking layer becomes the one later layers reuse, so it reads its environment whatever it reveals.
-                readsEnvironment = true;
+                readsEnvironment = (readsEnvironment || needsEnv);
             }
             if (readsIndirect) {
                 received = sdfGlassWithIndirect(material, radiance, sdfGlassIndirectAt(nearProbes, normal), occlusion, indirect, incoming);
@@ -680,27 +704,26 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                     environment = ownEnvironment;
                 }
             }
-            // A layer that walked is the one later layers reuse. Each walk replaces the light the one before it held, so
-            // none of that light is live across a walk.
-            if (walks) {
-                walkedMaterialId = materialId;
-                walkedNormal = normal;
-                walkedRoughness = roughness;
-                walkedWrap = material.wrap;
-                walkedSpecular = max(material.specular, 1.0e-4);
-                walkedRadiance = radiance;
-                walkedIndirect = indirect;
-                walkedHighlights = highlights;
-                walkedRim = rim;
-                walkedAttenuation = attenuation;
-                walkedLinework = linework;
-                walkedEnvironment = ownEnvironment;
-                walkedIncoming = incoming;
-                // The walk measured its analytic occlusion at this point and normal.
-                walkedAnalyticOcclusion = occlusion;
+            // The near layer's light, which the far layers reuse.
+            if (isNear) {
+                nearMaterialId = materialId;
+                nearNormal = normal;
+                nearRoughness = roughness;
+                nearWrap = material.wrap;
+                nearSpecular = max(material.specular, 1.0e-4);
+                nearRadiance = radiance;
+                nearIndirect = indirect;
+                nearHighlights = highlights;
+                nearRim = rim;
+                nearAttenuation = attenuation;
+                nearLightLinework = linework;
+                nearEnvironment = ownEnvironment;
+                nearIncoming = incoming;
+                // The near layer always walks, which measured its analytic occlusion at this point and normal.
+                nearAnalyticOcclusion = occlusion;
             }
             // The medium the ray starts in scatters the near layer's light toward the eye, over the hemisphere the
-            // scatter's normal shares with the near face; taken here, while that light is the walked layer's.
+            // scatter's normal shares with the near face, taken here rather than holding that light past the loop.
             if (isNear && hasInsideScatter) {
                 float3 scatterRadiance = (radiance * lerp(0.35, 1.0, saturate(0.5 + (0.5 * dot(scatterNormal, normal)))));
                 float3 scatterIndirect;
