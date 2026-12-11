@@ -262,6 +262,7 @@
 #define SDF_MESH_POSED_BEND         0x80000000u
 #define SDF_MESH_POSE_BEND_JOB      0xFFFFFFFFu
 #define SDF_MESH_POSE_FLOW_WORDS    8u
+#define SDF_MESH_POSE_HEADER_WORDS  2u
 
 // The still words (SdfMeshStill).
 #define SDF_MESH_STILL_DRAWS   8u

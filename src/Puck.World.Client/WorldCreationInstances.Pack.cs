@@ -239,15 +239,11 @@ public sealed partial class WorldCreationInstances {
             }
         }
 
-        // A partition poses a run of registrations, a few runs for each thread the pool has: one registration a partition
-        // put every thread's claim of its next registration on the fork's one counter, thousands of times a frame.
-        var chunk = ((Jobs is { Serial: false } pool) ? Math.Clamp(value: (poses / (PoseRunsPerThread * pool.Workers.Count)), min: 1, max: MaxPosesPerPartition) : poses);
-
-        m_posePartitions.Begin(client: client, deltaSeconds: deltaSeconds, parkPosition: parkPosition, transforms: transforms, poses: poses, chunk: Math.Max(val1: chunk, val2: 1));
+        m_posePartitions.Begin(client: client, deltaSeconds: deltaSeconds, parkPosition: parkPosition, transforms: transforms);
         try {
-            var partitions = PartitionRuns.Count(count: poses, run: m_posePartitions.Chunk);
+            var partitions = CutPoses(poses: poses);
 
-            if (Jobs is { } jobs) {
+            if ((partitions > 1) && (Jobs is { } jobs)) {
                 jobs.Fork(body: m_posePartitions, jobClass: JobClass.Frame, partitions: partitions);
             } else {
                 for (var partition = 0; (partition < partitions); partition++) {
@@ -425,45 +421,63 @@ public sealed partial class WorldCreationInstances {
     private bool m_packPoseMoved;
 
     private PackStep[] m_steps = [];
-    // The pool entries the first pass found posing in full, in pool order: partition i poses m_poseOrder[i].
+    // The pool entries the first pass found posing in full, in pool order; partition p poses m_poseOrder[m_poseEnds[p - 1]]
+    // to m_poseOrder[m_poseEnds[p] - 1] (CutPoses).
     private int[] m_poseOrder = [];
+    private long[] m_poseWeights = [];
+    private int[] m_poseEnds = [];
 
-    // How many runs of registrations the pose fork cuts for each pool thread, so a run holding an expensive rig leaves the
-    // other threads work to take, and the most registrations one run holds.
+    // How many runs of registrations the pose fork cuts at most for each pool thread, so a run holding an expensive rig
+    // leaves the other threads work to take.
     private const int PoseRunsPerThread = 4;
-    private const int MaxPosesPerPartition = 32;
 
-    // The pose fork's partitions: a run of registrations' full poses each, in pose order. Every partition writes only its
-    // registrations (their fields, their effectors' held answers, their pack steps) and those registrations' slot ranges of
-    // the table, and reads the client, the definition and the state mirror, which nothing writes during the fork but a
-    // lease's first acquisition of a slot, which the mirror serializes (WorldStateMirror.Acquire). A rig that reads
+    // Cuts the pack's full poses into contiguous runs by each registration's latest pose time (PoseTicks), every run worth
+    // at least a fork's paying share (PartitionRuns.PayingTicks): a pack whose poses together cost less than that poses on
+    // the packing thread, with no worker woken. A registration never posed weighs a paying share, so a pack of new ones
+    // spreads at once. Returns the partition count.
+    private int CutPoses(int poses) {
+        if (poses == 0) { return 0; }
+        Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_poseWeights, required: poses);
+        Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_poseEnds, required: poses);
+
+        var weights = m_poseWeights.AsSpan(start: 0, length: poses);
+
+        for (var at = 0; (at < poses); at++) {
+            var ticks = m_pool[m_poseOrder[at]]!.PoseTicks;
+
+            weights[at] = ((ticks > 0L) ? ticks : PartitionRuns.PayingTicks);
+        }
+
+        var limit = ((Jobs is { Serial: false } pool) ? (PoseRunsPerThread * pool.Workers.Count) : 1);
+
+        return PartitionRuns.CutByWeight(ends: m_poseEnds, limit: limit, target: PartitionRuns.PayingTicks, weights: weights);
+    }
+
+    // The pose fork's partitions: a run of registrations' full poses each, in pose order (CutPoses). Every partition writes
+    // only its registrations (their fields, their effectors' held answers, their pack steps) and those registrations' slot
+    // ranges of the table, and reads the client, the definition and the state mirror, which nothing writes during the fork
+    // but a lease's first acquisition of a slot, which the mirror serializes (WorldStateMirror.Acquire). A rig that reads
     // another body is never in the fork, so no partition reads another registration's pose.
     private sealed class PosePartitions(WorldCreationInstances owner) : Puck.Abstractions.Jobs.IJobPartitions {
         private IWorldStampSource? m_client;
         private DynamicTransform[] m_transforms = [];
         private float m_deltaSeconds;
         private Vector3 m_parkPosition;
-        private int m_poses;
 
-        // The registrations a partition poses.
-        public int Chunk { get; private set; } = 1;
-
-        public void Begin(IWorldStampSource client, float deltaSeconds, Vector3 parkPosition, DynamicTransform[] transforms, int poses, int chunk) {
+        public void Begin(IWorldStampSource client, float deltaSeconds, Vector3 parkPosition, DynamicTransform[] transforms) {
             m_client = client;
             m_deltaSeconds = deltaSeconds;
             m_parkPosition = parkPosition;
             m_transforms = transforms;
-            m_poses = poses;
-            Chunk = chunk;
         }
         public void End() {
             m_client = null;
             m_transforms = [];
         }
         public void Run(int partition) {
-            var (start, end) = PartitionRuns.Of(count: m_poses, partition: partition, run: Chunk);
+            var end = owner.m_poseEnds[partition];
 
-            for (var at = start; (at < end); at++) {
+            for (var at = ((partition == 0) ? 0 : owner.m_poseEnds[(partition - 1)]); (at < end); at++) {
                 owner.Pose(client: m_client!, deltaSeconds: m_deltaSeconds, index: owner.m_poseOrder[at], parkPosition: m_parkPosition, transforms: m_transforms);
             }
         }
@@ -652,7 +666,7 @@ public sealed partial class WorldCreationInstances {
         var live = m_pool[index]!;
         var poseFrameBefore = live.PoseFrame;
         var outside = (live.RatePack == m_packCount && live.RatePixelsPerMetre == 0f) ? m_rateCounts : null;
-        var started = outside is null ? 0L : Stopwatch.GetTimestamp();
+        var started = Stopwatch.GetTimestamp();
 
         step.SlotsMoved = PackRegistration(
             client: client,
@@ -668,7 +682,8 @@ public sealed partial class WorldCreationInstances {
             transforms: transforms
         );
         step.PoseFrameChanged = (live.PoseFrame != poseFrameBefore);
-        step.OutsidePoseNanoseconds = outside is null ? 0L : (long)Stopwatch.GetElapsedTime(started).TotalNanoseconds;
+        live.PoseTicks = (Stopwatch.GetTimestamp() - started);
+        step.OutsidePoseNanoseconds = outside is null ? 0L : (long)Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: live.PoseTicks).TotalNanoseconds;
         if (step.SlotsMoved) {
             live.PoseSerial++;
         }

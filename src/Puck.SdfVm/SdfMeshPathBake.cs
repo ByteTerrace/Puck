@@ -1394,11 +1394,14 @@ public sealed partial class SdfMeshPathBake {
         return TakeUnderGate(field, out batch, limit, owedOnly, out heldWork);
     }
     // The take under the bake's gate. However the take ends, what it promised of the readback window and did not grant is
-    // promised no longer once it leaves, still under the gate (EndReadbackTake).
+    // promised no longer once it leaves, still under the gate (EndReadbackTake). A take that finds the gate held takes
+    // nothing rather than wait behind a worker's hold: the pump that asked is offered the take again once that hold
+    // ends (TryEnterFrameGate).
     private bool TakeUnderGate(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) {
         batch = null;
         heldWork = 0L;
-        using var gate = EnterFrameGate(site: BakeGate.Take);
+        if (!TryEnterFrameGate(site: BakeGate.Take, scope: out var entered)) { return false; }
+        using var gate = entered;
         try {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program) || KernelIdentityPending) { return false; }
             if (limit.Exact && !ProducersRested()) { return false; }

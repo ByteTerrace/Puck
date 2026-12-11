@@ -8,7 +8,7 @@ namespace Puck.SdfVm;
 // every submission queued before it have finished, the views that read this slot two uploads earlier among them, but not
 // the views deferred after it (its fence answers from a signal of its own), flushes the slot's share of every
 // region, and records the fillers' first transitions, the regions' copies, the posed vertices and the world's shadow
-// layers (SdfWorldShadows),
+// layers (SdfWorldShadows), between timestamps that time each part (SdfWorldTables.UploadTiming.cs),
 // each handing what it wrote to every shader stage that reads it in a later submission. The graph's
 // environment producer runs afterward, once its panorama images have been acquired.
 public sealed partial class SdfWorldTables {
@@ -75,8 +75,10 @@ public sealed partial class SdfWorldTables {
             m_completedUploads = m_uploads;
         }
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
-        // Every earlier upload is complete, the slot's last among them: what its shadow selections read back is ready.
+        // Every earlier upload is complete, the slot's last among them: what its shadow selections read back is ready, and
+        // so are its timestamps.
         m_shadows?.Completed(slot: slot);
+        ReadUploadTiming(slot: slot);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // The flush below rewrites the slot's buffers, which a background job that leased the slot may still read.
         m_gpuWork.EndLeases(ringSlot: slot);
@@ -94,6 +96,7 @@ public sealed partial class SdfWorldTables {
             commandBufferHandle: commandBuffer,
             label: DebugLabel
         );
+        StampUploadStart(commandBuffer: commandBuffer, slot: slot);
         // The presentation's mesh region records what it owes that no landing job carries (a compaction's moves, a
         // grown region's carry) ahead of this residency's passes, whichever residency's plan owed it. Invariant: the
         // upload that carries the copies reaches the queue before every pass that reads the moved words, this residency's
@@ -146,18 +149,24 @@ public sealed partial class SdfWorldTables {
         if (!keepsMotion) {
             RecordPreviousTables(commandBuffer: commandBuffer, previousSlot: previousSlot);
         }
+        // Writes the posing's jobs into the pose table, which the copies below carry to the kernel (RecordPosing).
+        PlanPosing(slot: slot);
         RecordRegionCopies();
         if (!keepsMotion) {
             CompletePreviousTables(commandBuffer: commandBuffer);
         }
         m_work.LeavePass();
         RecordSkyEnvironmentDecision();
+        StampUpload(commandBuffer: commandBuffer, mark: CopiesMark, slot: slot);
         // After the region copies and the previous tables' copies and seeds, which the still words compare.
         RecordStill(commandBuffer: commandBuffer, slot: slot, owed: stillOwed);
+        StampUpload(commandBuffer: commandBuffer, mark: StillMark, slot: slot);
         // After the region copies, which hand the pose table, the mesh region and the transforms to the pose kernel and the
         // vertex stage the shadows draw with; the shadows read what the kernel posed.
         RecordPosing(commandBuffer: commandBuffer, slot: slot);
+        StampUpload(commandBuffer: commandBuffer, mark: PoseMark, slot: slot);
         RecordShadows(commandBuffer: commandBuffer, slot: slot);
+        StampUpload(commandBuffer: commandBuffer, mark: ShadowsMark, slot: slot);
         recorder.EndDebugGroup(commandBufferHandle: commandBuffer);
         recorder.EndCommandBuffer(commandBufferHandle: commandBuffer);
     }

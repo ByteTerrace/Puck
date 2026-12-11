@@ -484,6 +484,18 @@ on which writes are structural. A reader that keeps a row's keys, or anything
 else that no cell value can change, compares it instead of `RowVersion` and is
 not disturbed by a value write.
 
+One counter covers the whole arena's audience policies.
+`StateArena.PolicyGeneration` moves on every write that can change what the
+policies are: a cell's own audience, or the members, order or cursors of a row
+whose storage carries cell audiences, whether the write commits, sits inside an
+open scope or is put back by a rewind, and on every adoption of another store's
+rows. It never repeats a value, so an index of the declared and cell policies,
+the zones containing each row and the rows a policy reads its readers from,
+taken at one value, is exact while the value stands, inside a scope as outside
+one. `WorldDisclosureImages` walks its policy index only when it moves, and a
+value write or a membership change in a row without cell audiences never moves
+it.
+
 A **generation** says only that the row was mutated. A reader that keeps
 something derived per lane ordinal (a body's kit, look and size from its own
 registers) follows the cell-level form instead: `StateArena.WatchLaneTouches`

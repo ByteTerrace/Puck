@@ -575,7 +575,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             block: recording.PassBlock,
             frame: frame,
             height: height,
-            occluderMask: tables.OccluderMaskOf(frame: frame, view: view),
+            selection: tables.ViewLightsOf(frame: frame, view: view),
             tables: tables.PassValues,
             view: view,
             width: width

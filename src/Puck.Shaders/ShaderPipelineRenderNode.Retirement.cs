@@ -65,10 +65,11 @@ public sealed partial class ShaderPipelineRenderNode {
     /// <summary>Gets the bytes of every GPU resource the node owns: the installed graph with its preview, replaced
     /// objects waiting for the GPU to finish with them, published images and buffers held from a replaced graph, finite read-epoch
     /// copies, and the staging
-    /// buffer the capture readback holds once a capture has been served, plus package and timestamp readback buffers.</summary>
+    /// buffer the capture readback holds once a capture has been served, plus package readback buffers and the timestamp
+    /// pools' query results.</summary>
     public ulong OwnedBytes {
         get {
-            var bytes = checked((((AllocationBytes + m_readbackBytes) + TimingReadbackBytes) + PackageReadbackBytes(passes: m_passes)));
+            var bytes = checked((((AllocationBytes + m_readbackBytes) + TimingQueryBytes) + PackageReadbackBytes(passes: m_passes)));
 
             bytes = checked(bytes + m_retiredBytes);
             foreach (var retired in m_retiredPublications) {

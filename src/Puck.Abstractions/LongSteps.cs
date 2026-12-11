@@ -18,11 +18,13 @@ public static class LongSteps {
     /// <param name="tag">The line's opening words, naming the routine.</param>
     /// <param name="countName">The name of how much the routine had to do, or <see langword="null"/> for none.</param>
     /// <param name="count">How much the routine had to do, written when <paramref name="countName"/> is given.</param>
-    public static void Note(ReadOnlySpan<long> marks, ReadOnlySpan<string> steps, string source, string tag, string? countName = null, long count = 0L) {
+    /// <param name="cause">What made the routine run, written as <c>cause=</c>, or <see langword="null"/> for none.</param>
+    public static void Note(ReadOnlySpan<long> marks, ReadOnlySpan<string> steps, string source, string tag, string? countName = null, long count = 0L, string? cause = null) {
         if ((marks[^1] - marks[0]) < LongTicks) { return; }
 
         var line = new StringBuilder(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{tag} {Stopwatch.GetElapsedTime(startingTimestamp: marks[0], endingTimestamp: marks[^1]).TotalMilliseconds:0.0}ms"));
 
+        if (cause is not null) { _ = line.Append(value: " cause=").Append(value: cause); }
         if (countName is not null) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" {countName}={count}"); }
 
         for (var step = 0; (step < steps.Length); step++) {
