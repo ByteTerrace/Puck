@@ -34,9 +34,11 @@ pass's jobs: at `aoRate` (2×2 or 4×4 cells) each cell of the 16×16 surface ti
 elects a representative hit, turning through the cell's pixels from frame to
 frame; the representatives' jobs, and the job of any pixel its own cell's
 representative does not lie on the surface of, are compacted onto the group's
-lanes; and every other pixel blends its four nearest cells' answers bilaterally
-by world tangent-plane and normal agreement, before `sdfViewsFilter` averages
-the 4×4 window around each pixel, so the result carries
+lanes; and every other pixel takes its cell's answer. A pixel lies on its
+cell's representative's surface where the representative stands within a
+cell's footprint of the pixel's tangent plane and its normal turns little from
+the pixel's. `sdfViewsFilter` then averages the cells about each pixel over the
+4×4 window around it by the same agreement, so the result carries
 no screen-locked pattern with or without temporal reconstruction
 ([lighting and shading](../handbook/lighting-and-shading.md#ambient-occlusion-screen-space-obscurance)).
 The result modulates ambient contribution
@@ -64,10 +66,9 @@ blocks, and where it is neither lit nor in umbra searches the blockers
 (`shadowSearchTaps`, rotating temporally with `sdfMeshPattern`) for the
 penumbra's width, down to `shadowContactTexels` at contact, and filters it with
 `GatherRed` taps (`4` to `shadowFilterTaps`, at most fourteen texels wide),
-gathering four taps at a time. A pixel blends its cells' answers by the same
-plane and normal agreement, and one whose own cell's representative does not
-closely match its surface answers alone, so no shadow crosses a silhouette or a
-crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)
+gathering four taps at a time. A pixel takes its cell's answer where the
+representative lies on its surface, as the occlusion's pixels do, and answers
+alone otherwise, so no shadow crosses a silhouette or a crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)
 counts the representatives' jobs as steps, the lone pixels' as texels and the
 jobs that filtered as sky evaluations; `ambient-jobs` counts the occlusion's.
 Filter taps follow the occlusion's 4×4 tap tile, and views averages the

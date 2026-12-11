@@ -4,10 +4,10 @@
 //
 // Each kind of answer (the occlusion, each shadow role) elects one representative pixel a cell of its rate
 // (`passGroup.surfaceQuality`) among the pixels it serves (sdfSurfaceElect); a representative takes a job, and so does a
-// pixel no representative of the cells it blends lies on its surface. The jobs are compacted onto the group's lanes kind
-// by kind, each kind starting on a wave of its own, so a wave runs one kind's code and no lane runs a job no pixel asked
-// for; every pixel then blends its cells' answers by a tangent-plane bilateral weight (sdfSurfaceBlendOf), or takes its own
-// job's. A shadow job selects its cascade, classifies its receiver against the shadow block bounds (lit and umbra end
+// pixel its cell's representative does not lie on the surface of (sdfSurfaceMatchWeight). The jobs are compacted onto the
+// group's lanes kind by kind, each kind starting on a wave of its own, so a wave runs one kind's code and no lane runs a job
+// no pixel asked for; every other pixel then takes its cell's representative's answer, and the views filter's plane-aware
+// window (sdfViewsFilter) averages the cells about each pixel. A shadow job selects its cascade, classifies its receiver against the shadow block bounds (lit and umbra end
 // there), searches the blockers for the contact-hardening penumbra and filters it, each tap a single-instruction 2x2
 // GatherRed quad and the taps gathered four at a time, reconstructed by the cubic B-spline over 4x4 texels where the
 // penumbra is narrower than the map resolves (sdfMeshShadowSplineTap). Once the records are stored, a view that decides
@@ -25,7 +25,6 @@
 #include "Shared/low-discrepancy.hlsli"
 #include "Shared/reconstruction.hlsli"
 
-#define SDF_SURFACE_EXPERIMENT 0
 static const float SdfMeshAoBias = 0.1;
 static const float SdfMeshAoLift = 2.0;
 static const float SdfMeshAoMaxPixels = 128.0;
@@ -79,7 +78,7 @@ float3 sdfSurfaceCarriedFace(uint carry) {
 uint sdfSurfaceCarriedFlags(uint carry) {
     return ((carry >> SdfSurfaceCarryFlagsShift) & ((1u << SdfSurfaceKinds) - 1u));
 }
-// A lane's shading normal in one word of group memory, ten signed bits a component: the blends' matches and the
+// A lane's shading normal in one word of group memory, ten signed bits a component: the matches and the
 // occlusion's elevation read it within a part in five hundred, without an octahedral decode.
 uint sdfSurfaceNormalPack(float3 normal) {
     uint3 q = (uint3)((int3)round(clamp(normal, -1.0, 1.0) * 511.0) + 512);
@@ -115,14 +114,13 @@ bool sdfSurfaceShadowsOn() {
 static const uint SdfSurfaceMaxCells = ((SDF_SURFACE_TILE_EDGE / 2u) * (SDF_SURFACE_TILE_EDGE / 2u));
 static const uint SdfSurfaceLaneMask = 0xFFu;
 // The least match (sdfSurfaceMatchWeight, in 255ths) a pixel's own cell's representative must give it for the pixel to
-// blend its cells' answers rather than take a job of its own. The occlusion takes any match; a shadow takes only a close
-// one, so a pixel on another surface than its cell's never takes the cell's shadow.
-static const uint SdfSurfaceAmbientMatchFloor = 1u;
+// take the representative's answers rather than a job of its own: a close one, so a pixel on another surface than its
+// cell's (across a silhouette or a crease) never takes the cell's occlusion or shadow.
+static const uint SdfSurfaceMatchFloor = 51u;
 // Where a pixel's word of the jobs it takes keeps those it takes alone.
 static const uint SdfSurfaceTakenAlone = 4u;
-static const uint SdfSurfaceShadowMatchFloor = 51u;
 
-// Each lane's pixel as the elections, the jobs and the blends read it: its depth along its unnormalized camera ray
+// Each lane's pixel as the elections, the matches and the jobs read it: its depth along its unnormalized camera ray
 // (sdfSurfaceRayAt), so its point is the eye plus the ray times it; its shading normal (sdfSurfaceNormalPack); and its
 // face normal and flags (sdfSurfaceCarryPack). A miss holds zeros.
 groupshared float sdfSurfaceDepths[SdfSurfaceLanes];
@@ -882,19 +880,6 @@ SdfSurfacePlane sdfSurfacePlaneOf(SdfSurfaceRays rays, uint2 pixel, float depth,
     return plane;
 }
 
-// The 2x2 cells of a tile's `rate x rate` grid a pixel at `local` within its tile blends, and its bilinear fractions
-// between them: the grid's coordinate of a cell's centre is the cell's index, so a pixel's coordinate is clamped into the
-// tile's cells, never past the last cell's centre to the one before it. The base cell stops one short of the last, so the
-// four cells lie inside the tile; a pixel past the last centre (the tile's last half cell) takes that cell whole through
-// its fraction of one, as the first half cell takes the first. A pixel's own cell is always one of the four.
-void sdfSurfaceCellFootprint(uint2 local, uint rate, out uint2 baseCell, out float2 frac) {
-    uint cellsAcross = (SDF_SURFACE_TILE_EDGE / rate);
-    float2 grid = clamp((((float2(local) + 0.5) / float(rate)) - 0.5), 0.0, float(cellsAcross - 1u));
-
-    baseCell = min(uint2(floor(grid)), uint2((cellsAcross - 2u), (cellsAcross - 2u)));
-    frac = saturate(grid - float2(baseCell));
-}
-
 // The representative of `kind` of a cell at `rate`: the first pixel of the cell the kind serves in an order the frame turns
 // through in temporal views (`historyFrames`), so the frames a view averages take each of the cell's pixels in turn, or
 // the cell's first pixel where the kind serves none. A cell at a rate of 1 is its one pixel.
@@ -959,66 +944,6 @@ float sdfSurfaceMatchWeight(SdfSurfaceMatch match, float invPlaneScale) {
     float planeMatch = saturate(1.0 - (2.0 * (planeGap * planeGap)));
 
     return ((planeMatch * planeMatch) * (match.facing * match.facing));
-}
-// A pixel's blend of one kind: the lanes of the representatives of the four cells it blends (sdfSurfaceCellFootprint's
-// order, a byte each) and how closely each matches it (sdfSurfaceMatchWeight, eight bits each, zero where a cell has
-// none), so a lane keeps two words a kind through the jobs and the blend reads the weights its job decision read. The
-// kinds of a pixel mostly elect the same representatives, so a pixel measures a representative once (`seen`, `seenMatch`)
-// and every kind that elected it reads that.
-struct SdfSurfaceBlend {
-    uint representatives;
-    uint matches;
-};
-SdfSurfaceBlend sdfSurfaceBlendOf(uint kind, uint2 local, uint2 tileOrigin, uint rate, SdfSurfacePlane plane, float invPlaneScale,
-    inout uint4 seen, inout float4 seenGap, inout float4 seenFacing) {
-    uint cellsAcross = (SDF_SURFACE_TILE_EDGE / rate);
-    uint2 baseCell;
-    float2 frac;
-    SdfSurfaceBlend blend;
-
-    blend.representatives = 0u;
-    blend.matches = 0u;
-    sdfSurfaceCellFootprint(local, rate, baseCell, frac);
-
-    [unroll]
-    for (uint corner = 0u; (corner < 4u); corner++) {
-        uint2 next = uint2((corner & 1u), (corner >> 1u));
-        uint representative = sdfSurfaceRepresentative(kind, (((baseCell.y + next.y) * cellsAcross) + (baseCell.x + next.x)), rate);
-        uint weight = 0u;
-
-        if (sdfSurfaceServes(kind, representative)) {
-            SdfSurfaceMatch match;
-
-            if (seen[corner] == representative) {
-                match.gap = seenGap[corner];
-                match.facing = seenFacing[corner];
-            } else {
-                match = sdfSurfaceMatchOf(plane, tileOrigin, representative);
-                seen[corner] = representative;
-                seenGap[corner] = match.gap;
-                seenFacing[corner] = match.facing;
-            }
-            weight = sdfSurfaceUnorm(sdfSurfaceMatchWeight(match, invPlaneScale), 255.0);
-        }
-        blend.representatives |= (representative << (8u * corner));
-        blend.matches |= (weight << (8u * corner));
-    }
-    return blend;
-}
-// Each of a blend's four cells' weight: its bilinear share times its match.
-float4 sdfSurfaceBlendWeights(SdfSurfaceBlend blend, uint2 local, uint rate) {
-    uint2 baseCell;
-    float2 frac;
-
-    sdfSurfaceCellFootprint(local, rate, baseCell, frac);
-
-    float4 bilinear = float4(((1.0 - frac.x) * (1.0 - frac.y)), (frac.x * (1.0 - frac.y)), ((1.0 - frac.x) * frac.y), (frac.x * frac.y));
-    float4 match = (float4(((uint4(blend.matches, blend.matches, blend.matches, blend.matches) >> uint4(0u, 8u, 16u, 24u)) & 0xFFu)) / 255.0);
-
-    return (bilinear * match);
-}
-uint sdfSurfaceBlendRepresentative(SdfSurfaceBlend blend, uint corner) {
-    return ((blend.representatives >> (8u * corner)) & SdfSurfaceLaneMask);
 }
 
 // Appends the job of each lane of the wave that takes one (`takes`) to `kind`'s list, one group atomic a wave: every lane
@@ -1152,9 +1077,12 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     float depth = (hit ? (meshHit.t * rsqrt(dot(ray, ray))) : 0.0);
     uint packedNormal = (hit ? sdfSurfaceNormalPack(value.normal) : 0u);
     uint carry = (hit ? sdfSurfaceCarryPack(face, served) : 0u);
-    uint aoRate = max((passGroup.surfaceQuality.x & 0xFFu), 1u);
+    // A pixel takes its cell's answer only where views averages the cells about it (sdfViewsFilter); a view mode that
+    // shows the record unfiltered answers every pixel.
+    int viewMode = sdfViewMode(view);
+    uint aoRate = (sdfViewsFiltersAmbient(viewMode) ? max((passGroup.surfaceQuality.x & 0xFFu), 1u) : 1u);
     uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
-    uint shadowRate = max((passGroup.surfaceQuality.y & 0xFFu), 1u);
+    uint shadowRate = (sdfViewsFiltersShadows(viewMode) ? max((passGroup.surfaceQuality.y & 0xFFu), 1u) : 1u);
     uint shadowSearchTaps = max((passGroup.surfaceQuality.y >> 8u), 4u);
     uint shadowFilterTaps = max((passGroup.surfaceQuality.z & 0xFFu), 4u);
     float shadowContactTexels = max(asfloat(passGroup.surfaceQuality.w), 0.25);
@@ -1197,9 +1125,9 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // A pixel takes a kind's job where it represents its own cell, or where its own cell's representative does not
-        // match it: one that does carries at least a quarter of the bilinear weight of the cells it blends, so its blend
-        // holds a weight wherever it takes none. The blends are measured after the jobs, rather than held through them.
+        // A pixel takes a kind's job where it represents its own cell, or where its own cell's representative does not lie
+        // on its surface (SdfSurfaceMatchFloor); every other pixel takes the representative's answer. The kinds of a pixel
+        // mostly elect one representative, so a pixel measures it once (`seen`).
         float footprint = ((2.0 * pixelFootprint) * meshHit.t);
         SdfSurfacePlane plane = sdfSurfacePlaneOf(rays, pixel, depth, normalize(sdfSurfaceNormalOf(packedNormal)));
         uint seen = SdfSurfaceLanes;
@@ -1217,7 +1145,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 uint representative = sdfSurfaceRepresentative(kind, ((own.y * (SDF_SURFACE_TILE_EDGE / rate)) + own.x), rate);
 
                 takes = (representative == lane);
-                if (!takes && ((SDF_SURFACE_EXPERIMENT & 4) == 0)) {
+                if (!takes) {
                     if (representative != seen) {
                         seen = representative;
                         seenMatch = sdfSurfaceMatchOf(plane, tileOrigin, representative);
@@ -1226,7 +1154,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                     uint weight = (sdfSurfaceServes(kind, representative)
                         ? sdfSurfaceUnorm(sdfSurfaceMatchWeight(seenMatch, (1.0 / max((footprint * float(rate)), 1.0e-4))), 255.0) : 0u);
 
-                    if (weight < ((kind == SdfSurfaceKindAmbient) ? SdfSurfaceAmbientMatchFloor : SdfSurfaceShadowMatchFloor)) {
+                    if (weight < SdfSurfaceMatchFloor) {
                         takes = true;
                         taken |= ((1u << kind) << SdfSurfaceTakenAlone);
                     }
@@ -1268,7 +1196,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 float3 atPoint = (view.position.xyz + (atRay * atDepth));
 
                 if (kind == SdfSurfaceKindAmbient) {
-                    float answer = ((SDF_SURFACE_EXPERIMENT & 2) != 0) ? 1.0 : sdfMeshAmbient(view, atPixel, atPoint, normalize(sdfSurfaceNormalOf(sdfSurfaceNormals[at])), (atDepth * length(atRay)),
+                    float answer = sdfMeshAmbient(view, atPixel, atPoint, normalize(sdfSurfaceNormalOf(sdfSurfaceNormals[at])), (atDepth * length(atRay)),
                         pixelFootprint, aoSamples, pyramidLevels);
 
                     InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + at], (f32tof16(answer) & 0xFFFFu));
@@ -1277,8 +1205,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                     float coverage;
                     float3 transmitted;
                     bool filtered;
-                    coverage = 0.0; transmitted = 1.0; filtered = false;
-                    float visibility = ((SDF_SURFACE_EXPERIMENT & 1) != 0) ? 1.0 : sdfSurfaceShadowAnswer(atPixel, atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role,
+                    float visibility = sdfSurfaceShadowAnswer(atPixel, atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role,
                         shadowSearchTaps, shadowFilterTaps, shadowContactTexels, coverage, transmitted, filtered);
 
                     if (filtered) {
@@ -1309,69 +1236,31 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             puckCountDetail(SdfSurfaceShadowDetail, shadowCounts.x, shadowCounts.y, shadowCounts.z, 0u, 0u);
         }
 
-        // Each pixel takes its own job's answer, or blends its cells' representatives' by their weights.
-        float blendFootprint = ((2.0 * pixelFootprint) * (depth * length(sdfSurfaceRayAt(rays, float2(pixel)))));
-        uint blendServed = sdfSurfaceCarriedFlags(sdfSurfaceCarries[lane]);
-        SdfSurfacePlane blendPlane = sdfSurfacePlaneOf(rays, pixel, depth, normalize(sdfSurfaceNormalOf(packedNormal)));
-        uint4 blendSeen = uint4(SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes, SdfSurfaceLanes);
-        float4 blendGap = float4(0.0, 0.0, 0.0, 0.0);
-        float4 blendFacing = float4(0.0, 0.0, 0.0, 0.0);
+        // Each pixel takes its own job's answer, or its cell's representative's, which the decision above proved lies on
+        // its surface. The views filter's window then averages the cells about each pixel by the same plane and normal
+        // agreement (sdfViewsFilter), so the answers need no blend here.
+        uint servedHere = sdfSurfaceCarriedFlags(sdfSurfaceCarries[lane]);
 
         [unroll]
         for (uint kind = 0u; (kind < SdfSurfaceKinds); kind++) {
-            if (((blendServed >> kind) & 1u) != 0u) {
+            if (((servedHere >> kind) & 1u) != 0u) {
                 uint rate = ((kind == SdfSurfaceKindAmbient) ? aoRate : shadowRate);
-                SdfSurfaceBlend blend = sdfSurfaceBlendOf(kind, local, tileOrigin, rate, blendPlane, (1.0 / max((blendFootprint * float(rate)), 1.0e-4)), blendSeen,
-                    blendGap, blendFacing);
-                bool own = (((alone >> kind) & 1u) != 0u);
-                float4 weights = sdfSurfaceBlendWeights(blend, local, rate);
-                float total = (own ? 1.0 : dot(weights, float4(1.0, 1.0, 1.0, 1.0)));
+                uint2 own = (local / rate);
+                uint source = ((((took >> kind) & 1u) != 0u) ? lane : sdfSurfaceRepresentative(kind, ((own.y * (SDF_SURFACE_TILE_EDGE / rate)) + own.x), rate));
 
                 if (kind == SdfSurfaceKindAmbient) {
-                    float sum = 0.0;
-
-                    if (own) {
-                        sum = f16tof32(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + lane] & 0xFFFFu);
-                    } else {
-                        [unroll]
-                        for (uint corner = 0u; (corner < 4u); corner++) {
-                            if (weights[corner] > 0.0) {
-                                sum += (weights[corner] * f16tof32(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + sdfSurfaceBlendRepresentative(blend, corner)] & 0xFFFFu));
-                            }
-                        }
-                    }
-                    ambient = (sum / total);
+                    ambient = f16tof32(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + source] & 0xFFFFu);
                 } else {
                     uint role = (kind - 1u);
-                    float2 sum = float2(0.0, 0.0);
-                    float3 tintSum = float3(0.0, 0.0, 0.0);
+                    float2 answer = sdfSurfaceShadowAnswerOf(role, source);
 
-                    if (own) {
-                        sum = sdfSurfaceShadowAnswerOf(role, lane);
-                        if (role == 0u) {
-                            tintSum = sdfUnpackShadowTint(sdfSurfaceAnswers[SdfSurfaceAnswerTint + lane]);
-                        }
-                    } else {
-                        [unroll]
-                        for (uint corner = 0u; (corner < 4u); corner++) {
-                            if (weights[corner] > 0.0) {
-                                uint at = sdfSurfaceBlendRepresentative(blend, corner);
-
-                                sum += (weights[corner] * sdfSurfaceShadowAnswerOf(role, at));
-                                if (role == 0u) {
-                                    tintSum += (weights[corner] * sdfUnpackShadowTint(sdfSurfaceAnswers[SdfSurfaceAnswerTint + at]));
-                                }
-                            }
-                        }
-                    }
-                    sum /= total;
                     if (role == 0u) {
-                        shadows.x = sum.x;
-                        shadows.z = sum.y;
-                        shadowTint = saturate(tintSum / total);
+                        shadows.x = answer.x;
+                        shadows.z = answer.y;
+                        shadowTint = sdfUnpackShadowTint(sdfSurfaceAnswers[SdfSurfaceAnswerTint + source]);
                     } else {
-                        shadows.y = sum.x;
-                        shadows.w = sum.y;
+                        shadows.y = answer.x;
+                        shadows.w = answer.y;
                     }
                 }
             }

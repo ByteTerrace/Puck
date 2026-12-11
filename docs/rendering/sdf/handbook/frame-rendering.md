@@ -179,10 +179,9 @@ each tap against the receiver's own plane from the hit triangle's normal
 ([soft shadows](lighting-and-shading.md#soft-shadows-cascades-and-a-penumbra-filter)).
 Each 16×16 group stores all of a record but its lighting first, then answers
 the occlusion and each shadow as jobs at the quality's rates: a representative
-hit a cell answers for the cell, a pixel its own cell's representative does not
-match answers alone, the jobs run compacted onto the group's lanes a kind to a
-wave, and each pixel blends its cells' answers by tangent-plane and normal
-agreement ([ambient occlusion and shadows](../reference/shading-ao-shadows.md)).
+hit a cell answers for the cell, a pixel whose cell's representative does not
+lie on its surface answers alone, and the jobs run compacted onto the group's
+lanes a kind to a wave ([ambient occlusion and shadows](../reference/shading-ao-shadows.md)).
 The occlusion and each shadow are one tap pattern's estimate per pixel: each
 pixel turns and spaces its taps (the occlusion's spiral, the shadow's blocker
 search and filter disks) by its cell of a 4×4 ordered-dither tile
