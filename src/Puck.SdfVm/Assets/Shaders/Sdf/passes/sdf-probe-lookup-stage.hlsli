@@ -231,8 +231,10 @@ SdfProbeJob sdfProbeJobAt(uint2 cell, uint place, uint extra, uint viewIndex) {
 // bits 6 to 9 and its extra in bits 10 to 11.
 SdfProbeJob sdfProbeJobOf(uint job, uint2 firstCell, uint viewIndex) {
     uint cellLane = (job & 63u);
+    SdfProbeJob decoded = sdfProbeJobAt((firstCell + uint2((cellLane % SDF_VISIBILITY_GROUP_EDGE), (cellLane / SDF_VISIBILITY_GROUP_EDGE))), ((job >> 6u) & 15u), ((job >> 10u) & 3u), viewIndex);
 
-    return sdfProbeJobAt((firstCell + uint2((cellLane % SDF_VISIBILITY_GROUP_EDGE), (cellLane / SDF_VISIBILITY_GROUP_EDGE))), ((job >> 6u) & 15u), ((job >> 10u) & 3u), viewIndex);
+    decoded.cellLane = cellLane;
+    return decoded;
 }
 // A job of the view's misses (sdfViewsProbeMissWord), with the extras its cell's record names: its cell in bits 0 to 11
 // (x) and 12 to 23 (y), its place in bits 24 to 27, its extra in bits 28 to 29 and the cell's extras in bits 30 to 31.
@@ -310,20 +312,19 @@ void sdfProbeGroupCull(uint groupLane) {
 }
 #endif
 // Resolves a job's gather into its slot: the representative's in its cell's record, with the cell's `extras` (none where
-// its group kept none), or an extra's in the pool slot its cell's record names (sdfViewsProbeExtrasWord, which the lookup
-// writes before any job resolves).
-void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, uint viewIndex, uint extras) {
+// its group kept none), or an extra's in the pool, its cell's first extra slot `firstExtra` on.
+void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, uint viewIndex, uint extras, uint firstExtra) {
     float3 low;
     float3 high;
 
     sdfProbeJobBox(job, view, viewIndex, low, high);
-    if (job.extra == 0u) {
-        sdfViewsProbesStore(job.record, probes, job.place, extras, low, high);
-    } else {
-        uint first = SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbeWord(job.record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordRead);
+    // One resolve for either slot, so the kernel holds its code once.
+    SdfViewsProbeSlot slot = sdfViewsProbeRecordSlot(job.record);
 
-        sdfViewsProbesStoreSlot(sdfViewsProbePoolSlot(first + (job.extra - 1u)), probes, 0u, low, high);
+    if (job.extra != 0u) {
+        slot = sdfViewsProbePoolSlot(firstExtra + (job.extra - 1u));
     }
+    sdfViewsProbesStoreSlot(slot, probes, ((job.extra == 0u) ? sdfViewsProbeRecordState(job.place, extras) : 0u), low, high);
 }
 // The share, zero to one, with which a receiver blends the gather of a representative of one of the four cells about it,
 // which it lies at `offset` from: by how far it stands off the representative's tangent plane and how far their normals
@@ -446,7 +447,10 @@ void CSMain(uint3 groupId : SV_GroupID, uint groupLane : SV_GroupIndex) {
             sdfProbeHistoryEntryAt(job.cell, viewIndex, entry);
             sdfProbeHistoryStore(sdfViewsProbeHistoryRW, entry, (complete && (probes.share > 0.0)), surfacePoint, packedNormal, hold, probes);
         }
-        sdfProbeStoreJob(job, sdfProbeGatherQuantized(probes), view, viewIndex, extras);
+        // An extra's cell's record names its first extra slot, which the lookup wrote in the dispatch before.
+        uint firstExtra = ((job.extra == 0u) ? 0u : SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbeWord(job.record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordRead));
+
+        sdfProbeStoreJob(job, sdfProbeGatherQuantized(probes), view, viewIndex, extras, firstExtra);
         sdfWorkTexels += 1u;
     }
 
@@ -699,7 +703,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                         sdfProbeHistoryEntryAt(job.cell, viewIndex, entry);
                         sdfProbeHistoryCarry(sdfViewsProbeHistory, sdfViewsProbeHistoryRW, entry, previous);
                     }
-                    sdfProbeStoreJob(job, sdfProbeHistoryLoad(sdfViewsProbeHistory, previous), view, viewIndex, extras);
+                    // The group's own memory names the cell's first extra slot: the record's copy is another lane's write.
+                    sdfProbeStoreJob(job, sdfProbeHistoryLoad(sdfViewsProbeHistory, previous), view, viewIndex, extras, (base + sdfProbeCellExtras[job.cellLane]));
                 } else {
                     if (!reads) { sdfProbeHistoryReject(SdfGlassHistoryCameraDetail); }
                     missed = true;

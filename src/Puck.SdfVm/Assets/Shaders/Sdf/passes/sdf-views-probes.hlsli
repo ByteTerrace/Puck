@@ -417,12 +417,11 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
 void sdfViewsProbesStoreEmpty(uint record) {
     SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordWrite) = 0u;
 }
-// Writes a cell's representative's slot: the representative's pixel within the cell and how many extras the cell holds
-// beside the gather; `low` and `high` bound the points of the pixels that read it (sdfViewsProbesStoreSlot). The pool
-// slot of the cell's first extra (SdfViewsProbeExtrasWord) the lookup writes apart (sdfViewsProbesStoreExtras).
-void sdfViewsProbesStore(uint record, SdfMeshProbes probes, uint lane, uint extras, float3 low, float3 high) {
-    sdfViewsProbesStoreSlot(sdfViewsProbeRecordSlot(record), probes,
-        ((lane << SdfViewsProbeLaneShift) | SdfViewsProbePresent | (extras << SdfViewsProbeExtraShift)), low, high);
+// The state bits a cell's representative's slot holds beside its gather's (sdfViewsProbesStoreSlot): the
+// representative's pixel within the cell and how many extras the cell holds. The pool slot of the cell's first extra
+// (SdfViewsProbeExtrasWord) the lookup writes apart (sdfViewsProbesStoreExtras).
+uint sdfViewsProbeRecordState(uint lane, uint extras) {
+    return ((lane << SdfViewsProbeLaneShift) | SdfViewsProbePresent | (extras << SdfViewsProbeExtraShift));
 }
 // Writes the pool slot of a cell's first extra into its record.
 void sdfViewsProbesStoreExtras(uint record, uint firstExtra) {
