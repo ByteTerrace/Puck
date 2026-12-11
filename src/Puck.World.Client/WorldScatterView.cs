@@ -43,6 +43,8 @@ public sealed class WorldScatterView {
         public readonly int[] Copies;
         // Whether the cell's instances hold positions in the copies (LayOut).
         public bool Placed;
+        // Whether an instance that draws waits for its variant's template, so the next lay-out writes the cell again.
+        public bool Missing;
     }
     // Each lattice keeps the latest delivered revision of the rows the scatter programs sample.
     private sealed class DeliveredLattice {
@@ -95,6 +97,9 @@ public sealed class WorldScatterView {
     private readonly List<(Shown Shown, int Instance)> m_owners = [];
     private readonly Stack<SdfMeshInstance> m_spare = [];
     private readonly List<int> m_vacated = [];
+    // The cells shown since the last lay-out that no longer are (evicted, regenerated or forgotten), whose copies the next
+    // lay-out gives back; no cell still shown is ever here.
+    private readonly List<Shown> m_dropped = [];
     private readonly List<WorldScatterCellKey> m_placing = [];
     private readonly Generation m_generation = new();
 
@@ -174,6 +179,7 @@ public sealed class WorldScatterView {
             foreach (var copy in m_copies) { m_spare.Push(item: copy); }
             m_copies.Clear();
             m_owners.Clear();
+            m_dropped.Clear();
             return true;
         }
         var generator = store.Generator;
@@ -203,8 +209,11 @@ public sealed class WorldScatterView {
             m_overrideVersions[placement] = version;
         }
         m_mirror = mirror;
-        var changed = ((cellsMoved || overridesMoved || (templateVersion != m_laidOutTemplates) || m_templatesMissing) &&
-            LayOut(generator: generator, mirror: mirror, resolveTemplate: resolveTemplate, templateVersion: templateVersion));
+        // A cell drawn already is written again only when what its copies read beside the cell moved: the overrides or
+        // the templates. A stream step alone lays out the cells it showed and gives back those it dropped.
+        var relay = (overridesMoved || (templateVersion != m_laidOutTemplates));
+        var changed = ((cellsMoved || relay || m_templatesMissing) &&
+            LayOut(generator: generator, mirror: mirror, relay: relay, resolveTemplate: resolveTemplate, templateVersion: templateVersion));
 
         marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: UpdateSteps, source: "Puck.World.Client", tag: "[world.scatter] long update", countName: "cells", count: m_shown.Count);
@@ -219,7 +228,7 @@ public sealed class WorldScatterView {
     /// <returns><see langword="true"/> when <see cref="Copies"/> changed.</returns>
     internal bool LayOutTemplates(Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) =>
         ((m_store is { } store) && (m_shown.Count > 0) &&
-            LayOut(generator: store.Generator, mirror: m_mirror, resolveTemplate: resolveTemplate, templateVersion: templateVersion));
+            LayOut(generator: store.Generator, mirror: m_mirror, relay: true, resolveTemplate: resolveTemplate, templateVersion: templateVersion));
 
     // Takes a definition in; true when the cells shown were forgotten. A definition that keeps the store keeps its
     // generator (WorldScatterGenerator.Of answers one generator while every scatter row compiles from the same inputs
@@ -245,6 +254,7 @@ public sealed class WorldScatterView {
         m_definition = definition;
         m_mirror = null;
         // The copies stand until the next lay-out vacates the cells this forgets, so Update reports their change.
+        m_dropped.AddRange(collection: m_shown.Values);
         m_shown.Clear();
         m_wanted.Clear();
         m_streamedCells.Clear();
@@ -381,7 +391,7 @@ public sealed class WorldScatterView {
 
             if (m_shown.TryGetValue(key: key, value: out var shown) && (shown.Cell.Stamp == stamp)) { continue; }
             if (store.TryPeek(cell: out var resident, key: key, stamp: stamp)) {
-                m_shown[key] = new Shown(cell: resident);
+                Show(cell: resident);
                 moved = true;
                 continue;
             }
@@ -401,7 +411,9 @@ public sealed class WorldScatterView {
             foreach (var (cell, viewed) in m_viewerCells) { near |= ((cell.Placement == key.Placement) && (box.DistanceTo(other: in viewed) <= keep)); }
             if (!near) { m_evict.Add(item: key); }
         }
-        foreach (var key in m_evict) { _ = m_shown.Remove(key: key); }
+        foreach (var key in m_evict) {
+            if (m_shown.Remove(key: key, value: out var evicted)) { m_dropped.Add(item: evicted); }
+        }
         return (moved || (m_evict.Count > 0));
     }
     // Opens a generation of the queued cells across the pool, joined by the next update; without a pool the cells are
@@ -450,7 +462,7 @@ public sealed class WorldScatterView {
             for (var partition = 0; (partition < m_generation.Keys.Count); partition++) {
                 if (m_generation.Cells[partition] is not { } cell) { continue; }
                 if ((m_store is not { } store) || !ReferenceEquals(objA: store.Generator, objB: m_generation.Store?.Generator) || !m_wanted.Contains(item: cell.Key)) { continue; }
-                m_shown[cell.Key] = new Shown(cell: cell);
+                Show(cell: cell);
                 landed = true;
             }
             return landed;
@@ -472,29 +484,38 @@ public sealed class WorldScatterView {
     // instance that stops drawing, or whose cell was evicted or regenerated, gives its position back, and a newly drawing
     // one takes a position past the rest. A position given back takes the last copy, so the copies stay dense and a
     // stream step moves only the copies of the cells it changed, never the copies of every cell ordered after them.
-    private bool LayOut(WorldScatterGenerator generator, WorldStateMirror? mirror, Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) {
+    // Without `relay` a cell placed already is written again only while it waits for a template (Shown.Missing): what
+    // else its copies read (its instances, the overrides and the templates) stands, so the step costs the cells it
+    // showed and dropped.
+    private bool LayOut(WorldScatterGenerator generator, WorldStateMirror? mirror, bool relay, Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) {
         var state = (IWorldScatterState?)mirror;
         var changed = false;
 
-        m_templatesMissing = false;
         m_retain.Clear();
         m_vacated.Clear();
         if (m_templates.Length < m_overrideVersions.Length) { m_templates = new ScatterTemplate?[]?[m_overrideVersions.Length]; }
         Array.Clear(array: m_templates);
         // The copies of cells no longer shown, or shown as a regenerated cell, give their positions back.
-        for (var position = 0; (position < m_owners.Count); position++) {
-            var (owner, _) = m_owners[position];
+        foreach (var dropped in m_dropped) {
+            var held = dropped.Copies;
 
-            if (!m_shown.TryGetValue(key: owner.Cell.Key, value: out var shown) || !ReferenceEquals(objA: shown, objB: owner)) { m_vacated.Add(item: position); }
+            for (var index = 0; (index < held.Length); index++) {
+                if (held[index] < 0) { continue; }
+                m_vacated.Add(item: held[index]);
+                held[index] = -1;
+            }
         }
+        m_dropped.Clear();
         changed |= Vacate();
         // The cells already placed are written in place, in any order; the cells shown since are placed in the canonical
         // order after them, so a first lay-out reads placement, cell and rank.
         m_placing.Clear();
+        m_templatesMissing = false;
         foreach (var (key, shown) in m_shown) {
             m_retain.Add(item: shown.Cell);
             if (!shown.Placed) { m_placing.Add(item: key); continue; }
-            changed |= LayOutCell(generator: generator, resolveTemplate: resolveTemplate, shown: shown, state: state);
+            if (relay || shown.Missing) { changed |= LayOutCell(generator: generator, resolveTemplate: resolveTemplate, shown: shown, state: state); }
+            m_templatesMissing |= shown.Missing;
         }
         changed |= Vacate();
         m_placing.Sort(comparison: static (a, b) => {
@@ -513,6 +534,7 @@ public sealed class WorldScatterView {
 
             shown.Placed = true;
             changed |= LayOutCell(generator: generator, resolveTemplate: resolveTemplate, shown: shown, state: state);
+            m_templatesMissing |= shown.Missing;
         }
         m_store?.Retain(cells: CollectionsMarshal.AsSpan(list: m_retain));
         m_retain.Clear();
@@ -531,6 +553,7 @@ public sealed class WorldScatterView {
             ? new SdfMeshThin(Far: to, Near: from, Rank: 0f, Shrink: (scatter.ThinShrink ?? 0f))
             : default;
         var changed = false;
+        var missing = false;
         var templates = m_templates[key.Placement];
 
         if (templates is null) {
@@ -546,7 +569,7 @@ public sealed class WorldScatterView {
             if (draws && (templates[variant] is { Range.InstanceCount: > 0 } resolved)) {
                 template = resolved;
             } else {
-                m_templatesMissing |= draws;
+                missing |= draws;
                 draws = false;
             }
             if (!draws) {
@@ -590,7 +613,13 @@ public sealed class WorldScatterView {
             m_owners.Add(item: (shown, index));
             changed = true;
         }
+        shown.Missing = missing;
         return changed;
+    }
+    // Shows a cell in place of the one shown at its key, whose copies the next lay-out gives back.
+    private void Show(WorldScatterCell cell) {
+        if (m_shown.TryGetValue(key: cell.Key, value: out var replaced)) { m_dropped.Add(item: replaced); }
+        m_shown[cell.Key] = new Shown(cell: cell);
     }
     // Gives back the positions LayOut queued, from the last: each takes the copy at the end, whose instance's position
     // follows it. True when any was given back.

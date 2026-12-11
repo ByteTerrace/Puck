@@ -96,6 +96,8 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         _ = run.Dresser.Dress(frame: Frame(program: program, sampled: sampled));
         Assert.True(condition: bake.Probe(slice: slice));
 
+        // The restart takes the first frame's set (a resample of its own); the moving heights take none after it.
+        var resamples = Count(bake: bake, name: "resamples");
         var frames = 0;
         var baked = sampled.Baked;
         SdfMeshBakeBatch? dispatched = null;
@@ -113,7 +115,7 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         bake.Abandon(batch: dispatched);
 
         Assert.Equal(expected: 1L, actual: Count(bake: bake, name: "restarts"));
-        Assert.Equal(expected: 0L, actual: Count(bake: bake, name: "resamples"));
+        Assert.Equal(expected: resamples, actual: Count(bake: bake, name: "resamples"));
         Assert.True(condition: (Count(bake: bake, name: "frames") > frames), userMessage: bake.DescribeResidency(radius: 1f));
     }
 

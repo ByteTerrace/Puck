@@ -16,6 +16,8 @@
 [[vk::binding(9, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t10, space3);
 [[vk::binding(11, 3)]] StructuredBuffer<uint4> sdfWords : register(t11, space3);
+// The look entries the records name (SdfMeshRegion.WriteEntries): draw i's own at entry i.
+[[vk::binding(12, 3)]] StructuredBuffer<uint> sdfMeshEntries : register(t12, space3);
 // The mesh hit door's bound admits every case's draw, a rejection counts nowhere, the zeroed pose overlay (a zero slot
 // count) leaves every slot reading its own row, and the zero flow clock and lanes are read by no draw. CSMain zeroes it
 // first: a static without an initializer is undefined in SPIR-V.

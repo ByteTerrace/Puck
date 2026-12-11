@@ -165,6 +165,100 @@ public sealed class SdfCompositionFrameSourceLawTests {
         Assert.Equal(expected: 5f, actual: Settle(source: source).Program.Instances[0].Radius);
     }
 
+    // THE LAW: a copy keeps its index in the frame's copies for as long as a roster holds it, whatever joins or leaves any
+    // roster and however an emitter reorders its own list: a joiner takes a leaver's index, the lowest first, then the
+    // index past the last, and an index no joiner takes takes the last index's copy.
+    [Fact]
+    public void ACopyKeepsItsIndexWhileItsRosterHoldsIt() {
+        var radius = new RadiusEmitter();
+        var first = new CopyEmitter(count: 3);
+        var second = new CopyEmitter(count: 2);
+        var source = new SdfCompositionFrameSource(dresser: radius, emitters: [radius, first, second]);
+        var settled = Settle(source: source);
+        var (a0, a1, a2) = (first.Copies[0], first.Copies[1], first.Copies[2]);
+        var (b0, b1) = (second.Copies[0], second.Copies[1]);
+
+        Assert.Equal(expected: [a0, a1, a2, b0, b1], actual: settled.MeshInstances);
+
+        // The first roster puts a new copy before the rest and lets its middle one go: the joiner takes the leaver's
+        // index, and no other copy moves.
+        var a3 = CopyEmitter.NewCopy();
+
+        first.Copies.Remove(item: a1);
+        first.Copies.Insert(index: 0, item: a3);
+        first.Revision++;
+        Assert.Equal(expected: [a0, a3, a2, b0, b1], actual: Capture(source: source)!.MeshInstances);
+
+        // A copy that leaves with no joiner gives its index to the last copy, and a joiner past every leaver takes the
+        // index past the last.
+        first.Copies.Remove(item: a0);
+        first.Revision++;
+        Assert.Equal(expected: [b1, a3, a2, b0], actual: Capture(source: source)!.MeshInstances);
+
+        var b2 = CopyEmitter.NewCopy();
+
+        second.Copies.Insert(index: 0, item: b2);
+        second.Revision++;
+        Assert.Equal(expected: [b1, a3, a2, b0, b2], actual: Capture(source: source)!.MeshInstances);
+    }
+
+    // THE LAW: copies that leave with no joiner, the last among them below the last copy, close up from the highest: the
+    // last copy moves through each vacated index to the lowest, the copies fill the indices below the new count, and the
+    // pack reads each moved copy at the index it ends at.
+    [Fact]
+    public void CopiesThatLeaveWithNoJoinerCloseUpBehindTheLastCopy() {
+        var radius = new RadiusEmitter();
+        var copies = new CopyEmitter(count: 5);
+        var source = new SdfCompositionFrameSource(dresser: radius, emitters: [radius, copies]);
+        var (a, b, c, d, e) = (copies.Copies[0], copies.Copies[1], copies.Copies[2], copies.Copies[3], copies.Copies[4]);
+
+        Assert.Equal(expected: [a, b, c, d, e], actual: Settle(source: source).MeshInstances);
+        copies.Copies.Remove(item: a);
+        copies.Copies.Remove(item: d);
+        copies.Revision++;
+
+        var closed = Capture(source: source)!;
+
+        Assert.Equal(expected: [e, b, c], actual: closed.MeshInstances);
+        Assert.Equal(expected: 3, actual: closed.MeshInstances.Select(selector: copy => copy.FrameSlot).Distinct().Count());
+    }
+    // THE LAW: a copy two rosters hold, or one roster holds twice, is one copy at one index for as long as any of them
+    // holds it: a roster that takes up a copy another holds moves nothing, and one that lets it go while another holds it
+    // leaves it standing, so a change the other roster names at it reads it where it stands.
+    [Fact]
+    public void ACopyRostersShareKeepsOneIndexUntilItsLastRosterLetsItGo() {
+        var radius = new RadiusEmitter();
+        var first = new CopyEmitter(count: 2);
+        var second = new CopyEmitter(count: 0);
+        var source = new SdfCompositionFrameSource(dresser: radius, emitters: [radius, first, second]);
+        var (x, y) = (first.Copies[0], first.Copies[1]);
+
+        Assert.Equal(expected: [x, y], actual: Settle(source: source).MeshInstances);
+        second.Copies.Add(item: x);
+        second.Copies.Add(item: x);
+        second.Revision++;
+        Assert.Equal(expected: [x, y], actual: Capture(source: source)!.MeshInstances);
+
+        second.Copies.Clear();
+        second.Revision++;
+        Assert.Equal(expected: [x, y], actual: Capture(source: source)!.MeshInstances);
+
+        // The first roster rewrites the copy in place and names it, as a pack does.
+        _ = x.Update(assetSlot: 0, identity: x.Identity, motionIdentity: null, isDynamic: false, scale: 2f, clip: null, mesh: null, material: 0, otherAssetSlots: [],
+            transform: new DynamicTransform(Orientation: Quaternion.Identity, Position: Vector3.UnitY));
+        first.Changes = [0];
+
+        var rewritten = Capture(source: source)!;
+
+        Assert.Equal(expected: [x, y], actual: rewritten.MeshInstances);
+        Assert.Equal(expected: Vector3.UnitY, actual: rewritten.DynamicTransforms[x.FrameSlot].Position);
+
+        first.Changes = [];
+        first.Copies.Remove(item: x);
+        first.Revision++;
+        Assert.Equal(expected: [y], actual: Capture(source: source)!.MeshInstances);
+    }
+
     private static long OwedRows(SdfCompositionFrameSource source) {
         Assert.True(condition: source.MovedTransforms.TryRead(kind: SdfMovedTransforms.OwedRows, value: out var owed));
 
@@ -211,6 +305,24 @@ public sealed class SdfCompositionFrameSourceLawTests {
             m_open.Set();
             m_open.Dispose();
         }
+    }
+
+    // A roster of rigid copies the test edits, moving Revision with each edit; it emits nothing and takes no seat.
+    private sealed class CopyEmitter : ISdfSceneEmitter {
+        public CopyEmitter(int count) {
+            for (var index = 0; (index < count); index++) { Copies.Add(item: NewCopy()); }
+        }
+
+        public List<SdfMeshInstance> Copies { get; } = [];
+        public long Revision { get; set; }
+        public IReadOnlyList<SdfMeshInstance> MeshInstances => Copies;
+        public IReadOnlyList<int> Changes { get; set; } = [];
+        public IReadOnlyList<int>? MeshInstanceChanges => Changes;
+        public long MeshInstancesRevision => Revision;
+
+        public static SdfMeshInstance NewCopy() => new(AssetSlot: 0, Identity: new object(), IsDynamic: false, Scale: 1f,
+            Transform: new DynamicTransform(Orientation: Quaternion.Identity, Position: Vector3.Zero));
+        public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) { }
     }
 
     // One sphere instance of the radius the test sets, whose every change moves the emitter's revision; an unbalanced

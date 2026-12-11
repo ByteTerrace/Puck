@@ -249,16 +249,31 @@ public sealed partial class SdfMeshPathBake {
     // the bake's owed takes read (OwedGroups), and of those still bringing a first mesh (m_unshown), by the visits.
     private void Prioritize(bool whole = false) {
         // With every group done there is nothing to order: the done cursor makes this check constant once the bake ends.
-        using (EnterGate(site: BakeGate.Prioritize)) {
-            while ((m_doneThrough < m_groups.Count) && m_groups[m_doneThrough].Done) { m_doneThrough++; }
-            if (m_doneThrough >= m_groups.Count) {
-                m_holeEpoch++;
-                Volatile.Write(location: ref m_owedGroups, value: 0);
-                Volatile.Write(location: ref m_unshown, value: 0);
-                Volatile.Write(location: ref m_finishedOnce, value: true);
-                EndAwaited();
-                return;
-            }
+        // The frame's share runs on the measure's lane while the frame dresses under the gate, and the next frame joins
+        // the measure before it prepares: a share that waited for the gate here would have that frame wait for its own
+        // dress. So a share finding the gate held skips the check and orders the groups as a share that found some not
+        // done does, with the gate open; the next share checks again. A restart's whole measure takes the gate.
+        var gated = false;
+        GateScope scope = default;
+
+        if (whole) {
+            scope = EnterGate(site: BakeGate.Prioritize);
+            gated = true;
+        } else {
+            gated = TryEnterGateNow(scope: out scope, site: BakeGate.Prioritize);
+        }
+        if (gated) {
+            try {
+                while ((m_doneThrough < m_groups.Count) && m_groups[m_doneThrough].Done) { m_doneThrough++; }
+                if (m_doneThrough >= m_groups.Count) {
+                    m_holeEpoch++;
+                    Volatile.Write(location: ref m_owedGroups, value: 0);
+                    Volatile.Write(location: ref m_unshown, value: 0);
+                    Volatile.Write(location: ref m_finishedOnce, value: true);
+                    EndAwaited();
+                    return;
+                }
+            } finally { scope.Dispose(); }
         }
 
         var count = m_groups.Count;
@@ -706,12 +721,12 @@ public sealed partial class SdfMeshPathBake {
                     group.Shown is not { } previous || group.Mesh is not { } next ||
                     PlacementOf(tables, next) != AheadState.Refused) { continue; }
 
-                var rows = dresser.RowsFor(group, previous);
-                if (rows.Count == 0) { continue; }
+                var entries = dresser.EntriesFor(group, previous);
+                if (entries.Count == 0) { continue; }
                 var givesFloor = ReferenceEquals(group.KeptFloor, previous) &&
                     !m_groups.Any(other => !ReferenceEquals(other, group) && other.Listed && !other.Retired &&
                         ReferenceEquals(other.KeptFloor, previous));
-                m_exchangeReleases.Add(new(previous, rows, givesFloor));
+                m_exchangeReleases.Add(new(previous, entries, givesFloor));
                 m_exchangeSuccessors.Add(next);
                 if (!TryExchange(tables, group, next)) { continue; }
                 if (givesFloor) { group.ReleaseKeptFloor(); }

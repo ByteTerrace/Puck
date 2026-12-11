@@ -492,7 +492,7 @@ public sealed partial class SdfWorldTables {
         Array.Clear(array: m_formBandRowCounts, index: 0, length: count);
         for (var pass = 0; (pass < 2); pass++) {
             for (var row = 0; (row < m_stagedCount); row++) {
-                ref readonly var draw = ref m_stagedDraws[row];
+                var draw = StagedDraw(row: row);
 
                 if ((draw.Mesh is null) || (draw.Band.IsFloor != (pass == 1))) { continue; }
 
@@ -542,7 +542,7 @@ public sealed partial class SdfWorldTables {
     // rectangle at every entry. A row drawn through a displacement that stood is neither.
     private void NoteDisplacedRows() {
         for (var row = 0; (row < m_stagedCount); row++) {
-            ref readonly var draw = ref m_stagedDraws[row];
+            var draw = StagedDraw(row: row);
 
             if ((draw.Displacement is not { } displacement) || ((uint)displacement.Handle >= (uint)m_displacementMoved.Length) || !m_displacementMoved[displacement.Handle]) { continue; }
             if ((displacement.Source is SdfHeightField field) && (draw.Mesh is { } mesh) && !ReadsColumns(field: field, mesh: mesh, columns: m_displacementColumns[displacement.Handle])) { continue; }
