@@ -31,7 +31,8 @@ public sealed class SdfPassBindingLawTests {
         // The particle pass lights each particle by the scene's lights, the air's directional lights in the sky block and
         // the environment map overhead (sdfParticleIncident), and takes the air's transmittance from the sky block on the
         // way to the eye (sdf-particles.comp.hlsl).
-        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. GlassKernels, .. ViewsKernels]),
+        // The probe lookup's gathers resolve each miss's slot, which walks the lights as the lookup's own resolve does.
+        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsProbeGathers, SdfKernel.GlassProbeGathers, SdfKernel.ViewsFilter, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),

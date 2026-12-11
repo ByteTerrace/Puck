@@ -116,7 +116,9 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
             if (work.GetPassState(pass: pass) == GpuPassState.Executed) {
                 _ = work.TryGetPassCount(column: dispatches, pass: pass, value: out var directCount);
                 _ = work.TryGetPassCount(column: indirect, pass: pass, value: out var indirectCount);
-                Assert.Equal(actual: (directCount + indirectCount), expected: 1L);
+                // An executed pass dispatches: once, or once a step where it runs several (the probe lookup and its
+                // gathers, the reflection pass's survey, trace and answer).
+                Assert.True(condition: ((directCount + indirectCount) >= 1L), userMessage: $"{work.PassLabels[pass]} executed without a dispatch");
             } else {
                 Assert.False(condition: work.TryGetPassCount(column: barriers, pass: pass, value: out _));
                 Assert.False(condition: work.TryGetPassCount(column: dispatches, pass: pass, value: out _));

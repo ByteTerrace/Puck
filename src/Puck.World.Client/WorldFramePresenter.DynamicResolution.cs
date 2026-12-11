@@ -94,6 +94,7 @@ public sealed partial class WorldFramePresenter {
                 }
             }
         }
+        state.Resolved = scale;
         return new WorldViewResolution(
             RenderScale: ceiling,
             ResolvedRenderScale: scale,
