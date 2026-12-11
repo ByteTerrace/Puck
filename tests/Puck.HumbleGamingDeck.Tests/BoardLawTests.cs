@@ -212,7 +212,7 @@ public sealed class BoardLawTests {
     /// <summary>A board refuses a snapshot whose shift register or A12 filter count no board could hold.</summary>
     [Fact]
     public void BoardsRefuseOutOfRangeSnapshots() {
-        IHgdMapper[] mappers = [Mmc1(prgBanks: 2, chrBanks: 2), Mmc3(prgBanks: 4, chrBanks: 8)];
+        HgdBoard[] mappers =[Mmc1(prgBanks: 2, chrBanks: 2), Mmc3(prgBanks: 4, chrBanks: 8)];
         int[] fromEnd = [7, 2];
 
         for (var index = 0; (index < mappers.Length); ++index) {
@@ -462,13 +462,11 @@ public sealed class BoardLawTests {
 
         return HgdCartridge.Load(image: image);
     }
-    // One CPU cycle's falling M2 edge.
-    private static void Cycle(IHgdMapper mapper) {
-        mapper.ObserveM2(high: true, masterHalfTick: 0);
-        mapper.ObserveM2(high: false, masterHalfTick: 0);
-    }
+    // One CPU cycle's M2 edges, a rise and a fall: any span of one period holds one of each.
+    private static void Cycle(HgdBoard mapper) =>
+        mapper.CatchUpM2(masterHalfTick: (mapper.M2HalfTick + 24));
     // A CPU write followed by the cycle after it, so the next write is not consecutive.
-    private static void Write(IHgdMapper mapper, ushort address, byte value) {
+    private static void Write(HgdBoard mapper, ushort address, byte value) {
         mapper.CpuWrite(address: address, value: value);
         Cycle(mapper: mapper);
         Cycle(mapper: mapper);
@@ -491,15 +489,15 @@ public sealed class BoardLawTests {
         }
         mapper.ObservePpuAddress(address: 0x1000, masterTick: 0);
     }
-    private static int[] PrgWindows(IHgdMapper mapper) =>
+    private static int[] PrgWindows(HgdBoard mapper) =>
         [.. Enumerable.Range(start: 0, count: 4).Select(selector: window => (int)mapper.CpuRead(address: ((ushort)(0x8000 + (window * 0x2000))), openBus: 0))];
-    private static int[] ChrWindows(IHgdMapper mapper) {
+    private static int[] ChrWindows(HgdBoard mapper) {
         var nametables = new HgdNametableRam();
 
         return [.. Enumerable.Range(start: 0, count: 8).Select(selector: window => (int)mapper.PpuRead(address: ((ushort)(window * 0x400)), nametables: nametables))];
     }
     // The CIRAM page each nametable reaches: write a distinct byte through each, then find it in the pages.
-    private static int[] Pages(IHgdMapper mapper) {
+    private static int[] Pages(HgdBoard mapper) {
         var pages = new int[4];
 
         for (var quadrant = 0; (quadrant < 4); ++quadrant) {

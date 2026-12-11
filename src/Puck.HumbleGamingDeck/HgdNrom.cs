@@ -27,6 +27,8 @@ public sealed class HgdNrom : HgdBoard {
     public override bool Irq => false;
     /// <inheritdoc/>
     public override bool TimesOnEdges => false;
+    /// <inheritdoc/>
+    public override int PpuWriteFloor => 0x10000;
 
     /// <inheritdoc/>
     public override byte CpuPeek(ushort address, byte openBus) {
@@ -48,8 +50,6 @@ public sealed class HgdNrom : HgdBoard {
     }
     /// <inheritdoc/>
     public override void ObservePpuAddress(ushort address, ulong masterTick) { }
-    /// <inheritdoc/>
-    public override void ObserveM2(bool high, ulong masterHalfTick) { }
     /// <inheritdoc/>
     public override void SaveState(StateWriter writer) =>
         Memory.Transfer(transfer: new StateSaveTransfer(writer: writer));

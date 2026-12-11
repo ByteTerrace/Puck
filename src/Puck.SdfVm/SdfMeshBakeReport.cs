@@ -253,6 +253,9 @@ internal static class SdfMeshBakeReport {
         public long FrameGateWaitMax;
         public long FrameGateWaitsSlow;
         public long FrameGateWaitTotal;
+        // The frame-thread takes that found the gate held and deferred to a later pump rather than wait
+        // (SdfMeshPathBake.TryEnterFrameGate); counted outside the gate.
+        public long FrameGateDeferrals;
         public long IdleTakes;
         public long Loaded;
         public long Merged;
@@ -335,6 +338,7 @@ internal static class SdfMeshBakeReport {
             lock (m_overrunGate) { (m_overrunStages, m_worstOverrun, m_contourCrossings, m_contourHeld, m_contourWorst) = (0L, default, 0L, 0L, default); }
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
+            _ = Interlocked.Exchange(location1: ref FrameGateDeferrals, value: 0);
             Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = FineGap = CutEdges = Softened = Merged = Loaded = 0;
             NearMeasured = NearInterpolated = NearMissed = 0;
             Joined = JoinedLanded = JoinedAbandoned = SamplesSaved = 0;
@@ -384,6 +388,8 @@ internal static class SdfMeshBakeReport {
             FrameGateWaitMax = Math.Max(val1: FrameGateWaitMax, val2: waited);
             FrameGateWaitsSlow += ((waited > (Stopwatch.Frequency / 1000)) ? 1 : 0);
         }
+        /// <summary>Counts one frame-thread take that found the bake's gate held and deferred rather than wait.</summary>
+        public void FrameGateDeferred() => _ = Interlocked.Increment(location: ref FrameGateDeferrals);
         private readonly Lock m_overrunGate = new();
         private long m_overrunStages;
         private (long Bytes, int Selector, Stage Stage) m_worstOverrun;
@@ -467,7 +473,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},deferred:{Deferrals},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] {DescribeOverrun()} per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},deferred:{Deferrals},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] {DescribeOverrun()} per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow},deferred:{Interlocked.Read(location: ref FrameGateDeferrals)}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
         // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'

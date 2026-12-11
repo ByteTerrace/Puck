@@ -361,7 +361,8 @@ public sealed partial class RenderGraphRuntime {
     }
     // Records the wave's jobs. Jobs whose recordings name a common domain form one group, recorded on one thread in
     // schedule order; the groups run side by side as the partitions of one fork, the heaviest (by their latest
-    // recordings) first, so the longest group starts at once.
+    // recordings) first, so the longest group starts at once, and groups too light to pay for a partition of their own
+    // share one (WaveRecording.Group).
     private void RecordWave() {
         var jobs = m_waveJobs.Count;
 
@@ -387,7 +388,7 @@ public sealed partial class RenderGraphRuntime {
         m_jobDomains.Clear();
         m_waveDomains.Clear();
 
-        var partitions = recording.Group(groups: m_waveGroups, jobs: m_waveJobs);
+        var partitions = recording.Group(groups: m_waveGroups, jobs: m_waveJobs, limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1));
 
         recording.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Wave(partitions: partitions);
@@ -412,7 +413,7 @@ public sealed partial class RenderGraphRuntime {
     // decided all its passes, so a lane reads nothing another lane or a recording writes, and lanes of nodes that share a
     // recording domain run side by side too. The heaviest lanes (by their last emissions) go first.
     private void EmitWave() => ForkEmission(lanes: m_waveEmission.Collect(jobs: m_waveJobs));
-    // Forks the lanes the wave's emission collected, a partition each.
+    // Forks the lanes the wave's emission collected, in partitions that each pay for their fork.
     private void ForkEmission(int lanes) {
         var emission = m_waveEmission;
 
@@ -422,7 +423,7 @@ public sealed partial class RenderGraphRuntime {
         emission.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Lanes(lanes: lanes);
         try {
-            ForkFrame(body: emission, partitions: lanes);
+            ForkFrame(body: emission, partitions: emission.Cut(limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1)));
         } finally {
             emission.Release();
         }
@@ -525,12 +526,15 @@ public sealed partial class RenderGraphRuntime {
         private long[] m_weights = [];
         private int[] m_groups = [];
         private int[] m_cursor = [];
+        private int[] m_ends = [];
 
         // The thread that forks, whose share of the partitions is the frame thread's own recording.
         public int ForkingThread;
 
-        // Groups the jobs by their sets' roots and orders the groups heaviest first; returns the partition count.
-        public int Group(DisjointSet groups, List<WaveJob> jobs) {
+        // Groups the jobs by their sets' roots, orders the groups heaviest first and cuts them into at most `limit`
+        // partitions that each pay for their fork (PartitionRuns.PayingTicks, by the groups' latest recordings): groups
+        // share no domain, so a partition records the groups it holds one after another; returns the partition count.
+        public int Group(DisjointSet groups, List<WaveJob> jobs, int limit) {
             var count = jobs.Count;
 
             m_jobs = jobs;
@@ -557,11 +561,22 @@ public sealed partial class RenderGraphRuntime {
                 m_weights[m_cursor[root]] -= Math.Max(val1: jobs[job].Node.LastWalkTicks, val2: 1L);
             }
             Array.Sort(keys: m_weights, items: m_groups, index: 0, length: partitions);
-            // Each group's run in m_order (a counting sort by partition), then the jobs in schedule order into their runs.
-            Array.Clear(array: m_starts, index: 0, length: (partitions + 1));
-            for (var partition = 0; (partition < partitions); partition++) {
-                m_cursor[m_groups[partition]] = partition;
+            // The groups, heaviest first, in contiguous runs of at least a paying weight each: a light wave records on
+            // the forking thread alone rather than waking workers for partitions shorter than their wake.
+            var weights = m_weights.AsSpan(start: 0, length: partitions);
+
+            for (var group = 0; (group < partitions); group++) { weights[group] = -weights[group]; }
+            ArrayCapacity.EnsureScratch(array: ref m_ends, required: partitions);
+
+            var runs = PartitionRuns.CutByWeight(ends: m_ends, limit: Math.Max(val1: limit, val2: 1), target: PartitionRuns.PayingTicks, weights: weights);
+
+            // Each group's partition, then each partition's run in m_order (a counting sort by partition), then the jobs
+            // in schedule order into their runs.
+            for (int run = 0, group = 0; (run < runs); run++) {
+                for (; (group < m_ends[run]); group++) { m_cursor[m_groups[group]] = run; }
             }
+            partitions = runs;
+            Array.Clear(array: m_starts, index: 0, length: (partitions + 1));
             for (var job = 0; (job < count); job++) {
                 m_starts[(m_cursor[m_roots[job]] + 1)]++;
             }
@@ -589,12 +604,15 @@ public sealed partial class RenderGraphRuntime {
         // Lets go of the wave's jobs once its fork has joined.
         public void Release() => m_jobs = null;
     }
-    // One wave's emission fork: every lane its recordings left, heaviest first, a partition each.
+    // One wave's emission fork: every lane its recordings left, heaviest first, cut into contiguous runs that each pay for
+    // a partition (Cut). Each lane records its own list, so a partition emits the lanes it holds one after another.
     private sealed class WaveEmission : IJobPartitions {
         private ShaderPipelineRenderNode[] m_nodes = [];
         private int[] m_lanes = [];
         private long[] m_weights = [];
         private int[] m_order = [];
+        // The partitions: partition p emits the lanes m_order[m_ends[p - 1]] to m_order[m_ends[p] - 1].
+        private int[] m_ends = [];
         private int m_count;
 
         // The thread that forks, whose lanes are the frame thread's own recording.
@@ -639,13 +657,27 @@ public sealed partial class RenderGraphRuntime {
             Array.Sort(keys: m_weights, items: m_order, index: 0, length: m_count);
             return m_count;
         }
-        public void Run(int partition) {
-            var at = m_order[partition];
-            var node = m_nodes[at];
-            var lane = m_lanes[at];
+        // Cuts the ordered lanes into at most `limit` runs of at least a paying weight each (PartitionRuns.PayingTicks);
+        // returns the partition count.
+        public int Cut(int limit) {
+            if (m_count == 0) { return 0; }
+            var weights = m_weights.AsSpan(start: 0, length: m_count);
 
-            node.EmitLane(lane: lane);
-            RenderRecordWork.Process.Lane(passes: node.LanePasses(lane: lane), worker: (Environment.CurrentManagedThreadId != ForkingThread));
+            for (var at = 0; (at < m_count); at++) { weights[at] = -weights[at]; }
+            ArrayCapacity.EnsureScratch(array: ref m_ends, required: m_count);
+            return PartitionRuns.CutByWeight(ends: m_ends, limit: Math.Max(val1: limit, val2: 1), target: PartitionRuns.PayingTicks, weights: weights);
+        }
+        public void Run(int partition) {
+            var worker = (Environment.CurrentManagedThreadId != ForkingThread);
+
+            for (var cut = ((partition == 0) ? 0 : m_ends[(partition - 1)]); (cut < m_ends[partition]); cut++) {
+                var at = m_order[cut];
+                var node = m_nodes[at];
+                var lane = m_lanes[at];
+
+                node.EmitLane(lane: lane);
+                RenderRecordWork.Process.Lane(passes: node.LanePasses(lane: lane), worker: worker);
+            }
         }
         // Lets go of the wave's nodes once its fork has joined.
         public void Release() {

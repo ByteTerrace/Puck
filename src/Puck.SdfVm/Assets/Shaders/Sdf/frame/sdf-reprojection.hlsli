@@ -103,21 +103,23 @@ bool sdfHistoryReceiverStill(uint identity) {
     uint draw = sdfVisibilitySource(identity);
     if (draw >= passGroup.meshDraws) return false;
     uint record = sdfMeshRecord(draw);
-    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 3u) & SDF_MESH_ABSENT_FLAG) != 0u) return false;
+    if (!sdfMeshShows(record)) return false;
     return sdfMeshDrawUnmoved(record);
 }
 // The generation tag (1..SdfHistoryGenMask) of the draw a visibility identity names this frame, 1 for a surface that is
 // not a mesh draw, and 0 for none or a draw that is absent or past the staged count. History stores the tag beside the
 // identity it was written for, so a draw that vanished, or a slot a new draw took over in one frame (a suit swapped for
-// another), no longer matches and its samples are dropped instead of lingering as a ghost.
+// another, or an entry its look switched to another tier), no longer matches and its samples are dropped instead of
+// lingering as a ghost. The tag is the draw's surface generation (sdfMeshSurfaceGeneration): its record's and its look
+// entry's together.
 uint sdfHistoryIdentityGeneration(uint identity) {
     if (identity == 0u) return 0u;
     if (sdfVisibilityKind(identity) != SDF_VISIBILITY_KIND_MESH) return 1u;
     uint draw = sdfVisibilitySource(identity);
     if (draw >= passGroup.meshDraws) return 0u;
     uint record = sdfMeshRecord(draw);
-    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 3u) & SDF_MESH_ABSENT_FLAG) != 0u) return 0u;
-    return ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 11u) % SdfHistoryGenMask) + 1u);
+    if (!sdfMeshShows(record)) return 0u;
+    return ((sdfMeshSurfaceGeneration(record) % SDF_MESH_SURFACE_TAG_PERIOD) + 1u);
 }
 // Where a draw's index `k` stood in the preceding consumed frame: displaced by a height field's previous heights, skinned
 // under its members' previous transforms (sdfMeshSkinPose), then under the draw's previous pose and its carry, as its
@@ -126,7 +128,7 @@ float3 sdfMeshPreviousPosition(uint record, uint k) {
     SdfMeshPose pose = sdfMeshPreviousPoseOf(record);
     float3 unused = float3(0.0, 1.0, 0.0);
     float3 object = sdfMeshDisplaced(record, (sdfMeshObjectPosition(record, k) * sdfMeshThinScale(record, sdfPreviousThinViewer())), true, unused);
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u) {
+    if (sdfMeshSkinned(record)) {
         SdfMeshSkinSlots slots = sdfMeshSkinSlotsOf(record, sdfMeshIndexAt(record, k));
         object = sdfMeshSkinPose(slots, object, unused, sdfMeshPoseScale(pose),
             sdfPreviousDynamicTransforms[3u * slots.root].xyz, sdfPreviousDynamicTransforms[3u * slots.root + 1u],

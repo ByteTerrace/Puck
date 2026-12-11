@@ -1,11 +1,11 @@
-// The mesh pass's and the surface and views passes' reads of a residency's draw records and the presentation's mesh
-// region, SdfMeshRegion's raw word layout: one record a draw (SdfMeshRecord) in the draw records, and in the region each
-// mesh's vertices, six words each (position, normal), then its triangle materials, then its indices, then its members.
-// Every offset and flag is SdfMeshRecord's (Puck.SdfVm.Model), generated into sdf-render.hlsli (SDF_MESH_*). The
-// includer's interface declares the draw records, sdfMeshDraws, the region, sdfMeshRegion, the frame's dynamic
-// transforms, sdfDynamicTransforms, and the frame's sampled table, sdfFrameSampled: sdf-world and sdf-mesh all do.
-// A record's words are read through sdfMeshRecordWord (sdf-mesh-records.hlsli) and a mesh's own words through
-// sdfMeshWord (sdf-mesh-words.hlsli). A draw's placement passes through sdfMeshPoseOf, which poses a draw riding its frame
+// The mesh pass's and the surface and views passes' reads of a residency's draw records, the look entries they name and
+// the presentation's mesh region, SdfMeshRegion's raw word layouts: one record a draw (SdfMeshRecord) in the draw
+// records, one entry a look's piece slot in the entries, and in the region each mesh's vertices, then its triangle
+// materials, then its indices, then its members. Every offset and flag is SdfMeshRecord's (Puck.SdfVm.Model), generated
+// into sdf-render.hlsli (SDF_MESH_*). The includer's interface declares the draw records, sdfMeshDraws, the entries,
+// sdfMeshEntries, the region, sdfMeshRegion, the frame's dynamic transforms, sdfDynamicTransforms, and the frame's sampled
+// table, sdfFrameSampled: sdf-world and sdf-mesh all do. A record's words are read through sdfMeshRecordWord, its look's
+// through sdfMeshLookWord (sdf-mesh-records.hlsli), and a mesh's own words through sdfMeshWord (sdf-mesh-words.hlsli). A draw's placement passes through sdfMeshPoseOf, which poses a draw riding its frame
 // slot from the slot's row and any other from the matrix its record holds. Every read of a vertex's position or normal
 // passes through sdfMeshWorldPosition, sdfMeshWorldNormal or, for the previous frame, sdfMeshPreviousPosition, so every
 // pass sees one surface: a skinned or displaced draw's current vertices (sdfMeshDisplaced: a height field's heights, a
@@ -29,8 +29,8 @@ uint sdfMeshRecord(uint draw) {
 // The first word of a draw's mesh's cluster table, after its level table (SdfMeshRecord.ClusterHeaderWords): the cluster
 // count, zero for a mesh drawn whole, then the clustered level count, each cluster's box and each clustered level's runs.
 uint sdfMeshClusterTable(uint record) {
-    uint table = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD);
-    uint count = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD + 1u);
+    uint table = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD);
+    uint count = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD + 1u);
     return table + 3u * (count + 1u);
 }
 // The word of a cluster's run (first triangle, triangle count) at a clustered level, in a cluster table of `clusters`.
@@ -43,13 +43,13 @@ uint sdfMeshClusterSegment(uint levels, uint clusters, uint level, uint cluster)
     return levels + 1u + level * clusters + cluster;
 }
 // The first index of the segment a draw draws: zero for its mesh's own triangles, three times a level's first triangle
-// among the mesh's levelled triangles (SDF_MESH_LEVEL_TABLE_WORD) for a level, or a cluster's at a clustered level for a
+// among the mesh's levelled triangles (SDF_MESH_ENTRY_LEVEL_TABLE_WORD) for a level, or a cluster's at a clustered level for a
 // segment past the levels (sdfMeshClusterSegment). A draw of the segment adds it to its vertex id, which counts from zero
 // on every backend, so the triangle a vertex names is the segment's.
 uint sdfMeshLevelIndex(uint record, uint level) {
     if (level == 0u) { return 0u; }
-    uint table = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD);
-    uint count = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD + 1u);
+    uint table = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD);
+    uint count = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD + 1u);
     uint clusterTable = table + 3u * (count + 1u);
     uint clusters = (level > count) ? sdfMeshWord(clusterTable) : 0u;
     if (clusters == 0u) { return 3u * sdfMeshWord(table + 3u * min(level, count)); }
@@ -68,20 +68,22 @@ struct SdfMeshHit {
     uint triangleIndex;
 };
 
-// The mesh hit door. A hit is accepted when its draw is below the frame's staged draws (passGroup.meshDraws) and its
-// triangle lies among its mesh's levelled triangles: three times their count is the record's level table word less its
-// index word (SdfMeshRegion.WriteDraw), which also bounds its triangle materials. Anything else (a target written under
-// other records, a record past the staged extent, a record whose placement words are zero) is a miss, never a triangle
-// that is in bounds and wrong, and is counted (gpu.mesh-hits.rejected, puckCountRejectedHit).
+// The mesh hit door. A hit is accepted when its draw is below the frame's staged draws (passGroup.meshDraws), its look
+// entry shows its mesh (sdfMeshShows: an absent or empty entry, or a record naming none, is rejected before any address
+// is read), and its triangle lies among its mesh's levelled triangles: three times their count is the entry's level table
+// word less its index word (SdfMeshRegion.WriteEntry), which also bounds its triangle materials. Anything else (a target
+// written under other records or entries, a record past the staged extent) is a miss, never a triangle that is in bounds
+// and wrong, and is counted (gpu.mesh-hits.rejected, puckCountRejectedHit).
 bool sdfMeshResolveHit(uint draw, uint triangleIndex, out SdfMeshHit hit) {
     hit.record = 0u;
     hit.triangleIndex = 0u;
     if (draw < passGroup.meshDraws) {
         uint record = sdfMeshRecord(draw);
-        uint indexWord = sdfMeshRecordWord(record + SDF_MESH_INDEX_WORD);
-        uint levelTable = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD);
+        bool shows = sdfMeshShows(record);
+        uint indexWord = sdfMeshLookWord(record, SDF_MESH_ENTRY_INDEX_WORD);
+        uint levelTable = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD);
 
-        if ((levelTable >= indexWord) && (triangleIndex < ((levelTable - indexWord) / 3u))) {
+        if (shows && (levelTable >= indexWord) && (triangleIndex < ((levelTable - indexWord) / 3u))) {
             hit.record = record;
             hit.triangleIndex = triangleIndex;
             return true;
@@ -91,13 +93,14 @@ bool sdfMeshResolveHit(uint draw, uint triangleIndex, out SdfMeshHit hit) {
     return false;
 }
 
-// The material a record's triangle shades with: the draw's material, plus the triangle's palette entry when its mesh
-// carries one. Read only through sdfMeshMaterial (a resolved hit) and sdfMeshRasterMaterial (a raster stage's own draw).
+// The material a record's triangle shades with: its look's material offset by the draw's own (a copy's palette offset),
+// plus the triangle's palette entry when its mesh carries one. Read only through sdfMeshMaterial (a resolved hit) and
+// sdfMeshRasterMaterial (a raster stage's own draw).
 int sdfMeshMaterialOf(uint record, uint triangleIndex) {
-    int material = asint(sdfMeshRecordWord(record + SDF_MESH_MATERIAL_WORD));
+    int material = asint(sdfMeshRecordWord(record + SDF_MESH_MATERIAL_WORD)) + asint(sdfMeshLookWord(record, SDF_MESH_ENTRY_MATERIAL_WORD));
 
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_MATERIALS_FLAG) != 0u) {
-        material += asint(sdfMeshWord(sdfMeshRecordWord(record + SDF_MESH_TRIANGLE_MATERIAL_WORD) + triangleIndex));
+    if ((sdfMeshLookFlags(record) & SDF_MESH_MATERIALS_FLAG) != 0u) {
+        material += asint(sdfMeshWord(sdfMeshLookWord(record, SDF_MESH_ENTRY_TRIANGLE_MATERIAL_WORD) + triangleIndex));
     }
 
     return material;
@@ -191,29 +194,33 @@ int sdfMeshHitFrameSlot(SdfMeshHit hit) {
 }
 // The vertex a draw's index `k` names.
 uint sdfMeshIndexAt(uint record, uint k) {
-    return sdfMeshWord(sdfMeshRecordWord(record + SDF_MESH_INDEX_WORD) + k);
+    return sdfMeshWord(sdfMeshLookWord(record, SDF_MESH_ENTRY_INDEX_WORD) + k);
 }
 // The word a draw's mesh's vertex section starts at (sdfMeshVertexPosition, sdfMeshVertexNormal).
 uint sdfMeshVertexSection(uint record) {
-    return sdfMeshRecordWord(record + SDF_MESH_VERTEX_WORD);
+    return sdfMeshLookWord(record, SDF_MESH_ENTRY_VERTEX_WORD);
+}
+// Whether a draw's look's mesh has members (SDF_MESH_SKIN_FLAG): its vertices ride slots of their own.
+bool sdfMeshSkinned(uint record) {
+    return ((sdfMeshLookFlags(record) & SDF_MESH_SKIN_FLAG) != 0u);
 }
 // The first of a skinned vertex's SDF_MESH_SKIN_VERTEX_WORDS words (SdfMeshRecord.SkinVertexWords): its first member,
 // then its second member and share, its gradient's X and Y, and its gradient's Z (SdfMeshInfluence).
 uint sdfMeshInfluenceWord(uint record, uint vertex) {
-    uint skin = sdfMeshRecordWord(record + SDF_MESH_SKIN_WORD);
+    uint skin = sdfMeshLookWord(record, SDF_MESH_ENTRY_SKIN_WORD);
     return skin + 1u + SDF_MESH_MEMBER_WORDS * sdfMeshWord(skin) + SDF_MESH_SKIN_VERTEX_WORDS * vertex;
 }
 // The first word of the member at `index` of a skinned draw (its slot offset, then its baked position and orientation),
 // or zero for the root sentinel, which rides the draw's matrix.
 uint sdfMeshMemberEntryOf(uint record, uint index) {
-    uint skin = sdfMeshRecordWord(record + SDF_MESH_SKIN_WORD);
+    uint skin = sdfMeshLookWord(record, SDF_MESH_ENTRY_SKIN_WORD);
     return index == 255u ? 0u : skin + 1u + SDF_MESH_MEMBER_WORDS * index;
 }
 // The member a draw's vertex rides first, or zero for a vertex that rides the draw's matrix: a baked group's shape on a
 // slot of its own moves its vertices as that slot moves, from where it stood when the mesh was baked (SdfMesh.Members).
 // A vertex wholly one owner's rides that owner first with no share (SdfMeshSkinTuple.Of).
 uint sdfMeshMemberEntry(uint record, uint vertex) {
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) == 0u) {
+    if (!sdfMeshSkinned(record)) {
         return 0u;
     }
     return sdfMeshMemberEntryOf(record, sdfMeshWord(sdfMeshInfluenceWord(record, vertex)));
@@ -588,7 +595,14 @@ void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock,
     out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
     sdfMeshBentTriangleBy(record, first, pose, sdfMeshBendOf(record, pose, clock, lanes), thin, a, b, c, na, nb, nc);
 }
-// Surface reconstruction and reprojection read a bent draw's posed lean once for the whole triangle.
+// A placed draw's corner at its thinned size `thin`, as sdfMeshWorldVertexOf places a vertex that does not bend.
+void sdfMeshPlacedCorner(uint record, uint section, uint index, SdfMeshPose pose, float thin, out float3 position, out float3 normal) {
+    uint vertex = sdfMeshIndexAt(record, index);
+
+    sdfMeshPlaced(record, pose, (sdfMeshVertexPosition(section, vertex) * thin), sdfMeshVertexNormal(section, vertex), position, normal);
+}
+// Surface reconstruction and reprojection read a draw's pose, thinning and posed lean once for the whole triangle, rather
+// than once a corner as sdfMeshWorldVertex does.
 void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, out float3 c,
     out float3 na, out float3 nb, out float3 nc) {
     uint word = sdfMeshPosedFirst(record);
@@ -596,6 +610,14 @@ void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, o
     if (sdfMeshPosedBends(word)) {
         sdfMeshBentTriangleBy(record, first, sdfMeshPoseOf(record), sdfMeshPosedBend(record, word), sdfMeshThinScale(record, SDF_THIN_VIEWER),
             a, b, c, na, nb, nc);
+    } else if ((word & SDF_MESH_POSED_BEND) != 0u) {
+        SdfMeshPose pose = sdfMeshPoseOf(record);
+        float thin = sdfMeshThinScale(record, SDF_THIN_VIEWER);
+        uint section = sdfMeshVertexSection(record);
+
+        sdfMeshPlacedCorner(record, section, first, pose, thin, a, na);
+        sdfMeshPlacedCorner(record, section, (first + 1u), pose, thin, b, nb);
+        sdfMeshPlacedCorner(record, section, (first + 2u), pose, thin, c, nc);
     } else {
         sdfMeshWorldVertex(record, first, a, na);
         sdfMeshWorldVertex(record, first + 1u, b, nb);
@@ -697,7 +719,7 @@ float3 sdfMeshSurfaceNormalOf(SdfMeshHit hit, float3 a, float3 b, float3 c, floa
     curvature = 0.0;
     frameSlot = asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD));
 
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u) {
+    if (sdfMeshSkinned(record)) {
         float3 toA = (surfacePoint - a);
         float3 toB = (surfacePoint - b);
         float3 toC = (surfacePoint - c);
@@ -718,7 +740,7 @@ float3 sdfMeshSurfaceNormalOf(SdfMeshHit hit, float3 a, float3 b, float3 c, floa
     faceNormal = (face * rsqrt(max(dot(face, face), 1.0e-30)));
     faceNormal = ((dot(faceNormal, rayDirection) > 0.0) ? -faceNormal : faceNormal);
 
-    if (((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_NORMALS_FLAG) != 0u) && weighted) {
+    if (((sdfMeshLookFlags(record) & SDF_MESH_NORMALS_FLAG) != 0u) && weighted) {
         float3 interpolated = weights.x * na + weights.y * nb + weights.z * nc;
 
         if (dot(interpolated, interpolated) > 1.0e-20) {

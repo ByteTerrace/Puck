@@ -9,8 +9,15 @@ public interface IGpuTimestampFactory {
     IGpuTimestampPool? Create(uint count, in GpuObjectName name);
 }
 /// <summary>A device-bound timestamp pool. Commands are recorded outside render passes, and each range is reset,
-/// written, then resolved before it is reused. The caller waits its submission fence before reading or disposing it.
-/// Timestamps describe observed GPU time only; they never judge work or affect simulation.</summary>
+/// written, then resolved before it is reused. The caller waits its submission fence before reading
+/// (<see cref="TryRead"/>) or disposing it. Timestamps describe observed GPU time only; they never judge work or affect
+/// simulation.
+/// <para>Invariant: reading a timestamp never makes the queue wait for it. The host reads the values after the
+/// submission's fence (<see cref="TryRead"/>), so no command recorded on the queue waits for a timestamp to land; a copy
+/// of query results that waits for them (Vulkan's <c>VK_QUERY_RESULT_WAIT_BIT</c>) is a wait-for-idle on the queue's
+/// front end at every copy. Enforced here, the one door every timing reads through: Vulkan reads the pool on the host
+/// (<c>vkGetQueryPoolResults</c> after the fence), and Direct3D 12, which has no host read of a query heap, resolves into
+/// the pool's own readback memory (<see cref="Resolve"/>), so no caller holds a readback buffer of its own.</para></summary>
 public interface IGpuTimestampPool : IDisposable {
     /// <summary>Gets nanoseconds per timestamp tick on this queue.</summary>
     double NanosecondsPerTick { get; }
@@ -26,14 +33,20 @@ public interface IGpuTimestampPool : IDisposable {
     /// <param name="command">The recording command buffer.</param>
     /// <param name="index">The query index.</param>
     void Write(nint command, uint index);
-    /// <summary>Resolves written queries as consecutive 64-bit unsigned values into a readback buffer. The caller
-    /// records a transfer-write to host-read barrier afterwards and reads only after the submission fence signals.</summary>
+    /// <summary>Makes a range of written queries readable by <see cref="TryRead"/> once the submission's fence signals,
+    /// after the last command that writes one: Vulkan records nothing, since the host reads the pool itself; Direct3D 12
+    /// resolves them into the pool's own readback memory, at their own indices.</summary>
     /// <param name="command">The recording command buffer.</param>
     /// <param name="first">The first written query.</param>
     /// <param name="count">The number of written queries.</param>
-    /// <param name="destination">The readback buffer's native handle.</param>
-    /// <param name="offset">The destination byte offset, a multiple of eight.</param>
-    void Resolve(nint command, uint first, uint count, nint destination, ulong offset);
+    void Resolve(nint command, uint first, uint count);
+    /// <summary>Reads a range of queries as 64-bit unsigned values, on the host, once the submission that wrote and
+    /// resolved them has signaled its fence. Waits for nothing.</summary>
+    /// <param name="first">The first query.</param>
+    /// <param name="destination">The values, one a query from <paramref name="first"/> on.</param>
+    /// <returns><see langword="false"/> when a value in the range is not available (a query the submission did not
+    /// write), with <paramref name="destination"/> then unspecified.</returns>
+    bool TryRead(uint first, Span<ulong> destination);
 }
 /// <summary>One pass's observed GPU time over a window of the render graph's latest frames.</summary>
 /// <param name="Pass">The pass's ledger name.</param>

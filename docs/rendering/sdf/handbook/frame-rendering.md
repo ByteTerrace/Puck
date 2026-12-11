@@ -177,6 +177,11 @@ cascade holding the point: a blocker search sizes the penumbra from the light's
 penumbra slope and the gap to the blockers, and a filter of that width answers,
 each tap against the receiver's own plane from the hit triangle's normal
 ([soft shadows](lighting-and-shading.md#soft-shadows-cascades-and-a-penumbra-filter)).
+Each 16×16 group stores all of a record but its lighting first, then answers
+the occlusion and each shadow as jobs at the quality's rates: a representative
+hit a cell answers for the cell, a pixel whose cell's representative does not
+lie on its surface answers alone, and the jobs run compacted onto the group's
+lanes a kind to a wave ([ambient occlusion and shadows](../reference/shading-ao-shadows.md)).
 The occlusion and each shadow are one tap pattern's estimate per pixel: each
 pixel turns and spaces its taps (the occlusion's spiral, the shadow's blocker
 search and filter disks) by its cell of a 4×4 ordered-dither tile
@@ -350,8 +355,10 @@ measured timestamps, and only while a bake is pending ([the bake](#the-bake)).
 Background work takes the share of the GPU's time the frame's own work leaves
 free (`SdfGpuWorkBudget.Share`): each frame the presentation hands the budget
 the display's period and the GPU time every node of the render graph took, read
-from their timestamps (`WorldBackgroundAllowance`), and the share follows what
-their mean leaves of the period short of a tenth, between one millisecond a
+from their timestamps (`WorldBackgroundAllowance`), each residency hands it the
+GPU time of its frame upload (copies, still and pose kernels and the shadow
+layers, `SdfGpuWorkBudget.Uploaded`), and the share follows what the two
+together leave of the period short of a tenth, between half a millisecond a
 period (`SdfGpuWorkBudget.LeastFrameSeconds`) and `SdfGpuWork.GpuShare`. It
 falls at once when the frame needs more and climbs back by steps. Background
 jobs are timed apart from the frame, so they never push their own share down,
@@ -365,21 +372,21 @@ background job whole before the frame submitted after it, so the jobs queued
 ahead of one frame together fit one frame's allowance: each take is handed what
 is left of `SdfGpuWorkBudget.FrameAllowanceSeconds` after the charged jobs
 still in flight on the queue, whichever residency's service submitted them
-(`SdfGpuWorkBudget.AllowanceOf`, an `SdfGpuWorkAllowance`), and while work is
-queued a client takes no job priced past it, deciding before it takes
+(`SdfGpuWorkBudget.AllowanceOf`, an `SdfGpuWorkAllowance`), and a client takes
+no job priced past it, however little is queued, deciding before it takes
 anything. A client whose job waits for room keeps its turn in its service, so
 the bake's batches, cut to whatever is left, do not starve the irradiance
 volume's queries, which the coordinator cuts to the whole allowance. A bake
 job prices each lattice's samples by the compiled instruction spans selected
 for its field. When the first lattice costs more than the allowance, the
 bake submits a sample window and sizes each remaining window to the allowance
-at its next take. Contouring reads the reassembled lattice. If even one
-sample costs more than the allowance, it can run alone on an empty queue.
-The first service whose indivisible work does not fit what is left holds the
-presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
-the `work-budget` line): every other budgeted job waits, so the queue drains
-for it, and while the frame is over its period (`over-period:yes`) the credit
-also banks the job's price at the share's rate before it runs. Each client
+at its next take. Contouring reads the reassembled lattice. The first service
+whose indivisible work does not fit what is left (one sample costlier than the
+allowance) holds the presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:`
+and `holding:` on the `work-budget` line): every other budgeted job waits, so
+the queue drains for it, and the credit banks the job's price at the share's
+rate before it runs alone, so such work costs frames at the share's pace and
+no faster. Each client
 cuts jobs at its measured rate (`SdfGpuWorkRate`), whose mean-following kinds
 fit a job's time as a fixed part a dispatch plus a part for each feature it
 holds, by an outlier-resistant decayed least-squares fit
@@ -424,14 +431,24 @@ the last three frames, or when a frame is judged missed behind background work.
 After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
-(`SdfGpuWorkBudget.OwedCeilingOf`). The frames' GPU time is scaled by the
+(`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
+included, is over the period (`over-period:yes`), it stands at the floor
+optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
+has no idle time to lend, and an owed unit past the floor still runs through the
+hold. An owed job must fit the owed allowance even with nothing queued; one past
+it (a lattice that never splits) holds the budget, and runs whole once the queue
+has drained and the owed credit, which accrues at the owed allowance's rate of
+wall time and which every owed job debits, has banked its price. So such a unit
+costs frames at most at the owed allowance's pace, and its first detail lands
+later by its price over that rate. The frames' GPU time is scaled by the
 clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
 lets down-clock stretches every timestamp. Owed jobs join the same queue, so
 the ordinary jobs behind them still fit the frame allowance less everything
 queued, and they never draw on the credit, so landing and lighting keep their
 share beside them. The `work-budget` line prints the frames' `interval`, the
 `owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
-`missed-refreshes` the readings saw, and the owed jobs' count and GPU time, and
+`missed-refreshes` the readings saw, the owed jobs' count and GPU time and the
+`owed-credit`, and
 the `gpu-work` line counts `owed-jobs`. The three cascades and `mesh`
 scale with the triangles drawn and the fragments they cover. `surface` and
 `views` scale with the render grid's pixels: every pixel runs the same fixed
@@ -615,7 +632,9 @@ but a disc.
   the base's alpha marking the texels it evaluated. A pixel covered with all its
   neighbours evaluates no field runs, and each layer evaluated counts one
   `gpu.sky.evaluations` in its own detail row. A reduced view's sky therefore
-  costs its render grid's uncovered pixels, not its output's.
+  costs its render grid's uncovered pixels, not its output's. A group of texels
+  reads the coverage of each render pixel under it and its border once, rather
+  than once for each texel whose border reaches it.
 - The `composite` pass (`passes/sdf-composite.comp.hlsl`) writes the view's
   color. It adds each [atmosphere](#the-atmosphere) kind's glow, its in-scatter
   colour scaled by the surface transport's weight for it, reading the sky the
@@ -632,7 +651,13 @@ but a disc.
   coverage, so a silhouette blends toward the full sky at its pixel. The bounded
   media integrate last, over each share of the pixel separately: the surface
   share up to the surface transport's distance, and the sky share up to the far
-  distance.
+  distance. Each group of 8×8 pixels first keeps only the volumes whose bounding
+  sphere meets the cone of its rays within the farthest span any of its pixels
+  composites over (`sdfVolumeTileCull`), so a medium behind every surface the
+  group shows costs it nothing; a pixel tests each kept volume's sphere before its
+  box, and a wave integrates each volume its lanes chose in turn, reading the
+  volume's record once for the wave rather than holding it in every lane's
+  registers.
 - The composite's recorder first dispatches the particle kernel
   (`passes/sdf-particles.comp.hlsl`) while the frame carries a live emitter
   (`render.particles`, `SdfParticleEmitter`). A particle is generated, never
@@ -1139,8 +1164,8 @@ and whether that pixel's draw has not moved, its material is no screen and can
 show no narrow specular lobe (by its glossiest point, the least roughness its
 row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
 onto the receiver the
-preceding resolve marked smooth along both axes. The filter's first lane
-qualifies a tile whose own survey holds both and whose eight neighbours each
+preceding resolve marked smooth along both axes. The filter's lanes qualify a
+tile, reading the nine tiles' surveys and anchors together, whose own survey holds both and whose eight neighbours each
 show one surface continuing it, which keeps every edge out of the edge search's
 reach. A qualified tile goes to its bin's quarter twin
 (`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
@@ -1278,6 +1303,19 @@ Non-finite history colors are rejected before clipping. History writes stay
 within the half-float range; a picture that is not finite shows nothing and
 stores zero weight, so a bright transient cannot contaminate later history after
 its source recovers.
+
+The resolve reads the render grid once for each group of 8×8 output pixels, into
+group memory: every sample's colour over the rectangle any of its footprints reads
+(the spatial path's 4×4 and the smooth marks' 5×5 included), and each sample's
+surface (identity, ray distance, tangent plane and reactivity) only over the core
+its 3×3 footprints read (`sdfResolveTileCore`). The rate survey and the glass
+tiles are read once for each render tile the group touches. A pixel then reads its
+taps twice from group memory, their surfaces before it reaches its history and
+their colours after, and reads the contrast for its smooth marks last, once its
+picture is written, so no step holds what another needs: the kernel's register
+count, which bounds how many groups a compute unit holds, is its largest step's,
+not their sum. A moving pixel's history is read as Catmull-Rom through nine
+bilinear taps (`puckCatmullRomBilinear`).
 
 A stationary, nonreactive receiver also keeps one sample for each jitter phase:
 the phase's color over its coverage in a word of the window and its coverage in
@@ -1627,7 +1665,7 @@ stages after its points and each lattice's fourth row names. No sample reads the
 the lattice dispatches in, so a body that moves while it bakes bakes whole, and
 one geometry bakes one mesh on every boot of a device. Its mesh stays in
 that frame and draws at the slot's live transform, and its draw names that slot
-(`SdfMeshDraw.FrameSlot`, the draw record's word 31), which the surface pass
+(`SdfMeshDraw.FrameSlot`, the draw record's `SdfMeshRecord.FrameSlotWord`), which the surface pass
 writes into the visibility record so views places material layers in the body's
 frame and reads its lanes; a static group's mesh is in world space.
 
@@ -1636,7 +1674,7 @@ blend group, each shape on its own slot) follows them as they move apart: once
 its mesh is built, one more points round asks which slot wins at each vertex,
 and the mesh keeps each such slot as a member, its offset from the group's slot
 and the pose it was baked at, with each vertex's member (`SdfMesh.Members`,
-`SdfMesh.VertexMembers`; the draw record's word 32 names them). Every read of a
+`SdfMesh.VertexMembers`; the look entry's `SdfMeshRecord.EntrySkinWord` names them). Every read of a
 mesh vertex carries a member's vertex through the inverse of that baked pose and
 out through the slot's transform in the frame, the previous frame's for motion,
 so a hinged part blended into a group swings with its slot. A cut or
@@ -2240,8 +2278,8 @@ shadow-distant off` redraws every entry whole on every upload, the comparison
 for the cache's worth.
 
 Between whole redraws the near, far and secondary entries follow what moves.
-Every draw record a staging changes reports the box it held and the box it holds
-(`SdfWorldTables.NoteMotion`); a change that stays within the finest standing
+Every draw record a staging changes, and every row naming a look entry it changes, reports the box it held and the
+box it holds (`SdfWorldTables.NoteMotion`); a change that stays within the finest standing
 entry's texel of where the entries last judged it stops there, and each entry
 judges the rest against where it last drew the caster, in its own texels, and
 once it has moved a texel across the plane
@@ -2378,11 +2416,15 @@ the thread pool carries the words it differs in from the one held before it
 (`SdfFrame.ProgramDelta`), which its build measured, so tables holding that
 program copy only those words (`GpuRegion.WriteRuns`) and compare nothing on the
 frame thread; any other upload compares the program with the live one. Mesh draws
-(`SdfFrame.MeshRows`, with the host's inputs still in `SdfFrame.MeshDraws`) occupy the mesh region (`SdfMeshRegion`): one
-`SdfMeshRecord.DrawWords`-word record per draw, then each distinct mesh's geometry
-once. `SdfMeshDresser` retains one allocator run per owner, indexes binding
-dependencies by source slot or occurrence, and publishes
-changed draw rows through the rows' own journal (`SdfMeshRows.Changes`, `SdfMeshRows.Serial`), which the dressed frame reaches by reference; the frame's `MeshDrawChanges` stays the host's input.
+(`SdfFrame.MeshRows`, with the host's inputs still in `SdfFrame.MeshDraws`) occupy the residency's draw records,
+one `SdfMeshRecord.DrawWords`-word record per draw, each naming a look entry of
+`SdfMeshRecord.EntryWords` words in the residency's entry region, whose words
+address each distinct mesh's geometry once in the presentation's mesh region
+(`SdfMeshRegion`, [the decision](../../../decisions/rendering.md#a-draw-record-names-a-look-entry)).
+`SdfMeshDresser` retains its owners' runs (a bake group's look entries and the pages its placements lie in, a copy's own
+mesh's run), indexes binding dependencies by source slot or occurrence, and publishes
+changed draw rows and changed entries through the rows' own journals (`SdfMeshRows.Changes`,
+`SdfMeshRows.EntryChanges`), which the dressed frame reaches by reference; the frame's `MeshDrawChanges` stays the host's input.
 The shared `GpuChangedRows` journal also backs `SdfMovedTransforms`. Frames publish only its
 read-only `GpuRowChanges`; every consumer uses `GpuRowCursor` to collect its own skipped-frame
 union at a captured endpoint. Reader, roster, revision or history refusal returns one
@@ -2419,20 +2461,22 @@ bytes do not suppress a cut. The mesh consumer collects only reseats through its
 own captured endpoint; ordinary movement adds no cut-driven roster walk. Missing
 history conservatively cuts dependent draws. Staged indices always equal producer indices.
 
-`SdfWorldTables.StageMeshDraw` is the one record-writing door. A standing mesh is observed
-and packed at its arena placement with its table identity and occupancy. A free row or an owed or refused mesh retires that row's history and
-packs an absent record with zero placement and generation words. Selection resets and emits
-empty commands for its absent bit, and the hit resolver rejects its zero index range.
-`GpuRowIndex` indexes each mesh's rows, so a landing revisits only those rows and each seeds
-when it returns from absence. The door also maintains the live glass row set.
+`SdfWorldTables.StageMeshDraw` is the one record-writing door and `StageChangedEntries` the one
+entry-writing door. A live row's record is observed and packed with its table identity and
+occupancy and names its entry; a free row packs a record of zeros, which names no entry. An entry
+whose mesh stands is packed at its arena placement with its generation; an owed or refused one is
+packed absent, all zeros, which selection, the hit resolver and every other reader reject.
+`GpuRowIndex` indexes each mesh's entries, so a landing revisits only those entries, and each
+takes a new generation when it returns from absence. The doors also maintain the live glass row set.
 Landing copies require the background recording's actual queue to be the device's frame queue;
 row reuse relies on that queue's order.
 
-The operator's `world.rows check on` compares every producer row against pure packing,
-an independent occupancy/identity/absence generation ledger and pending history seeds. It also
-compares the live dress as a multiset against the canonical rebuild. A background readback
-compares device records to a host snapshot only when the region owes no copies or carry and
-no landing is in flight. `world.counters sdf.rows.check` reports comparisons, mismatches and
+The operator's `world.rows check on` compares every producer row against pure packing and every
+entry against pure packing of its look, with independent generation ledgers for records
+(occupancy, identity, slot, carry and clip) and entries (mesh, absence and occupancy), and pending
+history seeds. It also compares the live dress as a multiset against the canonical rebuild, its
+entries against the bake's looks. Background readbacks compare device records and entries to host
+snapshots only when the region owes no copies or carry and no landing is in flight. `world.counters sdf.rows.check` reports comparisons, mismatches and
 forcing counts; `world.rows status` names the first differing row and identity.
 `world.rows force limit <bytes|auto>`, `force skip <tables|host|scene>`,
 `force pack` and `force dress-fault [<dresses>]` exercise admission, expired history,

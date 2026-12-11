@@ -239,10 +239,10 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
         work.Add(client: client);
         // The queue's timestamps come back reversed: the end reads before the start.
-        rig.Gpu.WriteReadback = (name, destination) => {
-            if (destination.Length == (2 * sizeof(ulong))) {
-                BitConverter.TryWriteBytes(destination: destination, value: 1000UL);
-                BitConverter.TryWriteBytes(destination: destination[sizeof(ulong)..], value: 10UL);
+        rig.Gpu.WriteTimestamps = (first, destination) => {
+            if (destination.Length == 2) {
+                destination[0] = 1000UL;
+                destination[1] = 10UL;
             }
         };
         try {
@@ -259,7 +259,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             Assert.Contains("clamped:1,", budget.Describe());
             Assert.True(condition: (budget.GpuCredit > -budget.FrameAllowanceSeconds), userMessage: $"the credit fell to {budget.GpuCredit}");
         } finally {
-            rig.Gpu.WriteReadback = null;
+            rig.Gpu.WriteTimestamps = null;
             client.ReleaseAnswers();
         }
     }
@@ -300,9 +300,9 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             Assert.Contains("over-deadline:0,", work.Describe());
         } finally { client.ReleaseAnswers(); }
         work.Dispose();
-        // A disposed service's abandoned job leaves the queue too.
+        // A disposed service's abandoned job leaves the queue too: the next job has the whole allowance.
         Assert.Equal(expected: 0.0, actual: budget.QueuedSeconds);
-        Assert.False(condition: budget.AllowanceOf(turn: reader).Queued);
+        Assert.Equal(expected: budget.FrameAllowanceSeconds, actual: budget.AllowanceOf(turn: reader).Seconds, precision: 12);
     }
 
     [Fact]

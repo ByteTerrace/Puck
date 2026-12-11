@@ -142,7 +142,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float4 lanes;
             // A skin's layer frame interpolates by the weights the surface pass took of the posed triangle, so this pass
             // never poses the triangle's corners again.
-            float4 barycentric = (((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & (SDF_MESH_SKIN_FLAG | SDF_MESH_BEND_FLAG)) != 0u)
+            float4 barycentric = ((sdfMeshSkinned(meshHit.record) || ((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_BEND_FLAG) != 0u))
                 ? sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex)) : float4(0.0, 0.0, 0.0, 0.0));
             sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, barycentric, layerPoint, layerNormal, layerRay, frameRotation, lanes);
             // The paints draw on the albedo before the rest of the material is loaded, so none of it is live across their
@@ -262,7 +262,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // The directional lights, then the rest (SdfLightSidesDirectional).
             SDF_SHADE_LIGHT_SIDES
             for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-                SdfLightWalk walk = sdfLightWalkStart(lights);
+                SdfLightWalk walk = sdfLightWalkStart(lights, sides);
 
                 [loop]
                 while (sdfLightNext(walk, light, sides)) {
@@ -387,7 +387,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     // a draw whose materials stand in the world's frame carries none.
     float tintShare = passGroup.preview.w;
 
-    if (useFinalShading && s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord((meshHit.record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
+    if (useFinalShading && s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord(meshHit.record + SDF_MESH_SELECTION_FLAGS_WORD) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
         color = lerp(color, (passGroup.previewTint / max(passGroup.exposure, 1.0e-12)), saturate(tintShare));
     }
 

@@ -9,7 +9,7 @@ uint sdfMeshStillBitsOf(uint record) {
     uint flags = sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD);
     uint bits = ((((flags & SDF_MESH_THIN_FLAG) != 0u) ? SDF_MESH_STILL_THINNED : 0u) | (((flags & SDF_MESH_BEND_FLAG) != 0u) ? SDF_MESH_STILL_BENDS : 0u));
 
-    if (((flags & SDF_MESH_SKIN_FLAG) != 0u) || (sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE)) { return bits; }
+    if (sdfMeshSkinned(record) || (sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE)) { return bits; }
 
     // The draw's pose words in the previous table, which holds them alone (sdfMeshPreviousPoseWord).
     uint word = ((record / SDF_MESH_DRAW_WORDS) * SDF_MESH_POSE_WORDS);

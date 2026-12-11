@@ -547,8 +547,9 @@ public sealed partial class SdfMeshPathBake {
     public Func<SdfProgram, int, bool>? Emitting { get; init; }
     // Whether a group carries a material the held program emits from, asked as its trace is chosen rather than kept from
     // its plan, so an appearance edit that keeps the group's geometry reaches it.
-    private bool Emits(SdfMeshBakeGroup group) {
-        if ((Emitting is not { } emitting) || (Volatile.Read(location: ref m_program) is not { } program)) { return false; }
+    private bool Emits(SdfMeshBakeGroup group) => EmitsUnder(group: group, program: Volatile.Read(location: ref m_program));
+    private bool EmitsUnder(SdfMeshBakeGroup group, SdfProgram? program) {
+        if ((Emitting is not { } emitting) || (program is null)) { return false; }
         foreach (var material in group.MaterialOrder) {
             if (emitting(arg1: program, arg2: material)) { return true; }
         }
@@ -557,6 +558,14 @@ public sealed partial class SdfMeshPathBake {
     // The mesh the irradiance volume traces in a group's place (Group.Trace), or null for the drawn one, which an emitting
     // group always traces (Emits).
     private SdfMesh? TraceOf(Group group) => (Emits(group: group) ? null : group.Trace);
+    // Touches every group that emits under one program and not under the other, whose trace (TraceOf) the dresser's looks
+    // carry; asked through Emitting alone, so the bake reads no appearance.
+    private void TouchEmissionMoved(SdfProgram? before, SdfProgram after) {
+        if ((Emitting is null) || (before is null)) { return; }
+        foreach (var group in m_groups) {
+            if (!group.Retired && (EmitsUnder(group: group, program: before) != EmitsUnder(group: group, program: after))) { Touch(group: group); }
+        }
+    }
     /// <summary>Gets or sets the identity of the bake on the kernels it dispatches (<see cref="SdfMeshStore.IdentityOf"/>),
     /// under which a new program's groups load from the library's store and its meshes are written there; the residency
     /// sets it from its kernel set. A group keeps the identity its program started under. A program that misses groups
@@ -666,12 +675,9 @@ public sealed partial class SdfMeshPathBake {
     private bool m_reported;
 
     /// <summary>Gets the program the bake meshes: the one the last prepared frame carried, or
-    /// <see langword="null"/> before the first.</summary>
-    public SdfProgram? Program {
-        get {
-            using (EnterGate(site: BakeGate.Read)) { return m_program; }
-        }
-    }
+    /// <see langword="null"/> before the first. Never waits: the reference is written whole under the gate and read
+    /// whole here, as <see cref="Pending"/> reads it.</summary>
+    public SdfProgram? Program => Volatile.Read(location: ref m_program);
 
     /// <summary>Reads the mesh a group landed, whole: a chunked group's parent, whose surface concatenates the chunks
     /// <see cref="SdfMeshDresser"/> draws one by one.</summary>
@@ -875,22 +881,34 @@ public sealed partial class SdfMeshPathBake {
     /// not hold its first lighting measurement or a later static-scene refresh behind unrelated work.</summary>
     public bool IrradiancePending {
         get {
-            using (EnterGate(site: BakeGate.Read)) {
-                // A floor planned on arrival stands in for its detail, which the scene would be measured again for.
-                if (DressedBefore(revision: m_staticProductRevision)) { return true; }
-                foreach (var group in m_ahead) {
-                    if (!group.Retired && group.Ahead && !group.PlacementRefused && GoesIntoStaticScene(group)) { return true; }
-                }
-                if (m_firstDetailsOwed > 0 && m_groups.Any(group => group.FirstDetailOwed && GoesIntoStaticScene(group))) { return true; }
-                // Every group before the done cursor is done, so a settled bake answers without walking its groups.
-                for (var index = DoneThrough(); (index < m_groups.Count); index++) {
-                    var group = m_groups[index];
-
-                    if (!group.Done && GoesIntoStaticScene(group)) { return true; }
-                }
-                return false;
-            }
+            using (EnterGate(site: BakeGate.Read)) { return IrradiancePendingHeld(); }
         }
+    }
+    /// <summary>Gets <see cref="IrradiancePending"/> without waiting for the bake's gate: <see langword="true"/>, as if
+    /// a static mesh were still owed, while another thread holds it. A frame whose lighting paces its scene refreshes by
+    /// it reads it, so a worker's hold delays a refresh rather than the frame; a frame whose lighting converges reads
+    /// <see cref="IrradiancePending"/>, whose answer never depends on the workers' timing.</summary>
+    internal bool IrradiancePendingUnlessHeld {
+        get {
+            if (!TryEnterGateNow(site: BakeGate.Read, scope: out var scope)) { return true; }
+            using (scope) { return IrradiancePendingHeld(); }
+        }
+    }
+    // IrradiancePending's answer, under the gate.
+    private bool IrradiancePendingHeld() {
+        // A floor planned on arrival stands in for its detail, which the scene would be measured again for.
+        if (DressedBefore(revision: m_staticProductRevision)) { return true; }
+        foreach (var group in m_ahead) {
+            if (!group.Retired && group.Ahead && !group.PlacementRefused && GoesIntoStaticScene(group)) { return true; }
+        }
+        if (m_firstDetailsOwed > 0 && m_groups.Any(group => group.FirstDetailOwed && GoesIntoStaticScene(group))) { return true; }
+        // Every group before the done cursor is done, so a settled bake answers without walking its groups.
+        for (var index = DoneThrough(); (index < m_groups.Count); index++) {
+            var group = m_groups[index];
+
+            if (!group.Done && GoesIntoStaticScene(group)) { return true; }
+        }
+        return false;
     }
 
     /// <summary>Queues a field slice, whose lattices the frame's bake dispatch takes before any group's, one reference
@@ -981,6 +999,53 @@ public sealed partial class SdfMeshPathBake {
         var scope = EnterFrameGate(site: BakeGate.Frame);
 
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        return PrepareUnderGate(frame: frame, marks: marks, scope: scope);
+    }
+    /// <summary>Prepares the frame as <see cref="PrepareFrame"/> does when that waits for nothing: the frame stands while
+    /// its demand measure runs, or the measure has finished, and no other thread holds the bake's gate. Otherwise it
+    /// touches nothing and answers <see langword="false"/>, and the caller dresses from what it drew last
+    /// (<see cref="SdfMeshDresser.Dress"/>) or prepares the frame later.</summary>
+    /// <param name="frame">The frame to prepare.</param>
+    /// <param name="access">The frame's access when prepared; <see langword="default"/>, which must not be disposed,
+    /// otherwise.</param>
+    /// <returns><see langword="true"/> when the frame is prepared.</returns>
+    internal bool TryPrepareFrame(SdfFrame frame, out FrameAccess access) {
+        ArgumentNullException.ThrowIfNull(frame);
+        access = default;
+        if (StandsWhileMeasuring(frame: frame)) {
+            if (!TryEnterGateNow(site: BakeGate.Frame, scope: out var stood)) { return false; }
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandFramesStood);
+            access = new FrameAccess(owner: this, scope: stood);
+            return true;
+        }
+        // The measure is posted only by this thread, so one that is not running now is collected without a wait.
+        if (m_measure.Running) { return false; }
+
+        Span<long> marks = stackalloc long[(PrepareSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        m_measure.JoinMeasure();
+        Demand.ApplyStaged();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!TryEnterGateNow(site: BakeGate.Frame, scope: out var scope)) { return false; }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        access = PrepareUnderGate(frame: frame, marks: marks, scope: scope);
+        return true;
+    }
+    // Takes the gate only when no other thread holds it, never waiting, and owes no offer back: false leaves the gate
+    // alone and `scope` empty, which the caller does not dispose. The dress that asked stands on what it drew last
+    // (TryPrepareFrame), and the measure's share goes on with the gate open (Prioritize).
+    private bool TryEnterGateNow(SdfMeshBakeReport.Gate site, out GateScope scope) {
+        if (!m_gate.TryEnter()) {
+            scope = default;
+            return false;
+        }
+        scope = new GateScope(owner: this, site: site, waited: 0L);
+        return true;
+    }
+    // The frame's preparation once the measure is joined and the gate entered (PrepareFrame, TryPrepareFrame): `marks`
+    // holds the join's and the gate's timestamps, and the access it answers holds the scope.
+    private FrameAccess PrepareUnderGate(SdfFrame frame, scoped Span<long> marks, GateScope scope) {
         try {
             m_preparedFrames++;
             _ = m_retiredGroups.RemoveAll(match: static retired => retired.Released);
@@ -1006,6 +1071,10 @@ public sealed partial class SdfMeshPathBake {
             // frame. A program that shares the held one's field (SdfProgram.SharesField: only its appearance moved) is
             // adopted as it stands: every group, plan and bake in flight reads the field alone.
             if (!ReferenceEquals(objA: frame.Program, objB: m_program) && frame.Program.SharesField(other: m_program)) {
+                // Which groups trace what they draw (Emits) is read from the held program's appearance, and the dresser's
+                // looks carry the trace (FrameAccess.TraceOf): an appearance that moves a group's emission touches it,
+                // asked while both programs are held.
+                TouchEmissionMoved(after: frame.Program, before: m_program);
                 Adopt(program: frame.Program);
             }
             // A new program whose delta names what it changes from the held one is adopted for those changes alone; a lost
@@ -1374,9 +1443,13 @@ public sealed partial class SdfMeshPathBake {
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
     // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
-    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed) {
-        using (EnterFrameGate(site: BakeGate.Take)) {
-            owed = false;
+    // A take never waits: with the gate held (`deferred`) it answers false, and the lattice is neither resumed nor
+    // cancelled; the hold's release offers the take again (TryEnterFrameGate).
+    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed, out bool deferred) {
+        owed = false;
+        deferred = !TryEnterFrameGate(site: BakeGate.Take, scope: out var entered);
+        if (deferred) { return false; }
+        using (entered) {
             if (KernelIdentityPending || !field.SharesField(other: m_program)) { return false; }
             if (batch.Tickets[0] is Group group) {
                 owed = OwesFrame(group) && !Dormant(group);
@@ -1394,11 +1467,14 @@ public sealed partial class SdfMeshPathBake {
         return TakeUnderGate(field, out batch, limit, owedOnly, out heldWork);
     }
     // The take under the bake's gate. However the take ends, what it promised of the readback window and did not grant is
-    // promised no longer once it leaves, still under the gate (EndReadbackTake).
+    // promised no longer once it leaves, still under the gate (EndReadbackTake). A take that finds the gate held takes
+    // nothing rather than wait behind a worker's hold: the pump that asked is offered the take again once that hold
+    // ends (TryEnterFrameGate).
     private bool TakeUnderGate(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) {
         batch = null;
         heldWork = 0L;
-        using var gate = EnterFrameGate(site: BakeGate.Take);
+        if (!TryEnterFrameGate(site: BakeGate.Take, scope: out var entered)) { return false; }
+        using var gate = entered;
         try {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program) || KernelIdentityPending) { return false; }
             if (limit.Exact && !ProducersRested()) { return false; }

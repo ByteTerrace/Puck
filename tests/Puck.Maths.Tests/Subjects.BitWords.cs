@@ -271,6 +271,19 @@ internal static partial class Subjects {
                 if ((BitWords.Intersects(left: left, right: right) != overlap) || (BitWords.Intersects(left: right, right: left) != overlap)) {
                     return $"{length} words, density {density}: Intersects reads {!overlap}";
                 }
+                // The same words read as twice as many 32-bit words: the mask of positions where they differ, against a
+                // word-by-word comparison by index.
+                var lowLeft = System.Runtime.InteropServices.MemoryMarshal.Cast<ulong, uint>(span: left.AsSpan());
+                var lowRight = System.Runtime.InteropServices.MemoryMarshal.Cast<ulong, uint>(span: right.AsSpan());
+
+                for (var prefix = 0; (prefix <= Math.Min(val1: 64, val2: lowLeft.Length)); prefix++) {
+                    var expected = 0UL;
+
+                    for (var at = 0; (at < prefix); at++) { if (lowLeft[at] != lowRight[at]) { expected |= (1UL << at); } }
+                    if (BitWords.DifferenceMask(left: lowLeft[..prefix], right: lowRight) != expected) {
+                        return $"{length} words, density {density}: DifferenceMask over {prefix} words reads unlike the word-by-word comparison";
+                    }
+                }
 
                 var view = new BitSpan(words: (ulong[])left.Clone());
                 var visited = 0;

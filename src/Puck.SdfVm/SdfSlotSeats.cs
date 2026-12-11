@@ -94,6 +94,22 @@ public sealed class SdfSlotSeats {
 
         return false;
     }
+    /// <summary>Returns the first row of the seat that holds a row, walking back from it to the seat's start, so the walk
+    /// is bounded by the seat's length.</summary>
+    /// <param name="row">The row.</param>
+    /// <returns>The seat's first row, or -1 where no seat holds <paramref name="row"/>.</returns>
+    public int SeatStartOf(int row) {
+        if ((((uint)row) >= ((uint)m_held.Length)) || !m_held[row]) {
+            return -1;
+        }
+
+        // Seats are disjoint runs of held rows, so the nearest seat start at or before a held row is its own seat's.
+        while (m_lengths[row] == 0) {
+            row--;
+        }
+
+        return row;
+    }
     /// <summary>Returns the rows the seats of one tag hold.</summary>
     /// <param name="tag">The tag.</param>
     /// <returns>The rows; zero for a tag no seat carries.</returns>

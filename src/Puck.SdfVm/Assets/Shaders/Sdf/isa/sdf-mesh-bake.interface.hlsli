@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh-bake' (sha256/c4844fd2fe41116aa7430e635f3196b33fb766674b1ed0944c704bd8acb6dd0d). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh-bake' (sha256/1f5e6cf923cff917053c67f62e5dc19257875cd33d4ac8492c5b8e7fcfdc50c8). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 #define PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 
@@ -147,6 +147,7 @@ struct SdfMeshBakeFrame {
 [[vk::binding(28, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t28, space1);
 [[vk::binding(29, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t29, space1);
 [[vk::binding(30, 1)]] StructuredBuffer<uint> sdfMeshDrawStill : register(t30, space1);
+[[vk::binding(31, 1)]] StructuredBuffer<uint> sdfMeshEntries : register(t31, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfMeshBakePass {

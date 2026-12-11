@@ -2256,7 +2256,11 @@ enforce it.
   `WorldDisclosureImages.AudienceKey`, which names the view it was taken for,
   so a caller cannot read a row for one view under another's audience. A key
   taken before the store moved is taken again where it is used, which also
-  brings the table current to a replaced arena or policy index.
+  brings the table current to a replaced arena or policy index. The policy
+  index is keyed by `StateArena.PolicyGeneration`, which every write that can
+  change a policy moves, scoped, committed or rewound, so it is walked only when
+  a policy can have changed and never describes policies the store no longer
+  holds.
   `WorldDisclosureImages.Reading` is the one place a kept mask is asked for,
   and it shares a row's composition between two audiences only when their mask
   bytes are equal; a hash of the mask only narrows the search.

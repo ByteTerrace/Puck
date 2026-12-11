@@ -7,45 +7,46 @@ using Puck.Shaders;
 namespace Puck.SdfVm;
 
 // The posed vertices (SdfMeshPosed): every posed draw's vertices (a draw whose record skins or displaces its mesh) under
-// the frame's transforms, and every bent draw's lean, which each upload poses once a pose set into its ring slot's buffer
+// the frame's transforms, and every bent draw's lean, which an upload poses into its ring slot's buffer once a pose set
 // (passes/sdf-mesh-pose.comp.hlsl) ahead of its shadows and of every view that binds the slot, so a raster stage or a
 // shaded pixel fetches a posed draw's vertex or a bent draw's lean (sdfMeshWorldVertexOf) instead of skinning,
 // displacing or sampling a flow itself, three times a pixel and once a glass layer.
 //
-// Invariant: a view reads the vertices posed from the transforms, draw records and overlay it reads itself. The posed
-// vertices, the transforms and the records are one ring slot's, written by one upload (the pose table and the records
-// by one pack, which the upload's copies carry before the kernel runs); and a view's pass block names the set posed
-// through its own overlay (SdfPoseOverlay.SetOf over the packed frame's views, which the pose table's set rows and the
-// frame block's poseOverlay.w both answer from). A rigid draw's pose table word is SDF_MESH_UNPOSED and its readers place
-// its vertices themselves, so the upload poses only what deforms. An upload poses a ring slot only when what the kernel
-// reads moved since the slot's vertices were last posed (SdfPoseStanding); otherwise they already hold the result.
+// Invariant: a view reads vertices posed from the transforms, records, sampled values and overlay of its own ring slot.
+// Each posed row has a lasting place and a revision that moves whenever anything the kernel reads for it moves
+// (SdfMeshPosedRows), and each buffer keeps the revision it holds of each row. An upload poses into the buffer its slot
+// reads only the rows whose revision that buffer does not hold, from its own slot's tables (the pose table, records and
+// transforms its copies carried before the kernel runs); every other row's vertices in that buffer were posed from
+// inputs that have not moved since, so they equal what posing them now gives. A row that moved in frame N and stood in
+// N+1 is posed into frame N's buffer at N and into the other buffer at N+1, and stands in both after. A buffer that is
+// new, replaced or was abandoned mid-write holds nothing valid (GpuStandingRing) and is posed whole. A rigid draw's
+// pose table word is SDF_MESH_UNPOSED and its readers place its vertices themselves, so the upload poses only what
+// deforms. The pose table's per-row words, header, flow and set rows are written by the pack; the jobs by the upload
+// that dispatches them (PlanPosing), ahead of its copies.
 public sealed partial class SdfWorldTables {
     private const int PoseTableRegionIndex = 15;
+    // The pose table's header words at its header word: the open upload's job count, then the word its jobs start at.
+    private const int PoseHeaderWords = 2;
 
-    // Each staged row the pose kernel poses, with its mesh's vertex count, and the rows in staged order, whose runs lie
-    // in that order in every set.
-    private readonly Dictionary<int, PosedRow> m_posedRows = [];
-    private readonly List<int> m_posedOrder = [];
-    // One more each time a posed row, its slots or a transform one reads moved (NotePoseSlotMoves), the revision the pose
-    // stamp folds in place of the whole transform table's.
-    private ulong m_poseSlotRevision;
-    // One more each time a posed row's record words changed or a row began to be posed (NotePosedRow).
-    private ulong m_poseRecordRevision;
-
-    // A posed row's vertex count and the slots the kernel reads for it (PoseSlotsOf; a zero count names none). A bent row
-    // poses one lean in place of its vertices (SdfMeshPosed.BendFlag).
-    private readonly record struct PosedRow(int Vertices, int FirstSlot, int SlotCount, bool Bent = false);
-    // The pose table as the next write sends it, and what it was laid out for: the staged draws, the jobs, the vertices
-    // one set holds and the sets; whether a row's posed run changed since.
-    private uint[] m_poseTableWords = [];
-    private int m_posedDraws = -1;
-    private uint m_poseJobs;
+    private readonly SdfMeshPosedRows m_posedRows = new(buffers: FrameRingSize);
+    // The pose table: the word its header lies at (the draw capacity its per-row words were laid for, -1 before the
+    // first), the sets and the stride laid, and what each lay compares to give the rows it reaches a new revision: the
+    // flow and set words, the program revision the bent rows' flows read, and the buffers the kernel reads.
+    private int m_poseHeader = -1;
+    private int m_poseSets;
     private uint m_posedVertices;
-    private int m_poseSets = 1;
-    private bool m_posedOwed = true;
+    private uint[] m_poseTableWords = [];
+    private uint[] m_poseSetWords = [];
+    private uint[] m_poseJobWords = [];
+    private readonly uint[] m_poseFlowWords = new uint[SdfMeshPosed.FlowWords];
+    private ulong m_poseProgramRevision = ulong.MaxValue;
+    private IGpuBuffer? m_poseStore;
+    private nint m_posePipeline;
+    // The open upload's posing (PlanPosing): the jobs it dispatches a set, zero when none.
+    private int m_posePlannedJobs;
     // The pose table's region, the posed vertices' buffers and the pose kernel's set of each ring slot. The buffers are
-    // shared while the posed vertices stand: the ring decides which holds which inputs and which each slot reads, and the
-    // second is allocated at the first change and released once they have stood for PoseSharedFrames.
+    // shared while the posed vertices stand: the ring decides which holds what and which each slot reads, and the second
+    // is allocated at the first change and released once they have stood for PoseSharedFrames.
     private readonly GpuRegion m_poseTableRegion;
     private readonly GpuFittedBuffer[] m_posed = new GpuFittedBuffer[FrameRingSize];
     private readonly GpuStandingRing<SdfPoseStanding> m_posedRing = new(slots: FrameRingSize);
@@ -62,66 +63,56 @@ public sealed partial class SdfWorldTables {
     // The buffer a ring slot's views and the pose kernel read: the posed vertices the ring bound the slot to.
     private IGpuBuffer PosedBufferOf(int slot) => m_posed[m_posedRing.PhysicalOf(slot: slot)].Buffer!;
 
-    // The inputs the pose kernel reads now, which a buffer holds the vertices of or does not. While the store owes the
-    // copies that move standing meshes' words, a record may name words not yet written, so the stamp takes a value no
-    // other holds; a mesh landing elsewhere in the store writes no word a posed draw reads.
-    private SdfPoseStanding PoseInputs(IGpuComputePipeline? pipeline) => new(
-        Draws: ((uint)m_posedDraws),
+    // What a buffer holding every row current holds. While the store owes the copies that move standing meshes' words, a
+    // record may name words not yet written, so the stamp takes a value no other holds.
+    private SdfPoseStanding PoseInputs() => new(
         Moving: (m_meshStore.OwesStandingCopies ? Interlocked.Increment(location: ref m_poseMovingSerial) : 0L),
-        Pipeline: (pipeline?.Handle ?? 0),
-        Program: m_programRevision,
-        Records: m_poseRecordRevision,
-        Sampled: m_displacementRevision,
-        Sets: m_poseSets,
-        Store: m_meshStore.Buffer,
-        Table: m_poseTableRegion.ContentRevision,
-        Transforms: m_poseSlotRevision
+        Rows: m_posedRows.Serial
     );
 
     /// <summary>Gets the most pose sets a frame's views may read: the shared rows' and one a distinct pose overlay, each
-    /// named by the bits of the pose kernel's pushed index above the draws (<see cref="SdfKernelInterfaces.MeshLevelShift"/>).</summary>
+    /// named by the bits of the pose kernel's pushed index above the pose table's header word
+    /// (<see cref="SdfKernelInterfaces.MeshLevelShift"/>).</summary>
     public const int MostPoseSets = (1 << (32 - SdfKernelInterfaces.MeshLevelShift));
 
-    /// <summary>Gets the vertices one pose set holds: every posed draw's (<see cref="SdfMeshPosed"/>) as the latest staging
-    /// laid them out. Read on the frame thread.</summary>
+    /// <summary>Gets the places one pose set holds, its stride in the posed vertices: at least the span of the posed rows'
+    /// places (<see cref="SdfMeshPosedRows.Stride"/>) as the latest staging laid them out. Read on the frame thread.</summary>
     public uint PosedVertices => m_posedVertices;
 
-    // The bytes a ring slot's posed vertices hold for the sets and vertices laid out: at least one vertex, so every set
-    // that binds them binds a buffer.
+    // The bytes a ring slot's posed vertices hold for the sets and stride laid: at least one vertex, so every set that
+    // binds them binds a buffer.
     private static ulong PosedBytes(int sets, uint vertices) =>
         (((ulong)Math.Max(val1: 1L, val2: ((long)sets) * vertices)) * (SdfMeshPosed.VertexWords * sizeof(uint)));
 
-    // Whether a staged record is posed: live (not absent), and skinning or displacing its mesh, the two deformations the
-    // pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples (sdfMeshBendOf).
-    private static bool Live(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.SelectionWord + 3] & SdfMeshRecord.AbsentFlag) == 0u);
-    private static bool Deformed(ReadOnlySpan<uint> record) =>
-        (((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.SkinFlag) != 0u) || (record[SdfMeshRecord.DisplacementWord] != SdfFrameSampled.None));
+    // Whether a staged draw is posed: live (its entry shows its mesh), and skinning or displacing its mesh, the two
+    // deformations the pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples
+    // (sdfMeshBendOf).
+    private static bool Deformed(in SdfMeshDraw draw, ReadOnlySpan<uint> record) =>
+        ((draw.Mesh is { Members.IsEmpty: false }) || (record[SdfMeshRecord.DisplacementWord] != SdfFrameSampled.None));
     private static bool Bent(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.BendFlag) != 0u);
 
-    // Notes a staged row's record: a row that starts or stops being posed, or whose mesh's vertex count changed, owes the
-    // layout again, and a posed row whose record words changed moves the revision the pose stamp folds for the records
-    // (a record no posed draw owns, a body's matrix, leaves the posed vertices standing).
-    private void NotePosedRow(int row, ReadOnlySpan<uint> record, in SdfMeshDraw draw, bool recordChanged) {
+    // Notes a staged row's record or look: a row that starts being posed, or whose vertex count changed, takes a new place;
+    // a posed row whose record or entry words changed takes a new revision (a record no posed draw owns, a body's matrix,
+    // leaves every posed row standing); a row that stops being posed frees its place. `draw` is the row resolved through
+    // its entry, and `live` whether that entry shows its mesh.
+    private void NotePosedRow(int row, ReadOnlySpan<uint> record, in SdfMeshDraw draw, bool live, bool recordChanged) {
         var mesh = draw.Mesh;
-        var live = ((mesh is not null) && Live(record: record));
-        var deformed = (live && Deformed(record: record));
+
+        live &= (mesh is not null);
+        var deformed = (live && Deformed(draw: in draw, record: record));
         var bent = (live && !deformed && Bent(record: record));
-        var held = m_posedRows.TryGetValue(key: row, value: out var before);
 
         if (deformed || bent) {
             var (first, count) = PoseSlotsOf(draw: in draw);
-            var now = new PosedRow(Vertices: (bent ? 1 : mesh!.VertexCount), FirstSlot: first, SlotCount: count, Bent: bent);
 
-            if (!held || (before.Vertices != now.Vertices) || (before.Bent != now.Bent)) { m_posedOwed = true; }
-            if (!held || (before != now)) { m_posedRows[row] = now; }
-            if (recordChanged || !held) { m_poseRecordRevision++; }
-        } else if (held) {
-            ForgetPosedRow(row: row);
+            if (!m_posedRows.Place(bent: bent, firstSlot: first, row: row, slotCount: count, vertices: mesh!.VertexCount) && recordChanged) {
+                m_posedRows.Touch(cause: SdfPoseCauses.Records, row: row);
+            }
+        } else {
+            _ = m_posedRows.Remove(row: row);
         }
     }
-    private void ForgetPosedRow(int row) {
-        if (m_posedRows.Remove(key: row)) { m_posedOwed = true; }
-    }
+    private void ForgetPosedRow(int row) => _ = m_posedRows.Remove(row: row);
 
     // The dynamic-transform slots the pose kernel reads for a posed draw: a skinned draw's root and members, a draw riding
     // its frame slot's one row, and none for a draw placed by its record's matrix, which a displacement alone deforms.
@@ -129,131 +120,80 @@ public sealed partial class SdfWorldTables {
         ? SkinSlotsOf(draw: in draw)
         : ((draw.FrameSlot is >= 0 and { } slot) ? (slot, 1) : (0, 0)));
 
-    // Moves the revision the pose stamp folds for the transforms when a row the frame's packs changed, or a view's overlay
-    // row that replaces one, is a slot some posed draw reads: a transform no posed draw reads (a body breathing across the
-    // room) leaves the posed vertices standing. A previous table seeded whole names no row, so it moves it.
+    // Gives a new revision to each posed row that reads a transform the frame's packs changed, or a view's overlay row that
+    // replaces one: a transform no posed draw reads (a body breathing across the room) leaves every posed row standing,
+    // and one a body's skin reads poses that skin alone. A previous table seeded whole names no row, so every row that
+    // reads a slot takes one.
     private void NotePoseSlotMoves() {
         if (m_posedRows.Count == 0) { return; }
-
-        var moved = (m_seedDynamicHistory || m_overlaysChanged);
-
-        if (!moved) {
-            foreach (var row in m_posedRows.Values) {
-                if ((row.SlotCount > 0) && SkinSlotsMoved(count: row.SlotCount, first: row.FirstSlot)) { moved = true; break; }
-            }
+        if (m_seedDynamicHistory || m_overlaysChanged) {
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Slots, rows: SdfPosedRowKind.Slotted);
+            return;
         }
-        if (moved) { m_poseSlotRevision++; }
+        foreach (var row in m_posedRows.Rows) {
+            var (first, count) = m_posedRows.SlotsOf(row: row);
+
+            if ((count > 0) && SkinSlotsMoved(count: count, first: first)) { m_posedRows.Touch(cause: SdfPoseCauses.Slots, row: row); }
+        }
     }
 
-    // Lays the posed vertices out for a staging, on the frame thread: when a row's run or the staged draws changed, each
-    // posed row's run in staged order and the pose table's draw words and jobs; on every staging, the frame's sets' rows
-    // (SdfPoseOverlay.SetOf). The region owes only the words that differ, and each ring slot's posed vertices grow to hold
-    // every set.
+    // Lays the pose table out for a staging, on the frame thread, in the work of what changed: the per-row words of the
+    // rows whose place changed (every row's only when the draw capacity moved the header), the header's job start, the
+    // flow and the sets' rows; and gives a new revision to the rows a changed flow, set row, set count or stride reaches.
+    // Each ring slot's posed vertices grow to hold every set.
     private void LayPosedVertices(SdfFrame frame) {
-        var draws = (int)m_meshDrawCount;
         var sets = SdfPoseOverlay.SetCount(views: frame.Views);
-        var laid = (m_posedOwed || (draws != m_posedDraws));
+        var header = Math.Min(val1: m_meshDrawCapacity, val2: (SdfMeshRegion.MaxDraws - 1));
 
-        if (laid) {
-            m_posedOrder.Clear();
-            m_posedOrder.AddRange(collection: m_posedRows.Keys);
-            m_posedOrder.Sort();
+        NotePoseBuffers(pipeline: null);
+        if (m_posedRows.Fit() && (sets > 1)) { m_posedRows.TouchAll(cause: SdfPoseCauses.Layout); }
+        if (sets != m_poseSets) { m_posedRows.TouchAll(cause: SdfPoseCauses.Layout); }
+        m_posedVertices = m_posedRows.Stride;
 
-            var jobs = 0L;
-            var vertices = 0L;
-            var bentRun = 0u;
-            var lastBent = -2;
-
-            foreach (var row in m_posedOrder) {
-                var posed = m_posedRows[row];
-
-                if (posed.Bent) {
-                    // Consecutive bent rows share a job, up to a group of them.
-                    if ((row != (lastBent + 1)) || (bentRun == SdfMeshPosed.GroupSize)) { jobs++; bentRun = 0u; }
-                    bentRun++;
-                    lastBent = row;
-                } else {
-                    jobs += ((posed.Vertices + (SdfMeshPosed.GroupSize - 1L)) / SdfMeshPosed.GroupSize);
-                    lastBent = -2;
-                }
-                vertices += posed.Vertices;
-            }
-
-            m_poseJobs = checked((uint)jobs);
-            m_posedVertices = checked((uint)vertices);
-            m_posedDraws = draws;
-            m_posedOwed = false;
-        }
-
-        // The words every staging writes: the flow the leans are posed under, then the sets' rows.
-        var flowRow = (draws + 1 + (SdfMeshPosed.JobWords * (int)m_poseJobs));
-        var setRows = (flowRow + SdfMeshPosed.FlowWords);
-        var words = (setRows + (4 * sets));
-
-        ArrayCapacity.EnsureLength(ref m_poseTableWords, words);
-
-        var table = m_poseTableWords.AsSpan(length: words, start: 0);
-
-        if (laid) {
-            table[..draws].Fill(value: SdfMeshPosed.Unposed);
-            table[draws] = m_poseJobs;
-
-            var job = (draws + 1);
-            var first = 0u;
-            var bentJob = -1;
-            var lastBent = -2;
-
-            foreach (var row in m_posedOrder) {
-                var posed = m_posedRows[row];
-                var count = (uint)posed.Vertices;
-
-                if (posed.Bent) {
-                    table[row] = (first | SdfMeshPosed.BendFlag);
-                    if ((row == (lastBent + 1)) && (bentJob >= 0) && (table[bentJob + 2] < SdfMeshPosed.GroupSize)) {
-                        table[bentJob + 2]++;
-                    } else {
-                        bentJob = job;
-                        table[job] = (uint)row;
-                        table[job + 1] = SdfMeshPosed.BendJob;
-                        table[job + 2] = 1u;
-                        table[job + 3] = first;
-                        job += SdfMeshPosed.JobWords;
-                    }
-                    lastBent = row;
-                    first++;
-                    continue;
-                }
-                table[row] = first;
-                lastBent = -2;
-                for (var vertex = 0u; (vertex < count); vertex += SdfMeshPosed.GroupSize) {
-                    table[job] = (uint)row;
-                    table[job + 1] = vertex;
-                    table[job + 2] = Math.Min(val1: SdfMeshPosed.GroupSize, val2: (count - vertex));
-                    table[job + 3] = (first + vertex);
-                    job += SdfMeshPosed.JobWords;
-                }
-                first += count;
-            }
-        }
         // The flow the leans are posed under: the frame's while any draw bends (SdfFrame.HasMeshBend), else zero, which
-        // stands from staging to staging.
+        // stands from staging to staging. A bent row's lean also reads its material's flow from the program words.
+        Span<uint> flow = stackalloc uint[SdfMeshPosed.FlowWords];
         var (clock, lanes) = (frame.HasMeshBend ? (SdfFrameBlock.FlowClockOf(frame: frame), SdfFrameBlock.WorldLanesOf(frame: frame)) : default);
 
-        table[flowRow] = BitConverter.SingleToUInt32Bits(value: clock);
-        table[flowRow + 1] = BitConverter.SingleToUInt32Bits(value: lanes.X);
-        table[flowRow + 2] = BitConverter.SingleToUInt32Bits(value: lanes.Y);
-        table[flowRow + 3] = BitConverter.SingleToUInt32Bits(value: lanes.Z);
-        table[flowRow + 4] = BitConverter.SingleToUInt32Bits(value: lanes.W);
-        table.Slice(start: (flowRow + 5), length: (SdfMeshPosed.FlowWords - 5)).Clear();
+        flow[0] = BitConverter.SingleToUInt32Bits(value: clock);
+        flow[1] = BitConverter.SingleToUInt32Bits(value: lanes.X);
+        flow[2] = BitConverter.SingleToUInt32Bits(value: lanes.Y);
+        flow[3] = BitConverter.SingleToUInt32Bits(value: lanes.Z);
+        flow[4] = BitConverter.SingleToUInt32Bits(value: lanes.W);
+        if (!flow.SequenceEqual(other: m_poseFlowWords) || (m_programRevision != m_poseProgramRevision)) {
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Flow, rows: SdfPosedRowKind.Bent);
+            flow.CopyTo(destination: m_poseFlowWords);
+            m_poseProgramRevision = m_programRevision;
+        }
+
+        // The sets' rows: each set's overlay and its first place.
+        var setWordCount = (4 * sets);
+
+        ArrayCapacity.EnsureLength(ref m_poseTableWords, setWordCount);
+
+        var setWords = m_poseTableWords.AsSpan(start: 0, length: setWordCount);
+
         for (var set = 0; (set < sets); set++) {
             var overlay = SdfPoseOverlay.OverlayOf(views: frame.Views, set: set);
-            var row = (setRows + (4 * set));
+            var row = (4 * set);
 
-            table[row] = (uint)overlay.FirstSlot;
-            table[row + 1] = (uint)overlay.SlotCount;
-            table[row + 2] = (uint)overlay.OverlaySlot;
-            table[row + 3] = ((uint)set * m_posedVertices);
+            setWords[row] = (uint)overlay.FirstSlot;
+            setWords[row + 1] = (uint)overlay.SlotCount;
+            setWords[row + 2] = (uint)overlay.OverlaySlot;
+            setWords[row + 3] = ((uint)set * m_posedVertices);
         }
+        if ((sets == m_poseSets) && !setWords.SequenceEqual(other: m_poseSetWords.AsSpan(start: 0, length: Math.Min(val1: setWordCount, val2: m_poseSetWords.Length)))) {
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Slots, rows: SdfPosedRowKind.Slotted);
+        }
+        ArrayCapacity.EnsureLength(ref m_poseSetWords, setWordCount);
+        setWords.CopyTo(destination: m_poseSetWords);
+        m_poseSets = sets;
+
+        // The region: the per-row words, the header, the flow, the sets' rows, then room for one posing of every row.
+        var flowWord = (header + PoseHeaderWords);
+        var setWord = (flowWord + SdfMeshPosed.FlowWords);
+        var jobWord = (setWord + setWordCount);
+        var words = checked(jobWord + (int)(SdfMeshPosed.JobWords * m_posedRows.JobCapacity));
 
         if ((((long)words) * sizeof(uint)) > m_poseTableRegion.ByteCount) {
             var grown = GpuCapacity.Grown(current: (m_poseTableRegion.ByteCount / sizeof(uint)), required: words, ceiling: (m_poseTableRegion.MostBytes / sizeof(uint)), divisor: 2);
@@ -262,10 +202,13 @@ public sealed partial class SdfWorldTables {
             Retire(replaced: m_poseTableRegion.Grow(byteCount: (grown * sizeof(uint))), carryingRegion: m_poseTableRegion);
             m_bindingRevision++;
         }
-        _ = (laid
-            ? m_poseTableRegion.Write(offset: 0, bytes: MemoryMarshal.AsBytes(span: table))
-            : m_poseTableRegion.Write(offset: (((long)flowRow) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: table[flowRow..])));
-        m_poseSets = sets;
+        WritePoseRowWords(header: header);
+
+        Span<uint> jobStart = [(uint)jobWord];
+
+        _ = m_poseTableRegion.Write(offset: (((long)header + 1) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: jobStart));
+        _ = m_poseTableRegion.Write(offset: (((long)flowWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: flow));
+        _ = m_poseTableRegion.Write(offset: (((long)setWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: setWords));
 
         var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices);
 
@@ -279,17 +222,62 @@ public sealed partial class SdfWorldTables {
         }
         PlacePosedBuffers(posedBytes: posedBytes);
     }
+    // Writes the pose table's per-row words: every one below the header when it moved (the words past the old header held
+    // the old header, flow, sets and jobs), else those of the rows whose place changed since the last write.
+    private void WritePoseRowWords(int header) {
+        var owed = m_posedRows.OwedWords;
 
-    // The second buffer is allocated when the posed vertices are due to be written and every buffer is read, so the write
-    // lands where no frame in flight reads; it is released once they have stood for PoseSharedFrames and no slot reads it.
+        if ((header != m_poseHeader) || (owed.Length > (header / 8))) {
+            ArrayCapacity.EnsureLength(ref m_poseTableWords, header);
+
+            var table = m_poseTableWords.AsSpan(start: 0, length: header);
+
+            table.Fill(value: SdfMeshPosed.Unposed);
+            foreach (var row in m_posedRows.Rows) {
+                if (row < header) { table[row] = m_posedRows.WordOf(row: row); }
+            }
+            _ = m_poseTableRegion.Write(offset: 0, bytes: MemoryMarshal.AsBytes(span: table));
+            m_poseHeader = header;
+        } else {
+            Span<uint> word = stackalloc uint[1];
+
+            foreach (var row in owed) {
+                if (row >= header) { continue; }
+                word[0] = m_posedRows.WordOf(row: row);
+                _ = m_poseTableRegion.Write(offset: (((long)row) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: word));
+            }
+        }
+        m_posedRows.ClearOwed();
+    }
+    // Gives every posed row a new revision when a buffer the kernel reads was replaced: the mesh store's, or the pose
+    // kernel's pipeline (a shader reload), when the caller has it.
+    private void NotePoseBuffers(IGpuComputePipeline? pipeline) {
+        var store = m_meshStore.Buffer;
+        var handle = (pipeline?.Handle ?? m_posePipeline);
+
+        if (ReferenceEquals(objA: store, objB: m_poseStore) && (handle == m_posePipeline)) { return; }
+        m_posedRows.TouchAll(cause: SdfPoseCauses.Buffers);
+        m_poseStore = store;
+        m_posePipeline = handle;
+    }
+
+    // The second buffer is allocated when a posing is due and every buffer is read, so the write lands where no frame in
+    // flight reads, and released once the rows have stood for PoseSharedFrames and no slot reads it. The frame thread
+    // makes no device memory block for it (GpuMemoryProvisioning): while its block is being made the posing goes into the
+    // buffer in place, which the posing's barrier orders after the earlier readers.
     private void PlacePosedBuffers(ulong posedBytes) {
-        var inputs = PoseInputs(pipeline: (m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose) ? Pipeline(kernel: SdfKernel.MeshPose) : null));
+        var inputs = PoseInputs();
 
         m_posedRing.Frame(inputs: inputs);
-        if (m_posedVertices == 0u) { return; }
+        if (m_posedRows.Count == 0) { return; }
         if (m_posedRing.SpareWanted(inputs: inputs) is (>= 0 and var wanted)) {
             m_retired.Reserve(count: FrameRingSize);
-            _ = m_posed[wanted].Fit(bytes: posedBytes);
+            var made = GpuMemoryProvisioning.TryDeferred(state: (Buffer: m_posed[wanted], Bytes: posedBytes), create: static state => {
+                _ = state.Buffer.Fit(bytes: state.Bytes);
+                return state.Buffer;
+            });
+
+            if (made is null) { return; }
             m_posedRing.Allocated(physical: wanted);
             m_bindingRevision++;
         } else if (m_posedRing.SpareDue(frames: PoseSharedFrames) is (>= 0 and var spare)) {
@@ -300,39 +288,73 @@ public sealed partial class SdfWorldTables {
         }
     }
 
-    // Records the open upload's posing into its ring slot's posed vertices: one dispatch a set, a group a job, after the
-    // region copies hand the pose table, the records and the transforms to the kernel and before the shadows' vertex
-    // stages read the result. Every earlier reader of the slot's buffer finished before the upload opened (OpenUpload
-    // waited its fence), so the first barrier orders nothing but the kernel's writes after them.
-    private void RecordPosing(nint commandBuffer, int slot) {
+    // Plans the open upload's posing, before its region copies so they carry its jobs: the ring decides which buffer the
+    // slot reads and whether it is current; a buffer that is not is brought current by the jobs of the rows it does not
+    // hold (every row's when it holds nothing valid), written to the pose table after its header.
+    private void PlanPosing(int slot) {
+        m_posePlannedJobs = 0;
+        m_posedRows.Stood();
         m_posedRing.Abandon(slot: slot);
-        if ((m_posedVertices == 0u) || !m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose)) {
-            m_work.SkipPass(pass: PosePass);
-            return;
-        }
+        if ((m_posedRows.Count == 0) || (m_poseHeader < 0) || !m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose)) { return; }
 
-        var pipeline = Pipeline(kernel: SdfKernel.MeshPose);
-        var reads = PoseInputs(pipeline: pipeline);
-        var hadContent = m_posedRing.TryContentOf(physical: m_posedRing.PhysicalOf(slot: slot), inputs: out var held);
+        NotePoseBuffers(pipeline: Pipeline(kernel: SdfKernel.MeshPose));
+
+        var reads = PoseInputs();
+        Span<bool> valid = stackalloc bool[FrameRingSize];
+
+        for (var physical = 0; (physical < FrameRingSize); physical++) { valid[physical] = m_posedRing.TryContentOf(physical: physical, inputs: out _); }
+
         var plan = m_posedRing.Plan(slot: slot, inputs: reads);
 
         // A slot that reads another buffer than it did binds it in its sets.
         if (plan.Rebound) { m_bindingRevision++; }
-        if (!plan.Dispatch) {
+        if (!plan.Dispatch) { return; }
+
+        ArrayCapacity.EnsureLength(ref m_poseJobWords, (int)(SdfMeshPosed.JobWords * m_posedRows.JobCapacity));
+
+        var whole = !valid[plan.Physical];
+        var jobs = m_posedRows.PlanJobs(buffer: plan.Physical, jobs: m_poseJobWords, tentative: (reads.Moving != 0L), whole: whole);
+        var causes = m_posedRows.TakeCauses();
+
+        if (jobs == 0) { return; }
+        if (whole) { m_cadenceMoves.Note(input: "pose.whole"); }
+        if (reads.Moving != 0L) { m_cadenceMoves.Note(input: "pose.moving"); }
+        if ((causes & SdfPoseCauses.Records) != 0) { m_cadenceMoves.Note(input: "pose.records"); }
+        if ((causes & SdfPoseCauses.Slots) != 0) { m_cadenceMoves.Note(input: "pose.slots"); }
+        if ((causes & SdfPoseCauses.Displacements) != 0) { m_cadenceMoves.Note(input: "pose.displacements"); }
+        if ((causes & SdfPoseCauses.Layout) != 0) { m_cadenceMoves.Note(input: "pose.layout"); }
+        if ((causes & SdfPoseCauses.Flow) != 0) { m_cadenceMoves.Note(input: "pose.flow"); }
+        if ((causes & SdfPoseCauses.Buffers) != 0) { m_cadenceMoves.Note(input: "pose.buffers"); }
+
+        var jobWord = (m_poseHeader + PoseHeaderWords + SdfMeshPosed.FlowWords + (4 * m_poseSets));
+        Span<uint> count = [(uint)jobs];
+
+        _ = m_poseTableRegion.Write(offset: (((long)jobWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: m_poseJobWords.AsSpan(start: 0, length: (jobs * SdfMeshPosed.JobWords))));
+        _ = m_poseTableRegion.Write(offset: (((long)m_poseHeader) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: count));
+        m_posePlannedJobs = jobs;
+    }
+
+    // Records the open upload's posing into its ring slot's posed vertices: one dispatch a set, a group a job of the jobs
+    // PlanPosing wrote, after the region copies hand the pose table, the records and the transforms to the kernel and
+    // before the shadows' vertex stages read the result. Every earlier reader of the slot's buffer finished before the
+    // upload opened (OpenUpload waited its fence), so the first barrier orders nothing but the kernel's writes after them.
+    private void RecordPosing(nint commandBuffer, int slot) {
+        if (m_posePlannedJobs == 0) {
             m_work.SkipPass(pass: PosePass);
-            SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseStood, amount: m_poseSets);
+            if (m_posedRows.Count > 0) { SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseStood, amount: m_poseSets); }
             return;
         }
         m_work.EnterPass(pass: PosePass);
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseDispatches, amount: m_poseSets);
-        if (reads.Moving != 0L) { m_cadenceMoves.Note(input: "pose.moving"); }
-        else if (hadContent) { reads.NoteMoves(held: in held, moves: m_cadenceMoves); }
-        else { m_cadenceMoves.Note(input: "pose.first"); }
+        SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseJobs, amount: (((long)m_posePlannedJobs) * m_poseSets));
+        SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseRows, amount: (((long)m_posedRows.LatestRows) * m_poseSets));
 
+        var pipeline = Pipeline(kernel: SdfKernel.MeshPose);
         var posed = PosedBufferOf(slot: slot);
         var recorder = m_gpu.Recorder;
         var set = PoseKernelSet(pipeline: pipeline, slot: slot);
-        var rows = (uint)m_poseJobs.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow);
+        var jobs = (uint)m_posePlannedJobs;
+        var rows = jobs.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow);
 
         recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: "pose");
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: posed.BufferHandle,
@@ -343,8 +365,8 @@ public sealed partial class SdfWorldTables {
             group: ((uint)ShaderInterfaceGroup.Pass), pipelineLayoutHandle: pipeline.LayoutHandle);
         for (var poseSet = 0; (poseSet < m_poseSets); poseSet++) {
             recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle,
-                index: (((uint)m_posedDraws) | (((uint)poseSet) << SdfKernelInterfaces.MeshLevelShift)),
-                groupCountX: Math.Min(val1: m_poseJobs, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow), groupCountY: rows);
+                index: (((uint)m_poseHeader) | (((uint)poseSet) << SdfKernelInterfaces.MeshLevelShift)),
+                groupCountX: Math.Min(val1: jobs, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow), groupCountY: rows);
         }
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: posed.BufferHandle,
             sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
@@ -379,22 +401,27 @@ public sealed partial class SdfWorldTables {
         }
     }
 
-    /// <summary>Describes the posed vertices for <c>world.residency</c>: the posed draws, the vertices one pose set holds,
-    /// the sets the latest frame's views read, the pose kernel's jobs, the bytes the allocated buffers hold, how many are
-    /// allocated (one while every slot shares the posed vertices, two from a change until they have stood for
-    /// <see cref="PoseSharedFrames"/>), the frames they have stood, and the draws and vertices of each kind of posing: a
-    /// skin's members, a draw riding its slot, a draw a displacement alone deforms, and a bent draw's one lean.</summary>
+    /// <summary>Describes the posed vertices for <c>world.residency</c>: the posed draws, the places they take and the
+    /// stride one pose set holds, the sets the latest frame's views read, the jobs one posing of every row takes, the
+    /// bytes the allocated buffers hold, how many are allocated (one while every slot shares the posed vertices, two from
+    /// a change until they have stood for <see cref="PoseSharedFrames"/>), the frames they have stood; the latest posing's
+    /// rows and jobs a set, whether it posed every row, and the rows it left standing; and the draws and vertices of each
+    /// kind of posing: a skin's members, a draw riding its slot, a draw a displacement alone deforms, and a bent draw's
+    /// one lean.</summary>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribePosedVertices() {
         var (skinned, skinnedVertices, ridden, riddenVertices, displaced, displacedVertices, bent) = (0, 0L, 0, 0L, 0, 0L, 0);
 
-        foreach (var (row, posed) in m_posedRows) {
-            if (posed.Bent) { bent++; continue; }
-            if ((row < m_stagedDraws.Length) && (m_stagedDraws[row].Mesh is { Members.IsEmpty: false })) { skinned++; skinnedVertices += posed.Vertices; }
-            else if (posed.SlotCount > 0) { ridden++; riddenVertices += posed.Vertices; }
-            else { displaced++; displacedVertices += posed.Vertices; }
+        foreach (var row in m_posedRows.Rows) {
+            if (m_posedRows.IsBent(row: row)) { bent++; continue; }
+
+            var places = m_posedRows.PlacesOf(row: row);
+
+            if ((row < m_stagedCount) && (StagedDraw(row: row).Mesh is { Members.IsEmpty: false })) { skinned++; skinnedVertices += places; }
+            else if (m_posedRows.SlotsOf(row: row).Count > 0) { ridden++; riddenVertices += places; }
+            else { displaced++; displacedVertices += places; }
         }
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $"posed draws={m_posedRows.Count} vertices={m_posedVertices} sets={m_poseSets} jobs={m_poseJobs} bytes={PosedBufferBytes} buffers={m_posedRing.AllocatedCount} standing={m_posedRing.Standing} ({SdfMeshPosed.VertexWords * sizeof(uint)} bytes a vertex a set) kinds=[skinned:{skinned}/{skinnedVertices},ridden:{ridden}/{riddenVertices},displaced:{displaced}/{displacedVertices},bent:{bent}]");
+            handler: $"posed draws={m_posedRows.Count} vertices={m_posedRows.Vertices} stride={m_posedVertices} sets={m_poseSets} jobs={m_posedRows.JobCapacity} bytes={PosedBufferBytes} buffers={m_posedRing.AllocatedCount} standing={m_posedRing.Standing} latest=[rows:{m_posedRows.LatestRows},jobs:{m_posedRows.LatestJobs},whole:{(m_posedRows.LatestWhole ? "yes" : "no")},stood:{(m_posedRows.Count - m_posedRows.LatestRows)}] ({SdfMeshPosed.VertexWords * sizeof(uint)} bytes a vertex a set) kinds=[skinned:{skinned}/{skinnedVertices},ridden:{ridden}/{riddenVertices},displaced:{displaced}/{displacedVertices},bent:{bent}]");
     }
 }

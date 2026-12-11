@@ -61,6 +61,9 @@ public sealed class HgdMmc3 : HgdBoard {
     public override bool Irq => m_irqPending;
     /// <inheritdoc/>
     public override bool TimesOnEdges => true;
+    /// <inheritdoc/>
+    /// <remarks>The registers from $8000 set the CHR banks, the mirroring and the IRQ; PRG-RAM affects neither.</remarks>
+    public override int PpuWriteFloor => 0x8000;
     /// <summary>Gets the scanline counter's current value.</summary>
     public byte IrqCounter => m_irqCounter;
 
@@ -132,15 +135,27 @@ public sealed class HgdMmc3 : HgdBoard {
         }
     }
     /// <inheritdoc/>
+    /// <remarks>Only a change of level brings the M2 edges up to date: while A12 holds still the edges move the filter
+    /// by a closed form of their counts, applied when it next changes.</remarks>
     public override void ObservePpuAddress(ushort address, ulong masterTick) {
         var high = ((address & 0x1000) != 0);
 
+        if (high == m_ppuA12) {
+            if (high) {
+                m_a12LowFalls = 0;
+                m_a12LowAtRise = false;
+            }
+
+            return;
+        }
+
+        CatchUpM2(masterHalfTick: (2 * masterTick));
         if (!high) {
             m_ppuA12 = false;
 
             return;
         }
-        if (!m_ppuA12 && (m_a12LowFalls >= FilterFalls)) {
+        if (m_a12LowFalls >= FilterFalls) {
             ClockCounter();
         }
         m_ppuA12 = true;
@@ -148,11 +163,38 @@ public sealed class HgdMmc3 : HgdBoard {
         m_a12LowAtRise = false;
     }
     /// <inheritdoc/>
-    public override void ObserveM2(bool high, ulong masterHalfTick) {
-        if (high) {
-            m_a12LowAtRise = !m_ppuA12;
-        } else if (m_a12LowAtRise && !m_ppuA12 && (m_a12LowFalls < FilterFalls)) {
-            ++m_a12LowFalls;
+    /// <remarks>A clock needs the counter's remaining clocks, each at least three falls after the one before.</remarks>
+    public override long IrqSteadyCycles {
+        get {
+            if (m_irqPending || !m_irqEnabled) {
+                return long.MaxValue;
+            }
+
+            long clocks = (((m_irqCounter == 0) || m_irqReload) ? ((m_irqLatch == 0) ? 1 : (m_irqLatch + 1)) : m_irqCounter);
+
+            return (FilterFalls * (clocks - 1));
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>A rise records whether A12 was low; a fall counts toward the filter when A12 was low at the rise before it
+    /// and still is, up to three. With A12 held through the span, a fall before the span's first rise counts by the
+    /// recorded level and every fall after it counts.</remarks>
+    protected override void AdvanceM2(ulong rises, ulong falls, bool fallFirst) {
+        if (m_ppuA12) {
+            if (rises != 0) {
+                m_a12LowAtRise = false;
+            }
+
+            return;
+        }
+        if ((falls != 0) && (m_a12LowFalls < FilterFalls)) {
+            var counted = (falls - (((!m_a12LowAtRise) && fallFirst) ? 1UL : 0UL));
+
+            m_a12LowFalls = ((byte)Math.Min(val1: FilterFalls, val2: (m_a12LowFalls + counted)));
+        }
+        if (rises != 0) {
+            m_a12LowAtRise = true;
         }
     }
     /// <inheritdoc/>

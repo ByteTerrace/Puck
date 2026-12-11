@@ -23,7 +23,11 @@ The views chain is the largest GPU cost on every machine (probes, glass and view
 5. **One probe cache per residency:** replace per-view probe histories with one world-space hashed cache shared across views of a residency. At the current four-pixel cell an allocation is 17 words a cell (`SdfWorldPackage.ViewsProbeHistoryWords`), about 15 MB at 2560×1440, so a view's two lookups hold about 60 MB in their two allocations each, and a nested view a share of that. *Check:* no view holds a probe history; rated nested views gather only newly entered cells.
 6. **Packed integer mesh target:** shrink the mesh visibility target (`SdfWorldPackage.MeshTargetFormat`, four floats today) to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes. *Check:* `surface` and `pyramid` GPU time improve, with AO and stills preserved.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
-8. **The whole-table light walk as its own compile.** A view of `SdfViewsTiledLights` lights or fewer walks its light table rather than building tile lists (`sdfViewsTilesLights`), which took 1.13 ms off the waystation's filter pass on the RTX 4070 and 1.15 to 1.72 ms on the RTX 2060. The choice is made at run time, so views still holds the tile lists' reading code and its registers: compiled out (`SDF_VIEWS_OMIT_LIGHT_TILES`), views runs 0.47 ms faster again (4.79 against 5.27 ms, same World and weather). Specialize the views units on the side of the threshold a view's light count stands, so a world crossing it compiles once. The rest of views at that view, by the split switches: the light walk 2.8 ms (and 1.0 ms of the filter pass), the probe lookup 1.5 ms (and 0.6 ms of `views-probes`), the reflection term 1.45 ms (step 2), the materials 0.1 ms. *Check:* the waystation's views at the compiled-out figure, and the lights lab's 512-lamp avenue keeping its tiles.
+8. **The untiled light walk as its own compile.** A view of `SdfViewsTiledLights` lights or fewer walks its selection (the pass block's light masks) rather than building tile lists (`sdfViewsTilesLights`), which took 1.13 ms off the waystation's filter pass on the RTX 4070 and 1.15 to 1.72 ms on the RTX 2060. The choice is made at run time, so views still holds the tile lists' reading code and its registers: compiled out (`SDF_VIEWS_OMIT_LIGHT_TILES`), views runs 0.47 ms faster again (4.79 against 5.27 ms, same World and weather). Specialize the views units on the side of the threshold a view's light count stands, so a world crossing it compiles once. The rest of views at that view, by the split switches: the light walk 2.8 ms (and 1.0 ms of the filter pass), the probe lookup 1.5 ms (and 0.6 ms of `views-probes`), the reflection term 1.45 ms (step 2), the materials 0.1 ms. *Check:* the waystation's views at the compiled-out figure, and the lights lab's 512-lamp avenue keeping its tiles.
+9. **The frame's kernels are register-bound: read `puck kernel-statistics` before a kernel's time.** On RADV a kernel runs as many waves a SIMD as its register count leaves room for, and shortening live ranges with the output unchanged took the composite from 168 to 96 registers and the resolve from 128 to 80, a quarter off each pass; the views pass's time does not follow any one term compiled out of it for the same reason. Still at the maximum of 256 registers and four waves: `sdf-world-views-probes` and `sdf-glass-probes`, and every glass shading kernel (their far-layer loop holds a second layer's state: a second kernel for tiles of more than one layer, sorted by the tiles pass, takes the `magicFilm` unit to 168). The cel family of shade units, which shades most of the gallery, stands at 168, of which `SdfMeshProbes` held across the light walk is fourteen: a compact form (the mix word and the cell, its slots derived where a share is read) takes them to 128. *Check:* every kernel a settled frame runs reads 128 registers or fewer in `kernel-statistics` and `world.shaders.status`.
+10. **The light walk at night.** At the gallery's arcade at night the views pass is the walk: three or four lights reach a pixel, most of them screen faces, and with the lights compiled out (`SDF_VIEWS_OMIT_LIGHTS`) views falls to a third. Of the walk, the analytic occluders' shadow toward each light (`sdfOccludersShadow`, once a light a pixel) and the traced lights' probe share search are over a third between them. Resolve both once a tile for an untiled view as a tiled one does, and specialize the filter pass on the side of the tiling threshold (step 8), without the walk visiting a wave's union of lights: a rework that did all three together saved the filter pass a third and cost views nearly half again at the arcade, so it was taken back, and which part cost the walk is not yet known. *Check:* the arcade at night shades views in two thirds of its present time with the filter's gain kept, and the entrance at noon no slower.
+11. **A tier's bake holds the queue while walking.** Walking the gallery bakes tiers of its lattice bays and fans again and again (`bake-begun why=finer` and `why=coarser`), each a job of one lattice of the heaviest field whose GPU time is the one sample's walk whatever its samples: these jobs are the route's remaining frames past two periods, in a warm loop as in a cold one. Step 3 is the structural answer. Beside it, read why a tier baked once in a session is baked again rather than served from the store, since a warm loop should bake nothing. *Check:* a warm `gallery-quick` loop on the Steam Machine starts no bake job past the frame allowance.
+12. **A checkout World's first forty seconds cost three to four times as much CPU.** With the mesh store warm the World settles in seconds, so `puck benchmark` arms its route on a process a few seconds old, and every part of the frame thread and the step thread alike (record, capture, pump, the tick's rules) reads three to four times its later cost for about forty seconds, then recovers. The same route armed with `--at 4800` reads as a long-settled run does. The cause is unverified: the uniform slowdown across unrelated parts points at the runtime compiling tier by tier in a source build, which a player install's precompiled image may not show. Two things follow. Read the cause (a sampled trace of the first minute, and the same route on a player install), and fix it if a player's first minute pays it. Until then a first loop is compared only between runs armed at the same tick: pass `--at`, or have the benchmark hold its route until the host's work has stood level. *Check:* a `gallery-quick` first loop armed four seconds after boot reads within a tenth of one armed at tick 4800.
 
 ## The views pass shades still tiles at quarter rate
 
@@ -107,9 +111,9 @@ What is left:
    screen is in a tile whose anchor is not still, and the bits it would have
    cleared are not set. Moving bodies and screens stop reading history.
 2. *The glossy test moves to the filter.* The narrow-lobe test reads the
-   material, which the survey needs for nothing else; the filter's first lane,
+   material, which the survey needs for nothing else; the filter's verdict,
    which already reads the anchor's record and its material word to compare
-   neighbours (`sdfViewsRateDecide`), loads the material beside the
+   neighbours (`sdfViewsRateVerdictOf`), loads the material beside the
    neighbours' words and rules the tile out there. `SdfViewsRateStill` then
    means: the anchor's draw unmoved, no screen, every pixel reprojecting
    smooth. The filter's qualification is unchanged.
@@ -215,12 +219,14 @@ most for the least risk, each with its check:
      motion on Vulkan against Direct3D 12's 3 to 4, inside
      `RenderGraphRuntime.RecordWave`'s fork. It needs a frame-thread trace of
      a settled Vulkan route (`puck host samples --focus RecordWave --depth 5`)
-     on a warm mesh store. For the trace to weigh: every image transition a
-     recording makes takes a gate the whole recorder shares
-     (`VulkanGpuRecorder.BeginBarriers` and the batch lookup beside it) on
-     every thread of the fork, where a batch kept with its command buffer's
-     recording would take none. *Check:* the trace names the cause, and Record
-     is read again on both backends in motion after its fix.
+     on a warm mesh store. A run of barriers is its recording thread's own
+     (`VulkanGpuRecorder.BeginBarriers`), so the fork's threads share no gate
+     there. For the trace to weigh: the lookups every bind and dispatch still
+     make in tables the device shares (`VulkanLogicalDevice.SetGroups`, the
+     recorder's bound-pipeline labels, the loss checkpoints), and the fork's
+     own cost, two wakes of the pool a wave (`JobPool.Wake`). *Check:* the trace
+     names the cause, and Record is read again on both backends in motion
+     after its fix.
 2. **The main view in motion.** The shadow classification and the world-space
    probe cache (step 5). *Check:* `world.gpu-timing` turning at the stage
    (`player.signal gamepad.rightStick 0.03 0` holds a slow turn) and over the
@@ -262,6 +268,80 @@ most for the least risk, each with its check:
    only its own parity's buffers. Look latency stays one frame; world state
    becomes two. *Check:* `host.frames` produce falls to the larger of capture
    plus pack and prepare plus record, rather than their sum.
+8. **A recording that costs what changed in its commands.** Most frames a pass
+   records the commands it recorded the last time its ring slot came round,
+   and only the buffers they read have changed. Both backends can run a closed
+   list again: Vulkan begins every list with no one-time flag and resets it
+   only at its next begin (`VulkanNativeCommandBufferRecordingApi.BeginCommandBuffer`),
+   Direct3D 12 resets a list and its allocator only at its begin
+   (`DirectXGpuRecorder.BeginCommandBuffer`), and a slot's lists are free once
+   its fence was waited (`ShaderPipelineRenderNode.WaitSlot`). Keeping the lists
+   is not built, because what a recording costs is its walk, not its commands:
+   deciding each pass (`ShaderPipelineRenderNode.DecidePackage`,
+   `IRenderGraphPackageEmitter.Decide`) writes the pass block, takes the leases
+   and commits the plans in the same call that chooses the commands, so a frame
+   that kept its lists would still run all of it. Four things are owed, in this
+   order, before a kept list pays:
+   - *A recorder states its commands apart from its contents.* The package
+     contract gains the identity of everything a pass's commands are made from
+     (its pipelines, its sets and what they hold, its dispatch sizes or argument
+     buffer, its pushed constants) beside `Signature`, which is the identity of
+     its output, and a call that writes only what the commands read (the pass
+     block, the tables) for a frame whose identity stands. `SdfWorldPassRecorder`
+     is the recorder that decides whether it pays; a conversion
+     (`SourceConversionPackage`) records one dispatch whose identity is its slot.
+   - *The identity is the commands.* The node records through a tape under its
+     counting recorder (`GpuWorkCounting`), so the ledger counts a frame that
+     runs a kept list exactly as one that records, and keeps a list while the
+     tape it was recorded from equals the frame's. A set's contents are part of
+     the tape: a bind carries the generation of its set's last real write, which
+     one door on `IGpuBindings` moves. Vulkan requires it, since a set written
+     after a list bound it makes that list invalid; Direct3D 12's version 1.0
+     root signatures (`DirectXRootSignatures`) leave their descriptors volatile
+     and do not.
+   - *Sets that change every frame do not.* A view's screen array is written
+     again at every screen on every recording, because a host's image handle is
+     unique only among live images (`SdfWorldResidency.WriteScreenImages`), and
+     a conversion writes its three descriptors every frame. A write is skipped
+     when the set holds the same image of the same publication
+     (`RenderGraphResolvedRead.Publication`), and the arrays that still turn
+     every frame are declared update-after-bind on Vulkan where the device
+     offers it.
+   - *A list holds what stands together.* A frame's lists are cut by last
+     frame's emission times (`ShaderPipelineRenderNode.CutRun`) and a joint
+     interleaves several instances' passes in one list
+     (`ShaderPipelineRenderNode.EmitStages`), so a list's commands change with
+     the timings and with which instances render. The cut is made by pass and
+     kept while its imbalance stays under a bound, and a joint's stage is a
+     list. The mesh pass's set follows the frame slot and the tables' ring
+     together (`SdfWorldPassRecorder.MeshSetOf`), three slots against two, so a
+     slot keeps a list for each.
+
+   *Check:* over the gallery's route `render.record.record-microseconds` over
+   `render.record.frames` falls by the share its trace gives the walk; the kept
+   and re-recorded lists are counted beside `render.record.lists`; `world.counters
+   gpu` reads the same work for a frame that ran a kept list and one that
+   recorded; and a presented burst while walking shows motion in every frame.
+9. **The walking frame's remainder on the frame thread.** With the capture's
+   walks following their change records, a warm gallery walk on the Steam
+   Machine produces a frame in five to eight milliseconds and a cold one in
+   fifteen to eighteen. What is left, by the sampled profile and the long-step
+   lines: recording, about half of whose time on the frame thread is the fork's
+   hand-off and join around a few milliseconds of work (item 8 removes the
+   work); the transform pack, which forks about six poses a frame
+   (`WorldCreationInstances.PackTransforms`, with 128 registrations woken by the
+   every-pack cause, `sdf.creations.woken.every-pack`) and waits on its helpers
+   longer than the poses take; the pack's exchange with the bake, which still
+   waits for the bake's gate on the frame after it has deferred three
+   (`SdfMeshPathBake.EnterGateOrDefer`: the exchange wants a hand-off the
+   workers publish and the frame drains without the gate); and the dispatches a
+   frame, still about nine hundred in the toybox where the main view records
+   under a hundred (name the nodes with `world.counters gpu summary`). A fork
+   share that followed the pool's measured wake was tried for the pose fork and
+   slowed the walking chapters, so the fork's own cost is still to be measured
+   without the sampler. *Check:* a cold `gallery-quick` loop's frame thread
+   produces every chapter in under eight milliseconds, with no
+   `[sdf.pack] long begin` naming `exchange`.
 
 For all of them, a view's image comes from one camera and one frame of its
 residency whatever storage it shares; the lease a view holds from its

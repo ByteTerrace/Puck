@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Presentation;
+using Puck.Maths;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Xunit;
@@ -217,6 +218,11 @@ public sealed class SdfFrameBlockLawTests {
         // light in slot 0 neither role's slot, nor any stable slot's light, is zero.
         lights.Set(index: 1, light: (lights[0] with { Shadows = 1u, Weight = (lights[0].Weight * 2f) }));
         lights.Set(index: 3, light: (lights[0] with { Kind = SdfLightKind.Point }));
+        // A rim light, which every view keeps, in each later word of the view's masks, so the ranged mask's every word
+        // is set as the directional mask's is.
+        for (var index = 32; (index < BitWords.MaskBits); index += 32) {
+            lights.Set(index: index, light: (lights[0] with { Kind = SdfLightKind.Rim }));
+        }
         lights.ShadowSlots.Configure(fadeCapacity: 1, slots: 3);
         lights.ShadowSlots.SetSlot(light: 3, slot: 0);
         lights.ShadowSlots.SetSlot(light: 1, slot: 1);
@@ -269,7 +275,8 @@ public sealed class SdfFrameBlockLawTests {
                 DebugMode: 4,
                 InstanceMaskWordCount: 2u,
                 MeshDraws: 5u,
-                ScreenCount: 3u
+                ScreenCount: 3u,
+                MeshEntries: 6u
             ) {
                 DebugOptions = new DebugViewOptions(Tolerance: 0.25f, Bodies: true, Band: 0.5f),
                 Field = new SdfFieldValues(Plane: new Vector4(x: 1f, y: 2f, z: 3f, w: 4f), Style: new Vector4(x: 5f, y: 6f, z: 7f, w: 8f), Scope: new Vector4(x: 9f, y: 0.25f, z: 0.75f, w: 1f)),

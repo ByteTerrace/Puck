@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using Puck.Abstractions.Gpu;
 
 namespace Puck.Shaders;
@@ -114,16 +113,17 @@ public sealed partial class ShaderPipelineRenderNode {
     /// milliseconds on the recording queue's timestamp clock, which every node on that queue shares; (0, 0) while
     /// <see cref="TimingsAt"/> is empty. Two nodes' spans compare only when they come from the same queue.</summary>
     public (double Start, double End) LatestTimingSpan => (HasCompletedTiming ? m_timingLatestSpan : default);
-    /// <summary>Gets the logical bytes of timestamp readback buffers still owned, including disabled slots awaiting fences.</summary>
-    public ulong TimingReadbackBytes {
-        get { var bytes = 0UL; foreach (var slot in m_timingSlots) { if (slot.Readback is not null) { bytes += ((ulong)slot.Bytes.Length); } } return bytes; }
+    /// <summary>Gets the bytes of query results the node's timestamp pools hold, eight a query, including disabled slots
+    /// awaiting fences: the readback memory a Direct3D 12 pool resolves into, the query pool's own on Vulkan.</summary>
+    public ulong TimingQueryBytes {
+        get { var bytes = 0UL; foreach (var slot in m_timingSlots) { if (slot.Pool is not null) { bytes += ((ulong)(slot.Values.Length * sizeof(ulong))); } } return bytes; }
     }
     /// <summary>Gets the retained timestamp sample, rolling-window and slot-mask payload bytes, excluding managed object headers.</summary>
     public ulong TimingCpuBytes {
         get {
             var bytes = ((ulong)((m_timingValues.Length * (sizeof(long) + sizeof(double))) + (m_timings.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<GpuPassTiming>())));
 
-            foreach (var slot in m_timingSlots) { bytes += ((ulong)(slot.Bytes.Length + slot.Recorded.Length)); }
+            foreach (var slot in m_timingSlots) { bytes += ((ulong)((slot.Values.Length * sizeof(ulong)) + slot.Recorded.Length)); }
             return bytes;
         }
     }
@@ -161,7 +161,7 @@ public sealed partial class ShaderPipelineRenderNode {
             RefuseTiming(reason: error.Message);
         }
     }
-    // Sizes the readout to the installed graph and creates the slot's pool and readback on its first timed frame. A
+    // Sizes the readout to the installed graph and creates the slot's pool on its first timed frame. A
     // slot whose creation fails releases what it created at once, since nothing recorded against it.
     private void ProvisionTiming(IGpuTimestampFactory factory, int slot) {
         if (m_timingRevision != m_revision) {
@@ -192,12 +192,8 @@ public sealed partial class ShaderPipelineRenderNode {
                 RefuseTiming(reason: "unsupported: the recording queue records no timestamps");
                 return;
             }
-            try {
-                target.Bytes = new byte[(m_passLabels.Length * 16)];
-                target.Recorded = new bool[m_passLabels.Length];
-                target.Readback = m_gpu.BufferFactory.CreateReadback(sizeBytes: ((ulong)target.Bytes.Length),
-                    name: new GpuObjectName(detail: "readback", index: slot, owner: m_name, part: "timing"));
-            } catch { target.Dispose(); throw; }
+            target.Values = new ulong[(m_passLabels.Length * 2)];
+            target.Recorded = new bool[m_passLabels.Length];
         }
         Array.Clear(array: target.Recorded);
         target.Revision = m_revision;
@@ -232,28 +228,35 @@ public sealed partial class ShaderPipelineRenderNode {
         if (!TimingActive || (m_timingSlots.Length == 0) || (m_timingSlots[slot].Pool is null)) { return; }
         m_timingSlots[slot].Recorded[pass] = true;
     }
-    // Copies every pair the submission wrote into the slot's readback, one copy per run of adjacent timed passes, after
-    // the last command that writes one. A copy waits for its timestamps to land (VK_QUERY_RESULT_WAIT_BIT on Vulkan), so
-    // a copy between passes would drain the queue at every pass boundary.
+    // Makes every pair the submission wrote readable after its fence (IGpuTimestampPool.Resolve), one resolve per run of
+    // adjacent timed passes, after the last command that writes one; ReadTimings reads the same runs.
     private void ResolveTimings(nint command, int slot) {
         if (!TimingActive || (m_timingSlots.Length == 0) || (m_timingSlots[slot].Pool is not { } pool)) { return; }
-        var target = m_timingSlots[slot];
-        var recorded = target.Recorded;
-        var resolved = false;
+        var recorded = m_timingSlots[slot].Recorded;
 
         for (var pass = 0; (pass < recorded.Length);) {
             if (!recorded[pass]) { pass++; continue; }
             var end = pass;
 
             while ((end < recorded.Length) && recorded[end]) { end++; }
-            pool.Resolve(command: command, first: checked((uint)(pass * 2)), count: checked((uint)((end - pass) * 2)),
-                destination: target.Readback!.BufferHandle, offset: (((ulong)pass) * 16));
-            resolved = true;
+            pool.Resolve(command: command, first: checked((uint)(pass * 2)), count: checked((uint)((end - pass) * 2)));
             pass = end;
         }
-        if (resolved) {
-            GpuReadbackCopy.MakeHostVisible(recorder: m_gpu.Recorder, commandBuffer: command, destinationBufferHandle: target.Readback!.BufferHandle);
+    }
+    // Reads the pairs ResolveTimings made readable, run by run, once the slot's fence signaled; false when the pool could
+    // not answer one, whose submission is then skipped rather than read as a time.
+    private static bool ReadTimings(TimingSlot slot) {
+        var recorded = slot.Recorded;
+
+        for (var pass = 0; (pass < recorded.Length);) {
+            if (!recorded[pass]) { pass++; continue; }
+            var end = pass;
+
+            while ((end < recorded.Length) && recorded[end]) { end++; }
+            if (!slot.Pool!.TryRead(destination: slot.Values.AsSpan(start: (pass * 2), length: ((end - pass) * 2)), first: checked((uint)(pass * 2)))) { return false; }
+            pass = end;
         }
+        return true;
     }
     private void SubmitTiming(int slot, IGpuSubmissionFence fence) {
         if (TimingActive && (m_timingSlots.Length != 0) && (m_timingSlots[slot].Pool is not null)) {
@@ -270,7 +273,7 @@ public sealed partial class ShaderPipelineRenderNode {
             if (slot.Fence is null) { continue; }
             slot.Fence = null;
             if ((slot.Revision != m_revision) || (m_timingRevision != m_revision) || (slot.Epoch != m_timingEpoch)) { continue; }
-            slot.Readback!.Read(destination: slot.Bytes);
+            if (!ReadTimings(slot: slot)) { continue; }
             var pool = slot.Pool!;
             var mask = ((pool.ValidBits == 64) ? ulong.MaxValue : ((1UL << ((int)pool.ValidBits)) - 1));
             var frame = 0d;
@@ -279,8 +282,8 @@ public sealed partial class ShaderPipelineRenderNode {
 
             for (var pass = 0; (pass < slot.Recorded.Length); pass++) {
                 if (!slot.Recorded[pass]) { continue; }
-                var start = BinaryPrimitives.ReadUInt64LittleEndian(source: slot.Bytes.AsSpan(start: (pass * 16)));
-                var end = BinaryPrimitives.ReadUInt64LittleEndian(source: slot.Bytes.AsSpan(start: ((pass * 16) + 8)));
+                var start = slot.Values[pass * 2];
+                var end = slot.Values[(pass * 2) + 1];
                 var value = (((unchecked((end - start)) & mask) * pool.NanosecondsPerTick) / 1_000_000);
 
                 first = Math.Min(val1: first, val2: start);
@@ -368,9 +371,9 @@ public sealed partial class ShaderPipelineRenderNode {
 
     private sealed class TimingSlot : IDisposable {
         public IGpuTimestampPool? Pool;
-        public IGpuReadbackBuffer? Readback;
         public IGpuSubmissionFence? Fence;
-        public byte[] Bytes = [];
+        // Each pass's pair as the pool read it back: its start at 2p, its end at 2p + 1.
+        public ulong[] Values = [];
         public bool[] Recorded = [];
         public long Revision;
         public long Epoch;
@@ -380,11 +383,9 @@ public sealed partial class ShaderPipelineRenderNode {
 
         public void Dispose() {
             Pool?.Dispose();
-            Readback?.Dispose();
             Pool = null;
-            Readback = null;
             Fence = null;
-            Bytes = [];
+            Values = [];
             Recorded = [];
         }
     }
