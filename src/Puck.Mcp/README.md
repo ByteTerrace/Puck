@@ -250,7 +250,7 @@ than writing a boot line:
   repeating the start would admit another World. A pending answer carries
   `stage` (`building` while the World build of the checkout's sources resolves,
   `gpu-lease` while a windowed start waits for the lease, `host-admission` or
-  `waiting for <what holds it back>` (for example `waiting for the GPU, held by Puck.World 4120`) while the host admission (`OperatorWorldLaunch.Admit`) holds the start
+  `waiting for <what holds it back>` (for example `waiting for the GPU, held by Puck.World 4120`) while the host admission (`WorldLaunch.AdmitAsync`) holds the start
   back, `booting` once the
   process exists, with its last stderr line in `output`) and `elapsedSeconds`
   since admission. `started` returns the World
