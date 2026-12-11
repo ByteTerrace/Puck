@@ -1614,6 +1614,10 @@ public sealed partial class SdfMeshPathBake {
                     stop = 4;
                     continue;
                 }
+                // A grid lattice (a coarse search's, or a final lattice before its first slab) is bounded once, on the pool,
+                // before it is sampled: a final lattice before its group is admitted, so the admission prices and allocates
+                // only the band its bounds leave (AdmissionPeakOf, FinalLattice.Allocate).
+                if (next.Points.IsEmpty && next.Blocks.IsEmpty && ((next.Slab >= 0) ? (group.Final is { Bounded: false }) : !next.Bounded) && QueueBounds(group: group, next: in next)) { continue; }
                 // A group starting its final lattice holds that lattice while its slabs are sampled, so the process
                 // account admits what the lattice holds then (SampledPeakOf); its refinement reserves the rest once it
                 // leaves the refinement queue (Refinement). The rest keep their small refining lattices. A first slab
@@ -1663,9 +1667,6 @@ public sealed partial class SdfMeshPathBake {
                     admitted++;
                     awaiting++;
                 }
-                // A grid lattice (a coarse search's, or a final lattice before its first slab) is bounded once, on the pool,
-                // before it is sampled.
-                if (next.Points.IsEmpty && next.Blocks.IsEmpty && ((next.Slab >= 0) ? (group.Final is { Bounded: false }) : !next.Bounded) && QueueBounds(group: group, next: in next)) { continue; }
 
                 var keys = SampleKeysOf(group: group);
 
@@ -1967,10 +1968,15 @@ public sealed partial class SdfMeshPathBake {
         } else if (request.Slab >= 0) {
             var count = request.Samples;
             var words = MemoryMarshal.Cast<byte, int>(samples.Span.Slice(length: request.OutputBytes, start: offset));
-            var first = request.Slab * request.Dims.X * request.Dims.Y;
+            var stored = group.Final!.Samples!;
+            var (dx, dy, dz) = request.Dims;
+            var at = 0;
 
-            MemoryMarshal.Cast<int, float>(words[..count]).CopyTo(group.Final!.Values[first..]);
-            words[count..].CopyTo(group.Final.Materials[first..]);
+            for (var z = request.Slab; (z < (request.Slab + dz)); z++) {
+                for (var y = 0; (y < dy); y++) {
+                    for (var x = 0; (x < dx); x++, at++) { stored.Write(material: words[count + at], value: BitConverter.Int32BitsToSingle(value: words[at]), x: x, y: y, z: z); }
+                }
+            }
         }
         return new Answer(offset: offset, request: in request, samples: samples);
     }
@@ -2907,8 +2913,6 @@ public sealed partial class SdfMeshPathBake {
             Instructions = group.FieldInstructions,
             Selection = group.Selection,
         };
-    // Whether a sheet thinner than the spacing passes between any two samples of a lattice (SdfSampledLattice.SheetsBetween).
-    private static bool SheetBetween(in SdfMeshBakeRequest lattice, ReadOnlySpan<float> values) => Array.Exists(array: SdfSampledLattice.SheetsBetween(cell: lattice.Cell, dims: lattice.Dims, values: values), match: static mask => (mask != 0));
     // Narrows a group's box to the cells the surface can cross: every cell whose corners change sign and every sample
     // whose value is within half the lattice's finest spacing of the surface, widened by one cell along each axis, and
     // every pair of samples neither of which is within that reach that a sheet thinner than the spacing passes between
@@ -3262,14 +3266,9 @@ public sealed partial class SdfMeshPathBake {
         var planned = false;
 
         if (complete) {
-            var inside = false;
-            var outside = false;
+            var (inside, outside, _) = final.Samples!.Signs();
 
-            foreach (var value in final.Values) {
-                inside |= (value < 0f);
-                outside |= (value >= 0f);
-            }
-            empty = (!(inside && outside) && !SheetBetween(lattice: final.Lattice, values: final.Values));
+            empty = (!(inside && outside) && !SdfSampledLattice.AnySheetBetween(cell: final.Lattice.Cell, samples: final.Samples));
             if (empty && (final.Regions.Length > 0)) {
                 PlanRefinement(group: group, final: final);
                 planned = true;
@@ -3322,12 +3321,8 @@ public sealed partial class SdfMeshPathBake {
                 allocator: group.Allocator,
                 observer: group.Memory,
                 cell: lattice.Cell,
-                materials: final.MaterialMemory,
                 origin: lattice.Origin,
-                samplesX: lattice.Dims.X,
-                samplesY: lattice.Dims.Y,
-                samplesZ: lattice.Dims.Z,
-                values: final.ValueMemory
+                samples: final.Samples!
             );
 
             var (factor, axis) = FactorOf(final: final);
@@ -3423,12 +3418,13 @@ public sealed partial class SdfMeshPathBake {
         return (split, VectorFunctions.ComponentAxis(cell, shortest));
     }
 
-    // The workspace bytes a final lattice's bake holds at once, per lattice sample and per fine sample: the lattice's
-    // values, materials and gradients, its per-cell refinement state and contour, the fine samples' keys, values,
-    // materials and points, and the crossing and gradient rounds' points. The fine estimate includes up to four
-    // slots per sample: one per holder along a coarse edge.
-    private const long WorkspaceBytesPerSample = 96;
-    private const long WorkspaceBytesPerFineSample = WorkspaceBytesPerSample + 3 * sizeof(int);
+    // The workspace bytes a final lattice's bake holds at once, per sample its band stores, per cell its band keeps
+    // (SdfLatticeBand) and per fine sample: a stored sample's value and material; a kept cell's gradient sample, its
+    // refinement state and contour; the fine samples' keys, values, materials and points, and the crossing and gradient
+    // rounds' points. The fine estimate includes up to four slots per sample: one per holder along a coarse edge.
+    private const long WorkspaceBytesPerStoredSample = (sizeof(float) + sizeof(int));
+    private const long WorkspaceBytesPerCell = 88;
+    private const long WorkspaceBytesPerFineSample = WorkspaceBytesPerStoredSample + WorkspaceBytesPerCell + 3 * sizeof(int);
 
     // Let detected sheets use a finer split when a part's ordinary grid still leaves room above the bake's fine spacing.
     // A finer virtual grid also subdivides transition cells, so keep a lattice already near that spacing on its own grid.
@@ -3447,23 +3443,21 @@ public sealed partial class SdfMeshPathBake {
     // The share of its tier's cell a lattice past its group's floor splits a sheet's cells to at the finest.
     private const float PastFloorThinShare = 0.25f;
 
-    // A final lattice's simultaneous peak: its own samples, and the fine samples its refinement measures: the count given,
-    // else the plan's bound of them (FinalLattice.PlannedFine, which bounds what RefinePlanned measures), else the bound
-    // its spacing and factor allow (SdfSampledLattice.FineSampleBound).
+    // A final lattice's simultaneous peak: its band's samples and cells, the tables its sampled lattice keeps over the
+    // whole volume once planned (SdfSampledLattice.VolumeBytes: its crossing marks and fine sign cache), and the fine
+    // samples its refinement measures: the count given, else the plan's bound of them (FinalLattice.PlannedFine, which
+    // bounds what RefinePlanned measures), else the bound its band's cells and factor allow
+    // (SdfSampledLattice.FineSampleBound).
     private static long PeakOf(FinalLattice final, long? fineSamples = null) {
-        var (x, y, z) = final.Lattice.Dims;
-        var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(factor: ThinSplit(final: final, factor: FactorOf(final: final).Split), samplesX: x, samplesY: y, samplesZ: z));
+        var band = final.Band;
+        var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(band: band, factor: ThinSplit(final: final, factor: FactorOf(final: final).Split)));
 
-        return checked(final.Lattice.Samples * WorkspaceBytesPerSample + fine * WorkspaceBytesPerFineSample);
+        return checked(((band.StoredSamples * WorkspaceBytesPerStoredSample) + (band.CellCapacity * WorkspaceBytesPerCell)) + (final.Sampled?.VolumeBytes ?? 0L) + (fine * WorkspaceBytesPerFineSample));
     }
-    // What a group's admission reserves for its final lattice: the lattice's values and materials while its slabs are
-    // sampled (SampledPeakOf), and the sampled lattice and its plan's masks (SdfSampledLattice.PlanBytes), since the
-    // refinement is planned as the last slab lands, before the queue's door reserves the refinement's peak.
-    private static long AdmissionPeakOf(FinalLattice final) {
-        var (x, y, z) = final.Lattice.Dims;
-
-        return checked(SampledPeakOf(final: final) + SdfSampledLattice.PlanBytes(samplesX: x, samplesY: y, samplesZ: z));
-    }
+    // What a group's admission reserves for its final lattice: its band's samples while its slabs are sampled
+    // (SampledPeakOf), and the sampled lattice's plan masks (SdfSampledLattice.PlanBytes), since the refinement is planned
+    // as the last slab lands, before the queue's door reserves the refinement's peak.
+    private static long AdmissionPeakOf(FinalLattice final) => checked(SampledPeakOf(final: final) + SdfSampledLattice.PlanBytes(band: final.Band));
     // The next chunk of a group's fine samples or surface rows, as many as a frame's share of field evaluations takes. A
     // surface row's search runs whole in the surface kernel (SdfSampledLattice.SurfaceRows), so the rows take one round
     // trip however many probes their searches take; a chunk is priced at SurfaceProbes probes a row. Gradient taps are
@@ -5304,27 +5298,28 @@ public sealed partial class SdfMeshPathBake {
     private sealed class FinalLattice(SdfMeshBakeRequest lattice, IAllocator? allocator, MemoryAccount.Owner owner) : IDisposable {
         public SdfMeshBakeRequest Lattice { get; } = lattice;
 
-        // Invariant: a slab's answer never allocates. The values and materials are allocated once, by the take that
-        // admits the group's sampling job, right after its slot is taken and before the first slab is submitted
-        // (Allocate, the one door that sizes them); a group waiting for admission holds its lattice's description alone,
-        // and every reader below reads the storage as it stands. A read before Allocate sees no samples, and a decode
-        // into it fails its copy rather than growing it.
-        public void Allocate() {
-            m_values.Resize(length: Lattice.Samples, clear: false, preserve: false);
-            m_materials.Resize(length: Lattice.Samples, clear: false, preserve: false);
-        }
-        public Span<float> Values => m_values.GetSpan();
-        public ReadOnlyMemory<int> MaterialMemory => m_materials.Memory;
-        public Span<int> Materials => m_materials.GetSpan();
-        public ReadOnlyMemory<float> ValueMemory => m_values.Memory;
-
-        private readonly OwnedBuffer<float> m_values = new(allocator: allocator, observer: owner);
-        private readonly OwnedBuffer<int> m_materials = new(allocator: allocator, observer: owner);
+        // Invariant: a slab's answer never allocates. The samples are allocated once, by the take that admits the group's
+        // sampling job, right after its slot is taken and before the first slab is submitted (Allocate, the one door that
+        // sizes them), and only for the band its bounds left (Band); a group waiting for admission holds its lattice's
+        // description alone, and every reader below reads the storage as it stands. A read before Allocate finds no
+        // samples.
+        public void Allocate() => Samples = new SdfLatticeSamples(allocator: allocator, band: Band, observer: owner);
+        public SdfLatticeSamples? Samples { get; private set; }
 
         public int Planes { get; set; }
         // Whether the take handed the lattice to be bounded (QueueBounds), and the blocks its bounds skip, when they skip.
         public bool Bounded { get; set; }
-        public LatticeBlocks? Blocks { get; set; }
+        public LatticeBlocks? Blocks {
+            get;
+            set {
+                field = value;
+                m_band = value?.Band();
+            }
+        }
+        // The band the lattice's samples follow: its bounds' (LatticeBlocks.Band), or the whole lattice where it was not
+        // bounded or its bounds skipped nothing; made off the take, where the bounds settle.
+        public SdfLatticeBand Band => (m_band ??= SdfLatticeBand.Whole(samples: Lattice.Dims));
+        private SdfLatticeBand? m_band;
         public SdfSampledLattice? Sampled { get; set; }
         public FinalStage Stage { get; set; }
         // The current round, the lattice's own storage (SdfSampledLattice.Refine): all chunks of a round finish before the
@@ -5335,7 +5330,7 @@ public sealed partial class SdfMeshPathBake {
         // (SdfSampledLattice.SurfaceRows); empty for the fine samples.
         public ReadOnlyMemory<Vector4> Edges { get; set; }
 
-        public void Dispose() { Sampled?.Dispose(); m_values.Dispose(); m_materials.Dispose(); }
+        public void Dispose() { Sampled?.Dispose(); Samples?.Dispose(); }
 
         public int Answered { get; set; }
         // A union's refinement: the fine cells a coarse cell splits into (zero for the FineCell rule) and the members'
