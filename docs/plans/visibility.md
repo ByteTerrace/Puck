@@ -20,4 +20,4 @@ Retained instance submission, GPU culling and multi-view sharing for dense scene
 
 ---
 
-[Plans](README.md) · [Virtual geometry](virtual-geometry.md) · [Rendering](rendering.md) · [Open items](open-items.md#residency-and-streaming)
+[Plans](README.md) · [Virtual geometry](virtual-geometry.md) · [Rendering](rendering.md) · [Streaming and memory](streaming-and-memory.md)

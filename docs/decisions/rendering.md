@@ -2491,7 +2491,7 @@ owns its layout, costs and limits.
 **Background work belongs to the engine job system.** Its budgeted jobs make
 GI proportional to change: newly landed geometry re-measures only probes
 whose measurements it can affect. This is the
-[job-system and GI scheduling work](../plans/open-items.md#engine-job-system),
+[job-system and GI scheduling work](../plans/engine-job-system.md#build-order),
 rather than a second executor.
 [`SdfMeshIrradiance`](../../src/Puck.SdfVm/SdfMeshIrradiance.cs) builds scenes
 on the thread pool and reuses unchanged geometry hierarchies. Its probe client

@@ -92,7 +92,7 @@ whose opening a state binding closes.
 ## One selector, passive by default, explicit by choice
 
 The selector supplies residency policy to the
-[engine job system](../plans/open-items.md#engine-job-system), which owns
+[engine job system](../plans/engine-job-system.md), which owns
 scheduling and physical byte accounting. Rings, areas, and portals contribute
 demand and priority rather than creating executors.
 

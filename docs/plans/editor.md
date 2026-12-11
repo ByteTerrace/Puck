@@ -45,4 +45,4 @@ contract, pane focus and the in-world computer's programs.
 
 ---
 
-[Plans](README.md) · [Modeling authoring](modeling-authoring.md) · [Iteration](iteration.md) · [Open items](open-items.md#in-world-editing)
+[Plans](README.md) · [Modeling authoring](modeling-authoring.md) · [Iteration](iteration.md) · [Open items](open-items.md)

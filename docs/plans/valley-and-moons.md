@@ -57,6 +57,48 @@ A deep valley around the gallery under a sky with federated moons reached seamle
 Still open, for when the work reaches them: whether the moons dominate the day
 or the night, and how long the ascent is.
 
+## The bar a rebuilt valley meets
+
+The old valley (its walls and rim, the glacier, the caldera water, the overlook
+and the lawn) moved with the old debug world into `experimental/debug-world/`,
+which no lane builds or boots. What its look critics and the owner found there
+is the bar the rebuilt places meet, beside the walk above; the engine gaps they
+found stand on their own in [the visual bar](open-items.md#the-engine-gaps).
+The walls wait on [the terrain pass](terrain-pass.md)'s steps 4, 3, 6 and 7,
+and the caldera water on [water](water.md)'s gaps 5 and 8; the caldera water's
+first proof follows them.
+
+- [high] The rim and walls (`valley-north-west` and siblings) were one olive
+  colour with blotches and lumpy surfaces, with none of the direction's
+  strata, ledges or vegetation, and a flat blue-purple hard-edged region at the
+  north-west rim.
+- [high] The owner's walkthrough, stopped after two places: at the stage the
+  ground was flat and bland (wants the terrain program's breakup, micro relief,
+  denser rule-placed cover; dapples read as smears; rocks as soft blobs); at
+  the glacier the ice read as a striped road on a ridge (domes for cliffs,
+  patchy snow lenses, dice-like moraine boulders, no framing peaks); the
+  overlook's chase camera started inside a wall. The ground and walls wait on
+  the terrain pass's relief and materials, not more sculpting.
+- [high] The caldera water failed its reference
+  ([caldera pack](../game/art/caldera-water-pack/README.md)): the glacier
+  (`glacierMass`), rebuilt, awaited its look critic; the falls were a flat slab
+  with tile seams and an opaque white impact disc; the pool flat cyan with a
+  hard edge; the river ran in a concrete trough. Rebuild each to its panel,
+  building the rendering features they need ([water](water.md)).
+- [high] Cel is the debug world's treatment
+  ([decision](../decisions/rendering.md#a-light-is-shadowed-wherever-it-lights-and-cel-shading-is-a-style-per-material)),
+  opted into per material (`celMaterial`). Owed: the walls' shade reading as
+  mass (limited by the domes' smooth macro form), each place's guide naming
+  its outside references, and dawn and night legs.
+- [high] The lawn's trees read as inflatable toys (smooth lobes, tube trunks,
+  one green, one species): a research round on tree structure through the SDF
+  bake, then trees authored in `worlds/standard/foliage.puck`.
+- [high] Whites took a yellow-green cast at noon from what the debug world
+  authored (`lawnTurf` about twice a real lawn's reflectance outshining the sky
+  `dayCycle`; `wonderWall` bouncing green): a look call for the lead.
+- [medium] Daylight at spawn washed colours out at `day` 0.6: re-check under
+  the image meter.
+
 ## Remaining phases
 
 - **Phase 2 — The second moon, and what the first still lacks.** *Check:* a windowed boot of `worlds/debug/debug.puck` on both backends shows the moon lit on its sun side over the moon door, the door's glass shows the pole pad, a crossing lands on the pad and the return lands at the door (`body.where`, `world.transfer`), the moon's `day` and `moonBeacon` follow the debug world's, and the moon's sky shows the valley without a full residency of it (`world.residency`). Still to rebuild from `experimental/debug-world/`: the ship and its launch pad, the `moon` flight route, the doors opened in play (`agreement.puck`), the sun's world and the companion on the moon, exposure that follows altitude, a moon lab under `worlds/debug/labs/`, and the moon trip on the debug world's benchmark route. Measure before adding the second moon.

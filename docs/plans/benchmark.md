@@ -71,4 +71,4 @@ Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`)
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#the-benchmark) · [Streaming and memory](streaming-and-memory.md)
+[Plans](README.md) · [Open items](open-items.md) · [Streaming and memory](streaming-and-memory.md)

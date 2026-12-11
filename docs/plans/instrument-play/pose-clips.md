@@ -968,7 +968,7 @@ as its shape count already is. For a world's own creations that is a counted
 cost. For a look that arrives with a visiting character it is work another
 player's client must do, and no budget for it exists. Admitting a visiting
 look's rig waits on that budget, and
-[the plan's packet](../open-items.md#instrument-and-dance-play) records it.
+[the plan](../instrument-play.md#remaining-engine-gaps) records it.
 
 ### 10. The hand gets joints
 

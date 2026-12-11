@@ -1476,7 +1476,7 @@ boundary-less replay's ledger equal to the live world's on every tick,
 `ForwardedRouteRecoveryLawTests` drops a route to a traveler a neighbour retired
 after a restore, and `FederationTravelerWordLawTests` carries absence and
 retirement across a socket. What the design leaves unbuilt or unshown is in
-[a hosted world on a client](../plans/open-items.md#a-hosted-world-on-a-client).
+[a hosted world on a client](../plans/remote-content.md).
 
 ## A remote seat plays as it plays locally
 

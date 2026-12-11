@@ -349,7 +349,7 @@ Its limits are these:
   module wrote is refused by name. The debug world writes nearly everything
   that way, as [ergonomic is optimal](../../decisions/state-and-language.md#ergonomic-is-optimal)
   encourages, and `world.save` refuses on the debug world outright
-  ([open items](../open-items.md#edit-to-running-hot-reload-and-boot)).
+  ([iteration](../iteration.md#1-live-edit--authoring-loop), step 8).
 - **A whole-row rewrite prints what the compiler refuses.** When a changed
   node has no value span of its own, the row is printed by `WorldDecompiler`,
   which has no case for a shading program and writes its table key as a
@@ -713,7 +713,7 @@ construct at a time.
 - The World can serve the language server from its own session over an
   attachment, the channel the MCP adapter already uses. An editor attached to
   a running World then shares its compiles, sees live values on hover, and is
-  the editor program [in-world editing](../open-items.md#in-world-editing)
+  the editor program [in-world editing](../editor.md#editing-on-an-in-world-screen)
   asks for with nothing new behind it. `puck lsp` attaches when a World is
   running the package and stands alone otherwise.
 - The TextMate grammar is generated from the vocabulary, or deleted in favour
@@ -739,7 +739,7 @@ world with its own authority, and many authors work at once.
   all.
 - **A session with edits replays from its tape alone**, because the tape
   holds each delta. A replay or a restore across a code revision refuses with
-  the reason, as [in-world editing](../open-items.md#in-world-editing)
+  the reason, as [in-world editing](../editor.md#editing-on-an-in-world-screen)
   already asks.
 - **An agent is a principal.** Each attachment acts under an identity of its
   own, so an agent's edits beside a person are attributed and undo as a set.

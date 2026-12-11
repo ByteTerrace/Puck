@@ -218,6 +218,10 @@ verb admits an offer over a socket (step 12).
 
 ## Build order
 
+No step is built. A [multi-seat](multi-seat-client.md) seat in another world
+and [the moon on another authority](open-items.md#the-debug-world-at-mmo-scale)
+both cross doors, and so wait on this work.
+
 1. **Live door frames.** Latch each moving door's current and previous frame once per tick; resolve `attach` door frames from the carrier body's full orientation; route crossing scan, opening layer and in-place map through the latched table; lift the validator refusal for attached doors; make state-bound door positions live teleports. Today a door on a row whose position reads a state cell fires where the row first stood, because `WorldFaceCatalog` caches its frame; the step's lane first writes that failing scenario. *Check:* rule-posed and state-bound doors cross cleanly on the next tick and close into walls.
 2. **Relative sweep.** Sweep bodies in the door's moving frame and carry velocity relative to the door; carrier + door on one body never cross. *Check:* moving door sweeping over a still body at three speeds crosses once and imparts door velocity.
 3. **Scan broadphase.** Query body broadphase for bodies near each open door instead of scanning every body against every door; verify pair counts drop with a closed pool and two open doors.

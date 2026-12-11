@@ -276,7 +276,7 @@ three nested 64-word leases. A single small lease is about twice the cost, and
 leases of thousands of elements cost the same either way, because clearing
 them dominates.
 
-The [engine job-system memo](../plans/open-items.md#engine-job-system) extends
+The [engine job-system plan](../plans/engine-job-system.md#per-job-and-per-partition-scratch) extends
 K2's single-owner scratch contract: fixed partitions independent of worker
 count, declared read epochs, partition-owned scratch and explicit borrowing
 and handoff, stable commit, allocation, key-minting and draw order, and snapshots

@@ -783,7 +783,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
    checkpoint keys and trace-judge fixes it carries have not run windowed.
 7. **`cache-complete`.** The Vulkan fill and checks, which
    [the release](#the-release)'s step 1 runs anyway
-   ([the command](#the-player-builds-cache-sets)).
+   ([the command](runtime-and-delivery.md#the-cache-sets)).
 8. **Carried from earlier windows,** each still owed unless a later change
    removed its subject:
    - `far-shadows`: at the valley rim (`body.pose 0 386 470 0 0 0`) with the
@@ -1600,7 +1600,11 @@ Owner: the lead; specialists build · high · Next: the frame-thread trace on
 the integration head ([verification debts](#verification-debts), item 2),
 which orders the items below. This packet tracks the replacements that take
 work off the frame thread; the cuts in
-[frame-time findings](#other-frame-time-findings) wait behind them.
+[frame-time findings](#other-frame-time-findings) wait behind them. It also
+orders [the engine job system](engine-job-system.md#build-order)'s structural
+steps: where the tick runs and the pool's design (J1) with the frame fork,
+then the control plane's device and present waits (C0.6), then the
+attach-order and live-request steps (C0.7, C0.8).
 
 1. **The authority's step off the frame thread** (`WorldStepThread`). Left:
    the lead's readings, and `host.frames` reporting the step thread's
@@ -1679,32 +1683,6 @@ work off the frame thread; the cuts in
    benchmark chapter, `run` against `held`, with `packed-on-worker` and
    `uploaded-on-worker`, beside `host.frames`' capture and pack parts.
 
-### The player build's cache sets
-
-Owner: delivery with rendering · high, M1 · Next: the cache sets for the next
-release ([the release](#the-release), step 1), then the RTX 2060's boots of
-that release. Every item, the upload, the bake identity and the install's
-size included, lives in [the plan's cache sets](runtime-and-delivery.md#the-cache-sets).
-
-### A hosted world on a client
-
-Owner: federation and presentation (Steam Machine partner on client/server
-play) · high, M1 · Next: windowed verification of the client capture set
-(step 7's remainder), cross-world window relays once portals route across
-worlds, the lease (step 8) and machines shown as pictures (step 9) of
-[the design](remote-content.md#the-design). Every item of this work, the
-guest design's remainder and the visitor's controls included, lives in
-[the plan](remote-content.md).
-
-### A multi-seat client
-
-Owner: the `client` campaign builds; another family reviews the memo · high,
-M2 · Next: [the design](multi-seat-client.md)'s step 2, the member's proof,
-then one stream per world (step 3). The memo's cross-family review runs beside
-the build, since its decision 2 is a trust boundary. Every item of this work,
-the four-view frame bar, per-viewport destinations and the local seats'
-disclosure included, lives in [the plan](multi-seat-client.md).
-
 ### The debug world at MMO scale
 
 Owner: the lead, a lane per item, each place under the valley art direction ·
@@ -1765,16 +1743,6 @@ memory attribution, GPU instance buckets, and qualification at the bars.
   neighbour revisions are broader than query geometry. Count emission
   requests, geometry changes and evaluator constructions apart, then retain
   against the exact emitted inputs.
-
-### Engine job system
-
-Owner: a strongest-judgement lane designs, a specialist builds · high · Next:
-[the CPU frame](#the-cpu-frame) orders [the plan](engine-job-system.md)'s
-structural steps: where the tick runs and the pool's design (J1) with the
-frame fork, then the control plane's device and present waits (C0.6), then the
-attach-order and live-request steps. The plan holds its build order,
-[the defects beside it](engine-job-system.md#defects-beside-the-build) and
-[memory ownership](engine-job-system.md#memory-ownership).
 
 ### Other frame-time findings
 
@@ -2044,7 +2012,7 @@ says how one is reproduced and profiled.
 - [high] A cold bake's private memory climbs far past the Deck tier's 10 GB in
   its first minute, with hundreds of collections: an authoring cost, a frame
   cost while baking, and a player's cost where a channel ships no cache. What
-  is left to cut is [the churn list](#engine-job-system)'s cold-bake entry.
+  is left to cut is [the churn list](engine-job-system.md#defects-beside-the-build)'s cold-bake entry.
 - [high] Every view renders every frame while a bake's draws are pending
   (`SdfWorldResidency.IsUnchanged` answers false on
   `SdfMeshPathBake.DrawsPending`). Let a still view stand while the bake runs,
@@ -2269,20 +2237,6 @@ Next: fill the engine gaps first:
   a finer floor for small creations needs its cost measured.
 - [low] No console command names a bake's pending groups or maps a slot to
   its creation.
-
-### Residency and streaming
-
-Owner: rendering lane · high · Next:
-[the streaming plan](streaming-and-memory.md#the-build-order)'s step 5, the
-floor and eviction, an engine gap that goes first; then what is left of
-[step 7, the backing](streaming-and-memory.md#step-7-the-backing): page-only
-reservation credit and physical compaction, and Vulkan's sparse destination's
-hardware qualification. Steps 0 to 3 owe their windowed readings, and the
-indexed-read prototype one more window on the build its
-[design](streaming-and-memory.md#sparse-backing-design-for-review) froze.
-The plan holds the decisions, order and checks, and
-[the defects beside the build](streaming-and-memory.md#defects-beside-the-build),
-memory on the Deck tier among them.
 
 ### Lighting and GI
 
@@ -2942,29 +2896,14 @@ lifecycle lows as one pass.
   pieces, since the Go knock scene this item named is prior art); and sleep
   folding in position correction beside `WorldBody.RigidSurfaceSpeed`.
 
-### The valley's terrain
-
-Owner: geometry and bake lane (sdf-authoring, rendering, physics) · ordinary ·
-[The terrain pass](terrain-pass.md#open-order-of-work) owns the work and its
-order: the image meter, the relief's relative caps (the fixed
-`CreationNoiseDocument.MaxAmplitude` and `ShapeDocument.MaxSmooth` sized for
-props), the relief mask's remainder, terrain programs, far shadows, aerial
-perspective and the standard sets. Relief contact is
-[certified field contact](#certified-field-contact).
-
 ### The visual bar
 
 Owner: look lanes (sdf-authoring, rendering) with a separate critic, the lead
 scheduling · high · Next: the engine gaps behind these misses, ahead of any
-look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
-steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
-caldera water's first proof, then the per-milestone review across every place.
-
-The valley (its walls and rim, the glacier, the caldera water, the overlook
-and the lawn) moved with the old debug world into
-`experimental/debug-world/`, which no lane builds or boots, so the items below
-that judge those places wait for a live world to rebuild them; the engine gaps
-they found stand on their own.
+look lane: the Moth and the swallow wait on [bake detail](#bake-detail)'s
+gap 7. Then the per-milestone review across every place. The bar the rebuilt
+valley meets, with what its walls and water wait on, is
+[valley and moons](valley-and-moons.md#the-bar-a-rebuilt-valley-meets)'.
 
 - [low] The moth lab's look stage draws its lamps as bare dark boxes hanging in
   the air (`moth-stage-lamps` in `worlds/debug/labs/moth.puck`), so they read
@@ -3043,17 +2982,6 @@ lead's presented striped-neck check is listed under
   a while: the stand-in (`SdfMeshPathBake.StandIns`) releases before the
   terminal's painted product draws. Find which product the release accepts
   that carries no paints.
-- [high] The caldera water fails its reference
-  ([caldera pack](../game/art/caldera-water-pack/README.md)): the glacier
-  (`glacierMass`), rebuilt, awaits its look critic; the falls are a flat slab
-  with tile seams and an opaque white impact disc; the pool flat cyan with a
-  hard edge; the river runs in a concrete trough. Rebuild each to its panel,
-  building the rendering features they need ([water](#water)).
-- [high] Cel is the debug world's treatment
-  ([decision](../decisions/rendering.md#a-light-is-shadowed-wherever-it-lights-and-cel-shading-is-a-style-per-material)),
-  opted into per material (`celMaterial`). Owed: the valley walls' shade
-  reading as mass (limited by the domes' smooth macro form), each place's
-  guide naming its outside references, and dawn and night legs.
 - [held, the owner's ruling] The Moth and the swallow wait for a pair session
   with the owner, and no lane models either until then; engine limits the
   critics named proceed on their own ([bake detail](#bake-detail),
@@ -3073,25 +3001,9 @@ lead's presented striped-neck check is listed under
     wide, the bar met static from every side, then the idle rig with each
     moving part in its own group; iterate with `world.row.set creations
     swallow document <json>`.
-- [high] The valley's rim and walls (`valley-north-west` and siblings) are one
-  olive colour with blotches and lumpy surfaces, with none of the direction's
-  strata, ledges or vegetation, and a flat blue-purple hard-edged region at the
-  north-west rim.
-- [high] The owner's walkthrough, stopped after two places: at the stage the
-  ground is flat and bland (wants the terrain program's breakup, micro relief,
-  denser rule-placed cover; dapples read as smears; rocks as soft blobs); at
-  the glacier the ice reads as a striped road on a ridge (domes for cliffs,
-  patchy snow lenses, dice-like moraine boulders, no framing peaks); the
-  overlook's chase camera starts inside a wall. The ground and walls wait on
-  the terrain pass's relief and materials, not more sculpting.
 - [high] Night is a void: a flat black sky, a few uniform dots, no moons, no
   horizon gradient. Exposure and relight are [lighting](#lighting-and-gi)'s
   night item.
-- [high] Whites take a yellow-green cast at noon from what the debug world
-  authors (`lawnTurf` about twice a real lawn's reflectance outshining the sky
-  `dayCycle`; `wonderWall` bouncing green): a look call for the lead.
-- [medium] Daylight at spawn washes colours out at `day` 0.6: re-check under
-  the image meter.
 - [medium] Beside the Moth: blown-out white boot jets with oversized bloom;
   purple and cream reading pink and mustard at night; nothing separating her
   from the background; a hovering Moth casts no readable shadow; a
@@ -3105,9 +3017,6 @@ lead's presented striped-neck check is listed under
   streaks, a receiver's plane and clearance carried through the ceiling over
   it, which `sdfMeshShadowBuildReceiver` withholds from a receiver under a
   separate surface. Confirm both views settled on D3D12 and Vulkan.
-- [high] The lawn's trees read as inflatable toys (smooth lobes, tube trunks,
-  one green, one species): a research round on tree structure through the SDF
-  bake, then trees authored in `worlds/standard/foliage.puck`.
 
 ### Water
 
@@ -3164,21 +3073,6 @@ The plan owns the feature; these are the defects it does not.
   (`sdf-mesh-occlusion.comp.hlsl`): define the optical boundary for both.
 - [low · unchecked] Whether a state-bound water colour rebuilds the field
   program every frame (`WorldFieldEmitter.Emit`).
-
-### Portals in play
-
-Owner: a specialist a step, the design reviewed · ordinary, ahead of
-[a multi-seat client](#a-multi-seat-client)'s seat in another world and
-[the moon on another authority](#the-debug-world-at-mmo-scale), which both
-cross doors · Next: [the plan](portals-in-play.md)'s step 1, live door
-frames. Nothing of the plan is built. Every portal item, the static portals'
-panels, routes and way home included, lives in [the plan](portals-in-play.md).
-
-- [low] Draw the carried wonder key again: the owner removed it because it got
-  in the way of shots and wants it back later, on a cord at the chest, lit
-  (`rental-key-lit`) while on and dull (`rental-key`) while off, a
-  body-attached placement per seat in `galleryRentals`
-  (`worlds/gallery/building/rentals.puck`); git history holds the rows.
 
 ### Transfers, federation and server
 
@@ -3486,7 +3380,7 @@ Scale at MMO size:
   (`WorldSiloSimulation`) is given one. Operator and grant paths
   (`WorldOperatorAuthority`, `WorldServer.Grants`) still take the gate
   synchronously: marshal every authority operation into the row's mailbox
-  ([engine job system](#engine-job-system)).
+  ([the engine job system](engine-job-system.md#build-order)'s T4).
 - [medium] Hard caps with no admission story:
   `WorldPeerHost.MaximumFederationConnections` (256), and one unbounded mailbox
   per server (`WorldServer.RunOnTickThreadAsync`) with no per-connection
@@ -4005,14 +3899,6 @@ checkpoints.
   then mount and restore such a guest in a gallery root or lab
   ([the runtime contract](../../src/Puck.World.Addons/README.md#durable-guest-state)).
 
-### Delivery, launcher and CI
-
-Owner: delivery lane · high, M1 · Next: [the release](#the-release), the
-checks on the deployed worker below, then the RTX 2060's hosted leg; then the
-silo's cold activation, CI's steady state, the shader cache and the GC-hole
-retirement. Every item, the deployed worker's checks, sign-in, the silo and
-CI included, lives in [the plan](runtime-and-delivery.md#deployment-launcher-and-ci).
-
 ### Provider independence
 
 Owner: delivery lane · medium · Next: player storage identity. Each item is a
@@ -4031,14 +3917,6 @@ provider assumption outside its provider's project.
 - [low] Remote MCP's OIDC options encode Entra's claim shape
   (`RemoteMcpOptions.Validate`): a subject claim name plus a map of required
   exact claims.
-
-### Edit to running, hot reload and boot
-
-Owner: the authoring-loop lanes · high, rapid iteration is the first
-fundamental · Next: [iteration](iteration.md)'s step 5 (narrow validation),
-read through `world.iteration`. Every step and defect of the edit loop, of
-state across an install and of boot lives in
-[the iteration plan](iteration.md#open-work).
 
 ### CLI and lease machinery
 
@@ -4306,14 +4184,6 @@ compared stop by stop with `--attach` on one World for both runs.
 - [medium] The sweep compares no per-tick allocation
   (`SweepSignals.ReadFrames` drops `host.frames`' frame-thread allocated line):
   keep it as a metric with a relative compare in `worlds/debug/sweep.json`.
-
-### The benchmark
-
-Owner: one benchmark lane per stage · high · Next: the route against a remote
-authority (M1's verdict) and a four-seat route (M2's); then the owner's
-windowed watch of `puck benchmark --route gallery-quick --loops 2` on both
-backends, then stages 3 and 4's remainders. The stages and every defect found
-beside them live in [the benchmark plan](benchmark.md).
 
 ### Agent tooling and skills
 
@@ -4739,7 +4609,7 @@ geometry, the holodeck pool and the station shell are each usable alone.
   every hand but your own face down. Make it a table choice on each seated
   player's console: open hands deal the computer seats' cards face up for every
   reader; hidden hands deal them as backs, for a local view as for a remote one,
-  which needs [the per-seat local disclosure](#a-multi-seat-client) and the
+  which needs [the per-seat local disclosure](multi-seat-client.md#beside-the-steps) and the
   disclosure plan's [local screen drawing as its seats](disclosure.md#a-local-screen-draws-as-its-seats).
 - [high] Physical cards on the holodeck: the 52 cards are a pool
   (`cardStationPool`, the station's deck patience and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
@@ -4846,10 +4716,6 @@ developer exhibits; the diagnostics (findings, pins, goto, annotate, the
   `emits`); an emitter face on a body or animated placement declares none
   (`StampEmitterFace`, `PoolShapeFrame`); screens and emitter faces bounce off
   nothing until [illumination](illumination.md)'s area emitters.
-
-### Instrument and dance play
-
-Its work, owner and order are [the instrument and dance plan](instrument-play.md)'s.
 
 ### Dual-stick play and the Moth's motion
 
@@ -5039,14 +4905,6 @@ owns the model.
   definition, while the input skill says a segment's raw bank is never
   labelled: reconcile them.
 
-### Machines as authored logic
-
-Owner: machines lane (gaming-bricks, puck-world, the job-system owner) ·
-ordinary · Next: measure a brick fleet inside a running World, then design
-step-until-change wiring and its pricing. The work lives in
-[the machines plan](machines-and-cartridges.md#machines-as-authored-logic), and
-the Humble Gaming Deck's in [its plan](humble-gaming-deck.md).
-
 ### Lock-on and marks
 
 Owner: play lane · ordinary · Next: the marker drawn in the world.
@@ -5120,11 +4978,6 @@ the owner asked for, then cylindrical.
   atlas from the bake only if a shape defeats projection.
 - Projection kinds beside planar: spherical, cylindrical and, on the owner's
   call, cube.
-
-### In-world editing
-
-Its work is [the editor plan](editor.md)'s, editing on an in-world screen
-included ([that section](editor.md#editing-on-an-in-world-screen)).
 
 ### Media and capture
 

@@ -101,7 +101,7 @@ whether a hidden row exists. The refusal costs a capability: a principal who is
 not the operator cannot add state to a world. Players and guest authors
 extending a shared world, an addon keeping rows of its own, a couch player
 building in their own world and
-[in-world editing](open-items.md#in-world-editing) all need it in a form that
+[in-world editing](editor.md#editing-on-an-in-world-screen) all need it in a form that
 discloses nothing. A review of the write door raised four findings and one
 question about who the operator is; they are answered here because they share
 its cause. The subsequent eight-finding review is answered under

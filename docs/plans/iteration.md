@@ -163,4 +163,4 @@ work remains after an unrelated library edit and an unchanged recompile.
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#bake-proportional-to-change) · [Edit to running](open-items.md#edit-to-running-hot-reload-and-boot)
+[Plans](README.md) · [Open items](open-items.md#bake-proportional-to-change)

@@ -342,4 +342,4 @@ then the bake stages whose arrays no owner claims.
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#engine-job-system)
+[Plans](README.md) · [The CPU frame](open-items.md#the-cpu-frame)
