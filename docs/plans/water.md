@@ -428,7 +428,7 @@ colour that deepens with the length of water each ray crosses.
 
 ## Open lab and measurement work
 
-1. **Visual elements first:** concept pack (`docs/game/art/`) and standard-package materials for snow, rain, water and ice at the visual bar by day and night.
+1. **Visual elements first:** concept pack (`docs/game/art/`, which an agent artist writes, Codex as primary artist) and standard-package materials for snow, rain, water and ice, element by element, each meeting the visual bar in motion by day and night, with every look value authored in the standard. The lab's high peak and waterfall are seen from outside the gallery. Stage 1 fills [gap 5](#open-engine-gaps-before-look-sculpting) and the [eye inside a medium](#eye-inside-a-medium) check where the scene needs them.
 2. **Hydrology loop in the lab:** rebuild the glacier/lake, falls ribbon with wet-rock lane, stone-lined pool and readable glass reservoir chamber in `worlds/debug/labs/`, then connect melt -> fall -> evaporation -> weather.
 3. **Quiet-window GPU check:** measure glass pass GPU timing and register count against `views` (`world.gpu-timing`).
 4. **Deferred:** live-arena stage checkpoint verb (D1) if a second long-arc feature needs snapshot jumps; optional field-driven flow velocity (W2b) and bounded screen-space glass reflections (W4b) gated by captures.

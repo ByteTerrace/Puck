@@ -625,7 +625,7 @@ this map.
   packed copy. A lighting volume shared by content key must follow every
   residency's viewers, which only the demand holds.
 - **Thinning by projected pixels** belongs to the open item on detail that
-  conserves what it replaces, which lands with visibility's V2a. Once thinning
+  conserves what it replaces (a row of [the wave](wave.md#items)). Once thinning
   is gated by projected pixels, where the copies end depends on the view, so
   the stream reach stays derived from the band
   (`WorldPlacementScatter.StreamReach`) rather than written beside it.

@@ -1,6 +1,6 @@
 # Modeling authoring
 
-Compiler lowerings and inspection tools that remove blind manual quaternion, sign-mirroring and absolute-coordinate arithmetic from SDF creation authoring. Every construct lowers to existing canonical shape rows at zero runtime cost and keeps a per-field inverse for `world.save` (or refuses by name). **Status:** language constructs wait for owner review ([open items](open-items.md#awaiting-the-owners-review)); Moth and swallow modeling stays held for a pair session.
+Compiler lowerings and inspection tools that remove blind manual quaternion, sign-mirroring and absolute-coordinate arithmetic from SDF creation authoring. Every construct lowers to existing canonical shape rows at zero runtime cost and keeps a per-field inverse for `world.save` (or refuses by name). **Status:** language constructs wait for owner review ([for the owner](owner.md#decide)); Moth and swallow modeling stays held for a pair session.
 
 **The Moth and the swallow are held (the owner's ruling).** Their remaining
 modeling waits for a pair session with the owner, and no lane models either
@@ -165,4 +165,4 @@ Remaining engine limits outside this memo: moving-blend material coordinates (op
 
 ---
 
-[Plans](README.md) · [Editor](editor.md) · [State and language](state-and-language.md) · [Open items](open-items.md#awaiting-the-owners-review)
+[Plans](README.md) · [Editor](editor.md) · [State and language](state-and-language.md) · [For the owner](owner.md#decide)

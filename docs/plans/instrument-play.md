@@ -89,4 +89,4 @@ without waiting for the bard to finish.
 
 ---
 
-[Plans](README.md) · [Play](play.md) · [Open items](open-items.md#instrument-and-dance-play)
+[Plans](README.md) · [Play](play.md) · [Open items](open-items.md)

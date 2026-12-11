@@ -100,6 +100,16 @@ work remains after an unrelated library edit and an unchanged recompile.
 - Time the windowed C# loop on an idle machine: a `Puck.World.Client` edit to
   ready under 20 s, boot to ready under 6 s; measure cold and warm builds
   serially and read whether `MSBuildCopyContentTransitively` can be off.
+- [medium] An edit to the bake's sources bakes a world again. A change to
+  `SdfMeshPathBake`'s own files moves the bake's code identity, and Ambertide
+  then bakes for three to four minutes from an empty store on the Steam
+  Machine before a match can be read, against the minute the iteration bar
+  asks of the debug world. An edit to `SdfMeshBakeReport`,
+  `SdfWorldResidency` or `SdfWorldTables.ProgramUpload` leaves the store warm.
+  Boot paused and wait for the bake before starting a match: a match that runs
+  during it restarts the bake at every change of the program. Step 3 of
+  [cold bake checks](#3-cold-bake-checks--candidates) moves the take behind the
+  identity's boundary, one part of this.
 - [low] Reload delta follow-ups: the rebuilt document skips the codec's grantee
   check, so `world.load` and `world.reload` accept different documents; and the
   "CAS resolution, first" comment in `WorldDocument.Apply` is false, since a
@@ -157,10 +167,17 @@ work remains after an unrelated library edit and an unchanged recompile.
 - [low] Growing the program region waits for the device to go idle
   ([gpu cost](../../.claude/skills/rendering/SKILL.md#performance-and-cost)).
 - Recheck `WorldCodeWarmer`'s windowed cold-write cost.
+- [high] Specialization and pipeline caching: `SdfShadeKernels` compiles one
+  unit per program identity, cached through `ShaderCompiler` across warm
+  boots; re-read warm-store boot times on the RTX 2060 and check whether
+  `cel+ink` still compiles under two identities. `SdfWorldPipelines.BuildOrder`
+  starts `TableKernels` first, then longest bytecode first; check on Vulkan
+  whether the first frame still waits long for the glass, sky-environment,
+  bloom and display pipelines (it waited 172 s on the RTX 2060 before both).
 - [unconfirmed] A `--no-incremental` Release build once failed
   `SHADERPKG_OUTPUT` with a package directory holding binaries but no
   manifest.
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#bake-proportional-to-change) · [Edit to running](open-items.md#edit-to-running-hot-reload-and-boot)
+[Plans](README.md) · [Open items](open-items.md#bake-proportional-to-change)

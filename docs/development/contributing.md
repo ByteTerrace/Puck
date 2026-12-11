@@ -106,7 +106,7 @@ Every directory a run makes under the temporary directory follows `RunDirectory`
 
 A law takes its directory from `TemporaryDirectory` (`tests/Shared`), never `Path.GetTempPath()` or its relatives: a passing law deletes it, a failing one keeps it, and a deletion failure fails the law, which catches a handle the code under test left open.
 
-On Linux the temporary directory is often tmpfs, whose files are held in memory and counted against the machine's available memory. A mesh store (`--cache-dir`), a bake's logs or any large run output never goes there: the bake's memory budget is read from the available memory ([bake memory](../plans/bake-memory.md)), so every byte written to tmpfs comes out of the room the bake and play share.
+On Linux the temporary directory is often tmpfs, whose files are held in memory and counted against the machine's available memory. A mesh store (`--cache-dir`), a bake's logs or any large run output never goes there: the bake's memory budget is carved from the machine's free memory ([the residency decisions](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice), "Nothing admitted is refused"), so every byte written to tmpfs comes out of the room the bake and play share.
 
 On Windows a long worktree path runs close to `MAX_PATH` (CS2012 names a file a build could not write), so a verb that builds into a directory of its own keeps it short and inside the checkout, as `puck schema --bootstrap` uses `obj/sb`.
 

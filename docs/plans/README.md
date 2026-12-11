@@ -5,8 +5,7 @@ architecture lives under `docs/architecture/`, and settled design choices live
 in [the decision registers](../decisions/README.md).
 
 - **[Open items](open-items.md)** is the queue: hand-off, ranked [Next](open-items.md#next),
-  work [beside the queue](open-items.md#beside-the-queue),
-  [owner decisions](open-items.md#owner-decisions) and
+  work [beside the queue](open-items.md#beside-the-queue) and
   [work packets](open-items.md#work-packets).
 - **[The current wave](wave.md)** holds the active wave's goals and machine
   assignments.
@@ -44,7 +43,7 @@ Decisions: [state and language](../decisions/state-and-language.md).
 
 - [State and language](state-and-language.md): ceilings as prices, modules
   and the forcing world, records and pools, tests as worlds, the authoring
-  consensus and the state review.
+  consensus, ergonomic is optimal and the state review.
 - [A body's state behind one write door](body-state-door.md): versioned body
   continuation sections and followers (step D5).
 - [Disclosure](disclosure.md): a local screen drawing as its seats, the
@@ -52,7 +51,10 @@ Decisions: [state and language](../decisions/state-and-language.md).
   (D4–D7), the harness's remaining principals, the red team and the
   presentation side; its
   [withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) closes what
-  a revoked viewer was already shown.
+  a revoked viewer was already shown, and
+  [frame provenance](disclosure/frame-provenance.md) defers drawing one
+  stream's scene for another session, by the owner's ruling, and holds how
+  sharing returns.
 
 ## Worlds, federation and play
 
@@ -73,11 +75,13 @@ Architecture: [worlds](../architecture/worlds.md).
   recall and release, lifetime, role drivers and the debug-world trip
   (steps 6 to 10), and the model that checks them.
 - [Cross-world interaction](cross-world.md): articulated bodies across a
-  seam, crossing pre-start, addressed actions, orbits and celestial worlds,
-  stars and simulation that follows attention.
-- [The valley, the moons and the flight between](valley-and-moons.md): one
-  real moon as its own package, exact frames, merged adjacency, atmosphere and
-  flight, and the round trip at the frame bar.
+  seam, crossing pre-start, addressed actions, the mouse hole into the
+  side-on world, orbits and celestial worlds, stars and simulation that
+  follows attention.
+- [The valley, the moons and the flight between](valley-and-moons.md): the
+  bar a rebuilt valley meets, one real moon as its own package, exact frames,
+  merged adjacency, atmosphere and flight, and the round trip at the frame
+  bar.
 - [Portals in play](portals-in-play.md): player-placed, moving, ray-followed
   and cross-world lease-backed portals, and the static portals' panels and way
   home; [the evidence page](portals-in-play/evidence.md)
@@ -87,12 +91,14 @@ Architecture: [worlds](../architecture/worlds.md).
 - [Play](play.md): remaining reference-game engineering, cross-authority party
   finder and MCP adapter.
 - [The toybox](toybox.md): stairs, rental stalls, the cartridge library, the
-  flaw puzzle, the central tree and climbing.
+  flaw puzzle, the wonder key, the central tree and climbing.
 - [Instrument and dance play](instrument-play.md): beat-judged bard play and
   dance combat; [pose clips, body parts and reach](instrument-play/pose-clips.md)
   is the design of its engine gaps.
-- [The benchmark](benchmark.md): live routes, `--remote` and four-seat routes,
-  and diegetic gallery walkthroughs.
+- [The benchmark](benchmark.md): the route benchmark's remaining stages
+  (windowed command, routes in the document, results panel, motion samples,
+  exhibits route, displayed time, artifacts in motion, the fold) and the
+  defects found beside them; the remote and four-seat routes gate stage 4.
 
 ## Rendering, residency and memory
 
@@ -105,12 +111,14 @@ Decisions: [rendering](../decisions/rendering.md),
   visibility observations; [the temporal stability study](rendering/temporal-study.md)
   compares how three open WebGPU projects keep a probe-lit, jittered image
   stable.
-- [The GPU frame's budget](frame-budget.md): per-pixel pipeline redesign on
-  the RTX 4070 (views chain, reconstruction, tile lights, nested views).
+- [The GPU frame's budget](frame-budget.md): the per-pixel pipeline on the
+  RTX 4070: the views chain, still tiles at quarter rate, the rate survey,
+  light walks, probe caches and what is left of the frame's architecture.
 - [The system map](system-map.md): where two CPU-side systems answer the same
   question (what changed, what is near, what a surface is, what work costs,
   whether something is settled), each judged from the code, with the merges
-  and fixes in order.
+  and fixes in order; [engine duplicates](system-map/engine-duplicates.md)
+  does the same outside the GPU, the world and rendering.
 - [Presentation residency](residency.md): one delivered scene a device for
   every seat, window and sky that may read it, the invariants and the doors
   that enforce them, one draw decision for replacement and refusal, and the
@@ -127,8 +135,9 @@ Decisions: [rendering](../decisions/rendering.md),
   the contour's lists and chunks, the audit's tasks, slots as regions).
 - [Visibility and submission](visibility.md): retained instances, incremental
   updates and shared multi-view work.
-- [Virtual geometry](virtual-geometry.md): LOD selection (including glass),
-  member boxes and demand-baked fine tiers.
+- [Virtual geometry](virtual-geometry.md): one error budget along one chain of
+  rungs, member boxes, occlusion-aware rate floors, proxies and parents,
+  cascade clusters and glass levels.
 - [Arrival work proportional to change](arrival-proportional.md): stable draw
   rows, top-level trace scene and incremental hand-over.
 - [Field programs](field-programs.md): generated SDF readers from one op
@@ -138,8 +147,10 @@ Decisions: [rendering](../decisions/rendering.md),
   [the op catalogue](field-programs/research-ops.md),
   [the graph](field-programs/research-graph.md) and
   [elsewhere](field-programs/research-elsewhere.md).
-- [Illumination](illumination.md): atomic relight publication, direct light at
-  scale, face lights at night, AO and GPU probe trace gaps;
+- [Illumination](illumination.md): a display's light in the volume, the
+  direct light remainder, lighting proportional to change, bitmask AO, lights,
+  screens and area emitters, cel shading and what the GPU probe trace still
+  owes;
   [the settle-time record](illumination/research-settle-time.md) measures how
   long lighting takes to settle.
 - [Probe lighting](probe-lighting.md): what the probe volume's rebuilt
@@ -186,7 +197,7 @@ Decisions: [runtime and delivery](../decisions/runtime-and-delivery.md),
   channel and its mesh cache sets, deployment, the launcher and CI, the ROM
   ledger, compiled worlds, the presentation view and release rollback.
 - [Machines and cartridges](machines-and-cartridges.md): hosted machines under
-  screens and authored cartridges.
+  screens, authored cartridges, and machines as authored logic.
 - [Humble Gaming Deck](humble-gaming-deck.md): NES/Famicom core, shared-layer
   needs and accuracy target.
 

@@ -283,7 +283,7 @@ the check.
 - [high] **The frame bar with four views.** No route reads the 4070's own
   bar, 60 FPS at 2560 by 1440 with four panes on the quality table's nested
   rows (split screen is a mode of that device, the lead's decision).
-  [The benchmark](open-items.md#the-benchmark), which the measure lane owns,
+  [The benchmark](benchmark.md), which the measure lane owns,
   needs a four-seat route against a remote authority.
 - [high] **Per-viewport screen destinations.** One image per screen index
   cannot show different destinations to split-screen viewers
