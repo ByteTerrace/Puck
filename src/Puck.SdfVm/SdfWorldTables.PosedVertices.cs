@@ -125,7 +125,7 @@ public sealed partial class SdfWorldTables {
     private void NotePoseSlotMoves() {
         if (m_posedRows.Count == 0) { return; }
         if (m_seedDynamicHistory || m_overlaysChanged) {
-            m_posedRows.TouchSlotted(cause: SdfPoseCauses.Slots);
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Slots, rows: SdfPosedRowKind.Slotted);
             return;
         }
         foreach (var row in m_posedRows.Rows) {
@@ -159,7 +159,7 @@ public sealed partial class SdfWorldTables {
         flow[3] = BitConverter.SingleToUInt32Bits(value: lanes.Z);
         flow[4] = BitConverter.SingleToUInt32Bits(value: lanes.W);
         if (!flow.SequenceEqual(other: m_poseFlowWords) || (m_programRevision != m_poseProgramRevision)) {
-            m_posedRows.TouchBent(cause: SdfPoseCauses.Flow);
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Flow, rows: SdfPosedRowKind.Bent);
             flow.CopyTo(destination: m_poseFlowWords);
             m_poseProgramRevision = m_programRevision;
         }
@@ -181,7 +181,7 @@ public sealed partial class SdfWorldTables {
             setWords[row + 3] = ((uint)set * m_posedVertices);
         }
         if ((sets == m_poseSets) && !setWords.SequenceEqual(other: m_poseSetWords.AsSpan(start: 0, length: Math.Min(val1: setWordCount, val2: m_poseSetWords.Length)))) {
-            m_posedRows.TouchSlotted(cause: SdfPoseCauses.Slots);
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Slots, rows: SdfPosedRowKind.Slotted);
         }
         ArrayCapacity.EnsureLength(ref m_poseSetWords, setWordCount);
         setWords.CopyTo(destination: m_poseSetWords);

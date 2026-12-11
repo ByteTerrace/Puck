@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 
@@ -24,6 +25,16 @@ public enum SdfPoseCauses {
     Flow = 16,
     /// <summary>A buffer the kernel reads was replaced: the mesh store's, or the pose kernel's pipeline.</summary>
     Buffers = 32,
+}
+
+/// <summary>Which posed rows a move reaches (<see cref="SdfMeshPosedRows.TouchAll"/>).</summary>
+public enum SdfPosedRowKind {
+    /// <summary>Every posed row.</summary>
+    Every = 0,
+    /// <summary>The rows that read a transform slot: a skin, or a draw riding its frame slot.</summary>
+    Slotted = 1,
+    /// <summary>The bent rows, whose lean reads the flow.</summary>
+    Bent = 2,
 }
 
 /// <summary>
@@ -53,11 +64,11 @@ public sealed class SdfMeshPosedRows {
 
     private readonly ulong[][] m_held;
     private readonly List<int> m_live = [];
-    private readonly List<int> m_dirty = [];
+    private readonly MarkedIndexSet m_owed = new();
     private readonly List<int> m_stale = [];
     private GpuRangeAllocator m_places = new(size: (ulong)MostPlaces);
     // Each row's live index plus one (zero for a row not posed), its place, the places its run takes (one for a bent row),
-    // whether it bends, the slots it reads, its revision and whether its pose table word is owed.
+    // whether it bends, the slots it reads and its revision; and the rows whose pose table word is owed.
     private int[] m_liveIndex = [];
     private uint[] m_place = [];
     private int[] m_count = [];
@@ -65,7 +76,6 @@ public sealed class SdfMeshPosedRows {
     private int[] m_firstSlot = [];
     private int[] m_slotCount = [];
     private ulong[] m_revision = [];
-    private bool[] m_owed = [];
     private ulong m_serial;
     private long m_vertices;
     private long m_jobs;
@@ -94,7 +104,7 @@ public sealed class SdfMeshPosedRows {
     /// <summary>Gets the latest revision given to any row.</summary>
     public ulong Serial => m_serial;
     /// <summary>Gets the rows whose pose table word changed since <see cref="ClearOwed"/>.</summary>
-    public ReadOnlySpan<int> OwedWords => CollectionsMarshal.AsSpan(list: m_dirty);
+    public ReadOnlySpan<int> OwedWords => m_owed.Members;
     /// <summary>Gets the rows the latest <see cref="PlanJobs"/> posed.</summary>
     public int LatestRows { get; private set; }
     /// <summary>Gets the jobs the latest <see cref="PlanJobs"/> wrote.</summary>
@@ -180,23 +190,19 @@ public sealed class SdfMeshPosedRows {
         m_revision[row] = ++m_serial;
         m_causes |= cause;
     }
-    /// <summary>Gives every posed row a new revision.</summary>
+    /// <summary>Gives a new revision to every posed row of a kind: every row, the rows that read a transform slot, or the
+    /// bent rows.</summary>
     /// <param name="cause">What moved.</param>
-    public void TouchAll(SdfPoseCauses cause) {
-        foreach (var row in m_live) { Touch(row: row, cause: cause); }
-    }
-    /// <summary>Gives every posed row that reads a transform slot a new revision.</summary>
-    /// <param name="cause">What moved.</param>
-    public void TouchSlotted(SdfPoseCauses cause) {
+    /// <param name="rows">The rows the move reaches.</param>
+    public void TouchAll(SdfPoseCauses cause, SdfPosedRowKind rows = SdfPosedRowKind.Every) {
         foreach (var row in m_live) {
-            if (m_slotCount[row] > 0) { Touch(row: row, cause: cause); }
-        }
-    }
-    /// <summary>Gives every bent row a new revision.</summary>
-    /// <param name="cause">What moved.</param>
-    public void TouchBent(SdfPoseCauses cause) {
-        foreach (var row in m_live) {
-            if (m_bent[row]) { Touch(row: row, cause: cause); }
+            var reached = rows switch {
+                SdfPosedRowKind.Slotted => (m_slotCount[row] > 0),
+                SdfPosedRowKind.Bent => m_bent[row],
+                _ => true,
+            };
+
+            if (reached) { Touch(row: row, cause: cause); }
         }
     }
     /// <summary>Returns what moved rows since the previous call, and forgets it.</summary>
@@ -215,10 +221,7 @@ public sealed class SdfMeshPosedRows {
         LatestWhole = false;
     }
     /// <summary>Forgets which pose table words are owed, once the owner wrote them.</summary>
-    public void ClearOwed() {
-        foreach (var row in m_dirty) { m_owed[row] = false; }
-        m_dirty.Clear();
-    }
+    public void ClearOwed() => m_owed.Clear();
 
     /// <summary>Lays every place again in row order once the runs' span passes twice the posed vertices (giving every row a
     /// new revision and owing its word), and grows the stride to hold the span by an eighth.</summary>
@@ -322,11 +325,7 @@ public sealed class SdfMeshPosedRows {
         m_vertices -= m_count[row];
         m_jobs -= JobsOf(count: m_count[row], bent: m_bent[row]);
     }
-    private void Owe(int row) {
-        if (m_owed[row]) { return; }
-        m_owed[row] = true;
-        m_dirty.Add(item: row);
-    }
+    private void Owe(int row) => _ = m_owed.Add(index: row);
     private void Reserve(int row) {
         if (row < m_liveIndex.Length) { return; }
         var length = Math.Max(val1: (row + 1), val2: (2 * m_liveIndex.Length));
@@ -338,6 +337,5 @@ public sealed class SdfMeshPosedRows {
         Array.Resize(array: ref m_firstSlot, newSize: length);
         Array.Resize(array: ref m_slotCount, newSize: length);
         Array.Resize(array: ref m_revision, newSize: length);
-        Array.Resize(array: ref m_owed, newSize: length);
     }
 }
