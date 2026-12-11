@@ -126,15 +126,13 @@ public sealed partial class SdfMeshPathBake {
     // frames in a row, when it waits for the gate. So the frame waits behind a worker's hold at most one frame in
     // MostDeferred + 1 for each such step, and the step is never put off for good.
     private bool EnterGateOrDefer(SdfMeshBakeReport.Gate site, ref int deferred, out GateScope scope) {
-        if (m_gate.TryEnter()) {
+        if (TryEnterGateNow(scope: out scope, site: site)) {
             deferred = 0;
-            scope = new GateScope(owner: this, site: site, waited: 0L);
             return true;
         }
         if (deferred < MostDeferred) {
             deferred++;
             m_accounts.FrameGateDeferred();
-            scope = default;
             return false;
         }
         deferred = 0;

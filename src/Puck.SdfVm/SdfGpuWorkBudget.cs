@@ -1030,35 +1030,28 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     // The one write that moves the GPU credit by a charge: under the gate. A charge that is not a number changes
     // nothing, and the debt stops at its floor. Answers the seconds the credit actually fell by (negative for a refund).
     private double Charge(double seconds) {
-        if (double.IsNaN(d: seconds)) {
-            m_floored++;
+        var debited = Debit(credit: ref m_credit, floored: out var floored, seconds: seconds);
 
-            return 0.0;
-        }
-
-        var before = m_credit;
-
-        m_credit -= seconds;
-        if (m_credit < -MostDebtSeconds) {
-            m_credit = Math.Min(val1: before, val2: -MostDebtSeconds);
-            m_floored++;
-        }
-
-        var debited = (before - m_credit);
-
+        if (floored) { m_floored++; }
         m_charged += debited;
         return debited;
     }
-    // The one write that moves the owed credit by a charge, under the gate, as Charge moves the GPU credit: a charge that
-    // is not a number changes nothing, and the debt stops at MostDebtSeconds. Answers the seconds it fell by.
-    private double ChargeOwed(double seconds) {
-        if (double.IsNaN(d: seconds)) { return 0.0; }
+    // The one write that moves the owed credit by a charge, under the gate, as Charge moves the GPU credit.
+    private double ChargeOwed(double seconds) => Debit(credit: ref m_owedCredit, floored: out _, seconds: seconds);
+    // Debits a credit by a charge, under the gate: a charge that is not a number changes nothing, and the debt stops at
+    // MostDebtSeconds (`floored` for either). Answers the seconds the credit actually fell by (negative for a refund).
+    private static double Debit(ref double credit, double seconds, out bool floored) {
+        floored = double.IsNaN(d: seconds);
+        if (floored) { return 0.0; }
 
-        var before = m_owedCredit;
+        var before = credit;
 
-        m_owedCredit -= seconds;
-        if (m_owedCredit < -MostDebtSeconds) { m_owedCredit = Math.Min(val1: before, val2: -MostDebtSeconds); }
-        return (before - m_owedCredit);
+        credit -= seconds;
+        if (credit < -MostDebtSeconds) {
+            credit = Math.Min(val1: before, val2: -MostDebtSeconds);
+            floored = true;
+        }
+        return (before - credit);
     }
 
     // A frame's reading awaiting judgement: its span on the queue's clock, its own GPU time and period, all in seconds,
