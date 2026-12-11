@@ -688,37 +688,20 @@ public static partial class WorldDefinitionValidator {
         var creations = definition.Creations;
         var text = definition.Text;
         var fontNames = DeclaredNames(rows: text?.Fonts, name: static font => font.Name);
-        // A prototype's rows are judged without the placements: a paint reading an instance's state binds where a
-        // placement shows the prototype at an instance (ValidatePlacementInstance), so none binds here.
-        var instances = NoInstances;
 
         if (rows is null) {
             var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
 
             for (var index = 0; (index < creations.Count); index++) {
-                ValidateCreationRow(creation: creations[index], definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: ids, instances: instances);
+                ValidateCreationRow(creation: creations[index], definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: ids);
             }
 
-            // Every distinct text paint takes one of the renderer's surface text slots, and one reading an instance's
-            // state one an instance showing its prototype (WorldPresentationManifest).
-            var textPaints = new HashSet<(Puck.World.Authoring.PalettePaintDocument Paint, int Instance)>();
+            // Every distinct text paint takes one of the renderer's surface text slots (WorldPresentationManifest); one
+            // reading an instance's state is counted where its instances are (ValidateInstanceTextSlots).
+            var slots = TextSlots(creations: creations, instances: NoInstances);
 
-            foreach (var creation in creations) {
-                var showing = ((creation?.Id.Value is { } shownId) && instances.TryGetValue(key: shownId, value: out var held)) ? held : [];
-
-                foreach (var entry in (creation?.Document?.Palette ?? [])) {
-                    foreach (var paint in (entry?.Paints ?? [])) {
-                        AddTextSlots(paint: paint, showing: showing, slots: textPaints);
-                    }
-                }
-                foreach (var entry in (creation?.Document?.PaletteAttach ?? [])) {
-                    foreach (var paint in (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? []))) {
-                        AddTextSlots(paint: paint, showing: showing, slots: textPaints);
-                    }
-                }
-            }
-            if (textPaints.Count > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
-                errors.Add(item: $"prototypes author {textPaints.Count} distinct text paint readings, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
+            if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
+                errors.Add(item: $"prototypes author {slots} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
             }
             return;
         }
@@ -734,7 +717,7 @@ public static partial class WorldDefinitionValidator {
             var others = new HashSet<string>(comparer: StringComparer.Ordinal);
 
             if ((creations[index]?.Id.Value is { } id) && (counts.GetValueOrDefault(key: id) > 1)) { _ = others.Add(item: id); }
-            ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: others, instances: instances);
+            ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: others);
         }
     }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
@@ -745,9 +728,18 @@ public static partial class WorldDefinitionValidator {
         var instances = WorldPlacementInstances.InstancesShowing(placements: definition.Placements);
 
         if (instances.Count == 0) { return; }
+        var slots = TextSlots(creations: definition.Creations, instances: instances);
+
+        if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
+            errors.Add(item: $"placements read {slots} surface texts from their prototypes' text paints at their instances, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
+        }
+    }
+    // The surface text slots the creations' text paints take, each paint reading an instance's state once for each of
+    // `instances` showing its prototype.
+    private static int TextSlots(IReadOnlyList<WorldPrototype> creations, IReadOnlyDictionary<string, int[]> instances) {
         var textPaints = new HashSet<(Puck.World.Authoring.PalettePaintDocument Paint, int Instance)>();
 
-        foreach (var creation in definition.Creations) {
+        foreach (var creation in creations) {
             var showing = ((creation?.Id.Value is { } shownId) && instances.TryGetValue(key: shownId, value: out var held)) ? held : [];
 
             foreach (var entry in (creation?.Document?.Palette ?? [])) {
@@ -761,9 +753,8 @@ public static partial class WorldDefinitionValidator {
                 }
             }
         }
-        if (textPaints.Count > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
-            errors.Add(item: $"placements read {textPaints.Count} surface texts from their prototypes' text paints at their instances, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
-        }
+
+        return textPaints.Count;
     }
     private static readonly IReadOnlyDictionary<string, int[]> NoInstances = new Dictionary<string, int[]>(comparer: StringComparer.Ordinal);
     // The surface text slots a paint takes: none for a paint without text, one an instance showing its prototype for a
@@ -887,7 +878,7 @@ public static partial class WorldDefinitionValidator {
 
     // One creation row: its id, the document's own schema and invariants through CreationCanonicalizer (the one
     // pipeline), the hash pin, the facets that reach outside the creation, and its inline mesh.
-    private static void ValidateCreationRow(WorldDefinition definition, WorldPrototype? creation, int index, HashSet<string> seen, HashSet<string> fontNames, bool hasTextCatalog, List<string> errors, IReadOnlyDictionary<string, int[]> instances) {
+    private static void ValidateCreationRow(WorldDefinition definition, WorldPrototype? creation, int index, HashSet<string> seen, HashSet<string> fontNames, bool hasTextCatalog, List<string> errors) {
         var path = CreationRowPath(index);
 
         if (creation is null) {
@@ -1002,7 +993,9 @@ public static partial class WorldDefinitionValidator {
                 }
             }
 
-            var showing = (instances.TryGetValue(key: creation.Id.Value, value: out var held) ? held : []);
+            // A prototype is judged without the placements: a paint reading an instance's state binds where a placement
+            // shows it at an instance (ValidatePlacementInstance), so none binds here.
+            int[] showing = [];
 
             // A text paint draws through this world's fonts and reads this world's state, and every paint's colour binds
             // against this world as a slot's does.

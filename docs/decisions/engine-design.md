@@ -916,6 +916,71 @@ they read no recorded file and write no register. The retired ratchet
 grandfathered uncovered public members, so whole-public-surface completeness
 requires that remaining API to be classified in authored declarations first.
 
+## A repeated place is instanced, not stamped
+
+A place a world stands many times (a room of game stations, each a table
+with its chooser, consoles, every game's board and every token) is one
+definition the document carries once and the world stands once an instance.
+Stamping it once a place in source made the document grow with the room: twelve
+stations of eighteen games compiled to 42 MB, 84M of compile work and a printed
+source past the parser's limit, nearly all of it station copies differing only
+in which station's rows they read.
+
+**Placements.** A placement carrying `instances` (each a frame: a position, a
+yaw and a parent) is an instanced row, and a row whose id spells the instance
+token `$instance` and whose parent or attach placement names an instanced row
+or another such member is one of its members (`WorldPlacementInstances`). The
+document holds them once. `WorldPlacementInstances.Expand` is the one door from
+that form to the rows every reader meets: it runs as a document is constructed
+from its members (a load, a compile's validation, a boot), and writes one row an
+instance, in which every `$instance` any member spells (its id, its parent, a
+response's row or key, a board's topology, an inhabit's keys, a deal's rows)
+reads as the instance's ordinal, the instanced row stands at the instance's
+frame, and `instance` records the ordinal. Past that door a station's rows are
+ordinary rows, so the authority, delivery, disclosure, picks, colliders, the
+stamp pool and the deal sweep (whose children keep their template's instance)
+see exactly the rows a stamped source wrote. A member the door cannot place is
+left as written, and validation refuses it by name, as it refuses an instanced
+row a mutation adds after the load.
+
+**Prototypes.** A prototype is never copied per instance. A paint's colour or
+ink cell, or a text paint's template, may spell `$instance` (a whole key,
+`state.gameStationGame.$instance`, or a family member's index at the end of a
+row name, `state.goStoneCodeOf$instance.17`), and reads the instance of the
+placement wearing it. Only a still placement (the static program's rows,
+`WorldPlacementStamp.IsStatic`) may show such a prototype, and only one standing
+for an instance; validation binds each such paint at every instance that shows
+it, in the placements partition, so the prototypes partition reads no
+placement. Presentation resolves the token in one place, the static program's
+palette (`WorldPlacementStamper.InstanceOf`, a palette per prototype and
+instance, `WorldStaticPalettes`), with the presentation manifest registering
+each instance's cells and surface text (`WorldSurfaceText`, a slot per text
+paint and instance). Each instance's palette is registered as one block in the
+prototype's slot order, as a tinted copy's is, which is the form a mesh
+instance's palette offset (`SdfMeshInstance`) draws one geometry through; a
+rigid static template, which has one palette, refuses an instance-reading
+prototype.
+
+**The invariant: an instance reads, draws and discloses only its own
+instance's state.** For placements the expansion is the one door, and it
+leaves nothing to resolve after it: a hidden hand's rack, a hidden rank's face
+and every response it disclosed per reader before are concrete rows disclosed
+exactly as a stamped row was (`WorldStateDisclosure`,
+`WorldPlacementResponse.Disclosed`). For prototypes the door is
+`WorldPlacementInstances.Resolve` at the wearing row's `instance`, reached only
+through the static palette and the manifest, and every cell it names is read
+through the reader's state mirror, which holds only what the reader's
+disclosure gives it. An authored `instance` that names another station's
+ordinal reads that station's cells as any authored binding would, and still
+only those the reader may read.
+
+Options weighed. A key beside `$body` resolved per wearing placement alone
+would have shrunk the prototypes but left every station's eleven thousand
+placement rows in the document; expanding at compile time would have kept the
+document's size; and a placement family every reader understood natively
+would have touched every reader of a placement for no runtime gain, since a
+room's rows cost the same once expanded.
+
 ## Verification must match the claim
 
 Validate physical limits and report useful failures rather than silently

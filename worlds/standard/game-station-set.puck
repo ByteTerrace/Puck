@@ -16,8 +16,12 @@
 //                                    Spider's 104 cards), whose bodies are reserved beside the rest for that many
 //   kits                             the shared parts it stands on (card-station.puck's `cardStationKit`), each expanded
 //                                    once a world however many of its games list it
-//   paints(station, index)           its paints on the board panels of station `index`'s table (squares, score lines)
-//   world(stations, row, game, options)  what the world holds for it: its placements, prototypes, state and searches
+//   paints(station, index)           its paints on the board panels of the stations' table (squares, score lines),
+//                                    asked once with `gameStationTemplate` and `gameStationInstance`, so they read the
+//                                    rows of whichever station wears the table
+//   world(stations, row, game, options)  what the world holds for it: its placements and prototypes, written once against
+//                                    `gameStationTemplate` and `gameStationInstance` for every station to stand
+//                                    (game-station.puck), and its state and searches over `stations`
 //   rules(stations, row, game, options)  its rules that run before the stations' own (its rules of play)
 //   play(stations, row, game, options)   its rules that run after the stations' own, which read the chairs' presses
 //   commands(stations)               its console commands over every station
