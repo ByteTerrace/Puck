@@ -320,7 +320,7 @@ void CSMain(uint3 group : SV_GroupID, uint3 groupLocal : SV_GroupThreadID, uint 
         // The visible draw names a record only through the hit door; a body takes part only with the bodies option.
         if (proximity && (sdfVisibilityKind(visibility.identity) == SDF_VISIBILITY_KIND_MESH) &&
             sdfMeshResolveHit(sdfVisibilitySource(visibility.identity), sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord], hit)) {
-            uint selection = sdfMeshRecordWord(hit.record + SDF_MESH_SELECTION_WORD + 3u);
+            uint selection = sdfMeshRecordWord(hit.record + SDF_MESH_SELECTION_FLAGS_WORD);
             int slot = asint(sdfMeshRecordWord(hit.record + SDF_MESH_FRAME_SLOT_WORD));
             float3 fade = passGroup.stampFade;
             bool seated = ((fade.y > 0.0) && (slot >= int(fade.x)) && (slot < int(fade.x + fade.y)));

@@ -26,7 +26,7 @@ uint4 sdfMeshWords4(uint word) {
 }
 
 // A mesh's compact vertices, the one decoder of SdfMeshVertexGrid's layout. A vertex section (a record's
-// SDF_MESH_VERTEX_WORD, a probe geometry's vertex word) opens with its grid's 3x4 transform, the half extent on the
+// SDF_MESH_ENTRY_VERTEX_WORD, a probe geometry's vertex word) opens with its grid's 3x4 transform, the half extent on the
 // diagonal and the centre in the fourth column, then SDF_MESH_VERTEX_WORDS words a vertex: the x and y codes' signed
 // high halves, the z code's beside the three codes' fine bits, then the normal's octahedral word.
 // The object position of vertex `vertex` of the section at `section`.

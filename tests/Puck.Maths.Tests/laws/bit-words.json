@@ -76,6 +76,7 @@
       { "Type": "Puck.Maths.BitWords", "Name": "AndNot" },
       { "Type": "Puck.Maths.BitWords", "Name": "Xor" },
       { "Type": "Puck.Maths.BitWords", "Name": "Intersects" },
+      { "Type": "Puck.Maths.BitWords", "Name": "DifferenceMask" },
       { "Type": "Puck.Maths.BitSpan", "Name": ".ctor" },
       { "Type": "Puck.Maths.BitSpan", "Name": "Words" },
       { "Type": "Puck.Maths.BitSpan", "Name": "Capacity" },
@@ -96,8 +97,8 @@
       {
         "Kind": "Classical",
         "Flavor": "None",
-        "Subject": "And, Or, AndNot and Xor over seeded spans of zero to eleven words at three densities, into a separate destination and in place over the left and over the right operand (a right operand one word longer, whose last word must stay untouched), the same combinations through a BitSpan, Intersects both ways, the BitSpan's capacity, count, members, next member, add, remove, overlap and clear, and the refusal of an operand shorter than the destination.",
-        "Against": "A bit-by-bit combination of the raw words by shift and mask, which calls no BitWords member: each result bit is the boolean operation of the two operand bits, overlap is any position set in both, and the members are the ascending set positions.",
+        "Subject": "And, Or, AndNot and Xor over seeded spans of zero to eleven words at three densities, into a separate destination and in place over the left and over the right operand (a right operand one word longer, whose last word must stay untouched), the same combinations through a BitSpan, Intersects both ways, DifferenceMask over every prefix of the left operand read as 32-bit words (both sides of the eight- and four-word vector widths) against the right, the BitSpan's capacity, count, members, next member, add, remove, overlap and clear, and the refusal of an operand shorter than the destination.",
+        "Against": "A bit-by-bit combination of the raw words by shift and mask, which calls no BitWords member: each result bit is the boolean operation of the two operand bits, overlap is any position set in both, the difference mask is set at each 32-bit word whose two values differ by an index comparison, and the members are the ascending set positions.",
         "Shared": "",
         "Citation": "",
         "Absolute": ""

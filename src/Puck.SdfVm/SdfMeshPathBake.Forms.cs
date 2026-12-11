@@ -183,9 +183,9 @@ public sealed partial class SdfMeshPathBake {
                 for (var at = m_groups.FirstOf(dynamic: true, key: slot); at >= 0; at = m_groups.NextOf(at)) {
                     var group = m_groups[at];
                     if (group.Retired || group.Shown is not { } mesh) { continue; }
-                    var rows = dresser.RowsFor(group, mesh);
-                    if (rows.Count > 0) {
-                        m_exchangeReleases.Add(new(mesh, rows, GivesFloor: false));
+                    var entries = dresser.EntriesFor(group, mesh);
+                    if (entries.Count > 0) {
+                        m_exchangeReleases.Add(new(mesh, entries, GivesFloor: false));
                     }
                 }
             }

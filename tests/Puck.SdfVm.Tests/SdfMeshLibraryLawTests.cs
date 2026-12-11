@@ -210,7 +210,8 @@ public sealed class SdfMeshLibraryLawTests {
         var draw = Assert.Single(collection: dressed.DressedDraws());
 
         Assert.Equal(expected: 7, actual: draw.FrameSlot);
-        Assert.Equal(expected: [0u, 1u, 1u], actual: draw.Mesh.TriangleMaterials.ToArray());
+        // The take keeps the held mesh's ids, which the draw's material offset carries onto the group's.
+        Assert.Equal(expected: [0u, 1u, 1u], actual: draw.Mesh.TriangleMaterials.ToArray().Select(selector: id => unchecked((uint)(id + draw.Material))).ToArray());
     }
     [Fact]
     public void APooledGroupKeysEveryShapesPlaceTurnBlendAndSizeAndSharesWhereverItStands() {

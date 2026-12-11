@@ -248,7 +248,7 @@ public sealed partial class SdfWorldTables {
     public SdfViewExposures? ViewExposures { get; set; }
     /// <summary>Gets what every pass block of the latest packed frame takes from the tables: the bound screens, the
     /// instance-mask width, the mesh draws (the bound of the mesh hit door, zero on a frame <see cref="ForceHitBound"/>
-    /// armed), the debug view mode, the views' exposures, the field views, the lights the residency shades
+    /// armed), the look entries (the bound of every look-entry word read), the debug view mode, the views' exposures, the field views, the lights the residency shades
     /// (<see cref="Lights"/>) and the vertices a pose set holds (<see cref="PosedVertices"/>).</summary>
     public SdfPassValues PassValues => new(
         DebugMode: DebugMode,
@@ -259,6 +259,7 @@ public sealed partial class SdfWorldTables {
         InstanceMaskWordCount: InstanceMaskWordCount,
         Lights: m_shadedLights,
         MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),
+        MeshEntries: ((uint)Math.Min(val1: m_stagedEntryCount, val2: m_entryCapacity)),
         PosedVertices: m_posedVertices,
         ScreenCount: BoundScreenCount(),
         ShadeDefaultFirst: m_shadeDefaultFirst,

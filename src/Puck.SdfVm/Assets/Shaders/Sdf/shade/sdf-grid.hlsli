@@ -103,7 +103,7 @@ bool sdfGridMoves(SdfVisibility visibility) {
         return false;
     }
 
-    return ((sdfMeshRecordWord((((sdfVisibilitySource(visibility.identity) * SDF_MESH_DRAW_WORDS) + SDF_MESH_SELECTION_WORD) + 3u)) & SDF_MESH_DYNAMIC_FLAG) != 0u);
+    return ((sdfMeshRecordWord(((sdfVisibilitySource(visibility.identity) * SDF_MESH_DRAW_WORDS) + SDF_MESH_SELECTION_FLAGS_WORD)) & SDF_MESH_DYNAMIC_FLAG) != 0u);
 }
 
 // Whether the view draws a grid, a cursor or a mark: uniform across a dispatch.

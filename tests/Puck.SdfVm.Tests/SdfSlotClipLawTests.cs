@@ -81,12 +81,14 @@ public sealed class SdfSlotClipLawTests {
         var layout = SdfMeshRegion.Plan(draws: first, meshes: placements);
         var words = new uint[layout.Words];
 
-        SdfMeshRegion.Write(destination: words, generations: Enumerable.Repeat(1u, first.Count).ToArray(), draws: first, layout: layout, meshes: placements);
+        SdfMeshRegion.Write(destination: words, entries: new uint[(first.Count * SdfMeshRecord.EntryWords)], generations: Enumerable.Repeat(1u, first.Count).ToArray(), draws: first, layout: layout, meshes: placements);
 
         var original = words.AsSpan(length: SdfMeshRecord.DrawWords, start: SdfMeshRecord.DrawWords);
         var copy = words.AsSpan(length: SdfMeshRecord.DrawWords, start: (2 * SdfMeshRecord.DrawWords));
 
-        Assert.True(condition: copy[..16].SequenceEqual(other: original[..16]));
+        // The copy holds its source's pose and material; the entry each names is its own index, every other word of the
+        // carry and the clip its own.
+        Assert.True(condition: copy[..SdfMeshRecord.EntryWord].SequenceEqual(other: original[..SdfMeshRecord.EntryWord]));
         Assert.False(condition: copy.Slice(length: 8, start: SdfMeshRecord.CarryRotationWord).SequenceEqual(other: original.Slice(length: 8, start: SdfMeshRecord.CarryRotationWord)));
     }
     [Fact]
@@ -101,7 +103,7 @@ public sealed class SdfSlotClipLawTests {
         var layout = SdfMeshRegion.Plan(draws: [draw], meshes: placements);
         var words = new uint[layout.Words];
 
-        SdfMeshRegion.Write(destination: words, generations: [1u], draws: [draw], layout: layout, meshes: placements);
+        SdfMeshRegion.Write(destination: words, entries: new uint[SdfMeshRecord.EntryWords], generations: [1u], draws: [draw], layout: layout, meshes: placements);
 
         float Word(int index) => BitConverter.UInt32BitsToSingle(value: words[index]);
 

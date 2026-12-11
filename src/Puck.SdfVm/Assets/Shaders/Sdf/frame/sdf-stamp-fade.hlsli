@@ -10,7 +10,7 @@ void sdfStampFade(uint draw, uint2 pixel) {
     float3 fade = passGroup.stampFade;
     float opacity = (((fade.y > 0.0) && (slot >= int(fade.x)) && (slot < int(fade.x + fade.y))) ? fade.z : 1.0);
 
-    if ((sdfMeshRecordWord((record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u) {
+    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_FLAGS_WORD) & SDF_MESH_PREVIEW_FLAG) != 0u) {
         float4 preview = passGroup.preview;
 
         opacity = (((preview.y > 0.0) && (slot >= int(preview.x)) && (slot < int(preview.x + preview.y))) ? min(opacity, preview.z) : 0.0);
