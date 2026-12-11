@@ -99,6 +99,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // its refusal, which reads as unmeasured.
     private static readonly string[] ChapterReads = [
         "world.residency",
+        // The grid the world's view renders at and what moved it: a chapter's frame times are read beside it.
+        "world.render-scale",
         "world.counters render.record --json",
         "world.counters gpu.queue --json",
         "world.counters sdf --json",

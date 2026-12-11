@@ -1074,8 +1074,9 @@ unvalidated.
 `UnionField` composes it with another field
 (a world's authored solids) by nearest distance, so a glacier or a filled pond
 is real geometry a body's contact resolve reaches through the ordinary field
-seam. `Checkpoint`/`Capture`/`Restore`/`AppendStateHash` and the delta stream
-(`TakeDeltas`) are the host's checkpoint/snapshot/hash boundary; `CanInstallInput`/
+seam. `Checkpoint`/`Capture`/`Restore`/`AppendStateHash` and the change take
+(`ChangedCellCount`, `CopyChangedCells` and `SettleChanges`, a bit a written cell
+read in cell order) are the host's checkpoint/snapshot/hash boundary; `CanInstallInput`/
 `InstallInput` let a compatible reaction-only, colour, or paint edit replace
 the live plan without migrating cells—a topology, cadence, or field-envelope
 change refuses and asks for a host restart.

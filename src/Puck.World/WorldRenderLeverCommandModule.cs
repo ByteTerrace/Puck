@@ -191,7 +191,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var signal = (enabled ? controller.Signal : WorldDynamicResolutionSignal.Off);
 
         return string.Create(CultureInfo.InvariantCulture,
-            $"[world.render-scale: view={view} {mode} ceiling={RenderScaleName(scale: ceiling)} floor={RenderScaleName(scale: settings.Floor(view: view))} grid={RenderScaleName(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()}]");
+            $"[world.render-scale: view={view} {mode} ceiling={RenderScaleName(scale: ceiling)} floor={RenderScaleName(scale: settings.Floor(view: view))} grid={RenderScaleName(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()} load-ms={(controller.MeanLoad * 1000d):0.00} budget-ms={(controller.Budget * 1000d):0.00}]");
     }
     // The world.temporal echo.
     private static string TemporalEcho(WorldRenderSettings settings) =>

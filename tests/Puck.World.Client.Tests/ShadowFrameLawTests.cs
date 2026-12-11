@@ -328,7 +328,7 @@ public sealed class ShadowFrameLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "heat", Cell: 0, Field: 0, Raw: Puck.Maths.FixedQ4816.FromDouble(value: 2d).Value) }
+            Fields: WorldFieldChanges.Of(writes: [(new WorldFieldAddress(Region: "world", Field: "heat"), 0, Puck.Maths.FixedQ4816.FromDouble(value: 2d).Value)])
         ), stream: default);
 
         Assert.Equal(expected: 2f, actual: client.StateMirror.Scalar(delivered: true, fallback: -1f, scalar: weight));
@@ -358,7 +358,7 @@ public sealed class ShadowFrameLawTests {
         void Snapshot(ulong tick, double weight) => client.DeliverSnapshot(snapshot: new WorldSnapshot(
             Tick: tick, EngineTick: tick, Revision: 0, StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "heat", Cell: 0, Field: 0, Raw: Puck.Maths.FixedQ4816.FromDouble(value: weight).Value) }
+            Fields: WorldFieldChanges.Of(writes: [(new WorldFieldAddress(Region: "world", Field: "heat"), 0, Puck.Maths.FixedQ4816.FromDouble(value: weight).Value)])
         ), stream: default);
 
         Snapshot(tick: 0UL, weight: 2d);

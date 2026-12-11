@@ -995,7 +995,7 @@ name, since a response trait is authored outside the compiled reaction
 program and carries no precompiled handle.
 
 Cell values are checkpointed (`FieldLattice.Checkpoint`) and delivered as
-`FieldCells` deltas on the snapshot (`FieldsFull` on a primer)—never
+lattice runs on the snapshot (`WorldSnapshot.Fields`, every cell on a primer)—never
 document rows, so nothing journals them directly;
 `WorldAuthorityCheckpointCodec` owns the wire encoding. A whole-document
 rebuild may replace compatible reactions in place without resetting cells,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics.Motion;
 using Puck.World.Protocol;
@@ -13,8 +14,8 @@ namespace Puck.World.Client;
 /// <see cref="StateReader"/> computations, so a bound read and a rule read never disagree about a value.
 /// <para>
 /// A field row (a lattice row whose domain names one of <see cref="WorldDefinition.FieldRegions"/>) is read otherwise:
-/// its live cells are simulation state the snapshot carries (<see cref="WorldSnapshot.FieldCells"/>), never document
-/// cells, so the view keeps the cells its owner hands it through <see cref="ApplyFieldCells"/> and reads the row's cell
+/// its live cells are simulation state the snapshot carries (<see cref="WorldSnapshot.Fields"/>), never document
+/// cells, so the view keeps the cells its owner hands it through <see cref="ApplyCells"/> and reads the row's cell
 /// <c>i</c> as lattice cell <c>i</c> (z, then layer, then x). A field's direct readers take the same view by name.
 /// </para>
 /// <para>
@@ -112,8 +113,12 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         return adopted;
     }
 
-    // The delivered field cells, indexed both by named address and by document ordinal.
+    // The delivered field cells, indexed both by named address and by document ordinal, and whether each is a row the
+    // stream's field image shares (WorldFieldImage) rather than one this view owns.
     private WorldFieldCells[] m_cells = [];
+    private bool[] m_bound = [];
+    // Moves whenever FieldCells may answer another row object for a name.
+    private ulong m_fieldRowsGeneration;
 
     private ulong m_fieldDelivery;
 
@@ -121,6 +126,13 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     private int[] m_fieldOfOrdinal = [];
     private readonly Dictionary<(string Region, string Field), int> m_fieldAddresses = [];
     private int[] m_ordinalOfField = [];
+    // The catalog the stream's runs name, the field of this view each catalog ordinal resolves to (-1 for none),
+    // resolved once a catalog and again after a reshape, and the image an authority catalog's runs share.
+    private WorldFieldCatalog? m_catalog;
+    private int[]? m_fieldOfCatalog;
+    private WorldFieldImage? m_image;
+    // Whether the delivery in hand advances each shared row (ApplyRuns), sized to the fields.
+    private bool[] m_advances = [];
     // The delivered action-state register file of every entity index (raw Q48.16 presented values, the slots of one
     // body contiguous), the catalog ordinal each slot's lane row holds, and which slots a delivery moved since the
     // owner last took them, all shaped for the definition last shaped for.
@@ -148,6 +160,15 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
         _ = Shape();
         return (m_fieldAddresses.TryGetValue(key: (region, row), value: out var field) ? m_cells[field] : null);
+    }
+    /// <inheritdoc/>
+    public ulong FieldRowsGeneration {
+        get {
+            using var scope = m_gate.EnterScope();
+
+            _ = Shape();
+            return m_fieldRowsGeneration;
+        }
     }
 
     /// <summary>Gets the most body-state rows one <see cref="TakeMovedBodyState"/> names.</summary>
@@ -285,6 +306,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         if (m_fieldOfOrdinal[ordinal] is var field and >= 0) {
             var cells = m_cells[field];
             var element = Element(index: index, indexed: indexed, key: key);
+            // A row a field image shares is written under its own lock, which a view's lock does not exclude; the read
+            // takes it after the view's, the order every writer takes them in.
+            using var read = cells.EnterRead();
 
             sample = new WorldStateSample(
                 Max: row.Max,
@@ -347,6 +371,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             (m_fieldOfOrdinal[ordinal] is var field and >= 0)
         ) {
             var cells = m_cells[field];
+            // The whole row is read under its own lock, so it reads one delivery's values (see TryRead).
+            using var read = cells.EnterRead();
 
             for (var index = 0; (index < elements.Length); index++) {
                 var number = ((index < cells.Count)
@@ -392,19 +418,22 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
         return changed;
     }
-    /// <summary>Applies one snapshot's cell writes (<see cref="WorldSnapshot.FieldCells"/>): a field write to the cells
-    /// a field row is read from, and a document row's cells (a write naming a row) to the arena the view reads every
-    /// other row from, clocks included. A row replacement rewrites only the cells it changes. It names each row a write
-    /// moved, so the owner refreshes the mirror slots bound to it in the image's refresh
-    /// (<see cref="WorldStateMirror.Advance"/>). A write naming a field or
-    /// a cell the delivered lattice does not hold is ignored. A reshaped field starts at zero until the next full
-    /// snapshot writes it.</summary>
-    /// <param name="deltas">The snapshot's cell writes.</param>
+    /// <summary>Applies one snapshot's cell writes: its lattice runs (<see cref="WorldSnapshot.Fields"/>) to the cells a
+    /// field row is read from, and its document cells (<see cref="WorldSnapshot.DocumentCells"/>) to the arena the view
+    /// reads every other row from, clocks included. A row replacement rewrites only the cells it changes. It names each
+    /// row a write moved, so the owner refreshes the mirror slots bound to it in the image's refresh
+    /// (<see cref="WorldStateMirror.Advance"/>). A run's field is resolved through the stream's catalog once a catalog,
+    /// so a run costs an array index; a run naming a field the delivered document does not hold, or a cell its lattice
+    /// does not, is ignored. A reshaped field starts at zero until the next full image writes it. Runs of the
+    /// authority's own tick stream are applied once in this process (<see cref="WorldFieldImage"/>): a view handed runs
+    /// another view already applied names their fields' rows moved without writing them.</summary>
+    /// <param name="fields">The snapshot's lattice runs.</param>
+    /// <param name="cells">The snapshot's document cells.</param>
     /// <param name="moved">Receives the catalog ordinal of each row a write changed, each once; at least
     /// <see cref="StateCapacity.MaxRows"/> long.</param>
     /// <returns>How many ordinals <paramref name="moved"/> received.</returns>
-    public int ApplyFieldCells(ReadOnlySpan<FieldCellDelta> deltas, Span<int> moved) {
-        if (deltas.IsEmpty) {
+    public int ApplyCells(in WorldFieldChanges fields, ReadOnlySpan<DocumentCellDelta> cells, Span<int> moved) {
+        if (fields.IsEmpty && cells.IsEmpty && (fields.Catalog is null)) {
             return 0;
         }
 
@@ -413,53 +442,173 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         _ = Shape();
 
         m_movedCellRows.Clear();
-        var delivery = ++m_fieldDelivery;
+        var count = ApplyDocumentCells(cells: cells, moved: moved);
+
+        return ApplyFields(count: count, fields: in fields, moved: moved);
+    }
+    private int ApplyDocumentCells(ReadOnlySpan<DocumentCellDelta> cells, Span<int> moved) {
         var count = 0;
 
-        for (var index = 0; (index < deltas.Length); index++) {
-            var delta = deltas[index];
+        for (var index = 0; (index < cells.Length); index++) {
+            var delta = cells[index];
 
-            if (delta.Row >= 0) {
-                if (((uint)delta.Row) >= ((uint)m_arena.Rows.Count)) { continue; }
-                var metadataMoved = delta.Cell == -1 && delta.Observation != m_observations.GetValueOrDefault(delta.Row);
-                if (delta.Cell == -1) {
-                    if (delta.Observation is { } observation) { m_observations[delta.Row] = observation; }
-                    else { m_observations.Remove(delta.Row); }
-                }
-                if (delta.Cell >= 0) {
-                    m_arena.ImportProjectionCell(rowOrdinal: delta.Row, position: delta.Cell, image: delta.Image);
-                } else {
-                    var replaced = 0;
+            if (((uint)delta.Row) >= ((uint)m_arena.Rows.Count)) { continue; }
+            var metadataMoved = delta.Cell == -1 && delta.Observation != m_observations.GetValueOrDefault(delta.Row);
+            if (delta.Cell == -1) {
+                if (delta.Observation is { } observation) { m_observations[delta.Row] = observation; }
+                else { m_observations.Remove(delta.Row); }
+            }
+            if (delta.Cell >= 0) {
+                m_arena.ImportProjectionCell(rowOrdinal: delta.Row, position: delta.Cell, image: delta.Image);
+            } else {
+                var replaced = 0;
 
-                    while (((index + 1 + replaced) < deltas.Length) && (deltas[(index + 1 + replaced)].Row == delta.Row) && (deltas[(index + 1 + replaced)].Cell >= 0)) { replaced++; }
-                    if (!ReplaceRow(header: delta, cells: deltas.Slice(start: (index + 1), length: replaced)) && !metadataMoved) {
-                        index += replaced;
-                        continue;
-                    }
+                while (((index + 1 + replaced) < cells.Length) && (cells[(index + 1 + replaced)].Row == delta.Row) && (cells[(index + 1 + replaced)].Cell >= 0)) { replaced++; }
+                if (!ReplaceRow(header: delta, cells: cells.Slice(start: (index + 1), length: replaced)) && !metadataMoved) {
                     index += replaced;
+                    continue;
                 }
-                if (m_movedCellRows.Add(index: delta.Row)) { moved[count++] = delta.Row; }
-                continue;
+                index += replaced;
             }
-            // Recipient disclosure can remove preceding fields; the authority's local ordinal then differs from
-            // this document's. The named address remains stable across that projection.
-            if (!m_fieldAddresses.TryGetValue(key: (delta.Region, delta.FieldName), value: out var field)) {
-                continue;
-            }
+            if (m_movedCellRows.Add(index: delta.Row)) { moved[count++] = delta.Row; }
+        }
+        return count;
+    }
+    // Applies one snapshot's lattice runs after `count` moved ordinals; returns the new count. Runs with a serial write a
+    // row the field image shares only when the row's last serial is behind theirs, under the image's gate; any other
+    // runs first give a shared row back to this view (Unbind).
+    private int ApplyFields(in WorldFieldChanges fields, Span<int> moved, int count) {
+        if ((fields.Catalog is { } catalog) && !ReferenceEquals(objA: catalog, objB: m_catalog)) {
+            UnbindAll();
+            m_catalog = catalog;
+            m_fieldOfCatalog = null;
+            m_image = null;
+        }
+        // A take with no run still moves a shared row's serial, so the take after it follows without a gap.
+        if ((fields.IsEmpty && (fields.Serial == 0L)) || (m_catalog is not { } held)) { return count; }
 
-            var ordinal = m_ordinalOfField[field];
+        var resolved = (m_fieldOfCatalog ??= ResolveCatalog(catalog: held));
+        var serial = fields.Serial;
+        var shares = (serial != 0L);
 
-            if (m_cells[field].Write(cell: delta.Cell, raw: delta.Raw, delivery: delivery) && (ordinal >= 0) && m_movedCellRows.Add(index: ordinal)) {
-                moved[count++] = ordinal;
+        if (shares && fields.Full) { Bind(image: (m_image ??= WorldFieldImage.Of(catalog: held))); }
+
+        var gate = m_image?.Gate;
+
+        gate?.Enter();
+        try {
+            return ApplyRuns(count: count, fields: in fields, moved: moved, resolved: resolved, serial: serial);
+        } finally {
+            gate?.Exit();
+        }
+    }
+    // The one seam every lattice change reaches a view's rows through: each run's cells are written in the order the
+    // runs carry them. A shared row advances only to a later image: a full image taken after the row's last (by serial,
+    // then by its primer sequence, so a primer taken after a restore or after writes since the last take replaces the take
+    // it shares a serial with, and an older queued primer never rolls the row back), or the take right after the row's
+    // last. A take the row already holds is not written again. A row this delivery cannot extend
+    // so (runs with no serial, or a take after a gap in this stream) is first given back to the view.
+    private int ApplyRuns(in WorldFieldChanges fields, int[] resolved, long serial, Span<int> moved, int count) {
+        var shares = (serial != 0L);
+        var delivery = ++m_fieldDelivery;
+        var sharedDelivery = (m_image?.NextDelivery() ?? 0UL);
+        var sequence = fields.Sequence;
+        var runs = fields.Runs.Span;
+        var indices = fields.Cells.Span;
+        var values = fields.Values.Span;
+
+        ArrayCapacity.EnsureLength(ref m_advances, m_bound.Length);
+        for (var field = 0; (field < m_bound.Length); field++) {
+            m_advances[field] = false;
+            if (!m_bound[field]) { continue; }
+            var row = m_cells[field];
+            var through = row.Through;
+
+            if (shares && fields.Full) {
+                m_advances[field] = ((serial > through) || ((serial == through) && (sequence > row.ThroughSequence)));
+            } else if (shares && (serial <= through)) {
+                m_advances[field] = false;
+            } else if (shares && (serial == (through + 1L))) {
+                m_advances[field] = true;
+            } else {
+                Unbind(field: field);
             }
         }
+        foreach (ref readonly var run in runs) {
+            var field = ((((uint)run.Field) < ((uint)resolved.Length)) ? resolved[run.Field] : -1);
 
+            if (field < 0) { continue; }
+
+            var target = m_cells[field];
+            bool changed;
+
+            if (m_bound[field] && !m_advances[field]) {
+                // The row holds these runs already, or a later image: it moves for this view, its cells do not.
+                changed = true;
+            } else {
+                var written = (m_bound[field] ? sharedDelivery : delivery);
+                var slice = values.Slice(start: run.ValueStart, length: run.Count);
+
+                changed = ((run.Dense
+                    ? target.WriteDense(delivery: written, raw: slice)
+                    : target.WriteSparse(cells: indices.Slice(start: run.CellStart, length: run.Count), delivery: written, raw: slice)) > 0);
+            }
+            var ordinal = m_ordinalOfField[field];
+
+            if (changed && (ordinal >= 0) && m_movedCellRows.Add(index: ordinal)) { moved[count++] = ordinal; }
+        }
+        for (var field = 0; (field < m_bound.Length); field++) {
+            if (!m_bound[field] || !m_advances[field]) { continue; }
+            m_cells[field].Through = serial;
+            m_cells[field].ThroughSequence = sequence;
+        }
         return count;
+    }
+    // Resolves each catalog ordinal to this view's field by its address.
+    private int[] ResolveCatalog(WorldFieldCatalog catalog) {
+        var resolved = new int[catalog.Count];
+
+        for (var ordinal = 0; (ordinal < resolved.Length); ordinal++) {
+            var address = catalog[ordinal];
+
+            resolved[ordinal] = (m_fieldAddresses.TryGetValue(key: (address.Region, address.Field), value: out var field) ? field : -1);
+        }
+        return resolved;
+    }
+    // Binds every resolved field this view owns to the image's row of its ordinal, where the image's row has the same
+    // shape. Called with a full image in hand, which writes a bound row that is behind it.
+    private void Bind(WorldFieldImage image) {
+        var resolved = m_fieldOfCatalog!;
+
+        using var scope = image.Gate.EnterScope();
+        for (var ordinal = 0; (ordinal < resolved.Length); ordinal++) {
+            var field = resolved[ordinal];
+
+            if ((field < 0) || m_bound[field] || (image.Bind(lattice: m_cells[field].Lattice, ordinal: ordinal) is not { } row)) { continue; }
+            m_cells[field] = row;
+            m_bound[field] = true;
+            m_fieldRowsGeneration++;
+        }
+    }
+    // Gives a shared row back to this view: a row of its own holding the shared values, which this view alone writes.
+    private void Unbind(int field) {
+        var shared = m_cells[field];
+        var owned = new WorldFieldCells(gate: m_gate, lattice: shared.Lattice);
+
+        using (shared.Gate.EnterScope()) { owned.CopyFrom(source: shared); }
+        m_cells[field] = owned;
+        m_bound[field] = false;
+        m_fieldRowsGeneration++;
+    }
+    private void UnbindAll() {
+        for (var field = 0; (field < m_bound.Length); field++) {
+            if (m_bound[field]) { Unbind(field: field); }
+        }
     }
     // Applies one row replacement: in place, position by position, when the row already holds the replacement's
     // keys in order, so an unchanged cell costs a comparison; otherwise by clearing the row and importing every cell.
     // Returns whether the row's stored cells changed.
-    private bool ReplaceRow(in FieldCellDelta header, ReadOnlySpan<FieldCellDelta> cells) {
+    private bool ReplaceRow(in DocumentCellDelta header, ReadOnlySpan<DocumentCellDelta> cells) {
         var count = checked((int)header.Raw);
 
         if ((cells.Length == count) && m_arena.HoldsProjectionShape(rowOrdinal: header.Row, count: count)) {
@@ -667,6 +816,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         var regions = document.FieldRegions;
         var fieldCount = regions.Sum(selector: static region => region.Fields.Count);
         var cells = new WorldFieldCells[fieldCount];
+        var bound = new bool[fieldCount];
         var addresses = new Dictionary<(string Region, string Field), int>();
         var rows = document.State;
 
@@ -683,10 +833,12 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
                 // An unrelated region changing shape never discards this region's delivered cells. A sender decides
                 // whether a replacement keeps them all by the same rule (WorldFieldsSection.KeepsCells).
-                cells[field] = ((m_fieldAddresses.TryGetValue(key: (region.Name, name), value: out var previous) &&
-                    (m_cells[previous].Lattice == region.Lattice))
-                    ? m_cells[previous]
-                    : new WorldFieldCells(lattice: region.Lattice, gate: m_gate));
+                if (m_fieldAddresses.TryGetValue(key: (region.Name, name), value: out var previous) && (m_cells[previous].Lattice == region.Lattice)) {
+                    cells[field] = m_cells[previous];
+                    bound[field] = m_bound[previous];
+                } else {
+                    cells[field] = new WorldFieldCells(lattice: region.Lattice, gate: m_gate);
+                }
                 addresses.Add(key: (region.Name, name), value: field);
                 if (document.StateCatalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: name) &&
                     (handle.Ordinal < rows.Count)) {
@@ -696,6 +848,10 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             }
         }
         m_cells = cells;
+        m_bound = bound;
+        m_fieldRowsGeneration++;
+        // The catalog's ordinals are resolved again against the reshaped fields.
+        m_fieldOfCatalog = null;
         m_fieldAddresses.Clear();
         foreach (var address in addresses) { m_fieldAddresses.Add(key: address.Key, value: address.Value); }
 

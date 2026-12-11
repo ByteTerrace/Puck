@@ -82,7 +82,7 @@ public sealed class WorldSessionFollowLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One), new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 2, Field: 1, Raw: (One / 2L)) }
+            Fields: WorldFieldChanges.Of(writes: [(new WorldFieldAddress(Region: "world", Field: "bump"), 5, One), (new WorldFieldAddress(Region: "world", Field: "bump"), 2, (One / 2L))])
         ), stream: default);
         using (cells.EnterRead()) { Assert.Equal(expected: [0f, 0f, 0.5f, 0f, 0f, 1f, 0f, 0f], actual: cells.Values.ToArray()); }
     }

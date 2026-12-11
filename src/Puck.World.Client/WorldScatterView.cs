@@ -1,7 +1,9 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions;
+using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Physics.Fields;
@@ -17,9 +19,9 @@ internal readonly record struct ScatterTemplate(SdfMeshTemplateRange Range, int 
 /// <summary>
 /// A presentation's view of its world's streamed scatter: the cells around every active view, read from the world's one
 /// <see cref="WorldScatterStore"/> (shared with an authority in the same process), drawn as pooled
-/// <see cref="SdfMeshInstance"/> rows. Field rows the programs read are restored into the view's own fixed-point
-/// lattices when a delivered row moves, so a cell is generated from the same values the authority holds and lands in
-/// the store under the same stamp. A cell whose stamp moved stays drawn until its regenerated cell swaps in. Cells
+/// <see cref="SdfMeshInstance"/> rows. The cells of the field rows the programs read that a delivery moved are restored
+/// into the view's own fixed-point lattices, so a cell is generated from the same values the authority holds and lands in
+/// the store under the same stamp, and only a shown cell whose footprint reads a moved cell is stamped again. A cell whose stamp moved stays drawn until its regenerated cell swaps in. Cells
 /// missing from the store are generated across the job pool between one frame's update and the next, reading lattices
 /// that stay unchanged until the fork is joined. State overrides are applied when copies are laid out, using the
 /// mirror's row versions and the delivered clocks for rows with time traits.
@@ -46,30 +48,28 @@ public sealed class WorldScatterView {
         // Whether an instance that draws waits for its variant's template, so the next lay-out writes the cell again.
         public bool Missing;
     }
-    // Each lattice keeps the latest delivered revision of the rows the scatter programs sample.
+    // Each lattice keeps, for each row the scatter programs sample, the delivered row and revision it last restored and
+    // its cursor into the row's change journal, and marks the cells a restore moved since the last stream pass.
     private sealed class DeliveredLattice {
         public readonly FieldLattice Lattice;
         public readonly string Region;
         public readonly string?[] Rows;
         public readonly (WorldFieldCells? Cells, ulong Version)[] Restored;
-        public readonly long[][] Raw;
-        public readonly FieldLattice.Checkpoint Checkpoint;
+        public readonly GpuRowCursor[] Cursors;
+        public readonly FieldCellMarks Marks;
 
         public DeliveredLattice(FieldLattice lattice, WorldFieldsSection region, HashSet<(string? Region, string Row)> reads) {
             Lattice = lattice;
             Region = region.Name;
             Rows = new string?[lattice.FieldCount];
             Restored = new (WorldFieldCells?, ulong)[lattice.FieldCount];
-            Raw = new long[lattice.FieldCount][];
+            Cursors = new GpuRowCursor[lattice.FieldCount];
+            Marks = new FieldCellMarks(lattice: lattice);
             foreach (var row in region.Fields) {
                 if ((reads.Contains(item: (region.Name, row.Name)) || reads.Contains(item: (null, row.Name))) &&
                     lattice.TryFieldIndex(field: out var field, name: row.Name)) { Rows[field] = row.Name; }
             }
-            for (var field = 0; (field < Raw.Length); field++) {
-                Raw[field] = new long[lattice.CellCount];
-                for (var cell = 0; (cell < lattice.CellCount); cell++) { Raw[field][cell] = lattice.Value(cell: cell, field: field).Value; }
-            }
-            Checkpoint = new FieldLattice.Checkpoint(Raw: Raw);
+            for (var field = 0; (field < Cursors.Length); field++) { Cursors[field] = new GpuRowCursor(); }
         }
     }
     private sealed class Generation : IJobPartitions {
@@ -83,6 +83,9 @@ public sealed class WorldScatterView {
     }
 
     private readonly Dictionary<WorldScatterCellKey, Shown> m_shown = [];
+    // The shown cells a restored field cell left behind their stamp, each until a cell at its new stamp replaces it or it
+    // is no longer shown.
+    private readonly HashSet<WorldScatterCellKey> m_stale = [];
     private readonly HashSet<WorldScatterCellKey> m_wanted = [];
     private readonly List<WorldScatterCellKey> m_evict = [];
     private readonly List<WorldScatterCell> m_retain = [];
@@ -108,6 +111,13 @@ public sealed class WorldScatterView {
     private WorldScatterStore? m_store;
     private WorldScatterFields m_fields = WorldScatterFields.None;
     private DeliveredLattice[] m_lattices = [];
+    // Each lattice's marks, in region order, which the stream pass reads a shown cell's footprint against.
+    private FieldCellMarks?[] m_marks = [];
+    // Whether a restore marked cells since the last stream pass.
+    private bool m_fieldsMarked;
+    // The runs of one row a journal collect names, and the raw values of one run being restored.
+    private readonly GpuUploadRuns m_restoreRuns = new(capacity: 64);
+    private long[] m_restoreRaw = [];
     private ulong[] m_overrideVersions = [];
     private (ulong Tick, ulong EngineTick) m_overrideTime;
     private bool m_hasTimedOverrides;
@@ -184,8 +194,9 @@ public sealed class WorldScatterView {
         }
         var generator = store.Generator;
 
-        // Restored values move the stamps of the cells whose footprints read them, which only a stream pass compares.
-        m_streamStale |= SyncFields(mirror: mirror);
+        // Restored values move the stamps of the cells whose footprints read them, which only a stream pass compares. An
+        // open generation samples the lattices, so their values move only between generations.
+        if (!m_forkOpen) { m_streamStale |= SyncFields(mirror: mirror); }
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_viewers.Count == 0) { m_viewers.Add(item: fallbackViewer); }
         if (!m_forkOpen) {
@@ -256,6 +267,7 @@ public sealed class WorldScatterView {
         // The copies stand until the next lay-out vacates the cells this forgets, so Update reports their change.
         m_dropped.AddRange(collection: m_shown.Values);
         m_shown.Clear();
+        m_stale.Clear();
         m_wanted.Clear();
         m_streamedCells.Clear();
         m_streamStale = true;
@@ -270,6 +282,8 @@ public sealed class WorldScatterView {
         m_store = store;
         m_fields = WorldScatterFields.None;
         m_lattices = [];
+        m_marks = [];
+        m_fieldsMarked = false;
         if (store is null) { return; }
         var generator = store.Generator;
         var reads = new HashSet<(string? Region, string Row)>();
@@ -286,8 +300,10 @@ public sealed class WorldScatterView {
             m_fieldRegions = definition.FieldRegions;
             m_fieldPrograms = definition.FieldPrograms;
             m_lattices = new DeliveredLattice[lattices.Length];
+            m_marks = new FieldCellMarks?[lattices.Length];
             for (var index = 0; (index < lattices.Length); index++) {
                 m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index], reads: reads);
+                m_marks[index] = m_lattices[index].Marks;
             }
             m_fields = new WorldScatterFields(regions: lattices);
         }
@@ -314,15 +330,15 @@ public sealed class WorldScatterView {
             }
         }
     }
-    // Restores every lattice one of whose delivered rows moved since it was last restored; true when any did. Runs only
-    // while no generation reads the lattices.
+    // Restores into each lattice the cells of its sampled rows a delivery moved since they were last restored, read from
+    // each row's change journal through the lattice's own cursor (every cell when the journal cannot prove the window),
+    // and marks each cell whose value it changed; true when any did. Runs only while no generation reads the lattices.
     private bool SyncFields(WorldStateMirror? mirror) {
         if (mirror is null) { return false; }
         var moved = false;
 
         foreach (var delivered in m_lattices) {
             var lattice = delivered.Lattice;
-            var restore = false;
 
             for (var field = 0; (field < delivered.Rows.Length); field++) {
                 if ((delivered.Rows[field] is not { } row) ||
@@ -331,17 +347,40 @@ public sealed class WorldScatterView {
                 var version = (Cells: cells, Version: cells.Version);
 
                 if (version == delivered.Restored[field]) { continue; }
-                var raw = delivered.Raw[field];
+                var cursor = delivered.Cursors[field];
+                var revision = cells.Revision;
 
-                for (var cell = 0; (cell < raw.Length); cell++) { raw[cell] = cells.ReadRaw(cell: cell); }
+                _ = cursor.Collect(into: m_restoreRuns, reader: cells.Changes, revision: revision, rows: cells.Count, table: cells, through: revision);
+                for (var run = 0; (run < m_restoreRuns.Count); run++) {
+                    moved |= Restore(cells: cells, count: m_restoreRuns.Length(index: run), delivered: delivered, field: field, start: m_restoreRuns.Start(index: run));
+                }
+                cursor.Commit();
                 delivered.Restored[field] = version;
-                restore = true;
             }
-            if (!restore) { continue; }
-            lattice.Restore(checkpoint: delivered.Checkpoint);
-            moved = true;
         }
+        m_fieldsMarked |= moved;
         return moved;
+    }
+    // Restores one run of a row's cells into its lattice, a stretch of changed cells at a time, marking each stretch;
+    // true when any cell changed.
+    private bool Restore(DeliveredLattice delivered, int field, WorldFieldCells cells, int start, int count) {
+        var lattice = delivered.Lattice;
+        var raw = ArrayCapacity.EnsureScratch(ref m_restoreRaw, count);
+        var changed = false;
+        var stretch = -1;
+
+        for (var index = 0; (index <= count); index++) {
+            var cell = (start + index);
+            var moves = ((index < count) && (lattice.Value(cell: cell, field: field).Value != (raw[index] = cells.ReadRaw(cell: cell))));
+
+            if (moves && (stretch < 0)) { stretch = index; }
+            if (moves || (stretch < 0)) { continue; }
+            _ = lattice.RestoreRun(field: field, raw: raw.AsSpan(start: stretch, length: (index - stretch)), start: (start + stretch));
+            delivered.Marks.MarkRun(count: (index - stretch), field: field, start: (start + stretch));
+            changed = true;
+            stretch = -1;
+        }
+        return changed;
     }
     // Chooses the cells within each placement's stream radius of the cell under any view, keeps a drawn cell until it is a
     // cell beyond, and takes each wanted cell at its current stamp from the store when it is resident there; the rest are
@@ -386,10 +425,27 @@ public sealed class WorldScatterView {
                 WorldScatterWork.Streamed(cells: judged);
             }
         }
+        // A shown cell's stamp stands unless a cell its footprint reads was restored since it was shown: the marks hold every
+        // cell a restore changed since the last pass, and no restore runs while a generation holds the stamps it opened
+        // with. Every shown cell they touch, wanted or only kept, stays stale until a cell at its new stamp replaces it,
+        // however many passes the generation limit takes.
+        if (m_fieldsMarked) {
+            foreach (var key in m_shown.Keys) {
+                if (generator.StampTouches(fields: m_fields, key: key, marks: m_marks)) { _ = m_stale.Add(item: key); }
+            }
+            foreach (var delivered in m_lattices) { delivered.Marks.Clear(); }
+            m_fieldsMarked = false;
+        }
         foreach (var key in m_wanted) {
+            var shown = m_shown.GetValueOrDefault(key: key);
+
+            if ((shown is not null) && !m_stale.Contains(item: key)) { continue; }
             var stamp = generator.Stamp(fields: m_fields, key: key);
 
-            if (m_shown.TryGetValue(key: key, value: out var shown) && (shown.Cell.Stamp == stamp)) { continue; }
+            if ((shown is not null) && (shown.Cell.Stamp == stamp)) {
+                _ = m_stale.Remove(item: key);
+                continue;
+            }
             if (store.TryPeek(cell: out var resident, key: key, stamp: stamp)) {
                 Show(cell: resident);
                 moved = true;
@@ -413,6 +469,7 @@ public sealed class WorldScatterView {
         }
         foreach (var key in m_evict) {
             if (m_shown.Remove(key: key, value: out var evicted)) { m_dropped.Add(item: evicted); }
+            _ = m_stale.Remove(item: key);
         }
         return (moved || (m_evict.Count > 0));
     }
@@ -620,6 +677,7 @@ public sealed class WorldScatterView {
     private void Show(WorldScatterCell cell) {
         if (m_shown.TryGetValue(key: cell.Key, value: out var replaced)) { m_dropped.Add(item: replaced); }
         m_shown[cell.Key] = new Shown(cell: cell);
+        _ = m_stale.Remove(item: cell.Key);
     }
     // Gives back the positions LayOut queued, from the last: each takes the copy at the end, whose instance's position
     // follows it. True when any was given back.

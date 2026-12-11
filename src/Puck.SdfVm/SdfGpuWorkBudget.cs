@@ -331,6 +331,14 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             lock (m_gate) { return m_share; }
         }
     }
+    /// <summary>Gets the frame's own GPU time, in seconds: the render graph's nodes and the residencies' uploads, as the
+    /// mean of the latest <see cref="FollowFrames"/> readings (<see cref="Observe"/>), or zero while no frame is
+    /// measured. Background work is not in it. Safe to read from any thread.</summary>
+    public double FrameSeconds {
+        get {
+            lock (m_gate) { return (m_frameMeasured ? m_frameSeconds : 0.0); }
+        }
+    }
     /// <summary>Gets the GPU time, in seconds, one job of background work may take: the share of one display period. A
     /// job runs whole before the frame submitted after it, so every client cuts its jobs to this at its kind's measured
     /// rate (<see cref="SdfGpuWorkRate.UnitsWithin"/>). Safe to read from any thread.</summary>
