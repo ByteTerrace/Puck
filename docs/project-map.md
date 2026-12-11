@@ -211,7 +211,7 @@ the wrong ones.
 | `Puck.Launcher.Windows` | The Windows GPU-host block a composition root shares across windowed entry points: `Puck.Platform.Windows` windowing/clipboard, the allocator, and the launch-selected Vulkan or Direct3D 12 presenter. |
 | `Puck.Launcher.Linux` | The Linux GPU-host block: `Puck.Platform.Linux` windowing/clipboard, the allocator, and the Vulkan presenter—the only backend in its closure. |
 
-Cross-backend parity has no automated check: a world's `captures` rows write a `puck.parity.manifest.v1` on each backend, and the comparison waits on the owner's call for qualification ([quarantined gates](plans/open-items.md#quarantined-gates)).
+Cross-backend parity has no automated check: a world's `captures` rows write a `puck.parity.manifest.v1` on each backend, and the comparison is a quarantined gate, judged on its merits ([quarantined gates](plans/open-items.md#quarantined-gates)).
 
 ## Engine services
 

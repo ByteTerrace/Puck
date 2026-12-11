@@ -221,7 +221,9 @@ fixtures), with the laws, baselines and ledgers that existed only to boot or
 test them. Engine code those worlds exercised stays live. The gates whose
 fixtures moved (canaries, parity, determinism, the counters workloads other
 than the debug world's, the qualification profile and the world baselines)
-keep their verbs and wait, unrun, until the owner calls for qualification; the
+keep their verbs unrun, and no qualification call is planned: each is judged on
+its merits, deleted if it pins greenfield work and kept with a live fixture if
+it speeds work up. The
 [open items](../plans/open-items.md#quarantined-gates) record what each covered.
 One live canary remains, `tests/Puck.World.Canaries/self-update`, over the
 debug world.

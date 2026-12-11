@@ -1646,8 +1646,8 @@ cancelled after cleanup.
 
 While the debug world is the one live world, the canary fixtures are quarantined under
 `experimental/` apart from `tests/Puck.World.Canaries/self-update`, and the verb is
-not run until the owner calls for qualification
-([quarantined gates](../plans/open-items.md#quarantined-gates)).
+not run ([quarantined gates](../plans/open-items.md#quarantined-gates) judges
+each gate on its merits).
 
 `puck canary` is deliberately narrow: it runs deterministic stdin-driven
 behavioral proofs that fit a strict transcript vocabulary. Every manifest owns
