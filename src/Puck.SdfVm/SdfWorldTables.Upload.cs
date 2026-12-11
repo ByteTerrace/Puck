@@ -149,6 +149,8 @@ public sealed partial class SdfWorldTables {
         if (!keepsMotion) {
             RecordPreviousTables(commandBuffer: commandBuffer, previousSlot: previousSlot);
         }
+        // Writes the posing's jobs into the pose table, which the copies below carry to the kernel (RecordPosing).
+        PlanPosing(slot: slot);
         RecordRegionCopies();
         if (!keepsMotion) {
             CompletePreviousTables(commandBuffer: commandBuffer);
