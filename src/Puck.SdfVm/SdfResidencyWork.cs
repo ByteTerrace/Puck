@@ -114,20 +114,23 @@ public static class SdfResidencyWork {
     /// <summary>Counts the packs whose sky the environment map lights by (an ambient, reflection, haze, sky-coloured fog
     /// or physical consumer), each deciding whether the map owes a render: what the other sky kinds are read against.</summary>
     public static readonly WorkKind SkyDecisions = new(name: "sdf.residency.sky.decisions", unit: "packs", workClass: WorkClass.Pacing);
-    /// <summary>Counts the host's projections of a procedural sky's candidate map and coefficients
-    /// (<see cref="Puck.SignedDistance.SdfSkyEnvironment.Render"/> and its projection), each of every texel on the thread
-    /// that packs: a drifting sky reads at most one in <see cref="Puck.SignedDistance.SdfSkyEnvironmentRefresh.DriftFrames"/>
-    /// of <see cref="SkyDecisions"/>.</summary>
-    public static readonly WorkKind SkyProjected = new(name: "sdf.residency.sky.projected", unit: "projections", workClass: WorkClass.Pacing);
-    /// <summary>Counts the projections whose irradiance stayed within one display code of the rendered sky's, so the
-    /// device rendered nothing, a part of <see cref="SkyProjected"/>.</summary>
-    public static readonly WorkKind SkySkipped = new(name: "sdf.residency.sky.skipped", unit: "projections", workClass: WorkClass.Pacing);
+    /// <summary>Counts the candidate maps the device rendered and reduced for the host's decision, each submitted by the
+    /// environment producer's graph (<see cref="Puck.SignedDistance.SdfSkyEnvironmentRefresh"/>); the host renders none. A
+    /// drifting sky takes at most one in <see cref="Puck.SignedDistance.SdfSkyEnvironmentRefresh.DriftFrames"/> of
+    /// <see cref="SkyDecisions"/>.</summary>
+    public static readonly WorkKind SkyCandidates = new(name: "sdf.residency.sky.candidates", unit: "candidates", workClass: WorkClass.Pacing);
+    /// <summary>Counts the candidates whose coefficients stayed within one display code of the published sky's, so nothing
+    /// was published, a part of <see cref="SkyCandidates"/>.</summary>
+    public static readonly WorkKind SkySkipped = new(name: "sdf.residency.sky.skipped", unit: "candidates", workClass: WorkClass.Pacing);
+    /// <summary>Counts the publications submitted: a decided candidate copied into the map the views read, or a candidate
+    /// published in the frame it rendered (a first render, a forgotten publication, a panorama).</summary>
+    public static readonly WorkKind SkyPublished = new(name: "sdf.residency.sky.published", unit: "publications", workClass: WorkClass.Pacing);
     /// <summary>Counts the packs whose sky drifted with the same kinds of lit layers inside its drift frames, so the
-    /// standing candidate judged it and nothing was projected.</summary>
+    /// standing candidate stood for it and no candidate was taken.</summary>
     public static readonly WorkKind SkyHeld = new(name: "sdf.residency.sky.held", unit: "packs", workClass: WorkClass.Pacing);
 
     /// <summary>Gets the process's residency counts.</summary>
     public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DressesHeldOver, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
         TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes,
-        SkyDecisions, SkyProjected, SkySkipped, SkyHeld]);
+        SkyDecisions, SkyCandidates, SkySkipped, SkyPublished, SkyHeld]);
 }

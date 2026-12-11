@@ -4,12 +4,28 @@ using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
-/// <summary>The residency's sky projection and acquired-image reduction, exporting their three actual buffers. The host supplies the typed
-/// fragment to the engine's environment package; consumers select each buffer through an explicit graph read.</summary>
+/// <summary>The residency's sky environment and acquired-image reduction, exporting their three actual buffers. The host
+/// supplies the typed fragment to the engine's environment package; consumers select each buffer through an explicit graph
+/// read.
+/// <para>The sky is double-buffered. The <see cref="Candidate"/> pass renders a changed sky into the candidate map and the
+/// <see cref="Reduce"/> pass reduces it to its coefficients, which the host reads back to decide whether the change crosses
+/// a display code (<c>SdfSkyEnvironmentRefresh.Decide</c>); neither writes an exported buffer, so a candidate that is
+/// skipped leaves every view standing. A frame or two later, a decision to publish runs the <see cref="Publish"/> pass,
+/// which copies the candidate map into the exported map and reduces it into the exported coefficients in one dispatch,
+/// so no reader sees a half-written map. A first render, a forgotten publication or a panorama runs all three in one
+/// frame.</para></summary>
 public static class SdfSkyEnvironmentGraph {
-    /// <summary>The map-producing pass and retained two-plane map version.</summary>
+    /// <summary>The pass rendering a candidate sky, and the retained two-plane candidate map it writes.</summary>
+    public const string Candidate = "candidate";
+    /// <summary>The candidate map's nine coefficients, which the host reads back for its decision.</summary>
+    public const string CandidateCoefficients = "candidateCoefficients";
+    /// <summary>The pass reducing the candidate map to <see cref="CandidateCoefficients"/>.</summary>
+    public const string Reduce = "reduce";
+    /// <summary>The pass publishing a decided candidate into <see cref="Map"/> and <see cref="Coefficients"/>.</summary>
+    public const string Publish = "publish";
+    /// <summary>The exported two-plane map version.</summary>
     public const string Map = "map";
-    /// <summary>The reduction pass and exported coefficient version.</summary>
+    /// <summary>The exported coefficient version.</summary>
     public const string Coefficients = "coefficients";
     /// <summary>The acquired-image reduction and its exported cell and whole-image means.</summary>
     public const string Screens = "screens";
@@ -20,10 +36,15 @@ public static class SdfSkyEnvironmentGraph {
     /// <summary>The external map dependency in each consuming view.</summary>
     public const string MapInput = "skyEnvironmentMap";
 
-    /// <summary>Gets the graph whose map, coefficient and screen-emission buffers are borrowed from one residency.</summary>
+    /// <summary>Gets the graph whose candidate, map, coefficient and screen-emission buffers are borrowed from one
+    /// residency.</summary>
     public static RenderGraphPackageFragment Fragment { get; } = new(
         InputVersions: [], OutputVersions: [Coefficients, Map, Screens],
         Resources: [
+            new(Name: Candidate, Kind: ShaderPipelineResourceKind.Buffer, SizeBytes: SdfSkyEnvironment.MapBytes,
+                StrideBytes: (sizeof(uint) * 2)),
+            new(Name: CandidateCoefficients, Kind: ShaderPipelineResourceKind.Buffer, SizeBytes: SdfSkyEnvironment.CoefficientBytes,
+                StrideBytes: (sizeof(float) * 4)),
             new(Name: Map, Kind: ShaderPipelineResourceKind.Buffer, SizeBytes: SdfSkyEnvironment.MapBytes,
                 StrideBytes: (sizeof(uint) * 2)),
             new(Name: Coefficients, Kind: ShaderPipelineResourceKind.Buffer, SizeBytes: SdfSkyEnvironment.CoefficientBytes,
@@ -32,10 +53,17 @@ public static class SdfSkyEnvironmentGraph {
                 StrideBytes: (sizeof(float) * 4)),
         ],
         Passes: [
-            new(Name: Map, Inputs: [], InputAccesses: [], Outputs: [new ResourceReference(Map)],
+            new(Name: Candidate, Inputs: [], InputAccesses: [], Outputs: [new ResourceReference(Candidate)],
                 OutputAccesses: [RenderGraphPortAccess.ComputeWrite], CountsKernelWork: true, Members: SdfKernelInterfaces.EnvironmentMembers),
-            new(Name: Coefficients, Inputs: [new ResourceReference(Map)], InputAccesses: [RenderGraphPortAccess.ComputeRead],
-                Outputs: [new ResourceReference(Coefficients)], OutputAccesses: [RenderGraphPortAccess.ComputeWrite],
+            new(Name: Reduce, Inputs: [new ResourceReference(Candidate)], InputAccesses: [RenderGraphPortAccess.ComputeRead],
+                Outputs: [new ResourceReference(CandidateCoefficients)], OutputAccesses: [RenderGraphPortAccess.ComputeWrite],
+                CountsKernelWork: true, Members: SdfKernelInterfaces.EnvironmentMembers),
+            // The publication reads the candidate map; the candidate's coefficients are its input only so the planner keeps
+            // the reduction, whose output no other pass reads (the host reads it back), and orders it first.
+            new(Name: Publish, Inputs: [new ResourceReference(Candidate), new ResourceReference(CandidateCoefficients)],
+                InputAccesses: [RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
+                Outputs: [new ResourceReference(Map), new ResourceReference(Coefficients)],
+                OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
                 CountsKernelWork: true, Members: SdfKernelInterfaces.EnvironmentMembers),
             new(Name: Screens, Inputs: [], InputAccesses: [], Outputs: [new ResourceReference(Screens)],
                 OutputAccesses: [RenderGraphPortAccess.ComputeWrite], CountsKernelWork: true, Members: SdfKernelInterfaces.EnvironmentMembers),

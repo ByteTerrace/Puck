@@ -161,6 +161,7 @@ public sealed class SdfKernelSet {
         SdfKernel.Display => "sdf-display",
         SdfKernel.SkyEnvironment => "sdf-sky-environment",
         SdfKernel.SkyEnvironmentReduce => "sdf-sky-environment-reduce",
+        SdfKernel.SkyEnvironmentPublish => "sdf-sky-environment-publish",
         SdfKernel.ScreenEmission => "sdf-screen-emission",
         SdfKernel.Resolve => "sdf-resolve",
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(kernel), actualValue: kernel, message: "Not an SDF kernel."),
@@ -209,7 +210,7 @@ public sealed class SdfKernelSet {
             SdfKernel.Sky or SdfKernel.Composite or SdfKernel.Particles or SdfKernel.ParticlesPlain => SdfWorldInterfaces.SkyParameters.Layout,
             SdfKernel.Glass or SdfKernel.GlassPlain or SdfKernel.GlassTiles or SdfKernel.GlassReflections => SdfWorldInterfaces.GlassParameters.Layout,
             SdfKernel.BloomDown or SdfKernel.BloomUp or SdfKernel.Display => SdfWorldInterfaces.OpticsParameters.Layout,
-            SdfKernel.SkyEnvironment or SdfKernel.SkyEnvironmentReduce or SdfKernel.ScreenEmission => SdfWorldInterfaces.EnvironmentParameters.Layout,
+            SdfKernel.SkyEnvironment or SdfKernel.SkyEnvironmentReduce or SdfKernel.SkyEnvironmentPublish or SdfKernel.ScreenEmission => SdfWorldInterfaces.EnvironmentParameters.Layout,
             _ => SdfWorldInterfaces.WorldLayout,
         };
     /// <summary>Returns the compute pipeline a kernel is created as: its interface's layout (<see cref="LayoutOf"/>),
