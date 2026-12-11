@@ -41,7 +41,8 @@ void sdfViewsSurfaceShadows(SdfPixel p, inout SdfSurfaceSample s) {
     bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
 
-    // The record's own, read again here rather than held from the sample's load.
+    // The record's own, read again here rather than held from the sample's load: read whether or not the filter record
+    // replaces them, so the sample's own values are dead after its load.
     s.ambient = f16tof32(sdfVisibilityRecordBuffer[visibilityRecord + SdfVisibilityShadingWord] >> 16u);
     s.shadows = sdfLoadVisibilityShadows(visibilityRecord);
     if (or(ambientFilter, shadowFilter)) {
