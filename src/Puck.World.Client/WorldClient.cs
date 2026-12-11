@@ -1504,8 +1504,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         // Field and document row cells are state the snapshot carries beside the document; the mirror re-reads the
         // rows they moved in the image's one refresh, below.
-        var movedRows = m_stateView.ApplyFieldCells(
-            deltas: snapshot.FieldCells.Span,
+        var movedRows = m_stateView.ApplyCells(
+            cells: snapshot.DocumentCells.Span,
+            fields: snapshot.Fields,
             moved: m_movedRows
         );
 

@@ -31,6 +31,7 @@ public sealed class WorldShadeFields {
     private IReadOnlyDictionary<string, SdfShadeDefinition>? m_shades;
     private IReadOnlyList<WorldFieldsSection>? m_regions;
     private IReadOnlyList<SdfShadeField> m_published = [];
+    private ulong m_rows;
 
     /// <summary>Returns the live rows the definition's shade programs read.</summary>
     /// <param name="definition">The world definition whose shades table and field regions name the rows.</param>
@@ -41,16 +42,21 @@ public sealed class WorldShadeFields {
     public IReadOnlyList<SdfShadeField> Follow(WorldDefinition definition, WorldStateMirror mirror) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
-        if (!ReferenceEquals(objA: definition, objB: m_definition) || !ReferenceEquals(objA: mirror, objB: m_mirror)) {
+        // A delivered row the bindings hold may be replaced without the definition moving (a row the stream's field image
+        // shares, WorldFieldImage), which the rows' generation says.
+        var rows = mirror.FieldRowsGeneration;
+
+        if (!ReferenceEquals(objA: definition, objB: m_definition) || !ReferenceEquals(objA: mirror, objB: m_mirror) || (rows != m_rows)) {
             var shades = definition.ShadesRaw;
             var regions = definition.FieldRegions;
 
             if (!ReferenceEquals(objA: shades, objB: m_shades) || !ReferenceEquals(objA: regions, objB: m_regions) ||
-                !ReferenceEquals(objA: mirror, objB: m_mirror)) {
+                !ReferenceEquals(objA: mirror, objB: m_mirror) || (rows != m_rows)) {
                 m_published = Shape(mirror: mirror, regions: regions, shades: shades);
                 m_shades = shades;
                 m_regions = regions;
                 m_mirror = mirror;
+                m_rows = rows;
             }
             m_definition = definition;
         }

@@ -78,8 +78,9 @@ public sealed class FieldLattice {
 
     private readonly FixedQ4816 m_bodyCouplingCeiling;
     private readonly FixedQ4816 m_cellSize;
-    private readonly bool[][] m_deltaDirty;
-    private readonly List<int> m_deltas = [];
+    // Each field's cells written since the last take: a take reads them in ascending cell order a word at a time, so its
+    // cost follows the changed cells and the field's words, never a sort.
+    private readonly FieldCellMarks m_changed;
     private readonly int m_depth;
     private readonly Int128[] m_flowDelta;
     private (Int128[] X, Int128[] Z)? m_flowFlux;
@@ -113,11 +114,6 @@ public sealed class FieldLattice {
     /// <summary>One captured lattice: raw Q48.16 cell values per field, field-major.</summary>
     /// <param name="Raw">The raw values, one array per declared field.</param>
     public sealed record Checkpoint(IReadOnlyList<long[]> Raw);
-    /// <summary>One cell whose value changed since the last take.</summary>
-    /// <param name="Cell">The cell index.</param>
-    /// <param name="Field">The field ordinal.</param>
-    /// <param name="Raw">The cell's raw <see cref="FixedQ4816"/> bits after the change.</param>
-    public readonly record struct Delta(int Cell, byte Field, long Raw);
 
     // The canonical field/state read and write sets one compiled reaction carries — computed once per install, from
     // the plain reaction records, the same shape the document-side compiler derives for its own dependency plan.
@@ -148,7 +144,7 @@ public sealed class FieldLattice {
         m_isMedium = new bool[fields.Count];
         m_values = new FixedQ4816[fields.Count][];
         m_valueRevisions = new ulong[fields.Count];
-        m_deltaDirty = new bool[fields.Count][];
+        m_changed = new FieldCellMarks(depth: m_depth, fields: fields.Count, layers: m_layers, width: m_width);
         m_scratch = new FixedQ4816[CellCount];
         m_flowDelta = new Int128[CellCount];
         m_flowHeights = new FixedQ4816[CellCount];
@@ -175,7 +171,6 @@ public sealed class FieldLattice {
             m_heightScale[field] = row.HeightScale;
             m_isMedium[field] = (row.IsMedium && !row.SimulationOnly);
             m_values[field] = new FixedQ4816[CellCount];
-            m_deltaDirty[field] = new bool[CellCount];
 
             // DERIVED, never authored: the tallest surface any height-bearing field can raise. A body standing ON
             // that surface still sits above the top voxel row, so the Emit/Expose body coupling must reach it —
@@ -556,16 +551,9 @@ public sealed class FieldLattice {
     );
     private static FixedQ4816 ClampRate(FixedQ4816 rate) =>
         FixedQ4816.Clamp(value: rate, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One);
-    private void ClearDeltas() {
-        foreach (var key in m_deltas) {
-            var field = (key / CellCount);
-            var cell = (key - (field * CellCount));
-
-            m_deltaDirty[field][cell] = false;
-        }
-
-        m_deltas.Clear();
-    }
+    private void ClearDeltas() => m_changed.Clear();
+    // Notes one written cell for the next take.
+    private void NoteChanged(int field, int cell) => m_changed.Mark(cell: cell, field: field);
     private static ReactionSets CompileFlowSets(FieldReactionInput.Flow flow) {
         var stateInputs = new List<FieldScalarInput> { flow.Rate };
 
@@ -1248,12 +1236,7 @@ public sealed class FieldLattice {
 
         m_values[field][cell] = clamped;
         m_valueRevisions[field]++;
-
-        if (!m_deltaDirty[field][cell]) {
-            m_deltaDirty[field][cell] = true;
-            m_deltas.Add(item: ((field * CellCount) + cell));
-        }
-
+        NoteChanged(field: field, cell: cell);
         m_revision++;
     }
 
@@ -1847,8 +1830,10 @@ public sealed class FieldLattice {
         return changed;
     }
     /// <summary>Restores every cell from a checkpoint whose shape and values match this lattice. Only a field whose
-    /// values the checkpoint changes moves its <see cref="ValueRevision"/>, and a checkpoint equal to the lattice
-    /// changes nothing at all, its pending deltas included.</summary>
+    /// values the checkpoint changes moves its <see cref="ValueRevision"/>, and each cell it changes is owed to the next
+    /// take as any write is, so a restore that moves only some cells owes only those, never every cell: what a take
+    /// carries follows the cells that moved, never the fact that some did. A checkpoint equal to the lattice changes
+    /// nothing at all.</summary>
     /// <param name="checkpoint">The checkpoint.</param>
     public void Restore(Checkpoint checkpoint) {
         ValidateCheckpoint(checkpoint: checkpoint);
@@ -1865,6 +1850,7 @@ public sealed class FieldLattice {
 
                 if (values[cell] != restored) {
                     values[cell] = restored;
+                    NoteChanged(cell: cell, field: field);
                     fieldChanged = true;
                 }
             }
@@ -1873,12 +1859,7 @@ public sealed class FieldLattice {
                 changed = true;
             }
         }
-        if (!changed) {
-            return;
-        }
-        ClearDeltas();
-        m_fullResync = true;
-        m_revision++;
+        if (changed) { m_revision++; }
     }
     /// <summary>Steps the reactions once when <paramref name="tick"/> falls on the cadence; a no-op otherwise. The
     /// host is invoked directly (no per-call delegate is allocated) so a lattice pays nothing beyond the cadence
@@ -1969,72 +1950,66 @@ public sealed class FieldLattice {
             }
         }
     }
-    /// <summary>Takes the cell deltas written since the last take — or every cell, when a full resync is owed
-    /// (construction, restore, or a primer snapshot).</summary>
-    /// <param name="full">Whether to send every cell rather than the pending deltas.</param>
-    /// <param name="isFull">Whether the returned set covers every cell.</param>
-    /// <returns>The deltas, in the lattice's own scratch, which the next take overwrites: a caller copies what it
-    /// keeps.</returns>
-    public ReadOnlySpan<Delta> TakeDeltas(bool full, out bool isFull) {
-        if (
-            full ||
-            m_fullResync
-        ) {
-            var all = Taken(count: (FieldCount * CellCount));
-            var index = 0;
+    /// <summary>Gets whether the next take owes every cell of every field rather than the cells written since the last
+    /// one: after construction or a reseed (<see cref="Reseed"/>), which restart every cell whatever it held.</summary>
+    public bool OwesEveryCell => m_fullResync;
+    /// <summary>Returns how many cells of a field were written since the last take.</summary>
+    /// <param name="field">The field ordinal.</param>
+    /// <returns>The written cell count, each cell counted once however often it was written.</returns>
+    public int ChangedCellCount(int field) => m_changed.Count(field: field);
+    /// <summary>Copies the cells of one field written since the last take, in ascending cell order, with their current
+    /// raw values. Reads a word of cells at a time, so the cost is the field's words plus its written cells.</summary>
+    /// <param name="field">The field ordinal.</param>
+    /// <param name="cells">The destination of the cell indices, at least <see cref="ChangedCellCount"/> long.</param>
+    /// <param name="raw">The destination of the cells' raw <see cref="FixedQ4816"/> bits, as long as
+    /// <paramref name="cells"/>.</param>
+    /// <returns>How many cells were copied, <see cref="ChangedCellCount"/>.</returns>
+    public int CopyChangedCells(int field, Span<int> cells, Span<long> raw) {
+        var values = m_values[field];
+        var count = 0;
 
-            for (var field = 0; (field < FieldCount); field++) {
-                for (var cell = 0; (cell < CellCount); cell++) {
-                    all[index++] = new Delta(
-                        Cell: cell,
-                        Field: ((byte)field),
-                        Raw: m_values[field][cell].Value
-                    );
-                }
-            }
-
-            // An explicit full take is a per-sink primer and must not steal the shared incremental stream. Only the
-            // lattice-owned resync flag (construction/restore) consumes pending writes for everybody.
-            if (!full) {
-                ClearDeltas();
-                m_fullResync = false;
-            }
-            isFull = true;
-
-            return all;
+        foreach (var cell in m_changed.Members(field: field)) {
+            cells[count] = cell;
+            raw[count++] = values[cell].Value;
         }
-
-        isFull = false;
-
-        if (m_deltas.Count == 0) {
-            return [];
-        }
-
-        var taken = Taken(count: m_deltas.Count);
-
-        for (var index = 0; (index < m_deltas.Count); index++) {
-            var key = m_deltas[index];
-            var field = (key / CellCount);
-            var cell = (key - (field * CellCount));
-
-            taken[index] = new Delta(
-                Cell: cell,
-                Field: ((byte)field),
-                Raw: m_values[field][cell].Value
-            );
-        }
-
-        ClearDeltas();
-
-        return taken;
+        return count;
     }
+    /// <summary>Copies every cell's raw value of one field, in cell order.</summary>
+    /// <param name="field">The field ordinal.</param>
+    /// <param name="raw">The destination, at least <see cref="CellCount"/> long.</param>
+    public void CopyValues(int field, Span<long> raw) =>
+        System.Runtime.InteropServices.MemoryMarshal.Cast<FixedQ4816, long>(span: m_values[field].AsSpan()).CopyTo(destination: raw);
+    /// <summary>Ends a take that consumed the shared stream: forgets every written cell and the owed resync. A take
+    /// made for one reader alone (a primer) reads the values and leaves both to the stream.</summary>
+    public void SettleChanges() {
+        ClearDeltas();
+        m_fullResync = false;
+    }
+    /// <summary>Restores one contiguous run of a field's cells from raw values, as <see cref="Restore"/> does for the
+    /// whole lattice: a written cell moves the field's <see cref="ValueRevision"/> and is owed to the next take, and a
+    /// run equal to the cells it covers changes nothing.</summary>
+    /// <param name="field">The field ordinal.</param>
+    /// <param name="start">The first cell of the run.</param>
+    /// <param name="raw">The run's raw <see cref="FixedQ4816"/> bits, one a cell from <paramref name="start"/>.</param>
+    /// <returns><see langword="true"/> when any cell changed.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="field"/> is not a field ordinal, or the run reaches
+    /// outside the lattice.</exception>
+    public bool RestoreRun(int field, int start, ReadOnlySpan<long> raw) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)field, other: (uint)FieldCount, paramName: nameof(field));
+        if ((start < 0) || (raw.Length > (CellCount - start))) { throw new ArgumentOutOfRangeException(paramName: nameof(start)); }
+        var values = System.Runtime.InteropServices.MemoryMarshal.Cast<FixedQ4816, long>(span: m_values[field].AsSpan(start: start, length: raw.Length));
+        var changed = false;
 
-    private Delta[] m_taken = [];
-
-    // The take's scratch, grown to hold count deltas.
-    private Span<Delta> Taken(int count) {
-        ArrayCapacity.EnsureScratch(ref m_taken, count);
-        return m_taken.AsSpan(length: count, start: 0);
+        for (var index = 0; (index < raw.Length); index++) {
+            if (values[index] == raw[index]) { continue; }
+            values[index] = raw[index];
+            NoteChanged(field: field, cell: (start + index));
+            changed = true;
+        }
+        if (!changed) { return false; }
+        m_valueRevisions[field]++;
+        m_revision++;
+        return true;
     }
 
     /// <summary>Resolves the cell a BODY couples to for the <see cref="FieldReactionInput.Emit"/>/

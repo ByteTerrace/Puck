@@ -13,6 +13,19 @@ namespace Puck.World.Server.Tests;
 /// policy is disclose-all, so nothing already checked in changes behavior.
 /// </summary>
 public sealed class ObserverDisclosureLawTests {
+    // One field's cell writes as lattice runs, and the cells a snapshot's runs carry, in order.
+    private static WorldFieldChanges Heat(bool full, params (int Cell, long Raw)[] writes) => WorldFieldChanges.Of(full: full,
+        writes: writes.Select(selector: static write => (new WorldFieldAddress(Region: "world", Field: "heat"), write.Cell, write.Raw)).ToArray());
+    private static (int Cell, long Raw)[] CellsOf(in WorldFieldChanges fields) {
+        var cells = new List<(int, long)>();
+        var indices = fields.Cells.Span;
+        var values = fields.Values.Span;
+
+        foreach (var run in fields.Runs.Span) {
+            for (var index = 0; (index < run.Count); index++) { cells.Add(item: ((run.Dense ? index : indices[(run.CellStart + index)]), values[(run.ValueStart + index)])); }
+        }
+        return [.. cells];
+    }
     private static EntitySnapshot Entity(int index, float x) =>
         new(
             Index: index,
@@ -50,19 +63,7 @@ public sealed class ObserverDisclosureLawTests {
 
         var full = primer with {
             Tick = 2UL,
-            FieldsFull = true,
-            FieldCells = new[] {
-                new FieldCellDelta(
-            Cell: 3,
-            Field: 0,
-            Raw: 30L
-        ),
-                new FieldCellDelta(
-            Cell: 4,
-            Field: 0,
-            Raw: 40L
-        ),
-            },
+            Fields = Heat(true, (3, 30L), (4, 40L)),
         };
 
         Assert.False(condition: sampler.TryProject(
@@ -73,25 +74,21 @@ public sealed class ObserverDisclosureLawTests {
         sampler.SetUpdateSeconds(updateSeconds: 0f);
         var latest = primer with {
             Tick = 3UL,
-            FieldCells = new[] { new FieldCellDelta(
-            Cell: 3,
-            Field: 0,
-            Raw: 31L
-        ) },
+            Fields = Heat(false, (3, 31L)),
         };
 
         Assert.True(condition: sampler.TryProject(
             projected: out var projected,
             snapshot: in latest
         ));
-        Assert.True(condition: projected.FieldsFull);
+        Assert.True(condition: projected.Fields.Full);
         Assert.Equal(
             (2UL * Fixtures.StepTicksAt(rateHz: Fixtures.RecordedTraceRateHz)),
             projected.StepTicks
         );
         Assert.Equal(
             new[] { (3, 31L), (4, 40L) },
-            projected.FieldCells.Span.ToArray().Select(selector: delta => (delta.Cell, delta.Raw)).ToArray()
+            CellsOf(fields: projected.Fields)
         );
     }
     [Fact]
@@ -128,7 +125,7 @@ public sealed class ObserverDisclosureLawTests {
         var sampler = new WorldProjectionSampler(updateSeconds: 0.03f);
         WorldSnapshot At(ulong tick, long raw = 0L) => new(
             Tick: tick, Revision: 0, StepTicks: width, Entries: Array.Empty<EntitySnapshot>(), Authority: "boot",
-            FieldCells: ((raw == 0L) ? [] : new[] { new FieldCellDelta(Cell: 2, Field: 0, Raw: raw) }));
+            Fields: ((raw == 0L) ? default : Heat(false, (2, raw))));
 
         var first = At(tick: 1UL);
         Assert.True(condition: sampler.TryProject(projected: out _, snapshot: in first));
@@ -139,7 +136,7 @@ public sealed class ObserverDisclosureLawTests {
         Assert.True(condition: sampler.TryProject(projected: out var administrative, snapshot: in edit));
         Assert.Equal(expected: 2UL, actual: administrative.Tick);
         Assert.Equal(expected: width, actual: administrative.StepTicks);
-        Assert.Equal(expected: [5L], actual: administrative.FieldCells.Span.ToArray().Select(selector: static delta => delta.Raw));
+        Assert.Equal(expected: [5L], actual: CellsOf(fields: administrative.Fields).Select(selector: static cell => cell.Raw));
 
         var again = At(tick: 2UL, raw: 6L);
         Assert.True(condition: sampler.TryProject(projected: out var repeated, snapshot: in again));
@@ -223,13 +220,7 @@ public sealed class ObserverDisclosureLawTests {
                 index: 7,
                 x: tick
             ) with { Continuity = continuity, Generation = 3 } },
-            FieldCells: ((fieldRaw == 0L)
-            ? []
-            : new[] { new FieldCellDelta(
-                    Cell: 11,
-                    Field: 2,
-                    Raw: fieldRaw
-                ) }),
+            Fields: ((fieldRaw == 0L) ? default : Heat(false, (11, fieldRaw))),
             Revision: 0,
             StepTicks: Fixtures.StepTicksAt(rateHz: Fixtures.RecordedTraceRateHz),
             Tick: tick
@@ -292,7 +283,7 @@ public sealed class ObserverDisclosureLawTests {
         );
         Assert.Equal(
             expected: 90L,
-            actual: Assert.Single(collection: projected.FieldCells.ToArray()).Raw
+            actual: Assert.Single(collection: CellsOf(fields: projected.Fields)).Raw
         );
     }
     [Fact]

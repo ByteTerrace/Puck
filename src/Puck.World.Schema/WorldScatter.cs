@@ -187,6 +187,36 @@ public sealed class WorldScatterFields {
         return stamp;
     }
 
+    /// <summary>Returns whether a marked cell lies in the cells a program's candidates in one region can sample, the
+    /// cells <see cref="Stamp"/> hashes: when none does, the region's stamp is what it was before the marked cells
+    /// moved, so a reader that marked every cell it changed keeps that stamp without hashing again.</summary>
+    /// <param name="program">The program.</param>
+    /// <param name="region">The region of candidates, as <see cref="Stamp"/> takes it.</param>
+    /// <param name="marks">Each lattice's marks, in region order, or <see langword="null"/> for a lattice none of whose
+    /// cells moved.</param>
+    /// <returns><see langword="true"/> when the stamp may have moved; <see langword="false"/> for a program that reads
+    /// no field.</returns>
+    public bool Touches(SdfSpatialProgram program, in SdfSpatialRegion region, IReadOnlyList<FieldCellMarks?> marks) {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        ArgumentNullException.ThrowIfNull(argument: marks);
+        var count = program.Fields.Count;
+
+        if (count == 0) { return false; }
+        var binding = (Binding)Bind(program: program);
+        var boxes = ((count <= 16) ? stackalloc FixedAabb[count] : new FixedAabb[count]);
+        var whole = ((count <= 16) ? stackalloc bool[count] : new bool[count]);
+
+        program.FieldFootprints(boxes: boxes, region: in region, whole: whole);
+        for (var field = 0; (field < count); field++) {
+            foreach (var (lattice, row) in binding.Rows[field]) {
+                if ((lattice >= marks.Count) || (marks[lattice] is not { } marked)) { continue; }
+                if (m_regions[lattice].Lattice.TryCellRange(box: (whole[field] ? FixedAabb.Everywhere : boxes[field]), outside: out _, range: out var range) &&
+                    marked.AnyIn(field: row, range: in range)) { return true; }
+            }
+        }
+        return false;
+    }
+
     // The most region stamps one set of revisions keeps before starting over, so fields that never move hold a bounded
     // table however many cells are visited.
     private const int MaxHeldRegions = 16_384;
@@ -402,6 +432,20 @@ public sealed class WorldScatterGenerator {
         var entry = EntryOf(placement: key.Placement);
 
         return (TryLocalCell(entry: entry, key: key, box: out var local) ? StampOf(entry: entry, fields: fields, local: in local) : 0UL);
+    }
+    /// <summary>Returns whether a marked field cell lies in the cells a cell's stamp reads
+    /// (<see cref="WorldScatterFields.Touches"/>), so a cell none of whose read cells moved keeps its stamp.</summary>
+    /// <param name="key">The cell.</param>
+    /// <param name="fields">The field values.</param>
+    /// <param name="marks">Each lattice's marks, in region order, or <see langword="null"/> for a lattice none of whose
+    /// cells moved.</param>
+    /// <returns><see langword="true"/> when the cell's stamp may have moved.</returns>
+    public bool StampTouches(WorldScatterCellKey key, WorldScatterFields fields, IReadOnlyList<FieldCellMarks?> marks) {
+        ArgumentNullException.ThrowIfNull(argument: fields);
+        var entry = EntryOf(placement: key.Placement);
+
+        return ((entry.Program is { Fields.Count: > 0 } program) && TryLocalCell(entry: entry, key: key, box: out var local) &&
+            fields.Touches(marks: marks, program: program, region: RegionOf(entry: entry, local: in local)));
     }
     /// <summary>Returns whether a placement's program reads a field row.</summary>
     /// <param name="placement">The placement's index.</param>

@@ -63,17 +63,17 @@ public sealed partial class WorldServer {
         }
         return count;
     }
-    internal void CopyPublishedCells(Span<FieldCellDelta> cells, bool full) {
+    internal void CopyPublishedCells(Span<DocumentCellDelta> cells, bool full) {
         var next = 0;
 
         for (var row = 0; (row < m_documentRowCount); row++) {
             if (!full && !m_snapshotRows[row]) { continue; }
-            cells[next++] = new FieldCellDelta(Cell: -1, Field: 0, Raw: m_arena.CellCount(rowOrdinal: row), Row: row);
+            cells[next++] = new DocumentCellDelta(Row: row, Cell: -1, Raw: m_arena.CellCount(rowOrdinal: row));
             var cursor = 0;
             var position = 0;
 
             while (m_arena.TryNextCellImage(cursor: ref cursor, image: out var image, rowOrdinal: row)) {
-                cells[next++] = new FieldCellDelta(Cell: position++, Field: 0, Raw: 0L, Row: row, Image: image);
+                cells[next++] = new DocumentCellDelta(Row: row, Cell: position++, Image: image);
             }
         }
     }

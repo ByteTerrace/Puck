@@ -331,6 +331,25 @@ public ref struct WireReader {
         }
         return folded.ZigZagDecode<long, ulong>();
     }
+    /// <summary>Reads one non-negative count written by <see cref="WireWriter.WriteVarCount"/>: a minimal LEB128,
+    /// refusing a padded or overlong spelling or a value above its cap.</summary>
+    /// <param name="field">The field name used in the refusal narration.</param>
+    /// <param name="maximum">The largest admitted value.</param>
+    /// <returns>The value, or zero once a refusal has latched.</returns>
+    public int ReadVarCount(string field, int maximum) {
+        if (Failed) {
+            return 0;
+        }
+        if (!Leb128.TryRead(data: m_bytes, maxBits: 32, offset: ref m_offset, requireMinimal: true, value: out var value)) {
+            Fail(detail: $"{field} is truncated or not minimally spelled", refusal: WireRefusal.PayloadMalformed);
+            return 0;
+        }
+        if (value > (ulong)Math.Max(val1: 0, val2: maximum)) {
+            Fail(detail: $"{field} {value} exceeds {maximum}", refusal: WireRefusal.PayloadTooLarge);
+            return 0;
+        }
+        return (int)value;
+    }
     /// <summary>Reads one little-endian double-precision float. Presentation-only lanes carry it; simulation values
     /// never do.</summary>
     /// <returns>The value, or zero once a refusal has latched.</returns>
@@ -916,6 +935,17 @@ public sealed class WireWriter : LittleEndianWriter {
         Span<byte> spelling = stackalloc byte[Leb128.MaxByteCount];
 
         WriteBytes(value: spelling[..Leb128.Write(destination: spelling, value: value.ZigZagEncode<long, ulong>())]);
+    }
+    /// <summary>Writes one non-negative count or index at a width that grows with its magnitude: a minimal LEB128
+    /// (<see cref="WireReader.ReadVarCount"/>), one byte below 128.</summary>
+    /// <param name="value">The value, zero or more.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    [SkipLocalsInit]
+    public void WriteVarCount(int value) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: value);
+        Span<byte> spelling = stackalloc byte[Leb128.MaxByteCount];
+
+        WriteBytes(value: spelling[..Leb128.Write(destination: spelling, value: (ulong)value)]);
     }
     /// <summary>Writes one presentation vector.</summary>
     /// <param name="value">The value.</param>

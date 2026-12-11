@@ -285,6 +285,12 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
   any build on a machine where a sandboxed lane is building: the Roslyn compiler server is shared by user, and a build
   that reuses one a sandboxed lane started writes through that lane's sandbox, failing with CS0016 "Read-only file
   system" on its own `obj`.
+- `git worktree remove` on Windows deletes through a directory junction inside the worktree. A worktree whose
+  `src/Puck.Dashboard/src/node_modules` was a junction to the main checkout's took the main checkout's packages with
+  it, and through their workspace links its tracked `host` and `portal` sources. Before removing a worktree, list its
+  links (`Get-ChildItem -Recurse -Force -Attributes ReparsePoint` from its root) and remove each one
+  alone with `rmdir` (which deletes the link, not its target). If it happens, `git checkout HEAD -- <path>` restores the
+  tracked files and `npm ci` from `src/Puck.Dashboard/src` the packages.
 
 **GPUs and displays**
 

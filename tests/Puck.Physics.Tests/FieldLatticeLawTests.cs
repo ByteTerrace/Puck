@@ -577,10 +577,7 @@ public sealed class FieldLatticeLawTests {
             )]);
         var lattice = new FieldLattice(input: original);
 
-        _ = lattice.TakeDeltas(
-            full: false,
-            isFull: out _
-        );
+        lattice.SettleChanges();
         FieldLatticeSteps.Step(lattice: lattice);
         var preservedRevision = lattice.Revision;
         var preservedRaw = lattice.Capture().Raw[0][0];
@@ -848,60 +845,19 @@ public sealed class FieldLatticeLawTests {
             ),
         ]));
 
-        _ = lattice.TakeDeltas(
-            full: false,
-            isFull: out _
-        );
+        lattice.SettleChanges();
         FieldLatticeSteps.Step(lattice: lattice);
 
-        var deltas = lattice.TakeDeltas(
-            full: false,
-            isFull: out var full
-        ).ToArray();
+        Assert.False(condition: lattice.OwesEveryCell);
+        Assert.Equal(expected: 1, actual: lattice.ChangedCellCount(field: 0));
+        Span<int> cells = stackalloc int[1];
+        Span<long> raw = stackalloc long[1];
 
-        Assert.False(condition: full);
-        var delta = Assert.Single(collection: deltas);
-
+        Assert.Equal(expected: 1, actual: lattice.CopyChangedCells(cells: cells, field: 0, raw: raw));
         Assert.Equal(
             expected: FixedQ4816.FromInteger(value: 3).Value,
-            actual: delta.Raw
+            actual: raw[0]
         );
-    }
-    [Fact]
-    public void PrimerFullTake_DoesNotConsumeSharedIncrementalDeltas() {
-        var lattice = new FieldLattice(input: Fields(reactions: [
-            new FieldReactionInput.Transform(
-                When: [],
-                Then: [new FieldWriteInput(
-                        Field: 0,
-                        Op: FieldWriteOp.Add,
-                        Value: new FieldScalarInput(
-                            Literal: FixedQ4816.One,
-                            State: default
-                        )
-                    )]
-            ),
-        ]));
-
-        _ = lattice.TakeDeltas(
-            full: false,
-            isFull: out _
-        );
-        FieldLatticeSteps.Step(lattice: lattice);
-
-        var primer = lattice.TakeDeltas(
-            full: true,
-            isFull: out var primerFull
-        ).ToArray();
-        var incremental = lattice.TakeDeltas(
-            full: false,
-            isFull: out var incrementalFull
-        ).ToArray();
-
-        Assert.True(condition: primerFull);
-        Assert.Single(collection: primer);
-        Assert.False(condition: incrementalFull);
-        Assert.Single(collection: incremental);
     }
     [Fact]
     public void ReadBackNamesTheCompiledExecutionAndDependencyPlan() {
