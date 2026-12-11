@@ -962,18 +962,25 @@ public sealed partial class WorldDocument {
     private readonly SnapshotCarrier m_tickCarrier = new(consumesContinuity: true);
     private readonly SnapshotCarrier m_primerCarrier = new(consumesContinuity: false);
     private int[] m_snapshotOffsets = [];
-    // The authority tick-stream serial of the last tick take (WorldFieldChanges.Serial), moved once a tick take; it
-    // starts at one so a primer before the first tick carries a serial too.
+    // The authority tick-stream serial of the last tick take (WorldFieldChanges.Serial), moved once a tick take, and the
+    // take sequence (WorldFieldChanges.Sequence), moved once every take; both start over under a renewed catalog.
     private long m_fieldSerial = 1L;
+    private long m_fieldSequence;
 
     // Takes the lattice runs a snapshot carries into its carrier's columns (WorldFieldTakes.Take). A tick take moves the
     // serial by one, so the takes a stream hands on run without a gap; a primer carries the serial of the last tick take,
-    // and its revision tells it apart from that take when writes (a restore's included) came since.
+    // and its sequence orders it after that take. Before either counter could wrap, the population renews its catalog, a
+    // fresh identity under which readers share nothing they shared before, and both start over.
     private WorldFieldChanges TakeFieldRuns(WorldFieldChangeBuffer buffer, bool consumes) {
         var population = Host.Population;
 
+        if (m_fieldSequence >= (long.MaxValue - 1L)) {
+            population.RenewFieldCatalog();
+            m_fieldSerial = 1L;
+            m_fieldSequence = 0L;
+        }
         return WorldFieldTakes.Take(buffer: buffer, catalog: population.FieldCatalog, consumes: consumes, lattices: population.FieldLattices,
-            serial: (consumes ? ++m_fieldSerial : m_fieldSerial));
+            sequence: ++m_fieldSequence, serial: (consumes ? ++m_fieldSerial : m_fieldSerial));
     }
 
     private SnapshotRows? m_snapshotRows;

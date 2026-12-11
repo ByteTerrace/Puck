@@ -5,19 +5,24 @@ namespace Puck.World.Server;
 /// <summary>One stream's lattice disclosure: what of an authority's runs (<see cref="WorldFieldChanges"/>) its recipient
 /// is handed, under which catalog.</summary>
 /// <remarks>
-/// <para>A field the recipient reads whole travels as the authority took it. Any other field carries only the cells of
-/// its run that the recipient's disclosure admits, always as a sparse run. A stream names fields through a catalog of its
+/// <para>A stream whose recipient reads whole every field the runs carry is handed the authority's runs as they came.
+/// Any other stream keeps an image of what it last handed its recipient and hands on, for every field, only the cells
+/// the recipient may read whose value differs from that image (or that it was never handed); its full marker
+/// (<see cref="WorldFieldChanges.Full"/>) is its own, set on its first delivery and on a primer (an attach or a cut),
+/// which start its image over, and never by an authority's resync, whose runs it compares like any other. A stream names fields through a catalog of its
 /// own: the authority's, when its recipient reads every field whole as the stream first carries one or carries a full
 /// image, and otherwise one that lists a field the first time the stream hands on a cell of it, so no catalog names a
 /// field its stream never disclosed. Runs a stream reads whole under the authority's catalog are handed on as they came,
 /// serial included, which is what lets readers in one process apply them once
 /// (<see cref="Puck.World.Client.WorldFieldImage"/>).</para>
-/// <para><b>Invariant: what a restricted field hands on depends only on what its recipient may read.</b> Enforced by the
-/// taker (<see cref="WorldFieldTakes.Take"/>), the one producer of authority runs: a run that is not a full image lists
-/// exactly the cells written since the last take, dense only when every cell was, so filtering a run keeps exactly the
-/// disclosed cells that were written, whatever was written beside them, and a stream's catalog grows only with them. A
-/// full image lists every cell whatever was written. The sampler keeps the same shape (a dense run only when every
-/// cell was written in the interval).</para>
+/// <para><b>Invariant: what a restricted stream hands on depends only on what its recipient may read.</b> Enforced here,
+/// after disclosure: a cell goes only when its readable value differs from the one the stream last handed on, the full
+/// marker follows only the stream's own start and primers, and the catalog grows only with cells that go, so neither an
+/// authority's full image nor cells written beside the readable ones change the stream's runs, bytes, marker or catalog.
+/// The producer keeps its runs exact as well (<see cref="WorldFieldTakes.Take"/>: a run that is not a full image lists
+/// exactly the cells written, and a restore owes only the cells it moved), and samplers compose the same shape, so a
+/// stream's first comparison after it stops reading everything whole sees only cells that moved. Where it stops: a cell
+/// that becomes readable without being written is handed on at its next write or the stream's next primer.</para>
 /// </remarks>
 public sealed class WorldFieldStream {
     // The stream's lattice runs, the authority catalog they were last mapped from, this stream's catalog, and each
@@ -26,6 +31,45 @@ public sealed class WorldFieldStream {
     private WorldFieldCatalog? m_authorityCatalog;
     private WorldFieldCatalog? m_catalog;
     private int[] m_streamOrdinals = [];
+    // What the stream last handed its recipient of each field (by authority ordinal) while it disclosed only some of what
+    // it reads; whether that image is current (a delivery handed on whole leaves it behind); and whether the stream has
+    // delivered at all.
+    private Image?[] m_images = [];
+    private bool m_imageKept;
+    private bool m_started;
+
+    // One field's delivered cells: each cell's raw value and whether the recipient was ever handed it.
+    private sealed class Image {
+        private long[] m_values = [];
+        private ulong[] m_known = [];
+
+        public void Reserve(int cells) {
+            if (cells <= m_values.Length) { return; }
+            Array.Resize(array: ref m_values, newSize: cells);
+            Array.Resize(array: ref m_known, newSize: Puck.Maths.BitWords.WordsFor(members: cells));
+        }
+        // Records a cell's value; true when the recipient did not hold it.
+        public bool Take(int cell, long raw) {
+            ref var word = ref m_known[cell >> 6];
+            var bit = (1UL << (cell & 63));
+
+            if (((word & bit) != 0UL) && (m_values[cell] == raw)) { return false; }
+            word |= bit;
+            m_values[cell] = raw;
+            return true;
+        }
+        public void Forget() => Array.Clear(array: m_known);
+    }
+
+    private Image ImageOf(int authorityOrdinal, int cells) {
+        var image = (m_images[authorityOrdinal] ??= new Image());
+
+        image.Reserve(cells: cells);
+        return image;
+    }
+    private void ForgetImage() {
+        foreach (var image in m_images) { image?.Forget(); }
+    }
 
     /// <summary>Gets the stream's catalog, or <see langword="null"/> before its first runs.</summary>
     public WorldFieldCatalog? Catalog => m_catalog;
@@ -54,7 +98,21 @@ public sealed class WorldFieldStream {
         var whole = ReferenceEquals(objA: m_catalog, objB: authority);
 
         for (var index = 0; (whole && (index < runs.Length)); index++) { whole = disclosure.ReadsWhole(row: authority[runs[index].Field].Field); }
-        if (whole) { return fields; }
+        if (whole) {
+            // The recipient reads everything these runs carry, so nothing they reveal is withheld from it; the image this
+            // stream keeps for restricted deliveries no longer holds what the recipient holds.
+            m_imageKept = false;
+            m_started = true;
+            return fields;
+        }
+
+        // The stream starts its image over on its first delivery and on a primer (an attach or a cut), and on nothing
+        // else: an authority's full image is input, compared like any other.
+        var restart = (fields.Primer || !m_started);
+
+        if (restart || !m_imageKept) { ForgetImage(); }
+        m_imageKept = true;
+        m_started = true;
 
         var cells = fields.Cells.Span;
         var values = fields.Values.Span;
@@ -63,30 +121,31 @@ public sealed class WorldFieldStream {
         foreach (ref readonly var run in runs) {
             var address = authority[run.Field];
 
-            if (!disclosure.TryResolveRow(ordinal: out var row, row: address.Field)) { continue; }
+            if ((run.Count == 0) || !disclosure.TryResolveRow(ordinal: out var row, row: address.Field)) { continue; }
             var reads = disclosure.ReadsWhole(row: row);
             var source = values.Slice(start: run.ValueStart, length: run.Count);
             var stream = m_streamOrdinals[run.Field];
-
-            if (reads && run.Dense) {
-                source.CopyTo(destination: m_fields.AppendDense(count: run.Count, field: Ordinal(address: address, authorityOrdinal: run.Field, stream: stream)));
-                continue;
-            }
-            // A sparse run read whole is copied as it is; any other run keeps only the cells the recipient may read.
+            var image = ImageOf(authorityOrdinal: run.Field, cells: (run.Dense ? run.Count : (cells[(run.CellStart + run.Count - 1)] + 1)));
+            // Every cell the recipient may read is compared with what the stream last handed it, and only a cell that
+            // differs, or one it was never handed, goes.
             var kept = m_fields.AppendSparse(cells: out var keptCells, count: run.Count, field: Math.Max(val1: stream, val2: 0));
             var count = 0;
 
             for (var index = 0; (index < run.Count); index++) {
                 var cell = (run.Dense ? index : cells[(run.CellStart + index)]);
+                var raw = source[index];
 
                 if (!reads && !disclosure.Discloses(key: IndexKeyCache.Get(index: cell), row: row)) { continue; }
+                if (!image.Take(cell: cell, raw: raw)) { continue; }
                 keptCells[count] = cell;
-                kept[count++] = source[index];
+                kept[count++] = raw;
             }
             m_fields.TrimLast(count: count);
-            if ((count > 0) && (stream < 0)) { m_fields.RenameLast(field: Ordinal(address: address, authorityOrdinal: run.Field, stream: stream)); }
+            if (count == 0) { continue; }
+            if (stream < 0) { m_fields.RenameLast(field: Ordinal(address: address, authorityOrdinal: run.Field, stream: stream)); }
+            if (run.Dense && (count == run.Count)) { m_fields.DensifyLast(); }
         }
-        return m_fields.ToChanges(catalog: m_catalog, full: fields.Full);
+        return m_fields.ToChanges(catalog: m_catalog, full: restart);
     }
     /// <summary>Lets the stream's columns go when they stand at a size its deliveries do not use
     /// (<see cref="WorldFieldChangeBuffer.TrimExcess"/>).</summary>
@@ -101,6 +160,9 @@ public sealed class WorldFieldStream {
         if (ReferenceEquals(objA: m_catalog, objB: m_authorityCatalog)) { m_catalog = null; }
         m_authorityCatalog = authority;
         m_streamOrdinals = new int[authority.Count];
+        // The image is kept by authority ordinal, so a new catalog starts it over.
+        m_images = new Image?[authority.Count];
+        m_imageKept = false;
         for (var ordinal = 0; (ordinal < m_streamOrdinals.Length); ordinal++) {
             m_streamOrdinals[ordinal] = ((m_catalog is { } held) ? held.Addresses.IndexOf(value: authority[ordinal]) : -1);
         }

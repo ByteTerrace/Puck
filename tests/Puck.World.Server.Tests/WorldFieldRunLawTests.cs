@@ -102,7 +102,7 @@ public sealed class WorldFieldRunLawTests {
         var client = new WorldDocumentStateView(definition: () => document);
         var portal = new WorldDocumentStateView(definition: () => document);
         var moved = new int[StateCapacity.MaxRows];
-        var primer = Changes(full: true) with { Catalog = catalog, Serial = 1L };
+        var primer = Changes(full: true) with { Catalog = catalog, Primer = true, Sequence = 1L, Serial = 1L };
 
         _ = client.ApplyCells(cells: [], fields: in primer, moved: moved);
         _ = portal.ApplyCells(cells: [], fields: in primer, moved: moved);
@@ -111,7 +111,7 @@ public sealed class WorldFieldRunLawTests {
         Assert.Same(expected: shared, actual: portal.FieldCells(region: "world", row: "flow"));
 
         var take = new WorldFieldChanges(Catalog: catalog, Cells: new[] { 9 }, Runs: new[] { new WorldFieldRun(CellStart: 0, Count: 1, Field: 1, ValueStart: 0) },
-            Serial: 2L, Values: new[] { (5L * One) });
+            Sequence: 2L, Serial: 2L, Values: new[] { (5L * One) });
 
         Assert.Equal(expected: 1, actual: client.ApplyCells(cells: [], fields: in take, moved: moved));
         var version = shared.Version;
@@ -151,7 +151,7 @@ public sealed class WorldFieldRunLawTests {
         var client = new WorldDocumentStateView(definition: () => document);
         var portal = new WorldDocumentStateView(definition: () => document);
         var moved = new int[StateCapacity.MaxRows];
-        var before = Changes(full: true) with { Catalog = catalog, Revision = 10L, Serial = 4L };
+        var before = Changes(full: true) with { Catalog = catalog, Sequence = 10L, Serial = 4L };
 
         _ = client.ApplyCells(cells: [], fields: in before, moved: moved);
         _ = portal.ApplyCells(cells: [], fields: in before, moved: moved);
@@ -162,7 +162,7 @@ public sealed class WorldFieldRunLawTests {
         var flowRun = before.Runs.Span[1];
 
         restoredValues[(flowRun.ValueStart + 2)] = 0L;
-        var restored = before with { Revision = 12L, Values = restoredValues };
+        var restored = before with { Sequence = 12L, Values = restoredValues };
 
         _ = client.ApplyCells(cells: [], fields: in restored, moved: moved);
         Assert.Equal(expected: 0f, actual: Values(view: portal, row: "flow")[70]);
@@ -193,7 +193,7 @@ public sealed class WorldFieldRunLawTests {
             _ = lattice.RestoreRun(field: 0, raw: written, start: 1);
             if (visible != 0L) { _ = lattice.RestoreRun(field: 0, raw: [visible], start: 0); }
 
-            var take = WorldFieldTakes.Take(buffer: buffer, catalog: catalog, consumes: true, lattices: [lattice], serial: 2L);
+            var take = WorldFieldTakes.Take(buffer: buffer, catalog: catalog, consumes: true, lattices: [lattice], sequence: 2L, serial: 2L);
             var handed = stream.Advance(disclosure: visibleOnly, fields: in take);
             var snapshot = new WorldSnapshot(Tick: 2UL, Revision: 0, StepTicks: 1UL, Entries: default, Authority: "wire", Fields: handed);
 
@@ -207,6 +207,54 @@ public sealed class WorldFieldRunLawTests {
         Assert.Equal(expected: Handed(hidden: 63, visible: (5L * One), catalogCount: out var seen63), actual: Handed(hidden: 64, visible: (5L * One), catalogCount: out var seen64));
         Assert.Equal(expected: 1, actual: seen63);
         Assert.Equal(expected: seen63, actual: seen64);
+    }
+
+    /// <summary>An established restricted stream is handed the same runs, full marker, catalog, bytes and digest whether
+    /// or not a restore or a reseed moved only cells it may not read: an authority's resync is input it compares with
+    /// what it handed on, never an instruction to hand everything on again.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHiddenOnlyRestoreOrReseedChangesNothingARestrictedStreamIsHanded(bool reseed) {
+        var document = Document();
+        var catalog = new WorldFieldCatalog(addresses: Catalog.Addresses);
+        var visibleOnly = new CellZero();
+
+        (byte[] Bytes, bool Full, int Catalog, ulong Digest) Last(bool hidden) {
+            var lattice = new Puck.Physics.Fields.FieldLattice(input: WorldPopulation.CompileFieldLatticeInput(document: document.FieldRegions[0], program: document.FieldPrograms[0]));
+            var stream = new WorldFieldStream();
+            var buffer = new WorldFieldChangeBuffer();
+            var sequence = 0L;
+            WorldFieldChanges Take(bool consumes) => WorldFieldTakes.Take(buffer: buffer, catalog: catalog, consumes: consumes, lattices: [lattice], sequence: ++sequence, serial: 1L);
+
+            lattice.SettleChanges();
+            // The stream starts from a primer, then sees a tick in which a cell it may not read moved, or did not.
+            var primer = Take(consumes: false);
+
+            _ = stream.Advance(disclosure: visibleOnly, fields: in primer);
+            var checkpoint = lattice.Capture();
+
+            if (hidden) { _ = lattice.RestoreRun(field: 0, raw: [(3L * One)], start: 5); }
+            var tick = Take(consumes: true);
+
+            _ = stream.Advance(disclosure: visibleOnly, fields: in tick);
+            // The cell goes back to what it was, by a restore of the checkpoint or by a reseed of the whole lattice.
+            if (reseed) { lattice.Reseed(worldSeed: 0UL); } else { lattice.Restore(checkpoint: checkpoint); }
+            var after = Take(consumes: true);
+            var handed = stream.Advance(disclosure: visibleOnly, fields: in after);
+            var snapshot = new WorldSnapshot(Tick: 3UL, Revision: 0, StepTicks: 1UL, Entries: default, Authority: "wire", Fields: handed);
+
+            return (WorldFederationCodec.EncodeSnapshot(snapshot: in snapshot), handed.Full, (handed.Catalog?.Count ?? 0), WorldFederationCodec.SnapshotDigest(snapshot: in snapshot));
+        }
+
+        var moved = Last(hidden: true);
+        var still = Last(hidden: false);
+
+        Assert.Equal(expected: still.Bytes, actual: moved.Bytes);
+        Assert.Equal(expected: still.Full, actual: moved.Full);
+        Assert.False(condition: moved.Full);
+        Assert.Equal(expected: still.Catalog, actual: moved.Catalog);
+        Assert.Equal(expected: still.Digest, actual: moved.Digest);
     }
 
     // A recipient that reads only cell 0 of heat, and nothing of flow.

@@ -503,16 +503,16 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         }
     }
     // The one seam every lattice change reaches a view's rows through: each run's cells are written in the order the
-    // runs carry them. A shared row advances only to a later image: a full image ordered after the row's (by serial,
-    // then by the authority's value-change revision, so a primer taken after a restore or after writes since the last
-    // take replaces the take it shares a serial with, and an older queued primer never rolls the row back), or the take
-    // right after the row's last. A take the row already holds is not written again. A row this delivery cannot extend
+    // runs carry them. A shared row advances only to a later image: a full image taken after the row's last (by the
+    // authority's take sequence, so a primer taken after a restore or after writes since the last take replaces the take
+    // it shares a serial with, and an older queued primer never rolls the row back), or the take right after the row's
+    // last. A take the row already holds is not written again. A row this delivery cannot extend
     // so (runs with no serial, or a take after a gap in this stream) is first given back to the view.
     private int ApplyRuns(in WorldFieldChanges fields, int[] resolved, long serial, Span<int> moved, int count) {
         var shares = (serial != 0L);
         var delivery = ++m_fieldDelivery;
         var sharedDelivery = (m_image?.NextDelivery() ?? 0UL);
-        var revision = fields.Revision;
+        var sequence = fields.Sequence;
         var runs = fields.Runs.Span;
         var indices = fields.Cells.Span;
         var values = fields.Values.Span;
@@ -525,7 +525,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             var through = row.Through;
 
             if (shares && fields.Full) {
-                m_advances[field] = ((serial > through) || ((serial == through) && (revision > row.ThroughRevision)));
+                m_advances[field] = (sequence > row.ThroughSequence);
             } else if (shares && (serial <= through)) {
                 m_advances[field] = false;
             } else if (shares && (serial == (through + 1L))) {
@@ -560,7 +560,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         for (var field = 0; (field < m_bound.Length); field++) {
             if (!m_bound[field] || !m_advances[field]) { continue; }
             m_cells[field].Through = serial;
-            m_cells[field].ThroughRevision = revision;
+            m_cells[field].ThroughSequence = sequence;
         }
         return count;
     }

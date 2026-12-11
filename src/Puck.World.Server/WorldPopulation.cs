@@ -307,6 +307,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     /// <summary>Gets the catalog the snapshot's lattice runs name fields by: every field of every region, region by
     /// region, made by the first field install and standing as long as the regions, which no later install changes.</summary>
     public Puck.World.Protocol.WorldFieldCatalog FieldCatalog { get; private set; } = Puck.World.Protocol.WorldFieldCatalog.Empty;
+    /// <summary>Gives <see cref="FieldCatalog"/> a fresh identity naming the same fields, under which no reader shares a
+    /// row it shared before: what a delivery's take counters start over under.</summary>
+    public void RenewFieldCatalog() => FieldCatalog = new Puck.World.Protocol.WorldFieldCatalog(addresses: FieldCatalog.Addresses);
     /// <summary>Gets each region's lattice, in region order, whose fields <see cref="FieldCatalog"/> lists one after
     /// another.</summary>
     public ReadOnlySpan<FieldLattice> FieldLattices => m_fieldLattices;

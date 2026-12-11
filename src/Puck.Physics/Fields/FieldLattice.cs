@@ -1830,8 +1830,10 @@ public sealed class FieldLattice {
         return changed;
     }
     /// <summary>Restores every cell from a checkpoint whose shape and values match this lattice. Only a field whose
-    /// values the checkpoint changes moves its <see cref="ValueRevision"/>, and a checkpoint equal to the lattice
-    /// changes nothing at all, its pending deltas included.</summary>
+    /// values the checkpoint changes moves its <see cref="ValueRevision"/>, and each cell it changes is owed to the next
+    /// take as any write is, so a restore that moves only some cells owes only those, never every cell: what a take
+    /// carries follows the cells that moved, never the fact that some did. A checkpoint equal to the lattice changes
+    /// nothing at all.</summary>
     /// <param name="checkpoint">The checkpoint.</param>
     public void Restore(Checkpoint checkpoint) {
         ValidateCheckpoint(checkpoint: checkpoint);
@@ -1848,6 +1850,7 @@ public sealed class FieldLattice {
 
                 if (values[cell] != restored) {
                     values[cell] = restored;
+                    NoteChanged(cell: cell, field: field);
                     fieldChanged = true;
                 }
             }
@@ -1856,12 +1859,7 @@ public sealed class FieldLattice {
                 changed = true;
             }
         }
-        if (!changed) {
-            return;
-        }
-        ClearDeltas();
-        m_fullResync = true;
-        m_revision++;
+        if (changed) { m_revision++; }
     }
     /// <summary>Steps the reactions once when <paramref name="tick"/> falls on the cadence; a no-op otherwise. The
     /// host is invoked directly (no per-call delegate is allocated) so a lattice pays nothing beyond the cadence
@@ -1953,7 +1951,7 @@ public sealed class FieldLattice {
         }
     }
     /// <summary>Gets whether the next take owes every cell of every field rather than the cells written since the last
-    /// one: after construction, a paint install, or a restore that changed a value.</summary>
+    /// one: after construction or a reseed (<see cref="Reseed"/>), which restart every cell whatever it held.</summary>
     public bool OwesEveryCell => m_fullResync;
     /// <summary>Returns how many cells of a field were written since the last take.</summary>
     /// <param name="field">The field ordinal.</param>

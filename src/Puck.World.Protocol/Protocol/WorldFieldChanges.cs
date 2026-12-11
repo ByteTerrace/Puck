@@ -66,15 +66,20 @@ public readonly record struct WorldFieldRun(int Field, int Count, int ValueStart
 /// <param name="Runs">The runs.</param>
 /// <param name="Cells">The sparse runs' cell indices.</param>
 /// <param name="Values">The runs' raw values.</param>
-/// <param name="Full">Whether the runs carry every cell of every field the stream discloses (a primer or a resync),
-/// so a reader holds exactly the image they describe.</param>
+/// <param name="Full">Whether the runs start the reader's image over: from an authority, every cell of every field (a
+/// primer or a resync); from a stream that discloses only some of what it reads, the stream's own start or restart,
+/// with every cell it discloses, whatever the authority's resyncs.</param>
 /// <param name="Serial">The authority's tick-stream serial these runs were taken at, or zero for runs that are not one
 /// of the authority's own tick takes (a sampled, disclosed or decoded stream's). A tick take moves the serial once; a
 /// primer carries the serial of the last tick take its values include. Readers in one process that are handed the
 /// authority's own runs apply them once by it (<see cref="Puck.World.Client.WorldFieldImage"/>); no wire carries it.</param>
-/// <param name="Revision">The authority's count of lattice value changes when these runs were taken, which only grows:
-/// two full images at one serial (a primer after a restore, or after writes since the last tick take) are told apart
-/// and ordered by it. Zero beside a zero serial; no wire carries it.</param>
+/// <param name="Sequence">The authority's take sequence: every take, a primer's included, takes the next within the
+/// catalog's life (an authority renews its catalog before the sequence or the serial could wrap), so full images are
+/// ordered by when they were taken, and two at one serial (a primer after a restore, or after writes since the last
+/// tick take) are told apart. Zero beside a zero serial; no wire carries it.</param>
+/// <param name="Primer">Whether the runs are a primer: every cell, taken for one reader that starts its image over (an
+/// attach, a cut), as opposed to a take every reader of the stream shares. A stream that discloses only some of what
+/// it reads starts its own image over on a primer and on nothing else. No wire carries it.</param>
 /// <remarks>The columns are borrowed: whoever built them reuses them for its next snapshot, so a consumer copies what it
 /// keeps.</remarks>
 public readonly record struct WorldFieldChanges(
@@ -84,7 +89,8 @@ public readonly record struct WorldFieldChanges(
     ReadOnlyMemory<long> Values,
     bool Full = false,
     long Serial = 0L,
-    long Revision = 0L
+    long Sequence = 0L,
+    bool Primer = false
 ) {
     /// <summary>Gets whether the snapshot moved no lattice cell.</summary>
     public bool IsEmpty => Runs.IsEmpty;
@@ -198,6 +204,15 @@ public sealed class WorldFieldChangeBuffer {
         }
         run = run with { Count = count };
     }
+    /// <summary>Turns the last run appended, a sparse run whose cells are every cell of its field in order, into a dense
+    /// plane of the same values.</summary>
+    /// <exception cref="InvalidOperationException">No run was appended, or the last is dense.</exception>
+    public void DensifyLast() {
+        ref var run = ref LastSparse();
+
+        m_cellCount -= run.Count;
+        run = run with { CellStart = -1 };
+    }
     /// <summary>Gives the last run appended, which is sparse, another field ordinal.</summary>
     /// <param name="field">The field ordinal.</param>
     /// <exception cref="InvalidOperationException">No run was appended, or the last is dense.</exception>
@@ -224,13 +239,15 @@ public sealed class WorldFieldChangeBuffer {
     /// <param name="catalog">The catalog the ordinals name, or <see langword="null"/> for the stream's last.</param>
     /// <param name="full">Whether the runs carry every cell the stream discloses.</param>
     /// <param name="serial">The authority tick-stream serial, or zero.</param>
-    /// <param name="revision">The authority's lattice value-change count at the take, or zero.</param>
+    /// <param name="sequence">The authority's take sequence, or zero.</param>
+    /// <param name="primer">Whether the runs are a primer for one reader starting over.</param>
     /// <returns>The changes.</returns>
-    public WorldFieldChanges ToChanges(WorldFieldCatalog? catalog, bool full, long serial = 0L, long revision = 0L) => new(
+    public WorldFieldChanges ToChanges(WorldFieldCatalog? catalog, bool full, long serial = 0L, long sequence = 0L, bool primer = false) => new(
         Catalog: catalog,
         Cells: m_cells.AsMemory(start: 0, length: m_cellCount),
         Full: full,
-        Revision: revision,
+        Primer: primer,
+        Sequence: sequence,
         Runs: m_runs.AsMemory(start: 0, length: m_runCount),
         Serial: serial,
         Values: m_values.AsMemory(start: 0, length: m_valueCount)
@@ -250,7 +267,7 @@ public sealed class WorldFieldChangeBuffer {
         m_runCount = changes.Runs.Length;
         m_cellCount = changes.Cells.Length;
         m_valueCount = changes.Values.Length;
-        return ToChanges(catalog: changes.Catalog, full: changes.Full, revision: changes.Revision, serial: changes.Serial);
+        return ToChanges(catalog: changes.Catalog, full: changes.Full, primer: changes.Primer, sequence: changes.Sequence, serial: changes.Serial);
     }
     /// <summary>Returns whether changes borrow these columns.</summary>
     /// <param name="changes">The changes.</param>

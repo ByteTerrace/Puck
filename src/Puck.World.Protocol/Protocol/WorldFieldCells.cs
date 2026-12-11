@@ -27,10 +27,10 @@ public sealed class WorldFieldCells : IGpuFloatRows {
     public int Count => m_values.Length;
     /// <summary>Gets the revision of the exact delivered values under the read scope.</summary>
     public ulong Version { get; private set; }
-    // The authority tick-stream serial and value-change revision of the last delivery written, for cells a field image
-    // shares (WorldFieldImage); zero for cells one reader owns.
+    // The authority tick-stream serial and take sequence of the last delivery written, for cells a field image shares
+    // (WorldFieldImage); zero for cells one reader owns.
     internal long Through { get; set; }
-    internal long ThroughRevision { get; set; }
+    internal long ThroughSequence { get; set; }
     // The lock reads and writes of these cells take.
     internal Lock Gate => m_gate;
 

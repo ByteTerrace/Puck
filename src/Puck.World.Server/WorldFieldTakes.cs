@@ -18,14 +18,14 @@ public static class WorldFieldTakes {
     /// <param name="consumes">Whether the take consumes the shared stream (a tick's take, which forgets the written cells
     /// and any owed resync); a primer reads every cell and leaves the stream as it was.</param>
     /// <param name="serial">The tick-stream serial the runs carry (<see cref="WorldFieldChanges.Serial"/>).</param>
-    /// <returns>The runs, borrowing the buffer's columns, with the lattices' value-change count as their revision.</returns>
+    /// <param name="sequence">The take sequence the runs carry (<see cref="WorldFieldChanges.Sequence"/>).</param>
+    /// <returns>The runs, borrowing the buffer's columns; a take that does not consume is a primer.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="catalog"/> or <paramref name="buffer"/> is
     /// <see langword="null"/>.</exception>
-    public static WorldFieldChanges Take(ReadOnlySpan<FieldLattice> lattices, WorldFieldCatalog catalog, WorldFieldChangeBuffer buffer, bool consumes, long serial) {
+    public static WorldFieldChanges Take(ReadOnlySpan<FieldLattice> lattices, WorldFieldCatalog catalog, WorldFieldChangeBuffer buffer, bool consumes, long serial, long sequence) {
         ArgumentNullException.ThrowIfNull(argument: catalog);
         ArgumentNullException.ThrowIfNull(argument: buffer);
         var full = !consumes;
-        var revision = 0L;
         var ordinal = 0;
 
         buffer.Clear();
@@ -36,7 +36,6 @@ public static class WorldFieldTakes {
             for (var field = 0; (field < lattice.FieldCount); field++, ordinal++) {
                 var changed = lattice.ChangedCellCount(field: field);
 
-                revision = unchecked(revision + (long)lattice.ValueRevision(field: field));
                 if (full || ((changed == cellCount) && (changed > 0))) {
                     lattice.CopyValues(field: field, raw: buffer.AppendDense(count: cellCount, field: ordinal));
                 } else if (changed > 0) {
@@ -47,6 +46,6 @@ public static class WorldFieldTakes {
             }
             if (consumes) { lattice.SettleChanges(); }
         }
-        return buffer.ToChanges(catalog: catalog, full: full, revision: revision, serial: serial);
+        return buffer.ToChanges(catalog: catalog, full: full, primer: !consumes, sequence: sequence, serial: serial);
     }
 }

@@ -47,6 +47,8 @@ public sealed class WorldProjectionSampler {
     private bool m_hasObservedSnapshot;
     private ulong m_lastObservedTick;
     private bool m_pendingFieldsFull;
+    // Whether a primer (WorldFieldChanges.Primer) reached the interval, which the image keeps saying.
+    private bool m_pendingPrimer;
     private ulong m_updateTicks;
 
     // The catalog the pending fields are keyed by, and each field's pending writes by its ordinal in it.
@@ -97,6 +99,7 @@ public sealed class WorldProjectionSampler {
         if (fields.Full) {
             ClearPendingLattice();
             m_pendingFieldsFull = true;
+            m_pendingPrimer |= fields.Primer;
         }
 
         var cells = fields.Cells.Span;
@@ -155,6 +158,7 @@ public sealed class WorldProjectionSampler {
         m_pendingCells.Clear();
         ClearPendingRows();
         m_pendingFieldsFull = false;
+        m_pendingPrimer = false;
         m_pendingContinuity.Clear();
     }
     private WorldSnapshot Compose(in WorldSnapshot snapshot, WorldBodyView? view) {
@@ -207,7 +211,7 @@ public sealed class WorldProjectionSampler {
                 values[index++] = pending.Values[cell];
             }
         }
-        return m_composed.ToChanges(catalog: m_catalog, full: m_pendingFieldsFull);
+        return m_composed.ToChanges(catalog: m_catalog, full: m_pendingFieldsFull, primer: m_pendingPrimer);
     }
 
     internal static ReadOnlyMemory<EntitySnapshot> ApplyContinuity(ReadOnlyMemory<EntitySnapshot> entries,
