@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Waiting;
@@ -394,7 +393,7 @@ public sealed class SdfGpuWorkDeferredException : Exception {
 /// wait for a queue with room for them. The turn is the service's own; across services the waiting job holds the
 /// presentation's budget (<see cref="SdfGpuWorkBudget.Hold"/>), so another residency's service takes nothing new until
 /// the queue has drained for it. It stops at a client's sizing: a job whose cost its rate has not measured yet, or one unit costlier than
-/// the allowance (a bake lattice is never split) taken with nothing queued, runs long, and the service counts it
+/// the allowance (a bake lattice is never split) taken alone once the hold banked its price, runs long, and the service counts it
 /// (<c>over-allowance</c>), as it counts a job a client handed over past what was left while work was queued
 /// (<c>over-deadline</c>, a client defect). Whether the frames behind the work kept their period is counted on the
 /// budget (<see cref="SdfGpuWorkBudget.FramesMissedBehind"/>), from each job's span on the queue's clock.</para>
@@ -621,7 +620,7 @@ public sealed class SdfGpuWork : IDisposable {
                 Commands: scope.Own(created: gpu.CommandPoolFactory.Create(name: new GpuObjectName(index: slot, owner: name, part: "gpu-work"))),
                 Fence: scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence()),
                 Lease: new SlotReadback(index: slot, owner: this),
-                Times: scope.Own(created: gpu.BufferFactory.CreateReadback(name: new GpuObjectName(detail: "times", index: slot, owner: name, part: "gpu-work"), sizeBytes: (StampsPerSlot * sizeof(ulong))))
+                FirstStamp: (uint)(StampsPerSlot * slot)
             );
         }
         m_hold = selector?.ReserveWork();
@@ -662,6 +661,9 @@ public sealed class SdfGpuWork : IDisposable {
     /// allowance (<see cref="SdfGpuWorkBudget.FrameAllowanceSeconds"/>), which a client that cuts its jobs ahead of their
     /// take sizes them to. Safe to read from any thread.</summary>
     public double FrameAllowanceSeconds => m_budget.FrameAllowanceSeconds;
+    // The budget the service draws on, which the residency's upload timing reports the frame's upload to
+    // (SdfGpuWorkBudget.Uploaded).
+    internal SdfGpuWorkBudget Budget => m_budget;
     /// <summary>Gets the GPU time, in seconds, the work a shown view owes may queue ahead of one frame now
     /// (<see cref="SdfGpuWorkBudget.OwedFrameSeconds"/>), which a client that cuts such jobs ahead of their take sizes them
     /// to. Safe to read from any thread.</summary>
@@ -1005,7 +1007,6 @@ public sealed class SdfGpuWork : IDisposable {
         var readbacks = 0UL;
 
         foreach (var slot in m_slots) {
-            readbacks += slot.Times.SizeBytes;
             foreach (var held in slot.Held) {
                 if (held.Readback) { readbacks += held.Buffer.SizeBytes; } else if (held.HostVisible) { host += held.Buffer.SizeBytes; } else { device += held.Buffer.SizeBytes; }
             }
@@ -1057,7 +1058,6 @@ public sealed class SdfGpuWork : IDisposable {
         foreach (var slot in m_slots) {
             foreach (var held in slot.Held) { Release(held: held); }
             slot.Held.Clear();
-            slot.Times.Dispose();
             slot.Fence.Dispose();
             slot.Commands.Dispose();
         }
@@ -1232,12 +1232,10 @@ public sealed class SdfGpuWork : IDisposable {
         var seconds = slot.Estimate;
         validMeasurement = false;
 
-        if (m_timestamps is { } timestamps) {
-            Span<ulong> times = stackalloc ulong[StampsPerSlot];
-            var stamps = (slot.Marks + 2);
+        Span<ulong> times = stackalloc ulong[StampsPerSlot];
+        var stamps = (slot.Marks + 2);
 
-            slot.Times.Read(destination: MemoryMarshal.AsBytes(span: times[..stamps]));
-
+        if ((m_timestamps is { } timestamps) && timestamps.TryRead(destination: times[..stamps], first: slot.FirstStamp)) {
             var mask = ((timestamps.ValidBits >= 64) ? ulong.MaxValue : ((1UL << ((int)timestamps.ValidBits)) - 1UL));
             var start = times[0];
             var ticks = (times[stamps - 1] - start) & mask;
@@ -1513,10 +1511,7 @@ public sealed class SdfGpuWork : IDisposable {
                 var stamps = (uint)(slot.Marks + 2);
 
                 timestamps.Write(command: commandBuffer, index: (first + stamps - 1u));
-                timestamps.Resolve(command: commandBuffer, count: stamps, destination: slot.Times.BufferHandle, first: first, offset: 0);
-                recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: slot.Times.BufferHandle,
-                    sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-                    destinationAccessMask: GpuAccess.HostRead, destinationStageMask: GpuStage.Host);
+                timestamps.Resolve(command: commandBuffer, count: stamps, first: first);
             }
             recorder.EndDebugGroup(commandBufferHandle: commandBuffer);
             recorder.EndCommandBuffer(commandBufferHandle: commandBuffer);
@@ -1783,13 +1778,13 @@ public sealed class SdfGpuWork : IDisposable {
         }
     }
 
-    // One slot: its command buffer, fence and timestamp readback, the job in it and its client, the buffers it holds,
-    // the readback its job copied into and how many bytes, the GPU seconds the job was charged and when it was
-    // submitted, and the tables' ring slot the job leased.
-    private sealed class Slot(IGpuCommandPool Commands, IGpuSubmissionFence Fence, IGpuReadbackBuffer Times, SlotReadback Lease) {
+    // One slot: its command buffer, fence and first timestamp of the service's pool, the job in it and its client, the
+    // buffers it holds, the readback its job copied into and how many bytes, the GPU seconds the job was charged and when
+    // it was submitted, and the tables' ring slot the job leased.
+    private sealed class Slot(IGpuCommandPool Commands, IGpuSubmissionFence Fence, uint FirstStamp, SlotReadback Lease) {
         public IGpuCommandPool Commands { get; } = Commands;
         public IGpuSubmissionFence Fence { get; } = Fence;
-        public IGpuReadbackBuffer Times { get; } = Times;
+        public uint FirstStamp { get; } = FirstStamp;
         public SlotReadback Lease { get; } = Lease;
         public List<HeldBuffer> Held { get; } = [];
         // The regions the job in flight copied, each with the region slot it staged through.

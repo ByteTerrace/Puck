@@ -26,7 +26,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
         builder.Append(handler: $"region-device-bytes={memory.Gpu.DeviceLocal}; region-host-bytes={memory.Gpu.HostVisible}; region-cpu-shadow-bytes={memory.CpuShadowBytes}; region-cpu-scratch-bytes={memory.CpuScratchBytes}; ");
 
-        builder.Append(handler: $"timing-readback-bytes={TimingReadbackBytes}; timing-cpu-bytes={TimingCpuBytes}; cadence-cpu-bytes={CadenceCpuBytes};");
+        builder.Append(handler: $"timing-query-bytes={TimingQueryBytes}; timing-cpu-bytes={TimingCpuBytes}; cadence-cpu-bytes={CadenceCpuBytes};");
         AppendRecordTimes(into: builder);
         builder.Append(value: "; ");
 

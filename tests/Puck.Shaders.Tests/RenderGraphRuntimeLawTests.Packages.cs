@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Testing;
@@ -20,12 +19,9 @@ public sealed partial class RenderGraphRuntimeLawTests {
         var recorders = new Recorders();
         var view = new ViewPackage();
 
-        gpu.WriteReadback = (name, bytes) => {
-            if (name.Part != "timing") { return; }
-            for (var offset = 0; ((offset + 16) <= bytes.Length); offset += 16) {
-                BinaryPrimitives.WriteUInt64LittleEndian(destination: bytes[offset..], value: 0);
-                BinaryPrimitives.WriteUInt64LittleEndian(destination: bytes[(offset + 8)..], value: 1_000_000);
-            }
+        // Every pass's pair reads 0 and 1,000,000 ticks: two milliseconds at the fake pool's two nanoseconds a tick.
+        gpu.WriteTimestamps = (first, values) => {
+            for (var index = 0; (index < values.Length); index++) { values[index] = ((((first + index) & 1) == 0) ? 0UL : 1_000_000UL); }
         };
         recorders.Registry.Register(factory: view, package: RenderGraphPackageCatalog.SdfWorld);
         using var runtime = Runtime(gpu, recorders, Set(PackageInstance()), PackageView, new RenderGraphRuntimeGraph[1]);

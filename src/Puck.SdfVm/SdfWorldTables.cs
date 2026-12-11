@@ -466,6 +466,7 @@ public sealed partial class SdfWorldTables : IDisposable {
             )));
             m_frameFences[slot] = scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence());
         }
+        CreateUploadTimestamps(scope: scope);
         // The background GPU work records and submits through the device's own services: its submissions are no upload
         // of the tables' ledger.
         m_gpuWork = scope.Own(created: new SdfGpuWork(device: device, name: ObjectOwner, selector: m_meshGrant.Selector));
@@ -539,6 +540,7 @@ public sealed partial class SdfWorldTables : IDisposable {
             m_frameFences[slot].Dispose();
             m_commandPools[slot].Dispose();
         }
+        m_uploadTimestamps?.Dispose();
 
         DisposeRegions();
         m_meshGrant.Dispose();

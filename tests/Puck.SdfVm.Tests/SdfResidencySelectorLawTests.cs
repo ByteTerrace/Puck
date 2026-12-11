@@ -482,12 +482,14 @@ public sealed class SdfResidencySelectorLawTests {
             for (var frame = 0; (frame < SdfGpuWorkBudget.FollowFrames); frame++) { budget.Observe(frameSeconds: frameSeconds, periodSeconds: Period); }
         }
 
-        // Unread, and under a light frame, a job with nothing queued is admitted whatever its price.
+        // Unread, and under a light frame, a job with nothing queued must still fit the allowance: nothing is admitted
+        // whole because nothing is in flight.
         Assert.False(condition: budget.FrameOver);
-        Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
+        Assert.False(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
+        Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: budget.FrameAllowanceSeconds));
         Frames(frameSeconds: 0.002);
         Assert.False(condition: budget.FrameOver);
-        Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
+        Assert.False(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
         // Work an author awaits may take its share of the time the frame's own work leaves idle, short of the headroom,
         // past the ordinary owed allowance where that is less.
         var idle = (((1.0 - SdfGpuWorkBudget.HeadroomShare) * Period) - 0.002);
@@ -532,10 +534,11 @@ public sealed class SdfResidencySelectorLawTests {
             budget.Accrue();
             budget.Hold(seconds: price, turn: holder);
         }
-        // It waited the price over the share: one job past the allowance at the share's pace, never sooner.
+        // It waited the price over the share: one job past the allowance at the share's pace, never sooner (within the
+        // clock's rounding, since the price lands on a whole number of periods).
         var perPeriod = (Period * budget.Share);
 
-        Assert.True(condition: ((banked + ((periods - 1) * perPeriod)) < price), userMessage: $"admitted after {periods} periods, before the share paid");
+        Assert.True(condition: ((banked + ((periods - 1) * perPeriod)) < (price + 1e-9)), userMessage: $"admitted after {periods} periods, before the share paid");
         Assert.True(condition: ((banked + ((periods + 1) * perPeriod)) >= price), userMessage: $"admitted after {periods} periods, long after the share paid");
         Assert.False(condition: budget.AllowanceOf(turn: holder).Queued);
 
@@ -547,13 +550,14 @@ public sealed class SdfResidencySelectorLawTests {
         budget.Leave(charge: charge);
         Assert.False(condition: budget.AllowanceOf(turn: other).Admits(seconds: price));
 
-        // A hold lapses when its holder stops asking, and the frame coming back under its period returns the exception.
+        // A hold lapses when its holder stops asking, and a frame back under its period widens the allowance but admits no
+        // job past it without a hold the share has paid for.
         budget.Hold(seconds: price, turn: other);
         clock.Advance(by: TimeSpan.FromSeconds(value: (2.0 * SdfGpuWorkBudget.ActiveSeconds)));
         Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: (0.5 * SdfGpuWorkBudget.LeastFrameSeconds)));
         Frames(frameSeconds: 0.002);
         Assert.False(condition: budget.FrameOver);
-        Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
+        Assert.False(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
     }
     [Fact]
     public void TheJobsQueuedAheadOfAFrameFitOneFrameAllowanceWhateverTheBankHolds() {
@@ -569,9 +573,9 @@ public sealed class SdfResidencySelectorLawTests {
         budget.Accrue();
         Assert.True(condition: (budget.GpuCredit > (2.0 * allowance)), userMessage: $"the bank holds {budget.GpuCredit}");
 
-        // With nothing queued a job is admitted whatever its price, and the whole allowance is left to it.
-        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: false, Seconds: allowance), actual: budget.AllowanceOf(turn: reader));
-        Assert.True(condition: budget.AllowanceOf(turn: reader).Admits(seconds: (3.0 * allowance)));
+        // With nothing queued the whole allowance is left to a job, which must fit it whatever the bank holds.
+        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: true, Seconds: allowance), actual: budget.AllowanceOf(turn: reader));
+        Assert.False(condition: budget.AllowanceOf(turn: reader).Admits(seconds: (3.0 * allowance)));
 
         // Each charged job takes its price from what the next may take, so the credit the bank holds never queues more
         // than one allowance ahead of a frame.
@@ -598,7 +602,7 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: (0.6 * allowance), actual: budget.AllowanceOf(turn: reader).Seconds, precision: 12);
         Assert.Equal(expected: 1L, actual: budget.AllowanceOf(turn: reader).UnitsWithin(most: 100L, rate: rate));
         budget.Leave(charge: second);
-        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: false, Seconds: allowance), actual: budget.AllowanceOf(turn: reader));
+        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: true, Seconds: allowance), actual: budget.AllowanceOf(turn: reader));
         Assert.Equal(expected: 0.0, actual: budget.QueuedSeconds);
         // A charge no job made leaves nothing.
         budget.Leave(charge: default);
@@ -695,7 +699,7 @@ public sealed class SdfResidencySelectorLawTests {
         budget.Leave(charge: first);
         Assert.Equal(expected: (0.5 * allowance), actual: budget.QueuedSeconds, precision: 12);
         budget.Leave(charge: second);
-        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: false, Seconds: allowance), actual: budget.AllowanceOf(turn: reader));
+        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: true, Seconds: allowance), actual: budget.AllowanceOf(turn: reader));
     }
     [Fact]
     public void AFrameIsCountedMissedBehindBackgroundWorkOnlyWhenThatWorkAndItsOwnTimeOverrunItsPeriod() {
