@@ -106,10 +106,14 @@ public static partial class DocumentLowering {
                         if (scope.TryGetExpression(path.Head, out var headBound, out _) && (headBound is DocumentBoundExpression)) {
                             var target = Apply(expression: headBound);
 
-                            if (target is not (IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode)) {
-                                target = target with { Parenthesized = true };
-                            }
                             foreach (var segment in path.Segments.Skip(count: 1)) {
+                                if (SelectedMember(member: segment, target: target) is { } selected) {
+                                    target = selected;
+                                    continue;
+                                }
+                                if (target is not (IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode)) {
+                                    target = target with { Parenthesized = true };
+                                }
                                 target = new MemberAccessExpressionNode(Target: target, Member: segment, Offset: id.Offset, Length: id.Length, Line: id.Line, Column: id.Column);
                             }
                             return target with { Parenthesized = (id.Parenthesized || target.Parenthesized) };
@@ -136,8 +140,29 @@ public static partial class DocumentLowering {
                     return ApplyCall(call: call, callee: callee);
                 case CallExpressionNode fold when ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: true):
                     return base.RewriteExpression(expression: InlineFoldCallbacks(fold: KnownFoldList(fold: fold)));
+                case MemberAccessExpressionNode:
+                    var rewritten = base.RewriteExpression(expression: expression);
+
+                    return (((rewritten is MemberAccessExpressionNode access) && (SelectedMember(member: access.Member, target: access.Target) is { } member))
+                        ? member with { Parenthesized = (access.Parenthesized || member.Parenthesized) }
+                        : rewritten);
             }
             return base.RewriteExpression(expression: expression);
+        }
+        // The value a member read selects from an object the compiler wrote in as a literal (a constant record a
+        // function's body captured, an argument bound to one), written in place of the read: `{ hold: 20 }.hold` is the
+        // value `20`, as the same read through a `let` of that record is, so a record chosen at run time between
+        // literals costs its members alone. Null where the target is no such literal, names its keys by computed
+        // expressions, or holds no such key; the first of a duplicated key stands (ObjectMembers).
+        private static ExpressionNode? SelectedMember(ExpressionNode target, string member) {
+            if (target is not ObjectExpressionNode record) { return null; }
+            ExpressionNode? selected = null;
+
+            foreach (var property in record.Properties) {
+                if (property.NameExpression is not null) { return null; }
+                if ((selected is null) && (property.Name == member)) { selected = property.Value; }
+            }
+            return selected;
         }
 
         // A fold's list that an authored function computes from values the compiler knows, evaluated as the document
