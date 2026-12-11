@@ -204,6 +204,8 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         public WorldRigReads View => (m_view ??= (GuessLayer ? WorldRigReads.ForGuess(lease: Reads, rig: Rig) : new WorldRigReads(lease: Reads, rig: Rig)));
         // Moves each time a full pack changes a slot, so a registration whose rig reads this body wakes (WorldRigReads.Revision).
         public int PoseSerial;
+        // The Stopwatch ticks its latest full pose took, zero before one: the weight the pose fork cuts its partitions by.
+        public long PoseTicks;
         // The view's revision at the last full pack, and at this frame's wake test, which tell a wake from a changed read.
         public ulong ReadRevision;
         public ulong WakeRevision;

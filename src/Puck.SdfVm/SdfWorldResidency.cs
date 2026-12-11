@@ -1966,18 +1966,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var copies = frame.MeshInstances;
         var room = (SdfProgramBuilder.MaxScreenIdentities - (long)emitterBase);
         var grouped = false;
+        var templated = TemplatedFaces(faces: faces, ranges: ranges);
 
         for (var index = 0; (index < faces.Count); index++) {
             var face = faces[index];
 
-            if (!InTemplate(instance: face.Instance, ranges: ranges)) {
+            if (!templated[index]) {
                 AddLitFace(face: face, room: room);
                 continue;
             }
-            // The copies drawing each template, grouped once a frame at the first templated face, so a face walks only the
-            // copies of the template holding it, in copy order as a walk of every copy would meet them.
+            // The copies drawing each template, grouped at the first templated face, so a face walks only the copies of
+            // the template holding it, in copy order as a walk of every copy would meet them.
             if (!grouped) {
-                GroupCopiesByTemplate(copies: copies);
+                GroupCopiesByTemplate(frame: frame);
                 grouped = true;
             }
             foreach (var (span, members) in m_copiesOfTemplate) {
@@ -1987,20 +1988,51 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 }
             }
         }
-
-        static bool InTemplate(int instance, IReadOnlyList<SdfMeshTemplateRange> ranges) {
-            for (var index = 0; (index < ranges.Count); index++) {
-                if (Holds(instance: instance, first: ranges[index].FirstInstance, count: ranges[index].InstanceCount)) { return true; }
-            }
-            return false;
-        }
     }
+    // Whether each emitter face lies in a mesh template's instances, decided once for a pair of face and range lists: both
+    // are the program's, which a frame that builds no program carries over by reference.
+    private bool[] TemplatedFaces(IReadOnlyList<SdfScreenSurface> faces, IReadOnlyList<SdfMeshTemplateRange> ranges) {
+        if (ReferenceEquals(objA: faces, objB: m_templatedFacesOf) && ReferenceEquals(objA: ranges, objB: m_templatedRangesOf)) { return m_templatedFaces; }
+        if (m_templatedFaces.Length < faces.Count) { m_templatedFaces = new bool[faces.Count]; }
+        for (var index = 0; (index < faces.Count); index++) {
+            var instance = faces[index].Instance;
+            var inside = false;
+
+            for (var range = 0; (!inside && (range < ranges.Count)); range++) {
+                inside = Holds(instance: instance, first: ranges[range].FirstInstance, count: ranges[range].InstanceCount);
+            }
+            m_templatedFaces[index] = inside;
+        }
+        (m_templatedFacesOf, m_templatedRangesOf) = (faces, ranges);
+        return m_templatedFaces;
+    }
+    private bool[] m_templatedFaces = [];
+    private IReadOnlyList<SdfScreenSurface>? m_templatedFacesOf;
+    private IReadOnlyList<SdfMeshTemplateRange>? m_templatedRangesOf;
     private static bool Holds(int instance, int first, int count) => ((instance >= first) && (instance < (first + count)));
-    // The copies this frame draws for each template span (first instance, instances), in copy order, each copy disclosed to
-    // every view (an audience at most Own): CollectEmitterFaces' grouping, rebuilt from the frame's copies when asked.
+    // The copies the frame draws for each template span (first instance, instances), in copy order, each copy disclosed to
+    // every view (an audience at most Own): CollectEmitterFaces' grouping. A copy's membership reads only its template
+    // range and audience, which change only at positions the producer's copy journal names (SdfFrame.MeshCopyChanges), so
+    // the grouping stands while the journal names no position since the grouping's frame, and is rebuilt from the frame's
+    // copies otherwise. A moving copy keeps its position and membership; its matrix is read from the frame's copies.
     private readonly Dictionary<(int First, int Count), List<int>> m_copiesOfTemplate = [];
     private readonly Stack<List<int>> m_spareCopyGroups = [];
-    private void GroupCopiesByTemplate(IReadOnlyList<SdfMeshInstance> copies) {
+    private readonly GpuRowCursor m_copyGroupCursor = new();
+    private readonly GpuUploadRuns m_copyGroupRuns = new(capacity: GpuRegion.MaxCopyRuns);
+    private int m_copyGroupRows = -1;
+    private void GroupCopiesByTemplate(SdfFrame frame) {
+        var copies = frame.MeshInstances;
+        var whole = m_copyGroupCursor.Collect(reader: frame.MeshCopyChanges, through: frame.MeshCopyChangesSerial, table: copies, rows: copies.Count, revision: 0L, into: m_copyGroupRuns, force: (frame.MeshCopyChanges is null));
+
+        m_copyGroupCursor.Commit();
+        // The journal's rows are stable across a change of the count, so a smaller list names no position: the count is
+        // compared here.
+        if (!whole && (m_copyGroupRuns.Count == 0) && (copies.Count == m_copyGroupRows)) {
+            SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.EmitterGroupsKept);
+            return;
+        }
+        m_copyGroupRows = copies.Count;
+        SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.EmitterCopiesGrouped, amount: copies.Count);
         foreach (var members in m_copiesOfTemplate.Values) {
             members.Clear();
             m_spareCopyGroups.Push(item: members);
