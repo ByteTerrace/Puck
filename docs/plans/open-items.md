@@ -529,10 +529,10 @@ full-resolution visibility buffer (surface writes it, views-filter loads a 16 by
 16 tile per 8 by 8 group, views re-reads it per pixel, resolve loads a 12 by 12
 tile); views walks the lights per pixel after a flat per-tile cull; resolve's
 8-phase window and tile load are rebuilt
-([reconstruction](frame-budget.md#reconstruction)) and unread since. The
-[frame budget](frame-budget.md) holds the design and its steps. A fused views
-and filter pass measured slower (one heavy kernel lost occupancy across the
-program-specialized jobs), so it is not a design to resume.
+([temporal reconstruction](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction))
+and unread since. The [frame budget](frame-budget.md) holds the design and its
+steps. A fused views and filter pass is
+[rejected](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate).
 
 **The suit swap.** A body keeps only its own avatar's forms resident
 (`WorldCreationInstances.Forms.cs` filters switching choices by the worn look's
@@ -573,11 +573,11 @@ and `world.residency` readings before and after: the cascade glass extinction
 word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 (`SdfWorldShadows.AnchorKeptUploads`), the 12-byte mesh vertex
 (`SdfMeshVertexGrid`), no pooled array on the large-object heap
-(`RentedArrays.MaxPooledBytes`), and idle workers returning their heap pages
-(`MemoryAccount.WaitIdle`). Still open:
-- Glass sums sized for every tile where only glass tiles are written (about
-  250 MB) and the 8-phase history window at 100 bytes a pixel, both the resolve
-  lane's storage.
+(`RentedArrays.MaxPooledBytes`), idle workers returning their heap pages
+(`MemoryAccount.WaitIdle`), and glass sums held only for the tiles a view's
+glass can cover (`SdfGlassPool`). Still open:
+- The 8-phase history window at 100 bytes a pixel, the resolve lane's
+  storage.
 - A triangle's material word is 32 bits in the region at every level, where a
   palette index fits 16 (8 for most meshes, as the store already keeps them): a
   third or more of what the vertices still hold, read through `sdfMeshWord` at
@@ -587,11 +587,8 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
   draws, and the irradiance volume its scene snapshot (`m_snapshotDraws`) and
   the previous scene's draws (`m_diagnosticDraws`). Size it from a reading of
   the draw counts before changing it.
-- The probe histories as one world-space cache a residency
-  ([the frame budget's options](frame-budget.md#options-weighed)): at the
-  current four-pixel cell an allocation is 17 words a cell, about 15 MB at 2560
-  by 1440, so a view's two lookups hold about 60 MB in their two allocations
-  each, and a nested view a share of that.
+- The probe histories as one world-space cache a residency:
+  [the frame budget's step 5](frame-budget.md#open-steps).
 
 ### The release
 
@@ -2627,9 +2624,8 @@ Artefacts still to isolate:
 
 ### Vulkan regressions and GPU robustness
 
-Owner: rendering (GPU leg) · medium · Next: one draw identity, which
-[visibility](visibility.md)'s V1 and V2 build on; then Vulkan's crossing frame
-and the pixel-pass gap at locked clocks.
+Owner: rendering (GPU leg) · medium · Next: Vulkan's crossing frame and the
+pixel-pass gap at locked clocks.
 
 - [high] **A mid-frame split of the open submission batch can re-arm an
   outstanding fence**: reading `DirectXDeviceContext.CommandQueueHandle`
@@ -2711,11 +2707,6 @@ and the pixel-pass gap at locked clocks.
   math. Check: absent at 1600 by 900 and a few odd sizes on both backends.
 - [low] The windowed frame bar opens at 2560 by 1421 on a 1440-high display;
   a borderless window would give the full 1440.
-- [medium, before V1] Draw identity is tracked twice (`SdfMesh`'s counter read
-  in `sdf-mesh-selection.hlsli`; `SdfWorldTables.MeshRegion.cs`) and
-  `sdf-mesh-occlusion.comp.hlsl` checks neither, so a renumbering hands a draw
-  a neighbour's level and visible bit: one per-record generation checked for
-  both.
 - [medium] The bake's output differs by backend (Vulkan's sample and triangle
   counts differ slightly): compare `[sdf.mesh-bake] slow` and per-group counts.
 - [medium] A Vulkan cold bake once lost the device on a nested view's first
@@ -2743,9 +2734,8 @@ and the pixel-pass gap at locked clocks.
 - [medium] Harden D3D12 binding and bring-up around a device removal:
   descriptor writes (`DirectXGpuBindings.WriteBuffer`, `WriteSampler`,
   `WriteStorageImage`, `ViewSlot`) and `AllocateSet` do not check the heaps
-  are still the device's; `DirectXDeviceContext.EnsureCreated` takes no lock;
-  pipeline, pool, set and command-buffer tokens are bare `GCHandle`s with no
-  generation (`DirectXImageViews` shows the checked form).
+  are still the device's; pipeline, pool, set and command-buffer tokens are
+  bare `GCHandle`s with no generation (`DirectXImageViews` shows the checked form).
 - [low] The draw path's lows: `SdfMeshCull.Keeps` and its HLSL twin kept equal
   by nothing; Vulkan never checks `maxDrawIndirectCount`
   (`VulkanGpuRecorder`); the single-slot Vulkan fallback hard-codes mesh push
@@ -2754,17 +2744,14 @@ and the pixel-pass gap at locked clocks.
   staging instead of being refused where built; stale comments in
   `SdfMeshOcclusion.cs`, `SdfWorldPassRecorder.cs`, `SdfMesh.cs`,
   `sdf-mesh-shadow.vert.hlsl`, `IGpuRecorder.cs`.
-- [low] `ShaderPipelineRenderNode`'s frame recording has no one owner: a
-  `FrameJob` owning recording, cadence checkpoint, copy, publication and error
-  generation fixes the sticky `LastRecordError` across a device loss, layout
-  assigned while recording, and `AbandonRecording` disposing the old pool
-  first.
+- [low · unconfirmed] `ShaderPipelineRenderNode` may still assign its frame
+  layout (`m_frameLayout`) while recording: read it against the frame's
+  prepare, record and commit split (`PrepareFrame`, `RecordFrame`,
+  `CommitFrame`) and move it into preparation if so.
 - [low] `VulkanImportedWritableImage.BeginWrite` submits its queue family
   acquire every frame, splitting the batch: defer it into the batch.
 - [low] The drain split is attributed differently per backend (`QueueDoor`
   against `GpuQueueCause.Drain`): use one form.
-- [low] `VulkanGpuPipelineFactory` reads statistics before checking
-  `CapturesStatistics`.
 - [low · unconfirmed] `SdfMeshProbeGpuWork.Scene.cs` fills a merged upload gap
   with the new export's words, zeroing old-only words if that upload were
   cancelled.
@@ -2790,14 +2777,22 @@ RADV.
 - [high] **A heavy rebake still costs the frame its bar**: while the gallery
   rebakes most groups (after a window resize) the GPU is busy about 30 ms a
   frame and two thirds of frames miss, though the bake workers run at
-  `HostThreadClass.Background`. The bake's GPU work needs a per-frame budget,
-  and work on the runtime's thread pool needs a classed pool.
+  `HostThreadClass.Background`. The bake's GPU jobs are already admitted
+  against one frame allowance (`SdfGpuWorkBudget`), so read which jobs overrun
+  it: a job priced below what it runs, a job admitted alone with nothing in
+  flight whatever its price, or GPU work outside the budget. One heavy sample's
+  walk past the allowance is [the frame budget's step 3](frame-budget.md#open-steps).
+  Work on the runtime's thread pool needs a classed pool.
 - [high] **The field pass's cost grows with the objects near its plane**:
-  `world.slice.live camera mode both` in a settled gallery loses the device on
-  RADV, one dispatch outliving the graphics-ring timeout. `sdf-world-field`
-  walks every `SdfFieldEntries` entry whose sphere could beat the pixel's best
-  (about 130 overlap near the avatar). The fix is a walk whose cost follows the
-  instances that can win at a point.
+  `sdf-world-field` walks, for each query, the `SdfFieldEntries` entries its
+  tile kept whose spheres could beat the query's best, nearest first, about
+  130 near the avatar in a settled gallery. The pass no longer loses the device
+  on RADV, since it dispatches a band of tiles a frame sized by its measured
+  evaluations (`SdfFieldBands`, `SdfFieldView.EvaluationBudget`), but a full
+  sweep of a 2560×1440 view then takes about 960 frames. The fix is a walk
+  whose cost follows the instances that can win at a point; a band budget
+  calibrated from the pass's own timestamps would replace the evaluation
+  count.
 - [medium] **Tests that fail only on Linux**: `RunDirectorySweepLawTests`
   (path too long, symlinks), `TemporaryDirectory`'s symlink teardown,
   `WorldDocumentCarrierLawTests`' ordering, and a hang in `Puck.Shaders.Tests`.
@@ -2806,10 +2801,10 @@ RADV.
 
 ### Author shaders
 
-Owner: rendering · ordinary · Next: [the plan](author-shaders.md)'s step 2
-legs on the RTX 2060 and the Deck, then step 5 (the work bound calibrated and
-the device-loss quarantine), then step 6 (the engine's layers migrated to
-standard programs).
+Owner: rendering · ordinary · Next: [the plan](author-shaders.md)'s step 1
+legs on the RTX 2060 and the Deck, then step 2 (the work bound calibrated and
+the device-loss quarantine), then step 3 (the engine's fixed-function layers
+deleted).
 
 - [medium · unconfirmed] One authored program edit compiles two sets
   (`shaders.compiler.runs.dxc` rose by 4 where views and glass make 2), likely
@@ -2827,14 +2822,9 @@ standard programs).
 
 Owner: rendering, one lane a step · ordinary · Next: [the plan](ink.md)'s
 step 1, presented bursts that show whether a searched line and the hatching
-hold in motion, then step 2, deleting the style mark and curvature built-ins
-the standard no longer needs.
+hold in motion, then step 2, the edge search's cost, then step 3, deleting the
+style mark and curvature built-ins the standard no longer needs.
 
-- [high] The edge search is over [the frame budget](frame-budget.md)'s ink
-  share (about 0.9 ms at 2560 by 1440 against 0.4, scaled). The key and clip
-  bit now ride the visibility record (`SdfVisibility`). The lead's quiet window
-  reads `views-filter` and `views` with and without `SDF_VIEWS_OMIT_INK`; if
-  still over, seeds written by the surface pass are the next cut.
 - [medium] `world.shaders.reload` and `world.reload` reach the boot world
   alone: a federated world a seat has crossed into keeps its kernels and
   documents, so its look cannot be iterated without a restart.
@@ -2907,9 +2897,8 @@ motion line and `world.counters render.record` show:
 - [low] An opening's emission reaches every shading scope, since no peak
   bounds its luminance; a bound from the window's exposure share would let an
   out-of-reach view stand.
-- [medium] An unbuilt idea: a creation every view's sight hides poses at its
-  cheapest tier; a pose is then at most one floor period old when it comes
-  into view.
+- [medium] A creation every view's sight hides poses at its cheapest tier:
+  [virtual geometry's G5](virtual-geometry.md#open-build-order).
 
 ### Depth of field
 
@@ -3085,6 +3074,12 @@ look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
 steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
 
+The valley (its walls and rim, the glacier, the caldera water, the overlook
+and the lawn) moved with the old debug world into
+`experimental/debug-world/`, which no lane builds or boots, so the items below
+that judge those places wait for a live world to rebuild them; the engine gaps
+they found stand on their own.
+
 - [low] The moth lab's look stage draws its lamps as bare dark boxes hanging in
   the air (`moth-stage-lamps` in `worlds/debug/labs/moth.puck`), so they read
   as stray cubes. Give them fixtures: a can on a floor stand for the key and
@@ -3133,7 +3128,7 @@ many places and exhibits each blocks.
 | 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
 | 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Relief with operands (G2), then source tiles keyed by the cutter's reach (G3) | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
 | 15. The falls have no spray or splash | The falls and the plunge pocket | The particle pool, which is designed | The falls from below | [Water](water.md#w3-the-presentation-particle-pool) |
-| 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays; the lake's bowl is one | The spheroid's exact lowering, which needs no solver | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
+| 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays | The triaxial ellipsoid's exact lowering (the design's step 3) | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
 | 16. Light in the air is unshadowed | The waystation's rain lit by a lantern behind the hut and its drips by the moon under the porch, and a lamp's glow volume lit once at its centre | One function lighting a point in the air through its lights' shadows | The waystation's rain dark behind the hut, and a lantern's glow falling off from the lamp | [Rendering's P22](rendering.md#p22-light-arriving-at-a-point-in-the-air) |
 | 12. A frame's light table holds at most 128 lights | No place today | Research on many lights, when a place authors more than the table holds | None yet | [Illumination](illumination.md) |
 
