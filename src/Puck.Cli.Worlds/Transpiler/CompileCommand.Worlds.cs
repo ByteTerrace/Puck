@@ -57,8 +57,10 @@ public static partial class CompileCommand {
             return;
         }
         var contributors = compilation.WorkContributors;
+        var arena = WorldSlotLanes.Seeded(definition: definition);
 
         Console.WriteLine(value: $"budget '{name}': {compilation.WorkBudget.WorkUnitsPerTick} work units a tick, {contributors.Count} lines");
+        Console.WriteLine(value: $"  state: {definition.StateCatalog.Rows.Count} rows, {arena.Bytes} arena bytes at boot");
         foreach (var line in compilation.Pricing.Describe(prefix: "  rules")) {
             Console.WriteLine(value: line);
         }
@@ -80,6 +82,21 @@ public static partial class CompileCommand {
             var milliseconds = (time.WorkUnits.IsKnown ? Puck.State.Rules.RuleTime.Milliseconds(picoseconds: time.WorkUnits.Units) : time.WorkUnits.ToString());
 
             Console.WriteLine(value: $"  {milliseconds,10} {line.WorkUnits,10} {line.Name} x{line.Multiplier} check {line.CheckUnits} fire {line.FiringUnits}: {line.Response}");
+        }
+        // What recurs on every tick of play, costliest first, so the realistic tick's first part names its lines as its
+        // dearest change does; summed here before the exclusion tree discounts exclusive firings.
+        var recurring = contributors
+            .Select(selector: line => slowest.Calibration.Recurring(line: line))
+            .Where(predicate: static line => (RuleWork.Compare(left: line.WorkUnits, right: RuleWork.Zero) > 0))
+            .OrderByDescending(keySelector: static line => line.WorkUnits, comparer: Comparer<RuleWork>.Create(comparison: RuleWork.Compare))
+            .ThenBy(keySelector: static line => line.Name, comparer: StringComparer.Ordinal)
+            .ToArray();
+
+        Console.WriteLine(value: $"  recurring on '{slowest.Device}': {recurring.Length} lines");
+        foreach (var line in recurring.Take(count: lines)) {
+            var milliseconds = (line.WorkUnits.IsKnown ? Puck.State.Rules.RuleTime.Milliseconds(picoseconds: line.WorkUnits.Units) : line.WorkUnits.ToString());
+
+            Console.WriteLine(value: $"  {milliseconds,10} {line.Name} x{line.Multiplier} judged {line.RecurringJudged} fired {line.RecurringFirings}");
         }
     }
     // The typed document model's serializer metadata, configured once per process on a background thread from the first
