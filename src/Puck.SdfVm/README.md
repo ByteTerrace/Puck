@@ -135,7 +135,8 @@ interface through the same kernel-set transaction as the other SDF kernels.
 
 Scalar bake samples can execute a complete compiled part instead of revisiting
 its scope and individual VM segments. `SdfProgram` shares its leaf program by
-geometry identity and supplies separate pose/material bindings per placement.
+geometry identity among one composed segment's instances (the whole program's when
+it packs at its own counts) and supplies separate pose/material bindings per placement.
 The direct walk retains internal cuts, blend order, the material winner and the
 scope's distance correction; unsupported parts use the generic interpreter.
 The shader implementation is in `Assets/Shaders/Sdf/field/sdf-parts.hlsli`.
@@ -166,6 +167,12 @@ the built program's capacity through the one packed layout
 (`SdfProgramCapacityProbeLawTests`).
 An upload changing only existing material values keeps geometry passes and advances
 lighting; material IDs, palette size and field/layout changes still invalidate geometry.
+A composed program packs each segment's words at the seats its segment holds
+(`SdfProgram.Seated`, the layout comment in `SdfProgram.cs`), so its delta
+(`SdfProgram.TryAddRunsFrom`, taken by `SdfProgramDelta.Between`) owes an arriving
+segment's words and the directory words around it, and a departure only directory
+words; `UploadProgram` reads what changed from those runs rather than comparing the
+programs whole. A program whose rooms grew is laid again and compared whole.
 `SdfWorldResidency` builds its tables once its pipeline set is ready, captures
 its frame source's frame once a frame (`Prepare`), and owns device-loss
 recovery: `OnDeviceLost` releases its tables and forwards `NotifyDeviceLost` to

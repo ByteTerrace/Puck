@@ -141,6 +141,42 @@ earlier program takes everything outside them as it stands. A reader that
 cannot use them falls back to treating the whole program as changed, which is
 always correct.
 
+**A segment's words hold a seat too.** The packed stream addresses its tables by
+number as well: an instruction's row in the header, data and bound tables, a
+directory entry's row, and the absolute vectors that locate rigid leaves, side
+tables, part records, paints and shade programs. Laid from the counts, one
+segment changing size moved every later table base and every record that named
+one, so a body's form switch wrote nearly the whole program on the frame thread.
+A segment therefore also holds a seat in four lanes of the stream
+(`SdfProgramSegments`): instruction rows, directory rows, field heap vectors and
+appearance heap vectors, each sized by a bound the segment states from its own
+instructions as emitted (`SdfProgram.SegmentStartsOf`, `HeapVectorBoundOf`,
+`SdfAppearance.TailVectorsOf`). A composed program declares each table at the
+room the composition provisioned (`SdfProgramPlacement`, `SdfProgram.Layout`)
+and packs each segment's records at its seats, translating every number it
+writes. No kernel walk changes: the kernels find the tables from the header's
+counts, which are now rooms, and every other table from the absolute offsets the
+stream carries, and a row no segment holds is never reached, since no instance or
+world-list entry names it. The segment directory is walked in the order of the
+instance ordinals, so a segment's directory rows are taken in the gap between its
+instance neighbours' (`SdfProgramSegments.DirectoryGap`); one whose rows do not
+fit there is emitted again at the top, as one that outgrew its ordinals is.
+Parts share leaves by geometry within one segment, since a record in one
+segment's seat may name only that segment's rows. Rooms grow by a quarter again
+past a top, and a grown room lays the stream again.
+
+The delta is then named from the seats (`SdfProgram.TryAddRunsFrom`): a segment
+seated where the held program held none is owed whole, a seat the held program
+held exactly and the tables every program holds are compared, and a seat no
+segment holds is owed nothing, whatever stale words the device still holds
+there. A switch writes the arriving form's words and the instance and directory
+words around it, and a departure only those. A freed seat may be taken by
+another segment in the next build: every frame reads the words its own flush
+gave it (`GpuRegion`'s residency contract), so a frame in flight never reads the
+new segment's words under the old directory. Reserving headroom per segment,
+laying volatile segments last and relocating the stream were rejected: each
+moves where the shift lands without removing it.
+
 **What the scene emitter names.** Its screens and static placements are one
 segment, each stamp-pool registration one, and the rigid templates one, each
 emitted when a revision component it reads moves (`WorldSceneEmitter.EmitSegments`).

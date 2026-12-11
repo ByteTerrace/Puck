@@ -5,33 +5,43 @@ using System.Numerics;
 
 namespace Puck.SignedDistance;
 
-// Packed layout (each element is one uvec4 = 16 bytes); KEEP IN SYNC with Shaders/Sdf/isa/sdf-world.interface.hlsli sdfWords[] indexing:
-//   word[0]             = (instructionCount, materialCount, dataOffset, materialOffset) in uvec4 units
-//   [1 .. 1+N)          = instruction headers (op, shape, blend, material). ResetPoint uses the shape and blend
-//                         lanes for the length and key of a shared prefix.
-//   [dataOffset ..)     = instruction data, 2 uvec4 per instruction (data0, data1 as float bits)
-//   [dataOffset + 2*instructionCount ..) = the per-SHAPE bounding-sphere table, 2 uvec4 per instruction:
+// Packed layout (each element is one uvec4 = 16 bytes); KEEP IN SYNC with Shaders/Sdf/isa/sdf-world.interface.hlsli sdfWords[] indexing.
+// Layout (SdfProgram.Layout) states every offset below. A program packed at its own counts declares its exact counts
+// and stands each record at its index; one packed at a composition's seats (Seated, SdfProgramPlacement) declares the
+// rooms SdfProgramSegments provisioned and stands each segment's records at its seats, so the counts below are rooms
+// there and a row no segment holds is never reached (no instance or world-list entry names it). Every index a record
+// carries is a row: an instruction's place in the header, data and bound tables, or a directory entry's.
+//   word[0]             = (instructionRows, materialCount, dataOffset, materialOffset) in uvec4 units
+//   [1 .. 1+N)          = instruction headers (op, shape, blend, material), one per row. ResetPoint uses the shape and
+//                         blend lanes for the length and key (the row the shared prefix starts at, plus one) of a shared
+//                         prefix.
+//   [dataOffset ..)     = instruction data, 2 uvec4 per row (data0, data1 as float bits)
+//   [dataOffset + 2*instructionRows ..) = the per-SHAPE bounding-sphere table, 2 uvec4 per row:
 //                         b0 = center/offset.xyz + radius (float bits), b1 = (mode, dynamicSlot, clamp, 0).
-//   [.. + 2*instructionCount ..) = the SEGMENT directory: one (segmentCount, 0, rigidPlanOffset, 0) header uvec4, then 2
-//                         uvec4 per segment — s0 = center/offset.xyz + radius (float bits), s1 = (mode, dynamicSlot,
-//                         first, end) — the chain-level skip map()'s outer loop walks. Both
-//                         tables' offsets derive from word[0]'s instruction count and data offset. See PackBounds.
-//   [.. + 1 + 2*segmentCount ..) = the INSTANCE directory: one (instanceCount, partProgramOffset, 0, 0) header uvec4,
+//   [.. + 2*instructionRows ..) = the SEGMENT directory: one (directoryRows, 0, rigidPlanOffset, 0) header uvec4, then 2
+//                         uvec4 per directory row — s0 = center/offset.xyz + radius (float bits), s1 = (mode,
+//                         dynamicSlot, first row, end row) — the chain-level skip map()'s outer loop walks. Both
+//                         tables' offsets derive from word[0]'s row count and data offset. See PackBounds.
+//   [.. + 1 + 2*directoryRows ..) = the INSTANCE directory: one (instanceCount, partProgramOffset, 0, 0) header uvec4,
 //                         then 2 uvec4 per instance — i0 = bound center/offset.xyz + radius (float bits), i1 = (mode,
-//                         dynamicSlot, segmentFirst, segmentEnd) — segmentFirst/segmentEnd index the SEGMENT directory
-//                         above (not raw instructions): every segment in that range is guaranteed (by construction —
-//                         AnalyzeBounds splits/merges never cross an instance boundary) to be owned by exactly that
-//                         instance, so mapCore (field/sdf-map.hlsli) evaluates the whole range when the instance's mask
-//                         bit is set and never touches it otherwise. See PackInstances.
+//                         dynamicSlot, segmentFirst, segmentEnd) — segmentFirst/segmentEnd name SEGMENT directory rows
+//                         above (not instruction rows): every entry in that range is guaranteed (by construction —
+//                         AnalyzeBounds splits/merges never cross an instance boundary, and one span seats an instance's
+//                         entries consecutively) to be owned by exactly that instance, so mapCore (field/sdf-map.hlsli)
+//                         evaluates the whole range when the instance's mask bit is set and never touches it otherwise;
+//                         the ranges ascend with the instance ordinals. See PackInstances. At a placement the instance
+//                         rows reserved after the directory are the room's, the count is the program's own.
 //   [.. + 1 + 2*instanceCount ..) = the WORLD-SEGMENT list: one (worldSegmentCount, 0, 0, 0) header uvec4, then one
 //                         uvec4 per WORLD segment (only .x used — kept uvec4-granular for simplicity), value = the
-//                         segment-directory index of a segment owned by NO instance, ascending. mapCore merges this
-//                         always-evaluated list with the visible instances' segment ranges by ascending segment index
+//                         directory row of a segment owned by NO instance, ascending. mapCore merges this
+//                         always-evaluated list with the visible instances' segment ranges by ascending directory row
 //                         (the flat stream's blend order), so a map() call costs O(world segments + visible instances'
-//                         segments), never O(all segments). See PackWorldSegments.
-//   [.. + 1 + worldSegmentCount ..) = the RIGID-LEAF execution plan, at the segment header's rigidPlanOffset: one
-//                         directory uvec4 per segment, followed by three uvec4s per compiled leaf slot (pose, quaternion,
-//                         tight sphere). Rigid Reset/Translate/Rotate/uniform Scale/TransformDynamic/Shape chains are
+//                         segments), never O(all segments). A seated program holds no world segment, and its list's
+//                         header lies inside the reserved instance rows. See PackWorldSegments.
+//   [rigidPlanOffset ..) = the RIGID-LEAF execution plan's directory, after the reserved instance rows and the world
+//                         list: one uvec4 per directory row, naming its compiled leaf slots, three uvec4s each (pose,
+//                         quaternion, tight sphere) in the field heap. Rigid Reset/Translate/Rotate/uniform
+//                         Scale/TransformDynamic/Shape chains are
 //                         collapsed host-side into a direct similarity + shape record; mapCore executes these without its
 //                         generic per-op loop/switch. A chain may carry one contiguous run of point folds
 //                         (SymmetryPlane, Repeat, RepeatLimited). A leaf with a fold run or a non-unit scale is flagged
@@ -41,12 +51,17 @@ namespace Puck.SignedDistance;
 //                         mapCore's generic interpreter runs after the leaves, and above RigidPlanHeadShift the PushFields leading
 //                         it, which the walk runs before them. A segment without SegmentRigidPlanFlag retains the full
 //                         interpreter.
-//   [.. after rigid leaves ..) = the convex-polygon, sweep-curve and path side tables, then the part programs (each
-//                         located by an absolute offset its instruction or the instance header carries).
+//   [partProgramOffset ..) = the PART table: a header uvec4, then one entry per reserved instance row (the instance
+//                         header names it only while some part compiled). See PackPartPrograms.
+//   [heapOffset ..)     = the FIELD HEAP: rigid leaf slots, the convex-polygon, sweep-curve and path side tables, and the
+//                         parts' shared leaves and bindings, each located by an absolute vector its row, directory entry
+//                         or part entry carries; a seated segment's records stand together in its heap seat.
 //   [materialOffset ..) = the APPEARANCE section, after every table the field interpreter reads (FieldWords): the
-//                         material table, SdfAppearance.MaterialVectorsPerEntry uvec4 per material (sdfMaterialLoad), then
-//                         the paints, SdfAppearance.PaintVectorsPerEntry uvec4 each, every material's contiguous
-//                         (sdfApplyPaints), then all paint side tables at absolute vector offsets, then shade programs.
+//                         material table, SdfAppearance.MaterialVectorsPerEntry uvec4 per material id (sdfMaterialLoad),
+//                         room for the placement's material rows when seated, then the appearance heap: the paints,
+//                         SdfAppearance.PaintVectorsPerEntry uvec4 each, every material's contiguous (sdfApplyPaints),
+//                         the paint side tables at absolute vector offsets, and the shade programs, a seated segment's
+//                         together in its appearance seat.
 //                         SdfAppearance.Pack writes it; the field constructor only sizes it. The host holds it in a
 //                         buffer of its own (ShadingWords) beside the field's (FieldWords), so programs that share a field
 //                         share the field's words; the device region holds the two back to back.
