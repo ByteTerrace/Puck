@@ -5011,6 +5011,7 @@ export type ShapeNonNullable19 = {
   family: string;
   binder: string;
   subprogram: number;
+  perTick?: number;
 };
 
 export type ShapeNonNullable2 = {
@@ -18502,6 +18503,10 @@ export type WorldStateRow = {
    * Whether growth at capacity evicts the oldest member.
    */
   evicts?: boolean;
+  /**
+   * Gets a value indicating whether the row holds paced answers: each of its cells is where a paced arg fold (argmax(row, x -> score, perTick: n)) lands, and the catalog generates the walk's state beside it (StatePace), one generated row a field keyed as this row is, so the walk rewinds, hashes and checkpoints as the cells do. Only a numeric keyed row with no value-over-time trait is paced.
+   */
+  paced?: boolean;
   advance?: StateAdvance;
   /**
    * The AUTHORED-RANDOMNESS facet: the declaration that a SITE's value is DRAWN rather than literal. One facet, one source family, one engine — an NPC-bark text site, a loot cell, a random census, and a drawn host backend are the SAME mechanism pointed at different sites.

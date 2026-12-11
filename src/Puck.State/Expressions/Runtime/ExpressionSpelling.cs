@@ -414,7 +414,8 @@ public static partial class ExpressionSpelling {
                         Binder: fold.Binder,
                         Body: body,
                         Family: fold.Family,
-                        Name: foldName
+                        Name: foldName,
+                        PerTick: fold.PerTick
                     )
                     : null
                 );
@@ -1590,7 +1591,9 @@ public static partial class ExpressionSpelling {
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Of(operation: ExpressionOp.Member));
         internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(value: Name);
     }
-    private sealed record FoldCall(string Name, string Family, string Binder, SyntaxNode Body) : SyntaxNode {
+    // `PerTick` is a paced arg fold's members a tick (`argmax(row, x -> score, perTick: 8)`), zero for a fold weighed
+    // at once.
+    private sealed record FoldCall(string Name, string Family, string Binder, SyntaxNode Body, int PerTick = 0) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
@@ -1604,6 +1607,7 @@ public static partial class ExpressionSpelling {
                 binder: Binder,
                 family: Family,
                 operation: FoldOperation(name: Name),
+                perTick: PerTick,
                 subprogram: builder.Add(
                     arity: 0,
                     instructions: body,
@@ -1615,8 +1619,21 @@ public static partial class ExpressionSpelling {
             into.Append(value: Name).Append(value: '(').Append(value: PrintName(name: Family)).Append(value: ", ").Append(value: Binder).Append(value: " -> ");
 
             Body.Print(into, 0, rightOperand: false, context with { Binder = Binder });
+            if (PerTick != 0) {
+                into.Append(value: ", ").Append(value: PerTickOption).Append(value: ": ").Append(value: PerTick.ToString(provider: CultureInfo.InvariantCulture));
+            }
             into.Append(value: ')');
         }
+    }
+    // The named option that paces an arg fold, and the one check every front end reads its value through: a positive
+    // whole number of members a tick, on argmin or argmax alone.
+    private const string PerTickOption = "perTick";
+    private static int PacedMembers(string name, decimal value) {
+        if ((name is not ("argmin" or "argmax")) || (value != decimal.Truncate(d: value)) || (value < 1m) || (value > int.MaxValue)) {
+            throw new SyntaxException(message: $"'{PerTickOption}' paces argmin or argmax by a whole number of members a tick, from 1, not '{name}' by {value.ToString(provider: CultureInfo.InvariantCulture)}");
+        }
+
+        return ((int)value);
     }
 
     private static VectorOperand ConvertToVectorOperand(SyntaxNode node) => node switch {
@@ -1973,12 +1990,30 @@ public static partial class ExpressionSpelling {
             } finally {
                 m_binder = null;
             }
+
+            var perTick = 0;
+
+            if (Accept(punctuation: ",")) {
+                Prime();
+                if ((m_kind != Lexeme.Name) || (m_value != PerTickOption)) {
+                    throw Fail(message: $"'{name}' takes '{PerTickOption}:' after its body here{Found()}");
+                }
+                Advance();
+                Expect(punctuation: ":");
+                Prime();
+                if (m_kind != Lexeme.Number) {
+                    throw Fail(message: $"'{PerTickOption}:' takes a whole number of members here{Found()}");
+                }
+                perTick = PacedMembers(name: name, value: ParseNumber(lexeme: m_value, start: m_start));
+                Advance();
+            }
             Expect(punctuation: ")");
             return new FoldCall(
                 Binder: binder,
                 Body: body,
                 Family: family,
-                Name: name
+                Name: name,
+                PerTick: perTick
             );
         }
         // Whether what follows the comma in hand is a reduction's option rather than a fold's binder.

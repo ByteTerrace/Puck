@@ -327,6 +327,79 @@ priced at the row's capacity times its cost.
 `count(hand)` with no body is the reduction described in
 [Reductions](#reductions); `count(hand, c -> c > 2)` is a fold.
 
+### Weigh an arg fold over ticks
+
+An `argmax` or `argmin` whose body is dear (a board query per member, over a
+361-point board at a dozen tables) need not weigh every member in one tick.
+`perTick: n` paces it: each firing weighs at most `n` members, and the answer
+lands once the walk has weighed them all. A paced fold is the whole source of a
+write into a cell of a `paced` table, with the value that lands when no member
+scores:
+
+```puck
+state {
+  world {
+    table points capacity(auto) = map(range(0, 361), p => p)
+    table choice capacity(12) paced = map(range(0, 12), t => -1)
+  }
+}
+
+rule "think" {
+  forEach: tables
+  when thinking[$each] == 1
+  choice[$each] = argmax(points, p -> worth(p), perTick: 8) ?? -1
+}
+
+rule "move" {
+  forEach: tables
+  when thinking[$each] == 1 and not isAbsent(choice[$each])
+  play[$each] = choice[$each]
+  thinking[$each] = 0
+}
+```
+
+What a paced write does on each firing of its rule:
+
+- **Not landed yet.** From the firing a walk begins until the firing it lands,
+  the answer cell is unheld, so `isAbsent(choice[t])` reads "not landed yet" and
+  `choice[t] ?? -1` answers it. The fallback after `??` is required, so a walk
+  that met no scoring member still lands.
+- **Landed.** The firing whose walk weighs the last member writes the best
+  member (the first in the row's order on a tie, as the one-tick fold chooses),
+  or the fallback when none scored.
+- **Restart.** Every firing first stamps the fold's inputs as its binding reads
+  them: the members' row, and every cell the body reads, a cell under a literal
+  key or the binding's own key (`$each`, `$member`) by its value and any wider
+  read by its row's content. A walk whose stamp differs from the one it began
+  over begins again from the first member, so a landed answer is the one-tick
+  fold's over the inputs as they stood through the whole walk. A walk restarted
+  mid-sweep is as deterministic as any firing: the stamp is a function of the
+  state alone.
+- **Rest.** A landed answer whose inputs still stamp the same stands, and the
+  firing does nothing. Once they move, the next firing unholds the answer and
+  begins a walk. The rule's gate decides only when the walk advances: a closed
+  gate pauses it, and a walk whose inputs did not move meanwhile resumes where
+  it stood. A body that wants a walk discarded when something else changes reads
+  that thing.
+
+The walk's state lives in rows the catalog generates beside the paced table,
+one a field (the next member position, whether a candidate was met, its score,
+the member, the inputs' stamp), each keyed as the table is
+(`StatePace`). They are arena state: they rewind with the firing's scope, hash
+with the tick and travel in every checkpoint, and no host keeps a table of its
+own. One binding owns one answer cell; two bindings writing the same cell
+restart each other's walks.
+
+A paced fold's body reads only state rules write, since the stamp must see
+every input move: the tick, the search ply, a host fact or a row whose values
+move with time is refused. `perTick` takes a whole number from 1, and is
+refused on any fold but `argmin` and `argmax` and anywhere but the source of a
+paced write. The one door is `PacedFoldEffect`, which the evaluator fires; the
+work sheet prices one firing at what it runs: the stamp (a unit a cell, a
+whole-row input at its capacity, the refold a moved row costs), `n` bodies, the
+fallback, and a door for each of the six cells it writes, never the members'
+row's capacity in bodies.
+
 ## Fold over a compile-time list
 
 When a fold's first argument is a list the compiler knows (a list literal, a

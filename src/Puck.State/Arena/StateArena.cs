@@ -254,6 +254,7 @@ public sealed partial class StateArena {
             Array.Clear(array: m_rowGenerations);
             m_rowVersions.ResetAll(count: m_rowVersions.Count, version: 0UL);
             InstallBoardPlanes();
+            ForgetLiveDigests();
         }
     }
 

@@ -143,6 +143,11 @@ public abstract record StateRowShape(
     /// author declaring it. A console listing, a HUD binding, the decompiler, and the schema treat a generated row
     /// as implementation detail; the hash and the checkpoint still cover it.</summary>
     public bool Generated { get; init; }
+    /// <summary>Gets a value indicating whether the row holds paced answers: each of its cells is where a paced arg
+    /// fold (<c>argmax(row, x -&gt; score, perTick: n)</c>) lands, and the catalog generates the walk's state beside
+    /// it (<see cref="StatePace"/>), one generated row a field keyed as this row is, so the walk rewinds, hashes and
+    /// checkpoints as the cells do. Only a numeric keyed row with no value-over-time trait is paced.</summary>
+    public bool Paced { get; init; }
 
     /// <summary>The prefix every engine-minted row or cell name carries, and the one an author may never spell. A
     /// row name starting with it is refused on every row a document declares (only the catalog mints rows under it,

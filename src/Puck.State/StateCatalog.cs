@@ -954,6 +954,21 @@ public sealed class StateCatalog {
             }
         }
 
+        // A paced row's walks live in rows generated beside it (StatePace), so they are state like the row's cells.
+        var authored = (section?.Rows ?? []);
+
+        for (var index = 0; (index < authored.Count); index++) {
+            if (!authored[index].Paced) {
+                continue;
+            }
+            foreach (var generated in StatePace.Generate(row: authored[index])) {
+                if (!names.Add(item: generated.Name.Value)) {
+                    throw new InvalidOperationException(message: $"Paced row '{authored[index].Name.Value}' generated duplicate row '{generated.Name.Value}'.");
+                }
+                rows.Add(item: generated);
+            }
+        }
+
         if (rows.Count > StateCapacity.MaxRows) {
             throw new InvalidOperationException(message: $"The expanded state section declares {rows.Count} rows, past the {StateCapacity.MaxRows}-row limit.");
         }

@@ -637,6 +637,8 @@ public sealed partial class RuleEvaluator {
                 return FireWindowPush(effect: windowPush, firing: in firing, moved: out moved);
             case WindowResetEffect windowReset:
                 return FireWindowReset(effect: windowReset, firing: in firing, moved: out moved);
+            case PacedFoldEffect paced:
+                return FirePaced(effect: paced, firing: in firing, moved: out moved, strict: strict);
             case IStateWriteEffect write:
                 return FireWrite(
                     effect: effect,

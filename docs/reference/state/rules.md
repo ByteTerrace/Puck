@@ -531,6 +531,13 @@ history changes what the simulation means:
 | Row and fact versions a verdict that fired nothing last read, and its deadline | Prove the gate's inputs haven't changed | Rebuildable cache, never hashed. |
 | Memoized local values | Avoid recomputing an unchanged local | Rebuildable cache, never hashed. |
 
+A paced fold's walk is remembered too, but in the arena, not the latch: rows the
+catalog generates beside its `paced` table hold each walk at its answer cell's
+key, so its answer is a cell any rule reads and the walk hashes and checkpoints
+as cells do. A firing that advances a walk writes those
+rows, which keeps the rule due next tick
+([Weigh an arg fold over ticks](expressions.md#weigh-an-arg-fold-over-ticks)).
+
 With `SchedulingEnabled` (on by default), the evaluator keeps a closed verdict
 (or an Edge gate's held one), or reuses a local, when nothing it reads has
 changed since the last evaluation, and doesn't visit a rule at all until

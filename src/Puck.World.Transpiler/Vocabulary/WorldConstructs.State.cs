@@ -71,6 +71,13 @@ public static partial class WorldConstructs {
         Position: WorldMemberPosition.Modifier,
         Summary: "Reserves writes to rules rather than external mutations."
     );
+    private static WorldConstructMember Paced() => new(
+        DocumentKeys: ["paced"],
+        Kind: WorldMemberKind.Flag,
+        Name: "paced",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Holds paced answers: each cell is where an `argmax(…, perTick: n)` write lands, absent while its walk is in flight."
+    );
     private static WorldConstructMember GatesDrive() => new(
         DocumentKeys: ["gatesDrive"],
         Kind: WorldMemberKind.Flag,
@@ -276,7 +283,7 @@ public static partial class WorldConstructs {
         new(
             DocumentMember: "state.world[]",
             Enclosing: "world",
-            Grammar: "table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }",
+            Grammar: "table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [paced] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }",
             Keyword: "table",
             Members: [
                 RowName(summary: "The row's name, which every rule and binding reads it by."),
@@ -292,6 +299,7 @@ public static partial class WorldConstructs {
                     Position: WorldMemberPosition.Modifier,
                     Summary: "Drops the oldest cell instead of refusing a write at capacity."
                 ),
+                Paced(),
                 RuleOwned(),
                 GatesDrive(),
                 CellVisibility(),
