@@ -37,13 +37,20 @@ internal sealed class SdfSurface {
     public Memory<sbyte> Beside { get; init; }
     public int VertexCount => (Positions.Length / 3);
 }
-/// <summary>The sampled lattice a surface is contoured from (<see cref="SdfDualContouring"/>): cells along each axis, each
-/// corner's sign and value, and the field's normal at any point inside it. Values need only a consistent scale, since a
-/// crossing is the ratio of two of them.</summary>
-internal interface ISdfContourLattice {
+/// <summary>A lattice's cells along each axis and its corners' signs: what a cell's surface patches are read from
+/// (<see cref="SdfDualContouring.PatchesAt"/>). A corner is named by a key the lattice chooses (<see cref="Corner"/>), which
+/// its <see cref="Inside"/> reads.</summary>
+internal interface ISdfCornerSigns {
     int CellsX { get; }
     int CellsY { get; }
     int CellsZ { get; }
+    long Corner(int x, int y, int z);
+    bool Inside(long corner);
+}
+/// <summary>The sampled lattice a surface is contoured from (<see cref="SdfDualContouring"/>): cells along each axis, each
+/// corner's sign and value, and the field's normal at any point inside it. Values need only a consistent scale, since a
+/// crossing is the ratio of two of them.</summary>
+internal interface ISdfContourLattice : ISdfCornerSigns {
     // The owner the contour's rented scratch is charged to for as long as the contour holds it, or null for unmetered
     // offline work. Every rental of the extraction goes through it, so a bake's account sees the contour's workspace.
     IAllocationObserver? Workspace { get; }
@@ -51,8 +58,6 @@ internal interface ISdfContourLattice {
     // the collector, or null for offline work, whose scratch is rented from RentedArrays.
     IAllocator? Allocator { get; }
     double CellSize { get; }
-    long Corner(int x, int y, int z);
-    bool Inside(long corner);
     double Value(int x, int y, int z);
     double Crossing(int x, int y, int z, int axis, int length, out int index);
     (double X, double Y, double Z) World(double x, double y, double z);
@@ -1622,7 +1627,7 @@ internal static class SdfDualContouring {
         }
     }
     // Refinement plans from the coarse lattice before it has rings. Use the topology that lattice would contour whole.
-    internal static int PatchesAt<TLattice>(TLattice grid, int x, int y, int z) where TLattice : ISdfContourLattice {
+    internal static int PatchesAt<TLattice>(TLattice grid, int x, int y, int z) where TLattice : ISdfCornerSigns {
         var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: SdfLatticeAxes.One);
         if (DoubledFaces[mask] == 0) { return PatchCount[mask]; }
 
@@ -1688,7 +1693,7 @@ internal static class SdfDualContouring {
     // corner and the gap's two walls take vertices of their own. Only the faces in `neighbours` (FaceBit), whose cell
     // across is contoured at this cell's resolution, are asked. The decision reads both cells' corner signs the same way
     // from either side, so the two cells agree and the mesh has no crack.
-    private static int TopologyAt<TLattice>(TLattice grid, int mask, int x, int y, int z, SdfLatticeAxes stride, int neighbours) where TLattice : ISdfContourLattice {
+    private static int TopologyAt<TLattice>(TLattice grid, int mask, int x, int y, int z, SdfLatticeAxes stride, int neighbours) where TLattice : ISdfCornerSigns {
         var doubled = (DoubledFaces[mask] & neighbours);
 
         if (doubled == 0) { return mask; }
@@ -1711,7 +1716,7 @@ internal static class SdfDualContouring {
         return (mask | (faces << 8));
     }
 
-    private static int MaskAt<TLattice>(TLattice grid, int x, int y, int z, SdfLatticeAxes stride) where TLattice : ISdfContourLattice {
+    private static int MaskAt<TLattice>(TLattice grid, int x, int y, int z, SdfLatticeAxes stride) where TLattice : ISdfCornerSigns {
         var mask = 0;
 
         for (var corner = 0; (corner < 8); corner++) {
