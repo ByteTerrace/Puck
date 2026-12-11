@@ -818,7 +818,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             var seats = m_emitterSeats[owner];
 
             if (m_copyWalked[owner]) {
-                for (var at = 0; (at < copies.Count); at++) { ReadCopy(copy: copies[at], position: seats[at]); }
+                for (int at = 0, roster = copies.Count; (at < roster); at++) { ReadCopy(copy: copies[at], position: seats[at]); }
             } else if (m_emitters[owner].MeshInstanceChanges is { } changes) {
                 // An emitter's change list names the rows its pack rewrote on this frame: every emitter packs every frame.
                 for (var at = 0; (at < changes.Count); at++) { ReadCopy(copy: copies[changes[at]], position: seats[changes[at]]); }
@@ -939,7 +939,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             if (!m_copyWalked[owner]) { continue; }
             var seats = m_emitterSeats[owner];
 
-            for (var at = 0; (at < copies.Count); at++) {
+            for (int at = 0, roster = copies.Count; (at < roster); at++) {
                 var copy = copies[at];
                 var seat = copy.Seat;
 
