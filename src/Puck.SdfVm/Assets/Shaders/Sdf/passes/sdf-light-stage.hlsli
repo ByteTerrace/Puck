@@ -24,6 +24,7 @@
 #ifdef SDF_VIEWS_PASS
 #include "sdf-views-probes.hlsli"
 #include "sdf-views-reflections.hlsli"
+#include "sdf-views-filter.hlsli"
 
 #if defined(SDF_VIEWS_BINNED)
 // Defined with the tile masks it reads beside (sdf-views-lights.hlsli).
@@ -56,10 +57,13 @@ float3 sdfScreenImagePoint(SdfPixel p, int material, float3 surfacePoint, out fl
     return (p.rayOrigin + (direction * (dot((surfacePoint - p.rayOrigin), normal) / facing)));
 }
 
-// The stage shades with what the views stage resolved before it (sdfViewsStage): the hit the mesh hit door resolved,
-// the hit's surface point, whether the view shades finally, the material the pixel shades with, the cluster light list
-// its walk visits (sdfViewsTileLights), and the pixel's edges (sdf-views-filter.hlsli).
-float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightList lights, SdfShadeEdges edges, out float coverage, out float reactivity) {
+// Defined with the filter record it reads (sdf-views-stage.hlsli).
+void sdfViewsSurfaceShadows(SdfPixel p, inout SdfSurfaceSample s);
+
+// The stage shades a view that shades finally (worldFinalShadingMode) with what the views stage resolved before it
+// (sdfViewsStage): the hit the mesh hit door resolved, the hit's surface point, the material the pixel shades with, the
+// cluster light list its walk visits (sdfViewsTileLights), and the pixel's packed edges (sdfViewsEdgesUnpack).
+float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool curvatureShading, int material, SdfLightList lights, uint edgeWord, out float coverage, out float reactivity) {
     float3 color = float3(0.0, 0.0, 0.0);
 
     coverage = 0.0;
@@ -77,7 +81,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     reactivity = ((material >= SDF_SCREEN_MATERIAL) ? 1.0 : 0.0);
 
 #ifdef SDF_SCREEN_SOURCES
-    if (useFinalShading) {
+    {
         // A bound screen source wins over both the flat sentinel and the unbound glass: emissive and unlit (the diegetic
         // screen is its own light source, like a real display), drawn through its screen material before the shared
         // distance fog. The screen also lights the room: see the screen lights below.
@@ -117,20 +121,19 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     }
 #endif
 
-    if (useFinalShading && !sampledScreen) {
+    if (!sampledScreen) {
         // The surface sample's K row, which views filtered (sdfViewsFilter): each shadow role's cascade visibility and
         // coverage, which the light walk answers through (sdfLightVisibility); with shadows off every light takes the
-        // probes' answer. A screen on standby can read the primary shadow role.
-        float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
+        // probes' answer. A screen on standby can read the primary shadow role. Each side reads it where it first needs
+        // it (sdfViewsSurfaceShadows).
         bool cascaded = ((passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled());
-
-        if (cascaded) {
-            shadowVisibility = s.shadows;
-        }
 
         if (material >= SDF_SCREEN_MATERIAL) {
             // The sentinel never indexes the material table. A missing picture contributes zero light, and the
             // authored standby finish supplies the display-referred face.
+            sdfViewsSurfaceShadows(p, s);
+
+            float4 shadowVisibility = (cascaded ? s.shadows : float4(1.0, 1.0, 1.0, 1.0));
             float4 standby = passGroup.screenStandby;
             float keyDiffuse = (max(dot(normal, worldKeyDirection()), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
             color = (standby.rgb * lerp(1.0, keyDiffuse, standby.a) / max(passGroup.exposure, 1.0e-12));
@@ -164,7 +167,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             SdfShadeStamp shadeStamp = sdfShadeStamp(shadeMaterial, surfacePoint, layerPoint, normal, p.rayDirection,
                 s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit, barycentric, false, (float3x3)0);
             sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
-            sdfShadeSetEdges(shadeStamp, edges);
+            sdfShadeSetEdges(shadeStamp, sdfViewsEdgesUnpack(edgeWord));
             // How covered the surface is from the way the landing field falls, filtered from the world's shelter only for
             // a program that reads it.
             if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_SHELTERED) != 0u) {
@@ -197,6 +200,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 shadowMeasured = sdfShadowQueried(shadowWord);
             }
 
+            sdfViewsSurfaceShadows(p, s);
+
+            float4 shadowVisibility = (cascaded ? s.shadows : float4(1.0, 1.0, 1.0, 1.0));
             // The surface pass's occlusion, into the ambient fill and unslotted directionals. A wrapped (skin-like)
             // material relaxes it toward 1; wrap = 0 leaves it as it is.
             float ambientOcclusion = s.ambient;
@@ -376,7 +382,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // surface's exposed illumination reaches against a white surface the meter aims for, so a lit room keeps
             // its edge highlights and a dim room's edges stay dim.
 #if !defined(SDF_VIEWS_OMIT_INK)
-            color = sdfShadeInkPhase(shadeBinding, shadeStamp, color, linework, edges);
+            color = sdfShadeInkPhase(shadeBinding, shadeStamp, color, linework, sdfViewsEdgesUnpack(edgeWord));
 #endif
             if (curved) {
                 float referenceWhite = (SDF_METER_CALIBRATION / ((100.0 * SDF_SATURATION_HEADROOM) * max(passGroup.localReflectance, 1.0e-4)));
@@ -396,7 +402,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     // a draw whose materials stand in the world's frame carries none.
     float tintShare = passGroup.preview.w;
 
-    if (useFinalShading && s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord((meshHit.record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
+    if (s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord((meshHit.record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
         color = lerp(color, (passGroup.previewTint / max(passGroup.exposure, 1.0e-12)), saturate(tintShare));
     }
 

@@ -976,7 +976,12 @@ if the edit changes anything other than that program's three outputs.
 With `--compile`, `--output` writes one directory a program: the deployed
 kernels with that program's specialized kernels in their place, which
 `puck kernel-statistics --directory` reads, and the program's generated
-`sdf-shade.hlsli`, the HLSL those kernels were compiled from. `--set` plans one
+`sdf-shade.hlsli`, the HLSL those kernels were compiled from. `--emit <directory>`
+writes each program's generated `sdf-shade.hlsli` into a directory of its own and
+compiles nothing: a copy of the kernel tree with it in place of
+`isa/sdf-shade.hlsli` compiles that program's unit with any DXC arguments, so a
+kernel edit's effect on one unit reads in `kernel-statistics` without the whole
+set's compiles. `--set` plans one
 unit a kernel holding every program as an arm, as a cold boot does; it is
 refused with `--edit-probe` and `--output`.
 
