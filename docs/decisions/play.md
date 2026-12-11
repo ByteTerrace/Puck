@@ -110,8 +110,8 @@ imagine an instance where we allow pauses to make runs less stressful."
   stressful.
 - A session another person shares over a network is a shared session: `local`
   never pauses it, and only a `shared` policy lets a player pause it.
-  [The hub plan](../plans/hub-and-saves.md) designs
-  it and records what is built.
+  [The hub plan](../plans/hub-and-saves.md#the-pause-policy-h6) designs
+  it.
 
 **Menu and an emulated console's Start** (the owner's ruling). An engaged
 machine reads the pad's Menu button as its own Start, so Start would have had to
@@ -128,8 +128,8 @@ menu." The menu is the one menu above.
   which one answers: an engaged machine's family offers `start`, and the menu
   family stays offered there so its pages take the seat's controls.
 - The machine still receives the Start press of a hold. Sending it Start only on a
-  tap's release, and nothing on a hold, is the engine's input step recorded in the
-  hub plan (gap 11).
+  tap's release, and nothing on a hold, is the engine's input step recorded in
+  [the hub plan](../plans/hub-and-saves.md#withholding-a-holds-start-h4b) (H4b).
 
 The owner's further rulings on the shape:
 - **A character claims, a world clamps.** A player's identity carries its own
