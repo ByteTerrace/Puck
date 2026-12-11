@@ -227,6 +227,10 @@ public sealed class SdfLatticeBand {
 public sealed unsafe class SdfLatticeSamples : IDisposable {
     private readonly OwnedBuffer<float> m_values;
     private readonly OwnedBuffer<int> m_materials;
+    // The storage's own addresses, fixed for its life (allocated once, at its full size, and never moved): a read at a
+    // stored block's slot times BlockSamples plus a place below BlockSamples lies within it by construction.
+    private readonly float* m_valueAt;
+    private readonly int* m_materialAt;
 
     /// <summary>Initializes the storage of a band's samples, its values and materials unspecified until written.</summary>
     /// <param name="band">The band.</param>
@@ -239,6 +243,8 @@ public sealed unsafe class SdfLatticeSamples : IDisposable {
         Band = band;
         m_values = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: band.StoredSamples, observer: observer);
         m_materials = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: band.StoredSamples, observer: observer);
+        m_valueAt = (float*)m_values.Pin().Pointer;
+        m_materialAt = (int*)m_materials.Pin().Pointer;
     }
 
     /// <summary>Copies a whole lattice's samples, x fastest, into the storage of a band no bound skipped.</summary>
@@ -287,13 +293,13 @@ public sealed unsafe class SdfLatticeSamples : IDisposable {
         var block = Band.BlockOf(x: x, y: y, z: z);
         var slot = Band.SampleSlot(block: block);
 
-        return ((slot < 0) ? Band.Fill(block: block) : m_values[((slot * SdfLatticeBand.BlockSamples) + SdfLatticeBand.Local(x: x, y: y, z: z))]);
+        return ((slot < 0) ? Band.Fill(block: block) : m_valueAt[((slot * SdfLatticeBand.BlockSamples) + SdfLatticeBand.Local(x: x, y: y, z: z))]);
     }
     /// <summary>Returns the material of the sample at (x, y, z): zero in a block that stores none.</summary>
     public int Material(int x, int y, int z) {
         var slot = Band.SampleSlot(block: Band.BlockOf(x: x, y: y, z: z));
 
-        return ((slot < 0) ? 0 : m_materials[((slot * SdfLatticeBand.BlockSamples) + SdfLatticeBand.Local(x: x, y: y, z: z))]);
+        return ((slot < 0) ? 0 : m_materialAt[((slot * SdfLatticeBand.BlockSamples) + SdfLatticeBand.Local(x: x, y: y, z: z))]);
     }
     /// <summary>Returns a stored block's values, <see cref="SdfLatticeBand.BlockSamples"/> in place order.</summary>
     /// <param name="block">A block that stores its samples.</param>

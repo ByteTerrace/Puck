@@ -3380,14 +3380,16 @@ public sealed partial class SdfMeshPathBake {
     // The share of its tier's cell a lattice past its group's floor splits a sheet's cells to at the finest.
     private const float PastFloorThinShare = 0.25f;
 
-    // A final lattice's simultaneous peak: its band's samples and cells, and the fine samples its refinement measures: the
-    // count given, else the plan's bound of them (FinalLattice.PlannedFine, which bounds what RefinePlanned measures),
-    // else the bound its band's cells and factor allow (SdfSampledLattice.FineSampleBound).
+    // A final lattice's simultaneous peak: its band's samples and cells, the tables its sampled lattice keeps over the
+    // whole volume once planned (SdfSampledLattice.VolumeBytes: its crossing marks and fine sign cache), and the fine
+    // samples its refinement measures: the count given, else the plan's bound of them (FinalLattice.PlannedFine, which
+    // bounds what RefinePlanned measures), else the bound its band's cells and factor allow
+    // (SdfSampledLattice.FineSampleBound).
     private static long PeakOf(FinalLattice final, long? fineSamples = null) {
         var band = final.Band;
         var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(band: band, factor: ThinSplit(final: final, factor: FactorOf(final: final).Split)));
 
-        return checked(((band.StoredSamples * WorkspaceBytesPerStoredSample) + (band.CellCapacity * WorkspaceBytesPerCell)) + (fine * WorkspaceBytesPerFineSample));
+        return checked(((band.StoredSamples * WorkspaceBytesPerStoredSample) + (band.CellCapacity * WorkspaceBytesPerCell)) + (final.Sampled?.VolumeBytes ?? 0L) + (fine * WorkspaceBytesPerFineSample));
     }
     // What a group's admission reserves for its final lattice: its band's samples while its slabs are sampled
     // (SampledPeakOf), and the sampled lattice's plan masks (SdfSampledLattice.PlanBytes), since the refinement is planned

@@ -820,6 +820,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The fine key of the low corner of each crossed fine cell of a refined cell, in the order CrossingEdges reads the
     // cells, which ListGradientSamples reads again rather than measuring every fine cell's corners a second time.
     private readonly OwnedBuffer<SdfCrossedCell> m_crossedFineCells;
+    // The index in the coarse lattice (x fastest) of each crossed cell that contours whole, ascending, as CrossingEdges
+    // meets them: with m_crossedFineCells, every cell the contour places a vertex in.
+    private readonly OwnedBuffer<int> m_crossedCoarseCells;
     // The round of points Refine or SurfaceRows last returned, with weight one, in one owned block the next of them
     // rewrites: a round's answers all land before the caller asks for the next.
     private readonly OwnedBuffer<Vector4> m_points;
@@ -946,6 +949,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_crossingData = new(allocator, observer);
         m_crossingKeys = new(allocator: allocator, observer: observer);
         m_crossedFineCells = new(allocator: allocator, observer: observer);
+        m_crossedCoarseCells = new(allocator: allocator, observer: observer);
         m_surfaceEdges = new(allocator: allocator, observer: observer);
         m_fineValues = new OwnedBuffer<float>(allocator: allocator, observer: observer);
         m_blockSlots = new OwnedBuffer<int>(allocator: allocator, observer: observer);
@@ -966,7 +970,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         if (m_ownsSamples) { m_samples.Dispose(); }
         m_measured.Dispose(); m_thin.Dispose(); m_refined.Dispose(); m_fineKeys.Dispose();
         m_crossingData.Dispose(); m_gradientAnswered.Dispose(); m_fineGradients.Dispose();
-        m_gradientKeys.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose();
+        m_gradientKeys.Dispose(); m_points.Dispose(); m_surfaceEdges.Dispose(); m_crossingKeys.Dispose(); m_crossedFineCells.Dispose(); m_crossedCoarseCells.Dispose();
         m_gradientBlocks.Dispose();
         m_closedValues.Dispose();
         m_signKnown.Dispose();
@@ -1730,6 +1734,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         NarrowFaceGrids(chosen, selected.GetSpan(), chosenFactors);
         m_planFine = chosenCounted;
         m_gapPlans = Math.Max(0, chosenGaps);
+        m_planSignBytes = SignBytes(factors: chosenFactors, ordinary: ordinary, split: chosenSplit, fine: chosenCounted);
 
         return chosenCounted;
     }
@@ -1854,10 +1859,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
 
-        // A sparse gap plan can fit while a dense cache over its entire virtual lattice would dwarf it.
-        var virtualSamples = (long)m_fineRowLength * m_fineColumnLength * (((m_samplesZ - 1) * m_factors.Z) + 1);
-        m_cacheFineSigns = (virtualSamples <= int.MaxValue) &&
-            ((factor <= ordinary) || (virtualSamples <= (16L * (m_planFine + m_count))));
+        m_cacheFineSigns = CachesSigns(factors: m_factors, ordinary: ordinary, split: factor, fine: m_planFine);
         m_measured.CopyFrom(source: measured.AsSpan(length: cellCount, start: 0));
         // The plan's masks have done their work; they go before the fine samples' storage is made. The gap regions' supports
         // stay for a second round.
@@ -2459,6 +2461,26 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
     // The per-cell flags, gap ring holder count, wanted and counted splits, counted samples and the region entry.
     private const int PlanBytesPerCell = ((4 * sizeof(bool)) + (4 * sizeof(byte)) + (7 * sizeof(int)));
+
+    /// <summary>Gets the most bytes the lattice holds in tables that span its whole volume rather than its band: its cells'
+    /// crossing marks with their scratch, under a byte a sample, and, once a <see cref="Plan"/> refines it, the fine
+    /// samples' sign cache, two bits a place of the fine lattice, where the plan caches signs at all.</summary>
+    public long VolumeBytes => (m_count + m_planSignBytes);
+    private long m_planSignBytes;
+
+    // Whether FineInside caches the fine samples' signs, for a plan's factors along each axis, its split, the ordinary
+    // split and its fine samples: a sparse gap plan can fit while a dense cache over its entire virtual lattice would
+    // dwarf it.
+    private bool CachesSigns(SdfLatticeAxes factors, int ordinary, int split, long fine) {
+        var places = FinePlaces(factors: factors);
+
+        return (places <= int.MaxValue) && ((split <= ordinary) || (places <= (16L * (fine + m_count))));
+    }
+    // The places of the fine lattice a refinement by `factors` reads: every coarse cell split by them, its faces shared.
+    private long FinePlaces(SdfLatticeAxes factors) => (((((long)(m_samplesX - 1)) * factors.X) + 1) * ((((long)(m_samplesY - 1)) * factors.Y) + 1) * ((((long)(m_samplesZ - 1)) * factors.Z) + 1));
+    // The bytes FineInside's sign cache holds for a plan (SizeSigns): two words a 64 places, or none where it caches none.
+    private long SignBytes(SdfLatticeAxes factors, int ordinary, int split, long fine) =>
+        (CachesSigns(factors: factors, fine: fine, ordinary: ordinary, split: split) ? (2L * sizeof(ulong) * FinePlaces(factors: factors).CeilingDivide(divisor: 64L)) : 0L);
 
     /// <summary>Returns the most fine samples <see cref="Refine"/> measures in a lattice over a band: every cell the band
     /// keeps split <paramref name="factor"/> times along each axis, less its coarse corners, at most
@@ -4008,7 +4030,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // m_crossingData. Both are listed where they stay, in the lattice's own buffers.
         m_crossingKeys.Resize(length: 0, clear: false, preserve: false);
         m_crossedFineCells.Resize(length: 0, clear: false, preserve: false);
+        m_crossedCoarseCells.Resize(length: 0, clear: false, preserve: false);
 
+        var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
         var factor = m_factors;
         // The four signs on an X face, in the low-X bits of a corner mask. Adjacent fine cells in a row share
@@ -4069,6 +4093,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                         (Face(stride: factor, x: ((x + 1) * factor.X), y: (y * factor.Y), z: (z * factor.Z)) << 1);
 
                     AddCell(mask: mask, stride: factor, x: (x * factor.X), y: (y * factor.Y), z: (z * factor.Z));
+                    if ((mask != 0) && (mask != 0xFF)) { m_crossedCoarseCells.Add(item: (x + (cellsX * row))); }
 
                     continue;
                 }
@@ -4953,6 +4978,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         public SdfLatticeAxes Refinement => owner.m_factors;
         public ReadOnlySpan<long> CrossingKeys => owner.m_crossingKeys.GetSpan();
         public ReadOnlySpan<SdfCrossedCell> CrossedFineCells => owner.m_crossedFineCells.GetSpan();
+        public ReadOnlySpan<int> CrossedCoarseCells => owner.m_crossedCoarseCells.GetSpan();
         public (int X, int Y, int Z) Coordinates(long corner) => owner.FineCoordinates(corner);
 
         // A cell the band keeps no state for is neither refined nor measured, and has stride one.
