@@ -243,6 +243,15 @@ public static partial class WorldDocumentEmitter {
 
                         return ((value is Syntax.Literal) ? value : (ReferenceEquals(objA: value, objB: group.Value) ? group : group with { Value = value }));
                     }
+                // A binding an inlined call made for an argument it reads twice folds on both sides, so a function
+                // called with constants costs what its body written with them does: its reads name the binding, not a
+                // spelling a constant could shadow.
+                case Syntax.BoundLet bound: {
+                        var value = Fold(node: bound.Value, operand: operand);
+                        var body = Fold(node: bound.Body, operand: operand);
+
+                        return ((ReferenceEquals(objA: value, objB: bound.Value) && ReferenceEquals(objA: body, objB: bound.Body)) ? bound : bound with { Value = value, Body = body });
+                    }
                 case Syntax.SourceName name when (!IsUnbindable(name: name) && (Deferred(name: name.Name, operand: operand) is { } program)):
                     return program;
                 case Syntax.SourceName name when (Constant(name: name, operand: operand) is { } constant):

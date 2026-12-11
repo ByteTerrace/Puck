@@ -864,11 +864,24 @@ public static partial class WorldDecompiler {
 
         return (RowRefRoundTrips(key: null, name: name, locals: DecompileLocals(node)) ? FormatRowRef(key: null, name: name) : null);
     }
-    // Row+key target text shared by every effect arm — `state` or `state[key]`, matching `RowRef`'s own spelling.
-    private static string FormatRowRefTarget(JsonObject obj) => (IsPoolFieldReference(node: obj["state"])
-        ? FormatStateReference(node: obj["state"])
-        : FormatRowRef(FormatStateReference(node: obj["state"]), obj["key"]?.ToString())
-    );
+    // Row+key target text shared by every effect arm — `state` or `state[key]`, matching `RowRef`'s own spelling. A row
+    // the operand grammar backquotes (`door-x`, a generated `alias$name`) cannot open a statement, so a target names it
+    // as the text it is, `$"door-x"`, as a template's interpolated row name does.
+    private static string FormatRowRefTarget(JsonObject obj) {
+        var text = (IsPoolFieldReference(node: obj["state"])
+            ? FormatStateReference(node: obj["state"])
+            : FormatRowRef(FormatStateReference(node: obj["state"]), obj["key"]?.ToString()));
+
+        if ((text.Length > 2) && (text[0] == '`') && (text.IndexOf(value: '`', startIndex: 1) is var close and > 1)) {
+            var name = text[1..close];
+
+            if (name.AsSpan().IndexOfAny(values: "{}\"\\`") < 0) {
+                return $"$\"{name}\"{text[(close + 1)..]}";
+            }
+        }
+
+        return text;
+    }
     // Prints a state/key pair through `ExpressionSpelling.TryPrintSource` rather than hand-built bracket
     // concatenation (AGENTS.md rule 7): a `key` carrying a `$expr:`/`$cell:` indirection prefix has its OWN print spelling
     // (the prefix is stripped and the underlying expression reprinted, parenthesized when it is a bare name) that a
@@ -909,8 +922,8 @@ public static partial class WorldDecompiler {
     }
     // Whether an effect's own `state`/`key` target is safe to spell as `RowRef` sugar (§2.2) at all — see
     // `RowRefRoundTrips`.
-    // A target the operand grammar must backquote (a generated `alias$name`) opens no statement a rule body reads, so
-    // it prints in call form.
+    // A target that still backquotes its row (one whose name no interpolated text spells) opens no statement a rule body
+    // reads, so it prints in call form.
     private static bool IsEffectTargetSafe(JsonObject obj) => (
         (IsPoolFieldReference(node: obj["state"]) && (obj["key"] is null)) ||
         (RowRefRoundTrips(FormatStateReference(node: obj["state"]), obj["key"]?.ToString(), DecompileLocals(obj)) &&

@@ -231,7 +231,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $"{plays}"[$each] == 1 and
         ticTacToeWinner[$each] == 0 and
         ticTacToeTurn[$each] == mark and
-        $tick >= ticTacToePaceFrom[$each] + ticTacToePace[$each] and
+        $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
         ticTacToeRequest[$each] == ticTacToeApplied[$each])
       ticTacToeBest[$each] = -1
       ticTacToeChoice[$each] = -1
@@ -253,7 +253,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $"{plays}"[$member] == 1 and
         ticTacToeWinner[$member] == 0 and
         ticTacToeTurn[$member] == mark and
-        $tick >= ticTacToePaceFrom[$member] + ticTacToePace[$member] and
+        $tick >= (ticTacToePaceFrom[$member] + ticTacToePace[$member]) and
         ticTacToeRequest[$member] == ticTacToeApplied[$member] and
         ticTacToeBoardOf[$member][$each] == 0 and
         worth > ticTacToeBest[$member])
@@ -266,7 +266,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $"{plays}"[$each] == 1 and
         ticTacToeWinner[$each] == 0 and
         ticTacToeTurn[$each] == mark and
-        $tick >= ticTacToePaceFrom[$each] + ticTacToePace[$each] and
+        $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
         ticTacToeRequest[$each] == ticTacToeApplied[$each] and
         ticTacToeChoice[$each] >= 0)
       ticTacToeMark[$each] = mark

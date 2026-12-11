@@ -675,7 +675,7 @@ template backgammonComputer() {
         backgammonRolling[$member] == 0 and
         backgammonOffer[$member] == 0 and
         backgammonSurveyed[$member] == backgammonVersion[$member] and
-        $tick >= backgammonPaceFrom[$member] + backgammonPace[$member] and
+        $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
         backgammonRequest[$member] == backgammonApplied[$member])
       backgammonMark[$member] = side
       backgammonAction[$member] = double ? backgammonActions.double : backgammonActions.roll
@@ -686,7 +686,7 @@ template backgammonComputer() {
       when ((backgammonComputers[$member] & side) != 0 and
         backgammonPlaying() and
         backgammonOffer[$member] == (3 - side) and
-        $tick >= backgammonPaceFrom[$member] + backgammonPace[$member] and
+        $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
         backgammonRequest[$member] == backgammonApplied[$member])
       backgammonMark[$member] = side
       backgammonAction[$member] = backgammonWouldTake(side) ? backgammonActions.take : backgammonActions.drop
@@ -703,7 +703,7 @@ template backgammonComputer() {
         backgammonSurveyed[$member] == backgammonVersion[$member] and
         backgammonThreatened[$member] == backgammonVersion[$member] and
         backgammonCanPlay() and
-        $tick >= backgammonPaceFrom[$member] + backgammonStepPace[$member] and
+        $tick >= (backgammonPaceFrom[$member] + backgammonStepPace[$member]) and
         backgammonRequest[$member] == backgammonApplied[$member])
       backgammonPhase[$member] = 1
       backgammonBest[$member] = -100000

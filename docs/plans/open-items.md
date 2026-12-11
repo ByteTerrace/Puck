@@ -3420,19 +3420,11 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   evaluations persisted. Run paired `compile --validate --measure` samples on
   `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
 - [medium] The projection law (`ProjectionLawTests.AShippedSourceProjects`)
-  fails for the gallery and official worlds, whose decompiled source is about
-  70 million characters against the 64 million source ceiling (PUCK047); for
-  every world standing backgammon's rules (`backgammon-survey`'s effect 4: a
-  key argument's program prints back two instructions short, 13 against 11:
-  the unrolled `maximum(range(1, 25), d => ...)` calls `backgammonAt(side, d)`,
-  whose body the document program carries as `(3 - 2 * side) * 1`, since the
-  residual fold (`WorldDocumentEmitter`'s `Fold`) does not enter a user
-  function's call; the printed body is folded by `ResidualFold.Identity` on
-  recompile. The rule compiler's `FoldConstants` drops the identity either way,
-  so only the document differs);
-  for the tunnel lab (`rules[1]/effects[0]/then[2]/key` prints back as an
-  object); and for the `transform/boardHops` construct, which the generated set
-  does not cover (`TheGeneratedSetCoversEveryRegisteredConstruct`).
+  fails for the gallery, official and debug worlds, whose decompiled source is
+  about 70 million characters against the 64 million source ceiling (PUCK047).
+  The printed source is every template expanded and every fold over a
+  compile-time list unrolled; either print a world as its modules, or project
+  it in parts.
 - [low] A constant lookup table counts as unchanging to the price model only
   when marked `ruleOwned` (`RuleCompileContext.RowChangesInPlay`); an
   unmarked one read at a computed key opens every member's bindings. Decide
