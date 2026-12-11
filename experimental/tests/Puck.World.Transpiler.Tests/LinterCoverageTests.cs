@@ -89,7 +89,7 @@ public class LinterCoverageTests {
     // verb — composing it as a root would report as missing every field its importer supplies.
     [Fact]
     public void ModuleWithNoSchemaAndNoBasisIsNotARoot() {
-        var document = ShippedWorlds.Compile(relativePath: "games/dominoes.puck").RequireJson();
+        var document = ShippedWorlds.Compile(relativePath: "games/bowling.puck").RequireJson();
 
         Assert.Null(@object: document["schema"]);
         Assert.Null(@object: document["basis"]);

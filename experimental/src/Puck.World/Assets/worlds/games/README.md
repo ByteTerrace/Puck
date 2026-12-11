@@ -431,61 +431,17 @@ bust within six turns. The
 plays to a win through the real `Puck.World` and proves a wrong name loses, and
 [lineup.sequence.json](../../../../../tests/Puck.World.Games.Tests/ShippedWorldStateBaselines/lineup.sequence.json)
 pins the export after a three-question game.
-## Snake—a ring body on a tick-indexed beat
+## Snake and dominoes
 
-[snake.puck](snake.puck) is a module, not a bootable document: it declares the
-state and rules and leaves the seat, the input channels and the population to a
-host. [minimal-snake-host.puck](../../../../../tests/Puck.World.Fixtures/minimal-snake-host.puck)
-is the smallest host that completes it—one local seat on the shared `walk` kit,
-plus the `forward`/`strafe` bipolar channels the four turn presses arrive on.
-
-The rules are the arcade set [Blockade (1976) fixed and the 1997 Nokia handheld
-made universal](https://en.wikipedia.org/wiki/Snake_(video_game_genre)): one
-snake crawls a cell per beat, a turn that reverses straight into the neck is
-refused, eating the food grows the snake and places another, and running into
-the snake's own body ends the run. Two reductions are deliberate: the 8x8 field
-wraps rather than carrying walls, and the cell the tail is about to vacate
-counts as solid.
-
-The body is a `ring`-domain row (`snakeTrail`) that each step pushes the new
-head cell onto; `snakeBoard` is the occupancy the gates read, and the departing
-tail is cleared through the trail age `snakeLength - 1`. The snake is capped at
-six segments because the move rule reads four fixed trail ages and clears the
-tail through one branch per length. `history(row, age)` accepts an expression
-age, so the cap is no longer forced; lifting it is an
-[open item](../../../../../docs/plans/open-items.md). `snakeHeadingLog` is a
-second ring, four deep, written by a `push` statement with the literal heading
-each accepted turn took; `snakeIllegalTurns` counts the reversals the
-same four rules refused. `snakeMeals` is a two-deep `evicts` table keyed by the
-cell each meal was eaten on, so a third meal drops the first.
-
-The beat is two `cycle` cells of `snakeTempo` over the same thirty-step lattice
-rotation: `slow` turns one step a tick and reads zero once every thirty ticks,
-`fast` turns two and reads zero once every fifteen. `snakePace` accumulates one
-a second through `advance` from the last spawn, and the step rule reads `fast`
-instead of `slow` once it passes eight—the beat's period halves as a run goes
-on. A death rebases it and schedules `snakeRespawn` one second out; the spawn
-rule re-seeds the field once `$tick` reaches it.
-
-Turns reach the game two ways, both landing on the same
-`snakeTurnRequest`/`snakeTurnSerial` pair: a `body.press` on the seat's
-`strafe`/`forward` channels, or an ordered console submission—
-
-```text
-world.state.cell.set snakeTurnRequest $value 1
-world.state.cell.set snakeTurnSerial $value 1 add
-world.wait 30
-world.state snakeHead
-world.state snakeHeadingLog
-```
-
-—where the request is the heading (0 east, 1 south, 2 west, 3 north) and the
-serial is what makes it a new submission. The recorded trajectory is
-[snake.sequence.json](../../../../../tests/Puck.World.Games.Tests/ShippedWorldStateBaselines/snake.sequence.json):
-it joins the seat, is refused one reversal, eats four times (the third and fourth
-each evicting a meal), dies on its own body, waits out the deadline, plays a
-second run, and dies again — ending before the second deadline passes, so
-`snakeRespawn` carries an armed deadline tick rather than the boot-time zero.
+Snake and draw dominoes are the game station's now
+([`worlds/standard/games/snake/`](../../../../../../worlds/standard/games/snake/) and
+[`worlds/standard/games/dominoes/`](../../../../../../worlds/standard/games/dominoes/)):
+Snake plays uncapped length for one to four seated players with authored walls or
+wrap, real-time tick beats, sub-tick two-turn ingress and swipe steering;
+dominoes plays the double-six draw game with hidden hands on edge, a face-down
+boneyard and played tiles materialized as rigid bodies on the glass. The
+six-segment Snake prototype (`snake.puck`, `minimal-snake-host.puck`) and the
+standing domino run (`dominoes.puck`) are retired.
 ## Paddleball—a physical court and three interaction latches
 
 [paddleball.puck](paddleball.puck) is a module, not a bootable document: it declares a court,

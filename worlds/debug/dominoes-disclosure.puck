@@ -1,0 +1,60 @@
+// Draw dominoes on a game station (../standard/games/dominoes/station.puck) as a fixture of the noninterference
+// harness: `puck disclosure worlds/debug/dominoes-disclosure.puck` boots one world per variant of
+// dominoes-disclosure.disclosure.json beside it. Seat 1 sits at the near chair (SOUTH) and taps PLAY, seat 2 sits at
+// the far chair (NORTH), and the station deals the seeded hand before the variants vary what only SOUTH's holder and
+// the world know (which tiles SOUTH holds, their order in the hand, what the boneyard holds face down, and SOUTH's
+// private pending tile), keeping every count the policies disclose and every public play. Seat 2 reads the table, its
+// racks and their faces, and a replica, a presentation session and an editor read it too, the same way in each world.
+
+schema: "puck.world.definition.v1"
+documentId: "dominoes-disclosure"
+import "stage" defaults
+import "../gallery/game-stations"
+import "disclosure-sessions"
+
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, Eager, Eager],
+  games: gameStationGames(["dominoes"])
+)
+
+// The editor session may also write the game's and the station's restricted rows.
+admission: disclosureSessions(
+  [
+    "dominoStockOf0"
+    "dominoStockShownOf0"
+    "dominoHeld1Of0"
+    "dominoHand1Of0"
+    "dominoHeld2Of0"
+    "dominoHand2Of0"
+    "dominoHeld3Of0"
+    "dominoHand3Of0"
+    "dominoHeld4Of0"
+    "dominoHand4Of0"
+    "dominoAct1Of0"
+    "dominoPending1Of0"
+    "dominoRackFace1Of0"
+  ]
+)
+
+schedule {
+  settleTicks: 4
+  rows [
+    { tick: 5, principal: "seat1", command: "body.press interact" }
+    { tick: 5, principal: "seat2", command: "body.press interact 1 0.2 1" }
+    { tick: 10, principal: "seat1", command: "source.pointer.direction 0 -1 0" }
+    { tick: 10, principal: "seat1", command: "source.pointer.origin 0 3 -0.91" }
+    { tick: 12, principal: "seat1", command: "body.press confirm" }
+    { tick: 25, principal: "seat1", command: "source.pointer.origin 0 3 0.3" }
+    { tick: 120, principal: "seat2", command: "world.state dominoHand1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoHeld1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoRackFace1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoRack1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoRackFace3Of0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoStockOf0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoStockShownOf0" }
+    { tick: 120, principal: "seat2", command: "world.state dominoPending1Of0" }
+    { tick: 120, principal: "seat2", command: "world.hud.template h={state.dominoRackFace1Of0.11}" }
+    { tick: 150, principal: "seat2", command: "world.state dominoHand1Of0" }
+  ]
+}

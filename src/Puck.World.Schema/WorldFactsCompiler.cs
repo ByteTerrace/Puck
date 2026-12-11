@@ -727,8 +727,9 @@ public static partial class WorldFactsCompiler {
         var topology = ((members is null) ? effect.Topology : Array.Find(array: members, match: static name => (name is not null)));
 
         if ((topology is null) || (WorldTopologyCompilation.Find(definition: context.Definition, name: topology) is null) ||
-            !VectorFunctions.IsFinite(vector: effect.Offset) || !float.IsFinite(f: effect.RollDegrees) || !float.IsFinite(f: effect.PitchDegrees)) {
-            throw new RuleException(detail: "poseCell requires a declared topology, a finite offset, a finite roll and a finite pitch", refusal: WorldRuleRefusal.PoseAmbiguous, ruleName: ruleName);
+            !VectorFunctions.IsFinite(vector: effect.Offset) || !float.IsFinite(f: effect.RollDegrees) || !float.IsFinite(f: effect.PitchDegrees) ||
+            ((effect.YawDegrees is { } yawDegrees) && !float.IsFinite(f: yawDegrees))) {
+            throw new RuleException(detail: "poseCell requires a declared topology, a finite offset, a finite roll, a finite pitch and a finite yaw", refusal: WorldRuleRefusal.PoseAmbiguous, ruleName: ruleName);
         }
         var frameEach = string.Equals(a: effect.Frame, b: WorldPoseCellEffect.FrameEachSpelling, comparisonType: StringComparison.Ordinal);
 
@@ -741,7 +742,8 @@ public static partial class WorldFactsCompiler {
         var expression = RuleCompiler.CompileExpression(context: context, expression: effect.Expression, kind: CellKind.Int, ruleName: ruleName, verb: "poseCell");
 
         return new WorldPoseCellEffect(context.Ordinals(body: in body), topology, expression,
-            FixedVector3.FromVector3(value: effect.Offset), effect.Glide, FixedQ4816.FromDegrees(degrees: effect.RollDegrees), FixedQ4816.FromDegrees(degrees: effect.PitchDegrees), effect.Frame, members);
+            FixedVector3.FromVector3(value: effect.Offset), effect.Glide, FixedQ4816.FromDegrees(degrees: effect.RollDegrees), FixedQ4816.FromDegrees(degrees: effect.PitchDegrees), effect.Frame, members,
+            effect.YawDegrees is { } posedYaw ? FixedQ4816.FromDegrees(degrees: posedYaw) : null);
     }
     // A pose's topology spelled `<family>[$member]` inside a sweep over a row family names the topology of the
     // binding's own member of that family of board rows: each family index's member row's topology, null at a gap. Any

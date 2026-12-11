@@ -12928,6 +12928,14 @@
             "null"
           ],
           "default": null
+        },
+        "yawDegrees": {
+          "description": "The yaw a teleport turns the body to, in degrees relative to the pose\u0027s frame (the named placement\u0027s composed yaw, or the anchored topology\u0027s yaw when Frame is null), or null to keep the body\u0027s own yaw. A glide keeps the body\u0027s attitude and ignores it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

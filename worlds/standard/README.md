@@ -460,6 +460,21 @@ Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 | [`rules.puck`](games/sudoku/rules.puck) | Sudoku over a grid of 81 cells: each table's mailbox, a deal laying a puzzle under a seeded scramble, digits and pencil marks written and clashes marked, and the solve. |
 | [`station.puck`](games/sudoku/station.puck) | Sudoku on the game station: the board and a pad of buttons drawn on a board creation the station wears while it shows Sudoku, played from either chair. |
 
+Dominoes ([`games/dominoes/`](games/dominoes/)) is three:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/dominoes/rules.puck) | Draw dominoes on a double-`maxPip` set (double-six, 28 tiles by default) for two to four seats: per-table tile decks, sealed boneyard, hidden hands disclosed per seat through `readersFrom`, sealed inboxes, serpentine chain ends and slots, blocked-hand and domino scoring to a target score, and the bounded computer player (`dominoesComputer`). |
+| [`tiles.puck`](games/dominoes/tiles.puck) | Ivory tile prototypes (`domino-back` and each `domino-<low>-<high>` face) and `dominoFaceVariants` for upright hidden racks. |
+| [`station.puck`](games/dominoes/station.puck) | Draw dominoes on the game station: upright hidden racks with raised cursors, post-hand shown racks, rigid holodeck bodies posed flat along the serpentine chain with `poseCell(yawDegrees:)`, face-down boneyard, emblem, score lines and console commands (`domino.*`). |
+
+Snake ([`games/snake/`](games/snake/)) is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/snake/rules.puck) | Uncapped real-time Snake for one to four snakes over a `size` by `size` grid (16 by default): linked-cell growth with vacating-tail chase, authored walls or wrap, seeded food stream, deadline-gated accelerating beat, two-slot turn queue per snake, solo best score and versus last-snake-standing resolution. |
+| [`station.puck`](games/snake/station.puck) | Snake on the game station: a board creation painted directly from the grid in blocks, one snake per seated place, sub-tick two-turn ingress via `inputEvents(chair, …)`, live touch and mouse swipe steering, emblem, score strips and console commands (`snake.turn`, `snake.new`). |
+
 ## The documents
 
 Start from the worked example, the minimal lab

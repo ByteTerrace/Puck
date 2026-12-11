@@ -4379,13 +4379,12 @@ rule VM.
    grapple ability; small).
 7. **Rules arcade, puzzles on a drawn board** (a drawn surface from lane 1 or a
    placement grid): tetromino as rules (`games/tetromino.puck`; about 109,000
-   work units a tick; medium); snake (`games/snake.puck`; small); rulepush,
+   work units a tick; medium); rulepush,
    word tiles rewriting what objects do, one `stabilize` turn and a 32-turn
    undo ring (`experimental/worlds/rulepush/`; needs lane 1; large).
 8. **Physical judges at the table**: billiards with a charged cue and
    `applyRigidImpulse` (`games/billiards.puck`; medium); bowling judged by
-   settling (`games/bowling.puck`; small); dominoes toppling
-   (`games/dominoes.puck`; small); paddleball judged by three `interactions`
+   settling (`games/bowling.puck`; small); paddleball judged by three `interactions`
    latches (`games/paddleball.puck`; medium).
 10. **Packages as worked examples**: a rules module with no setting, stamped as
     `use rules(...)` (`experimental/worlds/familiars/`; large).

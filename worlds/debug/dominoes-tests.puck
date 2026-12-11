@@ -1,0 +1,353 @@
+// Draw dominoes played as cells alone from the standard's library (../standard/games/dominoes/rules.puck), with no
+// station to show it: `puck test worlds/debug/dominoes-tests.puck --reproduce`. Two tables of four seats on a
+// double-six set (28 tiles, canonical keys 0..27: 0=(0,0), 1=(0,1), 2=(1,1), 4=(1,2), 5=(2,2), 14=(4,4), 27=(6,6)).
+// Seats 1 to 4 of table 0 are played by `seat1`..`seat4`; a test that wants computers enables them explicitly.
+
+schema: "puck.world.definition.v1"
+documentId: "dominoes-tests"
+
+import "../standard/games/dominoes/rules"
+
+state {
+  world {
+    dominoDeckState()
+    dominoesState(
+      count: 2,
+      seats: 4,
+      maxPip: 6,
+      handSize: 5,
+      target: 100,
+      players: [["seat1", "seat2", "seat3", "seat4"]],
+      pace: 0
+    )
+  }
+}
+dominoesGame(seats: 4, maxPip: 6)
+dominoesComputer(seats: 4, maxPip: 6)
+
+grants: dominoesGrants(["seat1", "seat2", "seat3", "seat4"], 0, 128)
+
+// A deal gives each of the four seats five tiles and leaves eight in the sealed boneyard; table 1 stays untouched.
+test "a deal gives each seat five tiles and leaves eight in the boneyard" {
+  when {
+    seat1: world.state.cell.set dominoAsk 0 1
+    ticks 40
+  }
+  expect {
+    dominoStage[0] == 3
+    dominoHandNo[0] == 1
+    dominoDealer[0] == 1
+    dominoTurn[0] == 1
+    count(dominoHeld1Of0) == 5
+    count(dominoHand4Of0) == 5
+    count(dominoBoardOf0) == 0
+    count(dominoStockOf0) == 8
+    count(dominoStockShownOf0) == 8
+    dominoStage[1] == 0
+    count(dominoStockOf1) == 28
+  }
+}
+
+// Four computers play a complete hand through: every tile is in the boneyard, on the line or in a shown hand, all
+// hidden hands are drained for reveal, and the hand's winner is scored.
+test "four computers play a hand through" {
+  given {
+    dominoComputer1[0] = 1
+    dominoComputer2[0] = 1
+    dominoComputer3[0] = 1
+    dominoComputer4[0] = 1
+    dominoAsk[0] = 1
+  }
+  when {
+    ticks 800
+  }
+  expect {
+    dominoStage[0] >= 5
+    dominoCounted[0] == 1
+    (count(dominoHeld1Of0) + count(dominoHeld2Of0) + count(dominoHeld3Of0) + count(dominoHeld4Of0)) == 0
+    (count(dominoStockShownOf0) + count(dominoBoardOf0) + count(dominoHand1Of0) + count(dominoHand2Of0) + count(dominoHand3Of0) + count(dominoHand4Of0)) == 28
+    count(dominoStockOf0) == count(dominoStockShownOf0)
+    (dominoScore1[0] + dominoScore2[0] + dominoScore3[0] + dominoScore4[0]) >= 0
+  }
+}
+
+// Auto-dealing hands, four computers play a match all the way to the target score.
+test "four computers play a match to the target score" {
+  given {
+    dominoComputer1[0] = 1
+    dominoComputer2[0] = 1
+    dominoComputer3[0] = 1
+    dominoComputer4[0] = 1
+    dominoAuto[0] = 1
+    dominoTarget[0] = 60
+    dominoAsk[0] = 1
+  }
+  when {
+    ticks 4000
+  }
+  expect {
+    dominoStage[0] == 6
+    dominoWinners[0] > 0
+    maximum(maximum(dominoScore1[0], dominoScore2[0]), maximum(dominoScore3[0], dominoScore4[0])) >= 60
+  }
+}
+
+// Opening on an empty line, playing matching tiles on left and right ends with exact flip orientation, and refusing a
+// tile that matches neither end.
+// Canonical keys: 8=(2,3), 4=(1,2), 18=(3,5), 27=(6,6).
+test "matching left and right ends update open ends, slots, flip and refuse mismatches" {
+  given {
+    dominoStage[0] = 3
+    dominoTurn[0] = 1
+    dominoCount[0] = 0
+    dominoLeftEnd[0] = -1
+    dominoRightEnd[0] = -1
+    dominoLeftSlot[0] = 27
+    dominoRightSlot[0] = 27
+    dominoHeld1Of0[8] = true
+    dominoHand1Of0[8] = true
+    dominoHeld1Of0[27] = true
+    dominoHand1Of0[27] = true
+    dominoHeld2Of0[4] = true
+    dominoHand2Of0[4] = true
+    dominoHeld2Of0[27] = true
+    dominoHand2Of0[27] = true
+    dominoHeld3Of0[18] = true
+    dominoHand3Of0[18] = true
+    dominoHeld3Of0[0] = true
+    dominoHand3Of0[0] = true
+  }
+  when {
+    // Seat 1 opens with (2,3)=8 at centre slot 27: leftEnd=2, rightEnd=3, flip=0.
+    seat1: world.state.cell.set dominoAct1Of0 play 8
+    ticks 3
+    // Seat 2 tries (6,6)=27 (matches neither 2 nor 3): refused.
+    seat2: world.state.cell.set dominoAct2Of0 play 27
+    ticks 3
+    // Seat 2 plays (1,2)=4 on left end (2): high==2 -> flip=0, new leftEnd=1, slot 26.
+    seat2: world.state.cell.set dominoAct2Of0 playLeft 4
+    ticks 3
+    // Seat 3 plays (3,5)=18 on right end (3): low==3 -> flip=0, new rightEnd=5, slot 28.
+    seat3: world.state.cell.set dominoAct3Of0 playRight 18
+    ticks 3
+  }
+  expect {
+    dominoBoardOf0[8] == 1
+    dominoBoardOf0[4] == 1
+    dominoBoardOf0[18] == 1
+    dominoChainSlotOf0[8] == 27
+    dominoChainSlotOf0[4] == 26
+    dominoChainSlotOf0[18] == 28
+    dominoChainFlipOf0[8] == 0
+    dominoChainFlipOf0[4] == 0
+    dominoChainFlipOf0[18] == 0
+    dominoLeftEnd[0] == 1
+    dominoRightEnd[0] == 5
+    dominoCount[0] == 3
+    dominoTurn[0] == 4
+  }
+}
+
+// A tile matching on the inverted half flips end-for-end (`dominoChainFlipOf == 1`) so its matching half meets the line.
+// Canonical keys: 12=(2,4), 17=(2,5), 11=(1,4).
+test "inverted match sets flip bit on both left and right ends" {
+  given {
+    dominoStage[0] = 3
+    dominoTurn[0] = 1
+    dominoCount[0] = 1
+    dominoLeftEnd[0] = 2
+    dominoRightEnd[0] = 4
+    dominoLeftSlot[0] = 26
+    dominoRightSlot[0] = 28
+    dominoBoardOf0[12] = true
+    dominoChainSlotOf0[12] = 27
+    // (2,5)=17 has low==2 -> must flip (1) on left end, leaving leftEnd=5.
+    dominoHeld1Of0[17] = true
+    dominoHand1Of0[17] = true
+    dominoHeld1Of0[0] = true
+    dominoHand1Of0[0] = true
+    // (1,4)=11 has high==4 -> must flip (1) on right end, leaving rightEnd=1.
+    dominoHeld2Of0[11] = true
+    dominoHand2Of0[11] = true
+    dominoHeld2Of0[2] = true
+    dominoHand2Of0[2] = true
+  }
+  when {
+    seat1: world.state.cell.set dominoAct1Of0 playLeft 17
+    ticks 3
+    seat2: world.state.cell.set dominoAct2Of0 playRight 11
+    ticks 3
+  }
+  expect {
+    dominoChainFlipOf0[17] == 1
+    dominoChainFlipOf0[11] == 1
+    dominoLeftEnd[0] == 5
+    dominoRightEnd[0] == 1
+    dominoTurn[0] == 3
+  }
+}
+
+// Drawing from the boneyard is refused when the seat holds a playable tile, accepted when stuck, and passing is
+// refused while the boneyard still holds tiles.
+test "draw when stuck and refuse draw when playable or pass with tiles in boneyard" {
+  given {
+    dominoStage[0] = 3
+    dominoTurn[0] = 1
+    dominoCount[0] = 1
+    dominoLeftEnd[0] = 6
+    dominoRightEnd[0] = 6
+    dominoLeftSlot[0] = 26
+    dominoRightSlot[0] = 28
+    dominoBoardOf0[27] = true
+    // Seat 1 holds (0,0)=0 and (0,1)=1: neither matches 6 -> must draw, cannot pass.
+    dominoHeld1Of0[0] = true
+    dominoHand1Of0[0] = true
+    dominoHeld1Of0[1] = true
+    dominoHand1Of0[1] = true
+    // Seat 2 holds (5,6)=26: matches 6 -> draw refused.
+    dominoHeld2Of0[26] = true
+    dominoHand2Of0[26] = true
+  }
+  when {
+    seat1: world.state.cell.set dominoAct1Of0 pass 1
+    ticks 2
+    seat1: world.state.cell.set dominoAct1Of0 draw 1
+    ticks 2
+  }
+  expect {
+    dominoAct1Of0.result == 1
+    count(dominoHeld1Of0) == 3
+    count(dominoHand1Of0) == 3
+    count(dominoStockOf0) == 27
+    count(dominoStockShownOf0) == 27
+    dominoTurn[0] == 1
+  }
+}
+
+// Draw is refused while the active seat holds a playable tile.
+test "draw is refused when seat holds a playable tile" {
+  given {
+    dominoStage[0] = 3
+    dominoTurn[0] = 1
+    dominoCount[0] = 1
+    dominoLeftEnd[0] = 6
+    dominoRightEnd[0] = 6
+    dominoBoardOf0[27] = true
+    dominoHeld1Of0[26] = true
+    dominoHand1Of0[26] = true
+  }
+  when {
+    seat1: world.state.cell.set dominoAct1Of0 draw 1
+    ticks 2
+  }
+  expect {
+    dominoAct1Of0.result == -1
+    count(dominoHeld1Of0) == 1
+    count(dominoStockOf0) == 28
+  }
+}
+
+// Going out (playing the last tile) ends the hand and awards the winner the sum of all pips left in other hands.
+// Other hands: seat 2 has (3,4)=13 (7 pips), seat 3 has (5,5)=20 (10 pips), seat 4 has (1,2)=4 (3 pips) -> 20 points.
+test "playing last tile ends the hand and scores all remaining opponents pips" {
+  given {
+    dominoStage[0] = 3
+    dominoTurn[0] = 1
+    dominoCount[0] = 1
+    dominoLeftEnd[0] = 6
+    dominoRightEnd[0] = 6
+    dominoLeftSlot[0] = 26
+    dominoRightSlot[0] = 28
+    dominoBoardOf0[27] = true
+    dominoHeld1Of0[26] = true
+    dominoHand1Of0[26] = true
+    dominoHeld2Of0[13] = true
+    dominoHand2Of0[13] = true
+    dominoHeld3Of0[20] = true
+    dominoHand3Of0[20] = true
+    dominoHeld4Of0[4] = true
+    dominoHand4Of0[4] = true
+  }
+  when {
+    seat1: world.state.cell.set dominoAct1Of0 play 26
+    ticks 12
+  }
+  expect {
+    dominoStage[0] == 5
+    dominoOutSeat[0] == 1
+    dominoBlocked[0] == 0
+    dominoWinner[0] == 1
+    dominoHandPoints[0] == 20
+    dominoScore1[0] == 20
+    dominoCounted[0] == 1
+    count(dominoHeld2Of0) == 0
+    count(dominoHand2Of0) == 1
+  }
+}
+
+// A blocked hand awards the sole lowest pip count the sum of pips left in the other hands.
+// Pips: seat 1 has (0,1)=1 (1 pip), seat 2 has (2,2)=5 (4 pips), seat 3 has (3,3)=9 (6 pips), seat 4 has (4,4)=14 (8 pips).
+// Seat 1 wins 4 + 6 + 8 = 18 points.
+test "a blocked hand awards the lowest pip hand the pips left in the other hands" {
+  given {
+    dominoStage[0] = 4
+    dominoBlocked[0] = 1
+    dominoHand1Of0[1] = true
+    dominoHand2Of0[5] = true
+    dominoHand3Of0[9] = true
+    dominoHand4Of0[14] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    dominoStage[0] == 5
+    dominoBlocked[0] == 1
+    dominoWinner[0] == 1
+    dominoHandPoints[0] == 18
+    dominoScore1[0] == 18
+  }
+}
+
+// A blocked tie for lowest pip count awards zero points.
+test "a blocked tie awards zero points" {
+  given {
+    dominoStage[0] = 4
+    dominoBlocked[0] = 1
+    // Seat 1: (0,2)=3 (2 pips), Seat 2: (1,1)=2 (2 pips), Seat 3: (3,3)=9 (6), Seat 4: (4,4)=14 (8).
+    dominoHand1Of0[3] = true
+    dominoHand2Of0[2] = true
+    dominoHand3Of0[9] = true
+    dominoHand4Of0[14] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    dominoStage[0] == 5
+    dominoBlocked[0] == 1
+    dominoWinner[0] == 0
+    dominoHandPoints[0] == 0
+    dominoScore1[0] == 0
+    dominoScore2[0] == 0
+  }
+}
+
+// Reaching the target score ends the match.
+test "reaching the target score ends the match" {
+  given {
+    dominoStage[0] = 4
+    dominoOutSeat[0] = 2
+    dominoScore2[0] = 92
+    dominoHand1Of0[14] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    dominoStage[0] == 6
+    dominoWinner[0] == 2
+    dominoWinners[0] == 2
+    dominoScore2[0] == 100
+  }
+}

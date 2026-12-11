@@ -1,0 +1,1132 @@
+// Draw dominoes on a game station's glass (../../game-station.puck): the standard's game (rules.puck) at four seats
+// round the station, SOUTH at the near place, WEST on its left, NORTH at the far place and EAST on its right, play
+// passing south, west, north, east. A module library over the rules, the tile creations (tiles.puck) and the holodeck
+// (../../holodeck.puck), which a room of stations takes by listing `dominoesStationGame` (../../game-station-set.puck).
+// Station `index` (its place in the world's list) plays table `index` of the game.
+//
+// Who plays: whoever holds a place's chair plays its seat, each hand read by its holder alone, since the station writes
+// the holder's principal (`chairPrincipal`) into the seat's audience row; the computer plays every seat whose chair
+// stands empty.
+//
+// What the glass shows: each hand stands upright on edge in a rack along its seat's edge, pip faces toward the seat,
+// dealt face up to its holder and as `domino-back` to everyone else; the tile a seat's cursor stands on rises, and once
+// the hand is counted every remaining hand stands face up in a public shown rack (`dominoShownRack<s>Of`). Played tiles
+// materialize as real rigid bodies (`dominoTile`, pieceKit) laid flat along a serpentine line of play across the middle
+// of the glass, each oriented by `poseCell(yawDegrees:, pitchDegrees: -90)` so matching pips meet end to end; because
+// they are rigid bodies, players can stand them up and knock them over. Unplayed tiles stay unmaterialized so no body
+// ever discloses a hidden tile. The boneyard lies face down in a corner clear of the chain and racks; its count and
+// every seat's score show on each seated player's score line.
+//
+// Playing: point at a tile of your hand, or step along it with left and right, and pick on your turn to play it. If
+// the tile matches both distinct open ends, step left or right (or point to either side of the board) and pick to choose
+// the end, or cancel to keep the tile. Point at the boneyard (or press ahead from the hand) and pick to draw when you
+// cannot play, or to pass once the boneyard is empty. Between hands a pick deals the next, and NEW GAME starts a new
+// match.
+import "../../game-station-set"
+import "../../holodeck"
+import "../../kits"
+import "rules"
+import "tiles"
+
+// Seat names round the table, matching gameStationPlaces (side 0 near .. side 3 right).
+let dominoSeatNames = ["SOUTH", "WEST", "NORTH", "EAST"]
+
+// ---- Serpentine chain layout on the glass --------------------------------------------------------------------------
+// 55 slots for a double-six set (0..54, centre 27 at the glass middle), radiating outward in 180-degree point-symmetric
+// arms so any play sequence up to 28 tiles fits cleanly inside |x| <= 0.40, |z| <= 0.47, well clear of all four hand
+// racks and the boneyard corner. Each slot is `{ x, z, yaw }`: `yaw` (degrees in the station's frame) points the tile's
+// `high` half along the right-arm direction (-X on even rows, +Z on corners, +X on odd rows) when laid flat at
+// `pitchDegrees: -90`.
+let dominoStepX = 0.09
+let dominoStepZ = 0.095
+
+// Builds one arm of `half` steps (0 = centre, 1..half outward along the right arm):
+//   step 0..4:   row 0 (z = 0, x = 0..-0.36, yaw 90)
+//   step 5:      corner 1 (x = -0.36, z = 0.095, yaw 180)
+//   step 6..14:  row 1 (z = 0.19, x = -0.36..+0.36, yaw 270)
+//   step 15:     corner 2 (x = +0.36, z = 0.285, yaw 180)
+//   step 16..24: row 2 (z = 0.38, x = +0.36..-0.36, yaw 90)
+//   step 25..27: overflow along z = 0.45 (x = -0.36, -0.27, -0.18, yaw 270)
+function dominoArmSlot(k) = (k <= 4) ? { x: (0 - (k * dominoStepX)), z: 0, yaw: 90 } : ((k == 5) ? {
+  x: (0 - (4 * dominoStepX))
+  z: dominoStepZ
+  yaw: 180
+} : ((k <= 14) ? { x: ((k - 10) * dominoStepX), z: (2 * dominoStepZ), yaw: 270 } : ((k == 15) ? {
+  x: (4 * dominoStepX)
+  z: (3 * dominoStepZ)
+  yaw: 180
+} : ((k <= 24) ? { x: ((20 - k) * dominoStepX), z: (4 * dominoStepZ), yaw: 90 } : {
+  x: ((k - 29) * dominoStepX)
+  z: 0.455
+  yaw: 270
+}))))
+
+// Slot `slot` of `0 .. 2*tiles - 2` around `centre = tiles - 1`. Slots left of centre mirror right-arm slots through
+// the origin, keeping the exact chain heading (left-to-right).
+function dominoChainAt(slot, centre) = (slot >= centre) ? dominoArmSlot(slot - centre) : (let m = dominoArmSlot(
+  centre - slot
+) in
+{ x: (0 - m.x), z: (0 - m.z), yaw: m.yaw })
+
+// Boneyard corner on the glass: clear of all four hand racks and the entire serpentine chain.
+let dominoYardAt = [-0.54, -0.54]
+function dominoOnYard(x, z) = (absolute(x - dominoYardAt[0]) <= 0.08 and absolute(z - dominoYardAt[1]) <= 0.08)
+
+// Where every domino body of a station spawns: at the station's centre just under its glass, turned with it.
+function dominoStationHome(station) = gameStationPoint(station, [0, (gameStationSurface - 0.03), 0])
+// A point over the glass in a domino body's home frame: `lift` metres above the glass surface.
+function dominoStationLocal(x, z, lift) = [x, (0.03 + lift), z]
+// Resting centre height of a flat tile on the glass (`dominoHalfThick` + small settle margin).
+let dominoFlatLift = (dominoHalfThick + 0.002)
+
+// ---- Upright hidden hand racks -------------------------------------------------------------------------------------
+// Each seat's rack stands upright (`pitch: 0`) along its edge at `dominoRackOut` from the centre, pip faces looking
+// straight at the holder (`yaw` 180 near, 90 left, 0 far, 270 right).
+let dominoRackOut = (gameStationInner - 0.14)
+let dominoRacks = [
+  { seat: 1, x: 0, z: (0 - dominoRackOut), yaw: 180, seatward [0, 0, -1] }
+  { seat: 2, x: dominoRackOut, z: gameStationBoardMid[1], yaw: 90, seatward [1, 0, 0] }
+  { seat: 3, x: 0, z: dominoRackOut, yaw: 0, seatward [0, 0, 1] }
+  { seat: 4, x: (0 - dominoRackOut), z: gameStationBoardMid[1], yaw: 270, seatward [-1, 0, 0] }
+]
+let dominoRackStep = 0.046
+let dominoRackLiftRise = 0.022
+let dominoRackLiftToward = 0.014
+let dominoRackReach = 0.055
+
+function dominoRackHalf(places) = (((places - 1) * dominoRackStep) / 2)
+function dominoRackStart(n, places) = floor((places - n) / 2)
+function dominoRackOrigin(rack, places) = (rack.seatward * dominoRackOut) +
+  rotatePoint(rotate([0, 1, 0], rack.yaw), [0 - dominoRackHalf(places), 0, 0])
+function dominoRackLiftOrigin(rack, places) = dominoRackOrigin(rack, places) +
+  [0, dominoRackLiftRise, 0] +
+  (rack.seatward * dominoRackLiftToward)
+
+function dominoRackAlong(side, x, z, places) = (dominoRackHalf(places) - gameStationAlong(side, x, z)) / dominoRackStep
+function dominoRackToward(side, x, z) = gameStationAlong((side + 3) % 4, x, z)
+
+// ---- Holodeck pool rows --------------------------------------------------------------------------------------------
+let dominoHoloRows = { live: "dominoHoloLive", at: "dominoHoloAt", shown: "dominoHoloShown", since: "dominoHoloSince" }
+let dominoMarkerRows = {
+  live: "dominoMarkerLive"
+  at: "dominoMarkerAt"
+  shown: "dominoMarkerShown"
+  since: "dominoMarkerSince"
+}
+
+// One station's played-tile bodies and two boneyard markers.
+function dominoTileBodies(station, maxPip = 6) = let home = dominoStationHome(station) in
+let yaw = gameStationYaw(station) in
+let names = (maxPip == 6) ? dominoSixTileNames : dominoTileNames(maxPip) in
+map(names, (name, k) => { id: $"{station.id}-domino{k}", prototype: name, look: name, at: home, yaw: yaw })
+function dominoMarkerBodies(station) = let home = dominoStationHome(station) in
+let yaw = gameStationYaw(station) in
+[
+  { id: $"{station.id}-domino-yard", prototype: "domino-back", look: "domino-back", at: home, yaw: yaw }
+  {
+    id: $"{station.id}-domino-cursor"
+    prototype: "dominoStationCursor"
+    look: "dominoStationCursor"
+    at: home
+    yaw: yaw
+  }
+]
+function dominoStationBodies(station, maxPip = 6) = concat(
+  dominoTileBodies(station, maxPip),
+  dominoMarkerBodies(station)
+)
+
+// ---- Status lines --------------------------------------------------------------------------------------------------
+// Codes:
+//   0: DEALING
+//   1..4: <SEAT> TO PLAY
+//   5..8: <SEAT> CHOOSES END  -  LEFT  (PICK OR STEP)
+//   9..12: <SEAT> CHOOSES END  -  RIGHT  (PICK OR STEP)
+//   13: COUNTING HANDS
+//   14: BLOCKED HAND TIED  -  PICK TO DEAL
+//   15..18: <SEAT> WINS THE HAND  -  PICK TO DEAL
+//   19..22: <SEAT> WINS THE MATCH  -  NEW GAME
+let dominoLineTexts = concat(
+  ["DEALING"],
+  map(dominoSeatNames, seat => $"{seat} TO PLAY"),
+  map(dominoSeatNames, seat => $"{seat} CHOOSES END  <  LEFT  >"),
+  map(dominoSeatNames, seat => $"{seat} CHOOSES END  <  RIGHT  >"),
+  ["COUNTING HANDS", "BLOCKED HAND TIED  -  PICK TO DEAL"],
+  map(dominoSeatNames, seat => $"{seat} WINS THE HAND  -  PICK TO DEAL"),
+  map(dominoSeatNames, seat => $"{seat} WINS THE MATCH  -  NEW GAME")
+)
+
+// ---- Prototypes, emblem and looks ----------------------------------------------------------------------------------
+// Cyan outline for the boneyard cursor marker.
+template dominoStationOutline() {
+  prototype "dominoStationCursor" {
+    document {
+      name: "dominoStationCursor"
+      schema: "puck.creation.v2"
+      palette [{ color: "#9FE6F0", roughness: 0.4, specular: 0.3, emissive: 300 }]
+      for (bar, k) in [
+        { at [0, 0, (dominoHalfLength + 0.008)], half [(dominoHalfWidth + 0.008), 0.002, 0.003] }
+        { at [0, 0, (0 - (dominoHalfLength + 0.008))], half [(dominoHalfWidth + 0.008), 0.002, 0.003] }
+        { at [(dominoHalfWidth + 0.008), 0, 0], half [0.003, 0.002, (dominoHalfLength + 0.011)] }
+        { at [(0 - (dominoHalfWidth + 0.008)), 0, 0], half [0.003, 0.002, (dominoHalfLength + 0.011)] }
+      ] {
+        shape Box $"bar-{k}" {
+          material: 0
+          position: bar.at
+          scale: bar.half
+        }
+      }
+    }
+  }
+}
+
+// The hologram the station's chooser turns for dominoes (`dominoesEmblem`): two tiles standing upright in the
+// hologram's cyan glass, one leaning into the other as a double-six with glowing amber pips and divider bar.
+template dominoesStationEmblem() {
+  prototype "dominoesEmblem" {
+    document {
+      name: "dominoesEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      // Upright front tile (double-six)
+      gameStationHoloCard(name: "tile-front", at: [-0.032, 0.13, -0.016], half: [0.048, 0.092], lean: 0)
+      gameStationHoloBar(
+        name: "divider",
+        at: [-0.032, 0.13, -0.025],
+        half: [0.04, 0.004, 0.004],
+        material: gameStationHoloAccent,
+        lean: 0
+      )
+      for (py, row) in [0.195, 0.17, 0.148, 0.112, 0.09, 0.065] {
+        for (px, col) in [-0.056, -0.008] {
+          gameStationHoloPip(name: $"pip-{row}-{col}", at: [px, py, -0.025], size: 0.012, lean: 0)
+        }
+      }
+      // Second tile leaning against it
+      gameStationHoloCard(
+        name: "tile-lean",
+        at: [0.052, 0.118, 0.016],
+        q: rotate([0, 0, 1], -22),
+        half: [0.046, 0.088],
+        lean: 0
+      )
+    }
+  }
+}
+
+// Shared tile prototypes, looks and kits: `dominoTile` is a rigid body (pieceKit) so played tiles rest on the glass and
+// can be stood up and knocked over; `dominoMarker` is a still overlap body for the boneyard back and outline.
+template dominoStationAssets(maxPip = 6) {
+  let names = dominoTileNames(maxPip)
+  prototypes {
+    dominoTilePrototypes(maxPip: maxPip)
+    dominoStationOutline()
+    dominoesStationEmblem()
+  }
+  looks: concat(
+    map(stillLooks(concat(names, ["domino-back"]), 1), look => look with { transition: holodeckTransition }),
+    stillLooks(["dominoStationCursor"])
+  )
+  pieceKit(
+    name: "dominoTile",
+    collider: box(halfExtents: [dominoHalfWidth, dominoHalfLength, dominoHalfThick], rotation: [0, 0, 0, 1]),
+    mass: 0.03,
+    friction: 0.5,
+    restitution: 0.05,
+    rollingResistance: 0.002
+  )
+  bodyMotionPrograms [
+    {
+      kind: Motion
+      name: "dominoMarker"
+      operations [
+        ResolveDriveFrame
+        CommitPose
+      ]
+      version: "puck.body.program.v1"
+    }
+  ]
+  kits [
+    {
+      bodyContact: Overlap
+      bodyMotionProgram: "dominoMarker"
+      motion: stillMotion with { facing {}, turn: stillTurn with { maxPitch: 1.5707 } }
+      name: "dominoMarker"
+    }
+  ]
+}
+
+// ---- Rack placements -----------------------------------------------------------------------------------------------
+// One upright rack placement: deals `row` slots along a single row, each showing its face from `faces` (or
+// `domino-back` for any reader `faces` withholds from).
+template dominoRackDeal(station, id, rack, origin, row, faces, places, maxPip = 6) {
+  placement id {
+    prototype: "domino-back"
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: gameStationPoint(station, origin + [0, gameStationSurface + dominoHalfLength + 0.001, 0])
+    yawDegrees: gameStationYaw(station) + rack.yaw
+    distribution {
+      fill {
+        name: "none"
+        offset: 0
+        step: 0
+      }
+      region: lattice(stepA: [dominoRackStep, 0, 0], countA: places, stepB: [0, 0, 0.001], countB: 1)
+    }
+    deal {
+      row: row
+      slots: Key
+      dominoFaceVariants(row: faces, maxPip: maxPip)
+    }
+  }
+}
+
+template dominoStationPlacements(stations, maxPip = 6) {
+  let places = dominoTileCount(maxPip)
+  placements {
+    for (station, index) in stations {
+      for s in range(1, 5) {
+        let rack = dominoRacks[s - 1]
+        dominoRackDeal(
+          station: station,
+          id: $"{station.id}-domino-rack{s}",
+          rack: rack,
+          origin: dominoRackOrigin(rack, places),
+          row: $"dominoRack{s}Of{index}",
+          faces: $"dominoRackFace{s}Of{index}",
+          places: places,
+          maxPip: maxPip
+        )
+        dominoRackDeal(
+          station: station,
+          id: $"{station.id}-domino-rack-lift{s}",
+          rack: rack,
+          origin: dominoRackLiftOrigin(rack, places),
+          row: $"dominoRackLift{s}Of{index}",
+          faces: $"dominoRackFace{s}Of{index}",
+          places: places,
+          maxPip: maxPip
+        )
+        dominoRackDeal(
+          station: station,
+          id: $"{station.id}-domino-shown{s}",
+          rack: rack,
+          origin: dominoRackOrigin(rack, places),
+          row: $"dominoShownRack{s}Of{index}",
+          faces: $"dominoShownRackFace{s}Of{index}",
+          places: places,
+          maxPip: maxPip
+        )
+      }
+      holodeckPool(
+        bodies: dominoTileBodies(station, maxPip),
+        kit: "dominoTile",
+        pool: $"{index}",
+        parent: (station.parent ?? null),
+        rows: dominoHoloRows
+      )
+      holodeckPool(
+        bodies: dominoMarkerBodies(station),
+        kit: "dominoMarker",
+        pool: $"{index}",
+        parent: (station.parent ?? null),
+        rows: dominoMarkerRows
+      )
+    }
+  }
+}
+
+// ---- Shared slot graph for chain tiles and boneyard markers --------------------------------------------------------
+template dominoSlotsGraph(maxPip = 6) {
+  let totalSlots = dominoChainSlots(maxPip)
+  let centre = dominoChainCentre(maxPip)
+  lattices [
+    graph(
+      name: "dominoSlots",
+      origin: [0, 0, 0],
+      cellSize: 0.05,
+      cells: concat(
+        map(
+          range(0, totalSlots),
+          slot => let p = dominoChainAt(slot, centre) in
+          {
+            id: $"c{slot}"
+            centre: dominoStationLocal(p.x, p.z, dominoFlatLift)
+          }
+        ),
+        [
+          { id: "yard", centre: dominoStationLocal(dominoYardAt[0], dominoYardAt[1], dominoFlatLift) }
+          { id: "mark", centre: dominoStationLocal(dominoYardAt[0], dominoYardAt[1], dominoFlatLift + 0.008) }
+          { id: "away", centre: dominoStationLocal(0, 0, -0.03) }
+        ]
+      ),
+      directions: [{ name: "none", opposite: "none" }],
+      edges: []
+    )
+  ]
+}
+
+// ---- Station state -------------------------------------------------------------------------------------------------
+template dominoStationState(stations, maxPip = 6, handSize = 5, target = 100) {
+  let count = length(stations)
+  let tiles = dominoTileCount(maxPip)
+  let totalSlots = dominoChainSlots(maxPip)
+  let centre = dominoChainCentre(maxPip)
+
+  dominoDeckState(maxPip: maxPip)
+  dominoesState(count: count, seats: 4, maxPip: maxPip, handSize: handSize, target: target, pace: 40, playing: 0)
+
+  // Rule-owned lookup tables: slot base yaw (0, 90, 180, 270) and rack start offset by hand count.
+  table dominoSlotYaw capacity(totalSlots) ruleOwned = map(
+    range(0, totalSlots),
+    slot => dominoChainAt(slot, centre).yaw
+  )
+  table dominoRackSlots capacity(tiles) ruleOwned = range(0, tiles)
+  table dominoRackStartFor capacity(tiles + 1) ruleOwned = map(range(0, tiles + 1), n => dominoRackStart(n, tiles))
+  table dominoRackPlaceOf[count] capacity(tiles) ruleOwned = range(0, tiles)
+
+  // Each station's tile bodies keyed by placement name, holding tile index 0..tiles-1.
+  table dominoBodyTileOf[count] as s capacity(tiles) {
+    for k in range(0, tiles) {
+      $"{stations[s].id}-domino{k}" = k
+    }
+  }
+  table dominoMarkerBodyOf[count] as s capacity(2) {
+    $"{stations[s].id}-domino-yard" = 0
+    $"{stations[s].id}-domino-cursor" = 1
+  }
+  holodeckState(
+    bodies: flatMap(stations, station => dominoTileBodies(station, maxPip)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: dominoHoloRows
+  )
+  holodeckState(
+    bodies: flatMap(stations, station => dominoMarkerBodies(station)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: dominoMarkerRows
+  )
+
+  // Hidden hand racks and public shown racks.
+  for s in range(1, 5) {
+    pile $"dominoRack{s}Of"[count] of dominoRackSlots capacity(tiles)
+    table $"dominoRackFace{s}Of"[count] as t: Int capacity(tiles) visibility(readersFrom: $"dominoSeat{s}Of{t}")
+    pile $"dominoRackLift{s}Of"[count] of dominoRackSlots capacity(1)
+    table $"dominoRackLaid{s}Of"[count] capacity(tiles) = map(range(0, tiles), p => -1)
+
+    pile $"dominoShownRack{s}Of"[count] of dominoRackSlots capacity(tiles)
+    table $"dominoShownRackFace{s}Of"[count]: Int capacity(tiles)
+    table $"dominoShownRackLaid{s}Of"[count] capacity(tiles) = map(range(0, tiles), p => -1)
+
+    // Private pending tile while seat s chooses which open end to play on, read only by seat s.
+    table $"dominoPending{s}Of"[count] as t: Int capacity(1) visibility(readersFrom: $"dominoSeat{s}Of{t}") {
+      tile = -1
+    }
+  }
+  table dominoRackOf[count] capacity(12) {
+    for s in range(1, 5) {
+      $"count{s}" = 0
+      $"lift{s}" = -1
+      $"liftKey{s}" = -1
+    }
+  }
+  table dominoShownRackOf[count] capacity(4) {
+    for s in range(1, 5) {
+      $"count{s}" = 0
+    }
+  }
+
+  // Per-place cursor, boneyard focus, pointer memory and end-choice flag/side (tile stays in dominoPending<s>Of).
+  table dominoPlacesOf[count] capacity(4 * 5) {
+    for place in gameStationPlaces {
+      $"{place.name}Cursor" = 0
+      $"{place.name}Yard" = 0
+      $"{place.name}Pointer" = -1
+      $"{place.name}Choosing" = 0
+      $"{place.name}EndSide" = 0
+    }
+  }
+
+  // Public boneyard count (mirrors count(dominoStockShownOf)), status line and score line inks.
+  table dominoYardCount capacity(count) = map(range(0, count), s => tiles)
+  table dominoStatusCode capacity(count) = map(range(0, count), s => -1)
+  table dominoStatusShown capacity(count) = map(range(0, count), s => -1)
+  table dominoLines: Text capacity(length(dominoLineTexts)) ruleOwned {
+    for code in range(0, length(dominoLineTexts)) {
+      $"{code}" = dominoLineTexts[code]
+    }
+  }
+  table dominoLitOf[count] capacity(4) {
+    for place in gameStationPlaces {
+      [place.name] = 0
+    }
+  }
+}
+
+// Score lines on station `index`'s board panels: every seat's match score and the boneyard tile count.
+function dominoesStationPaints(station, index) = map(
+  gameStationPlaces,
+  place => gameStationPlaceLine(
+    station,
+    place,
+    $"SOUTH {{state.dominoScore1.{index}}}    WEST {{state.dominoScore2.{index}}}    NORTH {{state.dominoScore3.{index}}}    EAST {{state.dominoScore4.{index}}}      YARD {{state.dominoYardCount.{index}}}",
+    $"state.dominoLitOf{index}.{place.name}"
+  ) with { inks: gameStationLineInks }
+)
+
+// ---- Console commands ----------------------------------------------------------------------------------------------
+function dominoesCommands(stations) = [
+  {
+    name: "domino.play"
+    help: "Plays tile <tile> (0 to 27 in double-six canonical order) from <seat> (1 SOUTH to 4 EAST) onto a matching end at dominoes station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+      { name: "tile", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set dominoAct{seat}Of{station} play {tile}"
+    ]
+  }
+  {
+    name: "domino.play.left"
+    help: "Plays tile <tile> from <seat> (1 SOUTH to 4 EAST) onto the left end of the line at dominoes station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+      { name: "tile", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set dominoAct{seat}Of{station} playLeft {tile}"
+    ]
+  }
+  {
+    name: "domino.play.right"
+    help: "Plays tile <tile> from <seat> (1 SOUTH to 4 EAST) onto the right end of the line at dominoes station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+      { name: "tile", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set dominoAct{seat}Of{station} playRight {tile}"
+    ]
+  }
+  {
+    name: "domino.draw"
+    help: "Draws a tile from the boneyard for <seat> on its turn at dominoes station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+    ]
+    lines [
+      "world.state.cell.set dominoAct{seat}Of{station} draw 1"
+    ]
+  }
+  {
+    name: "domino.pass"
+    help: "Passes <seat>'s turn at dominoes station <station> once the boneyard is empty."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "seat", kind: Choice, values ["1", "2", "3", "4"] }
+    ]
+    lines [
+      "world.state.cell.set dominoAct{seat}Of{station} pass 1"
+    ]
+  }
+  {
+    name: "domino.deal"
+    help: "Deals the next hand of dominoes at station <station>, or a new match once one is won."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set dominoAsk {station} 1 add"
+    ]
+  }
+  {
+    name: "domino.match"
+    help: "Starts a new match of dominoes at station <station>."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set dominoMatchAsk {station} 1 add"
+    ]
+  }
+]
+
+// Helper: whether station m stands between hands.
+function dominoBetween(m) = dominoStage[m] == 0 or dominoStage[m] == 5 or dominoStage[m] == 6
+
+// Helper: whether seat s's hand at station m has been revealed for the public shown rack.
+function dominoShown(m, s) = dominoCounted[m] == 1 and $"dominoSortedShown{s}"[m] == dominoRackOf[m][$"count{s}"]
+
+// ---- Station rules -------------------------------------------------------------------------------------------------
+template dominoStationRules(game, maxPip = 6) {
+  let places = dominoTileCount(maxPip)
+  let totalSlots = dominoChainSlots(maxPip)
+  let yardSlot = totalSlots
+  let markSlot = totalSlots + 1
+  let awaySlot = totalSlots + 2
+  let pick = gameStationBits.pick
+  let cancel = gameStationBits.cancel
+
+  // Table follows station game; first deal starts automatically.
+  rule "domino-station-follow" {
+    local shown = gameStationGame[$member] == game
+    when dominoTable[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    dominoTable[$member] = shown
+  }
+  rule "domino-station-first-deal" {
+    when dominoTable[$each] == 1 and dominoStage[$each] == 0 and dominoAsk[$each] == dominoAnswered[$each]
+    mode: Level
+    forEach: dominoTable
+    dominoAsk[$each] += 1
+  }
+
+  // Chairs bind seat audiences and toggle computer seats.
+  for place in gameStationPlaces {
+    let s = place.side + 1
+    rule $"domino-station-seat-{place.name}" {
+      forEach: gameStationOf
+      $"dominoSeat{s}Of"[$member].principal = chairPrincipal(gameStationCells[$member], place.side)
+    }
+    rule $"domino-station-computer-{place.name}" {
+      local empty = 1 - gameStationChairOf[$member][place.name]
+      when $"dominoComputer{s}"[$member] != empty
+      mode: Level
+      forEach: gameStationOf
+      $"dominoComputer{s}"[$member] = empty
+    }
+  }
+
+  // Mirror boneyard count for the score line.
+  rule "domino-station-yard-count" {
+    local n = count(dominoStockShownOf[$member])
+    when dominoYardCount[$member] != n
+    mode: Level
+    forEach: gameStationOf
+    dominoYardCount[$member] = n
+  }
+
+  // ---- Hidden hand racks & shown racks ---------------------------------------------------------------------------
+  rule "domino-rack-count" {
+    when sum(range(1, 5), s -> (dominoRackOf[$member][$"count{s}"] != count($"dominoHand{s}Of"[$member]))) > 0
+    mode: Level
+    forEach: gameStationOf
+    for s in range(1, 5) {
+      dominoRackOf[$member][$"count{s}"] = count($"dominoHand{s}Of"[$member])
+      dominoShownRackOf[$member][$"count{s}"] = count($"dominoHand{s}Of"[$member])
+    }
+  }
+  for place in gameStationPlaces {
+    let s = place.side + 1
+    rule $"domino-rack-lift-at-{place.name}" {
+      local n = dominoRackOf[$member][$"count{s}"]
+      local lift = (
+        (
+          gameStationChairOf[$member][place.name] == 1 and
+          dominoStage[$member] == 3 and
+          dominoPlacesOf[$member][$"{place.name}Yard"] == 0 and
+          dominoPlacesOf[$member][$"{place.name}Choosing"] == 0 and
+          n > 0
+        ) ?
+          clamp(dominoPlacesOf[$member][$"{place.name}Cursor"], 0, n - 1) :
+        -1
+      )
+      when dominoRackOf[$member][$"lift{s}"] != lift
+      mode: Level
+      forEach: gameStationOf
+      dominoRackOf[$member][$"lift{s}"] = lift
+    }
+  }
+  for s in range(1, 5) {
+    rule $"domino-rack-lay-{s}" {
+      local p = dominoRackPlaceOf[$member][$each]
+      local n = dominoRackOf[$member][$"count{s}"]
+      local standing = dominoPlaying($member) and p < n and not dominoShown($member, s)
+      local raised = p == dominoRackOf[$member][$"lift{s}"]
+      local slot = (standing and not raised) ? (dominoRackStartFor[n] + p) : -1
+      local was = $"dominoRackLaid{s}Of"[$member][$each]
+      when $"dominoRackLaid{s}Of"[$member][$each] != slot
+      mode: Level
+      forEach: dominoRackPlaceOf
+      if was >= 0 {
+        remove $"dominoRack{s}Of"[$member][was]
+      }
+      if slot >= 0 {
+        $"dominoRack{s}Of"[$member][slot] = true
+      }
+      $"dominoRackLaid{s}Of"[$member][$each] = slot
+    }
+    rule $"domino-rack-lift-{s}" {
+      local lift = dominoRackOf[$member][$"lift{s}"]
+      local n = dominoRackOf[$member][$"count{s}"]
+      local key = (
+        (dominoPlaying($member) and lift >= 0 and not dominoShown($member, s)) ? (dominoRackStartFor[n] + lift) : -1
+      )
+      local was = dominoRackOf[$member][$"liftKey{s}"]
+      when was != key
+      mode: Level
+      forEach: gameStationOf
+      if was >= 0 {
+        remove $"dominoRackLift{s}Of"[$member][was]
+      }
+      if key >= 0 {
+        $"dominoRackLift{s}Of"[$member][key] = true
+      }
+      dominoRackOf[$member][$"liftKey{s}"] = key
+    }
+    rule $"domino-rack-face-{s}" {
+      local n = dominoRackOf[$member][$"count{s}"]
+      local key = dominoRackStartFor[n] + reduce(position, $"dominoHeld{s}Of"[$member])[$each]
+      local held = (($"dominoRack{s}Of"[$member][key] ?? 0) == 1) or (($"dominoRackLift{s}Of"[$member][key] ?? 0) == 1)
+      when dominoPlaying($member) and held and ($"dominoRackFace{s}Of"[$member][key] ?? -1) != dominoDeck[$each]
+      mode: Level
+      forEach: $"dominoHeld{s}Of"
+      $"dominoRackFace{s}Of"[$member][key] = dominoDeck[$each]
+    }
+    rule $"domino-rack-face-clear-{s}" {
+      local laidThere = ($"dominoRack{s}Of"[$member][$each] ?? 0) == 1
+      local liftedThere = ($"dominoRackLift{s}Of"[$member][$each] ?? 0) == 1
+      when not laidThere and not liftedThere
+      mode: Level
+      forEach: $"dominoRackFace{s}Of"
+      remove $"dominoRackFace{s}Of"[$member][$each]
+    }
+    // Public shown rack once hand is counted.
+    rule $"domino-shown-rack-lay-{s}" {
+      local p = dominoRackPlaceOf[$member][$each]
+      local n = dominoShownRackOf[$member][$"count{s}"]
+      local standing = dominoPlaying($member) and p < n and dominoShown($member, s)
+      local slot = standing ? (dominoRackStartFor[n] + p) : -1
+      local was = $"dominoShownRackLaid{s}Of"[$member][$each]
+      when $"dominoShownRackLaid{s}Of"[$member][$each] != slot
+      mode: Level
+      forEach: dominoRackPlaceOf
+      if was >= 0 {
+        remove $"dominoShownRack{s}Of"[$member][was]
+      }
+      if slot >= 0 {
+        $"dominoShownRack{s}Of"[$member][slot] = true
+      }
+      $"dominoShownRackLaid{s}Of"[$member][$each] = slot
+    }
+    rule $"domino-shown-rack-face-{s}" {
+      local n = dominoShownRackOf[$member][$"count{s}"]
+      local key = dominoRackStartFor[n] + reduce(position, $"dominoHand{s}Of"[$member])[$each]
+      local held = ($"dominoShownRack{s}Of"[$member][key] ?? 0) == 1
+      when dominoPlaying($member) and dominoShown($member, s) and held and (
+          $"dominoShownRackFace{s}Of"[$member][key] ?? -1
+        ) != dominoDeck[$each]
+      mode: Level
+      forEach: $"dominoHand{s}Of"
+      $"dominoShownRackFace{s}Of"[$member][key] = dominoDeck[$each]
+    }
+    rule $"domino-shown-rack-face-clear-{s}" {
+      when ($"dominoShownRack{s}Of"[$member][$each] ?? 0) == 0
+      mode: Level
+      forEach: $"dominoShownRackFace{s}Of"
+      remove $"dominoShownRackFace{s}Of"[$member][$each]
+    }
+  }
+
+  // ---- Holodeck rigid tile bodies & boneyard markers -------------------------------------------------------------
+  // Only tiles publicly played onto the line of play (`dominoChainSlotOf >= 0`) materialize as rigid bodies; unplayed
+  // tiles never stand as bodies, preserving disclosure and sparing physics work.
+  rule "domino-holo-live" {
+    local tile = dominoBodyTileOf[$member][$each]
+    local live = (dominoChainSlotOf[$member][tile] >= 0) ? 1 : 0
+    when dominoHoloLive[$each] != live
+    mode: Level
+    forEach: dominoBodyTileOf
+    holodeckSet(live: live, liveRow: dominoHoloLive, at: dominoHoloAt)
+  }
+  rule "domino-holo-shown" {
+    local shown = dominoTable[$member] == 1
+    when dominoHoloShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown, shownRow: dominoHoloShown, since: dominoHoloSince)
+  }
+  rule "domino-holo-pose" {
+    local tile = dominoBodyTileOf[$member][$each]
+    local slot = dominoChainSlotOf[$member][tile]
+    local flip = dominoChainFlipOf[$member][tile]
+    local yaw = (slot >= 0) ? ((dominoSlotYaw[slot] + (180 * flip)) % 360) : 0
+    local posed = holodeckMark($member, (slot * 4) + floor(yaw / 90), dominoHoloSince)
+    when dominoTable[$member] == 1 and slot >= 0 and dominoHoloAt[$each] != posed and holodeckStands(
+        $member,
+        dominoHoloLive,
+        dominoHoloAt,
+        dominoHoloShown,
+        dominoHoloSince
+      )
+    mode: Level
+    forEach: dominoBodyTileOf
+    if yaw == 0 {
+      poseCell(
+        key: `placement:$each`,
+        topology: dominoSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: -90,
+        yawDegrees: 0,
+        frame: `placement:$each`
+      )
+    } else if yaw == 90 {
+      poseCell(
+        key: `placement:$each`,
+        topology: dominoSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: -90,
+        yawDegrees: 90,
+        frame: `placement:$each`
+      )
+    } else if yaw == 180 {
+      poseCell(
+        key: `placement:$each`,
+        topology: dominoSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: -90,
+        yawDegrees: 180,
+        frame: `placement:$each`
+      )
+    } else {
+      poseCell(
+        key: `placement:$each`,
+        topology: dominoSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: -90,
+        yawDegrees: 270,
+        frame: `placement:$each`
+      )
+    }
+    dominoHoloAt[$each] = posed
+  }
+
+  rule "domino-markers-shown" {
+    local shown = dominoTable[$member] == 1
+    when dominoMarkerShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown, shownRow: dominoMarkerShown, since: dominoMarkerSince)
+  }
+  rule "domino-markers-pose" {
+    local stocked = dominoYardCount[$member] > 0
+    local marking = (
+      dominoStage[$member] == 3 and
+      any(
+        gameStationPlaces,
+        place => (
+          dominoTurn[$member] == place.side + 1 and
+          gameStationChairOf[$member][place.name] == 1 and
+          dominoPlacesOf[$member][$"{place.name}Yard"] == 1
+        )
+      )
+    )
+    local slot = (
+      (dominoMarkerBodyOf[$member][$each] == 0) ? (stocked ? yardSlot : awaySlot) : (marking ? markSlot : awaySlot)
+    )
+    local posed = holodeckMark($member, slot, dominoMarkerSince)
+    when dominoTable[$member] == 1 and dominoMarkerAt[$each] != posed and holodeckStands(
+        $member,
+        dominoMarkerLive,
+        dominoMarkerAt,
+        dominoMarkerShown,
+        dominoMarkerSince
+      )
+    mode: Level
+    forEach: dominoMarkerBodyOf
+    if dominoMarkerBodyOf[$member][$each] == 0 {
+      poseCell(
+        key: `placement:$each`,
+        topology: dominoSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        pitchDegrees: 90,
+        frame: `placement:$each`
+      )
+    } else {
+      poseCell(
+        key: `placement:$each`,
+        topology: dominoSlots,
+        expression: slot,
+        offset: [0, 0, 0],
+        frame: `placement:$each`
+      )
+    }
+    dominoMarkerAt[$each] = posed
+  }
+
+  // ---- Playing at the glass --------------------------------------------------------------------------------------
+  for place in gameStationPlaces {
+    let s = place.side + 1
+
+    // Clear any stale end-choice when stage or turn leaves seat s.
+    rule $"domino-end-clear-{place.name}" {
+      when dominoPlacesOf[$member][$"{place.name}Choosing"] == 1 and (dominoTable[$member] == 0 or
+          dominoStage[$member] != 3 or
+          dominoTurn[$member] != s)
+      mode: Level
+      forEach: gameStationOf
+      dominoPlacesOf[$member][$"{place.name}Choosing"] = 0
+      dominoPlacesOf[$member][$"{place.name}EndSide"] = 0
+      $"dominoPending{s}Of"[$member].tile = -1
+    }
+
+    // Pointer tracking: over the hand rack selects that tile; over the boneyard focuses the boneyard; while choosing
+    // an end, pointing left or right of centre picks that end.
+    rule $"domino-point-{place.name}" {
+      local cell = gameStationPointerOf[$member][place.name]
+      local x = gameStationCellX(cell)
+      local z = gameStationCellZ(cell)
+      local n = dominoRackOf[$member][$"count{s}"]
+      local along = dominoRackAlong(place.side, x, z, places)
+      local p = clamp(toInt((along - dominoRackStartFor[n]) + 0.5), 0, maximum(n - 1, 0))
+      local onRack = (
+        cell >= 0 and
+        absolute(dominoRackToward(place.side, x, z) - dominoRackOut) <= dominoRackReach and
+        absolute(gameStationAlong(place.side, x, z)) <= dominoRackHalf(places) + dominoHalfWidth
+      )
+      local choosingEnd = dominoPlacesOf[$member][$"{place.name}Choosing"] == 1
+      when dominoPlaying($member) and cell != dominoPlacesOf[$member][$"{place.name}Pointer"]
+      mode: Level
+      forEach: gameStationOf
+      if choosingEnd and cell >= 0 {
+        dominoPlacesOf[$member][$"{place.name}EndSide"] = (gameStationAlong(place.side, x, z) >= 0) ? 0 : 1
+      } else if onRack {
+        dominoPlacesOf[$member][$"{place.name}Cursor"] = p
+        dominoPlacesOf[$member][$"{place.name}Yard"] = 0
+      } else if cell >= 0 and dominoOnYard(x, z) {
+        dominoPlacesOf[$member][$"{place.name}Yard"] = 1
+      }
+      dominoPlacesOf[$member][$"{place.name}Pointer"] = cell
+    }
+
+    // Keys / d-pad: left/right step along the hand (or toggle left/right end while choosing), ahead focuses the
+    // boneyard, behind returns to the hand.
+    rule $"domino-step-{place.name}" {
+      local edges = gameStationEdgesOf[$member][place.name]
+      local across = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      local ahead = (edges & gameStationBits.ahead) != 0
+      local behind = (edges & gameStationBits.behind) != 0
+      local n = dominoRackOf[$member][$"count{s}"]
+      local choosingEnd = dominoPlacesOf[$member][$"{place.name}Choosing"] == 1
+      when dominoPlaying($member) and (across or ahead or behind)
+      mode: Level
+      forEach: gameStationOf
+      if choosingEnd {
+        if across {
+          dominoPlacesOf[$member][$"{place.name}EndSide"] = (across > 0) ? 1 : 0
+        }
+      } else if ahead {
+        dominoPlacesOf[$member][$"{place.name}Yard"] = 1
+      } else if behind {
+        dominoPlacesOf[$member][$"{place.name}Yard"] = 0
+      } else if dominoPlacesOf[$member][$"{place.name}Yard"] == 0 and across {
+        dominoPlacesOf[$member][$"{place.name}Cursor"] = clamp(
+          clamp(dominoPlacesOf[$member][$"{place.name}Cursor"], 0, maximum(n - 1, 0)) + across,
+          0,
+          maximum(n - 1, 0)
+        )
+      }
+    }
+
+    // Cancel clears an end choice or returns focus from boneyard to hand.
+    rule $"domino-cancel-{place.name}" {
+      when dominoPlaying($member) and (gameStationEdgesOf[$member][place.name] & cancel) != 0
+      mode: Level
+      forEach: gameStationOf
+      dominoPlacesOf[$member][$"{place.name}Choosing"] = 0
+      dominoPlacesOf[$member][$"{place.name}Yard"] = 0
+      $"dominoPending{s}Of"[$member].tile = -1
+    }
+
+    // Pick between hands deals the next hand (or new match).
+    rule $"domino-pick-deal-{place.name}" {
+      when dominoPlaying($member) and (gameStationEdgesOf[$member][place.name] & pick) != 0 and dominoBetween($member)
+      mode: Level
+      forEach: gameStationOf
+      dominoAsk[$member] += 1
+    }
+
+    // Pick while choosing an end plays the pending tile on the chosen end.
+    rule $"domino-pick-end-{place.name}" {
+      local tile = $"dominoPending{s}Of"[$member].tile
+      local side = dominoPlacesOf[$member][$"{place.name}EndSide"]
+      when (dominoPlaying($member) and
+        dominoStage[$member] == 3 and
+        dominoTurn[$member] == s and
+        dominoPlacesOf[$member][$"{place.name}Choosing"] == 1 and
+        tile >= 0 and
+        (gameStationEdgesOf[$member][place.name] & pick) != 0)
+      mode: Level
+      forEach: gameStationOf
+      if side == 1 {
+        $"dominoAct{s}Of"[$member].playRight = tile
+      } else {
+        $"dominoAct{s}Of"[$member].playLeft = tile
+      }
+      dominoPlacesOf[$member][$"{place.name}Choosing"] = 0
+      dominoPlacesOf[$member][$"{place.name}EndSide"] = 0
+      $"dominoPending{s}Of"[$member].tile = -1
+    }
+
+    // Pick on the boneyard draws when tiles remain, or passes when empty.
+    rule $"domino-pick-yard-{place.name}" {
+      when (dominoPlaying($member) and
+        dominoStage[$member] == 3 and
+        dominoTurn[$member] == s and
+        dominoPlacesOf[$member][$"{place.name}Choosing"] == 0 and
+        dominoPlacesOf[$member][$"{place.name}Yard"] == 1 and
+        (gameStationEdgesOf[$member][place.name] & pick) != 0)
+      mode: Level
+      forEach: gameStationOf
+      if dominoYardCount[$member] > 0 {
+        $"dominoAct{s}Of"[$member].draw = 1
+      } else {
+        $"dominoAct{s}Of"[$member].pass = 1
+      }
+    }
+
+    // Pick on a tile of the hand: if it fits both distinct open ends, ask which end; otherwise play directly.
+    rule $"domino-pick-tile-{place.name}" {
+      local n = dominoRackOf[$member][$"count{s}"]
+      local tile = dominoDeck[$each]
+      local fitsL = dominoFitsEnd(tile, dominoLeftEnd[$member], dominoCount[$member])
+      local fitsR = dominoFitsEnd(tile, dominoRightEnd[$member], dominoCount[$member])
+      local bothDistinct = (
+        dominoCount[$member] > 0 and dominoLeftEnd[$member] != dominoRightEnd[$member] and fitsL and fitsR
+      )
+      when (dominoPlaying($member) and
+        dominoStage[$member] == 3 and
+        dominoTurn[$member] == s and
+        dominoPlacesOf[$member][$"{place.name}Choosing"] == 0 and
+        dominoPlacesOf[$member][$"{place.name}Yard"] == 0 and
+        (gameStationEdgesOf[$member][place.name] & pick) != 0 and
+        reduce(position, $"dominoHeld{s}Of"[$member])[$each] == clamp(
+          dominoPlacesOf[$member][$"{place.name}Cursor"],
+          0,
+          maximum(n - 1, 0)
+        ))
+      mode: Level
+      forEach: $"dominoHeld{s}Of"
+      if bothDistinct {
+        $"dominoPending{s}Of"[$member].tile = tile
+        dominoPlacesOf[$member][$"{place.name}Choosing"] = 1
+        dominoPlacesOf[$member][$"{place.name}EndSide"] = 0
+      } else {
+        $"dominoAct{s}Of"[$member].play = tile
+      }
+    }
+
+    // Score line ink per seated chair.
+    rule $"domino-ink-{place.name}" {
+      local showing = dominoPlaying($member) and gameStationChairOf[$member][place.name] == 1
+      when dominoLitOf[$member][place.name] != showing
+      mode: Level
+      forEach: gameStationOf
+      dominoLitOf[$member][place.name] = showing
+    }
+  }
+
+  // NEW GAME starts a new match.
+  rule "domino-station-new-match" {
+    when dominoPlaying($member) and gameStationFresh($member)
+    mode: Level
+    forEach: gameStationOf
+    dominoMatchAsk[$member] += 1
+  }
+
+  // Status line updates only when code changes.
+  rule "domino-status-code" {
+    local stage = dominoStage[$each]
+    local turn = dominoTurn[$each]
+    local choosing = (
+      (turn == 1 and dominoPlacesOf[$each].nearChoosing == 1) or
+      (turn == 2 and dominoPlacesOf[$each].leftChoosing == 1) or
+      (turn == 3 and dominoPlacesOf[$each].farChoosing == 1) or
+      (turn == 4 and dominoPlacesOf[$each].rightChoosing == 1)
+    )
+    local endSide = (
+      (turn == 1) ? dominoPlacesOf[$each].nearEndSide :
+      (
+        (turn == 2) ? dominoPlacesOf[$each].leftEndSide :
+        ((turn == 3) ? dominoPlacesOf[$each].farEndSide : dominoPlacesOf[$each].rightEndSide)
+      )
+    )
+    local winner = dominoWinner[$each]
+    local code = (
+      not dominoPlaying($each) ? -1 :
+      (
+        (stage <= 2) ? 0 :
+        (
+          (stage == 3) ? (choosing ? ((endSide == 1) ? (8 + turn) : (4 + turn)) : turn) :
+          ((stage == 4) ? 13 : ((stage == 5) ? ((winner > 0) ? (14 + winner) : 14) : (18 + maximum(winner, 1))))
+        )
+      )
+    )
+    when dominoStatusCode[$each] != code
+    mode: Level
+    forEach: dominoTable
+    dominoStatusCode[$each] = code
+  }
+  rule "domino-status" {
+    when dominoStatusShown[$each] != dominoStatusCode[$each]
+    mode: Level
+    forEach: dominoTable
+    dominoStatusShown[$each] = dominoStatusCode[$each]
+    if dominoStatusCode[$each] >= 0 {
+      setState(state: gameStationStatus, key: $each, fromState: dominoLines, fromKey: dominoStatusCode[$each])
+    }
+  }
+}
+
+// ---- Room-of-stations record ---------------------------------------------------------------------------------------
+template dominoesStationWorld(stations, row, game, options) {
+  let maxPip = game.maxPip
+  let handSize = game.handSize
+  let target = game.target
+  dominoStationAssets(maxPip: maxPip)
+  dominoStationPlacements(stations: stations, maxPip: maxPip)
+  state {
+    dominoSlotsGraph(maxPip: maxPip)
+    world {
+      dominoStationState(stations: stations, maxPip: maxPip, handSize: handSize, target: target)
+    }
+  }
+}
+template dominoesStationGameRules(stations, row, game, options) {
+  dominoesGame(seats: 4, maxPip: game.maxPip)
+  dominoesComputer(seats: 4, maxPip: game.maxPip)
+}
+template dominoesStationGamePlay(stations, row, game, options) {
+  dominoStationRules(game: row, maxPip: game.maxPip)
+}
+function dominoesStationPool(station) = dominoStationBodies(station, 6)
+
+let dominoesStationGame = gameStationGameOf(
+  {
+    id: "dominoes"
+    title: "DOMINOES"
+    description: "Draw dominoes for up to four on a double-six set, each hand hidden on edge.\nMatch the open ends, draw from the boneyard when stuck, and score the pips left."
+    emblem: "dominoesEmblem"
+    bodies: dominoesStationPool
+    maxPip: 6
+    handSize: 5
+    target: 100
+    paints: dominoesStationPaints
+    world: dominoesStationWorld
+    rules: dominoesStationGameRules
+    play: dominoesStationGamePlay
+    commands: dominoesCommands
+  }
+)

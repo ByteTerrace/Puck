@@ -9180,6 +9180,10 @@ export type WorldEffectPoseCell = {
    * The placement whose composed frame the topology's cells and Offset are read in, or null for the world: the cell centre plus the offset is turned by the frame's yaw, scaled by its scale and added to its position, so a topology authored beside a group of rows under one root placement moves and turns with that root. placement:$each names the placement whose id is the swept key, read when the effect fires, so one topology authored in a placement's own frame poses every swept body about the row that placed it (each station's cards about their own station).
    */
   frame?: string | null;
+  /**
+   * The yaw a teleport turns the body to, in degrees relative to the pose's frame (the named placement's composed yaw, or the anchored topology's yaw when Frame is null), or null to keep the body's own yaw. A glide keeps the body's attitude and ignores it.
+   */
+  yawDegrees?: number | null;
 };
 
 /**

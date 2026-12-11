@@ -4186,6 +4186,7 @@ public static partial class WorldModelShape {
                 M("rollDegrees", typeof(global::System.Single), typeof(global::Puck.World.WorldEffect.PoseCell), "RollDegrees", Read | Write, static value => ((global::Puck.World.WorldEffect.PoseCell)value).RollDegrees, unit: "deg"),
                 M("pitchDegrees", typeof(global::System.Single), typeof(global::Puck.World.WorldEffect.PoseCell), "PitchDegrees", Read | Write, static value => ((global::Puck.World.WorldEffect.PoseCell)value).PitchDegrees, unit: "deg"),
                 M("frame", typeof(global::System.String), typeof(global::Puck.World.WorldEffect.PoseCell), "Frame", Read | Write, static value => ((global::Puck.World.WorldEffect.PoseCell)value).Frame, kind: WorldNameKind.Placement, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
+                M("yawDegrees", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldEffect.PoseCell), "YawDegrees", Read | Write, static value => ((global::Puck.World.WorldEffect.PoseCell)value).YawDegrees, unit: "deg"),
             ],
             []),
         T(typeof(global::Puck.World.WorldEffect.ReleaseCarried), true, JsonTypeInfoKind.Object, null,
