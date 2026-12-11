@@ -83,6 +83,13 @@ public sealed class SdfMeshHistory {
     /// <summary>Counts rigid copies the dresser and the bake read to find the copies that changed: every copy when the
     /// copy journal cannot prove an incremental window, otherwise the journal's changed runs.</summary>
     public static WorkKind DressCopiesVisited { get; } = Registry.Declare(name: "sdf.instances.dress.copies-visited", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts rebuilds of a bake's whole copy index, each of which has its dresser reconcile every group: a frame
+    /// whose template ranges or asset slots moved, whose copy journal lost its window across a change of the count, whose
+    /// program no longer shares the field, or that changed most of its copies.</summary>
+    public static WorkKind DressCopyIndexWhole { get; } = Registry.Declare(name: "sdf.instances.dress.copy-index-whole", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts updates of a bake's copy index confined to the copies the journal named, each of which has its
+    /// dresser reconcile only the groups whose copies changed.</summary>
+    public static WorkKind DressCopyIndexNarrow { get; } = Registry.Declare(name: "sdf.instances.dress.copy-index-narrow", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows walked to refresh the staging owner's mesh claims.</summary>
     public static WorkKind StagingClaimRecords { get; } = Registry.Declare(name: "sdf.instances.staging.claim-records", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows submitted to the mesh placement planner.</summary>

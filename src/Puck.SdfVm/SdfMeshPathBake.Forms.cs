@@ -136,7 +136,9 @@ public sealed partial class SdfMeshPathBake {
         m_dormantSlots.Clear();
         m_dormantSlots.UnionWith(other: m_placedDormant);
         m_dormantRevision++;
+        // A dormant form changes what DressedCopiesOf answers for every group riding its slots, which no group touch names.
         m_copyLayoutRevision++;
+        m_copyLayoutWholeRevision++;
     }
     // Hands each settled named form the draws: its flag is set and its owner's drawn form's
     // cleared, and the next prepared frame places the forms again. Under the gate, on the frame's thread, with the
