@@ -432,10 +432,13 @@ After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
 (`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
-included, is over the period (`over-period:yes`), it stands at the floor
-optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
-has no idle time to lend, and an owed unit past the floor still runs through the
-hold. An owed job must fit the owed allowance even with nothing queued; one past
+included, is over the period (`over-period:yes`), it stands at that floor
+(`SdfGpuWorkBudget.OwedFloorOf`): what a frame owes is part of how it looks,
+so it keeps a rate that finishes it, and a frame that already misses its
+refresh misses by more only while the work lasts. Optional work keeps one
+millisecond a period however full the frame is
+(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
+over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
 it (a lattice that never splits) holds the budget, and runs whole once the queue
 has drained and the owed credit, which accrues at the owed allowance's rate of
 wall time and which every owed job debits, has banked its price. So such a unit
@@ -531,7 +534,9 @@ With dynamic resolution on (`world.render-scale [view] auto`), one policy,
 view's floor and its render-scale ceiling. Every view owns its own controller,
 with its own history and a load source that reads only that view's submissions;
 `auto` without a view applies to the world's own player views (`world`,
-`world$2` on), and a camera or session view adapts only when a lever names it.
+`world$2` on). A camera or session view runs a controller of its own only when
+a lever names it; otherwise it follows the frame's, rendering the share of its
+ceiling the world's own view renders of its own, down to its own floor.
 `world.render-scale [view] pin <scale>` holds a view's grid instead, as a
 session pin that no load moves and that enters neither a save nor a replay;
 `auto` releases it, and the policy resumes from the pinned grid within one step.
@@ -545,8 +550,16 @@ allocates its views at three-quarter.
 Each fresh load sample moves the grid through one response: within 10% of its
 budget the grid holds, and outside it the grid moves toward the scale whose
 area meets the budget by at most a sixteenth of itself down or a thirty-second
-up. The sample is the view's GPU frame time against the display period, from
-the same pass timestamps `world.gpu-timing` reads; a present-paced swapchain
+up. The sample is the view's GPU frame time, from the same pass timestamps
+`world.gpu-timing` reads. A camera or session view is held to the display
+period. The world's own view answers for the whole frame: its budget is what
+the period leaves it (`WorldDynamicResolution.BudgetOf`), the period less a
+sixteenth of it and less the GPU time the frame spends outside that view, which
+is the frame's whole GPU time as the background budget measures it
+(`SdfGpuWorkBudget.FrameSeconds`: every view's renders and the residencies'
+uploads, the shadows among them) less the view's own mean, set so the top of
+the 10% band meets it. `world.render-scale` echoes the view's mean load and
+budget as `load-ms` and `budget-ms`. A present-paced swapchain
 reports every kept present as exactly its period, so only the GPU's time shows
 the headroom to raise the grid again. A device that times nothing falls back to
 the present interval. Without either timing source or a known display period,
@@ -827,14 +840,21 @@ difference over every normal and RGB channel must reach 1/255 before the map
 and coefficients render again. The maximum is the extremum of each channel's
 quadratic on the unit sphere (`SdfSkyEnvironment.IrradianceDifference`).
 Sub-code changes accumulate against the rendered sky; camera-only changes and
-a still sky perform no projection. A kernel reload invalidates the held result.
+a still sky perform no projection. A sky that drifts with the same kinds of
+lit layers (a turning day, a sliding deck) is judged by the standing
+candidate for `SdfSkyEnvironmentRefresh.DriftFrames` packs before its latest
+state is projected. A kernel reload, or a submission withdrawn, refused by its
+latch or left unproven, owes the device a render, but the candidate stands:
+it is derived from the packed sky alone, so the same sky is not projected
+again.
 With ambient and reflection both zero, no sky-coloured fog, no haze and no
 physical transport consumer, even candidate projection is off. An authored fog
 colour does not read the map.
 
-Each candidate counts `gpu.environment.projections` and 4,096
-`gpu.environment.projection-texels`; a sub-code candidate also counts
-`gpu.environment.skipped`. A rendered change dispatches the map once and its
+`world.counters sdf.residency.sky` counts the decisions, one a pack whose sky
+the map lights by (`decisions`), the projections of 4,096 texels each on the
+packing thread (`projected`), the sub-code ones among them (`skipped`) and the
+drifts the standing candidate judged (`held`). A rendered change dispatches the map once and its
 reduction once. An active lit layer counts one evaluation per map direction inside its
 mask and directional domain: stars and clouds exclude the horizon and lower
 hemisphere, and the aurora excludes directions below its lowest possible

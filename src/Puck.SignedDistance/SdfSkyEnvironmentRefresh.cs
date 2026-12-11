@@ -91,12 +91,13 @@ public sealed class SdfSkyEnvironmentRefresh {
         m_imageChanged = false;
         m_hasRendered = true;
     }
-    /// <summary>Invalidates the held projection and rendered sky after a kernel reload.</summary>
+    /// <summary>Forgets the rendered sky, so the next decision owes a render: a kernel reload, or a submission withdrawn,
+    /// refused by its latch or left unproven. The candidate stands, since it is derived from the packed sky alone
+    /// (<see cref="SdfSkyEnvironment.SameMap"/> names every input it reads), which none of those moves; the render
+    /// that follows records it as rendered rather than projecting the same sky again.</summary>
     public void Forget() {
-        m_hasCandidate = false;
         m_hasRendered = false;
         m_imageChanged = false;
-        m_imageCandidate = false;
     }
     /// <summary>Returns whether a lighting-visible panorama needs actual image samples. Such a map cannot use the CPU
     /// reference's irradiance threshold; its source publication and mapping are exact refresh inputs.</summary>
