@@ -1,6 +1,6 @@
 // GPU cull and level selection. Pass controls are SdfMeshOcclusion.Stage, SdfMeshCull.WriteGpu and
-// SdfMeshDetail.WriteGpu. Draw metadata is the four rows at SdfMeshRecord.SelectionWord, written once per changed draw.
-// The box itself is read through frame/sdf-mesh-box.hlsli, which the glass raster shares.
+// SdfMeshDetail.WriteGpu. Draw metadata is the record's selection flags and its look entry's words. The box itself is
+// read through frame/sdf-mesh-box.hlsli, which the glass raster shares.
 #include "sdf-mesh-box.hlsli"
 // A cluster's world box (SdfMeshClusters): its object-space box in the draw's cluster table through the pose and carry
 // the draw's vertices go through, as sdfSelectionBox places a slot-frame box, so it holds every vertex of the cluster's
@@ -63,16 +63,15 @@ float sdfSelectionViewPixels(float4 detail, float far, float depth) {
     float corner = max(detail.w, 1.0);
     return (detail.z / corner) * clamp(far / depth, 1.0, corner);
 }
-// Whether a draw's detail band keeps it in this pass (SdfMeshBand, SDF_MESH_BAND_WORD): a draw with no band always, a
-// group's floor where its cell projects to at most half a display pixel over the nearest point of the band's sphere (a
-// view) or to at most half a texel (a cascade), and the group's finer tier everywhere else. Both tiers of a placement
-// carry the same sphere and pixel and decide here from those words and the draw's pose alone, so exactly one of them
-// draws; a finer tier yields only while every record of its floor stands (SDF_MESH_ABSENT_FLAG), so a floor still
-// landing never leaves a hole. A pass that takes every mesh's own triangles (detail kinds 0 and 3) and an unboxed draw
-// keep the finer tier. draws is the pass's staged draw count.
-bool sdfSelectionBandKeeps(uint record, bool unboxed, uint draws) {
-    uint bandWord = record + SDF_MESH_BAND_WORD;
-    float pixel = asfloat(sdfMeshRecordWord(bandWord + 4u));
+// Whether a draw's detail band keeps it in this pass (SdfMeshBand, SDF_MESH_ENTRY_BAND_WORD): a draw with no band always,
+// a group's floor where its cell projects to at most half a display pixel over the nearest point of the band's sphere
+// (a view) or to at most half a texel (a cascade), and the group's finer tier everywhere else. Both tiers of a placement
+// read the same look's entries, whose sphere and pixel they share, and decide here from those words and the draw's pose
+// alone, so exactly one of them draws; a finer tier yields only while every entry of its look's floor shows its mesh
+// (SDF_MESH_ENTRY_SHOWS_FLAG), so a floor still landing never leaves a hole. A pass that takes every mesh's own triangles
+// (detail kinds 0 and 3) and an unboxed draw keep the finer tier.
+bool sdfSelectionBandKeeps(uint record, bool unboxed) {
+    float pixel = asfloat(sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD + 4u));
     if (pixel == 0.0) { return true; }
     bool floorDraw = pixel < 0.0;
     float4 detail = asfloat(sdfMeshOcclusionCandidates[1]);
@@ -85,8 +84,9 @@ bool sdfSelectionBandKeeps(uint record, bool unboxed, uint draws) {
         if (detail.x == 2.0) {
             floorStands = size <= detail.w;
         } else {
-            float3 center = asfloat(uint3(sdfMeshRecordWord(bandWord), sdfMeshRecordWord(bandWord + 1u), sdfMeshRecordWord(bandWord + 2u)));
-            float radius = asfloat(sdfMeshRecordWord(bandWord + 3u)) * stretch;
+            float3 center = asfloat(uint3(sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD), sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD + 1u),
+                sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD + 2u)));
+            float radius = asfloat(sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD + 3u)) * stretch;
             float3 world = sdfMeshCarryPoint(record, mul(center, pose.basis) + pose.origin);
             float4 eye = asfloat(sdfMeshOcclusionCandidates[2]);
             float3 forward = asfloat(sdfMeshOcclusionCandidates[3]).xyz;
@@ -96,21 +96,23 @@ bool sdfSelectionBandKeeps(uint record, bool unboxed, uint draws) {
     }
     if (floorDraw) { return floorStands; }
     if (!floorStands) { return true; }
-    uint first = sdfMeshRecordWord(bandWord + 5u);
-    uint count = sdfMeshRecordWord(bandWord + 6u);
-    if (count == 0u || first >= draws || count > draws - first) { return true; }
+    uint first = sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD + 5u);
+    uint count = sdfMeshLookWord(record, SDF_MESH_ENTRY_BAND_WORD + 6u);
+    uint entries = sdfMeshEntryCount();
+    // Bounded by the entry table: a floor that names entries past it keeps the fine tier.
+    if ((count == 0u) || (first >= entries) || (count > (entries - first))) { return true; }
     [loop]
-    for (uint row = 0u; row < count; row++) {
-        if ((sdfSelectionRow(sdfMeshRecord(first + row), 0u).w & SDF_MESH_ABSENT_FLAG) != 0u) { return true; }
+    for (uint entry = 0u; entry < count; entry++) {
+        if ((sdfMeshEntryWord(first + entry, SDF_MESH_ENTRY_FLAGS_WORD) & SDF_MESH_ENTRY_SHOWS_FLAG) == 0u) { return true; }
     }
     return false;
 }
-// The level a draw takes from its world box (sdfSelectionBox), its stretch, its staged generation and its level count.
+// The level a draw takes from its world box (sdfSelectionBox), its stretch, its surface generation and its level count.
 uint sdfSelectionLevel(uint record, uint4 previous, bool unboxed, float3 center, float3 x, float3 y, float3 z, float stretch, uint generation, uint count) {
     float4 detail = asfloat(sdfMeshOcclusionCandidates[1]);
     if (unboxed || count == 0u || detail.x == 0.0) { return 0u; }
     if (detail.x == 3.0) { return min((uint)detail.y, count); }
-    uint table = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD);
+    uint table = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD);
     float scale = stretch;
     uint chosen = 0u;
     if (detail.x == 2.0) {
@@ -135,6 +137,6 @@ uint sdfSelectionLevel(uint record, uint4 previous, bool unboxed, float3 center,
     return chosen;
 }
 uint sdfSelectionVertices(uint record, uint level) {
-    uint table = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD);
+    uint table = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD);
     return sdfMeshWord(table + 3u * level + 1u);
 }

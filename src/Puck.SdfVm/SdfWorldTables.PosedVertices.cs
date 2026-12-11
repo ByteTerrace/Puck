@@ -91,20 +91,22 @@ public sealed partial class SdfWorldTables {
     private static ulong PosedBytes(int sets, uint vertices) =>
         (((ulong)Math.Max(val1: 1L, val2: ((long)sets) * vertices)) * (SdfMeshPosed.VertexWords * sizeof(uint)));
 
-    // Whether a staged record is posed: live (not absent), and skinning or displacing its mesh, the two deformations the
-    // pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples (sdfMeshBendOf).
-    private static bool Live(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.SelectionWord + 3] & SdfMeshRecord.AbsentFlag) == 0u);
-    private static bool Deformed(ReadOnlySpan<uint> record) =>
-        (((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.SkinFlag) != 0u) || (record[SdfMeshRecord.DisplacementWord] != SdfFrameSampled.None));
+    // Whether a staged draw is posed: live (its entry shows its mesh), and skinning or displacing its mesh, the two
+    // deformations the pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples
+    // (sdfMeshBendOf).
+    private static bool Deformed(in SdfMeshDraw draw, ReadOnlySpan<uint> record) =>
+        ((draw.Mesh is { Members.IsEmpty: false }) || (record[SdfMeshRecord.DisplacementWord] != SdfFrameSampled.None));
     private static bool Bent(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.BendFlag) != 0u);
 
-    // Notes a staged row's record: a row that starts or stops being posed, or whose mesh's vertex count changed, owes the
-    // layout again, and a posed row whose record words changed moves the revision the pose stamp folds for the records
-    // (a record no posed draw owns, a body's matrix, leaves the posed vertices standing).
-    private void NotePosedRow(int row, ReadOnlySpan<uint> record, in SdfMeshDraw draw, bool recordChanged) {
+    // Notes a staged row's record or look: a row that starts or stops being posed, or whose mesh's vertex count changed,
+    // owes the layout again, and a posed row whose record or entry words changed moves the revision the pose stamp folds
+    // for the records (a record no posed draw owns, a body's matrix, leaves the posed vertices standing). `draw` is the row
+    // resolved through its entry, and `live` whether that entry shows its mesh.
+    private void NotePosedRow(int row, ReadOnlySpan<uint> record, in SdfMeshDraw draw, bool live, bool recordChanged) {
         var mesh = draw.Mesh;
-        var live = ((mesh is not null) && Live(record: record));
-        var deformed = (live && Deformed(record: record));
+
+        live &= (mesh is not null);
+        var deformed = (live && Deformed(draw: in draw, record: record));
         var bent = (live && !deformed && Bent(record: record));
         var held = m_posedRows.TryGetValue(key: row, value: out var before);
 
@@ -390,7 +392,7 @@ public sealed partial class SdfWorldTables {
 
         foreach (var (row, posed) in m_posedRows) {
             if (posed.Bent) { bent++; continue; }
-            if ((row < m_stagedDraws.Length) && (m_stagedDraws[row].Mesh is { Members.IsEmpty: false })) { skinned++; skinnedVertices += posed.Vertices; }
+            if ((row < m_stagedCount) && (StagedDraw(row: row).Mesh is { Members.IsEmpty: false })) { skinned++; skinnedVertices += posed.Vertices; }
             else if (posed.SlotCount > 0) { ridden++; riddenVertices += posed.Vertices; }
             else { displaced++; displacedVertices += posed.Vertices; }
         }

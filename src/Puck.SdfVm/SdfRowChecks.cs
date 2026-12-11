@@ -78,6 +78,12 @@ public static class SdfRowChecks {
     public static WorkKind Clips { get; } = Declare(name: "region.clips");
     /// <summary>Counts the mesh region plans whose limit a refused growth held to the bytes the region holds.</summary>
     public static WorkKind RefusalHolds { get; } = Declare(name: "region.refusal-holds");
+    /// <summary>Counts look entries compared with an independent rebuild: a dress's entries against the look the bake
+    /// shows for their group, and a staging's entry words against a pure packing of the entry's look.</summary>
+    public static WorkKind Entries { get; } = Declare(name: "entries.compared");
+    /// <summary>Counts entries that differ from their rebuild, in their look, their words, their state (empty against
+    /// absent) or their generation's transitions.</summary>
+    public static WorkKind EntryMismatch { get; } = Declare(name: "entries.mismatched");
     /// <summary>Counts whole-table cursor answers, including a new table's first answer.</summary>
     public static WorkKind TablesWhole { get; } = Declare(name: "cursor.tables.whole");
     /// <summary>Counts deliberately uncommitted table-consumer windows.</summary>

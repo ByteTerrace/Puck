@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/9c920e7d41a8ad32f181f22057ddf030c0b56ae9df497fb248ddc6f97b66be45). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/9c0913406e53d730c3210f5e0aee35f9da18d885d712ea1a7638fa0368ea0bd2). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -187,6 +187,7 @@ struct SdfMeshPass {
 [[vk::binding(21, 3)]] StructuredBuffer<float4> sdfPreviousDynamicTransforms : register(t21, space3);
 [[vk::binding(22, 3)]] StructuredBuffer<uint> sdfPreviousMeshTransforms : register(t22, space3);
 [[vk::binding(23, 3)]] RWStructuredBuffer<uint> sdfMeshDrawStillRW : register(u23, space3);
+[[vk::binding(24, 3)]] StructuredBuffer<uint> sdfMeshEntries : register(t24, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfMeshPushedIndex {

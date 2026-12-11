@@ -123,8 +123,13 @@ public sealed class SdfHeightField : SdfDisplacement {
     /// <inheritdoc/>
     /// <remarks>Only the heights move: the box spans <see cref="DrawnLow"/> to <see cref="DrawnHigh"/> along Y beside the
     /// reference mesh's own.</remarks>
-    public override (Vector3 Low, Vector3 High) Bound(Vector3 low, Vector3 high) =>
-        ((low with { Y = MathF.Min(x: low.Y, y: DrawnLow) }), (high with { Y = MathF.Max(x: high.Y, y: DrawnHigh) }));
+    public override SdfDisplacementGrowth Growth {
+        get {
+            var none = SdfDisplacementGrowth.None;
+
+            return (none with { JoinLow = (none.JoinLow with { Y = DrawnLow }), JoinHigh = (none.JoinHigh with { Y = DrawnHigh }) });
+        }
+    }
 
     /// <summary>Publishes new heights: a new <see cref="Heights"/> snapshot when any height moved, and a new
     /// <see cref="Reference"/> snapshot only when a column was raised from nothing or lowered to nothing.</summary>

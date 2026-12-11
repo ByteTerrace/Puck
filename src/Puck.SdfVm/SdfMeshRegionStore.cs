@@ -58,7 +58,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private readonly GpuRegion m_region;
     private readonly GpuRetirementQueue<IDisposable> m_retired = new();
     private readonly List<SdfWorldTables> m_clients = [];
-    // Each named mesh's residencies, with how many rows of each name it.
+    // Each named mesh's residencies, with how many look entries of each name it.
     private readonly Dictionary<SdfMesh, Use> m_uses = new(comparer: ReferenceEqualityComparer.Instance);
     // Each placed mesh's words in the region, as a draw record names them: the arena's placements, kept beside them.
     private readonly Dictionary<SdfMesh, SdfMeshRegionMesh> m_placements = new(comparer: ReferenceEqualityComparer.Instance);
@@ -101,14 +101,15 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         public long PlacementVersion;
     }
 
-    // One named mesh's residencies, each with how many of its rows name the mesh, the priority it last measured for it
-    // from its own rows (SdfWorldTables.MeasureLanding) with the first row at it, and the measure epoch it was measured
-    // in (zero before its first measure). A residency's rows and draws are its own, packed on whichever thread packs it,
-    // so only that residency's staging measures them (MeasureUse), and the store ranks a mesh by what each residency
-    // last told it. A mesh few residencies name is the rule, so the lists stay arrays walked in order.
+    // One named mesh's residencies, each with how many of its look entries name the mesh, the priority it last measured
+    // for it from the rows naming those entries (SdfWorldTables.MeasureLanding) with the first row at it, and the measure
+    // epoch it was measured in (zero before its first measure). A residency's entries, rows and draws are its own, packed
+    // on whichever thread packs it, so only that residency's staging measures them (MeasureUse), and the store ranks a
+    // mesh by what each residency last told it. A mesh few residencies name is the rule, so the lists stay arrays walked
+    // in order.
     private sealed class Use {
         public SdfWorldTables[] Clients = new SdfWorldTables[2];
-        public int[] Rows = new int[2];
+        public int[] Names = new int[2];
         public float[] Priority = new float[2];
         public int[] First = new int[2];
         public long[] Measured = new long[2];
@@ -236,7 +237,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             foreach (var mesh in m_scratch) {
                 var use = m_uses[mesh];
 
-                for (var rows = use.Rows[use.IndexOf(client: client)]; (rows > 0); rows--) { UnnameOne(client: client, mesh: mesh); }
+                for (var names = use.Names[use.IndexOf(client: client)]; (names > 0); names--) { UnnameOne(client: client, mesh: mesh); }
             }
             m_scratch.Clear();
             _ = m_unmeasured.RemoveAll(match: entry => ReferenceEquals(objA: entry.Client, objB: client));
@@ -253,13 +254,13 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         if (Interlocked.Exchange(location1: ref m_trimRequested, value: 1) == 0) { MemoryAccount.Shared.DeferTrim(); }
     }
 
-    /// <summary>Names a mesh for one more draw row of a residency.</summary>
+    /// <summary>Names a mesh for one more look entry of a residency.</summary>
     /// <param name="client">The residency's tables.</param>
     /// <param name="mesh">The mesh, a chunk of a chunked mesh being a mesh of its own.</param>
     internal void Name(SdfWorldTables client, SdfMesh mesh) {
         lock (m_gate) {
             NameOne(client: client, mesh: mesh);
-            // A mesh renumbered from another draws that mesh's geometry, so a row naming it names both.
+            // A mesh renumbered from another draws that mesh's geometry, so an entry naming it names both.
             if (mesh.GeometrySource is { } source) { NameOne(client: client, mesh: source); }
         }
     }
@@ -287,13 +288,13 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 // together are the bytes the names hold.
                 for (var other = 0; (other < use.Count); other++) { use.Clients[other].AttributeNamedWords(delta: ((((double)words) / (use.Count + 1)) - (((double)words) / use.Count))); }
                 if (use.Count == use.Clients.Length) {
-                    Array.Resize(array: ref use.Clients, newSize: (2 * use.Count)); Array.Resize(array: ref use.Rows, newSize: (2 * use.Count));
+                    Array.Resize(array: ref use.Clients, newSize: (2 * use.Count)); Array.Resize(array: ref use.Names, newSize: (2 * use.Count));
                     Array.Resize(array: ref use.Priority, newSize: (2 * use.Count)); Array.Resize(array: ref use.First, newSize: (2 * use.Count));
                     Array.Resize(array: ref use.Measured, newSize: (2 * use.Count));
                 }
                 index = use.Count++;
                 use.Clients[index] = client;
-                use.Rows[index] = 0;
+                use.Names[index] = 0;
                 use.Priority[index] = float.NegativeInfinity;
                 use.First[index] = -1;
                 use.Measured[index] = 0L;
@@ -302,12 +303,12 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 client.AttributeNamedWords(delta: (((double)words) / use.Count));
                 if (m_landingRanks.ContainsKey(key: mesh)) { client.AddOwedWords(delta: words); }
             }
-            use.Rows[index]++;
+            use.Names[index]++;
             m_arena.Name(mesh: mesh);
             m_landingTouched.Add(item: mesh);
         }
     }
-    /// <summary>Lets go of one draw row's name of a mesh.</summary>
+    /// <summary>Lets go of one look entry's name of a mesh.</summary>
     /// <param name="client">The residency's tables.</param>
     /// <param name="mesh">The mesh.</param>
     internal void Unname(SdfWorldTables client, SdfMesh mesh) {
@@ -323,7 +324,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
 
             m_arena.Unname(mesh: mesh);
             m_landingTouched.Add(item: mesh);
-            if (--use.Rows[index] > 0) { return; }
+            if (--use.Names[index] > 0) { return; }
 
             var words = SdfMeshRegion.PlacedWordsOf(mesh: mesh);
 
@@ -331,7 +332,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (m_landingRanks.ContainsKey(key: mesh)) { client.AddOwedWords(delta: -words); }
             use.Count--;
             use.Clients[index] = use.Clients[use.Count];
-            use.Rows[index] = use.Rows[use.Count];
+            use.Names[index] = use.Names[use.Count];
             use.Priority[index] = use.Priority[use.Count];
             use.First[index] = use.First[use.Count];
             use.Measured[index] = use.Measured[use.Count];
@@ -502,7 +503,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
 
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Changed) { m_version++; }
-        ForgetArenaMeshes(planner: planner);
+        ForgetArenaMeshes(except: null);
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         // A fit waits for the copies of moved meshes, which read words past the arena's end until they run. An arena the
         // plan emptied fits too, to the least region, so a region whose meshes all left gives its buffer back. A
@@ -537,7 +538,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         }
         foreach (var mesh in m_arena.Moved) {
             MoveMesh(mesh: mesh, stood: m_standing.Contains(item: mesh));
-            Notify(mesh: mesh, moved: true);
+            Notify(mesh: mesh);
         }
         if (m_arena.Moved.Count > 0) { m_moveWitnesses.Clear(); }
         m_standing.Clear();
@@ -565,16 +566,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
 
         return new SdfMeshRegionMesh(IndexCount: mesh.IndexCount, IndexWord: indexWord, MaterialWord: materialWord, VertexWord: vertexWord, SkinWord: skinWord);
     }
-    // Tells residencies whose rows name a mesh, or a mesh renumbered from it, that its address or standing changed.
-    private void Notify(SdfMesh mesh, SdfWorldTables? except = null, bool moved = false) {
-        NotifyOne(except: except, mesh: mesh, moved: moved);
+    // Tells residencies whose entries name a mesh, or a mesh renumbered from it, that its address or standing changed.
+    private void Notify(SdfMesh mesh, SdfWorldTables? except = null) {
+        NotifyOne(except: except, mesh: mesh);
         if (!m_variants.TryGetValue(key: mesh, value: out var variants)) { return; }
-        foreach (var variant in variants) { NotifyOne(except: except, mesh: variant, moved: moved); }
+        foreach (var variant in variants) { NotifyOne(except: except, mesh: variant); }
     }
-    private void NotifyOne(SdfMesh mesh, SdfWorldTables? except, bool moved) {
+    private void NotifyOne(SdfMesh mesh, SdfWorldTables? except) {
         if (!m_uses.TryGetValue(key: mesh, value: out var use)) { return; }
         for (var index = 0; (index < use.Count); index++) {
-            if (!ReferenceEquals(objA: use.Clients[index], objB: except)) { use.Clients[index].NoteStoreChange(mesh: mesh, moved: moved); }
+            if (!ReferenceEquals(objA: use.Clients[index], objB: except)) { use.Clients[index].NoteStoreChange(mesh: mesh); }
         }
     }
     // Brings a mesh's placement, and those of the meshes renumbered from it, to the arena's: a mesh that owns its
@@ -597,10 +598,12 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     // Whether a mesh's own words stand at its place.
     private bool StandsOne(SdfMesh mesh) => (m_arena.Placements.ContainsKey(key: mesh) && !m_owed.Contains(mesh: mesh) && m_pages.TryGetValue(key: mesh, value: out var pages) && pages.IsCurrent);
     // The arena took these meshes' placements back: their words are free for the next mesh they hold, so they owe none,
-    // their landing starts again should a plan place them later, and a residency whose rows read one stages them absent.
-    // Every forgetting (a plan's, a cap's, a trim's, a clip's) owes the region a fit at the next plan, since that plan
-    // starts the arena's lists afresh and would not see what left before it.
-    private void ForgetArenaMeshes(SdfWorldTables? planner) {
+    // their landing starts again should a plan place them later, and a residency whose entries name one stages them
+    // absent: the planning residency too, whose staging appends the entries the store changed after its plan. Only a
+    // committed exchange spares its client (`except`), whose next published entries replace the ones naming what it
+    // released. Every forgetting (a plan's, a cap's, a trim's, a clip's) owes the region a fit at the next plan, since that
+    // plan starts the arena's lists afresh and would not see what left before it.
+    private void ForgetArenaMeshes(SdfWorldTables? except) {
         m_fitOwed |= (m_arena.Forgotten.Count > 0);
         foreach (var mesh in m_arena.Forgotten) {
             if (m_arena.Placements.ContainsKey(key: mesh)) { continue; }
@@ -611,7 +614,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
 
             _ = m_owed.Remove(mesh: mesh);
             Recompose(mesh: mesh);
-            if (stood) { Notify(mesh: mesh, except: planner); }
+            if (stood) { Notify(mesh: mesh, except: except); }
         }
     }
     // Mapping changes invalidate publication even when no name changed. Re-owe only the affected meshes, which land
@@ -866,7 +869,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private bool ForgetUnused() {
         if (!m_arena.TrimUnused()) { return false; }
         m_version++;
-        ForgetArenaMeshes(planner: null);
+        ForgetArenaMeshes(except: null);
         return true;
     }
 
@@ -878,7 +881,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (m_disposed) { return; }
             m_arena.ForceLimit(bytes: bytes);
             m_version++;
-            ForgetArenaMeshes(planner: null);
+            ForgetArenaMeshes(except: null);
             Plan(planner: null);
         }
     }

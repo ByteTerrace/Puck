@@ -268,65 +268,45 @@ public sealed partial class SdfWorldTables {
             sourceAccessMask: (compute ? GpuAccess.ShaderWrite : GpuAccess.CopyWrite), sourceStageMask: (compute ? GpuStage.ComputeShader : GpuStage.Transfer),
             destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
     }
-    // Observes and packs one record through the same door for full and incremental staging. A posed row (the caller saw
-    // the same roster and occupancy, and a draw that differs from the staged one in its matrix alone) whose record
-    // stood live, whose mesh still stands at the same placement and whose transforms were not reseated takes StagePose.
-    private ulong StageMeshDraw(int index, in SdfMeshDraw draw, Span<uint> record, ref StagingTally tally, bool posed) {
-        var absent = ((draw.Mesh is null) || !MeshStands(mesh: draw.Mesh));
-        var wasAbsent = m_absentRows.Contains(item: index);
+    // Observes and packs one record through the same door for full and incremental staging. A record holds what its copy
+    // alone decides and names its look entry, so whether that entry's mesh stands changes no record: the entry is staged
+    // absent or live (StageChangedEntries), and a record is written whole once and incrementally after. A posed row (the
+    // caller saw the same roster and occupancy, and a draw that differs from the staged one in its matrix alone) whose
+    // transforms were not reseated takes StagePose. `draw` is the row resolved through its entry, which says whether its
+    // look is static or skinned; `record` is the row without its look, whose material word the record holds.
+    private ulong StageMeshDraw(int index, in SdfMeshDraw draw, in SdfMeshDraw record, int entry, Span<uint> words, ref StagingTally tally, bool posed) {
+        if (entry < 0) {
+            // A row naming no entry draws nothing.
+            Span<uint> cleared = stackalloc uint[SdfMeshRecord.DrawWords];
+            var held = 0UL;
 
-        posed = (posed && !absent && !wasAbsent && !MeshMoved(mesh: draw.Mesh!) &&
-            !MeshTransformWasReseated(draw: in draw));
-        if (posed) {
-            return StagePose(draw: in draw, index: index, record: record, tally: ref tally);
-        }
-        Span<uint> before = stackalloc uint[SdfMeshRecord.DrawWords];
-
-        if ((absent || wasAbsent)) { record.CopyTo(destination: before); }
-        var observation = default(SdfMeshObservation);
-        var packedWords = SdfMeshRecord.DrawWords;
-        var changedWords = 0UL;
-
-        if (absent) {
+            words.CopyTo(destination: cleared);
             m_meshHistory.Retire(index: index);
-            SdfMeshRegion.WriteAbsent(record: record);
-            if (draw.Mesh is not null) { _ = m_absentRows.Add(item: index); } else { _ = m_absentRows.Remove(item: index); }
-            if ((draw.Mesh is not null) && m_meshStore.Refuses(mesh: draw.Mesh)) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.RefusedAbsent); }
-        } else {
-            var reseat = MeshTransformWasReseated(draw: in draw);
-
-            if (reseat) { _ = m_namedRowCuts.Add(item: index); }
-            observation = m_meshHistory.Observe(draw: in draw, index: index, reseat: reseat, occupancy: m_currentDrawRows.Occupancy(row: index), table: m_currentDrawRows.Rows);
-            if (observation.PoseCut) { ReseatRiddenSlot(draw: in draw); }
-            _ = m_absentRows.Remove(item: index);
-            if (!wasAbsent) {
-                // Both ordinary edits and landing use the store's current placement, never an absent record's zeros.
-                _ = m_meshStore.TryPlacement(mesh: draw.Mesh!, placement: out var placement);
-                var work = SdfMeshRegion.WriteDrawIncremental(draw: in draw, previous: in m_stagedDraws[index],
-                    placement: placement, generation: observation.Generation, record: record);
-
-                packedWords = work.PackedWords;
-                changedWords = work.ChangedWords;
-                if (work.SelectionComputed) { tally.Selections++; }
-            } else {
-                _ = m_meshStore.TryPlacement(mesh: draw.Mesh!, placement: out var placed);
-                SdfMeshRegion.WriteDraw(draw: in draw, placement: placed, generation: observation.Generation, record: record);
-                tally.Selections++;
-            }
+            SdfMeshRegion.WriteAbsent(record: words);
+            for (var word = 0; (word < SdfMeshRecord.DrawWords); word++) { if (words[word] != cleared[word]) { held |= (1UL << word); } }
+            m_meshRevision++;
+            tally.Records++;
+            return held;
         }
-        if ((absent || wasAbsent)) {
-            for (var word = 0; (word < record.Length); word++) { if (record[word] != before[word]) { changedWords |= (1UL << word); } }
+        posed = (posed && !MeshTransformWasReseated(draw: in draw));
+        if (posed) {
+            return StagePose(draw: in draw, index: index, record: words, tally: ref tally);
         }
-        if (!absent && draw.Glass) { _ = m_glassIndices.Add(item: index); } else { _ = m_glassIndices.Remove(item: index); }
-        m_glassDrawCount = ((uint)m_glassIndices.Count);
+        var reseat = MeshTransformWasReseated(draw: in draw);
+
+        if (reseat) { _ = m_namedRowCuts.Add(item: index); }
+        var observation = m_meshHistory.Observe(draw: in record, index: index, reseat: reseat, occupancy: m_currentDrawRows.Occupancy(row: index), table: m_currentDrawRows.Rows);
+
+        if (observation.PoseCut) { ReseatRiddenSlot(draw: in draw); }
+        var work = SdfMeshRegion.WriteRecordIncremental(draw: in record, entry: entry, generation: observation.Generation, mesh: draw.Mesh, record: words);
+        var changedWords = work.ChangedWords;
+
         m_meshRevision++;
         tally.Records++;
-        if (wasAbsent && !absent) { tally.Landings++; } else if (!ReferenceEquals(objA: draw.Mesh, objB: m_stagedDraws[index].Mesh)) { tally.HandOvers++; }
-        tally.RecordBytes += (packedWords * sizeof(uint));
-        if (absent) { return changedWords; }
+        if ((m_stagedDraws[index].Entry != record.Entry) || !ReferenceEquals(objA: m_stagedDraws[index].Identity, objB: record.Identity)) { tally.HandOvers++; }
+        tally.RecordBytes += (work.PackedWords * sizeof(uint));
         if (observation.Seed) {
             m_seededMeshDraws.Add(length: 1, start: index);
-            if (wasAbsent) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.ReturnedLive); }
             return changedWords;
         }
         if ((changedWords & ((1UL << SdfMeshRecord.PoseWords) - 1)) != 0) {
@@ -344,15 +324,14 @@ public sealed partial class SdfWorldTables {
         if ((draw.FrameSlot is { } slot) && (slot >= 0) && (slot < m_packedTransformCount)) { m_reseatedTransforms.Add(length: 1, start: slot); }
     }
 
-    // Packs a posed row: only its matrix moved, so its record's placement words, glass membership and live state stand,
-    // and its history cell's observation would neither seed nor move its generation (SdfMeshHistory.Observe keys on
-    // none of the matrix), so the row is neither observed nor looked up again. Only the pose words are written
-    // (SdfMeshRegion.WriteDrawPose), leaving the record as the full incremental packing would. A draw riding its slot
-    // never comes here: its pose moving changes no record (SdfMeshDrawDifference.Slot).
+    // Packs a posed row: only its matrix moved, so its record's other words stand, and its history cell's observation
+    // would neither seed nor move its generation (SdfMeshHistory.Observe keys on none of the matrix), so the row is neither
+    // observed nor looked up again. Only the pose words and the winding are written (SdfMeshRegion.WriteRecordPose),
+    // leaving the record as the full incremental packing would. A draw riding its slot never comes here: its pose moving
+    // changes no record (SdfMeshDrawDifference.Slot).
     private ulong StagePose(int index, in SdfMeshDraw draw, Span<uint> record, ref StagingTally tally) {
-        var work = SdfMeshRegion.WriteDrawPose(draw: in draw, previous: in m_stagedDraws[index], record: record);
+        var work = SdfMeshRegion.WriteRecordPose(draw: in draw, record: record);
 
-        if (work.SelectionComputed) { tally.Selections++; }
         m_meshRevision++;
         tally.Records++;
         tally.Posed++;
@@ -367,13 +346,11 @@ public sealed partial class SdfWorldTables {
     // The staging work of one pass over draw records, counted locally and published once: an interlocked count per
     // record and kind was a measurable share of staging thousands of records a frame. One staging packs through one
     // tally, so its records reach RecordsPacked and their causes together: under the staging's one cause, or, when it
-    // took the draw journal (Cause null), split between a hand-over (a record naming another mesh than it last staged)
-    // and a pose.
+    // took the draw journal (Cause null), split between a hand-over (a record naming another entry or identity than it
+    // last staged) and a pose. A landing restages entries and no record, so no record counts under it.
     private struct StagingTally(SdfMeshStagingCause? cause) {
-        public long Selections;
         public long Records;
         public long HandOvers;
-        public long Landings;
         public long RecordBytes;
         public long Matrices;
         public long Posed;
@@ -386,10 +363,8 @@ public sealed partial class SdfWorldTables {
                 causes[((int)single)] = Records;
             } else {
                 causes[((int)SdfMeshStagingCause.HandOver)] = HandOvers;
-                causes[((int)SdfMeshStagingCause.Landing)] = Landings;
-                causes[((int)SdfMeshStagingCause.Pose)] = ((Records - HandOvers) - Landings);
+                causes[((int)SdfMeshStagingCause.Pose)] = (Records - HandOvers);
             }
-            work.Add(kind: SdfMeshHistory.SelectionBoxesComputed, amount: Selections);
             work.Add(kind: SdfMeshHistory.RecordsPacked, amount: Records);
             work.Add(kind: SdfMeshHistory.RecordsPosed, amount: Posed);
             SdfMeshHistory.PublishCauses(records: causes);

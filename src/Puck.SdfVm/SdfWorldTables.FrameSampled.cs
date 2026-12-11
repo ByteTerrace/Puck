@@ -416,7 +416,7 @@ public sealed partial class SdfWorldTables {
         Array.Clear(array: m_formBandRowCounts, index: 0, length: count);
         for (var pass = 0; (pass < 2); pass++) {
             for (var row = 0; (row < m_stagedCount); row++) {
-                ref readonly var draw = ref m_stagedDraws[row];
+                var draw = StagedDraw(row: row);
 
                 if ((draw.Mesh is null) || (draw.Band.IsFloor != (pass == 1))) { continue; }
 
@@ -465,7 +465,7 @@ public sealed partial class SdfWorldTables {
     // static displaced row as moved where it stands (conceals), which owes the world's shadows its rectangle at every entry.
     private void NoteDisplacedRows() {
         for (var row = 0; (row < m_stagedCount); row++) {
-            ref readonly var draw = ref m_stagedDraws[row];
+            var draw = StagedDraw(row: row);
 
             if ((draw.Displacement is null) || (MotionSlotOf(in draw) >= 0)) { continue; }
             var live = RowSelection(row: row, box: out var box, glass: out var glass);

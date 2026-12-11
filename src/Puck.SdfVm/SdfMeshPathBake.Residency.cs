@@ -679,12 +679,12 @@ public sealed partial class SdfMeshPathBake {
                     group.Shown is not { } previous || group.Mesh is not { } next ||
                     PlacementOf(tables, next) != AheadState.Refused) { continue; }
 
-                var rows = dresser.RowsFor(group, previous);
-                if (rows.Count == 0) { continue; }
+                var entries = dresser.EntriesFor(group, previous);
+                if (entries.Count == 0) { continue; }
                 var givesFloor = ReferenceEquals(group.KeptFloor, previous) &&
                     !m_groups.Any(other => !ReferenceEquals(other, group) && other.Listed && !other.Retired &&
                         ReferenceEquals(other.KeptFloor, previous));
-                m_exchangeReleases.Add(new(previous, rows, givesFloor));
+                m_exchangeReleases.Add(new(previous, entries, givesFloor));
                 m_exchangeSuccessors.Add(next);
                 if (!TryExchange(tables, group, next)) { continue; }
                 if (givesFloor) { group.ReleaseKeptFloor(); }
