@@ -178,9 +178,11 @@
 #define SDF_REFLECTION_COLOR_LEVELS         5u
 #define SDF_EDGE_REACH                      4u
 #define SDF_VIEWS_PROBE_RATE                4u
-#define SDF_VIEWS_PROBE_WORDS               73u
+#define SDF_VIEWS_PROBE_WORDS               75u
 #define SDF_VIEWS_PROBE_RECORD_WORDS        29u
 #define SDF_VIEWS_PROBE_POOL_WORDS          28u
+#define SDF_VIEWS_PROBE_MISS_WORDS          2u
+#define SDF_VIEWS_PROBE_GATHER_GROUPS       256u
 #define SDF_VIEWS_PROBE_SLOT_WORDS          28u
 #define SDF_VIEWS_PROBE_HISTORY_WORDS       17u
 #define SDF_VISIBILITY_RECORD_WORDS         8u

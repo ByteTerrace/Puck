@@ -462,6 +462,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_VIEWS_PROBE_WORDS", value: SdfWorldPackage.ViewsProbeWords);
         declarations.Count(name: "SDF_VIEWS_PROBE_RECORD_WORDS", value: SdfWorldPackage.ViewsProbeRecordWords);
         declarations.Count(name: "SDF_VIEWS_PROBE_POOL_WORDS", value: SdfWorldPackage.ViewsProbePoolWords);
+        declarations.Count(name: "SDF_VIEWS_PROBE_MISS_WORDS", value: SdfWorldPackage.ViewsProbeMissWords);
+        declarations.Count(name: "SDF_VIEWS_PROBE_GATHER_GROUPS", value: SdfWorldPackage.ViewsProbeGatherGroups);
         declarations.Count(name: "SDF_VIEWS_PROBE_SLOT_WORDS", value: SdfWorldPackage.ViewsProbeSlotWords);
         declarations.Count(name: "SDF_VIEWS_PROBE_HISTORY_WORDS", value: SdfWorldPackage.ViewsProbeHistoryWords);
         declarations.Count(name: "SDF_VISIBILITY_RECORD_WORDS", value: (SdfWorldPackage.VisibilityRecordByteLength / sizeof(uint)));

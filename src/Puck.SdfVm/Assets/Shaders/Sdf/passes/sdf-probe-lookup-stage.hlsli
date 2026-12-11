@@ -1,18 +1,19 @@
 // The probe lookup pass (SdfWorldPackage.Parts.ViewsProbes): one invocation a cell of SDF_VIEWS_PROBE_RATE by
 // SDF_VIEWS_PROBE_RATE pixels of the render extent, in 8x8 groups. Each cell's representative is its first pixel, from
 // the cell's centre outward, whose hit shades with the volume (sdfViewsProbesWanted); a group finds its own cells' and
-// those of the ring of cells about it, each the same function of the visibility records whichever group asks. Each
-// invocation then writes its cell's pixels' mixes (sdf-views-probes.hlsli): a pixel's shares of the representatives of
-// the four cells about it, each cell's bilinear share weighed by how nearly the pixel lies on the representative's
-// surface (sdfProbeBlend), or, for a pixel none of them serves, one of the cell's extras, a gather of its own that the
-// cell's later unserved pixels compatible with it share.
-// The group then runs every gather its cells asked for as one list, a gather a lane: the view first reuses its
-// preceding render's gather where one stands for the receiver (sdf-probe-history.hlsli), and the gathers no entry
-// serves run as a second list, so a cell of foliage with four gathers costs the group four lanes rather than one lane
-// four gathers while its neighbours wait. Either way a job's gather lands in group memory, and one last list resolves
-// every job's into a slot, a job a lane: the representative's in its cell's record and every extra's in the pool, which
-// views reads in place of gathering. The kernel therefore holds the resolve once, and a lane that reused a gather
-// resolves beside one that gathered. Each representative's gather is written into the history for the next render.
+// those of the ring of cells about it, each the same function of the visibility records whichever group asks. The group
+// then writes its pixels' mixes (sdf-views-probes.hlsli), a lane a pixel along rows of the records: a pixel's shares of
+// the representatives of the four cells about it, each cell's bilinear share weighed by how nearly the pixel lies on the
+// representative's surface (sdfProbeBlend). A pixel none of them serves is left to its cell's lane, which takes such
+// pixels in the order of their places: each joins one of the cell's extras, a gather of its own that the cell's later
+// unserved pixels compatible with it share.
+// The group then takes every job its cells asked for (a representative's gather and each extra's), a job a lane: where
+// the view's preceding render kept a gather that stands for the receiver (sdf-probe-history.hlsli) the lane resolves it
+// into its slot at once, the representative's in its cell's record and every extra's in the pool, which views reads in
+// place of gathering; every other job joins the view's misses. The gathers kernel (SDF_PROBE_GATHERS_PASS), dispatched
+// after the lookup, gathers each miss and resolves it into its slot alike, a miss a lane over the whole view, so the
+// gather's registers bind that kernel alone and a frame whose history served most jobs runs the lookup at the occupancy
+// of its resolve. Each representative's gather is written into the history for the next render.
 // The glass lookup (SDF_GLASS_PROBES_PASS) keeps its records and history in the glass pool (SDF_VIEWS_PROBES_POOLED) and
 // runs a group for each block of tiles the glass tiles pass listed, a block a group's cells, so it costs the blocks the
 // glass covers; a cell of a tile the pool holds no slot for has no record and writes nothing, and its pixels read none.
@@ -74,15 +75,6 @@ static const uint SdfProbeRingCells = (SdfProbeRingEdge * SdfProbeRingEdge);
 // 9, and, for an extra, one more than its place among the cell's extras in bits 10 to 11 (zero for the representative).
 groupshared uint sdfProbeJobs[SdfProbeGroupCells * SdfProbeCellJobs];
 groupshared uint sdfProbeJobCount;
-// The batch's gathers no preceding entry served, each its job's lane in the batch.
-groupshared uint sdfProbeMisses[SdfProbeGroupCells];
-groupshared uint sdfProbeMissCount;
-// The batch's gathers, a job's at its lane in the batch, as a history entry holds one (sdf-probe-history.hlsli): its two
-// cages, its sixteen UNORM16 weights in eight words, then its share and measured flags (sdfViewsProbesFlags). One batch
-// of the group's lanes holds the slab at a time, so a group holds the gathers of 64 jobs rather than of every job its
-// cells may queue, and Turing's 64 KiB keeps twice the groups resident.
-static const uint SdfProbeGatherWords = 11u;
-groupshared uint sdfProbeGathers[SdfProbeGroupCells * SdfProbeGatherWords];
 // Each cell's state for its representative's record: the representative's place in bits 0 to 7 and the extras' count in
 // bits 8 to 15.
 groupshared uint sdfProbeCellState[SdfProbeGroupCells];
@@ -177,8 +169,11 @@ void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
     if (all(cell >= 0) && all(cell < int2(sdfViewsProbeCells()))) {
         uint2 origin = (uint2(cell) * SDF_VIEWS_PROBE_RATE);
+        // Which of the cell's pixels want the lookup, a bit a rank from the centre outward: every pixel is tested at once,
+        // so a cell whose centre wants none (sky, a screen) waits on its records once rather than once a pixel.
+        uint wanting = 0u;
 
-        [loop] for (uint rank = 0u; ((rank < SdfProbeCellPixels) && (found.w == 0.0)); rank++) {
+        [unroll] for (uint rank = 0u; (rank < SdfProbeCellPixels); rank++) {
             uint candidate = sdfProbeOrder(rank);
             uint2 pixel = (origin + uint2((candidate % SDF_VIEWS_PROBE_RATE), (candidate / SDF_VIEWS_PROBE_RATE)));
             float3 surfacePoint;
@@ -187,10 +182,21 @@ void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 
             float2 tolerance;
 
             if (all(pixel < dims) && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
-                found = float4(surfacePoint, 1.0);
-                facing = normal;
-                place = candidate;
+                wanting |= (1u << rank);
             }
+        }
+        if (wanting != 0u) {
+            uint2 pixel;
+            float3 surfacePoint;
+            float3 normal;
+            uint packedNormal;
+            float2 tolerance;
+
+            place = sdfProbeOrder(firstbitlow(wanting));
+            pixel = (origin + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
+            sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance);
+            found = float4(surfacePoint, 1.0);
+            facing = normal;
         }
     }
 #endif
@@ -213,66 +219,61 @@ uint sdfProbeRingEntry(int2 offset) {
     return (uint)(((offset.y + 1) * (int)SdfProbeRingEdge) + (offset.x + 1));
 }
 
-// A job's cell, pixel and record.
+// A job: its cell (and the cell's lane in the lookup's group), its pixel's place in the cell, one more than its place
+// among the cell's extras (zero for the representative), its pixel and its cell's record.
 struct SdfProbeJob {
     uint cellLane;
+    uint place;
     uint extra;
     uint2 cell;
     uint2 pixel;
     uint record;
 };
-SdfProbeJob sdfProbeJobOf(uint job, uint2 firstCell, uint viewIndex) {
+SdfProbeJob sdfProbeJobAt(uint2 cell, uint place, uint extra, uint viewIndex) {
     SdfProbeJob decoded;
-    uint place = ((job >> 6u) & 15u);
 
-    decoded.cellLane = (job & 63u);
-    decoded.extra = ((job >> 10u) & 3u);
-    decoded.cell = (firstCell + uint2((decoded.cellLane % SDF_VISIBILITY_GROUP_EDGE), (decoded.cellLane / SDF_VISIBILITY_GROUP_EDGE)));
-    decoded.pixel = ((decoded.cell * SDF_VIEWS_PROBE_RATE) + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
+    decoded.cellLane = (((cell.y % SDF_VISIBILITY_GROUP_EDGE) * SDF_VISIBILITY_GROUP_EDGE) + (cell.x % SDF_VISIBILITY_GROUP_EDGE));
+    decoded.place = place;
+    decoded.extra = extra;
+    decoded.cell = cell;
+    decoded.pixel = ((cell * SDF_VIEWS_PROBE_RATE) + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
     // A job's cell holds a representative, so it holds a record.
-    sdfViewsProbeRecordAt(decoded.cell, viewIndex, decoded.record);
+    sdfViewsProbeRecordAt(cell, viewIndex, decoded.record);
     return decoded;
 }
-// Leaves job `at`'s gather in group memory, its weights quantized as a history entry holds them.
-void sdfProbeGatherKeep(uint at, SdfMeshProbes probes) {
-    uint first = (at * SdfProbeGatherWords);
+// A job of the lookup's group from its word (sdfProbeJobs): its cell's lane in the group in bits 0 to 5, its place in
+// bits 6 to 9 and its extra in bits 10 to 11.
+SdfProbeJob sdfProbeJobOf(uint job, uint2 firstCell, uint viewIndex) {
+    uint cellLane = (job & 63u);
+    SdfProbeJob decoded = sdfProbeJobAt((firstCell + uint2((cellLane % SDF_VISIBILITY_GROUP_EDGE), (cellLane / SDF_VISIBILITY_GROUP_EDGE))), ((job >> 6u) & 15u), ((job >> 10u) & 3u), viewIndex);
 
-    sdfProbeGathers[first] = probes.cage;
-    sdfProbeGathers[first + 1u] = probes.remainderCage;
-    [unroll] for (uint pair = 0u; (pair < 8u); pair++) {
-        uint low = (uint)round(saturate(probes.weight[2u * pair]) * 65535.0);
-        uint high = (uint)round(saturate(probes.weight[(2u * pair) + 1u]) * 65535.0);
-
-        sdfProbeGathers[(first + 2u) + pair] = (low | (high << 16u));
-    }
-    sdfProbeGathers[first + 10u] = sdfViewsProbesFlags(probes);
+    decoded.cellLane = cellLane;
+    return decoded;
 }
-// Leaves in job `at`'s place the gather preceding entry `previous` of `history` holds, word for word.
-void sdfProbeGatherCarry(uint at, StructuredBuffer<uint> history, uint previous) {
-    uint first = (at * SdfProbeGatherWords);
-
-    [unroll] for (uint word = 0u; (word < 10u); word++) {
-        sdfProbeGathers[first + word] = sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + word));
-    }
-    sdfProbeGathers[first + 10u] = (sdfProbeHistoryRead(history, previous, SdfProbeHistoryFlagsWord) & ((1u << SdfProbeHistoryHoldShift) - 1u));
+// A job of the view's misses (sdfViewsProbeMissWord), with the extras its cell's record names: its cell in bits 0 to 11
+// (x) and 12 to 23 (y), its place in bits 24 to 27, its extra in bits 28 to 29 and the cell's extras in bits 30 to 31.
+// Twelve bits a cell axis hold 16384 pixels.
+uint sdfProbeMissEntry(SdfProbeJob job, uint extras) {
+    return (job.cell.x | (job.cell.y << 12u) | (job.place << 24u) | (job.extra << 28u) | (extras << 30u));
 }
-// Job `at`'s gather from group memory.
-SdfMeshProbes sdfProbeGatherOf(uint at) {
+SdfProbeJob sdfProbeMissJob(uint entry, uint viewIndex, out uint extras) {
+    extras = (entry >> 30u);
+    return sdfProbeJobAt(uint2((entry & 0xFFFu), ((entry >> 12u) & 0xFFFu)), ((entry >> 24u) & 15u), ((entry >> 28u) & 3u), viewIndex);
+}
+// A fresh gather as a kept one reads: its weights and share quantized as a history entry holds them
+// (sdfProbeHistoryStore, sdfProbeHistoryLoad), so a slot resolves the same gather whether its job gathered or reused it.
+SdfMeshProbes sdfProbeGatherQuantized(SdfMeshProbes gathered) {
     SdfMeshProbes probes = sdfMeshProbesNone();
-    uint first = (at * SdfProbeGatherWords);
-    uint flags = sdfProbeGathers[first + 10u];
+    uint flags = sdfViewsProbesFlags(gathered);
 
-    probes.cage = sdfProbeGathers[first];
-    probes.remainderCage = sdfProbeGathers[first + 1u];
-    [unroll] for (uint pair = 0u; (pair < 8u); pair++) {
-        uint word = sdfProbeGathers[(first + 2u) + pair];
-
-        probes.weight[2u * pair] = (float(word & 0xFFFFu) / 65535.0);
-        probes.weight[(2u * pair) + 1u] = (float(word >> 16u) / 65535.0);
+    probes.cage = gathered.cage;
+    probes.remainderCage = gathered.remainderCage;
+    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
+        probes.weight[corner] = (float((uint)round(saturate(gathered.weight[corner]) * 65535.0)) / 65535.0);
     }
     probes.share = (float(flags & 0xFFFFu) / 65535.0);
-    probes.measured = ((flags & SdfViewsProbeMeasured) != 0u);
-    probes.remainderMeasured = ((flags & SdfViewsProbeRemainderMeasured) != 0u);
+    probes.measured = gathered.measured;
+    probes.remainderMeasured = gathered.remainderMeasured;
     return probes;
 }
 // The box over which a job's slot's lights are judged: SdfViewsProbeReachPixels display pixels about the job's receiver,
@@ -309,6 +310,7 @@ void sdfProbeGroupWiden(float3 low, float3 high) {
 // Marks the lights that can reach the group's box, a lane a light, striding by the group's lanes: a light not ranged
 // reaches every box. The reach test (sdfLightReachesBox) only narrows as its box shrinks to a job's, so a light it refuses
 // for the group's box reaches no job's.
+#if !defined(SDF_PROBE_GATHERS_PASS)
 void sdfProbeGroupCull(uint groupLane) {
     float3 low = float3(puckFloatFromOrdered(sdfProbeGroupLow[0]), puckFloatFromOrdered(sdfProbeGroupLow[1]), puckFloatFromOrdered(sdfProbeGroupLow[2]));
     float3 high = float3(puckFloatFromOrdered(sdfProbeGroupHigh[0]), puckFloatFromOrdered(sdfProbeGroupHigh[1]), puckFloatFromOrdered(sdfProbeGroupHigh[2]));
@@ -322,22 +324,21 @@ void sdfProbeGroupCull(uint groupLane) {
         }
     }
 }
-// Resolves a job's gather into its slot: the representative's in its cell's record, or an extra's in the pool. A group
-// the pool has no room for stores no extra, and its records name none.
-void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, uint viewIndex) {
-    uint state = sdfProbeCellState[job.cellLane];
-    uint extras = ((state >> 8u) & 0xFFu);
-    uint base = sdfProbeExtraBase;
-    uint first = ((base == SdfProbeNoExtras) ? 0u : (base + sdfProbeCellExtras[job.cellLane]));
+#endif
+// Resolves a job's gather into its slot: the representative's in its cell's record, with the cell's `extras` (none where
+// its group kept none), or an extra's in the pool, its cell's first extra slot `firstExtra` on.
+void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, uint viewIndex, uint extras, uint firstExtra) {
     float3 low;
     float3 high;
 
     sdfProbeJobBox(job, view, viewIndex, low, high);
-    if (job.extra == 0u) {
-        sdfViewsProbesStore(job.record, probes, (state & 0xFFu), ((base == SdfProbeNoExtras) ? 0u : extras), first, low, high);
-    } else if (base != SdfProbeNoExtras) {
-        sdfViewsProbesStoreSlot(sdfViewsProbePoolSlot(first + (job.extra - 1u)), probes, 0u, low, high);
+    // One resolve for either slot, so the kernel holds its code once.
+    SdfViewsProbeSlot slot = sdfViewsProbeRecordSlot(job.record);
+
+    if (job.extra != 0u) {
+        slot = sdfViewsProbePoolSlot(firstExtra + (job.extra - 1u));
     }
+    sdfViewsProbesStoreSlot(slot, probes, ((job.extra == 0u) ? sdfViewsProbeRecordState(job.place, extras) : 0u), low, high);
 }
 // The share, zero to one, with which a receiver blends the gather of a representative of one of the four cells about it,
 // which it lies at `offset` from: by how far it stands off the representative's tangent plane and how far their normals
@@ -365,7 +366,112 @@ uint sdfProbeMixOf(float4 weights) {
 
     return (SdfViewsProbeMixServed | shares.x | (shares.y << 7u) | (shares.z << 14u) | (shares.w << 21u));
 }
+// The shares with which a receiver at `pixel` blends the representatives of the four cells about it: each present one's
+// bilinear share times sdfProbeBlend, and in `held` each present one's bilinear share alone.
+float4 sdfProbeServing(uint2 pixel, uint2 firstCell, float3 surfacePoint, float3 normal, float2 tolerance, out float4 held) {
+    float2 fraction;
+    int2 base = (sdfViewsProbeMixBase(pixel, fraction) - int2(firstCell));
+    float4 bilinear = float4(((1.0 - fraction.x) * (1.0 - fraction.y)), (fraction.x * (1.0 - fraction.y)), ((1.0 - fraction.x) * fraction.y), (fraction.x * fraction.y));
+    float4 weights = float4(0.0, 0.0, 0.0, 0.0);
 
+    held = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll] for (uint corner = 0u; (corner < 4u); corner++) {
+        uint ring = sdfProbeRingEntry(base + int2((corner & 1u), (corner >> 1u)));
+        float4 representative = sdfProbeRingPoint[ring];
+
+        if (representative.w != 0.0) {
+            held[corner] = bilinear[corner];
+            weights[corner] = (bilinear[corner] * sdfProbeBlend((surfacePoint - representative.xyz), sdfProbeRingNormal[ring], normal, tolerance));
+        }
+    }
+    return weights;
+}
+// Each of the group's cells' pixels that no representative about them serves, a bit a place (x + SDF_VIEWS_PROBE_RATE * y),
+// which the cell's own lane takes in the order of their places.
+groupshared uint sdfProbeUnserved[SdfProbeGroupCells];
+// The group's pixels along each axis.
+static const uint SdfProbeBlockEdge = (SDF_VISIBILITY_GROUP_EDGE * SDF_VIEWS_PROBE_RATE);
+
+// Appends a job to the view's misses where `missed`, with its entry (sdfProbeMissEntry): a wave's lanes take their
+// places with one atomic. Every lane of the wave calls it. The misses hold every job a dispatch can send
+// (sdfViewsProbeMissCapacity), so none is refused.
+void sdfProbeMissAppend(bool missed, uint entry) {
+    uint count = WaveActiveCountBits(missed);
+
+    if (count != 0u) {
+        uint first = 0u;
+
+        if (WaveIsFirstLane()) {
+            InterlockedAdd(SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbeMissWord(), SdfGlassSiteProbePoolCount), count, first);
+        }
+        first = (WaveReadLaneFirst(first) + WavePrefixCountBits(missed));
+        if (missed && (first < sdfViewsProbeMissCapacity())) {
+            SDF_CHECKED(sdfViewsProbeRecordsRW, ((sdfViewsProbeMissWord() + 1u) + first), SdfGlassSiteProbeSlotWrite) = entry;
+        }
+    }
+}
+
+#if defined(SDF_PROBE_GATHERS_PASS)
+// The gathers kernel: sdfViewsProbeGatherGroups() groups whose lanes stride the view's misses, a job a lane, each
+// gathered (sdfMeshProbesAtComplete), kept in the history where it is a representative's, and resolved into its slot. It
+// holds no group state, so its lanes run apart and its registers are the gather's alone.
+[numthreads(SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE, 1, 1)]
+void CSMain(uint3 groupId : SV_GroupID, uint groupLane : SV_GroupIndex) {
+    uint viewIndex = worldViewOf(0u);
+
+    // Uniform across the dispatch.
+    if (viewIndex >= passGroup.viewportCount) {
+        return;
+    }
+
+    ViewportData view = worldView();
+    bool keeps = sdfProbeHistoryKeeps(sdfViewsProbeHistoryRW, viewIndex);
+    uint capacity = sdfViewsProbeMissCapacity();
+    // At most the capacity, so each lane's loop ends within capacity / stride visits.
+    uint count = min(SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbeMissWord(), SdfGlassSiteProbePoolCount), capacity);
+    uint stride = (sdfViewsProbeGatherGroups() * SdfProbeGroupCells);
+
+    [loop] for (uint at = ((groupId.x * SdfProbeGroupCells) + groupLane); (at < count); at += stride) {
+        uint extras;
+        SdfProbeJob job = sdfProbeMissJob(SDF_CHECKED(sdfViewsProbeRecordsRW, ((sdfViewsProbeMissWord() + 1u) + at), SdfGlassSiteProbeSlotRead), viewIndex, extras);
+        float3 surfacePoint;
+        float3 normal;
+        uint packedNormal;
+        float2 tolerance;
+        bool complete;
+        bool windowBound;
+
+        SDF_GLASS_BOUNDS_AT(job.pixel);
+        sdfProbeReceiver(view, job.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance);
+
+        SdfMeshProbes probes = sdfMeshProbesAtComplete(surfacePoint, normal, complete, windowBound);
+
+#if defined(SDF_GLASS_PROBES_PASS)
+        puckCountDetail(SdfGlassNearGatheredDetail, 1u, 0u, 0u, 0u, 0u);
+        if (keeps && (job.extra == 0u)) {
+            if (!complete) { sdfProbeHistoryReject(SdfGlassHistoryIncompleteDetail); }
+            if (probes.share <= 0.0) { sdfProbeHistoryReject(SdfGlassHistoryEmptyStoreDetail); }
+        }
+#endif
+        if (keeps && (job.extra == 0u)) {
+            // A gather no probe answers names no cage to keep; an incomplete one would stand past the probe that lands.
+            uint hold = sdfProbeHistoryHoldOf((surfacePoint + (normal * SDF_MESH_IRRADIANCE_NORMAL_BIAS)), windowBound);
+            uint entry;
+
+            sdfProbeHistoryEntryAt(job.cell, viewIndex, entry);
+            sdfProbeHistoryStore(sdfViewsProbeHistoryRW, entry, (complete && (probes.share > 0.0)), surfacePoint, packedNormal, hold, probes);
+        }
+        // An extra's cell's record names its first extra slot, which the lookup wrote in the dispatch before.
+        uint firstExtra = ((job.extra == 0u) ? 0u : SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbeWord(job.record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordRead));
+
+        sdfProbeStoreJob(job, sdfProbeGatherQuantized(probes), view, viewIndex, extras, firstExtra);
+        sdfWorkTexels += 1u;
+    }
+
+    // The pass counts each gather it ran, never one it reused.
+    puckCountWork(sdfWorkSteps, sdfWorkTexels);
+}
+#else
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThread : SV_GroupThreadID, uint groupLane : SV_GroupIndex) {
     uint viewIndex = worldViewOf(id.z);
@@ -396,7 +502,6 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
 
     if (groupLane == 0u) {
         sdfProbeJobCount = 0u;
-        sdfProbeMissCount = 0u;
         sdfProbeExtraCount = 0u;
         sdfProbeExtraBase = SdfProbeNoExtras;
         [unroll] for (uint axis = 0u; (axis < 3u); axis++) {
@@ -407,88 +512,112 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     [loop] for (uint lightWord = groupLane; (lightWord < SdfProbeGroupLightWords); lightWord += SdfProbeGroupCells) {
         sdfProbeGroupLights[lightWord] = 0u;
     }
+    sdfProbeUnserved[groupLane] = 0u;
 
-    // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each.
-    sdfProbeRepresentative(view, viewIndex, int2(cell), dims, viewMode, sdfProbeRingEntry(local));
-    if (groupLane < (SdfProbeRingCells - SdfProbeGroupCells)) {
-        int2 ring = sdfProbeRingCell(groupLane);
+    // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each, through one call
+    // site so the kernel holds the search once.
+    [loop] for (uint searched = 0u; (searched < 2u); searched++) {
+        int2 offset = ((searched == 0u) ? local : sdfProbeRingCell(groupLane));
 
-        sdfProbeRepresentative(view, viewIndex, (int2(firstCell) + ring), dims, viewMode, sdfProbeRingEntry(ring));
+        if ((searched == 0u) || (groupLane < (SdfProbeRingCells - SdfProbeGroupCells))) {
+            sdfProbeRepresentative(view, viewIndex, (int2(firstCell) + offset), dims, viewMode, sdfProbeRingEntry(offset));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (all(origin < dims) && all(cell < sdfViewsProbeCells()) && recorded) {
-        uint own = sdfProbeRingEntry(local);
-        bool present = (sdfProbeRingPoint[own].w != 0.0);
-        uint lane = sdfProbeRingPlace[own];
-        // The cell's extras: how many, each one's pixel's place in four bits, and each one's receiver.
-        uint extras = 0u;
-        uint extraPlaces = 0u;
-        float3 extraPoint[SdfViewsProbeExtras] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
-        float3 extraNormal[SdfViewsProbeExtras] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
 
-        [loop] for (uint place = 0u; place < SdfProbeCellPixels; place++) {
-            uint2 pixel = (origin + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
+    // Every pixel's mix, a lane a pixel: each round takes two rows of the group's pixels, a row a half of the group, so
+    // the group's loads and stores run along rows of the records and mixes rather than down a cell a lane. A pixel no
+    // representative about it serves is marked for its cell's own lane, which takes its extras below.
+    [loop] for (uint round = 0u; (round < SdfProbeCellPixels); round++) {
+        uint2 offset = uint2((groupLane % SdfProbeBlockEdge), ((round * (SdfProbeGroupCells / SdfProbeBlockEdge)) + (groupLane / SdfProbeBlockEdge)));
+        uint2 pixel = ((firstCell * SDF_VIEWS_PROBE_RATE) + offset);
+        uint2 inGroup = (offset / SDF_VIEWS_PROBE_RATE);
+        uint2 pixelCell = (firstCell + inGroup);
+        uint pixelRecord;
 
-            if (any(pixel >= dims)) {
-                continue;
-            }
-
+        SDF_GLASS_BOUNDS_AT(pixel);
+        if (all(pixel < dims) && all(pixelCell < sdfViewsProbeCells()) && sdfViewsProbeRecordAt(pixelCell, viewIndex, pixelRecord)) {
             uint mix = 0u;
+            bool unserved = false;
             float3 surfacePoint;
             float3 normal;
             uint packedNormal;
             float2 tolerance;
 
             // A cell with no representative holds no pixel that wants the lookup.
-            if (present && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
-                float2 fraction;
-                int2 base = (sdfViewsProbeMixBase(pixel, fraction) - int2(firstCell));
-                float4 bilinear = float4(((1.0 - fraction.x) * (1.0 - fraction.y)), (fraction.x * (1.0 - fraction.y)), ((1.0 - fraction.x) * fraction.y), (fraction.x * fraction.y));
-                float4 weights = float4(0.0, 0.0, 0.0, 0.0);
-                float4 held = float4(0.0, 0.0, 0.0, 0.0);
+            if ((sdfProbeRingPoint[sdfProbeRingEntry(int2(inGroup))].w != 0.0)
+                && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
+                float4 held;
+                float4 weights = sdfProbeServing(pixel, firstCell, surfacePoint, normal, tolerance, held);
 
-                [unroll] for (uint corner = 0u; (corner < 4u); corner++) {
-                    uint ring = sdfProbeRingEntry(base + int2((corner & 1u), (corner >> 1u)));
-                    float4 representative = sdfProbeRingPoint[ring];
-
-                    if (representative.w != 0.0) {
-                        held[corner] = bilinear[corner];
-                        weights[corner] = (bilinear[corner]
-                            * sdfProbeBlend((surfacePoint - representative.xyz), sdfProbeRingNormal[ring], normal, tolerance));
-                    }
-                }
-                if (dot(weights, float4(1.0, 1.0, 1.0, 1.0)) > 1.0e-4) {
-                    mix = sdfProbeMixOf(weights);
-                } else {
-                    // No representative about the pixel serves it: an extra of the cell it is compatible with, a new one
-                    // while the cell has room, or the cells about it by their bilinear shares alone.
-                    uint extra = SdfViewsProbeExtras;
-
-                    [unroll] for (uint candidate = 0u; (candidate < SdfViewsProbeExtras); candidate++) {
-                        if ((extra == SdfViewsProbeExtras) && (candidate < extras)
-                            && sdfViewsProbesCompatible((surfacePoint - extraPoint[candidate]), extraNormal[candidate], normal, tolerance)) {
-                            extra = candidate;
-                        }
-                    }
-                    if ((extra == SdfViewsProbeExtras) && (extras < SdfViewsProbeExtras)) {
-                        extra = extras;
-                        [unroll] for (uint added = 0u; (added < SdfViewsProbeExtras); added++) {
-                            if (added == extras) {
-                                extraPoint[added] = surfacePoint;
-                                extraNormal[added] = normal;
-                            }
-                        }
-                        extraPlaces |= (place << (4u * extras));
-                        extras++;
-                    }
-                    mix = ((extra < SdfViewsProbeExtras) ? (SdfViewsProbeMixServed | SdfViewsProbeMixExtra | extra) : sdfProbeMixOf(held));
-                }
+                unserved = !(dot(weights, float4(1.0, 1.0, 1.0, 1.0)) > 1.0e-4);
+                mix = (unserved ? 0u : sdfProbeMixOf(weights));
             }
+            if (unserved) {
+                uint2 inCell = (offset % SDF_VIEWS_PROBE_RATE);
+
+                InterlockedOr(sdfProbeUnserved[(inGroup.y * SDF_VISIBILITY_GROUP_EDGE) + inGroup.x], (1u << ((inCell.y * SDF_VIEWS_PROBE_RATE) + inCell.x)));
+            } else {
+                uint mixWord;
+
+                // The cell holds a record, so each of its pixels holds a mix beside it.
+                sdfViewsProbeMixWordAt(pixel, viewIndex, mixWord);
+                SDF_CHECKED(sdfViewsProbeRecordsRW, mixWord, SdfGlassSiteProbeMixWrite) = mix;
+            }
+        }
+    }
+    SDF_GLASS_BOUNDS_AT(origin);
+    GroupMemoryBarrierWithGroupSync();
+
+    if (all(origin < dims) && all(cell < sdfViewsProbeCells()) && recorded) {
+        uint own = sdfProbeRingEntry(local);
+        bool present = (sdfProbeRingPoint[own].w != 0.0);
+        uint lane = sdfProbeRingPlace[own];
+        uint unserved = sdfProbeUnserved[groupLane];
+        // The cell's extras: how many, each one's pixel's place in four bits, and each one's receiver.
+        uint extras = 0u;
+        uint extraPlaces = 0u;
+        float3 extraPoint[SdfViewsProbeExtras] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
+        float3 extraNormal[SdfViewsProbeExtras] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
+
+        // The cell's unserved pixels in the order of their places: each joins an extra of the cell it is compatible
+        // with, a new one while the cell has room, or blends the cells about it by their bilinear shares alone.
+        [loop] for (uint visit = 0u; ((visit < SdfProbeCellPixels) && (unserved != 0u)); visit++) {
+            uint place = firstbitlow(unserved);
+            uint2 pixel = (origin + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
+            float3 surfacePoint;
+            float3 normal;
+            uint packedNormal;
+            float2 tolerance;
+            float4 held;
+            uint extra = SdfViewsProbeExtras;
             uint mixWord;
 
+            unserved &= (unserved - 1u);
+            // An unserved pixel wants the lookup (the mix above).
+            sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance);
+            sdfProbeServing(pixel, firstCell, surfacePoint, normal, tolerance, held);
+            [unroll] for (uint candidate = 0u; (candidate < SdfViewsProbeExtras); candidate++) {
+                if ((extra == SdfViewsProbeExtras) && (candidate < extras)
+                    && sdfViewsProbesCompatible((surfacePoint - extraPoint[candidate]), extraNormal[candidate], normal, tolerance)) {
+                    extra = candidate;
+                }
+            }
+            if ((extra == SdfViewsProbeExtras) && (extras < SdfViewsProbeExtras)) {
+                extra = extras;
+                [unroll] for (uint added = 0u; (added < SdfViewsProbeExtras); added++) {
+                    if (added == extras) {
+                        extraPoint[added] = surfacePoint;
+                        extraNormal[added] = normal;
+                    }
+                }
+                extraPlaces |= (place << (4u * extras));
+                extras++;
+            }
             // The cell holds a record, so each of its pixels holds a mix beside it.
             sdfViewsProbeMixWordAt(pixel, viewIndex, mixWord);
-            SDF_CHECKED(sdfViewsProbeRecordsRW, mixWord, SdfGlassSiteProbeMixWrite) = mix;
+            SDF_CHECKED(sdfViewsProbeRecordsRW, mixWord, SdfGlassSiteProbeMixWrite) =
+                ((extra < SdfViewsProbeExtras) ? (SdfViewsProbeMixServed | SdfViewsProbeMixExtra | extra) : sdfProbeMixOf(held));
         }
 
         if (!present) {
@@ -534,6 +663,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
 
     uint jobs = sdfProbeJobCount;
 
+    // Each cell holding a representative names the pool slot of its first extra in its record before any of its jobs
+    // resolves, here or in the gathers kernel (sdfProbeStoreJob); a group the pool has no room for names none.
+    if (all(origin < dims) && all(cell < sdfViewsProbeCells()) && recorded && (sdfProbeRingPoint[sdfProbeRingEntry(local)].w != 0.0)) {
+        sdfViewsProbesStoreExtras(ownRecord, ((sdfProbeExtraBase == SdfProbeNoExtras) ? 0u : (sdfProbeExtraBase + sdfProbeCellExtras[groupLane])));
+    }
+
     // Every job's box widens the group's, before any job's slot judges its lights against the lights the group's box
     // admits (sdfProbeGroupCull).
     [loop] for (uint boxed = groupLane; boxed < jobs; boxed += SdfProbeGroupCells) {
@@ -544,99 +679,56 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         sdfProbeGroupWiden(low, high);
     }
     GroupMemoryBarrierWithGroupSync();
-    // The lights the group's box admits; the barrier after the first batch's history orders them before any resolve.
+    // The lights the group's box admits, marked before any job's slot judges its own.
     if (jobs != 0u) {
         sdfProbeGroupCull(groupLane);
     }
+    GroupMemoryBarrierWithGroupSync();
 
-    // The jobs a batch of the group's lanes at a time, a job a lane, each batch's gathers in the one slab
-    // (sdfProbeGathers): a preceding entry serves a job's gather or it goes to the misses, the misses are gathered, and
-    // every job of the batch is resolved into its slot before the next batch takes the slab. A group holds at most
-    // SdfProbeCellJobs batches; the count is uniform across it, read after a barrier, so every lane meets each barrier.
-    uint batches = min(((jobs + (SdfProbeGroupCells - 1u)) / SdfProbeGroupCells), SdfProbeCellJobs);
+    // The jobs a lane at a time, striding by the group's lanes: a preceding entry serves a job's gather, which the lane
+    // resolves into its slot at once, or the job joins the view's misses, which the gathers kernel gathers and resolves.
+    // A group of the pool has no room for keeps no extra, so its extras' jobs store nothing and are dropped here. The
+    // visits are uniform across the group (`jobs` is read after a barrier), so each one's wave count meets every lane.
+    uint base = sdfProbeExtraBase;
 
-    [loop] for (uint batch = 0u; (batch < batches); batch++) {
-        uint at = ((batch * SdfProbeGroupCells) + groupLane);
-        bool owns = (at < jobs);
+    [loop] for (uint visit = 0u; and((visit < SdfProbeCellJobs), ((visit * SdfProbeGroupCells) < jobs)); visit++) {
+        uint at = ((visit * SdfProbeGroupCells) + groupLane);
+        bool missed = false;
+        uint missEntry = 0u;
 
-        // A view that reads no history sends every gather to the misses.
-        if (owns) {
-            SdfProbeJob decoded = sdfProbeJobOf(sdfProbeJobs[at], firstCell, viewIndex);
-            float3 surfacePoint;
-            float3 normal;
-            uint packedNormal;
-            float2 tolerance;
-            uint previous;
+        if (at < jobs) {
+            SdfProbeJob job = sdfProbeJobOf(sdfProbeJobs[at], firstCell, viewIndex);
+            uint extras = ((base == SdfProbeNoExtras) ? 0u : ((sdfProbeCellState[job.cellLane] >> 8u) & 0xFFu));
 
-            sdfProbeReceiver(view, decoded.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance);
-            if (reads && sdfProbeHistoryFind(sdfViewsProbeHistory, viewIndex, surfacePoint, normal, tolerance, previous)) {
-                sdfProbeGatherCarry(groupLane, sdfViewsProbeHistory, previous);
+            if ((job.extra == 0u) || (base != SdfProbeNoExtras)) {
+                float3 surfacePoint;
+                float3 normal;
+                uint packedNormal;
+                float2 tolerance;
+                uint previous;
+
+                sdfProbeReceiver(view, job.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance);
+                // A view that reads no history sends every gather to the misses.
+                if (reads && sdfProbeHistoryFind(sdfViewsProbeHistory, viewIndex, surfacePoint, normal, tolerance, previous)) {
 #if defined(SDF_GLASS_PROBES_PASS)
-                puckCountDetail(SdfGlassNearReusedDetail, 1u, 0u, 0u, 0u, 0u);
+                    puckCountDetail(SdfGlassNearReusedDetail, 1u, 0u, 0u, 0u, 0u);
 #endif
-                if (decoded.extra == 0u) {
-                    uint entry;
+                    if (job.extra == 0u) {
+                        uint entry;
 
-                    sdfProbeHistoryEntryAt(decoded.cell, viewIndex, entry);
-                    sdfProbeHistoryCarry(sdfViewsProbeHistory, sdfViewsProbeHistoryRW, entry, previous);
+                        sdfProbeHistoryEntryAt(job.cell, viewIndex, entry);
+                        sdfProbeHistoryCarry(sdfViewsProbeHistory, sdfViewsProbeHistoryRW, entry, previous);
+                    }
+                    // The group's own memory names the cell's first extra slot: the record's copy is another lane's write.
+                    sdfProbeStoreJob(job, sdfProbeHistoryLoad(sdfViewsProbeHistory, previous), view, viewIndex, extras, (base + sdfProbeCellExtras[job.cellLane]));
+                } else {
+                    if (!reads) { sdfProbeHistoryReject(SdfGlassHistoryCameraDetail); }
+                    missed = true;
+                    missEntry = sdfProbeMissEntry(job, extras);
                 }
-            } else {
-                if (!reads) { sdfProbeHistoryReject(SdfGlassHistoryCameraDetail); }
-                uint slot;
-
-                InterlockedAdd(sdfProbeMissCount, 1u, slot);
-                sdfProbeMisses[slot] = groupLane;
             }
         }
-        GroupMemoryBarrierWithGroupSync();
-
-        // The batch's gathers no entry served, a lane each.
-        uint misses = sdfProbeMissCount;
-
-        if (groupLane < misses) {
-            uint missedLane = sdfProbeMisses[groupLane];
-            SdfProbeJob decoded = sdfProbeJobOf(sdfProbeJobs[(batch * SdfProbeGroupCells) + missedLane], firstCell, viewIndex);
-            float3 surfacePoint;
-            float3 normal;
-            uint packedNormal;
-            float2 tolerance;
-            bool complete;
-            bool windowBound;
-
-            sdfProbeReceiver(view, decoded.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance);
-
-            SdfMeshProbes probes = sdfMeshProbesAtComplete(surfacePoint, normal, complete, windowBound);
-
-            sdfProbeGatherKeep(missedLane, probes);
-#if defined(SDF_GLASS_PROBES_PASS)
-            puckCountDetail(SdfGlassNearGatheredDetail, 1u, 0u, 0u, 0u, 0u);
-            if (keeps && (decoded.extra == 0u)) {
-                if (!complete) { sdfProbeHistoryReject(SdfGlassHistoryIncompleteDetail); }
-                if (probes.share <= 0.0) { sdfProbeHistoryReject(SdfGlassHistoryEmptyStoreDetail); }
-            }
-#endif
-            if (keeps && (decoded.extra == 0u)) {
-                // A gather no probe answers names no cage to keep; an incomplete one would stand past the probe that lands.
-                uint hold = sdfProbeHistoryHoldOf((surfacePoint + (normal * SDF_MESH_IRRADIANCE_NORMAL_BIAS)), windowBound);
-                uint entry;
-
-                sdfProbeHistoryEntryAt(decoded.cell, viewIndex, entry);
-                sdfProbeHistoryStore(sdfViewsProbeHistoryRW, entry, (complete && (probes.share > 0.0)), surfacePoint, packedNormal, hold, probes);
-            }
-            sdfWorkTexels += 1u;
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        // The batch's every job's gather into its slot; the next batch's misses count from none.
-        if (owns) {
-            sdfProbeStoreJob(sdfProbeJobOf(sdfProbeJobs[at], firstCell, viewIndex), sdfProbeGatherOf(groupLane), view, viewIndex);
-        }
-        if (groupLane == 0u) {
-            sdfProbeMissCount = 0u;
-        }
-        GroupMemoryBarrierWithGroupSync();
+        sdfProbeMissAppend(missed, missEntry);
     }
-
-    // The pass counts each gather it ran, never one it reused.
-    puckCountWork(sdfWorkSteps, sdfWorkTexels);
 }
+#endif
