@@ -34,6 +34,9 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value holding the frame's mesh draws, or zero when no mesh draws: the surface pass reads the
     /// mesh visibility target only when it is non-zero.</summary>
     public const string MeshDraws = "meshDraws";
+    /// <summary>The pass-group value holding the look entries the bound entry region holds this frame: the bound every
+    /// look-entry word read holds its entry to (<c>sdfMeshEntryWord</c>), so no read asks the buffer its size.</summary>
+    public const string MeshEntryCount = "meshEntries";
     /// <summary>The pass-group value holding the view's camera position in world space (<c>float3</c>).</summary>
     public const string ViewPosition = "viewPosition";
     /// <summary>The pass-group value holding the position a pass thins thinned draws from (<c>float4</c>, <c>sdfMeshThinScale</c>):
@@ -449,6 +452,7 @@ public static partial class SdfWorldPackage {
         Value(name: IndirectContact, type: ShaderValueType.Float),
         Value(name: ImageExtent, type: ShaderValueType.Uint2),
         Value(name: MeshDraws, type: ShaderValueType.Uint),
+        Value(name: MeshEntryCount, type: ShaderValueType.Uint),
         Value(name: ScreenCount, type: ShaderValueType.Uint),
         Value(name: ViewBase, type: ShaderValueType.Uint),
         Value(name: ViewportCount, type: ShaderValueType.Uint),
