@@ -39,7 +39,7 @@ test "a tap selects a man" {
     ticks 3
   }
   expect {
-    checkersStationPickedOf0.near == 17
+    checkersPickedOf0.near == 17
     checkersStationRingCodeOf0["17"] == 3
   }
 }
@@ -60,7 +60,7 @@ test "a tap on a man and then a square moves it" {
   }
   expect {
     checkersCellOf0[26] == 8
-    checkersStationPickedOf0.near == -1
+    checkersPickedOf0.near == -1
     checkersMoves[0] == 2
     checkersTurn[0] == 1
   }

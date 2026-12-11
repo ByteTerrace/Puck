@@ -43,8 +43,8 @@ test "a space diagonal wins" {
 // Two computers play the cube through to a winner or a full cube.
 test "two computers play the cube through" {
   given {
-    ticTacToeComputerX[0] = 1
-    ticTacToeComputerO[0] = 1
+    ticTacToeComputer1[0] = 1
+    ticTacToeComputer2[0] = 1
   }
   when {
     ticks 80

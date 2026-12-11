@@ -11,6 +11,7 @@
 // kept in order. Touch and mouse swipes across the glass feed the same queue. Between beats or while idle, the station
 // does no beat work.
 import "../../game-station-set"
+import "../board-station"
 import "rules"
 
 // ---- Board geometry & palette --------------------------------------------------------------------------------------
@@ -308,13 +309,7 @@ template snakeStationState(stations, size = 16, wrap = false, startPeriod = 12, 
     }
   }
 
-  table snakeStatusCode capacity(count) = map(range(0, count), s => -1)
-  table snakeStatusShown capacity(count) = map(range(0, count), s => -1)
-  table snakeStationLines: Text capacity(length(snakeStationLineTexts)) ruleOwned {
-    for code in range(0, length(snakeStationLineTexts)) {
-      $"{code}" = snakeStationLineTexts[code]
-    }
-  }
+  boardStationState(board: snakeOnStation, count: count, lines: snakeStationLineTexts)
 }
 
 // ---- Console commands ----------------------------------------------------------------------------------------------
@@ -345,17 +340,20 @@ function snakeCommands(stations) = [
 ]
 
 // ---- Station rules -------------------------------------------------------------------------------------------------
+// Snake at a station (../board-station.puck): its table, NEW GAME and status line are a board game's; its chairs steer
+// their snakes with the sticks' and the glass's own events below.
+let snakeOnStation = { rows: "snake", rules: "snake" }
+// The status line: waiting, the run (solo or the arena), or its end and who won.
+function snakeStationCode(m) = (snakeStage[m] == 0) ? 0 : ((snakeStage[m] == 1) ? ((snakeSolo[m] == 1) ? 1 : 2) :
+  ((snakeSolo[m] == 1) ? ((snakeWinner[m] == 5) ? 4 : 3) : ((snakeWinner[m] >= 1 and snakeWinner[m] <= 4) ? (5 +
+    snakeWinner[m]) : ((snakeWinner[m] == 5) ? 4 : 5))))
+
 template snakeStationRules(stations, game) {
   let pick = gameStationBits.pick
+  let board = snakeOnStation with { row: game }
 
   // Table follows station game; seats mask mirrors held chairs.
-  rule "snake-station-follow" {
-    local shown = gameStationGame[$member] == game
-    when snakeTable[$member] != shown
-    mode: Level
-    forEach: gameStationOf
-    snakeTable[$member] = shown
-  }
+  gameStationFollow(game: board, row: game)
   rule "snake-station-seats" {
     local mask = (
       gameStationChairOf[$member].near +
@@ -381,12 +379,7 @@ template snakeStationRules(stations, game) {
   }
 
   // NEW GAME restarts at any time.
-  rule "snake-station-new" {
-    when snakeTable[$member] == 1 and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    snakeAsk[$member] += 1
-  }
+  boardStationNew(board: board)
 
   // Sub-tick ingress for every chair of every station: reads every `AxisSample` event admitted this tick on `forward`
   // and `strafe` in chronological order, so two quick turns between beats (or within one tick) are both queued.
@@ -515,36 +508,7 @@ template snakeStationRules(stations, game) {
   }
 
   // Status line updates only on change.
-  rule "snake-status-code" {
-    local stage = snakeStage[$each]
-    local winner = snakeWinner[$each]
-    local code = (
-      (snakeTable[$each] == 0) ? -1 :
-      (
-        (stage == 0) ? 0 :
-        (
-          (stage == 1) ? ((snakeSolo[$each] == 1) ? 1 : 2) :
-          (
-            (snakeSolo[$each] == 1) ? ((winner == 5) ? 4 : 3) :
-            ((winner >= 1 and winner <= 4) ? (5 + winner) : ((winner == 5) ? 4 : 5))
-          )
-        )
-      )
-    )
-    when snakeStatusCode[$each] != code
-    mode: Level
-    forEach: snakeTable
-    snakeStatusCode[$each] = code
-  }
-  rule "snake-status" {
-    when snakeStatusShown[$each] != snakeStatusCode[$each]
-    mode: Level
-    forEach: snakeTable
-    snakeStatusShown[$each] = snakeStatusCode[$each]
-    if snakeStatusCode[$each] >= 0 {
-      setState(state: gameStationStatus, key: $each, fromState: snakeStationLines, fromKey: snakeStatusCode[$each])
-    }
-  }
+  boardStationStatus(board: board, code: snakeStationCode)
 }
 
 // ---- Room-of-stations record ---------------------------------------------------------------------------------------

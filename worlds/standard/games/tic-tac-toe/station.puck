@@ -16,6 +16,7 @@
 // step the cursor. Once the game is decided a pick starts the next, and NEW GAME starts one at any time; the mark that
 // did not start the last game starts the next.
 import "../../game-station-set"
+import "../board-station"
 import "rules"
 
 // The board's cells and its rectangle in the station's frame, centred on the board area.
@@ -220,108 +221,79 @@ template ticTacToeStationBoard(station, index, game) {
   }
 }
 
+// The board as the station plays it (../board-station.puck): X from the near chair and O from the far, each cursor
+// starting at the centre; the cells run row by row from the near chair's top left, so they count from the step grid's
+// opposite corner (contexts/tabletop.puck's).
+let ticTacToeStationGrid = {
+  columns: 3
+  rows: 3
+  size: ticTacToeStationCell
+  x0: ticTacToeStationBoard.x1
+  z0: ticTacToeStationBoard.z1
+  across: -1
+  away: -1
+  turn: "both"
+}
+function ticTacToeStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
+  ticTacToeStationGrid,
+  side,
+  cursor,
+  ahead,
+  right
+)
+function ticTacToeStationAim(x, z, seat) = boardStationGridAim(ticTacToeStationGrid, x, z)
+let ticTacToeOnStation = {
+  rows: "ticTacToe"
+  rules: "tic-tac-toe"
+  chairs [{ place: "near", seat: 1, cursor: 4 }, { place: "far", seat: 2, cursor: 4 }]
+  step: ticTacToeStationStep
+  aim: ticTacToeStationAim
+}
+
 // What the world holds for the stations' tic-tac-toe, inside its `state.world` block: the game's tables, one a station,
-// none playing until its station shows the game (rules.puck); each station's cursors (keyed `near` and `far`, at the
-// centre) and status line's last code; its members of the families the board's paints read (each cell's fill code and
-// mark, which number their inks, and its mark's glyph); and the lookups every station's rules copy from.
+// none playing until its station shows the game (rules.puck); each station's chairs and status line
+// (boardStationState); its members of the families the board's paints read (each cell's fill code and mark, which number
+// their inks, and its mark's glyph); and the lookups every station's rules copy from.
 template ticTacToeStationState(stations) {
   let count = length(stations)
 
   ticTacToeState(count: count, pace: 40, playing: 0)
-  table ticTacToeCursorOf[count] capacity(2) {
-    near = 4
-    far = 4
-  }
-  table ticTacToeStationStatus capacity(count) = map(range(0, count), s => -1)
+  boardStationState(board: ticTacToeOnStation, count: count, lines: ticTacToeStationLineTexts)
   table ticTacToeFillCodeOf[count] capacity(9) = map(range(0, 9), k => ticTacToeStationFills.cell)
   table ticTacToeMarkCodeOf[count] capacity(9) = map(range(0, 9), k => 0)
   table ticTacToeGlyphOf[count]: Text capacity(9) = map(range(0, 9), k => "")
 
   // A mark's glyph keyed by the mark.
   table ticTacToeStationGlyphs: Text capacity(3) = ticTacToeStationGlyphTexts
-  table ticTacToeStationLines: Text capacity(length(ticTacToeStationLineTexts)) = ticTacToeStationLineTexts
 }
 
-// A move through a station's mailbox (rules.puck's door): `mark` claims `cell`.
-rule template ticTacToeStationAsk(mark, cell) {
-  ticTacToeMark[$member] = mark
-  ticTacToeCell[$member] = cell
-  ticTacToeRequest[$member] += 1
+// A pick: on a board cell it moves the cursor there and claims the cell on the chair's turn; with no pointer on the board
+// it claims the cursor's cell; once the game is decided it starts the next.
+rule template ticTacToeStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  if ticTacToeWinner[m] {
+    ticTacToeAsk[m] += 1
+  } else {
+    ticTacToeCursorOf[m][chair] = cell
+    if ticTacToeTurn[m] == seat {
+      ticTacToeMark[m] = seat
+      ticTacToeCell[m] = cell
+      boardDoorSend(game: ticTacToeNames, t: m)
+    }
+  }
 }
+// The status line: the mark to move, or the game's end.
+function ticTacToeStationCode(m) = (ticTacToeWinner[m] == 0) ? (ticTacToeTurn[m] - 1) : (ticTacToeWinner[m] + 1)
 
 // The stations' tic-tac-toe, one set for every station after `gameStationRules`: the station's table follows what it
-// shows and the computer takes the marks whose chairs stand empty; the chairs' presses; the game's own rules
-// (rules.puck) and the computer's; then the glass, which follows what the game wrote. A chair's press is taken only while
-// the station's mailbox is empty, so no request overwrites one the door has not answered.
+// shows and the computer takes the marks whose chairs stand empty; the chairs' steps and picks; the game's own rules
+// (rules.puck) and the computer's; then the glass, which follows what the game wrote.
 template ticTacToeStationRules(game) {
-  rule "tic-tac-toe-station-follow" {
-    local shown = gameStationGame[$member] == game
-    when ticTacToeTable[$member] != shown
-    mode: Level
-    forEach: gameStationOf
-    ticTacToeTable[$member] = shown
-  }
-  rule "tic-tac-toe-station-computers" {
-    local x = 1 - gameStationChairOf[$member].near
-    local o = 1 - gameStationChairOf[$member].far
-    when ticTacToeComputerX[$member] != x or ticTacToeComputerO[$member] != o
-    mode: Level
-    forEach: gameStationOf
-    ticTacToeComputerX[$member] = x
-    ticTacToeComputerO[$member] = o
-  }
-  rule "tic-tac-toe-station-new" {
-    when gameStationGame[$member] == game and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    ticTacToeAsk[$member] += 1
-  }
-
-  for chair in gameStationDuel {
-    let mark = (chair.name == "near") ? 1 : 2
-
-    // A step moves the chair's cursor a cell in its own frame. The step's grid counts from the near chair's right and
-    // nearest row (contexts/tabletop.puck's), the board's cells from its top left, so a cell `k` is the step's `8 - k`.
-    rule $"tic-tac-toe-station-step-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when gameStationGame[$member] == game and (ahead or right)
-      mode: Level
-      forEach: gameStationOf
-      ticTacToeCursorOf[$member][chair.name] = (
-        8 - seatStepCellOn(chair.side, 8 - ticTacToeCursorOf[$member][chair.name], 3, 3, ahead, right)
-      )
-    }
-
-    // A pick: on a board cell it moves the cursor there and claims the cell on the chair's turn; with no pointer on the
-    // board it claims the cursor's cell; once the game is decided it starts the next.
-    rule $"tic-tac-toe-station-pick-{chair.name}" {
-      local pointed = gameStationPointerOf[$member][chair.name]
-      local bx = ticTacToeStationBoard.x1 - gameStationCellX(pointed)
-      local bz = ticTacToeStationBoard.z1 - gameStationCellZ(pointed)
-      local onBoard = (
-        pointed >= 0 and bx >= 0 and bx < 3 * ticTacToeStationCell and bz >= 0 and bz < 3 * ticTacToeStationCell
-      )
-      local k = (
-        onBoard ? (3 * toInt(bz / ticTacToeStationCell) + toInt(bx / ticTacToeStationCell)) :
-        ticTacToeCursorOf[$member][chair.name]
-      )
-      when (gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
-        ticTacToeRequest[$member] == ticTacToeApplied[$member])
-      mode: Edge
-      forEach: gameStationOf
-      if ticTacToeWinner[$member] {
-        ticTacToeAsk[$member] += 1
-      } else {
-        ticTacToeCursorOf[$member][chair.name] = k
-        if ticTacToeTurn[$member] == mark {
-          ticTacToeStationAsk(mark: mark, cell: k)
-        }
-      }
-    }
-  }
+  let board = ticTacToeOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
+  boardStationComputers(board: board)
+  boardStationNew(board: board)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: ticTacToeStationPicked)
 
   ticTacToeGame()
   ticTacToeComputer()
@@ -370,25 +342,7 @@ template ticTacToeStationRules(game) {
     )
   }
 
-  // The status line while tic-tac-toe is shown: the mark to move, or the game's end.
-  rule "tic-tac-toe-station-status" {
-    local winner = ticTacToeWinner[$member]
-    local code = (
-      (gameStationGame[$member] != game) ? -1 : ((winner == 0) ? (ticTacToeTurn[$member] - 1) : (winner + 1))
-    )
-    when ticTacToeStationStatus[$member] != code
-    mode: Level
-    forEach: gameStationOf
-    ticTacToeStationStatus[$member] = code
-    if code >= 0 {
-      setState(
-        state: gameStationStatus,
-        key: $member,
-        fromState: ticTacToeStationLines,
-        fromKey: ticTacToeStationStatus[$member]
-      )
-    }
-  }
+  boardStationStatus(board: board, code: ticTacToeStationCode)
 }
 
 // The console's commands over every station: `tic-tac-toe.move` claims a cell for a mark, `tic-tac-toe.new` starts a game.

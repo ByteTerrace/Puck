@@ -30,7 +30,11 @@
 // door answers `applied`, `result` (1 moved, 2 passed, -1 refused) and, for a refusal, `refusal`. A table plays the sides
 // `sides` names (a bit a side, `sternhalmaSidesOf`), nearest first and then counterclockwise; bumping `ask` sets them out
 // again for a new game. `sternhalmaWinner` is -1 while the game goes on, the side that won, or 6 for a game the move limit
-// drew; each table counts each side's wins.
+// drew; each table counts each side's wins. The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
+
+// The game's names, as the board door and a station name it.
+let sternhalmaNames = { rows: "sternhalma", rules: "sternhalma" }
 
 // Whether (q, r) is a hole of the star: at least two of its three cube coordinates lie within 4 of the middle.
 function sternhalmaInStar(q, r) = (((((q >= -4) and (q <= 4)) ? 1 : 0) +
@@ -99,15 +103,12 @@ let sternhalmaFourSides = 27
 // The most moves a game runs to before it is drawn.
 let sternhalmaMoveLimit = 1200
 
-// Each table's mailbox, door, game and computer, one row a field keyed by table, with the value a table starts at.
-// `Phase` is the step the computer is at (-1 at rest) and `Weighing` the hole of the marble it weighs.
+// Each table's request, game and computer, one row a field keyed by table, with the value a table starts at. `Phase` is
+// the step the computer is at (-1 at rest) and `Weighing` the hole of the marble it weighs.
 let sternhalmaFields = [
-  { name: "Request", value: 0 }
-  { name: "Applied", value: 0 }
   { name: "Mark", value: 0 }
   { name: "From", value: -1 }
   { name: "To", value: -1 }
-  { name: "Result", value: 0 }
   { name: "Refusal", value: 0 }
   { name: "Ask", value: 0 }
   { name: "Answered", value: 0 }
@@ -183,10 +184,10 @@ template sternhalmaHoles(count, spacing = 1, origin = [0, 0, 0]) {
 }
 
 // Sternhalma's state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
-// unless `playing` is 0, the sides `sides` names (two by default); each table's state as one row a field; each table's
-// marbles (where each stands, and the number each holds on the board), its board and its hops; the computer's sides at
-// each table (`computers`, a bit a side as `sides`) and the ticks it waits before it moves (`pace`); and the lookups
-// every table shares.
+// unless `playing` is 0, the sides `sides` names (two by default); each table's board door and state as one row a
+// field; each table's marbles (where each stands, and the number each holds on the board), its board and its hops; the
+// computer's sides at each table (`computers`, a bit a side as `sides`) and the ticks it waits before it moves (`pace`);
+// and the lookups every table shares.
 template sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace = 30, playing = 1) {
   table sternhalmaGameOf[count] as g capacity(1) {
     at = g
@@ -195,6 +196,7 @@ template sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace 
   table sternhalmaSidesOf capacity(count) = map(range(0, count), t => sides)
   table sternhalmaComputers capacity(count) = map(range(0, count), t => computers)
   table sternhalmaPace capacity(count) = map(range(0, count), t => pace)
+  boardDoorState(game: sternhalmaNames, count: count)
   for field in sternhalmaFields {
     table $"sternhalma{field.name}" capacity(count) = map(range(0, count), t => field.value)
   }
@@ -310,7 +312,7 @@ template sternhalmaGame() {
     forEach: sternhalmaGameOf
     local from = sternhalmaFrom[$member]
     when (sternhalmaTable[$member] == 1 and
-      sternhalmaRequest[$member] != sternhalmaApplied[$member] and
+      boardDoorAsked(sternhalmaNames, $member) and
       from >= 0 and
       from < sternhalmaHoleCount)
     transform boardHops(row: sternhalmaReach[$member], board: sternhalmaBoard[$member], from: sternhalmaFrom[$member])
@@ -345,7 +347,7 @@ template sternhalmaGame() {
       )
     )
     local legal = refusal == sternhalmaRefusals.none
-    when sternhalmaTable[$member] == 1 and sternhalmaRequest[$member] != sternhalmaApplied[$member]
+    when sternhalmaTable[$member] == 1 and boardDoorAsked(sternhalmaNames, $member)
     if legal and not passing {
       sternhalmaMarbleOf[$member][held] = to
       sternhalmaLastFrom[$member] = from
@@ -356,8 +358,7 @@ template sternhalmaGame() {
       sternhalmaTurn[$member] = sternhalmaNext(mark)
       sternhalmaPaceFrom[$member] = $tick
     }
-    sternhalmaApplied[$member] = sternhalmaRequest[$member]
-    sternhalmaResult[$member] = legal ? (passing ? 2 : 1) : -1
+    boardDoorAnswer(game: sternhalmaNames, t: $member, result: legal ? (passing ? 2 : 1) : -1)
     sternhalmaRefusal[$member] = refusal
   }
 
@@ -418,7 +419,7 @@ function sternhalmaWorth(side, from, to, moves, gain) = ((gain * 256) +
 function sternhalmaThinks(side) = (sternhalmaPlaying() and
   sternhalmaTurn[$member] == side and
   $tick >= sternhalmaPaceFrom[$member] + sternhalmaPace[$member] and
-  sternhalmaRequest[$member] == sternhalmaApplied[$member])
+  boardDoorClear(sternhalmaNames, $member))
 // The holes the computer weighs a tick at each table where it thinks, and the steps a marble's weighing takes: one to
 // take the marble up, one to read its hops off the board, then a span of holes each.
 let sternhalmaWeighSpan = 31
@@ -516,7 +517,7 @@ template sternhalmaComputer() {
       sternhalmaMark[$member] = side
       sternhalmaFrom[$member] = forward ? (sternhalmaMarbleOf[$member][marble] ?? -1) : -1
       sternhalmaTo[$member] = forward ? (choice % 256) : -1
-      sternhalmaRequest[$member] += 1
+      boardDoorSend(game: sternhalmaNames, t: $member)
       sternhalmaChoice[$member] = -1
       sternhalmaPhase[$member] = -1
     }

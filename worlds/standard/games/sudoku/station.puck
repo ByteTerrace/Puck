@@ -19,6 +19,7 @@
 // steps the cursor) a pick steps the cursor cell's digit and the cancel button clears it. The station deals its first
 // puzzle the first time it shows Sudoku. The pad and the pencil mode are the station's, shared by both chairs.
 import "../../game-station-set"
+import "../board-station"
 import "rules"
 
 // The board's cells, the board's rectangle in the station's frame (from the near player's left edge of the board area,
@@ -268,21 +269,45 @@ template sudokuStationBoard(station, index, game) {
   }
 }
 
+// The board as the station plays it (../board-station.puck): from either chair, each cursor starting at the board's
+// centre; the cells run row by row from the near chair's top left, so they count from the step grid's opposite corner
+// (contexts/tabletop.puck's).
+let sudokuStationGrid = {
+  columns: 9
+  rows: 9
+  size: sudokuStationCell
+  x0: sudokuStationBoard.x1
+  z0: sudokuStationBoard.z1
+  across: -1
+  away: -1
+  turn: "both"
+}
+function sudokuStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
+  sudokuStationGrid,
+  side,
+  cursor,
+  ahead,
+  right
+)
+function sudokuStationAim(x, z, seat) = boardStationGridAim(sudokuStationGrid, x, z)
+let sudokuOnStation = {
+  rows: "sudoku"
+  rules: "sudoku"
+  chairs [{ place: "near", seat: 1, cursor: 40 }, { place: "far", seat: 2, cursor: 40 }]
+  step: sudokuStationStep
+  aim: sudokuStationAim
+}
+
 // What the world holds for the stations' Sudoku, inside its `state.world` block: the game's tables, one a station
-// (rules.puck), and for the glass each station's cursors (keyed `near` and `far`, at the board's centre), pencil mode and
-// status line's last code, and its members of the families the board's paints read (each cell's fill and digit codes,
-// which number their inks, and its digit and pencil marks; each button's code); and the lookups every station's rules
-// copy from.
+// (rules.puck), and for the glass each station's chairs and status line (boardStationState), its pencil mode and its
+// members of the families the board's paints read (each cell's fill and digit codes, which number their inks, and its
+// digit and pencil marks; each button's code); and the lookups every station's rules copy from.
 template sudokuStationState(stations) {
   let count = length(stations)
 
   sudokuState(count: count)
-  table sudokuCursorOf[count] capacity(2) {
-    near = 40
-    far = 40
-  }
+  boardStationState(board: sudokuOnStation, count: count, lines: sudokuStationLineTexts)
   table sudokuPencil capacity(count) = map(range(0, count), s => 0)
-  table sudokuStationStatus capacity(count) = map(range(0, count), s => -1)
   table sudokuFillCodeOf[count] capacity(81) = map(range(0, 81), k => sudokuStationRestFill(k))
   table sudokuDigitCodeOf[count] capacity(81) = map(range(0, 81), k => sudokuStationDigitInks.entered)
   table sudokuDrawnOf[count] capacity(81) = map(range(0, 81), k => 0)
@@ -293,112 +318,86 @@ template sudokuStationState(stations) {
 
   table sudokuStationGlyphs: Text capacity(10) = map(range(0, 10), d => (d == 0) ? "" : $"{d}")
   table sudokuStationMarkTexts: Text capacity(512) = map(range(0, 512), mask => sudokuStationMarkText(mask))
-  table sudokuStationLines: Text capacity(length(sudokuStationLineTexts)) = sudokuStationLineTexts
 }
 
-// A request through a station's mailbox (rules.puck's door): `action`, on `cell` with `digit` where it names them.
-rule template sudokuStationAsk(action, cell = 0, digit = 0) {
-  sudokuAction[$member] = action
-  sudokuCell[$member] = cell
-  sudokuDigit[$member] = digit
-  sudokuRequest[$member] += 1
+// A request through station `m`'s mailbox (rules.puck's door): `action`, on `cell` with `digit` where it names them.
+rule template sudokuStationAsk(m, action, cell = 0, digit = 0) {
+  sudokuAction[m] = action
+  sudokuCell[m] = cell
+  sudokuDigit[m] = digit
+  boardDoorSend(game: sudokuNames, t: m)
 }
+// NEW GAME deals another puzzle of the same level.
+rule template sudokuStationDeal(board, m) {
+  sudokuStationAsk(m: m, action: sudokuActions.deal)
+}
+// A pick: on another board cell it moves the cursor there; on the pad it presses the button under the pointer; on the
+// cursor's own cell, or with no pointer on the board or the pad, it steps the cursor cell's digit on.
+rule template sudokuStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  local padX = sudokuStationPad.x1 - px
+  local padZ = sudokuStationPad.z1 - pz
+  local onPad = (
+    pointed >= 0 and padX >= 0 and padX < sudokuStationPadWide and padZ >= 0 and padZ < 5 * sudokuStationPadRow
+  )
+  local band = toInt(padZ / sudokuStationPadRow)
+  local third = toInt(3 * padX / sudokuStationPadWide)
+  local button = (
+    (band < 3) ? (3 * band + third) : ((band == 3) ? (9 + toInt(2 * padX / sudokuStationPadWide)) : (11 + third))
+  )
+  local cursor = sudokuCursorOf[m][chair]
+  if aimed >= 0 and aimed != cursor {
+    sudokuCursorOf[m][chair] = aimed
+  } else if onPad and button < 9 {
+    sudokuStationAsk(
+      m: m,
+      action: (sudokuPencil[m] == 1) ? sudokuActions.mark : sudokuActions.digit,
+      cell: cursor,
+      digit: button + 1
+    )
+  } else if onPad and button == 9 {
+    sudokuStationAsk(m: m, action: sudokuActions.erase, cell: cursor)
+  } else if onPad and button == 10 {
+    sudokuPencil[m] = 1 - sudokuPencil[m]
+  } else if onPad {
+    sudokuLevel[m] = button - 11
+    sudokuStationAsk(m: m, action: sudokuActions.deal)
+  } else {
+    sudokuStationAsk(
+      m: m,
+      action: sudokuActions.digit,
+      cell: cursor,
+      digit: floorModulo(sudokuCellOf[m][cursor] + 1, 10)
+    )
+  }
+}
+// The cancel button clears the cursor's cell.
+rule template sudokuStationErase(m, chair, seat) {
+  sudokuStationAsk(m: m, action: sudokuActions.erase, cell: sudokuCursorOf[m][chair])
+}
+// The status line: the level, solved, or a deal under way.
+function sudokuStationCode(m) = (sudokuStatus[m] == sudokuStatuses.solved) ? 3 : ((sudokuStatus[m] ==
+  sudokuStatuses.none or
+  sudokuStage[m] != 0) ? 4 : sudokuLevel[m])
 
-// The stations' Sudoku, one set for every station after `gameStationRules`: the chairs' presses, then the game's own
-// rules (rules.puck's `sudokuGame`, `refusesClashes` and `answers` its), then the glass, which follows what the game
-// wrote. A chair's press is taken only while the station's mailbox is empty, so no request overwrites one the door has
-// not answered.
+// The stations' Sudoku, one set for every station after `gameStationRules`: the chairs' steps, picks and cancels, then
+// the game's own rules (rules.puck's `sudokuGame`, `refusesClashes` and `answers` its), then the glass, which follows
+// what the game wrote.
 template sudokuStationRules(game, refusesClashes = false, answers = false) {
+  let board = sudokuOnStation with { row: game }
   // The first time a station shows Sudoku it deals; NEW GAME deals another of the same level.
   rule "sudoku-station-first" {
     when (gameStationGame[$member] == game and
       sudokuDeals[$member] == 0 and
       sudokuStage[$member] == 0 and
-      sudokuRequest[$member] == sudokuApplied[$member])
+      boardDoorClear(sudokuNames, $member))
     mode: Level
     forEach: gameStationOf
-    sudokuStationAsk(action: sudokuActions.deal)
+    sudokuStationAsk(m: $member, action: sudokuActions.deal)
   }
-  rule "sudoku-station-new" {
-    when gameStationGame[$member] == game and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    sudokuStationAsk(action: sudokuActions.deal)
-  }
-
-  for chair in gameStationDuel {
-    // A step moves the chair's cursor a cell in its own frame. The step's grid counts from the near chair's right and
-    // nearest row (contexts/tabletop.puck's), the board's cells from its top left, so a cell `k` is the step's `80 - k`.
-    rule $"sudoku-station-step-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when gameStationGame[$member] == game and (ahead or right)
-      mode: Level
-      forEach: gameStationOf
-      sudokuCursorOf[$member][chair.name] = (
-        80 - seatStepCellOn(chair.side, 80 - sudokuCursorOf[$member][chair.name], 9, 9, ahead, right)
-      )
-    }
-
-    // A pick: on another board cell it moves the cursor there; on the pad it presses the button under the pointer; on
-    // the cursor's own cell, or with no pointer on the board or the pad, it steps the cursor cell's digit on.
-    rule $"sudoku-station-pick-{chair.name}" {
-      local pointed = gameStationPointerOf[$member][chair.name]
-      local bx = sudokuStationBoard.x1 - gameStationCellX(pointed)
-      local bz = sudokuStationBoard.z1 - gameStationCellZ(pointed)
-      local onBoard = (
-        pointed >= 0 and bx >= 0 and bx < 9 * sudokuStationCell and bz >= 0 and bz < 9 * sudokuStationCell
-      )
-      local k = 9 * toInt(bz / sudokuStationCell) + toInt(bx / sudokuStationCell)
-      local px = sudokuStationPad.x1 - gameStationCellX(pointed)
-      local pz = sudokuStationPad.z1 - gameStationCellZ(pointed)
-      local onPad = pointed >= 0 and px >= 0 and px < sudokuStationPadWide and pz >= 0 and pz < 5 * sudokuStationPadRow
-      local band = toInt(pz / sudokuStationPadRow)
-      local third = toInt(3 * px / sudokuStationPadWide)
-      local button = (
-        (band < 3) ? (3 * band + third) : ((band == 3) ? (9 + toInt(2 * px / sudokuStationPadWide)) : (11 + third))
-      )
-      local cursor = sudokuCursorOf[$member][chair.name]
-      when (gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
-        sudokuRequest[$member] == sudokuApplied[$member])
-      mode: Edge
-      forEach: gameStationOf
-      if onBoard and k != cursor {
-        sudokuCursorOf[$member][chair.name] = k
-      } else if onPad and button < 9 {
-        sudokuStationAsk(
-          action: (sudokuPencil[$member] == 1) ? sudokuActions.mark : sudokuActions.digit,
-          cell: cursor,
-          digit: button + 1
-        )
-      } else if onPad and button == 9 {
-        sudokuStationAsk(action: sudokuActions.erase, cell: cursor)
-      } else if onPad and button == 10 {
-        sudokuPencil[$member] = 1 - sudokuPencil[$member]
-      } else if onPad {
-        sudokuLevel[$member] = button - 11
-        sudokuStationAsk(action: sudokuActions.deal)
-      } else {
-        sudokuStationAsk(
-          action: sudokuActions.digit,
-          cell: cursor,
-          digit: floorModulo(sudokuCellOf[$member][cursor] + 1, 10)
-        )
-      }
-    }
-
-    // The cancel button clears the cursor's cell.
-    rule $"sudoku-station-cancel-{chair.name}" {
-      when (gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 and
-        sudokuRequest[$member] == sudokuApplied[$member])
-      mode: Edge
-      forEach: gameStationOf
-      sudokuStationAsk(action: sudokuActions.erase, cell: sudokuCursorOf[$member][chair.name])
-    }
-  }
+  boardStationNew(board: board, ask: sudokuStationDeal)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: sudokuStationPicked)
+  boardStationCancel(board: board, cancelled: sudokuStationErase)
 
   sudokuGame(refusesClashes: refusesClashes, answers: answers)
 
@@ -479,28 +478,7 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     sudokuPadCodeOf[$member][$each] = want
   }
 
-  // The status line while Sudoku is shown: the level, solved, or a deal under way.
-  rule "sudoku-station-status" {
-    local code = (
-      (gameStationGame[$member] != game) ? -1 :
-      (
-        (sudokuStatus[$member] == sudokuStatuses.solved) ? 3 :
-        ((sudokuStatus[$member] == sudokuStatuses.none or sudokuStage[$member] != 0) ? 4 : sudokuLevel[$member])
-      )
-    )
-    when sudokuStationStatus[$member] != code
-    mode: Level
-    forEach: gameStationOf
-    sudokuStationStatus[$member] = code
-    if code >= 0 {
-      setState(
-        state: gameStationStatus,
-        key: $member,
-        fromState: sudokuStationLines,
-        fromKey: sudokuStationStatus[$member]
-      )
-    }
-  }
+  boardStationStatus(board: board, code: sudokuStationCode)
 }
 
 // The console's commands over every station: `sudoku.deal` deals a level's puzzle, `sudoku.move` writes a digit (0

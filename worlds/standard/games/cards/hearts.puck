@@ -70,7 +70,8 @@ let heartsTwoOfClubs = 27
 
 // The seat `by` places on from seat s; hand n's pass goes 1 (left), 3 (right), 2 (across) or 0 (kept) seats on.
 function heartsSeatAfter(s, by) = ((s - 1 + by) % 4) + 1
-function heartsPassFor(hand) = ((hand % 4) == 0) ? 1 : (((hand % 4) == 1) ? 3 : (((hand % 4) == 2) ? 2 : 0))
+let heartsPassOrder = [1, 3, 2, 0]
+function heartsPassFor(hand) = heartsPassOrder[hand % 4]
 
 // A card's rank with the ace high (2 to 14), and the points it costs its taker.
 function heartsHigh(card) = (((cardRank[card] ?? 1) + 11) % 13) + 2
@@ -203,16 +204,16 @@ template heartsGame() {
       if pick {
         $"heartsPass{s}Of"[$each][card] = true
         $"heartsTray{s}Of"[$each][card] = true
-        remove $"heartsHeld{s}Of"[$each][$"heartsAct{s}Of"[$each].pass]
-        remove $"heartsHand{s}Of"[$each][$"heartsAct{s}Of"[$each].pass]
+        remove $"heartsHeld{s}Of"[$each][card]
+        remove $"heartsHand{s}Of"[$each][card]
         $"heartsPicks{s}"[$each] += 1
         heartsPicked[$each] += 1
       }
       if back {
         $"heartsHeld{s}Of"[$each][card] = true
         $"heartsHand{s}Of"[$each][card] = true
-        remove $"heartsPass{s}Of"[$each][$"heartsAct{s}Of"[$each].pass]
-        remove $"heartsTray{s}Of"[$each][$"heartsAct{s}Of"[$each].pass]
+        remove $"heartsPass{s}Of"[$each][card]
+        remove $"heartsTray{s}Of"[$each][card]
         $"heartsPicks{s}"[$each] -= 1
         heartsPicked[$each] -= 1
       }

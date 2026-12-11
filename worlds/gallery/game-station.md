@@ -523,7 +523,7 @@ snake; once the round ends, a pick or NEW GAME starts the next.
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
 | Touch a station from a script | `source.contact <id> down <x> 3 <z> 0 -1 0`, then `up` at the same place (a world ray straight down onto the glass) |
-| Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
+| Read chess at the glass | `world.state chessCursorOf<i>`, `chessPickedOf<i>` (each keyed by chair, as every board game's `<game>CursorOf<i>` and `<game>PickedOf<i>`), `chessStationRingCodeOf<i>` |
 | Read the holodeck's pieces | `world.state chessShown` (1 while a station's pieces stand), `chessLive` (1 a piece the game wants), `chessAt` (the mark of the square each was last stood on), `chessPieceCellOf<i>` (the game's squares) |
 | Read a station's turns played | `world.state chessStationPlies<i>`, `chessStationGames<i>` (games a self-playing station set up afresh) |
 | Move in a station's chess | `chess.move <i> 11 27` (e2 to e4) |

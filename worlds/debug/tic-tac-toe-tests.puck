@@ -133,14 +133,14 @@ test "a full board with no line is a draw" {
 // The computer at O takes the win when it has one, and blocks X's line when it has none.
 test "the computer wins when it can and blocks otherwise" {
   given {
-    ticTacToeComputerO[0] = 1
+    ticTacToeComputer2[0] = 1
     ticTacToeTurn[0] = 2
     ticTacToeBoardOf0[0] = 1
     ticTacToeBoardOf0[1] = 1
     ticTacToeBoardOf0[3] = 2
     ticTacToeBoardOf0[4] = 2
     ticTacToeMoves[0] = 4
-    ticTacToeComputerO[1] = 1
+    ticTacToeComputer2[1] = 1
     ticTacToeTurn[1] = 2
     ticTacToeBoardOf1[0] = 1
     ticTacToeBoardOf1[1] = 1
@@ -161,8 +161,8 @@ test "the computer wins when it can and blocks otherwise" {
 // Two computers play a game through, which ends with a winner or a draw, and wait for a new game.
 test "two computers play a game through" {
   given {
-    ticTacToeComputerX[0] = 1
-    ticTacToeComputerO[0] = 1
+    ticTacToeComputer1[0] = 1
+    ticTacToeComputer2[0] = 1
   }
   when {
     ticks 30

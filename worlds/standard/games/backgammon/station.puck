@@ -26,6 +26,7 @@
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
+import "../board-station"
 import "rules"
 
 // The board's grid: fourteen columns across and fourteen rows away, `backgammonStationCell` square, round the board area's
@@ -656,21 +657,35 @@ template backgammonStationSpots() {
   ]
 }
 
+// The board as the station plays it (../board-station.puck): White from the near chair and Black from the far. Right and
+// left step a chair's cursor one place along the board, round the points and then the bar and the trays; ahead and behind
+// step it across to the point facing it. A press off the board picks nothing.
+function backgammonStationStepped(m, side, cursor, ahead, right) = (ahead != 0) ? ((cursor < 24) ? (23 - cursor) :
+  cursor) : backgammonStationStep(cursor, ((side == 0) ? -1 : 1) * right * ((cursor <= 11) ? 1 : -1))
+function backgammonStationAim(x, z, seat) = backgammonStationAimed(
+  x - gameStationBoardMid[0],
+  z - gameStationBoardMid[1]
+)
+let backgammonOnStation = {
+  rows: "backgammon"
+  rules: "backgammon"
+  chairs [{ place: "near", seat: 1, cursor: 7 }, { place: "far", seat: 2, cursor: 16 }]
+  step: backgammonStationStepped
+  aim: backgammonStationAim
+  strict: true
+}
+
 // What the world holds for the stations' backgammon, inside its `state.world` block: the game's tables, one a station,
-// none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by
-// station); the points each station lights for a selected checker (the landing by each die and the selection it was read
-// for); each station's status line's last code; each point's outline code, which numbers the outline's ink in
-// `backgammonStationRingInks`; each body's number, keyed by its placement; the pool's rows; and the status lines.
+// none playing until its station shows the game (rules.puck); each station's chairs, their selections and its status
+// line (boardStationState); the points each station lights for a selected checker (the landing by each die and the
+// selection it was read for); each point's outline code, which numbers the outline's ink in `backgammonStationRingInks`;
+// each body's number, keyed by its placement; and the pool's rows.
 template backgammonStationState(stations) {
   let count = length(stations)
 
   backgammonState(count: count, pace: 40, stepPace: 14, playing: 0)
-  table backgammonCursornear capacity(count) = map(range(0, count), s => 7)
-  table backgammonCursorfar capacity(count) = map(range(0, count), s => 16)
-  for seat in backgammonStationSeats {
-    table $"backgammonPicked{seat.place.name}" capacity(count) = map(range(0, count), s => -1)
-  }
-  for field in ["HintA", "HintB", "Hinted", "HintVersion", "StationStatus"] {
+  boardStationState(board: backgammonOnStation, count: count, lines: backgammonStationLineTexts, picks: true)
+  for field in ["HintA", "HintB", "Hinted", "HintVersion"] {
     table $"backgammon{field}" capacity(count) = map(range(0, count), s => -1)
   }
   table backgammonRingCodeOf[count] capacity(28) = map(range(0, 28), k => backgammonStationRings.rest)
@@ -685,7 +700,6 @@ template backgammonStationState(stations) {
     pools: map(range(0, count), s => $"{s}"),
     rows: backgammonHoloRows
   )
-  table backgammonStationLines: Text capacity(length(backgammonStationLineTexts)) = backgammonStationLineTexts
 }
 
 // The board column a point of the glass `x` across from the middle lies in, for a point on the board.
@@ -709,27 +723,98 @@ function backgammonStationRingOf(code, side) = (code < 24) ? code : (code + ((si
 // trays.
 function backgammonStationStep(at, way) = (at + way + 26) % 26
 
-// A request through a station's mailbox: side `side` acts (`action`), stepping from `from` by die `die`.
-rule template backgammonStationAsk(side, action, from = -1, die = 0) {
-  backgammonMark[$member] = side
-  backgammonAction[$member] = action
-  backgammonFrom[$member] = from
-  backgammonDie[$member] = die
-  backgammonRequest[$member] += 1
+// A request through station `m`'s mailbox: side `side` acts (`action`), stepping from `from` by die `die`.
+rule template backgammonStationAsk(m, side, action, from = -1, die = 0) {
+  backgammonMark[m] = side
+  backgammonAction[m] = action
+  backgammonFrom[m] = from
+  backgammonDie[m] = die
+  boardDoorSend(game: backgammonNames, t: m)
 }
 
-// The stations' backgammon, one set for every station after `gameStationRules`: the station's table follows what it
-// shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck)
-// and the computer's; then the hints, the outlines, the holodeck, which stands each checker in its spot and each die and
-// the cube on their faces, and the status line. A chair's press is taken only while the station's mailbox is empty.
-template backgammonStationRules(game, count) {
-  rule "backgammon-station-follow" {
-    local shown = gameStationGame[$member] == game
-    when backgammonTable[$member] != shown
-    mode: Level
-    forEach: gameStationOf
-    backgammonTable[$member] = shown
+// Whether the checker of side `side` on place `at` (a point, or the bar) is there at the station under `$member`.
+function backgammonStationHolds(side, at) = (at == backgammonBar) ? (backgammonBarOf(side) > 0) : (at >= 0 and
+  at < 24 and
+  backgammonMine(side, (backgammonPointOf[$member][at] ?? 0)) > 0)
+// A pick: it moves the cursor to the place picked (the cube aside). What it does follows the game: a new game once one is
+// decided, taking a double offered, rolling or offering to double before the roll, and moving or selecting a checker
+// after it.
+rule template backgammonStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  local picked = backgammonPickedOf[m][chair]
+  local playing = backgammonWinner[m] == 0 and backgammonClearing[m] == 0
+  local answering = playing and backgammonOffer[m] == 3 - seat
+  local opening = (
+    playing and
+    backgammonTurn[m] == seat and
+    backgammonRolled[m] == 0 and
+    backgammonRolling[m] == 0 and
+    backgammonOffer[m] == 0
+  )
+  local doubling = (
+    opening and cell == 30 and backgammonCube[m] < 64 and (backgammonOwner[m] == 0 or backgammonOwner[m] == seat)
+  )
+  local moving = playing and backgammonTurn[m] == seat and backgammonRolled[m] == 1 and backgammonOffer[m] == 0
+  local hinted = moving and picked >= 0 and backgammonHinted[m] == picked
+  local byFirst = hinted and backgammonHintA[m] >= 0 and cell == backgammonHintA[m]
+  local bySecond = hinted and backgammonHintB[m] >= 0 and cell == backgammonHintB[m]
+  // Both dice land on a tray only when both bear the checker off: the lower is spent, keeping the higher.
+  local die = (
+    (byFirst and bySecond) ? minimum(backgammonDie1[m], backgammonDie2[m]) :
+    (byFirst ? backgammonDie1[m] : backgammonDie2[m])
+  )
+  local holds = backgammonStationHolds(seat, cell)
+  if cell < 26 {
+    backgammonCursorOf[m][chair] = cell
   }
+  if backgammonWinner[m] > 0 {
+    backgammonAsk[m] += 1
+  }
+  if answering {
+    backgammonStationAsk(m: m, side: seat, action: backgammonActions.take)
+  }
+  if opening {
+    backgammonStationAsk(m: m, side: seat, action: doubling ? backgammonActions.double : backgammonActions.roll)
+  }
+  if byFirst or bySecond {
+    backgammonStationAsk(m: m, side: seat, action: backgammonActions.step, from: picked, die: die)
+    backgammonPickedOf[m][chair] = -1
+  }
+  if moving and not (byFirst or bySecond) and holds {
+    backgammonPickedOf[m][chair] = (picked == cell) ? -1 : cell
+  }
+}
+// The cancel button drops a double offered, or lets a selection go.
+function backgammonStationAnswering(m, seat) = backgammonWinner[m] == 0 and backgammonOffer[m] == 3 - seat
+function backgammonStationMayCancel(m, chair, seat) = backgammonStationAnswering(m, seat) or
+  backgammonPickedOf[m][chair] >= 0
+rule template backgammonStationCancelled(m, chair, seat) {
+  if backgammonStationAnswering(m, seat) {
+    backgammonStationAsk(m: m, side: seat, action: backgammonActions.drop)
+  } else {
+    backgammonPickedOf[m][chair] = -1
+  }
+}
+// A selection the board no longer holds as the chair's own checker on its turn with dice to play is let go.
+function backgammonStationKept(m, chair, seat, picked) = (backgammonStationHolds(seat, picked) and
+  backgammonTurn[m] == seat and
+  backgammonRolled[m] == 1 and
+  backgammonWinner[m] == 0) ? picked : -1
+// The status line: the opening roll, the side to roll (and whether it may double), to move, or answering a double, or
+// the game's end and how it was won.
+function backgammonStationCode(m) = let turn = backgammonTurn[m] in
+let winner = backgammonWinner[m] in
+let may = backgammonCube[m] < 64 and (backgammonOwner[m] == 0 or backgammonOwner[m] == turn) in
+let how = (backgammonOffOf(winner) < 15) ? 3 : ((backgammonPoints[m] / maximum(backgammonCube[m], 1)) - 1) in
+((winner > 0) ? (8 + (4 * (winner - 1)) + how) : ((backgammonOffer[m] > 0) ? (5 + backgammonOffer[m]) :
+  ((turn == 0) ? 16 : ((backgammonRolled[m] == 1) ? (3 + turn) : (may ? (turn - 1) : (1 + turn))))))
+
+// The stations' backgammon, one set for every station after `gameStationRules`: the station's table follows what it
+// shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks, cancels and selections; the
+// game's own rules (rules.puck) and the computer's; then the hints, the outlines, the holodeck, which stands each checker
+// in its spot and each die and the cube on their faces, and the status line.
+template backgammonStationRules(game, count) {
+  let board = backgammonOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
   rule "backgammon-station-computers" {
     local computers = (
       ((gameStationChairOf[$member].near == 0) ? 1 : 0) + ((gameStationChairOf[$member].far == 0) ? 2 : 0)
@@ -739,143 +824,11 @@ template backgammonStationRules(game, count) {
     forEach: gameStationOf
     backgammonComputers[$member] = computers
   }
-  rule "backgammon-station-new" {
-    when gameStationGame[$member] == game and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    backgammonAsk[$member] += 1
-  }
-
-  for seat in backgammonStationSeats {
-    let chair = seat.place
-    let side = seat.side
-
-    // A step moves the chair's cursor one place along the board: right and left in its own frame, ahead and behind
-    // across to the point facing it.
-    rule $"backgammon-station-step-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local stepAhead = ((edges & gameStationBits.ahead) != 0) or ((edges & gameStationBits.behind) != 0)
-      local stepRight = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      local cursor = $"backgammonCursor{chair.name}"[$member]
-      local across = (cursor < 24) ? (23 - cursor) : cursor
-      local along = backgammonStationStep(cursor, ((side == 1) ? -1 : 1) * stepRight * ((cursor <= 11) ? 1 : -1))
-      when gameStationGame[$member] == game and (stepAhead or stepRight)
-      mode: Level
-      forEach: gameStationOf
-      $"backgammonCursor{chair.name}"[$member] = stepAhead ? across : along
-    }
-
-    // A pick: on the board it moves the cursor to the place picked, with no pointer on the board it picks the cursor's
-    // place. What it does follows the game: a new game once one is decided, taking a double offered, rolling or offering
-    // to double before the roll, and moving or selecting a checker after it.
-    rule $"backgammon-station-pick-{chair.name}" {
-      local pointed = gameStationPointerOf[$member][chair.name]
-      local aimed = (
-        (pointed >= 0) ?
-          backgammonStationAimed(
-            gameStationCellX(pointed) - gameStationBoardMid[0],
-            gameStationCellZ(pointed) - gameStationBoardMid[1]
-          ) :
-        -1
-      )
-      local at = (aimed >= 0) ? aimed : $"backgammonCursor{chair.name}"[$member]
-      local picked = $"backgammonPicked{chair.name}"[$member]
-      local playing = backgammonWinner[$member] == 0 and backgammonClearing[$member] == 0
-      local answering = playing and backgammonOffer[$member] == 3 - side
-      local opening = (
-        playing and
-        backgammonTurn[$member] == side and
-        backgammonRolled[$member] == 0 and
-        backgammonRolling[$member] == 0 and
-        backgammonOffer[$member] == 0
-      )
-      local doubling = (
-        opening and
-        at == 30 and
-        backgammonCube[$member] < 64 and
-        (backgammonOwner[$member] == 0 or backgammonOwner[$member] == side)
-      )
-      local moving = (
-        playing and backgammonTurn[$member] == side and backgammonRolled[$member] == 1 and backgammonOffer[$member] == 0
-      )
-      local hinted = moving and picked >= 0 and backgammonHinted[$member] == picked
-      local byFirst = hinted and backgammonHintA[$member] >= 0 and at == backgammonHintA[$member]
-      local bySecond = hinted and backgammonHintB[$member] >= 0 and at == backgammonHintB[$member]
-      // Both dice land on a tray only when both bear the checker off: the lower is spent, keeping the higher.
-      local die = (
-        (byFirst and bySecond) ? minimum(backgammonDie1[$member], backgammonDie2[$member]) :
-        (byFirst ? backgammonDie1[$member] : backgammonDie2[$member])
-      )
-      local holds = (
-        (at == backgammonBar) ? (backgammonBarOf(side) > 0) :
-        (at >= 0 and at < 24 and backgammonMine(side, (backgammonPointOf[$member][at] ?? 0)) > 0)
-      )
-      when (gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
-        backgammonRequest[$member] == backgammonApplied[$member] and
-        (pointed < 0 or aimed >= 0))
-      mode: Edge
-      forEach: gameStationOf
-      if at < 26 {
-        $"backgammonCursor{chair.name}"[$member] = at
-      }
-      if backgammonWinner[$member] > 0 {
-        backgammonAsk[$member] += 1
-      }
-      if answering {
-        backgammonStationAsk(side: side, action: backgammonActions.take)
-      }
-      if opening {
-        backgammonStationAsk(side: side, action: doubling ? backgammonActions.double : backgammonActions.roll)
-      }
-      if byFirst or bySecond {
-        backgammonStationAsk(side: side, action: backgammonActions.step, from: picked, die: die)
-        $"backgammonPicked{chair.name}"[$member] = -1
-      }
-      if moving and not (byFirst or bySecond) and holds {
-        $"backgammonPicked{chair.name}"[$member] = (picked == at) ? -1 : at
-      }
-    }
-
-    // The cancel button drops a double offered, or lets a selection go.
-    rule $"backgammon-station-cancel-{chair.name}" {
-      local picked = $"backgammonPicked{chair.name}"[$member]
-      local answering = backgammonWinner[$member] == 0 and backgammonOffer[$member] == 3 - side
-      when (gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 and
-        backgammonRequest[$member] == backgammonApplied[$member] and
-        (answering or picked >= 0))
-      mode: Edge
-      forEach: gameStationOf
-      if answering {
-        backgammonStationAsk(side: side, action: backgammonActions.drop)
-      } else {
-        $"backgammonPicked{chair.name}"[$member] = -1
-      }
-    }
-
-    // A selection the board no longer holds as the chair's own checker on its turn with dice to play is let go.
-    rule $"backgammon-station-keep-{chair.name}" {
-      local picked = $"backgammonPicked{chair.name}"[$member]
-      local holds = (
-        (picked == backgammonBar) ? (backgammonBarOf(side) > 0) :
-        (picked >= 0 and picked < 24 and backgammonMine(side, (backgammonPointOf[$member][picked] ?? 0)) > 0)
-      )
-      local want = (
-        (
-          holds and
-          backgammonTurn[$member] == side and
-          backgammonRolled[$member] == 1 and
-          backgammonWinner[$member] == 0
-        ) ? picked :
-        -1
-      )
-      when gameStationGame[$member] == game and picked != want
-      mode: Level
-      forEach: gameStationOf
-      $"backgammonPicked{chair.name}"[$member] = want
-    }
-  }
+  boardStationNew(board: board)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: backgammonStationPicked)
+  boardStationCancel(board: board, cancelled: backgammonStationCancelled, may: backgammonStationMayCancel)
+  boardStationKeep(board: board, kept: backgammonStationKept)
 
   backgammonGame(count: count)
   backgammonComputer()
@@ -884,7 +837,7 @@ template backgammonStationRules(game, count) {
   // the board or dice change under it: the place each die it has left takes it to, where the door would take the step.
   rule "backgammon-station-hint" {
     local side = backgammonTurn[$member]
-    local picked = (side == 1) ? backgammonPickednear[$member] : ((side == 2) ? backgammonPickedfar[$member] : -1)
+    local picked = (side == 1) ? backgammonPickedOf[$member].near : ((side == 2) ? backgammonPickedOf[$member].far : -1)
     local p = (picked == backgammonBar) ? 25 : ((picked >= 0) ? backgammonDistance(side, picked) : 0)
     local first = backgammonDie1[$member]
     local second = backgammonDie2[$member]
@@ -914,7 +867,7 @@ template backgammonStationRules(game, count) {
     local k = backgammonRingNo[$each]
     local side = backgammonTurn[$member]
     local mover = (backgammonRolled[$member] == 1) ? side : (3 - side)
-    local picked = (side == 1) ? backgammonPickednear[$member] : ((side == 2) ? backgammonPickedfar[$member] : -1)
+    local picked = (side == 1) ? backgammonPickedOf[$member].near : ((side == 2) ? backgammonPickedOf[$member].far : -1)
     local reaching = (
       backgammonHinted[$member] == picked and
       picked >= 0 and
@@ -934,13 +887,13 @@ template backgammonStationRules(game, count) {
         (
           playing and
           gameStationChairOf[$member].near != 0 and
-          backgammonStationRingOf(backgammonCursornear[$member], 1) == k
+          backgammonStationRingOf(backgammonCursorOf[$member].near, 1) == k
         ) ? backgammonStationRings.near :
         (
           (
             playing and
             gameStationChairOf[$member].far != 0 and
-            backgammonStationRingOf(backgammonCursorfar[$member], 2) == k
+            backgammonStationRingOf(backgammonCursorOf[$member].far, 2) == k
           ) ? backgammonStationRings.far :
           (
             reaching ? backgammonStationRings.reach :
@@ -1031,38 +984,7 @@ template backgammonStationRules(game, count) {
     backgammonHoloAt[$each] = posed
   }
 
-  // The status line while backgammon is shown: the opening roll, the side to roll (and whether it may double), to move,
-  // or answering a double, or the game's end and how it was won.
-  rule "backgammon-station-status" {
-    local turn = backgammonTurn[$member]
-    local winner = backgammonWinner[$member]
-    local may = backgammonCube[$member] < 64 and (backgammonOwner[$member] == 0 or backgammonOwner[$member] == turn)
-    local how = (
-      (backgammonOffOf(winner) < 15) ? 3 : ((backgammonPoints[$member] / maximum(backgammonCube[$member], 1)) - 1)
-    )
-    local code = (
-      (gameStationGame[$member] != game) ? -1 :
-      (
-        (winner > 0) ? (8 + (4 * (winner - 1)) + how) :
-        (
-          (backgammonOffer[$member] > 0) ? (5 + backgammonOffer[$member]) :
-          ((turn == 0) ? 16 : ((backgammonRolled[$member] == 1) ? (3 + turn) : (may ? (turn - 1) : (1 + turn))))
-        )
-      )
-    )
-    when backgammonStationStatus[$member] != code
-    mode: Level
-    forEach: gameStationOf
-    backgammonStationStatus[$member] = code
-    if code >= 0 {
-      setState(
-        state: gameStationStatus,
-        key: $member,
-        fromState: backgammonStationLines,
-        fromKey: backgammonStationStatus[$member]
-      )
-    }
-  }
+  boardStationStatus(board: board, code: backgammonStationCode)
 }
 
 // The console's commands over every station: `backgammon.roll`, `backgammon.move`, `backgammon.double`,

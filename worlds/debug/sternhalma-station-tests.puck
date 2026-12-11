@@ -65,7 +65,7 @@ test "a seated player selects a marble, sees its reach and moves it" {
     ticks 3
   }
   expect {
-    sternhalmaPickednear[0] == 6
+    sternhalmaPickedOf0.near == 6
     sternhalmaHint0[15] == 1
     sternhalmaRingCodeOf0[6] == 5
     sternhalmaRingCodeOf0[15] == 6
@@ -92,7 +92,7 @@ test "a pick on a reachable hole moves the selected marble" {
     sternhalmaBoard0[6] == 0
     sternhalmaLastTo[0] == 15
     sternhalmaTurn[0] == 3
-    sternhalmaPickednear[0] == -1
+    sternhalmaPickedOf0.near == -1
     sternhalmaRingCodeOf0[15] == 1
   }
 }
@@ -111,7 +111,7 @@ test "the cancel button lets a selection go" {
     ticks 3
   }
   expect {
-    sternhalmaPickednear[0] == -1
+    sternhalmaPickedOf0.near == -1
     sternhalmaHint0[15] == -1
     sternhalmaRingCodeOf0[6] == 1
   }

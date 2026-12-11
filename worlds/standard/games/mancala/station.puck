@@ -1,6 +1,7 @@
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
+import "../board-station"
 import "rules"
 
 let mancalaLook = {
@@ -249,19 +250,16 @@ template mancalaStationWorld(stations, row, game, options) {
         mancalaAllCups,
         p => p == mancalaHand ? 0 : mancalaOpening(p, seedsPerPit)
       )
-      table mancalaGlassOf[count] capacity(8) {
-        near = 2
-        far = 9
+      boardStationState(board: mancalaOnStation, count: count, lines: mancalaLines)
+      table mancalaGlassOf[count] capacity(5) {
         carrying = 0
         sowed = 0
         due = 0
         tidy = 0
-        status = -1
         ready = 0
       }
       table mancalaComputerReady capacity(count) = map(range(0, count), s => 0)
       table mancalaChoiceOf[count] capacity(6) = map(range(0, 6), p => 0)
-      table mancalaStatusLines: Text capacity(length(mancalaLines)) ruleOwned = mancalaLines
       holodeckState(
         bodies: flatMap(rosters, bodies => bodies),
         pools: map(range(0, count), s => $"{s}"),
@@ -270,6 +268,36 @@ template mancalaStationWorld(stations, row, game, options) {
     }
   }
 }
+
+// The cups as the station plays them (../board-station.puck): the near chair sows from pits 0 to 5 and the far chair from
+// 7 to 12, each cursor starting on its row's third pit and stepping along that row alone; a pick on the chair's own row
+// picks the pit under it, on its turn once the cups have settled, and anywhere else on the glass picks nothing.
+function mancalaStationStep(m, side, cursor, ahead, right) = clamp(
+  cursor + right,
+  (side == 0) ? 0 : 7,
+  (side == 0) ? 5 : 12
+)
+function mancalaStationAim(x, z, seat) = (abs(z - mancalaCupZ(7 * seat)) < 0.12 and abs(x) < 0.60) ? ((seat == 0) ? toInt(
+      3 - x / mancalaPitch
+    ) :
+    (12 - toInt(3 - x / mancalaPitch))) :
+  -1
+let mancalaOnStation = {
+  rows: "mancala"
+  rules: "mancala"
+  chairs [{ place: "near", seat: 0, cursor: 2 }, { place: "far", seat: 1, cursor: 9 }]
+  step: mancalaStationStep
+  aim: mancalaStationAim
+  door: false
+  strict: true
+}
+function mancalaStationMay(m, chair, seat) = mancalaGlassOf[m].ready and mancalaMoveOf[m].turn == seat
+rule template mancalaStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  mancalaCursorOf[m][chair] = cell
+  mancalaAsk(side: seat, pit: cell)
+}
+function mancalaStationCode(m) = (mancalaMoveOf[m].winner > 0) ? (2 + mancalaMoveOf[m].winner) :
+  ((mancalaMoveOf[m].phase > 0) ? 2 : mancalaMoveOf[m].turn)
 
 rule template mancalaTransfer(from, to, n, seeds) {
   mancalaSpotOf[$member][n] = ((to * seeds + mancalaWorkingOf[$member][to]) * seeds) + n
@@ -281,6 +309,7 @@ template mancalaStationPlay(stations, row, game, options) {
   let seeds = 12 * game.seedsPerPit
   let handFloor = mancalaHand * seeds * seeds
   let handCeiling = (mancalaHand + 1) * seeds * seeds - 1
+  let board = mancalaOnStation with { row: row }
   rule "mancala-show" {
     local shown = gameStationGame[$member] == row
     when mancalaPlaying[$member] != shown
@@ -288,7 +317,6 @@ template mancalaStationPlay(stations, row, game, options) {
     forEach: mancalaTableOf
     mancalaPlaying[$member] = shown
     mancalaGlassOf[$member].ready = 0
-    mancalaGlassOf[$member].status = -1
     holodeckShow(
       pool: $member,
       shown: shown and mancalaMoveOf[$member].winner == 0,
@@ -319,35 +347,8 @@ template mancalaStationPlay(stations, row, game, options) {
     }
   }
 
-  for (chair, side) in gameStationDuel {
-    rule $"mancala-cursor-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local step = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      local at = mancalaGlassOf[$member][chair.name]
-      when mancalaPlaying[$member] and step
-      mode: Edge
-      forEach: mancalaTableOf
-      mancalaGlassOf[$member][chair.name] = clamp(at + step, 7 * side, 7 * side + 5)
-    }
-
-    rule $"mancala-pick-{chair.name}" {
-      local pointer = gameStationPointerOf[$member][chair.name]
-      local x = gameStationCellX(pointer)
-      local z = gameStationCellZ(pointer)
-      local column = toInt(3 - x / mancalaPitch)
-      local onRow = pointer >= 0 and abs(z - mancalaCupZ(7 * side)) < 0.12 and abs(x) < 0.60
-      local pit = pointer < 0 ? mancalaGlassOf[$member][chair.name] : (onRow ? (side == 0 ? column : 12 - column) : -1)
-      when mancalaPlaying[$member] and mancalaGlassOf[$member].ready and mancalaMoveOf[$member].turn == side and (
-          gameStationEdgesOf[$member][chair.name] & gameStationBits.pick
-        ) != 0
-      mode: Edge
-      forEach: mancalaTableOf
-      if pit >= 0 {
-        mancalaGlassOf[$member][chair.name] = pit
-        mancalaAsk(side: side, pit: pit)
-      }
-    }
-  }
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: mancalaStationPicked, may: mancalaStationMay)
 
   mancalaRules(seedsPerPit: game.seedsPerPit, capture: game.capture, physical: true)
 
@@ -495,8 +496,8 @@ template mancalaStationPlay(stations, row, game, options) {
 
   rule "mancala-cup-ring" {
     local pit = mancalaCupNumber[$each]
-    local near = gameStationChairOf[$member].near and mancalaGlassOf[$member].near == pit
-    local far = gameStationChairOf[$member].far and mancalaGlassOf[$member].far == pit
+    local near = gameStationChairOf[$member].near and mancalaCursorOf[$member].near == pit
+    local far = gameStationChairOf[$member].far and mancalaCursorOf[$member].far == pit
     local ink = near ? 1 : (far ? 2 : 0)
     when mancalaPlaying[$member] and mancalaRingOf[$member][$each] != ink
     mode: Level
@@ -504,15 +505,7 @@ template mancalaStationPlay(stations, row, game, options) {
     mancalaRingOf[$member][$each] = ink
   }
 
-  rule "mancala-status" {
-    local winner = mancalaMoveOf[$member].winner
-    local code = winner > 0 ? 2 + winner : (mancalaMoveOf[$member].phase > 0 ? 2 : mancalaMoveOf[$member].turn)
-    when mancalaPlaying[$member] and mancalaGlassOf[$member].status != code
-    mode: Level
-    forEach: mancalaTableOf
-    mancalaGlassOf[$member].status = code
-    setState(state: gameStationStatus, key: $member, fromState: mancalaStatusLines, fromKey: code)
-  }
+  boardStationStatus(board: board, code: mancalaStationCode)
 }
 
 // Each record allocates exactly as many bodies as its opening needs. A capture of 0 disables captures.

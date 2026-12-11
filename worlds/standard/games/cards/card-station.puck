@@ -481,13 +481,7 @@ template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, f
 // status line 3 (`<game>Lines`, which says another table is playing) until one of the others stops.
 template cardStationTable(game, row, limit = null, count = 0) {
   if limit == null {
-    rule $"{game.rules}-station-follow" {
-      local shown = gameStationGame[$member] == row
-      when $"{game.rows}Table"[$member] != shown
-      mode: Level
-      forEach: gameStationOf
-      $"{game.rows}Table"[$member] = shown
-    }
+    gameStationFollow(game: game, row: row)
   } else {
     for m in range(0, count) {
       rule $"{game.rules}-station-follow-{m}" {

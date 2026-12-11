@@ -75,7 +75,7 @@ test "a seated player selects a checker, sees where it can go and moves it" {
     ticks 3
   }
   expect {
-    backgammonPickednear[0] == 7
+    backgammonPickedOf0.near == 7
     backgammonHintA[0] == 4
     backgammonHintB[0] == 6
     backgammonRingCodeOf0[7] == 3
@@ -114,7 +114,7 @@ test "a pick on a lit point moves the selected checker" {
     backgammonPointOf0[7] == 2
     backgammonLeft1[0] == 0
     backgammonSpotOf0[9] == 64
-    backgammonPickednear[0] == -1
+    backgammonPickedOf0.near == -1
     backgammonRingCodeOf0[4] == 1
     backgammonRingCodeOf0[7] == 5
   }
@@ -143,7 +143,7 @@ test "the cancel button lets a selection go" {
     ticks 3
   }
   expect {
-    backgammonPickednear[0] == -1
+    backgammonPickedOf0.near == -1
     backgammonRingCodeOf0[4] != 4
   }
 }

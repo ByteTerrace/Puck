@@ -1,6 +1,7 @@
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
+import "../board-station"
 import "rules"
 
 let reversiLook = {
@@ -231,18 +232,15 @@ template reversiStationWorld(stations, row, game, options) {
       }
       table reversiRingOf[count] capacity(64) = map(reversiCells, n => 0)
       table reversiSquareNo capacity(64) ruleOwned = reversiCells
-      table reversiGlassOf[count] capacity(9) {
-        near = 19
-        far = 44
+      boardStationState(board: reversiOnStation, count: count, lines: reversiStatusLines)
+      table reversiGlassOf[count] capacity(6) {
         pending = -1
         disc = -1
         judging = 0
         due = 0
         ready = 0
         tidy = 0
-        status = -1
       }
-      table reversiLines: Text capacity(length(reversiStatusLines)) ruleOwned = reversiStatusLines
       holodeckState(
         bodies: flatMap(rosters, bodies => bodies),
         pools: map(range(0, count), s => $"{s}"),
@@ -261,7 +259,48 @@ rule template reversiPut(point) {
   reversiGlassOf[$member].due = $tick + reversiSettle
 }
 
+// The board as the station plays it (../board-station.puck): black from the near chair and white from the far, each
+// cursor starting beside the opening four and stepping as the step grid does (contexts/tabletop.puck's); a pick on the
+// board picks the square under it, and anywhere else on the glass picks nothing. A search judges the game.
+let reversiStationGrid = { columns: 8, rows: 8, turn: "none" }
+function reversiStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
+  reversiStationGrid,
+  side,
+  cursor,
+  ahead,
+  right
+)
+function reversiStationAim(x, z, seat) = (abs(x) < reversiEdge and abs(z) < reversiEdge) ? (toInt(
+  (z + reversiEdge) / reversiPitch
+) * 8 +
+  toInt((x + reversiEdge) / reversiPitch)) : -1
+let reversiOnStation = {
+  rows: "reversi"
+  rules: "reversi"
+  chairs [{ place: "near", seat: 1, cursor: 19 }, { place: "far", seat: 2, cursor: 44 }]
+  step: reversiStationStep
+  aim: reversiStationAim
+  door: false
+  strict: true
+  searched: true
+}
+// A pick moves the cursor to the square, and on the chair's turn with the board settled puts a disc there, or counts a
+// refusal on a square that holds one.
+rule template reversiStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  reversiCursorOf[m][chair] = cell
+  if reversiGlassOf[m].ready and reversiTurn[m] == seat and reversiPositionOf[m].winner == 0 {
+    if reversiBoard[m][cell] == 0 {
+      reversiPut(point: cell)
+    } else {
+      reversiPositionOf[m].rejected += 1
+    }
+  }
+}
+function reversiStationCode(m) = (reversiPositionOf[m].winner > 0) ? (reversiPositionOf[m].winner + 3) :
+  ((reversiPositionOf[m].passes > 0) ? (reversiTurn[m] + 1) : (reversiTurn[m] - 1))
+
 template reversiStationPlay(stations, row, game, options) {
+  let board = reversiOnStation with { row: row }
   rule "reversi-show" {
     local shown = gameStationGame[$member] == row
     when search(ply) == 0 and reversiPlaying[$member] != shown
@@ -269,7 +308,6 @@ template reversiStationPlay(stations, row, game, options) {
     forEach: reversiTableOf
     reversiPlaying[$member] = shown
     reversiGlassOf[$member].ready = 0
-    reversiGlassOf[$member].status = -1
     reversiGlassOf[$member].due = $tick + reversiSettle
     holodeckShow(
       pool: $member,
@@ -299,49 +337,8 @@ template reversiStationPlay(stations, row, game, options) {
     }
   }
 
-  for (chair, i) in gameStationDuel {
-    let side = i + 1
-    rule $"reversi-cursor-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when search(ply) == 0 and reversiPlaying[$member] and (ahead or right)
-      mode: Edge
-      forEach: reversiTableOf
-      reversiGlassOf[$member][chair.name] = seatStepCellOn(
-        chair.side,
-        reversiGlassOf[$member][chair.name],
-        8,
-        8,
-        ahead,
-        right
-      )
-    }
-
-    rule $"reversi-pick-{chair.name}" {
-      local pointer = gameStationPointerOf[$member][chair.name]
-      local x = gameStationCellX(pointer)
-      local z = gameStationCellZ(pointer)
-      local inside = abs(x) < reversiEdge and abs(z) < reversiEdge
-      local point = (
-        pointer < 0 ? reversiGlassOf[$member][chair.name] :
-        (inside ? toInt((z + reversiEdge) / reversiPitch) * 8 + toInt((x + reversiEdge) / reversiPitch) : -1)
-      )
-      when search(ply) == 0 and reversiPlaying[$member] and (
-          gameStationEdgesOf[$member][chair.name] & gameStationBits.pick
-        ) != 0 and point >= 0
-      mode: Edge
-      forEach: reversiTableOf
-      reversiGlassOf[$member][chair.name] = point
-      if reversiGlassOf[$member].ready and reversiTurn[$member] == side and reversiPositionOf[$member].winner == 0 {
-        if reversiBoard[$member][point] == 0 {
-          reversiPut(point: point)
-        } else {
-          reversiPositionOf[$member].rejected += 1
-        }
-      }
-    }
-  }
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: reversiStationPicked)
 
   // Choose the topmost available disc on the moving side's tray, or use the other tray if it is empty.
   rule "reversi-draw-disc" {
@@ -508,8 +505,8 @@ template reversiStationPlay(stations, row, game, options) {
 
   rule "reversi-ring" {
     local p = reversiSquareNo[$each]
-    local near = gameStationChairOf[$member].near and reversiGlassOf[$member].near == p
-    local far = gameStationChairOf[$member].far and reversiGlassOf[$member].far == p
+    local near = gameStationChairOf[$member].near and reversiCursorOf[$member].near == p
+    local far = gameStationChairOf[$member].far and reversiCursorOf[$member].far == p
     local ink = near ? 1 : (far ? 2 : (reversiPositionOf[$member].last == p ? 3 : 0))
     when search(ply) == 0 and reversiPlaying[$member] and reversiRingOf[$member][$each] != ink
     mode: Level
@@ -517,16 +514,7 @@ template reversiStationPlay(stations, row, game, options) {
     reversiRingOf[$member][$each] = ink
   }
 
-  rule "reversi-status" {
-    local turn = reversiTurn[$member]
-    local winner = reversiPositionOf[$member].winner
-    local code = winner > 0 ? winner + 3 : (reversiPositionOf[$member].passes > 0 ? turn + 1 : turn - 1)
-    when search(ply) == 0 and reversiPlaying[$member] and reversiGlassOf[$member].status != code
-    mode: Level
-    forEach: reversiTableOf
-    reversiGlassOf[$member].status = code
-    setState(state: gameStationStatus, key: $member, fromState: reversiLines, fromKey: code)
-  }
+  boardStationStatus(board: board, code: reversiStationCode)
   rule "reversi-release-finished" {
     when (search(ply) == 0 and
       reversiShown[$member] and
