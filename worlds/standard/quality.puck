@@ -375,7 +375,9 @@ render {
     // views, surface and filter passes about a tenth over the 60 Hz budget, so its views shade the medium tier's share
     // of the display's width and height (about 0.87, three quarters of the pixels) and reconstruct the rest over time,
     // as the 2060's do at three quarters; and its screen-space reflections are the medium tier's, whose rays answer
-    // with the irradiance volume sooner. Everything else is the high tier's.
+    // with the irradiance volume sooner. That share is its ceiling: its views' grid follows the GPU's frame time
+    // beneath it, so a place whose frame would pass the period shades fewer pixels instead, down to half the display's
+    // width and height at the least. Everything else is the high tier's.
     {
       name: "steam-machine"
       match: "Steam Machine"
@@ -386,6 +388,8 @@ render {
       table: qualityTiers.high with {
         reflections: qualityTiers.medium.reflections
         renderScale: qualityTiers.medium.renderScale
+        dynamicResolution: true
+        renderScaleFloor: Half
       }
     }
   ]

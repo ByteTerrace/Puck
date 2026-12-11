@@ -12,6 +12,11 @@ public sealed partial class WorldFramePresenter {
     public IWorldFrameLoadSource? FrameLoad { get; set; }
     /// <summary>Creates a named view's load once, reading only that view's submissions.</summary>
     public Func<string, IWorldFrameLoadSource?>? FrameLoadForView { get; set; }
+    /// <summary>Reads the frame's whole GPU time, in seconds (every view's renders and the residencies' uploads, as the
+    /// background GPU budget measures it), or zero while it is unmeasured. The primary view's grid is held so that whole
+    /// frame fits the display's period (<see cref="WorldDynamicResolution.BudgetOf"/>); with no reader it is held to the
+    /// period alone.</summary>
+    public Func<double>? FrameGpuSeconds { get; set; }
 
     private void AdvanceDynamicResolution(in FrameContext context) {
         m_resolutionContext = context;
@@ -56,9 +61,21 @@ public sealed partial class WorldFramePresenter {
                 load = ((name == WorldViewGraphs.WorldInstance) ? FrameLoad : FrameLoadForView?.Invoke(name));
                 m_viewLoads.Add(key: name, value: load);
             }
+            // The primary view answers for the whole frame: what the rest of it takes (the frame's GPU time less this
+            // view's own mean) comes off the period before the view's load is judged. A nested view's controller holds
+            // its own render to the period.
+            var budget = 0d;
+
+            if ((name == WorldViewGraphs.WorldInstance) && (m_resolutionContext.DisplayHertz > 0) && (FrameGpuSeconds?.Invoke() is { } frame and > 0d)) {
+                budget = WorldDynamicResolution.BudgetOf(
+                    outsideSeconds: (frame - state.Controller.MeanLoad),
+                    periodSeconds: (1d / m_resolutionContext.DisplayHertz)
+                );
+            }
             scale = state.Controller.Advance(load, m_resolutionContext.DisplayHertz, ceiling,
                 m_settings.Floor(view: name),
-                ((state.Pin > 0f) ? Math.Clamp(state.Pin, m_settings.Floor(view: name), ceiling) : 0f));
+                ((state.Pin > 0f) ? Math.Clamp(state.Pin, m_settings.Floor(view: name), ceiling) : 0f),
+                budget);
         } else {
             state.Controller.Reset();
         }
