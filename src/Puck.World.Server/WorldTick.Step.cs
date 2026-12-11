@@ -632,12 +632,13 @@ public sealed partial class WorldTick {
     /// channel submission is.</remarks>
     /// <param name="remote">Whether the batch came from another process, whose claimed capture times this authority
     /// decides (<see cref="WorldInputOwner.TryAdmit"/>'s <c>retime</c>) and whose refusal its caller narrates.</param>
-    internal WorldIntentAdmission ApplyIntentSubmission(WorldBody body, in IntentSubmission submission, bool remote = false) {
+    /// <param name="wait">The ticks the batch waited at this authority before this tick, which its answer carries.</param>
+    internal WorldIntentAdmission ApplyIntentSubmission(WorldBody body, in IntentSubmission submission, bool remote = false, ulong wait = 0) {
         var inputOwner = (submission.InputOwner ?? submission.Principal);
         var ownsInput = ((inputOwner == submission.Principal) || Host.Input.IsController(inputOwner, submission.Principal, submission.EntityIndex));
 
         // Taken or refused, a batch its owner sent is answered in this tick, before any check below can refuse it.
-        if (ownsInput) { Host.Input.Answer(batch: submission.Input, bodyIndex: submission.EntityIndex, principal: inputOwner); }
+        if (ownsInput) { Host.Input.Answer(batch: submission.Input, bodyIndex: submission.EntityIndex, principal: inputOwner, wait: wait); }
         var gated = TryDriveGateVerdict(
             bodyIndex: submission.EntityIndex,
             verdict: out var gatedVerdict

@@ -79,11 +79,11 @@ public sealed class InputAnswerLawTests {
         var (batch, owner) = Press(fixture: fixture);
         var principal = Principal.Seat(slot: 0);
 
-        fixture.Server.Input.Answer(batch: batch, bodyIndex: 0, principal: principal);
+        fixture.Server.Input.Answer(batch: batch, bodyIndex: 0, principal: principal, wait: 0UL);
         var answered = Assert.Single(collection: fixture.Server.Input.Answers().ToArray());
 
-        fixture.Server.Input.Answer(batch: (batch with { Epoch = (owner.Epoch + 1UL) }), bodyIndex: 0, principal: principal);
-        fixture.Server.Input.Answer(batch: batch, bodyIndex: 1, principal: principal);
+        fixture.Server.Input.Answer(batch: (batch with { Epoch = (owner.Epoch + 1UL) }), bodyIndex: 0, principal: principal, wait: 0UL);
+        fixture.Server.Input.Answer(batch: batch, bodyIndex: 1, principal: principal, wait: 0UL);
         Assert.Equal(expected: answered, actual: Assert.Single(collection: fixture.Server.Input.Answers().ToArray()));
     }
 }

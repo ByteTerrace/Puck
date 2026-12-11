@@ -462,7 +462,7 @@ public sealed partial class WorldGrants {
 
         var entry = m_sessions[submission.Principal.Index];
 
-        Host.Input.Answer(batch: submission.Input, bodyIndex: -1, principal: submission.Principal);
+        Host.Input.Answer(batch: submission.Input, bodyIndex: -1, principal: submission.Principal, wait: 0UL);
         if (!Host.Input.TryAdmit(submission.Principal, submission.Input, out var reason, -1)) {
             Host.Output.Narrate(channel: "input.refused", text: reason);
             return false;

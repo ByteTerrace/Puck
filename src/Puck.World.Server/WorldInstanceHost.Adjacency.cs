@@ -729,9 +729,12 @@ public sealed partial class WorldInstanceHost {
             return false;
         }
 
+        // The stamp names the source's ticks, which the next authority does not step.
+        var unstamped = WorldAcceptedInput.Unstamped(packet: in submission);
+
         return route.Authority.TryForwardIntent(
             reason: out reason,
-            submission: in submission
+            submission: in unstamped
         );
     }
     /// <inheritdoc/>

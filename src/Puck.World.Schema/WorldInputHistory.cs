@@ -34,6 +34,14 @@ public sealed record WorldInputHistory(
     /// plus the open and the last closed interval.</summary>
     public const int MaxRetainedIntervals = 1_000_000;
 
+    /// <summary>The most seconds ahead of the interval admitting it that a batch from another process may be stamped for
+    /// (<see cref="WorldInputInterval.MaximumLeadTicks"/>). The authority holds a batch stamped within it until its tick
+    /// and refuses one stamped beyond it, restarting the owner's input, and a seat never stamps past it. It bounds what
+    /// an authority holds for one seat and how far ahead any sender can claim; a link slower than it still plays, its
+    /// input moved later. A protocol bound, not a rule of play: the latency an arena admits is the authors' to size
+    /// through how long its moves give a defender to answer.</summary>
+    public const int MaximumLeadSeconds = 1;
+
     /// <summary>Refuses unsafe retention/work bounds before allocating any owner state.</summary>
     public void Validate() {
         if ((EventCapacity is < 1 or > MaxEventCapacity) || (MaximumEventsPerStep is < 1 or > MaxEventCapacity) ||
@@ -88,6 +96,22 @@ public readonly record struct WorldInputInterval(ulong Tick, ulong EngineStart, 
     /// <summary>Tests the half-open interval before admitting a fixed sub-tick timestamp.</summary>
     public bool Contains(FixedQ4816 offset) => ((offset.Value >= 0) &&
         ((((UInt128)((ulong)offset.Value)) * FixedTickConversion.TicksPerSecond) < (((UInt128)EngineDuration) << FixedQ4816.FractionBitCount)));
+    /// <summary>Gets the latest sub-tick timestamp the half-open interval contains, in Q48.16 seconds: what an offset
+    /// past the interval's end is clamped to.</summary>
+    public FixedQ4816 LastOffset {
+        get {
+            var end = (((UInt128)EngineDuration) << FixedQ4816.FractionBitCount);
+            var whole = (end / FixedTickConversion.TicksPerSecond);
+
+            // The greatest raw offset r with r * TicksPerSecond < end.
+            return FixedQ4816.FromRawBits(value: checked((long)(((whole * FixedTickConversion.TicksPerSecond) == end) ? (whole - 1) : whole)));
+        }
+    }
+    /// <summary>Gets the most ticks after this interval's that a batch from another process may be stamped for: the whole
+    /// intervals of this width within <see cref="WorldInputHistory.MaximumLeadSeconds"/>. The one rule both sides read:
+    /// an authority holds a batch stamped up to this far ahead and refuses one beyond it, and a seat stamps no further
+    /// ahead of the tick after the latest one delivered.</summary>
+    public ulong MaximumLeadTicks => ((FixedTickConversion.TicksPerSecond * WorldInputHistory.MaximumLeadSeconds) / Math.Max(val1: EngineDuration, val2: 1UL));
     /// <summary>Combines the exact engine origin, offset and calibration in one widened, ties-to-even rounding.</summary>
     public FixedQ4816 Time(FixedQ4816 offset, FixedQ4816 calibration = default) {
         var numerator = ((((Int128)EngineStart) << FixedQ4816.FractionBitCount) +

@@ -371,15 +371,17 @@ public sealed partial class WorldInputRuntime {
     /// controller it owns.</param>
     /// <param name="batch">The batch.</param>
     /// <param name="bodyIndex">The body the batch targets.</param>
+    /// <param name="wait">The ticks the batch waited at this authority before this tick (<see cref="WorldInputAnswer.Wait"/>):
+    /// zero for a batch admitted on the tick it arrived for.</param>
     /// <remarks>Only a batch of the owner's current epoch for the owner's own route is answered: a stale epoch's events
     /// restart with the epoch the client then reconciles to, and a batch for another body is not this owner's input, so
     /// neither can overwrite the answer the current epoch holds.</remarks>
-    public void Answer(Principal principal, in WorldInputBatch batch, int bodyIndex) {
+    public void Answer(Principal principal, in WorldInputBatch batch, int bodyIndex, ulong wait) {
         if (!m_owners.TryGetValue(key: principal, value: out var owner) || (owner.Body != bodyIndex) || (batch.Epoch != owner.Input.Epoch)) { return; }
         var answered = 0U;
 
         foreach (var input in batch.Events.Span) { answered = Math.Max(val1: answered, val2: input.Sequence); }
-        if (answered != 0U) { owner.Answer = new WorldInputAnswer(Epoch: batch.Epoch, Owner: principal, Sequence: answered, Tick: Interval.Tick); }
+        if (answered != 0U) { owner.Answer = new WorldInputAnswer(Epoch: batch.Epoch, Owner: principal, Sequence: answered, Tick: Interval.Tick, Wait: wait); }
     }
     /// <summary>Accepts a timing-bearing batch only for its admitted identity and current authoritative tuple.</summary>
     /// <param name="principal">The input owner the batch was sent as.</param>

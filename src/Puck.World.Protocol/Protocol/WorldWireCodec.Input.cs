@@ -102,14 +102,14 @@ public static partial class WorldWireCodec {
     /// <returns><see langword="false"/> when an answer cannot be written within wire bounds.</returns>
     public static bool TryWriteInputAnswers(WireWriter writer, ReadOnlySpan<WorldInputAnswer> answers) => TryWriteOwned(records: answers, writer: writer,
         write: static (w, answer) => {
-            w.WriteUInt64(value: answer.Epoch); w.WriteUInt32(value: answer.Sequence); w.WriteUInt64(value: answer.Tick);
+            w.WriteUInt64(value: answer.Epoch); w.WriteUInt32(value: answer.Sequence); w.WriteUInt64(value: answer.Tick); w.WriteUInt64(value: answer.Wait);
             return true;
         });
     /// <summary>Reads bounded input answers, checking the count against remaining bytes before allocation.</summary>
     /// <param name="reader">The reader.</param>
     /// <returns>The answers.</returns>
-    public static WorldInputAnswer[] ReadInputAnswers(ref WireReader reader) => ReadOwned(field: "input answer", minimumBytes: 21, reader: ref reader,
-        read: static (ref WireReader r, Puck.Commands.Principal owner) => new WorldInputAnswer(Owner: owner, Epoch: r.ReadUInt64(), Sequence: r.ReadUInt32(), Tick: r.ReadUInt64()));
+    public static WorldInputAnswer[] ReadInputAnswers(ref WireReader reader) => ReadOwned(field: "input answer", minimumBytes: 29, reader: ref reader,
+        read: static (ref WireReader r, Puck.Commands.Principal owner) => new WorldInputAnswer(Owner: owner, Epoch: r.ReadUInt64(), Sequence: r.ReadUInt32(), Tick: r.ReadUInt64(), Wait: r.ReadUInt64()));
     /// <summary>Writes the owner-filtered own-body continuations accompanying a snapshot.</summary>
     /// <param name="writer">The writer.</param>
     /// <param name="bodies">The continuations, at most one an owner.</param>

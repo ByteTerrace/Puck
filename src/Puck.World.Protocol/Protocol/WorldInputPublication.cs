@@ -59,7 +59,11 @@ public readonly record struct WorldInputPublication(Principal Owner, int Body, i
 /// <param name="Sequence">The highest event sequence of the last batch with events the authority took or refused in that
 /// epoch.</param>
 /// <param name="Tick">The simulation tick that batch was answered in.</param>
-public readonly record struct WorldInputAnswer(Principal Owner, ulong Epoch, uint Sequence, ulong Tick) : IWorldOwnedRecord;
+/// <param name="Wait">The ticks that batch waited at the authority, from the tick it arrived for to <paramref name="Tick"/>:
+/// a batch from another process stamped for a later tick than it arrived for waits for its stamp, and one that met a full
+/// step waits for room. Zero for a batch answered on the tick it arrived for, and for one from this process. A client
+/// reads the tick the batch arrived for (<paramref name="Tick"/> less this) to size how far ahead it stamps.</param>
+public readonly record struct WorldInputAnswer(Principal Owner, ulong Epoch, uint Sequence, ulong Tick, ulong Wait) : IWorldOwnedRecord;
 /// <summary>The exact continuation of the body an owner drives, as the authority held it after a tick: what a client
 /// restores its prediction of its own body from before replaying the input the authority had not yet taken. Disclosed
 /// only to its owner.</summary>

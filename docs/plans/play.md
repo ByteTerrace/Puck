@@ -149,27 +149,21 @@ authority's own body step through the batches the authority has not yet taken. I
 when a part of the body or a taken batch differs, and that replay is the client's rollback. The strike rides the body's
 motion section with its serial (a per-body count of strikes started), so its clock is predicted; no strike stage, rule,
 register write or cue runs in the prediction, so it compares the strike without its met set, and every other body is
-drawn between its last two delivered poses. The authority never rewinds. It takes a remote batch on the tick it arrives
-(`WorldTick.ApplyFederatedIntents`), and `WorldInputOwner.TryAdmit` moves any claimed capture time older than
-`inputHistory.maximumLatenessSeconds` (zero unless authored) to that tick; the body's fold reads each press at the time
-the door admitted it (`WorldAdmittedPresses`), and the prediction judges the same (`WorldInputOwner.PredictRemote`). Since a seat stamps its events
-with the tick after the latest delivered one (`WorldRemoteAuthority.NextInputTick`), which has passed by the time they
-arrive, every remote press loses its sub-tick offset today. A cue is made only on the authority and delivered once, in
-its own tick's delivery.
+drawn between its last two delivered poses. The authority never rewinds. A seat stamps each batch and event for the
+authority tick its prediction shows it at, the seat clock plus a lead sized from how long its batches waited
+(`WorldSeatSentInput.Stamp`, `WorldInputAnswer.Wait`); the authority holds a batch stamped ahead until that tick and
+admits it there with its offsets intact, and moves one that arrived late to the tick it arrives for
+(`WorldTick.ApplyFederatedIntents`, [the decision](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally)).
+The body's fold reads each press at the time the door admitted it (`WorldAdmittedPresses`), and the prediction takes
+each batch on its stamp and judges it as the door does (`WorldInputOwner.PredictRemote`). A cue is made only on the
+authority and delivered once, in its own tick's delivery.
 
 **The decisions.**
 
-1. **The authority never rolls back; a seat's input waits for its tick.** A seat stamps each batch and each event with
-   the authority tick its prediction shows it at (the seat clock plus its lead) and the offset inside that tick. The
-   authority holds an early batch in the owner's pending queue, which already holds a burst for later ticks, and admits
-   it on its stamped tick. A batch that arrives after its tick is moved to the tick it arrives on by the existing retime
-   rule and counted (`world.tick.federated-retimed`). The seat's own body answers its press at once whatever the stamp,
-   so stamping ahead costs no felt delay, while the press time reaches the authority exactly and the prediction takes
-   each batch on its stamp instead of inferring a schedule. An authority that re-simulated late input would snapshot the
-   world every tick, re-step up to seats times window ticks per tick, and change state already delivered to everyone,
-   so it could confirm nothing before the window closed. That fits four fighters and not a zone. The lead covers the
-   jitter the seat has measured; stamps never go back within an input epoch, so a lead shrinks only by holding the
-   stamp while the clock catches up.
+1. **The authority never rolls back; a seat's input waits for its tick.** Built as the decision describes. An authority
+   that re-simulated late input would snapshot the world every tick, re-step up to seats times window ticks per tick,
+   and change state already delivered to everyone, so it could confirm nothing before the window closed. That fits
+   four fighters and not a zone.
 2. **The client's rollback stays its own-body replay.** Its depth is the lead plus the delivery's age, bounded by the
    sent history (`WorldSeatSentInput.Capacity`) and the path (`WorldSeatPrediction.PathTicks`).
 3. **Other bodies are drawn where they were delivered, and a strike's future from its law.** A fighter is never
@@ -226,15 +220,13 @@ change. It replaces the stream schedule, whose flags it takes over.
 
 | Step | Lands | Check |
 |---|---|---|
-| 5c. Stamped input | A seat stamps batches and events with its predicted tick, never going back in an epoch; the authority holds early batches to their tick and answers how long each waited; the prediction takes each batch on its stamp and sizes its lead from the waits | On the `--remote local` pair under `--peer-jitter-ms`, with a lead covering the schedule's stalls, `world.tick.federated-retimed` stays zero and `world.prediction` counts no input correction; the strikes lab reads a remote press's offset through `fired(..., time)` as stamped |
 | 5d. The link conditioner | The conditioned transport and its relay; `Puck.World` and `puck benchmark --remote` take latency, jitter and loss; the stream schedule is deleted | A networking law over the relay: the seeded loss drops the datagrams its stream predicts, and a QUIC connection through 3% loss completes its streams |
 | 5e. Contact cues | A strike's authored contact cue, emitted by the strike stage with its key and delivered to a recipient whose view holds both bodies; the striker's contact probe; the cue ledger, with the authored withdrawal | On the pair at 100 ms and 30 ms of jitter: a landed jab plays one cue on the striker's client, a near miss one predicted cue withdrawn and no confirmed one, a hit the striker did not see one confirmed cue, and the ledger counts no duplicate |
 | 5f. Telegraphs over the wire | Observers receive a body's strike in its sample, and step 4's telegraph draws its sweep from the clock carried to the presented time | A remote observer's drawn sweep matches the striker's own at the same authority tick, read through `body.where` on both |
 | 5g. The bout replay | A tape replay that withholds one seat's input and admits it from a client over the conditioned link, staged as the benchmark's `--remote local` pair is | The fairness check above, on the fighting-kit lab and then Lanternfray |
 | 5h. The hosted arena | Lanternfray admits network players through the standard's visitor row and runs on the development deployment | The bout replay against the hosted authority, read from the client's counters and mirror, with the conditioner adding the authored latency, jitter and loss to the real link |
 
-The builds rewrite the decisions they change: [a remote seat plays as it plays locally](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally)
-for stamped input, and [a remote seat predicts its own body](../decisions/worlds-and-federation.md#a-remote-seat-predicts-its-own-body)
+The builds rewrite the decisions they change: [a remote seat predicts its own body](../decisions/worlds-and-federation.md#a-remote-seat-predicts-its-own-body)
 for the strike and the contact cue. Two questions stay open, each settled by a reading: whether other fighters held at
 their delivered poses belong in the prediction (read from `world.prediction`'s corrections by part over a bout), and
 whether reliable streams hold under loss (the bout replay's count of batches moved later feeds

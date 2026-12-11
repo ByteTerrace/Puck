@@ -125,6 +125,61 @@ public sealed class FederatedInputLawTests {
         Assert.False(condition: owner.TryHeld(channel: tap, hold: out _));
     }
 
+    // A seat stamps each batch for the tick its prediction shows it at. The authority holds one stamped ahead until that
+    // tick, admits its press there at the offset it claims and answers how long it waited; one stamped past the hold
+    // window restarts the owner's input, so no sender grows the queue or claims a time further ahead.
+    [Fact]
+    public void ABatchStampedAheadWaitsForItsTickKeepsItsOffsetAndAnswersItsWait() {
+        const ulong Lead = 3UL;
+        var basis = Fixtures.PeerPopulationDocument(networkPlayers: 1);
+        var definition = basis with { ChannelsRaw = [.. basis.Channels, new("tap", ChannelShape.Binary, Composition: true)] };
+        using var fixture = Fixtures.FreshServer(definition);
+        const int Body = WorldBodiesLimits.LocalSeatCount;
+
+        fixture.Server.Population.ApplyPeerAdmitted(Admitted(body: Body), []);
+        var actor = fixture.Server.Population.PeerPrincipal(index: Body);
+
+        fixture.Server.Grant(new(actor, WorldCapability.Drive, GrantSubject.Body(index: Body), false, Budget: 8, Reach: new(["tap"])), Principal.Console);
+        fixture.Step();
+        var catalog = fixture.Server.Population.InputCatalog;
+
+        Assert.True(condition: catalog.TryGetLogicalId(id: out var tap, name: "tap"));
+        WorldInputSource[] sources = [new(0, tap, WorldInputContributionKind.Level, "test:tap")];
+        var owner = fixture.Server.Input.Admit(bodyIndex: Body, principal: actor, sources: sources);
+        var producer = new WorldInputProducer(catalog, owner.Mapping, sources, 16, owner.Revision, owner.Epoch);
+        var arrival = fixture.Server.NextInputTick;
+        var stamp = (arrival + Lead);
+        var offset = FixedQ4816.FromRawBits(value: 5);
+
+        Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, stamp, offset, 1));
+        var press = producer.Publish(stamp);
+
+        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(arrival, Body, press.Image, actor, press));
+        for (var step = 0UL; (step < Lead); step++) {
+            fixture.Step();
+            Assert.Equal(0U, owner.Sequence);
+        }
+        fixture.Step();
+        Assert.True(condition: owner.TryEvent(channel: tap, kind: WorldInputEventKind.Press, occurrence: 0, record: out var record));
+        Assert.Equal(stamp, record.Event.CaptureTick);
+        Assert.Equal(offset, record.Event.Offset);
+        Assert.Equal(0L, owner.RetimedEvents);
+        var answer = Assert.Single(collection: fixture.Server.Input.Answers().ToArray());
+
+        Assert.Equal(stamp, answer.Tick);
+        Assert.Equal(Lead, answer.Wait);
+
+        var epoch = owner.Epoch;
+        var beyond = (fixture.Server.NextInputTick + fixture.Server.Input.Interval.MaximumLeadTicks + 2UL);
+
+        Assert.True(condition: producer.Observe(0, 0, beyond, default, 1));
+        var release = producer.Publish(beyond);
+
+        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(fixture.Server.NextInputTick, Body, release.Image, actor, release));
+        fixture.Step();
+        Assert.NotEqual(epoch, owner.Epoch);
+    }
+
     private static WorldPeerEventEntry Admitted(int body) => new(
         BodyIndex: body,
         Source: IntentSource.Live,

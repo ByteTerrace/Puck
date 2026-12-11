@@ -45,6 +45,14 @@ public sealed partial class WorldTick {
     // owner has no room for this tick (WorldInputOwner.Room) waits, with every packet behind it, for a later tick, so a
     // burst is spread over the ticks after it rather than refused whole. Only a packet no tick could take (more events
     // than StepCapacity) goes to the admission that refuses it.
+    // The invariant: the authority's state is a function of the admitted inputs at their admitted ticks. A seat stamps
+    // each batch for the tick its own prediction shows it at (WorldInputBatch.Tick); a batch stamped for a later tick
+    // than this one waits here, with every packet behind it, and is admitted on its stamped tick, never before, so its
+    // presses keep the offsets they claim in that tick. One stamped for a tick already past is admitted now and its
+    // claims moved by the door's retime rule (WorldInputOwner.TryAdmit), counted in world.tick.federated-retimed. One
+    // stamped beyond the hold window (WorldInputInterval.MaximumLeadTicks) is refused as any refused packet is, its
+    // owner's input restarted, so no sender can grow the queue or claim a time further ahead. This is the one door a
+    // remote batch enters by, and the tape records each tick's queue (TapFederatedIntents), so a replay decides the same.
     private void ApplyFederatedIntents() {
         for (var index = 0; (index < m_federatedIntents.Length); index++) {
             ref var state = ref m_federatedIntents[index];
@@ -67,12 +75,18 @@ public sealed partial class WorldTick {
             var restarted = false;
             var pending = state.Pending;
             var waiting = ReadOnlyMemory<IntentSubmission>.Empty;
+            var interval = Host.Input.Interval;
 
             for (var position = 0; (position < pending.Length); position++) {
                 var packet = pending.Span[position];
                 var left = LeftEpoch(principal: state.Principal, batch: packet.Input, held: out var owner);
+                var stamp = packet.Input.Tick;
 
-                if (!left && (owner is not null) && (packet.Input.Events.Length > owner.Room(tick: Host.Input.Interval.Tick)) &&
+                if (!left && (stamp > interval.Tick) && ((stamp - interval.Tick) <= interval.MaximumLeadTicks)) {
+                    waiting = pending[position..];
+                    break;
+                }
+                if (!left && (owner is not null) && (packet.Input.Events.Length > owner.Room(tick: interval.Tick)) &&
                     (packet.Input.Events.Length <= owner.StepCapacity)) {
                     WorldTickWork.Process.Add(WorldTickWork.FederatedCarried, (pending.Length - position));
                     waiting = pending[position..];
@@ -87,11 +101,22 @@ public sealed partial class WorldTick {
                     NoteFederatedDrop(bodyIndex: index, reason: $"its batches name input epoch {packet.Input.Epoch} of revision {packet.Input.Revision}; this authority holds epoch {owner!.Epoch} of revision {owner.Revision}");
                     continue;
                 }
+                if (stamp > interval.Tick) {
+                    // Beyond the hold window: refused as any refused packet is, so every later packet, resting on it,
+                    // goes with it and the owner's input starts again.
+                    if ((owner is not null) && (owner.Epoch == packet.Input.Epoch)) { Host.Input.Reset(state.Principal); }
+                    WorldTickWork.Process.Add(WorldTickWork.FederatedAhead, 1);
+                    WorldTickWork.Process.Add(WorldTickWork.FederatedRestarts, 1);
+                    NoteFederatedDrop(bodyIndex: index, reason: $"its input was restarted: a batch stamped for tick {stamp} lies more than {interval.MaximumLeadTicks} tick(s) ({WorldInputHistory.MaximumLeadSeconds} s) past tick {interval.Tick}");
+                    restarted = true;
+                    break;
+                }
+                if (packet.Tick < stamp) { WorldTickWork.Process.Add(WorldTickWork.FederatedHeld, 1); }
 
-                var submission = WorldAcceptedInput.Admitted(entityIndex: index, packet: in packet, principal: state.Principal, tick: Host.Input.Interval.Tick);
+                var submission = WorldAcceptedInput.Admitted(entityIndex: index, packet: in packet, principal: state.Principal, tick: interval.Tick);
                 var epoch = (owner?.Epoch ?? 0UL);
                 var retimed = (owner?.RetimedEvents ?? 0L);
-                var admission = ApplyIntentSubmission(body: body, remote: true, submission: submission);
+                var admission = ApplyIntentSubmission(body: body, remote: true, submission: submission, wait: ((interval.Tick > packet.Tick) ? (interval.Tick - packet.Tick) : 0UL));
 
                 if (owner is not null) { WorldTickWork.Process.Add(WorldTickWork.FederatedRetimed, (owner.RetimedEvents - retimed)); }
                 if (!admission.IsAccepted) {
@@ -300,7 +325,9 @@ public sealed partial class WorldTick {
     }
     /// <summary>Publishes one authenticated federation stream's latest device image. The image is held as replicated
     /// input state and reapplied once per destination tick; it is not consumed merely because this socket update was
-    /// sparse relative to the destination clock.</summary>
+    /// sparse relative to the destination clock. The packet is queued with its <see cref="IntentSubmission.Tick"/> set to
+    /// the tick it arrives for, the next this authority steps, whatever its sender wrote there; its batch keeps the tick
+    /// its sender stamped it for (<see cref="WorldInputBatch.Tick"/>), which decides when it is admitted.</summary>
     internal void PublishFederatedIntent(long leaseId, in IntentSubmission submission) {
         if (
             (leaseId <= 0) ||
@@ -315,15 +342,17 @@ public sealed partial class WorldTick {
         Host.ExecuteAuthorityOperation(operation: () => {
             ref var state = ref m_federatedIntents[published.EntityIndex];
 
+            published = published with { Tick = (m_lastCompletedTick + 1UL) };
+
             if (!state.Active || (state.LeaseId != leaseId) || (state.Principal != published.Principal)) {
                 if (state.Active) { Host.Input.Reset(state.Principal); }
                 state = new(leaseId, published.Principal, default, true);
             }
             if (state.Pending.Length >= WorldFederatedIntentState.MaximumPending) {
-                // Overflow cancels the episode; it never silently drops an unobserved edge.
+                // Overflow cancels the episode, on the tick it arrives for; it never silently drops an unobserved edge.
                 published = published with {
                     Intent = default,
-                    Input = published.Input with { Image = default, Contributions = default, Events = default, CaptureLost = true },
+                    Input = published.Input with { Image = default, Contributions = default, Events = default, CaptureLost = true, Tick = published.Tick },
                 };
                 state = state with { Pending = new[] { published } };
             } else {
