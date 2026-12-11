@@ -28,7 +28,7 @@ public sealed class SdfShadeDispatchTests {
             Assert.InRange(job.Groups, 1u, 65535u);
             // Glass prices every interface of the pixel's layer list (SdfWorldPackage.GlassLayers, the same number).
             Assert.Equal(job.Groups * 64UL * shade.PixelWork(SdfShadeProgram.MaxLightWalk) * (glass ? SdfShadeProgram.GlassInterfaces : 1UL), job.Work);
-            Assert.InRange(job.Work, 1UL, SdfShadeProgram.MaxWork);
+            Assert.InRange(job.Work, 1UL, SdfShadeDispatch.MaxJobWork);
             end += job.Groups;
         }
         Assert.Equal(((8193u + 7) / 8) * ((4321u + 7) / 8), end);
@@ -50,7 +50,7 @@ public sealed class SdfShadeDispatchTests {
         Assert.Equal(1u, plan.Bins[0].Jobs);
         Assert.Equal(65535u, plan.Bins[0].Width);
         Assert.Equal(64UL * shade.PixelWork(SdfShadeProgram.MaxLightWalk), plan.Bins[1].TileWork);
-        Assert.InRange(plan.Bins[1].Width * plan.Bins[1].TileWork, 1UL, SdfShadeProgram.MaxWork);
+        Assert.InRange(plan.Bins[1].Width * plan.Bins[1].TileWork, 1UL, SdfShadeDispatch.MaxJobWork);
         foreach (var bin in plan.Bins) {
             Assert.InRange(bin.Jobs, 1u, tiles);
             Assert.True((ulong)bin.Jobs * bin.Width >= tiles);

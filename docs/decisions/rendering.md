@@ -563,8 +563,11 @@ writes makes a driver specialize a pipeline the engine did not enumerate.
 behalf is either the interpreter kernel, whose per-pixel work is bounded by the
 program's static cost and which reads only the program's own slice, or a
 kernel the engine emitted from the same canonical stream through the same op
-table; every shading dispatch that may run a program is a job sized to at most
-`SdfShadeProgram.MaxWork` of predicted work; and no shadow slot a program's
+table; every group that may run a program is admitted within
+`SdfShadeProgram.MaxWork` of predicted work, and every shading dispatch of such
+groups is a job of at most `SdfShadeDispatch.MaxJobWork`, a bound on what one
+dispatch holds between preemption points, never a frame-time control, so a view
+of ordinary programs shades each bin in one dispatch a kernel; and no shadow slot a program's
 response can reach is left unqueried. Five doors enforce it, and no caller has
 a way around one:
 
