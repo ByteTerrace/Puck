@@ -322,7 +322,7 @@ motion.
 glossy pixel's history to where its reflected hit was, from the hit distance
 (lines 905 to 919). *Puck:* the reflection pass reads the preceding frame's
 resolved colour at the mirrored hit, prefiltered into levels
-(`passes/sdf-world-views-reflections-prefilter.comp.hlsl`), and the resolve's
+(`sdfReflectPrefilter`), and the resolve's
 variance box then bounds what the receiver's history carries of it. **Has** it.
 
 ### The screen: occlusion

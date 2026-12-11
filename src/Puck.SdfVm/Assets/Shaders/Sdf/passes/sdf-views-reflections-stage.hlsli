@@ -1,13 +1,14 @@
 // The reflection pass's tracing and answering kernels' common stage (SdfWorldPackage.Parts.ViewsReflections), run before
 // views in a temporal view (SdfWorldPackage.WithReflections) in four dispatches: the tile survey
 // (sdf-world-views-reflections-tiles.comp.hlsl) lists the render tiles any pixel of which may reflect (sdfReflectMayReflect)
-// and writes an unlisted tile's records and answers empty; the prefilter (sdf-world-views-reflections-prefilter.comp.hlsl)
-// writes the reflection colour from the preceding frame's history colour where anything reads it; the tracing kernel
-// (sdf-world-views-reflections.comp.hlsl) traces one mirror ray a cell of passGroup.screenReflections render pixels a side
-// in a listed tile; and the answering kernel (sdf-world-views-reflections-answer.comp.hlsl) answers each glossy pixel of a
-// listed tile from the cells about it, which views blends over the irradiance volume's reflection
-// (sdfViewsScreenReflection). Each is a kernel of its own because a pipeline holds the registers of its heaviest path: the
-// march's would hold the others to fewer waves than their own registers allow. Both kernels that read a pixel's surface
+// and writes an unlisted tile's records and answers empty; the tracing kernel (sdf-world-views-reflections.comp.hlsl)
+// prefilters the preceding frame's history colour into the reflection colour where anything reads it, then traces one
+// mirror ray a cell of passGroup.screenReflections render pixels a side in a listed tile; and the answering kernel
+// (sdf-world-views-reflections-answer.comp.hlsl) answers each glossy pixel of a listed tile from the cells about it, which
+// views blends over the irradiance volume's reflection (sdfViewsScreenReflection). The survey and the answer are kernels
+// of their own because a pipeline holds the registers of its heaviest path, and the march's would hold them to fewer
+// waves than their own registers allow; the prefilter keeps the march's, which measured faster on RADV than its own
+// quarter of them (its history loads compete less at fewer waves). Both kernels that read a pixel's surface
 // ask it the one question below, whose first half is the survey's, so a pixel views reads an answer for is one a
 // representative would trace from, and a tile the survey leaves unlisted holds none.
 #ifndef PASSES_SDF_VIEWS_REFLECTIONS_STAGE_HLSLI
