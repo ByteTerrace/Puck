@@ -34,12 +34,12 @@ public sealed record WorldInputHistory(
     /// plus the open and the last closed interval.</summary>
     public const int MaxRetainedIntervals = 1_000_000;
 
-    /// <summary>The most seconds ahead of the interval admitting it that a batch from another process may be stamped for
-    /// (<see cref="WorldInputInterval.MaximumLeadTicks"/>). The authority holds a batch stamped within it until its tick
-    /// and refuses one stamped beyond it, restarting the owner's input, and a seat never stamps past it. It bounds what
-    /// an authority holds for one seat and how far ahead any sender can claim; a link slower than it still plays, its
-    /// input moved later. A protocol bound, not a rule of play: the latency an arena admits is the authors' to size
-    /// through how long its moves give a defender to answer.</summary>
+    /// <summary>The most seconds a batch from another process waits at its authority for the tick it was stamped for,
+    /// from the tick it arrived for (<see cref="WorldInputInterval.MaximumLeadTicks"/>). The authority admits a batch
+    /// stamped further ahead when that hold runs out, its claims moved to the admitting tick, and a seat's lead raises
+    /// no stamp past it. It bounds what an authority holds for one seat and how far ahead any sender can claim; a link
+    /// slower than it still plays, its input moved later. A protocol bound, not a rule of play: the latency an arena
+    /// admits is the authors' to size through how long its moves give a defender to answer.</summary>
     public const int MaximumLeadSeconds = 1;
 
     /// <summary>Refuses unsafe retention/work bounds before allocating any owner state.</summary>
@@ -107,10 +107,10 @@ public readonly record struct WorldInputInterval(ulong Tick, ulong EngineStart, 
             return FixedQ4816.FromRawBits(value: checked((long)(((whole * FixedTickConversion.TicksPerSecond) == end) ? (whole - 1) : whole)));
         }
     }
-    /// <summary>Gets the most ticks after this interval's that a batch from another process may be stamped for: the whole
-    /// intervals of this width within <see cref="WorldInputHistory.MaximumLeadSeconds"/>. The one rule both sides read:
-    /// an authority holds a batch stamped up to this far ahead and refuses one beyond it, and a seat stamps no further
-    /// ahead of the tick after the latest one delivered.</summary>
+    /// <summary>Gets the hold window in ticks of this interval's width: the whole intervals within
+    /// <see cref="WorldInputHistory.MaximumLeadSeconds"/>. The one rule both sides read: an authority holds a batch from
+    /// another process for its stamp at most this many ticks past the tick it arrived for, and a seat's lead raises no
+    /// stamp further ahead of the tick after the latest one delivered.</summary>
     public ulong MaximumLeadTicks => ((FixedTickConversion.TicksPerSecond * WorldInputHistory.MaximumLeadSeconds) / Math.Max(val1: EngineDuration, val2: 1UL));
     /// <summary>Combines the exact engine origin, offset and calibration in one widened, ties-to-even rounding.</summary>
     public FixedQ4816 Time(FixedQ4816 offset, FixedQ4816 calibration = default) {

@@ -32,8 +32,12 @@ public interface IWorldTransferForwarder {
     /// <param name="mobility">The traveler credential.</param>
     /// <param name="present">Whether the source attends to the traveler.</param>
     void SetTravelerPresence(WorldServer source, in WorldMobilityIdentity mobility, bool present);
-    /// <summary>Forwards one intent addressed to a departed traveler incarnation, without its stamp
-    /// (<see cref="WorldAcceptedInput.Unstamped"/>): its seat stamped it for <paramref name="source"/>'s ticks.</summary>
+    /// <summary>Forwards one intent addressed to a departed traveler incarnation, its stamp as its seat wrote it. A stamp
+    /// counts the ticks of the authority whose deliveries the seat read as it stamped, and <paramref name="source"/>
+    /// relays the stream of the authority the traveler stands at, so a stamp written after the seat saw the crossing
+    /// counts the destination's ticks. One written before it counts <paramref name="source"/>'s; the destination's door
+    /// holds no stamp longer than its hold window and moves a claim it does not hold
+    /// (<c>WorldTick.ApplyFederatedIntents</c>).</summary>
     /// <param name="source">The authority whose committed onward route is followed.</param>
     /// <param name="mobility">The traveler credential.</param>
     /// <param name="submission">The intent as it reached <paramref name="source"/>.</param>

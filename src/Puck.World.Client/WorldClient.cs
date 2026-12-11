@@ -1918,16 +1918,20 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             if (!endpoint.ClockOwnedHere) {
                 // An authority in another process admits the batch on the tick the seat's prediction shows it at, so it
                 // is stamped for that tick, the lead sized first from every answer delivered.
+                // An authority whose rate is zero is stopped: it admits nothing until it runs again, so its batches are
+                // stamped with no lead.
                 var sent = m_sentInput[slot];
-                var clientTick = SeatClockTicks(rateHz: definition.SimulationRateHz);
+                var rateHz = definition.SimulationRateHz;
+                var clientTick = SeatClockTicks(rateHz: rateHz);
+                var stepTicks = ((rateHz > 0) ? FixedTickConversion.PerRate(ratePerSecond: ((uint)rateHz)) : 0UL);
 
-                sent.Bind(endpoint: endpoint, incarnation: input.OwnerIncarnation);
+                sent.Bind(endpoint: endpoint, incarnation: input.OwnerIncarnation, rateHz: rateHz);
                 if (TrySeatInputOwner(owner: out var owner, route: out _, slot: slot) && endpoint.Mirror.TryInputAnswer(answer: out var answer, owner: owner)) {
                     sent.Observe(answer: in answer);
                 }
-                submission = sent.Stamp(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, stepTicks: FixedTickConversion.PerRate(ratePerSecond: ((uint)definition.SimulationRateHz)), submission: in submission);
+                submission = sent.Stamp(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, stepTicks: stepTicks, submission: in submission);
                 endpoint.Submissions.SubmitIntent(submission: in submission);
-                sent.Record(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, endpoint: endpoint, incarnation: input.OwnerIncarnation, submission: in submission);
+                sent.Record(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, endpoint: endpoint, incarnation: input.OwnerIncarnation, rateHz: rateHz, submission: in submission);
             } else {
                 endpoint.Submissions.SubmitIntent(submission: in submission);
             }

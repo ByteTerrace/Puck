@@ -226,7 +226,11 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         var seat = m_seats[slot];
         var clock = client.SeatClockSeconds;
         var routed = client.TrySeatInputOwner(owner: out var owner, route: out var route, slot: slot);
-        var span = Bind(route: (routed ? route : null), seat: seat, slot: slot);
+        var span = Bind(route: (routed ? route : null), seat: seat);
+
+        // The sent history guards its own span (WorldSeatSentInput.Follow): one the authority replaced is forgotten
+        // here even when no batch was sent since, so nothing below reads a stamp of another timeline.
+        client.SeatSentInput(slot: slot).Follow();
 
         if (seat.PredictedAt != clock) {
             var shown = (seat.Predicted ? seat.Body : (WorldPredictedBody?)null);
@@ -247,7 +251,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     // forgets everything it held when either moved: a restore, a cut or a crossing can replace the span while the
     // endpoint, the body's index and the seat clock stand, and every tick, pose and answer of the replaced span is
     // another timeline's. Answers the span bound, or null for a seat with no remote body to predict.
-    private Puck.Abstractions.Presentation.DeliverySpan? Bind(Seat seat, int slot, WorldAuthorityRoute? route) {
+    private static Puck.Abstractions.Presentation.DeliverySpan? Bind(Seat seat, WorldAuthorityRoute? route) {
         var remote = ((route is not null) && !route.Endpoint.ClockOwnedHere && (route.EntityIndex >= 0));
         var endpoint = (remote ? route!.Endpoint : null);
         var span = (remote ? endpoint!.Mirror.DeliverySpan : null);
@@ -256,8 +260,6 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         if (ReferenceEquals(objA: seat.Endpoint, objB: endpoint) && ReferenceEquals(objA: seat.Span, objB: span) && (seat.Entity == entity)) {
             return span;
         }
-        var timed = (seat.Span is not null);
-
         seat.Endpoint = endpoint;
         seat.Span = span;
         seat.Entity = entity;
@@ -273,14 +275,6 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         seat.Error = null;
         seat.Correction = default;
         seat.Incarnation = null;
-        // The sent batches were stamped, the lead timed and the seat's clock anchored on the replaced span's ticks; the
-        // next send anchors it on the new span's, and only batches sent from here are timed against the new span's
-        // answers. This holds
-        // whatever the seat binds to now: a replaced span withdraws the seat's input publication with everything else,
-        // so the seat is first bound to no route, and the new span reaches it only after that.
-        if (timed) {
-            client.SeatSentInput(slot: slot).Restart();
-        }
         return span;
     }
 
@@ -365,6 +359,14 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         // times its input against it afresh.
         if (!ReferenceEquals(objA: sent.Endpoint, objB: endpoint) || !sent.Clock.IsAnchored) {
             return "no input is sent to the seat's authority yet";
+        }
+        if (definition.SimulationRateHz <= 0) {
+            return "the seat's authority is stopped (its simulation rate is zero)";
+        }
+        // The batches, the lead and the clock count seat clock ticks of the rate they were sent at; the next send rebinds
+        // them to the rate the authority runs at now (WorldSeatSentInput.Bind).
+        if (sent.RateHz != definition.SimulationRateHz) {
+            return "the authority's simulation rate changed since the seat last sent";
         }
 
         var answered = mirror.TryInputAnswer(answer: out var answer, owner: owner);

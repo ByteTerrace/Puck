@@ -102,8 +102,9 @@ public static class WorldTickWork {
     /// <summary>Gets the kind counting the batches admitted on a later tick than they arrived for because their sender
     /// stamped them for that tick: each held for its stamp and counted once, as it is admitted.</summary>
     public static WorkKind FederatedHeld { get; } = new(name: "world.tick.federated-held", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Gets the kind counting the batches refused for a stamp beyond the hold window
-    /// (<see cref="WorldInputInterval.MaximumLeadTicks"/>); each also restarts its owner's input.</summary>
+    /// <summary>Gets the kind counting the batches admitted before the tick they were stamped for, because they waited
+    /// the whole hold window (<see cref="WorldInputInterval.MaximumLeadTicks"/>) from the tick they arrived for: their
+    /// claims are moved to the admitting tick.</summary>
     public static WorkKind FederatedAhead { get; } = new(name: "world.tick.federated-ahead", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the observations of a world's own producer that ran the whole admission:
     /// the route check, the owner lookup, the mode synchronization and the batch

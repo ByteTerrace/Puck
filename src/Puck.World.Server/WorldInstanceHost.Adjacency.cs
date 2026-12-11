@@ -729,12 +729,11 @@ public sealed partial class WorldInstanceHost {
             return false;
         }
 
-        // The stamp names the source's ticks, which the next authority does not step.
-        var unstamped = WorldAcceptedInput.Unstamped(packet: in submission);
-
+        // The stamp is carried as the seat wrote it: it counts the ticks of the authority whose deliveries the seat read,
+        // which for a traveller this authority forwards is the one it stands at, whose stream this authority relays.
         return route.Authority.TryForwardIntent(
             reason: out reason,
-            submission: in unstamped
+            submission: in submission
         );
     }
     /// <inheritdoc/>
