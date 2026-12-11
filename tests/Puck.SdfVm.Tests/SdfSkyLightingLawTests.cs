@@ -100,6 +100,32 @@ public sealed class SdfSkyLightingLawTests {
         Assert.False(condition: refresh.Projected);
     }
     [Fact]
+    public void AForgottenRenderIsOwedAgainWithoutProjectingTheSameSkyAgain() {
+        var refresh = new SdfSkyEnvironmentRefresh();
+        var sky = Sky(new Vector3(value: .25f), new Vector3(value: .5f));
+        var layers = Pack(block: out var block, sky: sky);
+
+        Assert.True(condition: refresh.Owes(block: block, layers: layers));
+        Assert.True(condition: refresh.Projected);
+        refresh.Rendered();
+        Assert.False(condition: refresh.Owes(block: block, layers: layers));
+
+        // A withdrawn, refused or unproven submission, or a kernel reload, owes the device a render of the same sky.
+        refresh.Forget();
+        Assert.True(condition: refresh.Owes(block: block, layers: layers));
+        Assert.False(condition: refresh.Projected);
+        refresh.Rendered();
+        Assert.False(condition: refresh.Owes(block: block, layers: layers));
+
+        // A drift inside its frames stays held across a forgetting: the render is owed, the projection is not.
+        refresh.Forget();
+        layers = Pack(block: out block, sky: Sky(new Vector3(value: .25f), new Vector3(value: .51f)));
+        refresh.Advance();
+        Assert.True(condition: refresh.Owes(block: block, layers: layers));
+        Assert.True(condition: refresh.Held);
+        Assert.False(condition: refresh.Projected);
+    }
+    [Fact]
     public void GainsAtZeroAndNoFogAvoidProjectionAndReenableCold() {
         var refresh = new SdfSkyEnvironmentRefresh();
         var sky = Sky(Vector3.One, Vector3.One);

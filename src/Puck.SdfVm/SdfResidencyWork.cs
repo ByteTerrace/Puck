@@ -111,7 +111,23 @@ public static class SdfResidencyWork {
     /// <summary>Counts bytes copied to the host solely for a sight pass that tested no slab.</summary>
     public static readonly WorkKind SightEmptyReadbackBytes = new(name: "sdf.residency.sight.empty-readback", unit: "bytes", workClass: WorkClass.Pacing);
 
+    /// <summary>Counts the packs whose sky the environment map lights by (an ambient, reflection, haze, sky-coloured fog
+    /// or physical consumer), each deciding whether the map owes a render: what the other sky kinds are read against.</summary>
+    public static readonly WorkKind SkyDecisions = new(name: "sdf.residency.sky.decisions", unit: "packs", workClass: WorkClass.Pacing);
+    /// <summary>Counts the host's projections of a procedural sky's candidate map and coefficients
+    /// (<see cref="Puck.SignedDistance.SdfSkyEnvironment.Render"/> and its projection), each of every texel on the thread
+    /// that packs: a drifting sky reads at most one in <see cref="Puck.SignedDistance.SdfSkyEnvironmentRefresh.DriftFrames"/>
+    /// of <see cref="SkyDecisions"/>.</summary>
+    public static readonly WorkKind SkyProjected = new(name: "sdf.residency.sky.projected", unit: "projections", workClass: WorkClass.Pacing);
+    /// <summary>Counts the projections whose irradiance stayed within one display code of the rendered sky's, so the
+    /// device rendered nothing, a part of <see cref="SkyProjected"/>.</summary>
+    public static readonly WorkKind SkySkipped = new(name: "sdf.residency.sky.skipped", unit: "projections", workClass: WorkClass.Pacing);
+    /// <summary>Counts the packs whose sky drifted with the same kinds of lit layers inside its drift frames, so the
+    /// standing candidate judged it and nothing was projected.</summary>
+    public static readonly WorkKind SkyHeld = new(name: "sdf.residency.sky.held", unit: "packs", workClass: WorkClass.Pacing);
+
     /// <summary>Gets the process's residency counts.</summary>
     public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DressesHeldOver, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
-        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
+        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes,
+        SkyDecisions, SkyProjected, SkySkipped, SkyHeld]);
 }

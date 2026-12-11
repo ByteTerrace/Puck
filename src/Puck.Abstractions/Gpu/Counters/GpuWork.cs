@@ -40,13 +40,10 @@ public static partial class GpuWork {
     internal const int RenderPassesColumn = 3;
     internal const int ShaderModulesCreatedIndex = 1;
     internal const int SkyEvaluationsColumn = 18;
-    internal const int ShapesEvaluatedColumn = (EnvironmentSkippedColumn + 1);
+    internal const int ShapesEvaluatedColumn = (SkyTextureLoadsColumn + 1);
     internal const int ShapeGradientsColumn = (ShapesEvaluatedColumn + 1);
     internal const int SkyHashesColumn = 19;
     internal const int SkyTextureLoadsColumn = 20;
-    internal const int EnvironmentProjectionsColumn = (SkyTextureLoadsColumn + 1);
-    internal const int EnvironmentProjectionTexelsColumn = (EnvironmentProjectionsColumn + 1);
-    internal const int EnvironmentSkippedColumn = (EnvironmentProjectionsColumn + 2);
     internal const int VerticesColumn = (ShapeGradientsColumn + 1);
     internal const int IndirectDrawsColumn = (VerticesColumn + 1);
     internal const int MeshHitsRejectedColumn = (IndirectDrawsColumn + 1);
@@ -60,12 +57,6 @@ public static partial class GpuWork {
     internal const int TimestampPoolsCreatedIndex = 6;
     internal const int WorkDetailsRefusedIndex = 7;
 
-    /// <summary>Gets the number of CPU sky projections used to decide environment refreshes.</summary>
-    public static WorkKind EnvironmentProjections { get; } = new(name: "gpu.environment.projections", unit: "count", workClass: WorkClass.Deterministic);
-    /// <summary>Gets the texels evaluated by CPU sky projections.</summary>
-    public static WorkKind EnvironmentProjectionTexels { get; } = new(name: "gpu.environment.projection-texels", unit: "count", workClass: WorkClass.Deterministic);
-    /// <summary>Gets the changed candidates whose environment re-render was skipped below one display code.</summary>
-    public static WorkKind EnvironmentSkipped { get; } = new(name: "gpu.environment.skipped", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting compute dispatches whose group counts the CPU supplies.</summary>
     public static WorkKind Dispatches { get; } = new(name: "gpu.dispatches", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting compute dispatches whose group counts the GPU reads from a buffer.</summary>
@@ -226,9 +217,6 @@ public static partial class GpuWork {
         private static WorkKind[] CreateSubmission() {
             var kinds = new WorkKind[SubmissionColumnCount];
 
-            kinds[EnvironmentProjectionsColumn] = EnvironmentProjections;
-            kinds[EnvironmentProjectionTexelsColumn] = EnvironmentProjectionTexels;
-            kinds[EnvironmentSkippedColumn] = EnvironmentSkipped;
             kinds[DispatchesColumn] = Dispatches;
             kinds[IndirectDispatchesColumn] = IndirectDispatches;
             kinds[DrawsColumn] = Draws;

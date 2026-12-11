@@ -206,17 +206,6 @@ public sealed partial class SdfWorldTables {
     // once more that frame and the views that read it record again against the bound buffer rather than stand on neutral.
     private static ulong BindingSignature(ulong signature, bool bound) => (bound ? signature : (signature ^ (1UL << 63)));
 
-    private void RecordSkyEnvironmentDecision() {
-        if (m_skyEnvironment.Projected) {
-            m_work.EnterPass(pass: EnvironmentPass);
-            m_work.CountEnvironmentProjection(texels: SdfSkyEnvironment.Texels, skipped: m_skyEnvironment.Skipped);
-            m_work.LeavePass();
-            m_skyEnvironment.Projected = false;
-        } else {
-            m_work.SkipPass(pass: EnvironmentPass);
-        }
-    }
-
     // A graph slot rewrites only after its own fence retires. These source regions were copied by this frame's upload.
     internal void BindSkyEnvironment(nint set, IGpuBindings bindings) {
         var layout = SdfWorldInterfaces.EnvironmentParameters.Layout;
@@ -278,8 +267,6 @@ public sealed partial class SdfWorldTables {
         // decision (Prepare) sees no image, so it carries this until a projection is submitted, and the irradiance volume
         // reading the sky between the pack and the next observation finds the projection still owed (SkyReading).
         private bool m_imageOwed;
-        public bool Projected { get; set; }
-        public bool Skipped { get; private set; }
 
         public bool CanRecord { get; private set; } = true;
         // Whether the next observation projects again whatever its sources' publications say: a tainted projection a
@@ -294,7 +281,18 @@ public sealed partial class SdfWorldTables {
                 ((sky.FogExtinction > 0f) && ((sky.AirFlags & SdfAir.FogColorAuthored) == 0)));
             m_refresh.Advance();
             Owes = m_refresh.Owes(block: sky, layers: m_tables.m_skyLayerRecords, physical: physical, imageChanged: m_imageOwed);
-            if (m_refresh.Projected) { Projected = true; Skipped = m_refresh.Skipped; }
+            CountDecision(prepared: true);
+        }
+        // Counts what the latest decision did, process-wide (SdfResidencyWork's sky kinds). A pack's decision is the one
+        // that counts a hold; an observation's repeats it for the same packed sky, but a projection it makes is counted
+        // wherever it ran.
+        private void CountDecision(bool prepared) {
+            var work = SdfResidencyWork.ProcessWork;
+
+            if (prepared && Demand) { work.Count(kind: SdfResidencyWork.SkyDecisions); }
+            if (prepared && m_refresh.Held) { work.Count(kind: SdfResidencyWork.SkyHeld); }
+            if (m_refresh.Projected) { work.Count(kind: SdfResidencyWork.SkyProjected); }
+            if (m_refresh.Skipped) { work.Count(kind: SdfResidencyWork.SkySkipped); }
         }
         public bool ObserveSources(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
             m_watch.Clear();
@@ -328,7 +326,9 @@ public sealed partial class SdfWorldTables {
                 }
             }
             CanRecord &= (known || Forced);
-            m_imageOwed |= ((m_watch.ChangedScreens() != UInt128.Zero) || !known);            Owes = m_refresh.Owes(block: m_tables.m_skyRecord[0], layers: layers, physical: m_physical, imageChanged: (m_imageOwed || Forced));
+            m_imageOwed |= ((m_watch.ChangedScreens() != UInt128.Zero) || !known);
+            Owes = m_refresh.Owes(block: m_tables.m_skyRecord[0], layers: layers, physical: m_physical, imageChanged: (m_imageOwed || Forced));
+            CountDecision(prepared: false);
             return known;
         }
         public long Publish() {
@@ -345,7 +345,8 @@ public sealed partial class SdfWorldTables {
         public void Withdraw(long sequence) {
             if (Publication.Unproven(sequence: sequence)) { Forget(); }
         }
-        // Forgets every submission made so far, and the map read back from any of them (ForgetSkyReading).
+        // Forgets every submission made so far, and the map read back from any of them (ForgetSkyReading). The refresh keeps
+        // its candidate, a projection of the packed sky alone, so the render owed next projects nothing again.
         public void Forget() {
             m_refresh.Forget();
             Owes = true;

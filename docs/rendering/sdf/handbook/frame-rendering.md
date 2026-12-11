@@ -827,14 +827,21 @@ difference over every normal and RGB channel must reach 1/255 before the map
 and coefficients render again. The maximum is the extremum of each channel's
 quadratic on the unit sphere (`SdfSkyEnvironment.IrradianceDifference`).
 Sub-code changes accumulate against the rendered sky; camera-only changes and
-a still sky perform no projection. A kernel reload invalidates the held result.
+a still sky perform no projection. A sky that drifts with the same kinds of
+lit layers (a turning day, a sliding deck) is judged by the standing
+candidate for `SdfSkyEnvironmentRefresh.DriftFrames` packs before its latest
+state is projected. A kernel reload, or a submission withdrawn, refused by its
+latch or left unproven, owes the device a render, but the candidate stands:
+it is derived from the packed sky alone, so the same sky is not projected
+again.
 With ambient and reflection both zero, no sky-coloured fog, no haze and no
 physical transport consumer, even candidate projection is off. An authored fog
 colour does not read the map.
 
-Each candidate counts `gpu.environment.projections` and 4,096
-`gpu.environment.projection-texels`; a sub-code candidate also counts
-`gpu.environment.skipped`. A rendered change dispatches the map once and its
+`world.counters sdf.residency.sky` counts the decisions, one a pack whose sky
+the map lights by (`decisions`), the projections of 4,096 texels each on the
+packing thread (`projected`), the sub-code ones among them (`skipped`) and the
+drifts the standing candidate judged (`held`). A rendered change dispatches the map once and its
 reduction once. An active lit layer counts one evaluation per map direction inside its
 mask and directional domain: stars and clouds exclude the horizon and lower
 hemisphere, and the aurora excludes directions below its lowest possible
