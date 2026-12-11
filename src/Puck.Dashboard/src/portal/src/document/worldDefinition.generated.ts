@@ -5838,7 +5838,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformBoardHops | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5917,6 +5917,29 @@ export type StateTransformBoardDistance = {
   limit?: number | null;
   /**
    * The value a cell with no goal within the limit reads: negative, or greater than the greatest distance written, so no distance reads as it.
+   */
+  unreached?: number;
+};
+
+/**
+ * Writes into an integer board every cell's fewest hops from one source cell, in one firing: the field the jumpDistance board query answers for one destination, for every destination at once, as a halma or Chinese checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of Board that is occupied (its value differs from that board's empty value) onto an empty cell beyond it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a chain reaches its fewest hops, and every other cell Unreached. Only cells whose value changes are written.
+ */
+export type StateTransformBoardHops = {
+  $type?: "boardHops";
+  /**
+   * The integer board written. It admits 0 and Unreached, and its declared upper bound limits the hops it holds: a cell farther reads unreached.
+   */
+  row: StateChannelRefNonNullable;
+  /**
+   * The board read for occupancy, over the same topology.
+   */
+  board: StateChannelRefNonNullable;
+  /**
+   * The source cell: a cell of the topology, or a dynamic key naming one.
+   */
+  from: StateChannelRefNonNullable;
+  /**
+   * The value a cell no chain reaches reads: negative, or greater than the most hops the row holds, so no hop count reads as it.
    */
   unreached?: number;
 };

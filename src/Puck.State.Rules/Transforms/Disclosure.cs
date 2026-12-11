@@ -110,6 +110,8 @@ public static partial class ArenaTransforms {
                 case ArenaTransform.BoardDistance value:
                     Write(row: binding.ToOr(own: value.RowOrdinal)); Read(row: value.CostRowOrdinal); Read(row: binding.FromOr(own: value.GoalsRowOrdinal));
                     Set(set: value.GoalsSet?.Set); break;
+                case ArenaTransform.BoardHops value:
+                    Write(row: binding.ToOr(own: value.RowOrdinal)); Read(row: binding.FromOr(own: value.BoardRowOrdinal)); break;
                 case ArenaTransform.ClearEnclosed value:
                     Write(row: binding.ToOr(own: value.RowOrdinal), read: true); break;
                 case ArenaTransform.CopyRow value:

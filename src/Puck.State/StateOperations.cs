@@ -60,6 +60,7 @@ public enum BoardCombineOp : byte {
 [JsonDerivedType(typeof(StateTransform.WriteSet), "writeSet")]
 [JsonDerivedType(typeof(StateTransform.BoardCombine), "boardCombine")]
 [JsonDerivedType(typeof(StateTransform.BoardDistance), "boardDistance")]
+[JsonDerivedType(typeof(StateTransform.BoardHops), "boardHops")]
 [JsonDerivedType(typeof(StateTransform.Arrange), "arrange")]
 [JsonDerivedType(typeof(StateTransform.CopyRow), "copyRow")]
 [JsonDerivedType(typeof(StateTransform.Components), "components")]
@@ -360,6 +361,31 @@ public abstract record StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             reads: [Cost.Spelling, Goals.Spelling],
+            writes: [Row.Spelling]
+        );
+    }
+    /// <summary>Writes into an integer board every cell's fewest hops from one source cell, in one firing: the field the
+    /// <c>jumpDistance</c> board query answers for one destination, for every destination at once, as a halma or Chinese
+    /// checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of
+    /// <see cref="Board"/> that is occupied (its value differs from that board's empty value) onto an empty cell beyond
+    /// it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a
+    /// chain reaches its fewest hops, and every other cell <see cref="Unreached"/>. Only cells whose value changes are
+    /// written.</summary>
+    /// <param name="Row">The integer board written. It admits 0 and <see cref="Unreached"/>, and its declared upper bound
+    /// limits the hops it holds: a cell farther reads unreached.</param>
+    /// <param name="Board">The board read for occupancy, over the same topology.</param>
+    /// <param name="From">The source cell: a cell of the topology, or a dynamic key naming one.</param>
+    /// <param name="Unreached">The value a cell no chain reaches reads: negative, or greater than the most hops the row
+    /// holds, so no hop count reads as it.</param>
+    public sealed record BoardHops(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Row,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef Board,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef From,
+        long Unreached = -1
+    ) : StateTransform {
+        /// <inheritdoc/>
+        public override IReadOnlyList<StateSubject> Subjects() => Addressing(
+            reads: [Board.Spelling],
             writes: [Row.Spelling]
         );
     }

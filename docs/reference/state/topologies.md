@@ -366,7 +366,9 @@ A few details apply across the vocabulary:
   whatever cell `pieceCell[king]` holds.
 - A `jumpDistance` hop jumps over one occupied neighbour onto the empty cell
   beyond it in the same direction; a chain may change direction, and the
-  mover's own cell counts as vacated.
+  mover's own cell counts as vacated. When every destination of one source is
+  wanted, the [`boardHops`](transforms.md#boardhops) transform writes each
+  cell's hops in one firing, by the same search.
 - `component`, `boundary`, `boundaryAt`, `enclosedAt`, `attacks`, and `mask`
   need an Int or Bool row; the component family's `maxVisits` is 1 to the cell
   count.

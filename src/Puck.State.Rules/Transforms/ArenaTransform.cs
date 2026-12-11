@@ -87,6 +87,14 @@ public abstract record ArenaTransform {
     /// <param name="Unreached">The value a cell with no goal within the limit reads.</param>
     /// <param name="GoalsSet">The goals when they are a declared cell set; <see langword="null"/> otherwise.</param>
     public sealed record BoardDistance(int RowOrdinal, int CostRowOrdinal, int GoalsRowOrdinal, long Limit, long Unreached, CellSetRow? GoalsSet = null) : ArenaTransform;
+    /// <summary>Writes into an integer board every cell's fewest hops from one source cell
+    /// (<see cref="StateTransform.BoardHops"/>).</summary>
+    /// <param name="RowOrdinal">The integer board written.</param>
+    /// <param name="BoardRowOrdinal">The board read for occupancy.</param>
+    /// <param name="From">The source cell's interned key when it is literal; the default when a dynamic key supplies it.</param>
+    /// <param name="Origin">The literal source cell's ordinal, or <c>-1</c> when a dynamic key supplies it.</param>
+    /// <param name="Unreached">The value a cell no chain reaches reads.</param>
+    public sealed record BoardHops(int RowOrdinal, int BoardRowOrdinal, CellKey From, int Origin, long Unreached) : ArenaTransform;
     /// <summary>Clears every enclosed group beside one board cell, writing the board's empty value over its
     /// members.</summary>
     /// <param name="RowOrdinal">The board's catalog ordinal.</param>

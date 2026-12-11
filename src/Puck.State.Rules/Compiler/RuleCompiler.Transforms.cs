@@ -880,6 +880,18 @@ public static partial class RuleCompiler {
                     writes: writes
                 );
                 break;
+            case StateTransform.BoardHops hopField:
+                resolved = ResolveBoardHops(
+                    context: context,
+                    fromRow: out fromRow,
+                    hops: hopField,
+                    keyRef: out keyRef,
+                    reads: reads,
+                    ruleName: ruleName,
+                    toRow: out toRow,
+                    writes: writes
+                );
+                break;
             case StateTransform.CopyRow copy: {
                     // A live end selects one member of a family per firing (ArenaTransformBinding), and its first
                     // candidate answers the compile-time questions every member shares.
@@ -1232,6 +1244,7 @@ public static partial class RuleCompiler {
                 distance: distance,
                 goals: Ends(live: fromRow, own: distance.GoalsRowOrdinal)
             ),
+            ArenaTransform.BoardHops hopField => BoardHopsWork(context: context, hops: hopField),
             ArenaTransform.ClearEnclosed enclosed => ClearEnclosedWork(
                 context: context,
                 enclosed: enclosed
