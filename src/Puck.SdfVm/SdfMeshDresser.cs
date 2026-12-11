@@ -38,6 +38,9 @@ public sealed class SdfMeshDresser : IDisposable {
         public GroupLook Look;
         public int Carried = int.MaxValue;
         public bool Relooking => (Carried < Placed.Count);
+        // Whether the mesh exchange named the group's rows (RowsFor) since its last change of look: the next one rebinds
+        // every placement in its own dress, since the exchange may have reclaimed the mesh those rows draw.
+        public bool Exchanged;
     }
 
     private readonly Dictionary<SdfMeshBakeGroup, OwnerState> m_groups = new(comparer: ReferenceEqualityComparer.Instance);
@@ -65,9 +68,16 @@ public sealed class SdfMeshDresser : IDisposable {
     private long[] m_copyRevisions = [];
 
     // The run whose rows draw `previous` for a group, or none: a group still rebinding a change of look (RelookStep)
-    // holds rows of more than one mesh, so it names none until every placement draws the one it shows.
-    internal SdfMeshRows.Run RowsFor(SdfMeshBakeGroup group, SdfMesh previous) =>
-        m_groups.TryGetValue(group, out var state) && !state.Relooking && ReferenceEquals(state.Mesh, previous) ? state.Run : default;
+    // holds rows of more than one mesh, so it names none until every placement draws the one it shows. The mesh
+    // exchange asks this of a group whose rows' mesh it may reclaim (SdfMeshRegionStore.TryExchange, which takes back the
+    // storage of a mesh only the named rows draw, trusting the next pack to replace them), so a group it names is marked
+    // to rebind every placement at its next change of look (OwnerState.Exchanged): a carried placement would keep naming
+    // the reclaimed mesh and draw absent until a later dress reached it.
+    internal SdfMeshRows.Run RowsFor(SdfMeshBakeGroup group, SdfMesh previous) {
+        if (!m_groups.TryGetValue(group, out var state) || state.Relooking || !ReferenceEquals(state.Mesh, previous)) { return default; }
+        if (state.Run.Count > 0) { state.Exchanged = true; }
+        return state.Run;
+    }
 
     /// <summary>The rows a dress rebinds, at most, for the placements a change of a group's look left drawing their
     /// earlier look, over every group carrying one. A tier change of a group copied thousands of times would otherwise
@@ -457,9 +467,12 @@ public sealed class SdfMeshDresser : IDisposable {
         // The rows the placements held, at the stride they were bound at.
         var held = (state.Placed.Count * state.Stride);
         // A change of look whose placements keep their rows: the same stride, over copies as before, outside a canonical
-        // dress. A group drawn once rebinds its one placement now.
-        var carries = (relook && !fresh && !canonical && (stride == state.Stride) && (copies is not null) && !copyless);
+        // dress, of a group whose rows no mesh exchange named. A group drawn once rebinds its one placement now, and so does
+        // every placement of a group the exchange named: the mesh its rows draw may have no storage past this dress.
+        var carries = (relook && !fresh && !canonical && !state.Exchanged && (stride == state.Stride) && (copies is not null) && !copyless);
         var whole = (fresh || canonical || (relook && !carries));
+
+        if (relook) { state.Exchanged = false; }
 
         m_dirtyPlacements.Clear();
         if (whole) {

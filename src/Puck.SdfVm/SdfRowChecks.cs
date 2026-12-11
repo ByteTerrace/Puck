@@ -60,6 +60,11 @@ public static class SdfRowChecks {
     public static WorkKind DeviceMismatch { get; } = Declare(name: "device.mismatched");
     /// <summary>Counts rows staged absent for refused geometry.</summary>
     public static WorkKind RefusedAbsent { get; } = Declare(name: "refused.absent");
+    /// <summary>Counts meshes a committed mesh exchange reclaimed whose rows a later staging checked for.</summary>
+    public static WorkKind Exchanged { get; } = Declare(name: "exchange.compared");
+    /// <summary>Counts meshes a committed exchange reclaimed that a row still drew, absent, at the first staging of rows
+    /// published after it.</summary>
+    public static WorkKind ExchangeMismatch { get; } = Declare(name: "exchange.mismatched");
     /// <summary>Counts rows returning live from absence with a new seed.</summary>
     public static WorkKind ReturnedLive { get; } = Declare(name: "absent.returned-live");
     /// <summary>Counts memory trims serviced by tables.</summary>
