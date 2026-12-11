@@ -1128,7 +1128,14 @@ engine's systems, loading them as real use does.
   (`station<i>-token<k>`) and its doors writing one shared `live` and `shown`
   row, and an attachment that shows only for its game (hidden ranks' faces).
   Next: the kit read at admission, then the card games (one deck already), then
-  each board game. The other fix the owner chose with it, **large functions
+  each board game. Go's computer as a paced fold
+  (`argmax(goPointNo, p -> goWorthAt(p, size), perTick: goWeighSpan)` into a
+  paced `goChoice`, deleting `goPhase`, `goBest` and the spans) passes
+  `go-tests` and `go-station-tests`, but the price sheet charges its firing
+  every tick at every station (389,244 work units, 8.7 ms on the RTX 2060
+  against the spans' 3.5 ms), refusing the gallery's tick; it waits on the
+  fold's per-firing price (the six walk cells written and the board's stamp each
+  firing) falling below the spans'. The other fix the owner chose with it, **large functions
   lowered as shared subprograms** instead of inlined (the rules compiler already
   steps `ExpressionOp.Call`; no front end emits it), is its own lane's; the
   rules are 8.1 MB of the gallery's document, the bulk a few rules functions
