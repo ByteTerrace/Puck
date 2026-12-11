@@ -299,8 +299,7 @@ size:
 
 - Shading at full rate while the camera moves: views and its filter are 5 to
   7 ms in every world measured, and the quarter rate opens only for a still
-  tile (step 14 has the still case). The owner is choosing between this and
-  the view atlas for the next effort.
+  tile (step 14 has the still case).
 - The level-3 mirror's view (step 13): a second render of the atrium, not an
   over-render; two cuts at it measured nothing.
 - The shadows (step 15): 0.3 to 1.2 ms a frame, spread over each drawing's
@@ -310,6 +309,43 @@ size:
   light under the entrance canopy and add a third to the cold bake).
 - The highland's first walk (step 16): pack steps of hundreds of milliseconds
   as its terrain streams.
+
+Choices open with the owner. Put each to the owner before building it; none
+is decided:
+
+1. **The next effort: shading while the camera moves, or the view atlas.**
+   The owner was asked and has not answered.
+   - *Shading while the camera moves.* Views and its filter cost 5 to 7 ms
+     in the gallery, the waystation and the highland, and the quarter rate
+     opens only for a tile that holds still, so every walking frame shades
+     at full rate. Opening it under motion means reusing the preceding
+     frame's shading through the reprojection the resolve already has. It
+     is the largest cost left in every world measured; its risk is the
+     look in motion. Recommended.
+   - *The view atlas* ([frame budget](frame-budget.md#the-frames-architecture-what-is-left),
+     item 6). Each pass kind dispatches once over every view of a
+     residency. It takes the per-view recording and dispatch cost off a
+     hub of portals (the frame thread records 3 to 5 ms a frame at the
+     level-3 portals) and leaves a large view's own pixels and geometry
+     as they are, so it does not shrink the mirror.
+2. **A redraw rate for the companion light's shadow layer.** The far layer
+   redraws moving casters at an authored rate and the companion's redraws
+   every frame; a rate for it is a new authored field through the schema,
+   about twenty files, for about 0.3 ms a frame while walking. The owner
+   passed over it once for the nested view; it stays open.
+3. **The turn law's tall casters** (step 15's defect). Fixing it redraws
+   the near and companion layers more often, or needs the caster-to-receiver
+   gap measured on the GPU. Not asked yet.
+4. **The dynamic-resolution floor.** The owner allowed dynamic resolution
+   on the Steam Machine's preset on condition that it does not drastically
+   degrade the picture. It runs at the high tier's floor (a quarter of the
+   pixels); the lowest grid seen is 62.5%. Whether that floor should rise
+   waits on the in-motion check in the
+   [verification debts](#verification-debts).
+5. **The day's length in worlds that name their own.** The gallery and the
+   standard's default are 25,607 seconds by the owner's ruling. Ambertide
+   (an hour), Hearthlight and the labs' pinned skies keep the lengths they
+   declare; whether any should take the standard's was not asked.
 
 A verdict on that machine is taken at the fixed grid
 (`--setting "world.render-scale auto off"`) with the route armed at one tick
