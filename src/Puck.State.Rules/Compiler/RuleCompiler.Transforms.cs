@@ -184,32 +184,87 @@ public static partial class RuleCompiler {
             return;
         }
 
+        RuleException Unknown(string why) => new(detail: $"its audience '{audience}' {why}", refusal: RuleRefusal.AudienceUnknown, ruleName: rule.Name);
+
+        // The audience: the readers a Text row lists, as a row declaring `readersFrom` that row admits them; for a family,
+        // one such row a family index, which only a sweep over a family whose every index the audience covers pairs with.
         var audiences = new List<(StateRowDeclaration Row, StateVisibility? Policy, int Member)>();
 
         void Add(int ordinal, int member) {
-            if (context.FindRowAt(rowOrdinal: ordinal) is { } row) { audiences.Add(item: (row, new StateVisibility(Readers: [], ReadersFrom: row.Name.Value), member)); }
+            if (context.FindRowAt(rowOrdinal: ordinal) is not { } row) { return; }
+            if (row.Kind != CellKind.Text) { throw Unknown(why: $"names '{row.Name}', a {row.Kind} row; an audience is a Text row listing its readers"); }
+            audiences.Add(item: (row, new StateVisibility(Readers: [], ReadersFrom: row.Name.Value), member));
         }
+
+        var members = new HashSet<int>();
 
         if ((context.FindRow(name: audience) is not null) && context.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: audience)) {
             Add(ordinal: handle.Ordinal, member: -1);
         } else if (CellName.TryParse(candidate: audience, name: out var familyName, reason: out _) && context.Catalog.TryGetFamily(family: out var family, name: familyName)) {
+            if (compiled.ForEachFamily is not { } swept) {
+                throw Unknown(why: "is a family, which pairs only with a rule sweeping a family (`forEach:` over a family)");
+            }
             for (var index = 0; (index <= FamilySpan(family: family)); index++) {
                 var ordinal = ((family.Slots is { } slots) ? slots[index] : (family.FirstOrdinal + index));
 
-                if (ordinal >= 0) { Add(ordinal: ordinal, member: index); }
+                if (ordinal >= 0) {
+                    Add(ordinal: ordinal, member: index);
+                    _ = members.Add(item: index);
+                }
+            }
+            for (var index = 0; (index <= FamilySpan(family: swept)); index++) {
+                var sweptOrdinal = ((swept.Slots is { } sweptSlots) ? sweptSlots[index] : (swept.FirstOrdinal + index));
+
+                if ((sweptOrdinal >= 0) && !members.Contains(item: index)) {
+                    throw Unknown(why: $"has no member at index {index}, which the sweep over '{swept.Name}' binds");
+                }
             }
         }
         if (audiences.Count == 0) {
-            throw new RuleException(detail: $"its audience '{audience}' names no declared row or family", refusal: RuleRefusal.AudienceUnknown, ruleName: rule.Name);
+            throw Unknown(why: "names no declared row or family");
         }
 
         var accesses = new List<CellAccess>();
 
         compiled.CollectReads(into: accesses);
 
-        var reads = MemberScoped(accesses: accesses, rows: []).ToArray();
+        // Each read, with the family index its binding's own key selects: a swept family's own members are each read by
+        // the binding at their index alone. A containing ordered zone decides who may read a token's place, so each is
+        // read too, judged against every audience.
+        var reads = new List<(int Row, int Member)>();
 
-        if (FirstUnenclosed(context: context, reads: reads, audiences: audiences) is ({ } target, { } source)) {
+        foreach (var access in accesses) {
+            var member = (access.OwnMember ? access.Member : -1);
+
+            if ((member < 0) && (compiled.ForEachFamily is { } sweep) && sweep.Contains(ordinal: access.RowOrdinal)) {
+                member = SweptIndex(family: sweep, ordinal: access.RowOrdinal);
+            }
+            reads.Add(item: (access.RowOrdinal, member));
+            foreach (var zone in context.Catalog.ContainingZones(rowOrdinal: access.RowOrdinal)) { reads.Add(item: (zone, -1)); }
+        }
+
+        // No runtime check backs a rule's audience, so a row whose cells may carry policies of their own, which the
+        // declarations cannot judge, is refused here; and a read whose family index no audience member pairs with is
+        // never left unjudged.
+        foreach (var (row, member) in reads.Distinct()) {
+            if (context.FindRowAt(rowOrdinal: row) is not { } read) { continue; }
+            if (read.DeclaresCellVisibility) {
+                throw new RuleException(
+                    detail: $"it decides for the readers '{audiences[0].Row.Name}' lists and reads '{read.Name}', whose cells may carry visibility of their own, which no declaration can show those readers may read",
+                    refusal: RuleRefusal.ReadsPastAudience,
+                    ruleName: rule.Name
+                );
+            }
+            if ((member >= 0) && (members.Count > 0) && !members.Contains(item: member)) {
+                throw new RuleException(
+                    detail: $"it reads '{read.Name}' for family index {member}, which its audience '{audience}' has no member for",
+                    refusal: RuleRefusal.ReadsPastAudience,
+                    ruleName: rule.Name
+                );
+            }
+        }
+
+        if (FirstUnenclosed(context: context, reads: reads.Distinct().ToArray(), audiences: audiences) is ({ } target, { } source)) {
             throw new RuleException(
                 detail: $"it decides for the readers '{target.Row.Name}' lists and reads '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), which withholds from some of them; read only rows those readers may read, or name an audience '{source.Name}' encloses",
                 refusal: RuleRefusal.ReadsPastAudience,
@@ -218,6 +273,8 @@ public static partial class RuleCompiler {
         }
     }
 
+    // The family index a member's catalog ordinal sits at.
+    private static int SweptIndex(RowFamily family, int ordinal) => ((family.Slots is { } slots) ? Array.IndexOf(array: slots, value: ordinal) : (ordinal - family.FirstOrdinal));
     // The rows an audience check pairs: each access with the family index its binding's own key selects (-1 for a named
     // row or any member), and each fixed row as any.
     private static IEnumerable<(int Row, int Member)> MemberScoped(IEnumerable<CellAccess> accesses, IEnumerable<int> rows) =>
@@ -1142,6 +1199,12 @@ public static partial class RuleCompiler {
                 throw Invalid(message: "unknown or null state transform");
         }
 
+        // The rows the kernel reads, as the audience check walks them (a transfer's ends, a shuffle's pile and stream, a
+        // sort's zone, an arrangement's row and domain), join the effect's own reads, so every analysis that asks the
+        // effect what it reads (dependencies, an audience) reads the one set the firing's disclosure walk reads.
+        var kernelWrites = new List<int>();
+
+        ArenaTransforms.CollectAccesses(transform: resolved!, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: kernelWrites);
         return new TransformStateEffect(
             arena: resolved!,
             cost: (TransformCost(
@@ -1154,7 +1217,7 @@ public static partial class RuleCompiler {
             fromRow: fromRow,
             integers: [.. integers],
             keyRef: keyRef,
-            reads: [.. reads],
+            reads: [.. reads.Distinct()],
             toRow: toRow,
             transform: transform,
             writes: [.. writes]
