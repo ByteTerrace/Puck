@@ -109,8 +109,10 @@ can reuse a completed expression across the two sides of one comparison.
 `RuleEvaluator.ReadSources` can reuse a completed source while gathering the
 inputs to one effect. A fresh set of source reads follows every effect, since
 proposals can change arena values before the firing commits.
-A rule `local` is a slot the evaluator fills before the gate, or when the
-firing opens, and lowering always emits it as written. A `let` read more than
+A rule `local` is a slot the evaluator fills when a Level gate first reads it
+(before an Edge gate), or when the firing opens, and lowering always emits it as
+written: `local x = e` read by a gate's later condition costs what `e` written
+there does, since a gate that closes earlier never computes it. A `let` read more than
 once, or inside a fold, keeps its binding too. The rule compiler alone places a
 *bound read* across authored locals, lexical bindings, and direct uses
 (`RuleCompiler.CompilePlaced`), because
@@ -1198,8 +1200,13 @@ dropped at any time without moving a hash.
   version moves at its one writer (`WorldPopulation.RebuildPlacementOrdinalTable`).
 - A replaced arena, or a latch whose scheduler caches were forgotten
   (`RuleLatch.SchedulerEpoch`), marks every rule due.
-- A deadline is a gate conjunct whose falsehood alone closes the gate
-  (`RuleDeadline.Find`). The affine proof bounds every varying intermediate's
+- A deadline is every gate comparison of an affine tick expression with a side
+  that reads no tick, wherever it sits in the gate (`RuleDeadline.Find`): a
+  gate is a Boolean function of its comparisons, so while none of them flips
+  and no read moves its answer stands, and the wake is the earliest flip. A
+  pace written `$tick >= since + pace` inside an `or` costs nothing until it
+  comes, where a counter a rule bumps every tick wakes every reader every
+  tick. The affine proof bounds every varying intermediate's
   carrier and keeps an absent input closed until a dependency moves or a
   carrier runs out. An unproven wake gives tick 0, which no skip trusts. An
   affine tick equality can fire for a single tick, so the firing allowance

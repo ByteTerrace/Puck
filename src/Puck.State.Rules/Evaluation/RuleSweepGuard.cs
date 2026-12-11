@@ -8,14 +8,19 @@ namespace Puck.State.Rules;
 /// <c>$each</c>: a literal, the search ply, the tick, or a declared row's cell addressed by a literal, by
 /// <c>$member</c> or by such a cell. Anything else (a host fact, a fold, a call, a board query) ends the guard, so a
 /// reading it cannot prove only costs a skipped saving. Every guard conjunct but the last stops its group when it
-/// reads false, so a binding's gate never reads a later conjunct, which could fault, once one of them is false.</remarks>
+/// reads false, so a binding's gate never reads a later conjunct, which could fault, once one of them is false.
+/// <para>A guard reads no local, so a closed guard spares a binding its judged locals too: a Level gate it closes fires
+/// nothing whatever those locals answer, as a local that cannot evaluate fires nothing. An Edge rule with judged locals
+/// takes no guard, since a local that cannot evaluate holds its edge where a closed gate would reset it.</para></remarks>
 internal static class RuleSweepGuard {
     internal static CompiledGate? ForRule(CompiledRule rule) {
         if (rule.EvaluatesOnce || rule.Zones is { References.Count: > 0 }) {
             return null;
         }
-        for (var ordinal = 0; ordinal < (rule.Locals?.Length ?? 0); ordinal++) {
-            if (!rule.IsDeferred(ordinal)) { return null; }
+        if (rule.Mode == ActionTriggerMode.Edge) {
+            for (var ordinal = 0; ordinal < (rule.Locals?.Length ?? 0); ordinal++) {
+                if (!rule.IsDeferred(ordinal)) { return null; }
+            }
         }
         return rule.Gate.SweepGuard();
     }

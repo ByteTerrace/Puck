@@ -72,7 +72,7 @@ let checkersFields = [
   { name: "Wins2", value: 0 }
   { name: "Draws", value: 0 }
   { name: "Clearing", value: 0 }
-  { name: "Clock", value: 0 }
+  { name: "PaceFrom", value: 0 }
   { name: "Jumpers1", value: 0 }
   { name: "Jumpers2", value: 0 }
   { name: "Phase", value: 5 }
@@ -165,7 +165,7 @@ template checkersGame() {
     checkersQuiet[$each] = 0
     checkersLastFrom[$each] = -1
     checkersLastTo[$each] = -1
-    checkersClock[$each] = 0
+    checkersPaceFrom[$each] = $tick
     checkersPhase[$each] = 5
     checkersChoice[$each] = -1
     checkersGames[$each] += 1
@@ -215,7 +215,7 @@ template checkersGame() {
       checkersQuiet[$each] = (capture or king == 0) ? 0 : (checkersQuiet[$each] + 1)
       checkersLastFrom[$each] = from
       checkersLastTo[$each] = to
-      checkersClock[$each] = 0
+      checkersPaceFrom[$each] = $tick
       if capture and not crowned {
         checkersPending[$each] = piece
       } else {
@@ -288,12 +288,6 @@ template checkersGame() {
       checkersDraws[$each] += 1
     }
   }
-
-  rule "checkers-clock" {
-    forEach: checkersTable
-    when checkersTable[$each] == 1 and checkersClock[$each] < checkersPace[$each]
-    checkersClock[$each] += 1
-  }
 }
 
 // What a move is worth to the computer, for a piece of side `side` (a king or not) on table `table` moving from the
@@ -347,7 +341,7 @@ function checkersThinks(table, side) = (checkersTable[table] == 1 and
   checkersWinner[table] == 0 and
   checkersPending[table] < 0 and
   checkersTurn[table] == side and
-  checkersClock[table] >= checkersPace[table] and
+  $tick >= checkersPaceFrom[table] + checkersPace[table] and
   checkersRequest[table] == checkersApplied[table])
 
 // The computer's play at the sides `checkersComputer1` and `checkersComputer2` name, expanded at the world's top level

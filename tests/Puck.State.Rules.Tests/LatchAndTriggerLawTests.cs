@@ -492,6 +492,16 @@ public sealed class LatchAndTriggerLawTests {
                     Effects: [EvaluatorFixture.Add(row: "score", value: 100m)],
                     Gate: EvaluatorFixture.Compare(comparison: ExpressionOp.Equal, row: "third", value: 99m)
                 ),
+                // A tick comparison no falsehood of its own closes the gate on: under an `or`, it wakes the closed
+                // verdict at the tick it comes true.
+                new Rule(
+                    Name: RulesFixture.Name(value: "deadline-or"),
+                    Effects: [EvaluatorFixture.Add(row: "score", value: 10000m)],
+                    Gate: new ActionPredicate.Any(Predicates: [
+                        EvaluatorFixture.Compare(comparison: ExpressionOp.Equal, row: "third", value: 99m),
+                        EvaluatorFixture.Compare(comparison: ExpressionOp.GreaterOrEqual, row: RuleFacts.Tick, value: 6m),
+                    ])
+                ),
                 new Rule(
                     Name: RulesFixture.Name(value: "deadline"),
                     Effects: [EvaluatorFixture.Add(row: "score", value: 1000m)],
@@ -503,9 +513,12 @@ public sealed class LatchAndTriggerLawTests {
             ]);
             var trace = new List<string>();
             var deadline = evaluator.ScheduleOf(latch: latch, rule: rules[^1]);
+            var disjunct = evaluator.ScheduleOf(latch: latch, rule: rules[^2]);
 
             Assert.NotNull(@object: deadline.Deadline);
             Assert.False(condition: deadline.Volatile);
+            Assert.NotNull(@object: disjunct.Deadline);
+            Assert.False(condition: disjunct.Volatile);
             evaluator.SchedulingEnabled = scheduling;
             for (var tick = 0UL; (tick < 10UL); tick++) {
                 if (tick == 7UL) {

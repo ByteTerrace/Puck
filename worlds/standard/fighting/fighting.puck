@@ -58,8 +58,13 @@ rule "fighting-evaded" {
 
 rule "fighting-guarded" {
   forEach: strikes()
-  local lead = (strike(each, tick) - fired(strike, struck, guard, tick)) + (strike(each, time) - fired(strike, struck, guard, time))
-  when (strike(each, name, light) + strike(each, name, heavy)) > 0 and bodyState(strike, struck, fightEvading) == 0 and bodyState(strike, struck, fightGuarding) == 1
+  local lead = (
+    (strike(each, tick) - fired(strike, struck, guard, tick)) +
+    (strike(each, time) - fired(strike, struck, guard, time))
+  )
+  when ((strike(each, name, light) + strike(each, name, heavy)) > 0 and
+    bodyState(strike, struck, fightEvading) == 0 and
+    bodyState(strike, struck, fightGuarding) == 1)
   mode: Level
   setBodyState(key: strike(each, struck), state: "fightGradeLead", expression: lead)
   setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
@@ -70,24 +75,38 @@ rule "fighting-guarded" {
   }
   if lead < 0 or lead > fightParryTicks {
     setBodyState(key: strike(each, struck), state: "fightGrade", value: 1)
-    setBodyState(key: strike(each, struck), state: "fightHealth", expression: bodyState(strike, struck, fightHealth) - fightChipDamage)
+    setBodyState(
+      key: strike(each, struck),
+      state: "fightHealth",
+      expression: bodyState(strike, struck, fightHealth) - fightChipDamage
+    )
     planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 2, durationSeconds: 0.1)
   }
 }
 
 rule "fighting-hit" {
   forEach: strikes()
-  when (strike(each, name, light) + strike(each, name, heavy)) > 0 and bodyState(strike, struck, fightEvading) == 0 and bodyState(strike, struck, fightGuarding) == 0
+  when ((strike(each, name, light) + strike(each, name, heavy)) > 0 and
+    bodyState(strike, struck, fightEvading) == 0 and
+    bodyState(strike, struck, fightGuarding) == 0)
   mode: Level
   setBodyState(key: strike(each, struck), state: "fightGrade", value: 0)
   setBodyState(key: strike(each, struck), state: "fightGradeLead", value: -1)
   setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
   if strike(each, name, light) == 1 {
-    setBodyState(key: strike(each, struck), state: "fightHealth", expression: bodyState(strike, struck, fightHealth) - fightLightDamage)
+    setBodyState(
+      key: strike(each, struck),
+      state: "fightHealth",
+      expression: bodyState(strike, struck, fightHealth) - fightLightDamage
+    )
     planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 4, durationSeconds: 0.15)
   }
   if strike(each, name, heavy) == 1 {
-    setBodyState(key: strike(each, struck), state: "fightHealth", expression: bodyState(strike, struck, fightHealth) - fightHeavyDamage)
+    setBodyState(
+      key: strike(each, struck),
+      state: "fightHealth",
+      expression: bodyState(strike, struck, fightHealth) - fightHeavyDamage
+    )
     planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 8, durationSeconds: 0.25)
   }
   setBodyState(key: strike(each, struck), state: "fightTime", expression: fightHitstopRate)
@@ -109,11 +128,19 @@ rule "fighting-hitstop-end" {
 // land together or not at all.
 rule "fighting-grab" {
   forEach: strikes()
-  when strike(each, name, grab) == 1 and bodyState(strike, struck, fightHolding) == 0 and bodyState(strike, struck, fightEvading) == 0
+  when strike(each, name, grab) == 1 and bodyState(strike, struck, fightHolding) == 0 and bodyState(
+      strike,
+      struck,
+      fightEvading
+    ) == 0
   mode: Level
   carryBody(key: strike(each, striker), targetKey: strike(each, struck))
   setBodyState(key: strike(each, striker), state: "fightHolding", value: 1)
-  setBodyState(key: strike(each, struck), state: "fightHealth", expression: bodyState(strike, struck, fightHealth) - fightGrabDamage)
+  setBodyState(
+    key: strike(each, struck),
+    state: "fightHealth",
+    expression: bodyState(strike, struck, fightHealth) - fightGrabDamage
+  )
 }
 
 // A holder's throw: what it holds leaves forward and up, released and launched in one operation, so a release the world

@@ -88,7 +88,7 @@ let ticTacToeFields = [
   { name: "OWins", value: 0 }
   { name: "Draws", value: 0 }
   { name: "Clearing", value: 0 }
-  { name: "Clock", value: 0 }
+  { name: "PaceFrom", value: 0 }
   { name: "Best", value: -1 }
   { name: "Choice", value: -1 }
 ]
@@ -116,7 +116,7 @@ template ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, 
   table ticTacToeXOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
   table ticTacToeOOf[count] capacity(length(lines)) = map(range(0, length(lines)), l => 0)
   for k in range(0, size) {
-    table $"ticTacToeLineCell{k}" capacity(length(lines)) = map(lines, line => line[k])
+    table $"ticTacToeLineCell{k}" capacity(length(lines)) ruleOwned = map(lines, line => line[k])
   }
   for j in range(0, most) {
     table $"ticTacToeThrough{j}" capacity(cells) = map(
@@ -152,7 +152,7 @@ template ticTacToeGame(size = 3, layers = 1) {
     ticTacToeMoves[$each] = 0
     ticTacToeWinner[$each] = 0
     ticTacToeWonLine[$each] = -1
-    ticTacToeClock[$each] = 0
+    ticTacToePaceFrom[$each] = $tick
     ticTacToeGames[$each] += 1
   }
 
@@ -172,7 +172,7 @@ template ticTacToeGame(size = 3, layers = 1) {
       ticTacToeBoardOf[$each][cell] = ticTacToeMark[$each]
       ticTacToeMoves[$each] += 1
       ticTacToeTurn[$each] = 3 - ticTacToeTurn[$each]
-      ticTacToeClock[$each] = 0
+      ticTacToePaceFrom[$each] = $tick
     }
     ticTacToeApplied[$each] = ticTacToeRequest[$each]
     ticTacToeResult[$each] = legal ? 1 : -1
@@ -204,12 +204,6 @@ template ticTacToeGame(size = 3, layers = 1) {
     ticTacToeWinner[$each] = 3
     ticTacToeDraws[$each] += 1
   }
-
-  rule "tic-tac-toe-clock" {
-    forEach: ticTacToeTable
-    when ticTacToeTable[$each] == 1 and ticTacToeClock[$each] < ticTacToePace[$each]
-    ticTacToeClock[$each] += 1
-  }
 }
 
 // What a line is worth to the computer playing `mark` on a cell of it: a line both marks hold is worth nothing; a line
@@ -237,7 +231,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $"{plays}"[$each] == 1 and
         ticTacToeWinner[$each] == 0 and
         ticTacToeTurn[$each] == mark and
-        ticTacToeClock[$each] >= ticTacToePace[$each] and
+        $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
         ticTacToeRequest[$each] == ticTacToeApplied[$each])
       ticTacToeBest[$each] = -1
       ticTacToeChoice[$each] = -1
@@ -259,7 +253,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $"{plays}"[$member] == 1 and
         ticTacToeWinner[$member] == 0 and
         ticTacToeTurn[$member] == mark and
-        ticTacToeClock[$member] >= ticTacToePace[$member] and
+        $tick >= (ticTacToePaceFrom[$member] + ticTacToePace[$member]) and
         ticTacToeRequest[$member] == ticTacToeApplied[$member] and
         ticTacToeBoardOf[$member][$each] == 0 and
         worth > ticTacToeBest[$member])
@@ -272,7 +266,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $"{plays}"[$each] == 1 and
         ticTacToeWinner[$each] == 0 and
         ticTacToeTurn[$each] == mark and
-        ticTacToeClock[$each] >= ticTacToePace[$each] and
+        $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
         ticTacToeRequest[$each] == ticTacToeApplied[$each] and
         ticTacToeChoice[$each] >= 0)
       ticTacToeMark[$each] = mark

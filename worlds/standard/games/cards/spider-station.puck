@@ -1,24 +1,14 @@
 // Spider on a game station's glass (../../game-station.puck): the standard's game (spider.puck) laid out by the solitaire
 // station (solitaire-station.puck) from Spider's layout, played from the station's near chair. A module library: what the
-// world holds per station and the one set of rules every station plays:
-//
-//   import "../standard/games/cards/spider-station"
-//   spiderStationSet(stations, suits: 4)               // each station's outlines, cards and markers, once a world
-//   state { spiderSlotsGraph()  world { spiderStationState(stations, suits: 4) } }
-//   spiderGame()
-//   spiderStationRules(row: 11, count: n, tables: 1)   // after the stations' own rules; `row` is the catalog row
-//   commands: spiderCommands(stations)
-//
-// with the card stations' (card-station.puck) and `solitaireStationPrototypes()`, and adds `spiderStationPaints(station,
-// index)` to the paints of the station's board panels (gameStationBoardPanels). Station `index` (its place in the world's
-// list) plays table `index` of the game. `suits` (1, 2 or 4) is the game's, the same in `spiderStationSet` and
-// `spiderStationState`: the station's bodies wear the faces of the suits the game is played with.
+// world holds per station and the one set of rules every station plays, which a room of stations takes by listing
+// `spiderStationGame` (../../game-station-set.puck), whose `suits` (1, 2 or 4) the game is played with: the station's
+// bodies wear the faces of those suits. Station `index` (its place in the world's list) plays table `index` of the game.
 //
 // The cards: Spider's 104 cards are 104 bodies of the `cardSlab` kit of their own (`<station>-spider<k>`, a pool standing
 // while the station shows Spider and released otherwise), each wearing the face its card's rank and suit show, since two
 // decks of two suits are four of one face and the station's shared 52 bodies cannot show them. A room holds bodies for
-// `tables` stations showing Spider at once (the room's `gameStationBodies` and its Spider bodies, game-stations.puck): a
-// station past that shows that another table is playing it until one stops.
+// the record's `limit` stations showing Spider at once (its `bodies` past the room's largest other game's, reserved for
+// that many): a station past that shows that another table is playing it until one stops.
 //
 // The layout: the top row runs along the far side from the player's left: the stock, a gap, and eight places for the
 // runs gathered, each run of thirteen lying on its place a card on the one under it; the ten tableau columns fan toward the
@@ -181,3 +171,40 @@ function spiderCommands(stations) = [
     ]
   }
 ]
+
+// Spider in a room of stations (../../game-station-set.puck), in the record's `suits`, at most `limit` stations at once:
+// each station's outlines, cards and markers, its slots and its table's state, the game's rules of play, and the
+// station's own rules after the stations', with the score lines.
+template spiderStationWorld(stations, row, game, options) {
+  spiderStationSet(stations: stations, suits: game.suits)
+  state {
+    spiderSlotsGraph()
+    world {
+      spiderStationState(stations: stations, suits: game.suits)
+    }
+  }
+}
+template spiderStationGameRules(stations, row, game, options) {
+  spiderGame()
+}
+template spiderStationGamePlay(stations, row, game, options) {
+  spiderStationRules(row: row, count: length(stations), tables: game.limit)
+}
+function spiderStationBodies(station) = solitaireStationBodies(spiderLayout(), station)
+let spiderStationGame = gameStationGameOf(
+  {
+    id: "spider"
+    title: "SPIDER"
+    description: "Build runs of one suit down from king to ace across ten columns.\nEach finished run leaves the table; clear all eight to win."
+    emblem: "spiderEmblem"
+    suits: 4
+    bodies: spiderStationBodies
+    limit: 1
+    kits [cardStationKit, solitaireStationKit]
+    paints: spiderStationPaints
+    world: spiderStationWorld
+    rules: spiderStationGameRules
+    play: spiderStationGamePlay
+    commands: spiderCommands
+  }
+)

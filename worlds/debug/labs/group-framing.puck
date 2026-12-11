@@ -69,7 +69,16 @@ placements {
 }
 
 cameras [
-  groupCamera(name: "group-frame", yaw: 0.4, pitch: 0.85, nearest: 6, farthest: 80, margin: 0.5, width: 1280, height: 720)
+  groupCamera(
+    name: "group-frame",
+    yaw: 0.4,
+    pitch: 0.85,
+    nearest: 6,
+    farthest: 80,
+    margin: 0.5,
+    width: 1280,
+    height: 720
+  )
   groupCamera(
     name: "group-frame-lens",
     yaw: 0.4,

@@ -3,13 +3,7 @@
 // set for every station (rules.puck), station i playing table i. A module library: what a world holds per station (its
 // board's creation and placement), what it holds for every station, and the rules, which sweep the stations
 // (`$member` a station's place in the world's list) as the game's own rules sweep their tables.
-//
-//   import "../standard/games/tic-tac-toe/station"
-//   prototypes { ticTacToeStationPrototype(station: s, index: i)  ticTacToeStationPrototypes() }
-//   placements { ticTacToeStationBoard(station: s, index: i, game: g) }   // each station's; g the game's catalog row
-//   state { world { ticTacToeStationState(stations: ss) } }
-//   ticTacToeStationRules(game: g)                                        // after gameStationRules
-//   commands: ticTacToeCommands(ss)
+// A room of stations takes it by listing `ticTacToeStationGame` (../../game-station-set.puck).
 //
 // The board is a creation of its own lying a millimetre over the glass, which the station's placement wears while the
 // station shows tic-tac-toe and swaps for a blank one otherwise. Its cells run row by row from the near chair's top left
@@ -21,7 +15,7 @@
 // A pick on a cell claims it on the chair's turn, and with no pointer on the board claims the cursor's cell; the keys
 // step the cursor. Once the game is decided a pick starts the next, and NEW GAME starts one at any time; the mark that
 // did not start the last game starts the next.
-import "../../game-station"
+import "../../game-station-set"
 import "rules"
 
 // The board's cells and its rectangle in the station's frame, centred on the board area.
@@ -424,3 +418,38 @@ function ticTacToeCommands(stations) = [
     ]
   }
 ]
+
+// Tic-tac-toe in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards'
+// shared prototypes, each station's game, and the station's rules after the stations'.
+template ticTacToeStationWorld(stations, row, game, options) {
+  placements {
+    for (station, index) in stations {
+      ticTacToeStationBoard(station: station, index: index, game: row)
+    }
+  }
+  prototypes {
+    for (station, index) in stations {
+      ticTacToeStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
+    }
+    ticTacToeStationPrototypes()
+  }
+  state {
+    world {
+      ticTacToeStationState(stations: stations)
+    }
+  }
+}
+template ticTacToeStationGamePlay(stations, row, game, options) {
+  ticTacToeStationRules(game: row)
+}
+let ticTacToeStationGame = gameStationGameOf(
+  {
+    id: "tic-tac-toe"
+    title: "TIC-TAC-TOE"
+    description: "Take turns marking the grid. The first to line up three\nin a row, across, down or corner to corner, wins."
+    emblem: "ticTacToeEmblem"
+    world: ticTacToeStationWorld
+    play: ticTacToeStationGamePlay
+    commands: ticTacToeCommands
+  }
+)

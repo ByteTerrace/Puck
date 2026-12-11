@@ -64,6 +64,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
     /// <summary>Gets the firings of <see cref="Fired"/> that recur on every tick of play: those motion drives (a Level
     /// gate nothing latches, or an Edge, over a read that moves with time). Every other firing answers a change.</summary>
     public long RecurringFired { get; init; }
+
     /// <summary>Derives a line's response.</summary>
     /// <param name="rule">The compiled rule.</param>
     /// <param name="multiplier">The bindings one sweep can hold.</param>
@@ -120,6 +121,8 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
         // is woken whole, so the deadline judges every binding.
         var opened = 0L;
         var shared = false;
+        // The first read that makes a change shared, named in the line's account so an author can key it per binding.
+        string? sharedBy = null;
         // Whether the line reads a fact that moves one binding at a time (RuleCompileContext.FactMovesPerBinding).
         var perBody = false;
         // A sweep over a row family binds a member's keys: a move a member's bindings read whole (a family selection or
@@ -132,15 +135,14 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
 
         if (deadline is not null) {
             var due = new List<CellAccess>();
-            var token = rule.Gate[deadline.Token];
 
-            (deadline.TickOnLeft ? token.RightSource : token.LeftSource).CollectReads(into: due);
-            deadline.CollectTickSide(due);
+            deadline.CollectDue(gate: rule.Gate, reads: due);
 
             var ownDue = ((due.Count > 0) && due.TrueForAll(match: static access => (access.Each || access.OwnMember || access.MemberKey)));
 
             opened = (ownDue ? due.Max(selector: Own) : multiplier);
             shared = (!ownDue || (RuleDueList.SweepKind(rule: rule) == RuleDueList.Visit.Whole));
+            sharedBy = (shared ? (ownDue ? "a deadline in a sweep woken whole" : "a deadline read from a shared cell") : null);
         }
 
         if (built.ReadsTick) {
@@ -164,11 +166,14 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
                 continue;
             }
             opened = Math.Max(val1: opened, val2: (each ? members.Count : multiplier));
-            shared |= !each;
+            if (!each) {
+                shared = true;
+                sharedBy ??= $"fact {fact}";
+            }
         }
         foreach (var access in reads) {
             if (!context.RowRests(rowOrdinal: access.RowOrdinal)) {
-                moving ??= $"reads row {context.FindRowAt(rowOrdinal: access.RowOrdinal)?.Name.Value ?? $"#{access.RowOrdinal}"}, which moves with time";
+                moving ??= $"reads row {(context.FindRowAt(rowOrdinal: access.RowOrdinal)?.Name.Value ?? $"#{access.RowOrdinal}")}, which moves with time";
 
                 continue;
             }
@@ -182,6 +187,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
                 continue;
             }
             shared = true;
+            sharedBy ??= $"row {(context.FindRowAt(rowOrdinal: access.RowOrdinal)?.Name.Value ?? $"#{access.RowOrdinal}")}{(access.Indexed ? " through an index" : string.Empty)}";
             opened = Math.Max(val1: opened, val2: (access.Indexed
                 ? multiplier.CeilingDivide(divisor: Math.Max(val1: 1L, val2: context.RowCapacity(rowOrdinal: access.RowOrdinal)))
                 : multiplier
@@ -250,7 +256,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             Fired: fired,
             Judged: judged,
             Latching: latching,
-            Why: $"{rest}; {fire}; one change opens {opened} of {multiplier} binding(s){(backlog ? $"; maxFirings={rule.MaxFirings} can leave bindings due, so every binding is judged" : string.Empty)}"
+            Why: $"{rest}; {fire}; one change opens {opened} of {multiplier} binding(s){((sharedBy is null) ? string.Empty : $" (shared: {sharedBy})")}{(backlog ? $"; maxFirings={rule.MaxFirings} can leave bindings due, so every binding is judged" : string.Empty)}{Guarding(rule: rule)}"
         ) {
             IndependentChanges = (shared
                 ? 1L
@@ -262,6 +268,30 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             RecurringFired = (motionFires ? fired : 0L),
             RecurringJudged = ((moving is not null) ? multiplier : 0L),
         };
+    }
+    // When a rule's judged locals run: as a Level gate reads them, or before an Edge gate; and how much of the gate its
+    // sweep's guard reads once a member ahead of them (RuleSweepGuard), in conjuncts of the gate's top-level
+    // conjunction. Nothing for a rule that judges no local.
+    private static string Guarding(CompiledRule rule) {
+        var judges = false;
+
+        for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
+            judges |= !rule.IsDeferred(ordinal: ordinal);
+        }
+        if (!judges) {
+            return string.Empty;
+        }
+
+        var guard = Conjuncts(gate: RuleSweepGuard.ForRule(rule: rule));
+        var when = ((rule.Mode == ActionTriggerMode.Edge) ? "its judged locals run before its gate" : "its gate computes its locals as it reads them");
+
+        return ((guard == 0)
+            ? $"; {when}"
+            : $"; its guard reads {guard} of {Conjuncts(gate: rule.Gate)} conjunct(s) once a member, and {when}");
+
+        static int Conjuncts(CompiledGate? gate) => (gate?.Tokens is { Length: > 0 } tokens)
+            ? ((tokens[^1].Op == GateOp.All) ? tokens[^1].Arity : 1)
+            : 0;
     }
     /// <summary>Returns whether a rule's gate provably never holds on the host its context describes: a host that
     /// answers one search ply (<see cref="RuleCompileContext.SearchPlyIsFixed"/>) answers the live ply, zero
@@ -315,6 +345,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
 
         return 0;
     }
+
     // A comparison of the ply against a literal, answered at the live ply's raw value, zero in either numeric kind; any
     // other comparison is unknown.
     private static byte AtLivePly(in GateToken token) {
@@ -345,6 +376,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
 
         return (Math.Max(val1: count, val2: 1L), Math.Max(val1: capacity, val2: 1L));
     }
+
     /// <summary>Returns whether a rule's firing provably closes its own gate, so a binding that fired stays closed
     /// until another line writes: the gate holds only while a comparison does that tests a cell the binding itself
     /// names (a literal key or the key bound to <c>$each</c>), or a disjunction does every one of whose terms is such a
@@ -480,7 +512,6 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
 
         static List<List<IRuleEffect>>? Either(List<List<IRuleEffect>>? left, List<List<IRuleEffect>>? right) => (((left is null) || (right is null) || ((left.Count + right.Count) > MaxPaths)) ? null : [.. left, .. right]);
     }
-
     // Whether anything a firing reads beyond its judgement moves with time: the tick, the search ply, a host-owned row,
     // a host fact that does not rest or a row carrying a value-over-time trait.
     private static bool FiringMoves(CompiledRule rule, RuleCompileContext context, RuleDeadline? deadline) {
@@ -519,14 +550,13 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
     private static Closure Prove(CompiledRule rule, RuleCompileContext? context, IReadOnlyList<IRuleEffect> effects) {
         var gate = rule.Gate.Tokens;
 
+        // A firing that removes its own binding's key from the row it sweeps ends the binding: the key is gone, so
+        // nothing is left to judge again, whatever the gate reads, until a change adds the key back.
+        if (RemovesOwnBinding(effects: effects, rule: rule)) {
+            return Closure.Literal;
+        }
         if (gate.Length == 0) {
             return Closure.None;
-        }
-
-        var writes = new List<CellAccess>();
-
-        foreach (var effect in effects) {
-            effect.CollectWrites(into: writes);
         }
 
         var closures = new Closure[gate.Length];
@@ -543,18 +573,16 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             : Closure.None);
 
         Closure Falsified(GateToken token) {
-            var closure = Closes(cell: token.LeftSource, comparison: token.Comparison, context: context, effects: effects, other: token.RightSource, rule: rule, writes: writes);
+            var closure = Closes(cell: token.LeftSource, comparison: token.Comparison, context: context, effects: effects, other: token.RightSource, rule: rule);
 
             return (((closure == Closure.None) && (token.Comparison == ExpressionOp.NotEqual))
-                ? Closes(cell: token.RightSource, comparison: token.Comparison, context: context, effects: effects, other: token.LeftSource, rule: rule, writes: writes)
+                ? Closes(cell: token.RightSource, comparison: token.Comparison, context: context, effects: effects, other: token.LeftSource, rule: rule)
                 : closure);
         }
     }
-
     // Whether the one write `effects` make to what `cell` reads is an unconditional set of it to a value `cell
-    // <comparison> other` rejects: an arena cell the binding names, or a host fact an effect sets exactly. `writes` is
-    // what `effects` write.
-    private static Closure Closes(in CompiledValueSource cell, ExpressionOp comparison, RuleCompileContext? context, in CompiledValueSource other, CompiledRule rule, IReadOnlyList<IRuleEffect> effects, List<CellAccess> writes) {
+    // <comparison> other` rejects: an arena cell the binding names, or a host fact an effect sets exactly.
+    private static Closure Closes(in CompiledValueSource cell, ExpressionOp comparison, RuleCompileContext? context, in CompiledValueSource other, CompiledRule rule, IReadOnlyList<IRuleEffect> effects) {
         CompiledValueSource written;
         CellKind kind;
 
@@ -580,8 +608,10 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
         }
 
         // The same read on both sides, of nothing the firing writes: once written, the cell equals it until another
-        // line moves one of them.
+        // line moves one of them. A row the mirrored value reads only as its count may be reordered by the firing (a
+        // sort or a shuffle keeps a row's members), which leaves the count where it was.
         var reads = new List<CellAccess>();
+        HashSet<int>? counted = null;
 
         if ((Cell(source: other) is { } mirrored) && Owned(read: mirrored) && (Cell(source: written) is { } source) && Owned(read: source)) {
             if (!(SameRow(left: mirrored.RowFrom, leftOrdinal: mirrored.RowOrdinal, right: source.RowFrom, rightOrdinal: source.RowOrdinal) && (mirrored.Key == source.Key) && Nullable.Equals(n1: mirrored.KeyFrom, n2: source.KeyFrom) &&
@@ -593,6 +623,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             // One local, bound once per judgement and read by both the gate and the write. Its program may read any
             // local before it, so every local's facts are tested against what the firing writes.
             local.CollectReads(into: reads);
+            counted = CountedOnly(local: local);
 
             var facts = new RuleNeedsBuilder();
 
@@ -608,7 +639,118 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             return Closure.None;
         }
 
-        return (reads.Exists(match: access => writes.Exists(match: write => (write.RowOrdinal == access.RowOrdinal))) ? Closure.None : Closure.Mirror);
+        var (reordered, rewritten) = Writes(effects: effects);
+
+        return (reads.Exists(match: access => (rewritten.Contains(item: access.RowOrdinal) || (reordered.Contains(item: access.RowOrdinal) && !(counted?.Contains(item: access.RowOrdinal) ?? false))))
+            ? Closure.None
+            : Closure.Mirror);
+    }
+    // The rows a firing's effects write, at any depth, split into those only reordered (a sort or a shuffle, which keep
+    // a row's members and so its count) and those written any other way. A row both reorders and writes otherwise is
+    // written.
+    private static (HashSet<int> Reordered, HashSet<int> Written) Writes(IReadOnlyList<IRuleEffect> effects) {
+        var reordered = new HashSet<int>();
+        var written = new HashSet<int>();
+        var scratch = new List<CellAccess>();
+
+        Walk(effects: effects);
+        reordered.ExceptWith(other: written);
+
+        return (reordered, written);
+
+        void Walk(IReadOnlyList<IRuleEffect> effects) {
+            foreach (var effect in effects) {
+                if (effect.Arms.Count > 0) {
+                    foreach (var arm in effect.Arms) {
+                        Walk(effects: arm);
+                    }
+
+                    continue;
+                }
+                scratch.Clear();
+                effect.CollectWrites(into: scratch);
+
+                var into = ((effect is TransformStateEffect { Arena: ArenaTransform.SortZone or ArenaTransform.SortKeyed or ArenaTransform.Shuffle }) ? reordered : written);
+
+                foreach (var access in scratch) {
+                    _ = into.Add(item: access.RowOrdinal);
+                }
+            }
+        }
+    }
+    // The rows a local's program, through the locals it reads, reads only as a count of their members (an unfiltered
+    // count over the whole row): a firing that reorders such a row leaves what the local answers unchanged.
+    private static HashSet<int> CountedOnly(LocalOperand local) {
+        var counted = new HashSet<int>();
+        var valued = new HashSet<int>();
+        var scratch = new List<CellAccess>();
+        var visited = new HashSet<CompiledExpressionToken[]>();
+
+        if (local.Source is { } source) {
+            Walk(tokens: source.Expression.Tokens);
+        }
+        counted.ExceptWith(other: valued);
+
+        return counted;
+
+        void Walk(CompiledExpressionToken[]? tokens) {
+            if ((tokens is null) || !visited.Add(item: tokens)) {
+                return;
+            }
+            foreach (var token in tokens) {
+                switch (token.Operand) {
+                    case LocalOperand { Source: { } bound }:
+                        Walk(tokens: bound.Expression.Tokens);
+                        break;
+                    case ReductionOperand { Reduce: StateReduceOp.Count, FilterOrdinal: < 0, Range: null } count:
+                        Add(into: counted, operand: count);
+                        break;
+                    case { } operand:
+                        Add(into: valued, operand: operand);
+                        break;
+                }
+                if (token.Fold is { } fold) {
+                    _ = valued.Add(item: fold.RowOrdinal);
+                    Walk(tokens: fold.Body.Tokens);
+                }
+                if ((token.Operation != ExpressionOp.LetRead) && (token.Call is { } call)) {
+                    Walk(tokens: call.Body.Tokens);
+                    Walk(tokens: call.Alternative?.Tokens);
+                    if (call is CompiledLet let) {
+                        foreach (var slot in let.Slots) {
+                            Walk(tokens: slot.Initializer.Tokens);
+                        }
+                    }
+                }
+            }
+        }
+        void Add(IRuleOperand operand, HashSet<int> into) {
+            scratch.Clear();
+            operand.CollectReads(into: scratch);
+            foreach (var access in scratch) {
+                _ = into.Add(item: access.RowOrdinal);
+            }
+        }
+    }
+    // Whether every way a firing lands removes the binding's own key from the row its rule sweeps: an unconditional
+    // removal (at the top level, or in a savepoint with no refusal branch) of the cell under `$each` of the swept row, or
+    // of the member `$member` selects of the swept family.
+    private static bool RemovesOwnBinding(CompiledRule rule, IReadOnlyList<IRuleEffect> effects) {
+        foreach (var effect in effects) {
+            if ((effect is TransactionEffect { OnFailure.Length: 0 } savepoint) && RemovesOwnBinding(effects: savepoint.Effects, rule: rule)) {
+                return true;
+            }
+            if ((effect is not RemoveStateCellEffect remove) || (remove.KeyFrom is not { IsEach: true })) {
+                continue;
+            }
+            if ((rule.ForEachFamily is { } family)
+                ? ((remove.RowFrom is { Family: { } removed, SelectsOwnMember: true }) && (removed.FirstOrdinal == family.FirstOrdinal) && (removed.Count == family.Count))
+                : ((rule.ForEachOrdinal >= 0) && (remove.RowFrom is null) && (remove.RowOrdinal == rule.ForEachOrdinal))) {
+                return true;
+            }
+        }
+
+        return false;
     }
     // Whether the one write `effects` make that can reach `read`'s cell is an unconditional set of that cell. Two
     // writes of one row reach different cells when both name the same row for every binding and distinct literal keys.

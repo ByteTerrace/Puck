@@ -3,13 +3,7 @@
 // station (rules.puck), station i playing table i. A module library: what a world holds per station (its board's creation
 // and placement), what it holds for every station, and the rules, which sweep the stations (`$member` a station's place
 // in the world's list) as the game's own rules sweep their tables.
-//
-//   import "../standard/games/go/station"
-//   prototypes { goStationPrototype(station: s, index: i)  goStationPrototypes() }
-//   placements { goStationBoard(station: s, index: i, game: g) }   // each station's; g the game's catalog row
-//   state { goStationGrids(count: n)  world { goStationState(stations: ss) } }
-//   goStationRules(game: g, count: n)                              // after gameStationRules
-//   commands: goCommands(ss)
+// A room of stations takes it by listing `goStationGame` (../../game-station-set.puck).
 //
 // The board is a creation of its own lying a millimetre over the glass, which the station's placement wears while the
 // station shows Go and swaps for a blank one otherwise. A material draws at most 32 paints, each over the one before, so
@@ -23,7 +17,7 @@
 // A pick on a point plays it on the chair's turn, and with no pointer on the board plays the cursor's point; the keys step
 // the cursor and the cancel button passes. Once the game is decided a pick starts the next, and NEW GAME starts one at
 // any time.
-import "../../game-station"
+import "../../game-station-set"
 import "rules"
 
 // The board's lines: nineteen a side, `goStationSpacing` apart, round the board area's middle, with `goStationMargin`
@@ -573,3 +567,39 @@ function goCommands(stations) = [
     ]
   }
 ]
+
+// Go in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared
+// prototypes and grids, each station's game, and the station's rules after the stations'.
+template goStationWorld(stations, row, game, options) {
+  placements {
+    for (station, index) in stations {
+      goStationBoard(station: station, index: index, game: row)
+    }
+  }
+  prototypes {
+    for (station, index) in stations {
+      goStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
+    }
+    goStationPrototypes()
+  }
+  state {
+    goStationGrids(count: length(stations))
+    world {
+      goStationState(stations: stations)
+    }
+  }
+}
+template goStationGamePlay(stations, row, game, options) {
+  goStationRules(game: row, count: length(stations))
+}
+let goStationGame = gameStationGameOf(
+  {
+    id: "go"
+    title: "GO"
+    description: "Place stones to surround territory and capture what you enclose.\nWhen both players pass, the larger area wins."
+    emblem: "goEmblem"
+    world: goStationWorld
+    play: goStationGamePlay
+    commands: goCommands
+  }
+)

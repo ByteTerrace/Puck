@@ -91,6 +91,7 @@ internal static class ConstructCorpus {
         ["transform/writeSet"] = Transform(call: "writeSet(row: deck, set: s, value: 1)"),
         ["transform/boardCombine"] = Transform(call: "boardCombine(row: deck, operation: Or, left: deck, right: bag)"),
         ["transform/boardDistance"] = Transform(call: "boardDistance(row: deck, cost: bag, goals: deck, limit: 40, unreached: -1)"),
+        ["transform/boardHops"] = Transform(call: "boardHops(row: deck, board: bag, from: a)"),
         ["transform/arrange"] = Transform(call: "arrange(row: deck, from: bag)"),
         ["transform/clearEnclosed"] = Transform(call: "clearEnclosed(row: deck, from: a, lower: 0, upper: 1, boundaryLower: 2, boundaryUpper: 3)"),
         ["transform/mix"] = Transform(call: "mix(into: deck, terms: [{ from: bag, weight: 1 }])"),

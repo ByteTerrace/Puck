@@ -214,6 +214,12 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
     /// <inheritdoc/>
     public void ReserveLocals(int count) => m_localValues.Reserve(count);
     /// <inheritdoc/>
+    public long LocalValue(int ordinal) => m_localValues.Value(ordinal: ordinal);
+    /// <inheritdoc/>
+    public bool PendLocals(ulong pending, ILocalBinder binder) => m_localValues.Pend(binder: binder, pending: pending);
+    /// <inheritdoc/>
+    public ulong SettleLocals() => m_localValues.Settle();
+    /// <inheritdoc/>
     public Span<StateInstanceHandle> InstanceBindings => m_instanceBindings;
     /// <inheritdoc/>
     public CellKey BoundEachKey { get; set; }

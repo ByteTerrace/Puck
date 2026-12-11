@@ -82,6 +82,12 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
     /// <inheritdoc/>
     public void ReserveLocals(int count) => m_locals.Reserve(count);
     /// <inheritdoc/>
+    public long LocalValue(int ordinal) => m_locals.Value(ordinal: ordinal);
+    /// <inheritdoc/>
+    public bool PendLocals(ulong pending, ILocalBinder binder) => m_locals.Pend(binder: binder, pending: pending);
+    /// <inheritdoc/>
+    public ulong SettleLocals() => m_locals.Settle();
+    /// <inheritdoc/>
     public Span<StateInstanceHandle> InstanceBindings => m_instanceBindings;
     /// <inheritdoc/>
     public CellKey BoundEachKey { get; set; }

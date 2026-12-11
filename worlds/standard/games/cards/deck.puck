@@ -24,21 +24,22 @@ function cardKey(suit, rank) = (suit * 13) + rank - 1
 
 // The deck's rows, expanded inside the world's `state.world` block once: the 52 cards (`cardDeck`, which a game's piles
 // hold), each card's rank and suit keyed by the card, and one filter a suit (`cardOfSuit0` to `cardOfSuit3`, 1 at that
-// suit's cards), so a game counts a pile's cards of one suit as `count(hand, where: cardOfSuit1)`.
+// suit's cards), so a game counts a pile's cards of one suit as `count(hand, where: cardOfSuit1)`. Each is rule-owned and
+// written by no rule, so play never changes it and a rule reading one at a card wakes no other table's bindings.
 template cardDeckState() {
-  table cardDeck capacity(52) = range(0, 52)
-  table cardRank: Int domain(keysOf(row: cardDeck)) capacity(52) {
+  table cardDeck capacity(52) ruleOwned = range(0, 52)
+  table cardRank: Int domain(keysOf(row: cardDeck)) capacity(52) ruleOwned {
     for i in range(0, 52) {
       $"{i}" = (i % 13) + 1
     }
   }
-  table cardSuit: Int domain(keysOf(row: cardDeck)) capacity(52) {
+  table cardSuit: Int domain(keysOf(row: cardDeck)) capacity(52) ruleOwned {
     for i in range(0, 52) {
       $"{i}" = floor(i / 13)
     }
   }
   for suit in range(0, 4) {
-    table $"cardOfSuit{suit}": Int domain(keysOf(row: cardDeck)) capacity(52) {
+    table $"cardOfSuit{suit}": Int domain(keysOf(row: cardDeck)) capacity(52) ruleOwned {
       for i in range(0, 52) {
         $"{i}" = (floor(i / 13) == suit) ? 1 : 0
       }

@@ -1,20 +1,23 @@
-// The board games lab's stress mode: twelve game stations playing holodeck chess at once, the stress scenario for the
-// board games under real use (board-games.puck beside it is the lab itself). Each station is the debug world set's
-// station (../game-stations.puck): the twelve play one set of rules, each with its own state, piece bodies, topology and
-// search job, and a move at one station never restarts another's search (a search job judges its own station's bindings
-// alone, and restarts only when a row they read changes). Every station's computer plays both sides from its own opening
-// (../../standard/games/chess/station.puck's `autoplay`), so all twelve lift pieces, settle and judge continuously, 384 rigid
-// piece bodies in all; a game that stops passing turns (a draw limit, a mate) is set up afresh, every body standing on
-// its starting square again. The stations open in four groups of three, eight ticks apart, so the worst tick sees three
-// stations changing together.
+// The board games lab's stress mode: twelve game stations, each playing a game the computer plays on every side, at
+// once: the stress scenario for the board games under real use (board-games.puck beside it is the lab itself), whose
+// rules cost is the worst a station's game asks of a tick, once for every station. Each station is the gallery set's
+// station (../../gallery/game-stations.puck): the twelve play one set of rules, each with its own state, bodies and
+// topology, and a change at one station wakes and costs that station's bindings alone.
+//
+// Station s0 and s9 play chess (the computer plays both sides from each station's own opening,
+// ../../standard/games/chess/station.puck's `autoplay`, and a game that stops passing turns is set up afresh); s1
+// checkers, s2 and s10 Go, s3 and s11 Sternhalma, s4 backgammon, s5 tic-tac-toe, s6 Crazy Eights, s7 Hearts and s8
+// poker, each with every chair empty, so the computer plays every seat. The games whose computer weighs the most a tick
+// (Go and Sternhalma) stand twice. The chess stations open eight ticks apart once their boards first rest.
 //
 // Boot it with `--world worlds/debug/labs/board-games-stress.puck`; the seat starts at the first station's near chair.
-// What to read while it plays: `world.budget.rules --spent` (the sheet's total against the tick's ceiling and the top
-// rules), `world.counters physics` (contacts, bodies awake, solver work), `world.search` (each station's job: restarts,
-// lastRestart, spent and peak tick), `host.frames` (the tick's parts: rules, motion, contact) and `world.status` (bodies
-// against capacity). `world.state chessStationPlies0` reads the first station's turns played and `chessStationGames0`
-// its games set up afresh; `chess.move 3 11 27` plays e2-e4 at station s3 through its move door. `puck test
-// worlds/debug/labs/board-games-stress.puck --reproduce` plays every station's first turns twice and compares the runs.
+// What to read while it plays: `world.budget.rules --spent` (what each rule spent, with the evaluations a station's
+// guard closed as `guarded=`), `world.counters physics` (contacts, bodies awake, solver work), `world.search` (each chess
+// station's job), `host.frames` (the tick's parts: rules, motion, contact) and `world.status` (bodies against capacity).
+// `puck bench world worlds/debug/labs/board-games-stress.puck` times the tick headless. `puck compile
+// worlds/debug/labs/board-games-stress.puck --validate --budget 40` prints the price sheet and each line's answer to a
+// change at every station. `puck test worlds/debug/labs/board-games-stress.puck --reproduce` plays every station twice
+// and compares the runs.
 
 schema: "puck.world.definition.v1"
 documentId: "board-games-stress"
@@ -28,14 +31,18 @@ import "../../gallery/game-stations"
 
 metadata {
   title: "Board games stress lab"
-  description: "Twelve game stations, each playing holodeck chess against itself, for measuring the board games under load."
+  description: "Twelve game stations, each playing a game the computer plays on every side, for measuring the board games under load."
 }
 
 // The stations stand in a grid of four columns and three rows, 4 m apart, each placement 0.5 m under the floor so its
-// creation's floor stands on it.
+// creation's floor stands on it, each booting on its game.
 let stressColumns = 4
 let stressRows = 3
 let stressSpacing = 4
+let stressGames = [
+  "chess", "checkers", "go", "sternhalma", "backgammon", "tic-tac-toe", "crazy-eights", "hearts", "poker", "chess", "go",
+  "sternhalma"
+]
 let stressStations = map(
   range(0, stressColumns * stressRows),
   index => {
@@ -47,15 +54,14 @@ let stressStations = map(
     ]
   }
 )
-// Station `index` opens once its board has first rested and its group's start has passed: four groups (the column), 8
-// ticks apart. A station that passes no turn for 150 ticks (5 s at 30 Hz) starts afresh.
+// A chess station opens once its board has first rested and its start has passed, eight ticks after the one before. A
+// station that passes no turn for 150 ticks (5 s at 30 Hz) starts afresh.
 function stressAutoplay(index) = {
   start: 60 + 8 * (index % stressColumns)
   stall: 150
   opening: stressOpenings[index]
 }
-// Twelve White openings, one a station, as [from, to] cells (8 * rank + 7 - file from a1), so the games differ: e4, d4,
-// c4, Nf3, Nc3, g3, b3, f4, e3, d3, a4 and h4.
+// A White opening a station, as [from, to] cells (8 * rank + 7 - file from a1), so the chess games differ.
 let stressOpenings = [
   [11, 27],
   [12, 28],
@@ -71,7 +77,11 @@ let stressOpenings = [
   [8, 24]
 ]
 
-gameStationRoom(stations: stressStations, autoplay: map(range(0, length(stressStations)), stressAutoplay))
+gameStationRoom(
+  stations: stressStations,
+  autoplay: map(range(0, length(stressStations)), stressAutoplay),
+  starts: stressGames
+)
 
 render {
   farDistance: 200
@@ -80,24 +90,24 @@ render {
   }
 }
 
-// Determinism at scale: every station opens and plays its turns, and two runs agree tick for tick under `--reproduce`.
-// A station's turns are counted across the games it sets up afresh, so the claim holds whether a game ends early or not.
-test "twelve stations each play their turns, and two runs agree" {
+// Every station plays: the computer takes turns on every side of every game, and two runs agree tick for tick under
+// `--reproduce`. Turns are counted across the games a station sets up afresh.
+test "twelve stations each play their game, and two runs agree" {
   when {
     ticks 1800
   }
   expect {
     chessStationPlies0 >= 16
-    chessStationPlies1 >= 16
-    chessStationPlies2 >= 16
-    chessStationPlies3 >= 16
-    chessStationPlies4 >= 16
-    chessStationPlies5 >= 16
-    chessStationPlies6 >= 16
-    chessStationPlies7 >= 16
-    chessStationPlies8 >= 16
     chessStationPlies9 >= 16
-    chessStationPlies10 >= 16
-    chessStationPlies11 >= 16
+    checkersMoves[1] >= 8
+    goMoves[2] >= 8
+    goMoves[10] >= 8
+    sternhalmaMoves[3] >= 8
+    sternhalmaMoves[11] >= 8
+    backgammonVersion[4] >= 8
+    ticTacToeMoves[5] >= 8
+    crazyEightsHandNo[6] >= 1
+    heartsTrickNo[7] >= 2
+    pokerHandNo[8] >= 1
   }
 }

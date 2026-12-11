@@ -6,24 +6,13 @@
 // module library: what the world holds per station (each station's board placement and piece bodies, its board's paints)
 // and the one set of rules every station plays, which sweep the stations (`$member` a station's place in the world's
 // list) as the rules sweep their games, station i playing game i. Importing it brings the rules, the pieces and the
-// vocabulary with it, whose templates the world expands beside the station's:
-//
-//   import "../standard/games/chess/station"
-//   chessStationSet(stations: ss)                  // at the world's top level: the looks and the pieces' kit
-//   prototypes { gameStationPrototype(station: s, index: i, catalog: c, boardPanels: chessStationPanels(s, i))  chessStationPrototypes() }
-//   placements { chessStationBoard(station: s, index: i) }   // each station's
-//   state {
-//     chessStationGrids(count: length(ss))
-//     world { chessGameState(keys: map(ss, chessStationKeys), settleTicks: 9, placed: true)  chessStationState(stations: ss)  chessStationDisplayState(stations: ss) }
-//   }
-//   chessJudge(settleTicks: 9)  …  chessStationPlay(game: 0, settleTicks: 9)
-//   chessPutDown(settleTicks: 9)  chessPutJudged(settleTicks: 9, restoresCells: true)  chessFreshGame()
-//   chessStationHolodeck(game: 0)  chessPutSettled()  chessStationGlass(game: 0)
-//   commands: chessCommands(ss)
+// vocabulary with it. A world's room of stations lists `chessStationGame` among its games
+// (../../game-station-set.puck), whose world part and play (`chessStationWorld`, `chessStationGamePlay`) expand every
+// part below in its place.
 //
 // The game's cells are the truth and the bodies follow them, so the order of the rules matters: the judge reads the
 // settled bodies into the cells, the play and the doors write the cells, and the holodeck runs after every writer of a
-// cell, standing each body where its cell says. ../../../gallery/game-stations.puck is the worked order.
+// cell, standing each body where its cell says. `chessStationGamePlay` is the worked order.
 //
 // The board is 15 cm squares centred on the board area, its columns running the station's +X and its rows its +Z from
 // the near chair (its board placement takes the station's yaw, so the board turns with the table), so
@@ -42,13 +31,14 @@
 // square it left, the cancel button or standing up puts it back. An arrangement judged illegal, a set-down or a knock
 // alike, is put back as the last legal one stood: the cells are restored and every body stands on its square again.
 // NEW GAME starts the game afresh (the rules' `chessFreshGame`).
-import "../../game-station"
+import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
 import "pieces"
 import "rules"
 
-let chessStationSquare = 0.15
+// A square, as deep as a band of the station's board panels.
+let chessStationSquare = gameStationBandStep
 // The pieces' look scale (the standard's set stands on a 10 cm square) and the board's near right corner.
 let chessStationPieceScale = 1.5
 let chessStationX0 = (gameStationBoardMid[0] - (4 * chessStationSquare))
@@ -171,17 +161,11 @@ function chessStationSquarePaints(station, index, cell, look = gameStationLook) 
   ) with { inks: chessStationRingInks(look) }
 ]
 
-// The board's paints on station `index`'s glass, and the bands of the board area its panels split at
-// (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's
-// 16 paints and leaves room for another game's.
+// The board's paints on station `index`'s glass. A square is a band of the station's board panels deep
+// (gameStationBands), so each rank lies in one band and carries chess's 16 paints, leaving room for another game's.
 function chessStationPaints(station, index, look = gameStationLook) = flatMap(
   range(0, 64),
   cell => chessStationSquarePaints(station, index, cell, look)
-)
-let chessStationBands = concat(
-  [gameStationBoard.z0],
-  map(range(1, 8), rank => (chessStationZ0 + (chessStationSquare * rank))),
-  [gameStationBoard.z1]
 )
 
 template chessStationPrototypes() {
@@ -740,3 +724,69 @@ function chessCommands(stations) = [
     ]
   }
 ]
+
+// ---- Chess in a room of stations -------------------------------------------------------------------------------------
+// The ticks the pieces must stay at rest after a move before the board is judged.
+let chessStationSettleTicks = 9
+
+// What the world holds for chess at every station: the pieces' looks and kit, each station's board, the pieces'
+// prototypes and the emblem, the boards' grids, each station's game, play and display state (a station of
+// `options.autoplay` playing itself) and each station's computer search, which judges its own station's game alone.
+template chessStationWorld(stations, row, game, options) {
+  chessStationSet(stations: stations)
+  placements {
+    for (station, index) in stations {
+      chessStationBoard(station: station, index: index)
+    }
+  }
+  prototypes {
+    chessStationPrototypes()
+  }
+  state {
+    chessStationGrids(count: length(stations))
+    world {
+      chessGameState(
+        keys: map(stations, station => chessStationKeys(station)),
+        settleTicks: chessStationSettleTicks,
+        placed: true
+      )
+      chessStationState(stations: stations, autoplay: (options.autoplay ?? null))
+      chessStationDisplayState(stations: stations)
+    }
+  }
+  for (station, index) in stations {
+    chessSearch(name: $"chessComputerSearch-{station.id}", index: index)
+  }
+}
+
+// Chess's rules after the stations' own, in the order a tick needs them: the judge reads the settled bodies into the
+// cells, the computer, the doors and the play write the cells, the put-down rules judge a set-down, and the holodeck and
+// the glass follow the cells.
+template chessStationGamePlay(stations, row, game, options) {
+  chessJudge(settleTicks: chessStationSettleTicks)
+  chessComputer(settleTicks: chessStationSettleTicks)
+  chessMoveDoor(settleTicks: chessStationSettleTicks)
+  chessMoveDone()
+  chessStationPlay(game: row, settleTicks: chessStationSettleTicks, autoplay: ((options.autoplay ?? null) != null))
+  chessPutDown(settleTicks: chessStationSettleTicks)
+  chessPutJudged(settleTicks: chessStationSettleTicks, restoresCells: true)
+  chessFreshGame()
+  chessStationHolodeck(game: row)
+  chessPutSettled()
+  chessStationGlass(game: row)
+}
+
+// Chess as a game of a room of stations (../../game-station-set.puck).
+let chessStationGame = gameStationGameOf(
+  {
+    id: "chess"
+    title: "CHESS"
+    description: "The classic game of strategy. Outthink your opponent\nand checkmate their king, against a friend or the computer."
+    emblem: "chessEmblem"
+    bodies: chessStationBodies
+    paints: chessStationPaints
+    world: chessStationWorld
+    play: chessStationGamePlay
+    commands: chessCommands
+  }
+)

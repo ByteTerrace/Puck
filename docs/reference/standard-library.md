@@ -823,6 +823,27 @@ Values: `frameIdentity`.
 
 Values: `freeCameraBodies`.
 
+## game-station-set.puck
+
+| Declaration | What it does |
+|---|---|
+| `gameStationNothing(stations, row, game, options)` | A game's part that adds nothing: its world part, rules or play when it has none. |
+| `gameStationNoKit(stations, games)` | A kit's part that adds nothing. |
+| `gameStationNoBodies(station)` | A game that stands no bodies at a station. |
+| `gameStationNoPaints(station, index)` | A game that paints nothing on the station's board panels. |
+| `gameStationNoCommands(stations)` | A game with no console commands of its own. |
+| `gameStationGameOf(game)` | A game's record from the parts it names. |
+| `gameStationGamesOf(games, ids)` | The games of 'games' whose ids 'ids' names, in the list's order; a game's place in the list, its row, is where a world's console and paints find it. |
+| `gameStationGameRow(games, id)` | The row of the game 'id' names in 'games', -1 when the list has none. |
+| `gameStationHas(games, id)` | Whether 'games' holds the game 'id' names. |
+| `gameStationKits(games)` | The kits 'games' stand on, each once, in the order the games first list them. |
+| `gameStationBaseBodies(games)` | The most bodies a station stands for any one of 'games' with no limit: a station shows one game at a time. |
+| `gameStationBodiesOf(count, games)` | The bodies 'count' stations of 'games' may stand at once: a station's largest game's at every station, and for a game with a limit what its bodies pass that by, at as many stations as it may stand at once. |
+| `gameStationCommandsOf(stations, games)` | The console's commands over every station: 'station.game' and 'station.games', and each game's own. |
+| `gameStationSetOf(stations, games, start = -1, starts = null, options = {})` | The world's part of every station it stands, in one call at the world's top level: the commands, each kit's and each game's world part, each station's table (its placement, its prototype carrying every game's paints on its board panels, and its state), then the rules in the order a tick runs them: the kits', every game's rules of play, the stations' own (the chairs, the presses and the chooser), and every game's play at the glass. |
+
+Values: `gameStationGameParts`, `gameStationCountedAt`.
+
 ## game-station.puck
 
 | Declaration | What it does |
@@ -895,13 +916,13 @@ Values: `freeCameraBodies`.
 | `gameStationConsole(station, index, place, look, holo)` | A place's two consoles, '<id>-console-<place>-choose' and '<id>-console-<place>-play', each a skin over the place's band carrying its paints; while choosing, a second skin over the glass inboard of the band carries the browsed game's description, and the prompt hangs over the hologram facing the place's chair. |
 | `gameStationPrototypes()` | What every world standing stations expands once in its prototypes: the creation a chooser or a hologram wears while it shows nothing. |
 | `gameStationPlacement(station, index, catalog)` | The station's placements: the table, solid, carrying its pick grid (its member of 'gameStationCells', at its place in the list, 'index') as a board a chair at each place sits at; the chooser over its glass, worn while the station is choosing; the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is choosing ('gameStationHolo'); and each place's console, worn while a player sits there ('gameStationConsoleOf'). |
-| `gameStationState(stations, catalog, start = -1)` | The stations' state, inside the world's 'state.world' block: what their paints, the console and their rules read, every row a cell a station or a family a member a station, each at the station's place in 'stations'. |
+| `gameStationState(stations, catalog, start = -1, starts = null)` | The stations' state, inside the world's 'state.world' block: what their paints, the console and their rules read, every row a cell a station or a family a member a station, each at the station's place in 'stations'. |
 | `gameStationWord(cells, side)` | The buttons the holder of the chair on side 'side' of the board 'cells' holds past half way this tick, one bit each; none while the chair stands empty. |
 | `gameStationRules(stations, catalog)` | The stations' rules, one set for every station at the world's top level, in the order a tick runs them: whether each chair is held; each chair's buttons and pointer, whose pick button posts the press it makes; each station's touches, which post a finger's or a pen's press to the chair of the player who made it; each chair's press, which acts on what it went down and lifted on; the keys that browse; the mailboxes; and what follows the station's game and browsing. |
 | `gameStationTokenBlank(id)` | A creation that shows nothing: a millimetre box under its origin, inside the table's cap, for a placement a game needs (a board's anchor) but draws none. |
 | `gameStationCommands(stations, catalog)` | 'station.game <station> <game>' plays a game on a station, as PLAY does, and 'station.games <station>' goes back to choosing, as GAMES does: the station is its place in the world's list, 0 for the first, as every station command names it. |
 
-Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationReach`, `gameStationBand`, `gameStationInner`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationColumns`, `gameStationRows`, `gameStationCell`, `displayReading`, `displayReadingFar`, `gameStationPlaces`, `gameStationDuel`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationLineRect`, `gameStationLineInks`, `gameStationNearLine`, `gameStationFarLine`, `gameStationConsoleRect`, `gameStationBracket`, `gameStationRule`, `gameStationConsoleHeader`, `gameStationConsoleMain`, `gameStationDescriptionRect`, `gameStationChevronReach`, `gameStationChevronStroke`, `gameStationSkin`, `gameStationSkinLift`, `gameStationConsoleLift`, `gameStationPromptOut`, `gameStationPromptLift`, `gameStationPromptHalf`, `gameStationPromptDepth`, `gameStationEyeOut`, `gameStationEyeHeight`, `gameStationPromptLean`.
+Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationReach`, `gameStationBand`, `gameStationInner`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationColumns`, `gameStationRows`, `gameStationCell`, `displayReading`, `displayReadingFar`, `gameStationPlaces`, `gameStationDuel`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationLineRect`, `gameStationLineInks`, `gameStationNearLine`, `gameStationFarLine`, `gameStationConsoleRect`, `gameStationBracket`, `gameStationRule`, `gameStationConsoleHeader`, `gameStationConsoleMain`, `gameStationBandStep`, `gameStationBands`, `gameStationDescriptionRect`, `gameStationChevronReach`, `gameStationChevronStroke`, `gameStationSkin`, `gameStationSkinLift`, `gameStationConsoleLift`, `gameStationPromptOut`, `gameStationPromptLift`, `gameStationPromptHalf`, `gameStationPromptDepth`, `gameStationEyeOut`, `gameStationEyeHeight`, `gameStationPromptLean`.
 
 ## games/backgammon/rules.puck
 
@@ -987,8 +1008,10 @@ Values: `backgammonBar`, `backgammonOff`, `backgammonStart`, `backgammonActions`
 | `backgammonStationAsk(side, action, from = -1, die = 0)` | A request through a station's mailbox: side 'side' acts ('action'), stepping from 'from' by die 'die'. |
 | `backgammonStationRules(game, count)` | The stations' backgammon, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the hints, the outlines, the holodeck, which stands each checker in its spot and each die and the cube on their faces, and the status line. |
 | `backgammonCommands(stations)` | The console's commands over every station: 'backgammon.roll', 'backgammon.move', 'backgammon.double', 'backgammon.take', 'backgammon.drop' and 'backgammon.new'. |
+| `backgammonStationWorld(stations, row, game, options)` | Backgammon in a room of stations (../../game-station-set.puck): the bodies' looks and kit, each station's board and its creation, the boards' shared prototypes and spots, each station's game, and the station's rules after the stations'. |
+| `backgammonStationGamePlay(stations, row, game, options)` |  |
 
-Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStationTrayColumn`, `backgammonStationSkin`, `backgammonStationLift`, `backgammonStationTop`, `backgammonStationEdge`, `backgammonStationRim`, `backgammonStationRadius`, `backgammonStationThick`, `backgammonStationTrayStep`, `backgammonStationDie`, `backgammonStationCube`, `backgammonStationDiceCell`, `backgammonStationCubeCell`, `backgammonStationExtras`, `backgammonStationSeats`, `backgammonStationLook`, `backgammonStationCheckerLooks`, `backgammonStationRings`, `backgammonStationLineTexts`, `backgammonStationQuarters`, `backgammonStationCubeFaces`, `backgammonHoloRows`.
+Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStationTrayColumn`, `backgammonStationSkin`, `backgammonStationLift`, `backgammonStationTop`, `backgammonStationEdge`, `backgammonStationRim`, `backgammonStationRadius`, `backgammonStationThick`, `backgammonStationTrayStep`, `backgammonStationDie`, `backgammonStationCube`, `backgammonStationDiceCell`, `backgammonStationCubeCell`, `backgammonStationExtras`, `backgammonStationSeats`, `backgammonStationLook`, `backgammonStationCheckerLooks`, `backgammonStationRings`, `backgammonStationLineTexts`, `backgammonStationQuarters`, `backgammonStationCubeFaces`, `backgammonHoloRows`, `backgammonStationGame`.
 
 ## games/cards/card-station.puck
 
@@ -1012,11 +1035,13 @@ Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStatio
 | `cardRackDeal(station, id, rack, origin, row, faces)` | One rack of a station: a deal of the slots in 'row', each card the face 'faces' names at its slot (cardFaceVariants), or a back for a reader 'faces' withholds from; 'origin' its first place in the station's frame. |
 | `cardStationState(stations)` | The deck's and the racks' state, once a world inside its 'state.world' block: the cards (cardDeckState) every card game's piles hold, each station's member of the family keying its card bodies by placement with their card numbers, the holodeck pool rows (a pool a station keyed by its place in the list); the racks' slots (their piles' domain), the layout's tables by a hand's count, and each station's card places in a hand (the family a rack is laid by, card 'p' keyed 'p'). |
 | `cardStationRules(games)` | The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one of 'games' (rows of its catalog), one write a station, and are released while it shows anything else. |
+| `cardStationKitWorld(stations, games)` | The deck every card game of a room of stations stands on (../../game-station-set.puck's kits), expanded once a world: the deck's faces, looks and kit, each station's cards and the deck's rows; and, before every game's rules, the rule standing a station's cards while it shows a game whose record says 'deck: true', with the cards' patterns. |
+| `cardStationKitRules(stations, games)` |  |
 | `cardRackState(game, rack, count, seats, hidden = true, lifted = false)` | A card game's names ('game'): 'rows', the prefix of its rows ('crazyEights'), and 'rules', the prefix of its rules and bodies ('crazy-eights'). |
 | `cardRackPlacements(game, rack, station, index, seats, out = cardRackOut, lifted = false)` | Rack 'rack' of every seat at station 'index', and its raised rack when 'lifted', inside a 'placements' block, for racks whose middles lie 'out' from the glass's middle. |
 | `cardRackCount(game, rack, m, s)` | Seat s's count in rack 'rack' at station m, and whether its card place 'p' is raised, so the rack leaves it out. |
 | `cardRackRaised(game, rack, m, s, p)` |  |
-| `cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, facing = (m, s) => 1, lifted = false)` | The rules of rack 'rack', one set for every station after the game's own (and after the rules that write its raised places), each sweeping the stations or a family a member a station ('$member' the station's place):  - every seat's count, mirrored from 'shown(s)' (a pile of the cards the table shows, which every reader counts) once a station for the racks' bindings to read; - card 'p' of the hand lying at its slot (cardRackKey) while 'laid(m, s, p)' and not raised, one binding a card's place, which reads only what every reader sees, and moves the card from the slot it last laid it at; - for a rack with a raised card ('lifted'), the raised card at its slot in the raised rack; - each card's face at its slot while 'facing(m, s)', from 'faces(s)' (a pile holding the same cards in the order they stand, read by the seat's player alone for a hidden rack); - and no face at a slot that holds no card, so a card that left the hand unseen (gathered back into the stock) is never read at its slot by whoever holds the hand next. |
+| `cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, facing = (m, s) => 1, lifted = false)` | The rules of rack 'rack', one set for every station after the game's own (and after the rules that write its raised places), each sweeping the stations or a family a member a station ('$member' the station's place):  - every seat's count, mirrored from 'shown(s)' (a pile of the cards the table shows, which every reader counts) once a station for the racks' bindings to read; - card 'p' of the hand lying at its slot (cardRackKey) while 'laid(m, s, p)' and not raised, one binding a card's place, which reads only what every reader sees, and moves the card from the slot it last laid it at; - for a rack with a raised card ('lifted'), the raised card at its slot in the raised rack; - each card's face at its slot while 'facing(m, s)' and the rack (or its raised rack) holds the slot, from 'faces(s)' (a pile holding the same cards in the order they stand, read by the seat's player alone for a hidden rack); - and no face at a slot that holds no card, so a card that left the hand unseen (gathered back into the stock) is never read at its slot by whoever holds the hand next. |
 | `cardStationTable(game, row, limit = null, count = 0)` | ---- A seated card game at a station ----------------------------------------------------------------------------- The table follows the station: game 'game' plays at a station while it shows catalog row 'row', and pauses, its cards kept, while it shows another; its first deal starts by itself. |
 | `cardStationChairs(game, seats, computers = true)` | Each chair's holder plays the seat at its side: the seat's audience names the holder's principal, or no one, so the hand is read by whoever sits there; the rule rests until someone sits down or stands up. |
 | `cardStationHandsState(game, count, seats, fields = [], lifted = true)` | What each seated place does at 'count' stations, one row a station keyed by the place's name and the field ('<game>PlacesOf'): the card of its seat's hand its cursor stands on ('<place>Cursor'), the place in the middle of the glass it stands on instead ('<place>Middle', 0 for none, from 1 the game's own places), and the pick cell its pointer last followed ('<place>Pointer'), with the game's own fields ('fields', each '{ name, value }', keyed '<place><name>'); and the hand rack's state with its raised card (cardRackState, rack cardHandRack), which a game whose cursor never stands on its cards leaves out ('lifted' false). |
@@ -1032,7 +1057,7 @@ Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStatio
 | `cardStationScoreState(game, count)` | Whether each place's score line is lit at 'count' stations, each off until it is lit; the cell numbers the line's ink in 'gameStationLineInks'. |
 | `cardStationScoreLines(game)` | Each place's score line is lit while the station shows the game and a player sits there. |
 
-Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardStationLayer`, `cardStationSurface`, `cardStationFaceUp`, `cardStationFaceDown`, `cardStationSeatNames`, `cardStationSuitNames`, `cardRackOut`, `cardRacks`, `cardRackScale`, `cardRackHalfTall`, `cardRackHalfWide`, `cardRackRise`, `cardRackLayer`, `cardRackPlaces`, `cardRackStep`, `cardRackHalf`, `cardRackLiftRise`, `cardRackLiftToward`, `cardRackKeys`, `cardRackReach`, `cardHandRack`.
+Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardStationLayer`, `cardStationSurface`, `cardStationFaceUp`, `cardStationFaceDown`, `cardStationSeatNames`, `cardStationSuitNames`, `cardRackOut`, `cardRacks`, `cardRackScale`, `cardRackHalfTall`, `cardRackHalfWide`, `cardRackRise`, `cardRackLayer`, `cardRackPlaces`, `cardRackStep`, `cardRackHalf`, `cardRackLiftRise`, `cardRackLiftToward`, `cardRackKeys`, `cardRackReach`, `cardHandRack`, `cardStationKit`.
 
 ## games/cards/crazy-eights-phone.puck
 
@@ -1065,8 +1090,12 @@ Values: `crazyEightsPhoneWidth`, `crazyEightsPhoneBack`, `crazyEightsPhoneSeatNa
 | `crazyEightsPointStock(m, s, place, x, z)` | The pointer over the stock puts the cursor there. |
 | `crazyEightsStationRules(game)` | The stations' own Crazy Eights rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
 | `crazyEightsStatusCode(t)` | The status line's code at station t: dealing, the seat to play and the suit to follow, a seat naming a suit (the one its place offers), the discard pile being shuffled, the hands shown, the hand's winner, or the match's. |
+| `crazyEightsStationWorld(stations, row, game, options)` | Crazy Eights in a room of stations (../../game-station-set.puck): each station's racks and markers, its slots and its table's state, the game's rules and its computer's, and the station's own rules after the stations'. |
+| `crazyEightsStationGameRules(stations, row, game, options)` |  |
+| `crazyEightsStationGamePlay(stations, row, game, options)` |  |
+| `crazyEightsStationBodies(station)` |  |
 
-Values: `crazyEightsShownRack`, `crazyEightsDiscardAt`, `crazyEightsStockAt`, `crazyEightsStockSlot`, `crazyEightsMarkSlot`, `crazyEightsAwaySlot`, `crazyEightsLineTexts`, `crazyEightsMarkerRows`.
+Values: `crazyEightsShownRack`, `crazyEightsDiscardAt`, `crazyEightsStockAt`, `crazyEightsStockSlot`, `crazyEightsMarkSlot`, `crazyEightsAwaySlot`, `crazyEightsLineTexts`, `crazyEightsMarkerRows`, `crazyEightsStationGame`.
 
 ## games/cards/crazy-eights.puck
 
@@ -1147,8 +1176,12 @@ Values: `cardFaceSuits`, `cardFaceRanks`, `cardFaces`, `cardFaceSuitNames`, `car
 | `freecellStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the card stations': the game at one table a station, none playing until its station shows it, and the glass's rows. |
 | `freecellStationRules(row)` | The stations' own FreeCell rules, one set for every station at the world's top level after the game's. |
 | `freecellCommands(stations)` | The console's commands over every station's game: a deal and a move. |
+| `freecellStationWorld(stations, row, game, options)` | FreeCell in a room of stations (../../game-station-set.puck): each station's outlines and markers, its slots and its table's state, the game's rules of play, and the station's own rules after the stations'. |
+| `freecellStationGameRules(stations, row, game, options)` |  |
+| `freecellStationGamePlay(stations, row, game, options)` |  |
+| `freecellStationBodies(station)` |  |
 
-Values: `freecellLayout`.
+Values: `freecellLayout`, `freecellStationGame`.
 
 ## games/cards/freecell.puck
 
@@ -1183,8 +1216,12 @@ Values: `freecellNames`, `freecellPlaying`, `freecellWon`, `freecellPowers`, `fr
 | `heartsPassPointed(m, s, x, z)` |  |
 | `heartsStationRules(game)` | The stations' own Hearts rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
 | `heartsStatusCode(t)` | The status line's code at station t: dealing; the pass, while any seat has picks to make; the seat to lead an empty trick, or to play and the suit led; the seat taking a full trick; the hand over, or its moon; the match's winners. |
+| `heartsStationWorld(stations, row, game, options)` | Hearts in a room of stations (../../game-station-set.puck): each station's racks, its slots and its table's state, the game's rules and its computer's, and the station's own rules after the stations'. |
+| `heartsStationGameRules(stations, row, game, options)` |  |
+| `heartsStationGamePlay(stations, row, game, options)` |  |
+| `heartsStationBodies(station)` |  |
 
-Values: `heartsPassRack`, `heartsPassOut`, `heartsTrickOut`, `heartsWonOut`, `heartsWonSlot`, `heartsAwaySlot`, `heartsPassWays`, `heartsLineTexts`.
+Values: `heartsPassRack`, `heartsPassOut`, `heartsTrickOut`, `heartsWonOut`, `heartsWonSlot`, `heartsAwaySlot`, `heartsPassWays`, `heartsLineTexts`, `heartsStationGame`.
 
 ## games/cards/hearts.puck
 
@@ -1217,8 +1254,12 @@ Values: `heartsNames`, `heartsFields`, `heartsSeatFields`, `heartsSeatRange`, `h
 | `klondikeStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the card stations': the game at one table a station, none playing until its station shows it, and the glass's rows. |
 | `klondikeStationRules(row)` | The stations' own Klondike rules, one set for every station at the world's top level after the game's. |
 | `klondikeCommands(stations)` | The console's commands over every station's game: a deal at a draw count, a draw, and a move. |
+| `klondikeStationWorld(stations, row, game, options)` | Klondike in a room of stations (../../game-station-set.puck): each station's outlines and markers, its slots and its table's state, the game's rules of play, and the station's own rules after the stations'. |
+| `klondikeStationGameRules(stations, row, game, options)` |  |
+| `klondikeStationGamePlay(stations, row, game, options)` |  |
+| `klondikeStationBodies(station)` |  |
 
-Values: `klondikeLayout`.
+Values: `klondikeLayout`, `klondikeStationGame`.
 
 ## games/cards/klondike.puck
 
@@ -1257,8 +1298,12 @@ Values: `klondikeNames`, `klondikePlaying`, `klondikeWon`, `klondikeFields`, `kl
 | `pokerPoint(m, s, place, x, z)` |  |
 | `pokerStationRules(game)` | The stations' own poker rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
 | `pokerStatusCode(t)` | The status line's code at station t: dealing; the seat to act, the street and the seat on the button; the showdown or the pot awarded; the hand's winners and the best hand shown; the match's winners. |
+| `pokerStationWorld(stations, row, game, options)` | Poker in a room of stations (../../game-station-set.puck): each station's racks, its slots and its table's state, the game's rules and its computer's, and the station's own rules after the stations'. |
+| `pokerStationGameRules(stations, row, game, options)` |  |
+| `pokerStationGamePlay(stations, row, game, options)` |  |
+| `pokerStationBodies(station)` |  |
 
-Values: `pokerShownRack`, `pokerBoardStep`, `pokerAwaySlot`, `pokerButtonStep`, `pokerButtonFirst`, `pokerButtonOut`, `pokerButtonHalfTall`, `pokerButtonNames`, `pokerButtonInks`, `pokerStreets`, `pokerHands`, `pokerLineTexts`.
+Values: `pokerShownRack`, `pokerBoardStep`, `pokerAwaySlot`, `pokerButtonStep`, `pokerButtonFirst`, `pokerButtonOut`, `pokerButtonHalfTall`, `pokerButtonNames`, `pokerButtonInks`, `pokerStreets`, `pokerHands`, `pokerLineTexts`, `pokerStationGame`.
 
 ## games/cards/poker.puck
 
@@ -1321,6 +1366,8 @@ Values: `pokerNames`, `pokerBetting`, `pokerAwarding`, `pokerHandOver`, `pokerMa
 | `solitaireMarkers(layout, station)` |  |
 | `solitaireSpot(name, depth)` | A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not. |
 | `solitaireStationPrototypes()` | The outlines every solitaire game's piles share, inside a 'prototypes' block. |
+| `solitaireStationKitWorld(stations, games)` | What every solitaire game of a room of stations shares (../../game-station-set.puck's kits), once a world: its piles' outlines. |
+| `solitaireStationBodies(layout, station)` | A solitaire game's bodies at a station: the station's deck, unless the game stands cards of its own, and its markers. |
 | `solitaireStationSet(layout, stations)` | What the world holds for a game's station at each of 'stations', at its top level where its body order wants the markers: the outline of every pile (shown while the game is), the markers' pool, which stands while the game is shown, and for a game over cards of its own ('layout.bodies') their pool. |
 | `solitaireSlotsGraph(layout)` | Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's 'state' block: one graph a game, since a pose reads it in the posed body's own placement's frame (poseCell's 'frame: 'placement:$each''). |
 | `solitaireStationFields(layout)` | Each station's glass and near chair, one row a field keyed by the station's place in the list, with the value a station starts at ('start' the zone the cursor starts at, in the column 'startCol' of the band 'startBand': 0 the top row, 1 the tableau). |
@@ -1328,7 +1375,7 @@ Values: `pokerNames`, `pokerBetting`, `pokerAwarding`, `pokerHandOver`, `pokerMa
 | `solitaireRead(game, turn, base, pile, under, down, deck = "cardDeck")` | Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile 'under' it in the same column (a face-down part, "" for none). |
 | `solitaireStationRules(layout, row, count = 0)` | The glass of a game's station and the near chair's play, one set of rules for every station at the world's top level, after the game's own ('row' the game's row in the stations' catalog): a rule about a station sweeps the game's tables ('forEach: <rows>Table', '$each' the station's place in the list) and a rule about a station's cards or markers sweeps a family ('$member' the station's place, '$each' the card or marker), so a change at one station wakes and costs that station's bindings alone. |
 
-Values: `solitaireFan`, `solitaireCentreX`, `solitaireTopRowZ`, `solitaireTableauZ`, `solitaireCursorRise`, `solitaireHeldRise`, `solitaireSharedBodies`.
+Values: `solitaireFan`, `solitaireCentreX`, `solitaireTopRowZ`, `solitaireTableauZ`, `solitaireCursorRise`, `solitaireHeldRise`, `solitaireSharedBodies`, `solitaireStationKit`.
 
 ## games/cards/spider-station.puck
 
@@ -1343,8 +1390,12 @@ Values: `solitaireFan`, `solitaireCentreX`, `solitaireTopRowZ`, `solitaireTablea
 | `spiderStationRules(row, count, tables)` | The stations' own Spider rules, one set for every station at the world's top level after the game's, and the score lines'. |
 | `spiderStationPaints(station, index)` | The score line on station 'index''s glass, one along each place's edge: the score, the moves made and the runs gathered. |
 | `spiderCommands(stations)` | The console's commands over every station's game: a deal, a draw, and a move. |
+| `spiderStationWorld(stations, row, game, options)` | Spider in a room of stations (../../game-station-set.puck), in the record's 'suits', at most 'limit' stations at once: each station's outlines, cards and markers, its slots and its table's state, the game's rules of play, and the station's own rules after the stations', with the score lines. |
+| `spiderStationGameRules(stations, row, game, options)` |  |
+| `spiderStationGamePlay(stations, row, game, options)` |  |
+| `spiderStationBodies(station)` |  |
 
-Values: `spiderBodyRows`.
+Values: `spiderBodyRows`, `spiderStationGame`.
 
 ## games/cards/spider.puck
 
@@ -1354,7 +1405,7 @@ Values: `spiderBodyRows`.
 | `spiderBetween(t)` | Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won. |
 | `spiderMoving()` | Whether table '$each' is playing a deal and its seat's inbox holds a move: a card, the column it leaves and the column it goes to. |
 | `spiderDrawing()` | Whether table '$each' is playing a deal and its seat's inbox holds a draw. |
-| `spiderDeckState(suits = 4)` | The deck's rows, inside the world's 'state.world' block: the 104 cards ('spiderCards', which every pile holds), each card's rank and its suit among the 'suits' the game is played with (1, 2 or 4). |
+| `spiderDeckState(suits = 4)` | The deck's rows, inside the world's 'state.world' block: the 104 cards ('spiderCards', which every pile holds), each card's rank and its suit among the 'suits' the game is played with (1, 2 or 4), rule-owned lookups play never changes. |
 | `spiderState(count, suits = 4, players = [], playing = 1)` | Spider's state for 'count' tables, inside the world's 'state.world' block: the deck's rows, the card tables' rows for one seat with the game's own, and each table's piles as pile families over 'spiderCards'. |
 | `spiderPatterns()` | The patterns the rules match a pile against, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), whether its cards from one on run down a rank at a time in one suit, and whether the pile ends in a king's run down to an ace in one suit (the letter 3 a king, 2 a card that follows on the card before it, 1 any other). |
 | `spiderDealReset(t, seats)` | What a new deal resets: the moves made, the runs completed, and the score. |
@@ -1375,11 +1426,11 @@ Values: `spiderNames`, `spiderPlaying`, `spiderWon`, `spiderColumns`, `spiderFou
 | `cardTableUnchanged(t, seats)` | A hook that adds nothing, the default of every hook. |
 | `cardTableState(game, count, seats = 1, fields = [], seatFields = [], inbox = [], stock = "public", hand = 52, players = [], computer = true, computers = [], playing = 1, pace = 30, auto = 0, target = 100, score = 0)` | A game's state for 'count' tables of 'seats' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; the shared fields and the game's own ('fields', each '{ name, value }'); the pace ('pace', the ticks a computer or a finished trick waits), whether each hand deals itself ('auto'), the score that ends a match ('target') and the one each seat's score starts a match at ('score'); each table's deck and stock ('stock': "public", "sealed" or "counted"); and each seat's player ('players', each table's principals, "" for none), rows ('seatFields' beside the shared ones), computer ('computers', the seats it plays at every table, and the rows it works in, none when 'computer' is false), hand of up to 'hand' cards (none when 0, which leaves out the rows that sort one) and inbox ('inbox', its fields beside 'result', none when empty). |
 | `cardTablePlaying(game, t)` | Whether table t is playing. |
+| `cardTablePaced(game, t)` | Whether table t's pace has passed since the game last marked it ('<game>PaceFrom', the tick it was written at): a comparison of the tick a rule's verdict wakes at, so a table that waits costs nothing until its pace comes. |
 | `cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUnchanged, onDeal = cardTableUnchanged)` | A new deal and a new match. |
 | `cardTableGather(game, sources, stock = "public", perTick = 4)` | Gathering: while the table gathers (stage 1), 'perTick' cards a tick from each pile of 'sources' back into the stock, hidden again where the stock is sealed. |
 | `cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = true)` | Every card gathered: the stock is shuffled with the table's seeded stream and the deal opens (stage 2), the next hand's number counted, nothing dealt yet, no seat's turn and, for a game with hands ('hands'), every hand unsorted; 'onShuffle' adds the game's own. |
 | `cardTableDeal(game, destinations, total, to, stock = "public")` | The deal: while the table deals (stage 2), the top card of the stock goes to the destination 'to(t, dealt)' names until 'total(t)' cards are dealt, the dealt count rising with each. |
-| `cardTableClock(game)` | The table's clock, counting the ticks since the game last reset it, up to its pace. |
 | `cardSeatSort(game, seats, sorting)` | Each seat's hand kept in suit and rank order, as a player holds one, while 'sorting(t)': its private pile, which only its holder reads, sorted whenever its count changes, which every reader sees, so whether it is sorted says nothing of the cards. |
 | `cardSeatStale(game, seats, fields, open = t => 0)` | A request the table does not take now is answered and refused rather than left waiting: any field of 'fields' in a seat's inbox still set (0 or more) while 'open(t)' is not, after the game's own rules have taken what they take. |
 | `cardSeatComputer(game, seats, acts, score, may, ask)` | The computer's play at the seats '<game>Computer<s>' names, expanded at the world's top level after the game's rules. |
@@ -1430,8 +1481,10 @@ Values: `checkersDirections`, `checkersDarkSquares`, `checkersStartSquares`, `ch
 | `checkersStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the man on 'from' to 'to'. |
 | `checkersStationRules(game)` | The stations' checkers, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its king, and the glass. |
 | `checkersCommands(stations)` | The console's commands over every station: 'checkers.move' moves a man for a side, 'checkers.new' starts a game. |
+| `checkersStationWorld(stations, row, game, options)` | Checkers in a room of stations (../../game-station-set.puck): the men's looks and kit, each station's board and its creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'. |
+| `checkersStationGamePlay(stations, row, game, options)` |  |
 
-Values: `checkersStationSquare`, `checkersStationX0`, `checkersStationZ0`, `checkersStationSkin`, `checkersStationLift`, `checkersStationTop`, `checkersStationNearScore`, `checkersStationFarScore`, `checkersStationManRadius`, `checkersStationManHeight`, `checkersStationLook`, `checkersStationRings`, `checkersStationLineTexts`, `checkersHoloRows`.
+Values: `checkersStationSquare`, `checkersStationX0`, `checkersStationZ0`, `checkersStationSkin`, `checkersStationLift`, `checkersStationTop`, `checkersStationNearScore`, `checkersStationFarScore`, `checkersStationManRadius`, `checkersStationManHeight`, `checkersStationLook`, `checkersStationRings`, `checkersStationLineTexts`, `checkersHoloRows`, `checkersStationGame`.
 
 ## games/chess/pieces.puck
 
@@ -1475,7 +1528,7 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 | `chessStationSet(stations)` | What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's pawns', which 'holodeckLook' names) and the kit every piece body moves under. |
 | `chessStationPawnLooks(stations)` |  |
 | `chessStationSquarePaints(station, index, cell, look = gameStationLook)` | A square's two paints on station 'index''s glass: its fill, its square's colour while the station shows chess and the bare glass's otherwise, and its ring in the ink its code numbers ('chessStationRingInks'). |
-| `chessStationPaints(station, index, look = gameStationLook)` | The board's paints on station 'index''s glass, and the bands of the board area its panels split at (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's 16 paints and leaves room for another game's. |
+| `chessStationPaints(station, index, look = gameStationLook)` | The board's paints on station 'index''s glass. |
 | `chessStationPrototypes()` |  |
 | `chessStationEmblem()` | The hologram the station's chooser turns for chess ('chessEmblem', game-station.puck's): a rook of the hologram's glass, which reads as chess from above and from every side it turns through: a glowing foot, a tapering tower, a bright collar and its battlements. |
 | `chessStationDisplayState(stations)` | What the world holds for the stations' boards: the status lines every station's rules copy from, the creation each piece code wears (keyed by the code), and the pawns' looks. |
@@ -1486,8 +1539,10 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 | `chessStationHolodeck(game)` | The holodeck, one set for every station after every writer of a piece's cell (the judge, the doors, the put-down's revert and the fresh game) and ahead of rules.puck's 'chessPutSettled'. |
 | `chessStationGlass(game)` | The glass, one set for every station after the holodeck: the board's fills, the squares' rings and the status line. |
 | `chessCommands(stations)` | The console's commands over every station: 'chess.move' requests a move through the game's move door, which the game's apply and judge take as they take a seated player's: the station's number (0 for the world's first), then the cells from and to, counting 8 * rank + 7 - file from a1. |
+| `chessStationWorld(stations, row, game, options)` | What the world holds for chess at every station: the pieces' looks and kit, each station's board, the pieces' prototypes and the emblem, the boards' grids, each station's game, play and display state (a station of 'options.autoplay' playing itself) and each station's computer search, which judges its own station's game alone. |
+| `chessStationGamePlay(stations, row, game, options)` | Chess's rules after the stations' own, in the order a tick needs them: the judge reads the settled bodies into the cells, the computer, the doors and the play write the cells, the put-down rules judge a set-down, and the holodeck and the glass follow the cells. |
 
-Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationBands`.
+Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationSettleTicks`, `chessStationGame`.
 
 ## games/go/rules.puck
 
@@ -1542,8 +1597,10 @@ Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goR
 | `goStationRules(game, count)` | The stations' Go, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the glass, which follows what the game wrote. |
 | `goStationMove(kind, bit, was, point)` | A mark of one kind ('kind', its bit 'bit') moved from the point 'was' to the point 'point' (-1 for none): a station's binding alone, writing the two points it moves between. |
 | `goCommands(stations)` | The console's commands over every station: 'go.move' plays a point for a side, 'go.pass' passes, 'go.resign' resigns and 'go.new' starts a game. |
+| `goStationWorld(stations, row, game, options)` | Go in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared prototypes and grids, each station's game, and the station's rules after the stations'. |
+| `goStationGamePlay(stations, row, game, options)` |  |
 
-Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`.
+Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`, `goStationGame`.
 
 ## games/sternhalma/rules.puck
 
@@ -1604,8 +1661,10 @@ Values: `sternhalmaCoordinates`, `sternhalmaHoleCount`, `sternhalmaHoleQ`, `ster
 | `sternhalmaStationMove(kind, bit, was, point)` | A mark of one kind ('kind', its bit 'bit') moved from the hole 'was' to the hole 'point' (-1 for none): a station's binding alone, writing the two holes it moves between. |
 | `sternhalmaStationRules(game)` | The stations' Sternhalma, one set for every station after 'gameStationRules': the station's table follows what it shows, its sides follow who sits down before the first move, and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each marble in its hole, and the glass. |
 | `sternhalmaCommands(stations)` | The console's commands over every station: 'sternhalma.move' moves a marble for a side, 'sternhalma.pass' passes and 'sternhalma.new' starts a game. |
+| `sternhalmaStationWorld(stations, row, game, options)` | Sternhalma in a room of stations (../../game-station-set.puck): the marbles' looks and kit, each station's board and its creation, the boards' shared prototypes and holes, each station's game, and the station's rules after the stations'. |
+| `sternhalmaStationGamePlay(stations, row, game, options)` |  |
 
-Values: `sternhalmaStationSpacing`, `sternhalmaStationRowStep`, `sternhalmaStationHoleCentres`, `sternhalmaStationSkin`, `sternhalmaStationLift`, `sternhalmaStationTop`, `sternhalmaStationSocket`, `sternhalmaStationRing`, `sternhalmaStationMarble`, `sternhalmaStationBands`, `sternhalmaStationBandRects`, `sternhalmaStationNearScore`, `sternhalmaStationFarScore`, `sternhalmaStationNearEdge`, `sternhalmaStationFarEdge`, `sternhalmaStationSeats`, `sternhalmaStationLook`, `sternhalmaStationRings`, `sternhalmaStationMarks`, `sternhalmaStationLineTexts`, `sternhalmaEmblemHoles`, `sternhalmaHoloRows`, `sternhalmaStationMarbles`.
+Values: `sternhalmaStationSpacing`, `sternhalmaStationRowStep`, `sternhalmaStationHoleCentres`, `sternhalmaStationSkin`, `sternhalmaStationLift`, `sternhalmaStationTop`, `sternhalmaStationSocket`, `sternhalmaStationRing`, `sternhalmaStationMarble`, `sternhalmaStationBands`, `sternhalmaStationBandRects`, `sternhalmaStationNearScore`, `sternhalmaStationFarScore`, `sternhalmaStationNearEdge`, `sternhalmaStationFarEdge`, `sternhalmaStationSeats`, `sternhalmaStationLook`, `sternhalmaStationRings`, `sternhalmaStationMarks`, `sternhalmaStationLineTexts`, `sternhalmaEmblemHoles`, `sternhalmaHoloRows`, `sternhalmaStationMarbles`, `sternhalmaStationGame`.
 
 ## games/sudoku/puzzles.puck
 
@@ -1650,8 +1709,10 @@ Values: `sudokuActions`, `sudokuStatuses`, `sudokuFields`, `sudokuGrids`, `sudok
 | `sudokuStationAsk(action, cell = 0, digit = 0)` | A request through a station's mailbox (rules.puck's door): 'action', on 'cell' with 'digit' where it names them. |
 | `sudokuStationRules(game, refusesClashes = false, answers = false)` | The stations' Sudoku, one set for every station after 'gameStationRules': the chairs' presses, then the game's own rules (rules.puck's 'sudokuGame', 'refusesClashes' and 'answers' its), then the glass, which follows what the game wrote. |
 | `sudokuCommands(stations)` | The console's commands over every station: 'sudoku.deal' deals a level's puzzle, 'sudoku.move' writes a digit (0 clears), 'sudoku.mark' toggles a pencil mark, each through the station's mailbox as a chair's pick does. |
+| `sudokuStationWorld(stations, row, game, options)` | Sudoku in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'. |
+| `sudokuStationGamePlay(stations, row, game, options)` |  |
 
-Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`.
+Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`, `sudokuStationGame`.
 
 ## games/table-world.puck
 
@@ -1691,8 +1752,10 @@ Values: `ticTacToeDirections`, `ticTacToeFields`.
 | `ticTacToeStationAsk(mark, cell)` | A move through a station's mailbox (rules.puck's door): 'mark' claims 'cell'. |
 | `ticTacToeStationRules(game)` | The stations' tic-tac-toe, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the marks whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the glass, which follows what the game wrote. |
 | `ticTacToeCommands(stations)` | The console's commands over every station: 'tic-tac-toe.move' claims a cell for a mark, 'tic-tac-toe.new' starts a game. |
+| `ticTacToeStationWorld(stations, row, game, options)` | Tic-tac-toe in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'. |
+| `ticTacToeStationGamePlay(stations, row, game, options)` |  |
 
-Values: `ticTacToeStationCell`, `ticTacToeStationBoard`, `ticTacToeStationSkin`, `ticTacToeStationLift`, `ticTacToeStationTop`, `ticTacToeStationNearScore`, `ticTacToeStationFarScore`, `ticTacToeStationLook`, `ticTacToeStationFills`, `ticTacToeStationGlyphTexts`, `ticTacToeStationLineTexts`.
+Values: `ticTacToeStationCell`, `ticTacToeStationBoard`, `ticTacToeStationSkin`, `ticTacToeStationLift`, `ticTacToeStationTop`, `ticTacToeStationNearScore`, `ticTacToeStationFarScore`, `ticTacToeStationLook`, `ticTacToeStationFills`, `ticTacToeStationGlyphTexts`, `ticTacToeStationLineTexts`, `ticTacToeStationGame`.
 
 ## gravity.puck
 
