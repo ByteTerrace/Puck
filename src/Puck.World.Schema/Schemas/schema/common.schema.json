@@ -7718,6 +7718,20 @@
         "Slice": "Select the keyed token and every token after it in the zone \u2014 a cascade\u0027s tail, moved in order as one run ending at the last token of its ordered zone."
       }
     },
+    "StateInteger": {
+      "title": "StateInteger",
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ExpressionProgram"
+        }
+      ]
+    },
     "StateTransformTransfer": {
       "description": "Moves selected tokens, preserving identity. A random draw advances only when the whole transfer commits.",
       "properties": {
@@ -7753,9 +7767,9 @@
           "default": null
         },
         "count": {
-          "description": "How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token\u0027s whole tail (its count is 1).",
-          "type": "integer",
-          "default": 1
+          "$ref": "#/$defs/StateInteger",
+          "description": "How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token\u0027s whole tail (its count is 1). Absent, one token moves. In an authored rule it may be a value the rule computes, read every firing and refused when the source holds fewer tokens.",
+          "default": null
         }
       },
       "required": [
@@ -8527,27 +8541,21 @@
           "description": "The placed value\u0027s cell: a literal cell key, or any dynamic key spelling a write accepts."
         },
         "lower": {
-          "description": "The enclosed range\u0027s inclusive low end; the board\u0027s empty value lies outside it.",
-          "type": "integer"
+          "$ref": "#/$defs/StateInteger",
+          "description": "The enclosed range\u0027s inclusive low end; the board\u0027s empty value lies outside it."
         },
         "upper": {
-          "description": "The enclosed range\u0027s inclusive high end.",
-          "type": "integer"
+          "$ref": "#/$defs/StateInteger",
+          "description": "The enclosed range\u0027s inclusive high end."
         },
         "boundaryLower": {
+          "$ref": "#/$defs/StateInteger",
           "description": "The liberty range\u0027s inclusive low end. Defaults to the board\u0027s empty value.",
-          "type": [
-            "integer",
-            "null"
-          ],
           "default": null
         },
         "boundaryUpper": {
+          "$ref": "#/$defs/StateInteger",
           "description": "The liberty range\u0027s inclusive high end. Defaults to the board\u0027s empty value.",
-          "type": [
-            "integer",
-            "null"
-          ],
           "default": null
         }
       },

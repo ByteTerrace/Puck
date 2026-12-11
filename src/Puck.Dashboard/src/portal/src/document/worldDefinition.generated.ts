@@ -5702,6 +5702,8 @@ export type StateGeneratorVariant2 = {
   extended?: GeneratorExtended | null;
 };
 
+export type StateInteger = number | string | ExpressionProgram;
+
 export type StateOverflow = "Refuse" | "Saturate";
 
 export type StatePairPool = {
@@ -5972,19 +5974,19 @@ export type StateTransformClearEnclosed = {
   /**
    * The enclosed range's inclusive low end; the board's empty value lies outside it.
    */
-  lower: number;
+  lower: StateInteger;
   /**
    * The enclosed range's inclusive high end.
    */
-  upper: number;
+  upper: StateInteger;
   /**
    * The liberty range's inclusive low end. Defaults to the board's empty value.
    */
-  boundaryLower?: number | null;
+  boundaryLower?: StateInteger;
   /**
    * The liberty range's inclusive high end. Defaults to the board's empty value.
    */
-  boundaryUpper?: number | null;
+  boundaryUpper?: StateInteger;
 };
 
 /**
@@ -6317,9 +6319,9 @@ export type StateTransformTransfer = {
    */
   draw?: StateChannelRefNonNullable;
   /**
-   * How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token's whole tail (its count is 1).
+   * How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token's whole tail (its count is 1). Absent, one token moves. In an authored rule it may be a value the rule computes, read every firing and refused when the source holds fewer tokens.
    */
-  count?: number;
+  count?: StateInteger;
 };
 
 /**

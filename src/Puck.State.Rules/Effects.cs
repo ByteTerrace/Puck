@@ -399,7 +399,9 @@ public sealed class TransformStateEffect : RuleEffect {
     /// <param name="keyRef">The live key indirection the transform's one dynamic key resolves through.</param>
     /// <param name="fromRow">The live row a transfer's source resolves through.</param>
     /// <param name="toRow">The live row a transfer's destination resolves through.</param>
-    public TransformStateEffect(StateTransform transform, ArenaTransform arena, string describe, int[] reads, int[] writes, RuleWork cost, CompiledCellRef? keyRef = null, LiveRow? fromRow = null, LiveRow? toRow = null) : base(describe: describe) {
+    /// <param name="integers">The arguments the rule computes, each read every firing; empty when every argument is a
+    /// literal.</param>
+    public TransformStateEffect(StateTransform transform, ArenaTransform arena, string describe, int[] reads, int[] writes, RuleWork cost, CompiledCellRef? keyRef = null, LiveRow? fromRow = null, LiveRow? toRow = null, TransformIntegerRef[]? integers = null) : base(describe: describe) {
         ArgumentNullException.ThrowIfNull(argument: arena);
         ArgumentNullException.ThrowIfNull(argument: reads);
         ArgumentNullException.ThrowIfNull(argument: transform);
@@ -407,6 +409,7 @@ public sealed class TransformStateEffect : RuleEffect {
 
         Arena = arena;
         FromRow = fromRow;
+        Integers = (integers ?? []);
         KeyRef = keyRef;
         m_kernelCost = cost;
         ToRow = toRow;
@@ -419,6 +422,8 @@ public sealed class TransformStateEffect : RuleEffect {
     public ArenaTransform Arena { get; }
     /// <summary>Gets the live row a transfer's source resolves through, or <see langword="null"/>.</summary>
     public LiveRow? FromRow { get; }
+    /// <summary>Gets the arguments the rule computes, each read as a whole number every firing.</summary>
+    public TransformIntegerRef[] Integers { get; }
     /// <summary>Gets the live key indirection the transform's one dynamic key resolves through, or
     /// <see langword="null"/>.</summary>
     public CompiledCellRef? KeyRef { get; }
@@ -460,6 +465,9 @@ public sealed class TransformStateEffect : RuleEffect {
             into: into,
             reference: KeyRef
         );
+        foreach (var integer in Integers) {
+            CompiledCellRef.CollectReference(into: into, reference: integer.Reference);
+        }
     }
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {

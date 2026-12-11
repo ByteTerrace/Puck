@@ -252,22 +252,12 @@ template goGame(count, size = 19, komi = 7.5) {
     when goTable[$member] == 1 and goRequest[$member] != goApplied[$member]
     if legal and placing {
       goBoard[$member][point] = mark
-      if taken > 0 and mark == 1 {
+      if taken > 0 {
         transform clearEnclosed(
           row: goBoard[$member],
           from: goPoint[$member],
-          lower: 2,
-          upper: 2,
-          boundaryLower: 0,
-          boundaryUpper: 0
-        )
-      }
-      if taken > 0 and mark == 2 {
-        transform clearEnclosed(
-          row: goBoard[$member],
-          from: goPoint[$member],
-          lower: 1,
-          upper: 1,
+          lower: foe,
+          upper: foe,
           boundaryLower: 0,
           boundaryUpper: 0
         )

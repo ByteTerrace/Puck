@@ -85,6 +85,21 @@ public static class TransformWork {
     )
         ? BitmapIndex.RangeReads(lanes: cells, lower: lower, upper: upper, width: width, windowLower: windowLower)
         : cells);
+    /// <summary>Returns the most a board range read can cost for any range: the costliest range over the row's planes
+    /// (<see cref="BitmapIndex.MostRangeReads"/>), or a read of every cell when the row keeps no planes. A range the rule
+    /// computes while it runs is priced at this.</summary>
+    /// <param name="context">The compile context the row resolves against.</param>
+    /// <param name="rowOrdinal">The board row's catalog ordinal.</param>
+    /// <param name="cells">The board's cell count.</param>
+    /// <returns>The words read.</returns>
+    public static long MostBoardRangeRead(RuleCompileContext context, int rowOrdinal, int cells) => (TryPlaneWindow(
+        context: context,
+        lower: out _,
+        rowOrdinal: rowOrdinal,
+        width: out var width
+    )
+        ? BitmapIndex.MostRangeReads(lanes: cells, width: width)
+        : cells);
     /// <summary>Reads a board row's plane window from its declarations, as the arena keeps its planes.</summary>
     /// <param name="context">The compile context the row resolves against.</param>
     /// <param name="rowOrdinal">The board row's catalog ordinal.</param>
