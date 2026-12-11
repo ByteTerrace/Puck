@@ -393,8 +393,6 @@ public sealed class SdfMeshDresser : IDisposable {
         SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsReseated, m_reseated);
         SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsOwn, m_ownBound);
         SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRelookCarried, m_carried);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsRestrided, m_restrided);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressReplacementsAdopted, m_adopted);
         return frame;
     }
     // Reconciles every group the bake lists with the mesh it draws, its copies and the tier its mesh was baked at,

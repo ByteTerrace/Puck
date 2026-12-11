@@ -106,12 +106,6 @@ public sealed class SdfMeshHistory {
     /// summed over dresses: the work the dress's per-frame budget carried to later frames
     /// (<see cref="SdfMeshDresser.RelookRowsPerDress"/>).</summary>
     public static WorkKind DressRelookCarried { get; } = Registry.Declare(name: "sdf.instances.dress.relook-carried", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Counts the records of <see cref="DressRecordsRelooked"/> a change of look bound in one dress because it
-    /// changed how many rows each placement takes (a kept floor coming or going), which no dress can carry.</summary>
-    public static WorkKind DressRecordsRestrided { get; } = Registry.Declare(name: "sdf.instances.dress.records-restrided", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Counts the groups a dress set in the rows of the group they replace (a retier's replacement), so the
-    /// change of look a retier makes is carried rather than drawn from empty.</summary>
-    public static WorkKind DressReplacementsAdopted { get; } = Registry.Declare(name: "sdf.instances.dress.replacements-adopted", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows walked to refresh the staging owner's mesh claims.</summary>
     public static WorkKind StagingClaimRecords { get; } = Registry.Declare(name: "sdf.instances.staging.claim-records", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows submitted to the mesh placement planner.</summary>
