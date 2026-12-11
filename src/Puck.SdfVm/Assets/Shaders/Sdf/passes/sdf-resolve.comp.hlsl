@@ -179,17 +179,34 @@ groupshared uint2 sdfResolveTileColor[SdfResolveTileSamples];
 // A slot plus one for a sample with glass image data, with the high bit set for a shaded interface or medium.
 static const uint SdfResolveGlassCovered = 0x80000000u;
 groupshared uint sdfResolveTileGlass[SdfResolveTileSamples];
-groupshared float4 sdfResolveTilePlane[SdfResolveTileSamples];
-// A sample's identity, zero with no surface, and its ray distance's bits.
-groupshared uint2 sdfResolveTileSurface[SdfResolveTileSamples];
-groupshared float sdfResolveTileReactive[SdfResolveTileSamples];
 static int2 sdfResolveTileOrigin = int2(0, 0);
 static int2 sdfResolveTileSize = int2(SdfResolveTileEdge, SdfResolveTileEdge);
+// The core of the tile (sdfResolveTileCore): the samples whose surface the group reads, a rectangle from
+// sdfResolveCoreOrigin stored SdfResolveCoreEdge to a row. Along an axis it spans the 3x3 about the nearest samples of
+// eight output pixels, at most seven render samples apart since the render grid is no larger than the output, and
+// SdfResolveTileSlack's rounding may add one. Each sample keeps its identity, zero with no surface, and its ray distance's
+// bits; its tangent plane's normal as three half floats with its reactivity as the fourth; and the plane's distance term.
+// The group's occupancy is bounded by its shared memory, which the surface held for every tile entry would double.
+static const int SdfResolveCoreEdge = 11;
+static const uint SdfResolveCoreSamples = (uint)(SdfResolveCoreEdge * SdfResolveCoreEdge);
+groupshared uint2 sdfResolveCoreSurface[SdfResolveCoreSamples];
+groupshared uint2 sdfResolveCoreNormal[SdfResolveCoreSamples];
+groupshared float sdfResolveCorePlane[SdfResolveCoreSamples];
+static int2 sdfResolveCoreOrigin = int2(0, 0);
 // The survey words (frame/sdf-view-tiles.hlsli) of the 3x3 render tiles from sdfResolveSurveyOrigin, which hold every
 // sample of a tile at most SdfResolveTileEdge a side; zero for a tile past the grid, and every word zero on a frame whose
 // view does not survey.
 groupshared uint sdfResolveTileSurvey[9];
+// The glass slot plus one of each of the same 3x3 tiles that the glass tiles show (sdfGlassTileShownSlot), zero for any
+// other and in a dispatch that reads no glass.
+groupshared uint sdfResolveTileGlassSlot[9];
 static uint2 sdfResolveSurveyOrigin = uint2(0u, 0u);
+// The index in the 3x3 survey and glass tiles of the tile holding a render pixel the tile holds.
+uint sdfResolveTileOf(uint2 pixel) {
+    int2 tile = clamp((int2(pixel / SDF_VISIBILITY_GROUP_EDGE) - int2(sdfResolveSurveyOrigin)), int2(0, 0), int2(2, 2));
+
+    return (uint)((tile.y * 3) + tile.x);
+}
 
 // The render-grid position an output pixel's center falls on, the first sample's center at zero: where the spatial path
 // reconstructs, before the jitter.
@@ -226,17 +243,37 @@ int2 sdfResolveTileBounds(float center, float centerLast, float jitter, int reac
     }
     return int2(first, last);
 }
+// The range of render samples along one axis whose surface (identity, ray distance, tangent plane and reactivity) the
+// group reads, both ends included: the temporal path's 3x3 about each pixel's nearest sample, and the central four of the
+// spatial path's footprint at the unjittered position and, in a temporal view, the jittered one, which alone of the
+// spatial taps decide its nearest surface. Every other sample of the tile is read for its color and glass alone (the
+// spatial path's outer taps, the axis contrast's 5x5, the glass footprints). Arguments as sdfResolveTileBounds'.
+int2 sdfResolveTileCore(float center, float centerLast, float jitter, bool temporal, uint dims) {
+    float top = (float(dims) - 1.0);
+    float low = (center - SdfResolveTileSlack);
+    float high = (centerLast + SdfResolveTileSlack);
+    int first = (int)floor(clamp((low - 0.5), 0.0, top));
+    int last = ((int)floor(clamp((high - 0.5), 0.0, top)) + 1);
 
-// Reads one render sample from its own resources. Only a temporal dispatch reads a sample's reactivity and tangent
-// plane (sdfResolveTemporal), and only it binds a reactivity buffer: a spatial view's binding is the tables' small
-// filler, which a read at the render extent would run past, so a spatial load leaves both zero.
-SdfResolveSample sdfResolveSampleLoad(int2 position, uint2 render, bool temporal) {
-    uint2 pixel = sdfResolveClamp(position, render);
+    if (temporal) {
+        first = min(first, (int)floor(clamp(((low - 0.5) - jitter), 0.0, top)));
+        last = max(last, ((int)floor(clamp(((high - 0.5) - jitter), 0.0, top)) + 1));
+        first = min(first, ((int)floor(low - jitter) - 1));
+        last = max(last, ((int)floor(high - jitter) + 1));
+    }
+    return int2(first, last);
+}
+
+// Reads one render sample's surface from its own resources: its identity, ray distance and, in a temporal dispatch, its
+// reactivity and tangent plane (sdfResolveTemporal), which only it reads. Only a temporal dispatch binds a reactivity
+// buffer: a spatial view's binding is the tables' small filler, which a read at the render extent would run past, so a
+// spatial load leaves both zero. The color is the caller's, which every sample of the tile loads.
+SdfResolveSample sdfResolveSampleLoad(uint2 pixel, uint2 render, bool temporal) {
     uint record = sdfVisibilityRecord(pixel, 0u, render);
     SdfVisibility visibility = sdfLoadVisibility(record);
     SdfResolveSample sample;
 
-    sample.color = currentColor.Load(int3(pixel, 0));
+    sample.color = float4(0.0, 0.0, 0.0, 0.0);
     sample.reactive = (temporal ? reactivity[sdfReactivityIndex(pixel, 0u, render)] : 0.0);
     sample.hit = sdfVisibilityHit(visibility);
     sample.identity = (sample.hit ? visibility.identity : 0u);
@@ -284,41 +321,68 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
             survey = sdfViewsRateTiles[sdfViewsRateTileWord(0u, ((tile.y * tiles.x) + tile.x))];
         }
         sdfResolveTileSurvey[lane] = survey;
+    } else if (lane < 18u) {
+        // The glass tiles are the render tiles (SDF_GLASS_TILE_EDGE), so the same 3x3 holds every entry's: each is read
+        // once for the group, and an entry reads only its own filter word.
+        uint index = (lane - 9u);
+        uint2 tile = (sdfResolveSurveyOrigin + uint2((index % 3u), (index / 3u)));
+        uint2 tiles = ((render + (SDF_GLASS_TILE_EDGE - 1u)) / SDF_GLASS_TILE_EDGE);
+        uint held = 0u;
+        uint slot;
+
+        [branch] if (and(glassRead, all(tile < tiles))) {
+            held = (sdfGlassTileShownSlot(sdfGlassTiles, (tile * SDF_GLASS_TILE_EDGE), render, slot) ? (slot + 1u) : 0u);
+        }
+        sdfResolveTileGlassSlot[index] = held;
     }
+    GroupMemoryBarrierWithGroupSync();
+
+    // The core's rectangle (sdfResolveTileCore), within the tile, at most SdfResolveCoreEdge a side.
+    int2 coreX = sdfResolveTileCore(center.x, centerLast.x, jitter.x, temporal, render.x);
+    int2 coreY = sdfResolveTileCore(center.y, centerLast.y, jitter.y, temporal, render.y);
+    int2 coreSize = min((int2((coreX.y - coreX.x), (coreY.y - coreY.x)) + 1), int2(SdfResolveCoreEdge, SdfResolveCoreEdge));
+
+    sdfResolveCoreOrigin = int2(coreX.x, coreY.x);
 
     // Every entry of the tile is written on every pass of a fixed-count loop, the rectangle's from its samples and the rest
     // as zero, which no read reaches (sdfResolveTileEntry): the rectangle saves the loads, not the stores. A loop whose
     // count was the rectangle's area, indexed by a division by its width, crawled on NVIDIA's Turing at -O3
-    // (docs/upstream/nvidia-turing-resolve-fill.md).
+    // (docs/upstream/nvidia-turing-resolve-fill.md). The core is filled alike by a loop of its own.
     [loop] for (uint entry = lane; entry < SdfResolveTileSamples; entry += 64u) {
         int2 local = int2((int)(entry % (uint)SdfResolveTileEdge), (int)(entry / (uint)SdfResolveTileEdge));
         uint2 color = uint2(0u, 0u);
-        uint2 surface = uint2(0u, 0u);
-        float4 plane = float4(0.0, 0.0, 0.0, 0.0);
-        float reactive = 0.0;
         uint glass = 0u;
 
         if (all(local < sdfResolveTileSize)) {
-            int2 at = (sdfResolveTileOrigin + local);
-            SdfResolveSample sample = sdfResolveSampleLoad(at, render, temporal);
-            uint2 pixel = sdfResolveClamp(at, render);
-            uint slot;
+            uint2 pixel = sdfResolveClamp((sdfResolveTileOrigin + local), render);
+            uint held = (glassRead ? sdfResolveTileGlassSlot[sdfResolveTileOf(pixel)] : 0u);
 
-            color = puckPackHalf4(sample.color);
-            surface = uint2(sample.identity, asuint(sample.t));
-            plane = sample.plane;
-            reactive = sample.reactive;
-            if (glassRead && sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
-                uint filter = sdfGlassImage[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))];
+            color = puckPackHalf4(currentColor.Load(int3(pixel, 0)));
+            if (held != 0u) {
+                uint filter = sdfGlassImage[sdfGlassImageFilterWord((held - 1u), sdfGlassTilePlace(pixel))];
 
-                glass = ((slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u));
+                glass = (held | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u));
             }
         }
         sdfResolveTileColor[entry] = color;
-        sdfResolveTileSurface[entry] = surface;
-        sdfResolveTilePlane[entry] = plane;
-        sdfResolveTileReactive[entry] = reactive;
         sdfResolveTileGlass[entry] = glass;
+    }
+    [loop] for (uint entry = lane; entry < SdfResolveCoreSamples; entry += 64u) {
+        int2 local = int2((int)(entry % (uint)SdfResolveCoreEdge), (int)(entry / (uint)SdfResolveCoreEdge));
+        uint2 surface = uint2(0u, 0u);
+        uint2 normal = uint2(0u, 0u);
+        float plane = 0.0;
+
+        if (all(local < coreSize)) {
+            SdfResolveSample sample = sdfResolveSampleLoad(sdfResolveClamp((sdfResolveCoreOrigin + local), render), render, temporal);
+
+            surface = uint2(sample.identity, asuint(sample.t));
+            normal = puckPackHalf4(float4(sample.plane.xyz, sample.reactive));
+            plane = sample.plane.w;
+        }
+        sdfResolveCoreSurface[entry] = surface;
+        sdfResolveCoreNormal[entry] = normal;
+        sdfResolveCorePlane[entry] = plane;
     }
     GroupMemoryBarrierWithGroupSync();
 }
@@ -336,8 +400,7 @@ uint sdfResolveTileEntry(int2 position) {
 // (SdfWorldPasses' cadence bumps the sample revision otherwise), so then no draw has moved and sdfPreviousPoint finds
 // every hit unmoved.
 bool sdfResolveSampleUnmoved(int2 position, uint2 render) {
-    int2 tile = clamp((int2(sdfResolveClamp(position, render) / SDF_VISIBILITY_GROUP_EDGE) - int2(sdfResolveSurveyOrigin)), int2(0, 0), int2(2, 2));
-    uint survey = sdfResolveTileSurvey[(tile.y * 3) + tile.x];
+    uint survey = sdfResolveTileSurvey[sdfResolveTileOf(sdfResolveClamp(position, render))];
 
     return ((survey & (SdfViewsRateSurface | SdfViewsRateUnmoved)) == (SdfViewsRateSurface | SdfViewsRateUnmoved));
 }
@@ -346,18 +409,29 @@ bool sdfResolveSampleUnmoved(int2 position, uint2 render) {
 float4 sdfResolveTileColorAt(int2 position) {
     return puckUnpackHalf4(sdfResolveTileColor[sdfResolveTileEntry(position)]);
 }
-// One render sample at a render-grid position, from the group's tile.
+// The core entry of a render-grid position the core holds; the clamp keeps an index in the core whatever a caller passes.
+uint sdfResolveCoreEntry(int2 position) {
+    int2 local = clamp((position - sdfResolveCoreOrigin), int2(0, 0), int2((SdfResolveCoreEdge - 1), (SdfResolveCoreEdge - 1)));
+
+    return (uint)((local.y * SdfResolveCoreEdge) + local.x);
+}
+// The surface identity of the render sample at a position the core holds: zero for a sample with no surface.
+uint sdfResolveIdentityAt(int2 position) {
+    return sdfResolveCoreSurface[sdfResolveCoreEntry(position)].x;
+}
+// One render sample at a render-grid position the core holds, from the group's tile.
 SdfResolveSample sdfResolveSampleAt(int2 position) {
-    uint entry = sdfResolveTileEntry(position);
-    uint2 surface = sdfResolveTileSurface[entry];
+    uint entry = sdfResolveCoreEntry(position);
+    uint2 surface = sdfResolveCoreSurface[entry];
+    float4 normal = puckUnpackHalf4(sdfResolveCoreNormal[entry]);
     SdfResolveSample sample;
 
     sample.color = sdfResolveTileColorAt(position);
-    sample.reactive = sdfResolveTileReactive[entry];
+    sample.reactive = normal.w;
     sample.identity = surface.x;
     sample.t = asfloat(surface.y);
     sample.hit = (surface.x != 0u);
-    sample.plane = sdfResolveTilePlane[entry];
+    sample.plane = float4(normal.xyz, sdfResolveCorePlane[entry]);
     return sample;
 }
 // The share of a smooth mark's tolerance a pixel the history marked smooth may pass and stay marked: a band between
@@ -371,28 +445,34 @@ static const float SdfResolveSmoothHold = 1.5;
 // tile (one sample a 2x2 cell, sdf-pixel-entry.hlsli) reads as its full-rate shading does, so the marks the views filter
 // decides by (sdf-views-rate.hlsli) do not move when the rate they decide does; a forward difference would read the cell's
 // zero inside it and two pixels' change across it. A pixel whose history carried both bits (`historyRate`) keeps them
-// within SdfResolveSmoothHold of the tolerance. The contrast's taps are read only for a pixel whose box passes.
-uint sdfResolveSmoothRate(int2 nearest, float3 boxMin, float3 boxMax, uint historyRate) {
+// within SdfResolveSmoothHold of the tolerance. sdfResolveSmoothTolerance gives the tolerance, or a negative one where the
+// box fails it, and the contrast's taps are read only for a pixel whose box passes: the box is decided once the history
+// is reached, so the pixel carries one value rather than its box to the end.
+float sdfResolveSmoothTolerance(float3 boxMin, float3 boxMax, uint historyRate) {
     float tolerance = (max(0.001, (0.06 * boxMax.x)) * ((historyRate == 3u) ? SdfResolveSmoothHold : 1.0));
 
-    if (!all((boxMax - boxMin) <= tolerance)) {
+    return (all((boxMax - boxMin) <= tolerance) ? tolerance : -1.0);
+}
+uint sdfResolveSmoothRate(int2 nearest, float tolerance) {
+    if (tolerance < 0.0) {
         return 0u;
     }
 
-    // The 5x5's lumas less its corners, each tile entry read once: the x differences read rows -1 to 1 from column -2
-    // to 2, the y differences the transpose.
-    float luma[25];
+    // The x differences read rows -1 to 1 from column -2 to 2, the y differences the transpose, a line of five at a time:
+    // the 5x5 held whole would set the kernel's register count.
     float2 contrast = float2(0.0, 0.0);
 
-    [unroll] for (int y = -2; y <= 2; y++) {
-        [unroll] for (int x = -2; x <= 2; x++) {
-            luma[((y + 2) * 5) + (x + 2)] = (((abs(x) < 2) || (abs(y) < 2)) ? sdfToYCoCg(sdfResolveTileColorAt(nearest + int2(x, y)).rgb).x : 0.0);
+    [loop] for (int a = -1; a <= 1; a++) {
+        float row[5];
+        float column[5];
+
+        [unroll] for (int b = -2; b <= 2; b++) {
+            row[b + 2] = sdfToYCoCg(sdfResolveTileColorAt(nearest + int2(b, a)).rgb).x;
+            column[b + 2] = sdfToYCoCg(sdfResolveTileColorAt(nearest + int2(a, b)).rgb).x;
         }
-    }
-    [unroll] for (int a = -1; a <= 1; a++) {
-        [unroll] for (int b = -1; b <= 1; b++) {
-            contrast.x = max(contrast.x, abs(luma[((a + 2) * 5) + (b + 3)] - luma[((a + 2) * 5) + (b + 1)]));
-            contrast.y = max(contrast.y, abs(luma[((b + 3) * 5) + (a + 2)] - luma[((b + 1) * 5) + (a + 2)]));
+        [unroll] for (int c = -1; c <= 1; c++) {
+            contrast.x = max(contrast.x, abs(row[c + 3] - row[c + 1]));
+            contrast.y = max(contrast.y, abs(column[c + 3] - column[c + 1]));
         }
     }
     // Half the central difference within half the tolerance.
@@ -417,24 +497,12 @@ float sdfResolveReceiverDistance(SdfResolveSample sample, float3 receiverDirecti
     return ((isfinite(t) && (t > 0.0) && (t <= passGroup.farDistance)) ? t : sample.t);
 }
 // The history color at a continuous output position, the first texel's center at zero, each texel clamped to the image:
-// Catmull-Rom over the sixteen nearest texels.
+// Catmull-Rom over the sixteen nearest texels, read as nine bilinear taps (puckCatmullRomBilinear).
 float4 sdfHistoryAt(float2 position, uint2 dims) {
-    float2 origin = floor(position);
-    float2 f = (position - origin);
-    float4 wx = puckCatmullRomWeights(f.x);
-    float4 wy = puckCatmullRomWeights(f.y);
-    int2 corner = (int2(origin) - 1);
-    float4 color = float4(0.0, 0.0, 0.0, 0.0);
+    uint2 size;
 
-    [unroll] for (int y = 0; y < 4; y++) {
-        float4 rowColor = float4(0.0, 0.0, 0.0, 0.0);
-
-        [unroll] for (int x = 0; x < 4; x++) {
-            rowColor += (wx[x] * historyColor.Load(int3(sdfResolveClamp((corner + int2(x, y)), dims), 0)));
-        }
-        color += (wy[y] * rowColor);
-    }
-    return color;
+    historyColor.GetDimensions(size.x, size.y);
+    return puckCatmullRomBilinear(historyColor, samplers[SDF_FILTER_LINEAR], position, dims, float2(size));
 }
 // The output pixel's unjittered ray, as the composite's sdfSkyPassDirection takes it: the ray each tap's receiver plane is
 // measured along, and an exact copy's transport.
@@ -475,16 +543,20 @@ void sdfResolveSpatial(uint2 pixel, float2 position, bool exact, bool glass, flo
         if (puckReconstructionReads(footprint, tap)) {
             int2 at = (footprint.origin + puckReconstructionTapOffset(tap));
             uint entry = sdfResolveTileEntry(at);
-            uint2 surface = sdfResolveTileSurface[entry];
             uint2 cell = uint2((tap & 3u), (tap >> 2u));
             uint slot = (glass ? (sdfResolveTileGlass[entry] & ~SdfResolveGlassCovered) : 0u);
 
             // The whole grid is current, so the tap's color is its clamped sample's (puckReconstructionTapWithin).
             tapColor = ((slot > 0u) ? sdfGlassImageColor(sdfGlassImage, (slot - 1u), sdfResolveClamp(at, render)) : puckUnpackHalf4(sdfResolveTileColor[entry]));
-            if (all(cell >= 1u) && all(cell <= 2u) && (surface.x != 0u) && (asfloat(surface.y) < nearest)) {
-                nearest = asfloat(surface.y);
-                nearestAt = at;
-                seen = true;
+            // The central four lie in the core (sdfResolveTileCore).
+            if (all(cell >= 1u) && all(cell <= 2u)) {
+                uint2 surface = sdfResolveCoreSurface[sdfResolveCoreEntry(at)];
+
+                if ((surface.x != 0u) && (asfloat(surface.y) < nearest)) {
+                    nearest = asfloat(surface.y);
+                    nearestAt = at;
+                    seen = true;
+                }
             }
         }
         puckReconstructionAdd(footprint, tap, tapColor, colors);
@@ -541,8 +613,13 @@ struct SdfResolveTemporalResult {
     uint identity;
     float distance;
     uint generation;
-    uint rate;
     uint phases;
+    // Whether the pixel may mark smooth directions (its rate bits, sdfResolveSmoothRate), the box's tolerance and the
+    // nearest sample the contrast is read about. The caller reads the contrast last, once its picture is written, since
+    // its taps held beside the rest of the pixel would set the kernel's register count.
+    bool smooth;
+    float smoothTolerance;
+    int2 smoothNearest;
     // Whether the history this pixel writes may be read: its mean is finite.
     bool reusable;
     // Whether the pixel's footprint stands still with a valid, unreactive sample this frame, the condition a stationary
@@ -574,6 +651,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     bool hit = false;
     float hitT = 0.0;
     uint hitRecord = 0u;
+    uint hitIdentity = 0u;
     int2 hitAt = int2(0, 0);
     uint2 hitPixel = uint2(0u, 0u);
     // Each 3x3 tap's identity (0 on a miss) and tangent-plane distance along the output ray, and the tap nearest the
@@ -588,55 +666,55 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         all(currentRows[1] == passGroup.previousView[1]) && all(currentRows[2] == passGroup.previousView[2]) &&
         all(currentRows[3].xyz == passGroup.previousView[3].xyz) &&
         all(currentRows[4].xy == passGroup.previousView[4].xy) && all(currentRows[5].xyz == passGroup.previousView[5].xyz));
-    uint identities[9];
-    float distances[9];
-    float nearestWeight = -1.0;
-    uint centerIdentity = 0u;
-    float centerT = 0.0;
+    // The taps are read twice from the tile, their surfaces before the history is reached and their colors after it, so
+    // neither the taps' receivers nor the colors' sums are held across the history's reads.
+    uint firstIdentity = sdfResolveIdentityAt(nearest - 1);
+    bool oneReceiver = true;
+    // A tap's weight is the Gaussian of its squared distance from the center, the product of each axis's, so each axis's
+    // three are evaluated once; and the tap nearest the center is the one nearest along each axis, the first in tap order
+    // on a tie. A tap's position is its clamped sample's.
+    float3 weightsX = float3(0.0, 0.0, 0.0);
+    float3 weightsY = float3(0.0, 0.0, 0.0);
+    int2 closest = int2(-1, -1);
+    float2 closestSquare = float2(3.402823e+38, 3.402823e+38);
 
-    result.reactive = 0.0;
-    [unroll] for (int dy = -1; dy <= 1; dy++) {
-        [unroll] for (int dx = -1; dx <= 1; dx++) {
-            int2 position = (nearest + int2(dx, dy));
-            uint2 pixel = sdfResolveClamp(position, render);
-            uint tap = ((uint)((dy + 1) * 3) + (uint)(dx + 1));
-            SdfResolveSample sample = sdfResolveSampleAt(position);
-            float4 color = sample.color;
-            float2 offset = (((float2(pixel) + 0.5 + jitter) - center) * scale);
-            float weight = exp(-SdfResolveFilterFalloff * dot(offset, offset));
-            float3 ycocg = sdfToYCoCg(color.rgb);
+    [unroll] for (int d = -1; d <= 1; d++) {
+        float2 offset = ((((float2(sdfResolveClamp((nearest + int2(d, d)), render)) + 0.5) + jitter) - center) * scale);
+        float2 square = (offset * offset);
+        float2 weight = exp(-SdfResolveFilterFalloff * square);
 
-            footprintStill = (footprintStill && (sample.reactive <= 0.0));
-            identities[tap] = sample.identity;
-            distances[tap] = (sample.hit ? sdfResolveReceiverDistance(sample, airDirection) : 0.0);
-            if (weight > nearestWeight) {
-                nearestWeight = weight;
-                result.reactive = saturate(sample.reactive);
-                centerIdentity = identities[tap];
-                centerT = distances[tap];
-            }
-            if (sample.hit && (!hit || (sample.t < hitT))) {
+        weightsX = ((d < 0) ? float3(weight.x, weightsX.yz) : ((d == 0) ? float3(weightsX.x, weight.x, weightsX.z) : float3(weightsX.xy, weight.x)));
+        weightsY = ((d < 0) ? float3(weight.y, weightsY.yz) : ((d == 0) ? float3(weightsY.x, weight.y, weightsY.z) : float3(weightsY.xy, weight.y)));
+        closest = int2(((square.x < closestSquare.x) ? d : closest.x), ((square.y < closestSquare.y) ? d : closest.y));
+        closestSquare = min(closestSquare, square);
+    }
+    [unroll] for (int sy = -1; sy <= 1; sy++) {
+        [unroll] for (int sx = -1; sx <= 1; sx++) {
+            int2 position = (nearest + int2(sx, sy));
+            uint entry = sdfResolveCoreEntry(position);
+            uint2 surface = sdfResolveCoreSurface[entry];
+            float tapReactive = f16tof32(sdfResolveCoreNormal[entry].y >> 16u);
+            float t = asfloat(surface.y);
+
+            footprintStill = (footprintStill && (tapReactive <= 0.0));
+            oneReceiver = (oneReceiver && (surface.x == firstIdentity));
+            if ((surface.x != 0u) && (!hit || (t < hitT))) {
                 hit = true;
-                hitT = sample.t;
-                hitRecord = sdfVisibilityRecord(pixel, 0u, render);
+                hitT = t;
+                hitIdentity = surface.x;
                 hitAt = position;
-                hitPixel = pixel;
             }
-            sum += (weight * color);
-            weightSum += weight;
-            // The moving blend's sums, each tap also weighed by its brightness on the display (sdfResolveBrightnessWeight).
-            float toned = (weight * sdfResolveBrightnessWeight(ycocg.x));
-
-            tonedSum += (toned * color);
-            tonedWeightSum += toned;
-            boxMin = min(boxMin, ycocg);
-            boxMax = max(boxMax, ycocg);
-            momentOne += ycocg;
-            momentTwo += (ycocg * ycocg);
-            coverageMin = min(coverageMin, color.a);
-            coverageMax = max(coverageMax, color.a);
         }
     }
+
+    // The tap nearest the center supplies the pixel's own reactivity and the receiver the history keeps.
+    SdfResolveSample centerSample = sdfResolveSampleAt(nearest + closest);
+    uint centerIdentity = centerSample.identity;
+    float centerT = (centerSample.hit ? sdfResolveReceiverDistance(centerSample, airDirection) : 0.0);
+
+    hitPixel = sdfResolveClamp(hitAt, render);
+    hitRecord = sdfVisibilityRecord(hitPixel, 0u, render);
+    result.reactive = saturate(centerSample.reactive);
 
     float reactive = result.reactive;
 
@@ -657,6 +735,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     float receiverT = 0.0;
     // How far, in output pixels, the history moved to reach the pixel.
     float travel = 1.0e9;
+    // The identity the reached history names, and its draw's generation this frame (sdfHistoryIdentityGeneration), which
+    // the receiver the pixel keeps usually shares.
+    uint historyIdentity = 0u;
+    uint historyIdentityGeneration = 0u;
 
     if ((passGroup.historyFrames != 0u) && (passGroup.previousView[0].w != 0.0)) {
         bool moved = false;
@@ -669,9 +751,16 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             float3 direction = cameraRayDirection(view, ((float2(hitPixel) + 0.5) / float2(render)));
             float3 surfacePoint = (view.position.xyz + (direction * hitT));
             float3 previousPoint = surfacePoint;
-            // A sample its tile's survey shows on an unmoved draw stands where it stood, as reading its draw would find.
+            // A sample its tile's survey shows on an unmoved draw stands where it stood, as reading its draw would find. The
+            // tile holds the record's identity and distance, which are all sdfPreviousPoint reads of its visibility.
+            SdfVisibility hitVisibility;
+
+            hitVisibility.t = hitT;
+            hitVisibility.identity = hitIdentity;
+            hitVisibility.material = 0;
+
             bool carried = (sdfResolveSampleUnmoved(hitAt, render) ||
-                sdfPreviousPoint(hitRecord, sdfLoadVisibility(hitRecord), surfacePoint, previousPoint));
+                sdfPreviousPoint(hitRecord, hitVisibility, surfacePoint, previousPoint));
 
             if (carried) {
                 float3 relative = (previousPoint - passGroup.previousView[0].xyz);
@@ -698,15 +787,18 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
 
                 historyPixel = ((texel.y * extent.x) + texel.x);
 
-                uint historyIdentity = historySurface[sdfHistoryWord(historyPixel, SdfHistoryIdentityWord, extent)];
+                historyIdentity = historySurface[sdfHistoryWord(historyPixel, SdfHistoryIdentityWord, extent)];
                 uint historyReceiver = historySurface[sdfHistoryWord(historyPixel, SdfHistoryReceiverWord, extent)];
                 float historyT = sdfHistoryDistanceOf(historyReceiver);
                 // A receiver-plane distance in the preceding view, shifted by the camera's move along the nearest hit.
                 float shift = (hit ? (previousT - hitT) : 0.0);
                 // History written for a draw that has since vanished or whose slot a new draw took is never accepted.
                 uint historyGeneration = sdfHistoryGenerationOf(historyReceiver);
+
+                historyIdentityGeneration = sdfHistoryIdentityGeneration(historyIdentity);
+
                 bool historyAlive = ((historyIdentity == 0u) ||
-                    ((historyGeneration != 0u) && (sdfHistoryIdentityGeneration(historyIdentity) == historyGeneration)));
+                    ((historyGeneration != 0u) && (historyIdentityGeneration == historyGeneration)));
 
                 historyWeightGathered = sdfHistoryWeightOf(historyReceiver);
                 historyRate = sdfHistoryRateOf(historyReceiver);
@@ -714,14 +806,19 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 historyTrailed = sdfHistoryTrailOf(historyReceiver);
                 historyTrailShare = sdfHistoryTrailShareOf(historyReceiver);
                 [branch] if (historyAlive) {
-                    [unroll] for (uint tap = 0u; tap < 9u; tap++) {
-                        bool matches = ((identities[tap] == 0u)
+                    // Each tap's identity (0 on a miss) and tangent-plane distance along the output ray. Validating against
+                    // every tap keeps an edge's history whichever side of it the jitter puts the nearest-depth tap on; the
+                    // clip below still bounds what the history contributes.
+                    [loop] for (uint tap = 0u; tap < 9u; tap++) {
+                        SdfResolveSample sample = sdfResolveSampleAt(nearest + int2(((int)(tap % 3u) - 1), ((int)(tap / 3u) - 1)));
+                        float distance = (sample.hit ? sdfResolveReceiverDistance(sample, airDirection) : 0.0);
+                        bool matches = ((sample.identity == 0u)
                             ? (historyIdentity == 0u)
-                            : sdfHistoryReceiverMatches(identities[tap], historyIdentity, (distances[tap] + shift), historyT));
+                            : sdfHistoryReceiverMatches(sample.identity, historyIdentity, (distance + shift), historyT));
 
-                        if (matches && (!result.accepted || (abs((distances[tap] + shift) - historyT) < abs((receiverT + shift) - historyT)))) {
-                            receiverIdentity = identities[tap];
-                            receiverT = distances[tap];
+                        if (matches && (!result.accepted || (abs((distance + shift) - historyT) < abs((receiverT + shift) - historyT)))) {
+                            receiverIdentity = sample.identity;
+                            receiverT = distance;
                         }
                         result.accepted = (result.accepted || matches);
                     }
@@ -729,6 +826,31 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             }
         }
     }
+
+    // The taps' colors: their weighted mean, the same weighted by each tap's brightness, and their YCoCg box, moments and
+    // coverage range.
+    [unroll] for (int dy = -1; dy <= 1; dy++) {
+        [unroll] for (int dx = -1; dx <= 1; dx++) {
+            float4 color = sdfResolveTileColorAt(nearest + int2(dx, dy));
+            float weight = (((dx < 0) ? weightsX.x : ((dx == 0) ? weightsX.y : weightsX.z)) * ((dy < 0) ? weightsY.x : ((dy == 0) ? weightsY.y : weightsY.z)));
+            float3 ycocg = sdfToYCoCg(color.rgb);
+
+            sum += (weight * color);
+            weightSum += weight;
+            // The moving blend's sums, each tap also weighed by its brightness on the display (sdfResolveBrightnessWeight).
+            float toned = (weight * sdfResolveBrightnessWeight(ycocg.x));
+
+            tonedSum += (toned * color);
+            tonedWeightSum += toned;
+            boxMin = min(boxMin, ycocg);
+            boxMax = max(boxMax, ycocg);
+            momentOne += ycocg;
+            momentTwo += (ycocg * ycocg);
+            coverageMin = min(coverageMin, color.a);
+            coverageMax = max(coverageMax, color.a);
+        }
+    }
+    float smoothTolerance = sdfResolveSmoothTolerance(boxMin, boxMax, historyRate);
 
     // The trail (passGroup.historyTrail, SdfViewTrail), in a view that keeps one: a pixel whose history the receiver check
     // rejects (a surface the view's clip or a moved body uncovered) keeps x of the colour that stood there rather than
@@ -773,7 +895,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         footprintStill = sdfHistoryReceiverStill(historySurface[sdfHistoryWord(pixelIndex, SdfHistoryIdentityWord, extent)]);
         [loop] for (uint tap = 0u; tap < 9u; tap++) {
             int2 position = (nearest + int2(((int)(tap % 3u) - 1), ((int)(tap / 3u) - 1)));
-            uint identity = sdfResolveTileSurface[sdfResolveTileEntry(position)].x;
+            uint identity = sdfResolveIdentityAt(position);
             SdfMeshHit tapHit;
 
             if ((identity != 0u) && !sdfResolveSampleUnmoved(position, render)) {
@@ -952,21 +1074,14 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     }
     result.identity = centerIdentity;
     result.distance = centerT;
-    result.generation = sdfHistoryIdentityGeneration(centerIdentity);
+    result.generation = ((reached && (centerIdentity == historyIdentity)) ? historyIdentityGeneration : sdfHistoryIdentityGeneration(centerIdentity));
     // Use the same neighborhood and motion acceptance that reconstructed this pixel. A moving receiver needs accumulated
     // weight; a stationary one must have completed its jitter window.
-    result.rate = 0u;
-    if ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
-        (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0)))) {
-        bool sameReceiver = true;
-
-        [unroll] for (uint tap = 0u; tap < 9u; tap++) {
-            sameReceiver = (sameReceiver && (identities[tap] == centerIdentity));
-        }
-        if (sameReceiver) {
-            result.rate = sdfResolveSmoothRate(nearest, boxMin, boxMax, historyRate);
-        }
-    }
+    result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
+        (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0))) &&
+        oneReceiver && (firstIdentity == centerIdentity) && (smoothTolerance >= 0.0));
+    result.smoothTolerance = smoothTolerance;
+    result.smoothNearest = nearest;
     return result;
 }
 
@@ -1208,6 +1323,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         history.aired = false;
         history.stationary = false;
         history.trail = false;
+        history.smooth = false;
+        history.smoothTolerance = -1.0;
+        history.smoothNearest = int2(0, 0);
         if (temporal) {
             history = sdfResolveTemporal(id, extent, render, jitter, airDirection);
         }
@@ -1256,10 +1374,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             historyColorRW[id.xy] = (shows ? clamp(resolved, -65504.0, 65504.0) : float4(0.0, 0.0, 0.0, 0.0));
             if (temporal) {
                 historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryIdentityWord, extent)] = history.identity;
-                historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryReceiverWord, extent)] =
-                    sdfHistoryPackReceiver(history.distance, (reusable ? history.total : 0.0), history.generation, history.rate, (reusable && history.trail));
                 historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] = (reusable ? history.phases : 0u);
             }
+            // The receiver word follows the picture (below), with the smooth marks read last.
+            history.reusable = reusable;
         }
         if (glassOutput) {
             float2 at = (position - (unjittered ? float2(0.0, 0.0) : jitter));
@@ -1295,6 +1413,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
 
         // The transport follows the colour shown, from the same current footprint when it contains glass.
         transportRW[pixelIndex] = (copied ? copyWord : (shows ? sdfPackTransport(resolved.a * air) : uint2(0u, 0u)));
+        if (and(keeps, temporal)) {
+            uint rate = (history.smooth ? sdfResolveSmoothRate(history.smoothNearest, history.smoothTolerance) : 0u);
+
+            historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryReceiverWord, extent)] = sdfHistoryPackReceiver(history.distance,
+                (history.reusable ? history.total : 0.0), history.generation, rate, (history.reusable && history.trail));
+        }
         sdfWorkTexels = 1u;
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);

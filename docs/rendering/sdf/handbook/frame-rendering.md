@@ -177,6 +177,11 @@ cascade holding the point: a blocker search sizes the penumbra from the light's
 penumbra slope and the gap to the blockers, and a filter of that width answers,
 each tap against the receiver's own plane from the hit triangle's normal
 ([soft shadows](lighting-and-shading.md#soft-shadows-cascades-and-a-penumbra-filter)).
+Each 16×16 group stores all of a record but its lighting first, then answers
+the occlusion and each shadow as jobs at the quality's rates: a representative
+hit a cell answers for the cell, a pixel whose cell's representative does not
+lie on its surface answers alone, and the jobs run compacted onto the group's
+lanes a kind to a wave ([ambient occlusion and shadows](../reference/shading-ao-shadows.md)).
 The occlusion and each shadow are one tap pattern's estimate per pixel: each
 pixel turns and spaces its taps (the occlusion's spiral, the shadow's blocker
 search and filter disks) by its cell of a 4×4 ordered-dither tile
@@ -621,7 +626,9 @@ but a disc.
   the base's alpha marking the texels it evaluated. A pixel covered with all its
   neighbours evaluates no field runs, and each layer evaluated counts one
   `gpu.sky.evaluations` in its own detail row. A reduced view's sky therefore
-  costs its render grid's uncovered pixels, not its output's.
+  costs its render grid's uncovered pixels, not its output's. A group of texels
+  reads the coverage of each render pixel under it and its border once, rather
+  than once for each texel whose border reaches it.
 - The `composite` pass (`passes/sdf-composite.comp.hlsl`) writes the view's
   color. It adds each [atmosphere](#the-atmosphere) kind's glow, its in-scatter
   colour scaled by the surface transport's weight for it, reading the sky the
@@ -638,7 +645,13 @@ but a disc.
   coverage, so a silhouette blends toward the full sky at its pixel. The bounded
   media integrate last, over each share of the pixel separately: the surface
   share up to the surface transport's distance, and the sky share up to the far
-  distance.
+  distance. Each group of 8×8 pixels first keeps only the volumes whose bounding
+  sphere meets the cone of its rays within the farthest span any of its pixels
+  composites over (`sdfVolumeTileCull`), so a medium behind every surface the
+  group shows costs it nothing; a pixel tests each kept volume's sphere before its
+  box, and a wave integrates each volume its lanes chose in turn, reading the
+  volume's record once for the wave rather than holding it in every lane's
+  registers.
 - The composite's recorder first dispatches the particle kernel
   (`passes/sdf-particles.comp.hlsl`) while the frame carries a live emitter
   (`render.particles`, `SdfParticleEmitter`). A particle is generated, never
@@ -1145,8 +1158,8 @@ and whether that pixel's draw has not moved, its material is no screen and can
 show no narrow specular lobe (by its glossiest point, the least roughness its
 row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
 onto the receiver the
-preceding resolve marked smooth along both axes. The filter's first lane
-qualifies a tile whose own survey holds both and whose eight neighbours each
+preceding resolve marked smooth along both axes. The filter's lanes qualify a
+tile, reading the nine tiles' surveys and anchors together, whose own survey holds both and whose eight neighbours each
 show one surface continuing it, which keeps every edge out of the edge search's
 reach. A qualified tile goes to its bin's quarter twin
 (`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
@@ -1284,6 +1297,19 @@ Non-finite history colors are rejected before clipping. History writes stay
 within the half-float range; a picture that is not finite shows nothing and
 stores zero weight, so a bright transient cannot contaminate later history after
 its source recovers.
+
+The resolve reads the render grid once for each group of 8×8 output pixels, into
+group memory: every sample's colour over the rectangle any of its footprints reads
+(the spatial path's 4×4 and the smooth marks' 5×5 included), and each sample's
+surface (identity, ray distance, tangent plane and reactivity) only over the core
+its 3×3 footprints read (`sdfResolveTileCore`). The rate survey and the glass
+tiles are read once for each render tile the group touches. A pixel then reads its
+taps twice from group memory, their surfaces before it reaches its history and
+their colours after, and reads the contrast for its smooth marks last, once its
+picture is written, so no step holds what another needs: the kernel's register
+count, which bounds how many groups a compute unit holds, is its largest step's,
+not their sum. A moving pixel's history is read as Catmull-Rom through nine
+bilinear taps (`puckCatmullRomBilinear`).
 
 A stationary, nonreactive receiver also keeps one sample for each jitter phase:
 the phase's color over its coverage in a word of the window and its coverage in

@@ -30,6 +30,35 @@ float4 puckCubicBSplineWeights(float t) {
 
     return (float4((g * g * g), (((3.0 * t3) - (6.0 * t2)) + 4.0), ((((-3.0 * t3) + (3.0 * t2)) + (3.0 * t)) + 1.0), t3) / 6.0);
 }
+// Catmull-Rom over the sixteen texels nearest a continuous position in texel units, the first texel's center at zero,
+// each texel clamped to [0, dims): nine bilinear reads where sixteen loads would be. Each axis reads its middle pair as
+// one tap at the ratio of their weights, whose sum is at least one since the outer two are never positive, and clamping
+// the tap's coordinate to the texel centers reads what clamping each texel does. `linearClamp` filters linearly;
+// `imageSize` is the whole image's size, of which [0, dims) is read. The filter's subtexel precision (eight bits on
+// current hardware) is the only departure from the sixteen-load sum.
+float4 puckCatmullRomBilinear(Texture2D<float4> image, SamplerState linearClamp, float2 position, uint2 dims, float2 imageSize) {
+    float2 origin = floor(position);
+    float2 f = (position - origin);
+    float4 wx = puckCatmullRomWeights(f.x);
+    float4 wy = puckCatmullRomWeights(f.y);
+    float2 middle = float2((wx.y + wx.z), (wy.y + wy.z));
+    float2 top = (float2(dims) - 1.0);
+    float3 xs = ((clamp(float3((origin.x - 1.0), (origin.x + (wx.z / middle.x)), (origin.x + 2.0)), 0.0, top.x) + 0.5) / imageSize.x);
+    float3 ys = ((clamp(float3((origin.y - 1.0), (origin.y + (wy.z / middle.y)), (origin.y + 2.0)), 0.0, top.y) + 0.5) / imageSize.y);
+    float3 cx = float3(wx.x, middle.x, wx.w);
+    float3 cy = float3(wy.x, middle.y, wy.w);
+    float4 color = float4(0.0, 0.0, 0.0, 0.0);
+
+    [unroll] for (uint y = 0u; y < 3u; y++) {
+        float4 row = float4(0.0, 0.0, 0.0, 0.0);
+
+        [unroll] for (uint x = 0u; x < 3u; x++) {
+            row += (cx[x] * image.SampleLevel(linearClamp, float2(xs[x], ys[y]), 0.0));
+        }
+        color += (cy[y] * row);
+    }
+    return color;
+}
 float4 puckReconstructionTapWithin(Texture2D<float4> image, int2 pixel, uint2 sourceDims, uint2 sourceOrigin, uint4 current) {
     uint2 p = (uint2)clamp(pixel, int2(0, 0), (int2(sourceDims) - 1));
 
