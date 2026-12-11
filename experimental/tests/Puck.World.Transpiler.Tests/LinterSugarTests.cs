@@ -127,7 +127,6 @@ public class LinterSugarTests {
         "games/freecell.puck",
         "games/klondike.puck",
         "games/spider.puck",
-        "games/mancala.puck",
         "games/bowling.puck",
     };
     // Worlds with no `basis`/`imports` of their own, whose every gate/effect/placement/camera reference resolves

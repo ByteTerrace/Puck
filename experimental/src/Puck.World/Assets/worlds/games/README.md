@@ -231,11 +231,9 @@ The generic `$board:jumpDistance` query visits each reachable cell once rather
 than enumerating every possible hop sequence. The AI considers at most
 `pieceCount * 121` endpoints per search, under the engine's per-tick work budget.
 
-## Reversi and Go
+## Go
 
-Reversi is the debug world's now, played on a real table in its board game room
-([Reversi](../../../../../../worlds/debug/reversi.md)); Go is the game station's
-([`worlds/standard/games/go/`](../../../../../../worlds/standard/games/go/)).
+The [game station](../../../../../../worlds/gallery/game-station.md) plays Go.
 
 ## Tetromino—a staged piece life, a bag, and a full-row pattern
 

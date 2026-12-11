@@ -1500,7 +1500,7 @@ for the mechanics and the [schema reference](../Puck.World.Schema/README.md#rigi
 for the authored facet.
 
 Each tabletop game—poker, dominoes, billiards, bowling, tic-tac-toe,
-hex lines, mancala, the solitaires—lives in its own file under `Assets/worlds/games/`, imported bare by
+hex lines, the solitaires—lives in its own file under `Assets/worlds/games/`, imported bare by
 `experimental/src/Puck.World/Assets/worlds/puck.world.json` (`WorldDefinition.Imports`; see the
 [module composition](../../docs/authoring/README.md#using-a-module-more-than-once)),
 and every district lives under `Assets/worlds/modules/`, imported under its alias. The island restates
@@ -1547,8 +1547,8 @@ pieces as bodies while chess is shown
 and its scenarios; Go, Sternhalma and backgammon are among its games, [`go/station.puck`](../../worlds/standard/games/go/station.puck),
 [`sternhalma/station.puck`](../../worlds/standard/games/sternhalma/station.puck) and
 [`backgammon/station.puck`](../../worlds/standard/games/backgammon/station.puck)),
-near the board game room's prior-art Reversi table
-([Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the
+alongside [Mancala and Reversi](../../worlds/gallery/game-station.md#mancala-and-reversi).
+The boards use the tabletop primitive (see the
 [schema reference](../Puck.World.Schema/README.md#discrete-boards-cards-and-turns)),
 and `world.tabletop` reads the board's frame, observation, and bound rows.
 

@@ -1,0 +1,57 @@
+schema: "puck.world.definition.v1"
+documentId: "mancala-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["mancala"]))
+
+test "a seated player sows a pit through the settled bodies" {
+  when {
+    seat1: body.press interact
+    ticks 90
+    seat1: body.press confirm
+    ticks 200
+  }
+  expect {
+    mancalaShown[0] == 1
+    mancalaBoardOf0[2] == 0
+    mancalaBoardOf0[6] == 1
+    mancalaMoveOf0.turn == 0
+    mancalaMoveOf0.moves == 1
+    mancalaFitOf0["station-mancala-seed8"] == 1
+  }
+}
+
+test "empty chairs play to the sweep and release the seeds" {
+  when {
+    ticks 12000
+  }
+  expect {
+    mancalaMoveOf0.moves > 0
+    mancalaMoveOf0.winner > 0
+    (mancalaBoardOf0[6] + mancalaBoardOf0[13]) == 48
+    mancalaShown[0] == 0
+  }
+}
+
+test "the near console starts a new game after a sow" {
+  when {
+    seat1: body.press interact
+    ticks 90
+    seat1: source.contact 1 down 0.1 3 -0.31 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0.1 3 -0.31 0 -1 0
+    ticks 160
+    seat1: source.contact 2 down -0.67 3 -0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 2 up -0.67 3 -0.91 0 -1 0
+    ticks 90
+  }
+  expect {
+    mancalaMoveOf0.moves == 0
+    mancalaBoardOf0[2] == 4
+    mancalaBoardOf0[6] == 0
+    mancalaShown[0] == 1
+  }
+}

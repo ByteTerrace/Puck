@@ -882,16 +882,12 @@ author can reach them and grow a second interface system
 ([the code reading](../plans/web-and-phone/research-presentation-code.md),
 [the second family's](../plans/web-and-phone/research-presentation-codex.md)).
 
-**Reversi and Alchemy are let go** (the owner's ruling). They left the live
-worlds with the old debug world, and no plan rebuilds them, as game-station
-games or otherwise. The owner's words: "Let them go: delete every plan item that
-depends on them, the tabletop chairs item included. They remain as prior art in
-experimental/." Their documents and tests stay in `experimental/debug-world/`
-as prior art. That ruling let Go go with them; a ruling in another session
-rebuilt Go as a game-station game and retired its experimental copy (the owner's
-words: "Move go to the game station, refactoring as retiring the debug version",
-then "Move Chinese checkers, go, and backgammon"), so Go now lives in
-`worlds/standard/games/go/`.
+**Reversi is rebuilt on the game station** (the owner's ruling).
+"Reversi as well, despite previous ruling." Its rules and physical discs
+live in the [standard](../../worlds/standard/games/reversi/station.puck).
+Alchemy stays let go, with its table and documents in
+[`experimental/debug-world/`](../../experimental/debug-world/alchemy.md)
+as prior art. Go was rebuilt on the game station in an earlier ruling.
 
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of

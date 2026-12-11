@@ -14,7 +14,7 @@ namespace Puck.World.Browser.Tests;
 /// prove the wasm build folds the identical bytes and prices the identical presentation. The test writes the freshly computed baseline beside its assembly (<see cref="TestRecords"/>) before comparing,
 /// and <c>puck baselines browser-parity</c> promotes that copy over the committed one.</summary>
 /// <remarks>Only <c>games/tictactoe.world.json</c> composes standalone under <c>standard.puck</c> among the
-/// fragments this suite sampled (bowling, billiards, poker, chess, dominoes, freecell, hexlines, klondike, mancala
+/// fragments this suite sampled (bowling, billiards, poker, chess, dominoes, freecell, hexlines, klondike
 /// all refuse — each names a host register, a look, or a body motion program the island's own body supplies, never
 /// the bare basis alone); the two fixtures below are two independent scripted-write cases over that one document
 /// rather than two different fragments, and <c>puck.world.json</c> itself refuses standalone (its <c>modules/

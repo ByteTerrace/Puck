@@ -431,6 +431,13 @@ Backgammon ([`games/backgammon/`](games/backgammon/)) is two:
 | [`rules.puck`](games/backgammon/rules.puck) | Backgammon for any number of tables: each table's board a member of a family, its dice a seeded draw site of its own, the mailbox judging each step (hitting, the bar, bearing off, and the use-both and higher-die rules read in closed form from a survey of the board), the doubling cube, gammons and backgammons, where each checker stands for a presentation, and the computer's play (`backgammonComputer`, optional), which weighs each step by hand and doubles and takes by the pip count. |
 | [`station.puck`](games/backgammon/station.puck) | Backgammon on the game station: the board on the glass, the checkers, the dice's faces and the cube a holodeck pool posed by the rules, White at the near chair and Black at the far, the computer at an empty chair's side, the selected checker's landings and the last turn lit, the pip counts and the score lines. |
 
+| Module | What it provides |
+|---|---|
+| [Mancala rules](games/mancala/rules.puck) | Author the number of opening seeds and the capture variant. The move plan sows, captures, grants extra turns and sweeps the board at the end. |
+| [Mancala station](games/mancala/station.puck) | Near and far play one row each. The board stands a body for each seed and confirms each move after the last seed settles. |
+| [Reversi rules](games/reversi/rules.puck) | Eight-direction brackets, forced passes and the final disc count. The computer uses member-bound search over the same move judge. |
+| [Reversi station](games/reversi/station.puck) | Black near, White far, with a 64-disc holodeck pool. A settled drop goes through the move judge, and the rules turn the outflanked discs over. |
+
 Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 
 | Library | What it hands a world |
