@@ -328,11 +328,23 @@ reaching the far row is crowned and may then move backward. You lose with no mov
 left; forty moves each with no capture and no man moving is a draw. Once a game
 is decided a pick anywhere on the board starts the next.
 
+In Go, the near chair plays Black, which moves first, and the far chair White;
+the computer plays a side whose chair stands empty. The board is the full
+nineteen lines. Tap a point on your turn to play a stone there, or step the
+cursor with the keys and pick; the cancel button passes. A group whose last
+liberty you take is lifted, a stone with no liberty that captures nothing is
+refused, and a single stone just captured may not be retaken at once (ko). Two
+passes in a row end the game, which is counted by area: your stones plus the
+empty points only your stones reach, with 7.5 points to White. Stones left on
+the board count as alive, so capture dead stones before passing. After the count
+each side's area is shaded on the board, and a pick starts the next game. The
+last stone played shows brighter.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe` or `checkers` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts` or `go` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -356,6 +368,8 @@ is decided a pick anywhere on the board starts the next.
 | Read a station's tic-tac-toe | `world.state ticTacToeTurn`, `ticTacToeWinner`, `ticTacToeXWins`, `ticTacToeOWins`, `ticTacToeDraws` (one cell a station), `world.state ticTacToeBoardOf<i>` |
 | Play a station's checkers | `checkers.move <i> <side> <from> <to>` (side 1 cream, 2 red; squares row * 8 + column, row 0 nearest the near chair and column 0 at its right), `checkers.new <i>` |
 | Read a station's checkers | `world.state checkersTurn`, `checkersChain`, `checkersWinner`, `checkersWins1`, `checkersWins2`, `checkersDraws` (one cell a station), `world.state checkersCellOf<i>` (each square's piece), `checkersPieceCellOf<i>`, `checkersKingOf<i>`, `checkersLive` (which men and crowns stand) |
+| Play a station's Go | `go.move <i> <side> <point>` (side 1 Black, 2 White; point row * 19 + column, row 0 nearest the near chair and column 0 at its left), `go.pass <i> <side>`, `go.resign <i> <side>`, `go.new <i>` |
+| Read a station's Go | `world.state goTurn`, `goWinner`, `goPasses`, `goKo`, `goCaptures1`, `goCaptures2`, `goArea1`, `goArea2`, `goWins1`, `goWins2` (one cell a station), `world.state goBoard<i>` (each point's stone: 0 empty, 1 Black, 2 White) |
 
 ## Cost
 
@@ -438,5 +452,11 @@ drag, a crown standing on a king, the men put away), and
 [`checkers-tests.puck`](../debug/checkers-tests.puck) its rules: steps,
 refusals, compulsory and chained captures, crowning, a king stepping back, the
 computer capturing and moving when every move is exposed, a game played through
-and a new game. Run them with
+and a new game. [`go-station-tests.puck`](../debug/go-station-tests.puck) holds Go
+at the glass (the computer playing both empty chairs, a pick playing Black and
+the computer answering, the cancel button passing, a pick starting the next game,
+the count shading each side's area), and [`go-tests.puck`](../debug/go-tests.puck)
+its rules on a five-line board: placing, refusals, capture at its own table,
+suicide, ko and its retaking, passes and the area count, resignation, a new game,
+and the computer capturing and opening. Run them with
 `puck test <file> --reproduce --jobs 1`.

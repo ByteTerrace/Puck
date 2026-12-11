@@ -1947,8 +1947,8 @@ scope hashes, loops, cancels on approach/engagement, and detects a deliberately
 changed scope while another table's rigid body moves independently. A scope
 verdict includes its row and body writers' edge latches and group progress; invalid
 starting inventories and incomplete persisted hash tapes are refused by name.
-The other board-room files are `go-tests.puck` and
-`reversi-tests.puck` beside it; run each file with the same flags. Live scope
+Go's rules (`go-tests.puck`) and its game station (`go-station-tests.puck`)
+beside it run with the same flags. Live scope
 control is [`replay.scope`](state/worlds.md#hashes-checkpoints-and-replay).
 
 A test world carries its own test. Its `schedule` section says what command to

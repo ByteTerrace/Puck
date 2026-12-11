@@ -57,8 +57,8 @@ test "a finger on ‹ wraps to the last game" {
     ticks 3
   }
   expect {
-    gameStationBrowse[0] == 7
-    gameStationTitle[0] == "HEARTS"
+    gameStationBrowse[0] == 8
+    gameStationTitle[0] == "GO"
   }
 }
 
@@ -98,13 +98,14 @@ test "a swipe across the glass browses" {
   }
 }
 
+// The fourth of nine pips stands a third of the way round the projector's ring from the near chair's, 120 degrees.
 test "a tap on a pip browses to its game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.1591 3 0.1591 0 -1 0
+    seat1: source.contact 1 down -0.1949 3 0.1125 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.1591 3 0.1591 0 -1 0
+    seat1: source.contact 1 up -0.1949 3 0.1125 0 -1 0
     ticks 3
   }
   expect {

@@ -180,7 +180,7 @@ loose pieces cluttering the public route.
 | Table | Visible identity |
 |---|---|
 | [Chess](../../../../worlds/gallery/game-station.md) | Square board, opposing seats, chunky pieces and capture trays. |
-| [Go](../../../../experimental/debug-world/go.md) (prior art) | Timber board, black/white stones and bowls. |
+| [Go](../../../../worlds/gallery/game-station.md) | Timber board, black/white stones and bowls. |
 | [Reversi](../../../../experimental/debug-world/reversi.md) (prior art) | Distinct disc board and side trays. |
 | [Alchemy](../../../../experimental/debug-world/alchemy.md) (prior art) | Discovery cauldron, two ingredient wells, element medallions and recipe-book readout. |
 | [Granary board](../../../../worlds/debug/granaries.md) | A four-by-four physical resource board with timber stores, water/power providers and a readout lectern. It demonstrates observed provider state as a small living model. |

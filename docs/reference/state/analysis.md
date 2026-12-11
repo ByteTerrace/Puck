@@ -929,7 +929,7 @@ See [Keep the latch with the state it describes](rules.md#keep-the-latch-with-th
 
 Every ceiling in the state engine bounds one whole document: the work sheet's
 time budget (`WorldRuleTimePricing`), the arena's byte ceiling, and declaration
-counts such as `StateCapacity.MaxRows` (1,024). A world that imports several
+counts such as `StateCapacity.MaxRows` (8,192). A world that imports several
 districts or games merges them into one document, so content that fits
 comfortably on its own can cross a ceiling once it's merged. When the work
 sheet is the ceiling hit, first read the costliest lines' derivations

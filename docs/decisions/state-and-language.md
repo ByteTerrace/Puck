@@ -383,9 +383,10 @@ evaluated at compile time. Declare it with `local name = expression` and read it
 by its bare name. The compiler assigns its scratch slot in declaration order.
 
 **Go ships at 19×19.** A 9×9 answer would rest on the 256-cell set the pattern
-algebra lowered to; C2 widened that carrier for reasons of its own. The debug
-world had the [full physical table](../../experimental/debug-world/go.md), with all 361
-stones, and Go does not wait on engine work.
+algebra lowered to; C2 widened that carrier for reasons of its own. The game
+station plays the full board ([the rules](../../worlds/standard/games/go/rules.puck)
+and [the station](../../worlds/standard/games/go/station.puck)), and Go does not
+wait on engine work.
 
 ## The language
 

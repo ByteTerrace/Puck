@@ -398,6 +398,13 @@ Checkers ([`games/checkers/`](games/checkers/)) is two:
 | [`rules.puck`](games/checkers/rules.puck) | English draughts on an 8x8 board: both views of the board kept together, each table's mailbox, steps and jumps with captures compulsory and a jumping piece jumping on, crowning, the loss with no move left and the quiet draw, and the computer's play (`checkersComputer`, optional), which weighs one direction a tick. |
 | [`station.puck`](games/checkers/station.puck) | Checkers on the game station: the board on the glass, the men as a holodeck pool posed by the rules with a crown for each king, cream at the near chair and red at the far, the computer at an empty chair's side, the rings and score lines. |
 
+Go ([`games/go/`](games/go/)) is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/go/rules.puck) | Go on a board of any size (19 by default): each table's board a member of a family over its own four-neighbour grid, the mailbox with pass and resign, captures and the no-suicide rule judged by board queries, exact simple ko, the Tromp-Taylor area count with komi, and the computer's play (`goComputer`, optional), which weighs a row of points a tick. |
+| [`station.puck`](games/go/station.puck) | Go on the game station: the full nineteen-line board on the glass in blocks of paints, Black at the near chair and White at the far, the computer at an empty chair's side, the last stone and each chair's cursor tinted, the count's areas shaded, the cancel button passing, the score lines. |
+
 Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 
 | Library | What it hands a world |

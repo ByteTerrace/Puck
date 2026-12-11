@@ -1544,8 +1544,9 @@ Physical chess stands on the gallery's game station, whose holodeck stands the
 pieces as bodies while chess is shown
 ([`station.puck`](../../worlds/standard/games/chess/station.puck); its
 [notes](../../worlds/gallery/game-station.md) cover play, its computer opponent,
-and its scenarios), near the board game room's prior-art Go and Reversi tables
-([Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the
+and its scenarios; Go is one of its games, [`go/station.puck`](../../worlds/standard/games/go/station.puck)),
+near the board game room's prior-art Reversi table
+([Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the
 [schema reference](../Puck.World.Schema/README.md#discrete-boards-cards-and-turns)),
 and `world.tabletop` reads the board's frame, observation, and bound rows.
 

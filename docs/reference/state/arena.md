@@ -863,7 +863,7 @@ Construction, imports, and visibility writes refuse a total past the ceiling,
 and an import is measured as a whole before any row changes. Key mints draw on
 whatever the layout and visibility leave.
 
-The counts beside the byte ceiling, such as `StateCapacity.MaxRows` (1,024 rows
+The counts beside the byte ceiling, such as `StateCapacity.MaxRows` (8,192 rows
 per section), bound what one declaration may ask for and name the storage they
 size. They're engine constants: none is a preallocated buffer, and a world
 can't set its own. Several content areas that each fit comfortably on their own

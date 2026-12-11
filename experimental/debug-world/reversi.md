@@ -2,7 +2,7 @@
 
 The debug world stands a Reversi (Othello) table in the gallery hall's board
 game room on level 2 ([`shapes.md`](../gallery/shapes.md#the-board-game-room)),
-east of the Go table ([`go.md`](go.md)). The board is 8x8, its centre at
+beside the room's game stations, which play Go ([`game-station.md`](../../worlds/gallery/game-station.md)). The board is 8x8, its centre at
 (51, 9.905, 10.3), over the table's placement (`reversiTable` in `reversi.puck`), on a
 table 3.5 m by 1.7 m whose top is 0.8 m over the floor.
 Black sits on the table's -Z side and White on its +Z side, and each has a tray

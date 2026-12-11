@@ -5173,9 +5173,9 @@ duplicate is fixed when found; this packet holds one only between waves. A
   resolution answering both.
 - `WorldKinematicsVocabulary` and `WorldNetVocabulary` each keep an enum-order
   name array with `All`, `TryResolve` and `KindOf`: one generic name table.
-- Go and Reversi (prior art) are whole documents of the board game room, so the
-  board games lab cannot stand them: make each a game station's game, as chess
-  is, and move `go-tests.puck` and `reversi-tests.puck` with them.
+- Reversi (prior art) is a whole document of the board game room, so the board
+  games lab cannot stand it: make it a game station's game, as chess and Go are,
+  and move `reversi-tests.puck` with it.
 - `CompiledActionStateEnvelope` (`Puck.Physics`) and `ValueBounds`
   (`Puck.State.Rules`) both answer "is this raw value in a set or range"
   (`WorldBodyStateReads.TryCounterBounds` converts between them): a raw-value

@@ -323,6 +323,12 @@ Values: `blockKinds`, `constructionPalette`, `digBrushes`.
 
 Values: `conversationLimit`.
 
+## contexts/fighting.puck
+
+| Declaration | What it does |
+|---|---|
+| `fightingControls()` |  |
+
 ## contexts/modes.puck
 
 | Declaration | What it does |
@@ -606,6 +612,21 @@ Values: `sweptWingSet`, `bellSet`.
 ## equipment/slots.puck
 
 Values: `equipmentSlots`.
+
+## fighting/moves.puck
+
+| Declaration | What it does |
+|---|---|
+| `lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.25, reachFrom = [0.15, 1.25, -0.3], reachTo = [0.05, 1.25, -1.1], tell = "fightWindup")` | The light strike: a jab from the right hand, 0.3 m to 1.1 m ahead at chest height. |
+| `heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35, reach = [0.9, 1.05, -0.35], turnDegrees = 110, tell = "fightWindup")` | The heavy strike: a swing from the right side through the front to the left, a little above the waist, eased in and out, with a long windup that reads from across the arena. |
+| `evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery = 0.2)` | The evade: a quick step back, 'distance' metres over 'seconds', whose first 'invulnerable' seconds a strike passes through (fighting.puck's grading reads 'fightEvading'). |
+| `grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, reach = [0, 1.1, -0.75], throwRecovery = 0.3, tell = "fightWindup")` | The grab: a short reach that picks up the fighter it meets (fighting.puck's 'fighting-grab'), and, on the 'throw' channel the standard binds to the same button, the throw that asks fighting.puck's 'fighting-throw' to release and launch what it holds. |
+| `guardMove()` | The guard: held, the fighter guards; let go, it stops. |
+| `fightingActions(tell = "fightWindup")` | Every move, each with its default tuning. |
+| `fightingCarry(offset = [0, 0.7, -0.95], reach = 1.6)` | The carry point a fighter holds a grabbed fighter at, in its own frame, and how far it reaches to take one. |
+| `fighterForm(form, actions = fightingActions(), carry = fightingCarry())` | A player form as a fighter: its own actions, then the fighting moves, and the carry point. |
+
+Values: `fightingRegisters`, `fightingFree`.
 
 ## flashlight.puck
 
@@ -1178,6 +1199,62 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 | `chessCommands(stations)` | The console's commands over every station: 'chess.move' requests a move through the game's move door, which the game's apply and judge take as they take a seated player's: the station's number (0 for the world's first), then the cells from and to, counting 8 * rank + 7 - file from a1. |
 
 Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationBands`.
+
+## games/go/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `goGrids(count, size = 19, cellSize = 1, origin = [0, 0, 0])` | Every table's board grid, expanded inside the world's 'state' block: table t's 'goBoard<t>', 'size' lines a side, four neighbours a point (a diagonal is no neighbour in Go), 'cellSize' the distance between lines in metres, 'origin' the grid's corner in the frame of the placement that anchors it; and the families of every table's board and of the area its last count gave each side. |
+| `goState(count, size = 19, computers = [], pace = 30, playing = 1)` | Go's state for 'count' tables of 'size' lines, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each table's board and the area its last count gave each side (1 Black's, 2 White's, 0 neutral or uncounted); the count's scratch boards, which every table's count shares since a count reads and writes them within its one firing; a span of every table's points for the computer's sweep ('goWeighSpan'); and whether the computer plays Black or White at a table ('computers', the sides it plays everywhere) and the ticks it waits before it moves ('pace'). |
+| `goAt(point, edge)` | The value on point 'point' of the table under '$member', an off-board point (-1) reading as 'edge'. |
+| `goNorth(point)` | The point beside 'point' toward each of the four directions on the table under '$member', -1 off the board. |
+| `goEast(point)` |  |
+| `goSouth(point)` |  |
+| `goWest(point)` |  |
+| `goTaken(point, foe, visits)` | The stones of side 'foe' a stone of the other side on the empty point 'point' would capture (-1 when the point holds a stone), and the liberties a stone of side 'side' there would have before any capture (-1 likewise), each query settling at most 'visits' points (-2 past them). |
+| `goBreath(point, side, visits)` |  |
+| `goLiberties(point, side, visits)` | The liberties of the group holding the stone on 'point', and its stones, of side 'side'. |
+| `goGroup(point, side, visits)` |  |
+| `goLone(next, value, foe)` | Whether the neighbour 'next' (its value 'value') of an empty point holds a lone stone of side 'foe' with that point its only liberty: the stone a move there captures alone, the stone a ko turns on. |
+| `goOpenSides(north, east, south, west, side)` | How many of a point's four neighbours (their values) are on the board and not side 'side''s: none means a stone there touches only 'side'. |
+| `goKoOf(n, e, s, w, vn, ve, vs, vw, foe, taken)` | The point a move would make a ko of, from its neighbours 'n', 'e', 's', 'w' and their values 'vn', 've', 'vs', 'vw': when it captures one stone alone and touches nothing but the other side, the captured stone's point is the one the other side may not retake at once; -1 otherwise. |
+| `goLive()` | Whether the table under '$member' is in play, the door open to the side to move. |
+| `goGame(count, size = 19, komi = 7.5)` | The game's rules for 'count' tables on boards of 'size' lines with 'komi' points to White, once in the world, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `goCount(t, komiHalves)` | Table 't''s count once two passes end its game, in the one tick, 'komiHalves' the half points White receives: its board is copied onto the count's scratch board, each side's stones flood through its empty points ('reach'), a side's area is what its flood takes and the other side's does not, its stones with it, written onto the table's area board, and the larger area with komi wins. |
+| `goLine(point, size)` | What a point is worth to the computer playing side 'side' against 'foe' on the table under '$member': -1 where a stone may not go (a stone there, no liberty and no capture, the ko). |
+| `goRescues(next, value, side, visits)` |  |
+| `goNear(point, last, size)` |  |
+| `goLineWorth(line)` | A quiet stone's worth by the line it stands on, counted in from the edge: the third and fourth lines best. |
+| `goWorthOf(point, size, last, moves, open, taken, breath, rescue, eye)` | The worth from what the weighing read of the point: whether a stone may go there ('open'), the stones it would capture and the liberties it would have (-2 past the computer's visits: a capture too large to judge, which it leaves, and a group too large to be in danger), whether it rescues a group of its own in atari, and whether it fills its own eye. |
+| `goThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `goComputer(size = 19)` | The computer's play at the sides 'goComputer1' and 'goComputer2' name on boards of 'size' lines, expanded at the world's top level after the game's rules. |
+| `goComputerSide(side, foe, size)` | The computer's rules for side 'side' against 'foe', both literal, since a board query reads its colours as numbers. |
+
+Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goRescueVisits`.
+
+## games/go/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `goStationAt(point)` |  |
+| `goStationBlockEdge(low, high, last)` | A block's rectangle in the station's frame: a line's half-spacing either side of its first and last line, out to the board's edge on an outer block. |
+| `goStationBlockRect(block)` |  |
+| `goStationInkList(look)` |  |
+| `goStationBlockPaints(index, block, look)` | A block's paints on station 'index''s board: its wood, the lines crossing it (each a strip from the first line to the last, drawn only on this block's panel), its star point and its stones. |
+| `goStationScore(index)` |  |
+| `goStationPrototype(station, index, look = goStationLook)` | Station 'index''s board, '<id>-go', in the station's own frame: a panel a block of the board and one a score strip, all a millimetre over the glass. |
+| `goStationPrototypes()` |  |
+| `goStationEmblem()` | The hologram the station's chooser turns for Go ('goEmblem', game-station.puck's): a corner of the board's lines, three bright bars each way, with an amber stone and a pale one ringed on two of its points. |
+| `goStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (Go's place in the station's catalog). |
+| `goStationGrids(count)` | Every station's board grid, inside the world's 'state' block: the rules' topology alone, never anchored, since the station reads a pick off its own pick grid. |
+| `goStationState(stations, look = goStationLook)` | What the world holds for the stations' Go, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each chair's cursor (a row a chair keyed by station, at the middle point) and each station's status line's last code; its members of the family the board's stones read and the codes they were last written for; and the status lines every station's rules copy from. |
+| `goStationAsk(mark, point)` | A move through a station's mailbox (rules.puck's door): 'mark' plays 'point', -1 a pass. |
+| `goStationStep(point)` | The step grid of contexts/tabletop.puck counts a point from the near chair's right, the board from its left: the two are each other's mirror across the middle column. |
+| `goStationRules(game, count, look = goStationLook)` | The stations' Go, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the glass, which follows what the game wrote. |
+| `goStationMove(kind, bit, was, point)` | A mark of one kind ('kind', its bit 'bit') moved from the point 'was' to the point 'point' (-1 for none): a station's binding alone, writing the two points it moves between. |
+| `goCommands(stations)` | The console's commands over every station: 'go.move' plays a point for a side, 'go.pass' passes, 'go.resign' resigns and 'go.new' starts a game. |
+
+Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`.
 
 ## games/sudoku/puzzles.puck
 

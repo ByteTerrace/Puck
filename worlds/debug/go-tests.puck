@@ -14,7 +14,7 @@ state {
     goState(count: 2, size: 5, pace: 0)
   }
 }
-goGame(size: 5, komi: 0.5)
+goGame(count: 2, size: 5, komi: 0.5)
 goComputer(size: 5)
 
 grants [
@@ -254,8 +254,10 @@ test "two passes end the game and the count scores by area" {
     goScoring[0] == -1
     goArea1[0] == 15
     goArea2[0] == 10
-    goOwnerOf0[0] == 1
-    goOwnerOf0[4] == 2
+    goOwner0[0] == 1
+    goOwner0[2] == 1
+    goOwner0[4] == 2
+    goOwner0[3] == 2
     goWinner[0] == 1
     goWins1[0] == 1
   }
