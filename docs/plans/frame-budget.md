@@ -24,6 +24,9 @@ The views chain is the largest GPU cost on every machine (probes, glass and view
 6. **Packed integer mesh target:** shrink the mesh visibility target (`SdfWorldPackage.MeshTargetFormat`, four floats today) to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes. *Check:* `surface` and `pyramid` GPU time improve, with AO and stills preserved.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
 8. **The untiled light walk as its own compile.** A view of `SdfViewsTiledLights` lights or fewer walks its selection (the pass block's light masks) rather than building tile lists (`sdfViewsTilesLights`), which took 1.13 ms off the waystation's filter pass on the RTX 4070 and 1.15 to 1.72 ms on the RTX 2060. The choice is made at run time, so views still holds the tile lists' reading code and its registers: compiled out (`SDF_VIEWS_OMIT_LIGHT_TILES`), views runs 0.47 ms faster again (4.79 against 5.27 ms, same World and weather). Specialize the views units on the side of the threshold a view's light count stands, so a world crossing it compiles once. The rest of views at that view, by the split switches: the light walk 2.8 ms (and 1.0 ms of the filter pass), the probe lookup 1.5 ms (and 0.6 ms of `views-probes`), the reflection term 1.45 ms (step 2), the materials 0.1 ms. *Check:* the waystation's views at the compiled-out figure, and the lights lab's 512-lamp avenue keeping its tiles.
+9. **The frame's kernels are register-bound: read `puck kernel-statistics` before a kernel's time.** On RADV a kernel runs as many waves a SIMD as its register count leaves room for, and shortening live ranges with the output unchanged took the composite from 168 to 96 registers and the resolve from 128 to 80, a quarter off each pass; the views pass's time does not follow any one term compiled out of it for the same reason. Still at the maximum of 256 registers and four waves: `sdf-world-views-probes` and `sdf-glass-probes`, and every glass shading kernel (their far-layer loop holds a second layer's state: a second kernel for tiles of more than one layer, sorted by the tiles pass, takes the `magicFilm` unit to 168). The cel family of shade units, which shades most of the gallery, stands at 168, of which `SdfMeshProbes` held across the light walk is fourteen: a compact form (the mix word and the cell, its slots derived where a share is read) takes them to 128. *Check:* every kernel a settled frame runs reads 128 registers or fewer in `kernel-statistics` and `world.shaders.status`.
+10. **The light walk at night.** At the gallery's arcade at night the views pass is the walk: three or four lights reach a pixel, most of them screen faces, and with the lights compiled out (`SDF_VIEWS_OMIT_LIGHTS`) views falls to a third. Of the walk, the analytic occluders' shadow toward each light (`sdfOccludersShadow`, once a light a pixel) and the traced lights' probe share search are over a third between them. Resolve both once a tile for an untiled view as a tiled one does, and specialize the filter pass on the side of the tiling threshold (step 8), without the walk visiting a wave's union of lights: a rework that did all three together saved the filter pass a third and cost views nearly half again at the arcade, so it was taken back, and which part cost the walk is not yet known. *Check:* the arcade at night shades views in two thirds of its present time with the filter's gain kept, and the entrance at noon no slower.
+11. **A tier's bake holds the queue while walking.** Walking the gallery bakes tiers of its lattice bays and fans again and again (`bake-begun why=finer` and `why=coarser`), each a job of one lattice of the heaviest field whose GPU time is the one sample's walk whatever its samples: these jobs are the route's remaining frames past two periods, in a warm loop as in a cold one. Step 3 is the structural answer. Beside it, read why a tier baked once in a session is baked again rather than served from the store, since a warm loop should bake nothing. *Check:* a warm `gallery-quick` loop on the Steam Machine starts no bake job past the frame allowance.
 
 ## The views pass shades still tiles at quarter rate
 
@@ -318,6 +321,26 @@ most for the least risk, each with its check:
    and re-recorded lists are counted beside `render.record.lists`; `world.counters
    gpu` reads the same work for a frame that ran a kept list and one that
    recorded; and a presented burst while walking shows motion in every frame.
+9. **The walking frame's remainder on the frame thread.** With the capture's
+   walks following their change records, a warm gallery walk on the Steam
+   Machine produces a frame in five to eight milliseconds and a cold one in
+   fifteen to eighteen. What is left, by the sampled profile and the long-step
+   lines: recording, about half of whose time on the frame thread is the fork's
+   hand-off and join around a few milliseconds of work (item 8 removes the
+   work); the transform pack, which forks about six poses a frame
+   (`WorldCreationInstances.PackTransforms`, with 128 registrations woken by the
+   every-pack cause, `sdf.creations.woken.every-pack`) and waits on its helpers
+   longer than the poses take; the pack's exchange with the bake, which still
+   waits for the bake's gate on the frame after it has deferred three
+   (`SdfMeshPathBake.EnterGateOrDefer`: the exchange wants a hand-off the
+   workers publish and the frame drains without the gate); and the dispatches a
+   frame, still about nine hundred in the toybox where the main view records
+   under a hundred (name the nodes with `world.counters gpu summary`). A fork
+   share that followed the pool's measured wake was tried for the pose fork and
+   slowed the walking chapters, so the fork's own cost is still to be measured
+   without the sampler. *Check:* a cold `gallery-quick` loop's frame thread
+   produces every chapter in under eight milliseconds, with no
+   `[sdf.pack] long begin` naming `exchange`.
 
 For all of them, a view's image comes from one camera and one frame of its
 residency whatever storage it shares; the lease a view holds from its
