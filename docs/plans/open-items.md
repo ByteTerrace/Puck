@@ -56,7 +56,7 @@ are in [the wave plan](wave.md). Within the focus:
 
 1. **The ship path, part of networking:** [the release](#the-release) on
    Azure with its cache sets, then each partner on a clean player install
-   running alone and against the hosted authority. Tests stay suspended (the
+   running alone and against the hosted authority. Tests are optional (the
    owner's ruling), so a red test is a defect fixed at its cause, never a
    release gate.
 2. **Networked play** (M1 and M2, [Next](#next)'s client/server play): a seat
@@ -239,7 +239,7 @@ the full text):
   ([the wave](wave.md#this-session-the-performance-campaign)): Hearthlight,
   Ambertide and Undermoon, whose READMEs say how each plays and what is open
   in it. The engine defects they met are filed in the packets that share their
-  causes; Ambertide's two questions are [the owner's](owner.md#decide).
+  causes.
 
 **The official world.** `worlds/official` stands alone on the gallery's set
 and composes the gallery package's modules by import
@@ -2171,7 +2171,7 @@ RADV.
 - [medium] **RADV's ACO miscompiles a kernel that spills**: the reshaped bake
   kernel no longer spills, but the defect stays in ACO's pre-RA scheduler for
   any kernel that does ([the upstream page](../upstream/mesa-aco-gradient-spill.md));
-  filing it is [the owner's decision](owner.md#decide). A RenderDoc capture
+  the owner chose not to file it. A RenderDoc capture
   as the repro is owed, and first `gpu.capture --capture-tool renderdoc` on
   Vulkan must capture the World's frame (it writes two queue submits and no
   dispatch).
@@ -3737,9 +3737,9 @@ private-install activation measurement.
   contact sheet (`ConsoleControlSession.CaptureAsync`); compact state diffs with
   `world.state.hash` as the equality check.
 
-### Tests (suspended)
+### Tests
 
-Owner: suites lane · dormant until the owner restores test requirements ·
+Owner: suites lane · ordinary, tests being optional ([AGENTS.md](../../AGENTS.md#how-work-is-done): "The code outranks its tests") ·
 Next: triage the failing Windows shards by cause: stale after a deliberate
 change, update or delete; timing-dependent, fix or delete; a real regression,
 fix. A red test holds nothing back.
@@ -3762,7 +3762,7 @@ fix. A red test holds nothing back.
   `MeshCommandTests`' `AnOfflineBakeAuditsAGroupWithNoDeviceAndNoStore`,
   `TheIdentityVerbPrintsABuildsIdentityItsPartsAndWhatDiffers` and
   `AStoredDummyADamagedEntryAndAMissingMeshAreReportedAsSuch`.
-- The keep-list the owner approves: exact results and determinism
+- The keep-list, the tests worth keeping and running by name: exact results and determinism
   (`Puck.Maths.Tests`' laws; `CrossingReplayLawTests`, `ReplayForkLawTests`,
   `WorldStateHashCompositionLawTests`, `BodyContinuationHashLawTests`;
   `ContinuationHashLawTests`; `ArenaHashLawTests`, `DivisionAndPowerLawTests`;
@@ -3777,8 +3777,8 @@ fix. A red test holds nothing back.
   (`Puck.World.Tests` and `Puck.World.Silo.Tests` crashed at exit with their
   `puck-protoref-process-*` directories gone): log every deletion under the
   temporary root next time.
-- Dormant cross-system acceptance arrangements wait for restored test
-  requirements; [the acceptance arrangements](#acceptance-arrangements-not-yet-covered)
+- Cross-system acceptance arrangements stay unwritten until running cannot
+  show the behaviour; [the acceptance arrangements](#acceptance-arrangements-not-yet-covered)
   list them.
 
 #### Acceptance arrangements not yet covered
@@ -3881,7 +3881,9 @@ validation that makes the skill suites believable.
   runs where an agent preloads a skill; delegate and orchestration with and
   without on the strongest tier; a review of the results by each family; the
   new area skills' capability cases and `puck-world`'s regression cases. Only
-  a with-without run separates edits of a preloaded skill.
+  a with-without run separates edits of a preloaded skill. New cases are cut
+  from real lane transcripts after a review for sensitive content (the owner's
+  ruling, [the rule](../development/documentation.md#evaluate-an-agent-skill)).
 - Repair the eval cases whose with and without scores differ by noise,
   inspecting prompt, grader and replies first: puck-world
   `w07-failed-build-stale-binary`; orchestration `o05-partner-message`,
@@ -4144,7 +4146,7 @@ The standard's own surface:
     a bake-independent estimate (check: `world.budget` names the span that
     wrote the Moth's largest group);
   - a browser of placeable creations;
-  - named attachment frames ([the modeling plan](modeling-authoring.md)'s S5).
+  - named attachment frames ([the modeling plan](modeling-authoring.md)'s S4).
 - [low] The inline mesh path (`WorldPrototypeMesh`) is validated, pinned and
   extended by transmission's `solid`, and no world authors one: wire or cover
   it ([transmission](transmission.md) is its nearest owner), not delete it.
@@ -4536,6 +4538,13 @@ owns the model.
   sweep already binds every lift and cancel; give surfaces the same, with each
   surface's rules (the shape station, `panel.puck`, `learn-panel.puck`,
   `touch-tests.puck`) checking that a lift landed where it selects.
+- [medium] The launcher does not install the GameInput redistributable, so the
+  Share button, the Elite paddles, more than four pads and impulse-trigger
+  rumble need the service on a clean Windows install and are absent without it
+  ([the owner's ruling](../decisions/input-channels.md#the-gameinput-redistributable-ships)):
+  install it from the launcher (`Puck.Launcher`) on Windows, as a step of the
+  signed install, and run the Xbox pad's features on a clean install to prove
+  them.
 - [medium] A controller Puck reads raw (`SteamControllerTriton`) while the
   Steam client runs is driven twice: Steam applies its Desktop Configuration
   to every window it did not launch, so on the Steam Machine the 2026 Steam
@@ -4698,14 +4707,14 @@ formula ([the learn panel](../authoring/learn-panel.md)).
 ### Screens on curved and general SDF surfaces
 
 Owner: specialist lane · ordinary · Next: one projection end to end, the sphere
-the owner asked for, then cylindrical.
+the owner asked for, then cylindrical, then cube.
 
 - A screen is a flat slab today (`ScreenSlab`, `WorldScreenMappings.Normalized`).
   Decide (the lead's): an authored projection frame evaluated on the renderer's
   exact hit, with the same projection in fixed point for pointer input; a UV
   atlas from the bake only if a shape defeats projection.
-- Projection kinds beside planar: spherical, cylindrical and, on the owner's
-  call, cube.
+- Projection kinds beside planar: spherical, cylindrical and cube, the cube
+  for screens on boxy shapes ([the owner's ruling](../decisions/rendering.md#in-world-devices-and-screens)).
 
 ### Media and capture
 
@@ -4760,11 +4769,6 @@ the owner's call.
 - [medium] The streaming campaign's scale workloads
   ([the seam walk](streaming-and-memory.md#the-seam-walk)): a hub of large
   worlds and a crowd of distinct looks.
-- [medium] The lift (`worlds/gallery/building/lifts.puck`), on the owner's go:
-  its displays as one emulated machine running an authored cartridge mirrored
-  to every panel and driven by the lift's state, after confirming a generic
-  world-to-machine channel; its ride an authored motion profile with easing and
-  a settle.
 - The faerie: small, abstract and original beside the Moth, rich reactive
   animation, dodging a swat through one generic threat input
   (`companion.threat`).
@@ -4894,6 +4898,12 @@ never booted. The water feature's lab is [the water plan](water.md)'s.
   with the cinematic shot's cubics; look critics score many generated tours
   and each place's shot bounds are tuned until the worst is still good.
   Risks: streaming ahead of a fast flight, and the frame bar.
+- **Maths room lab** (`worlds/debug/labs/`, the owner's ruling to queue it): a
+  2D grid board and a 3D floating lattice whose cells `Puck.Maths` computes in
+  the simulation. Its design settles the audience, the animation, the
+  interactivity and which maths leads, before the build. A lab first, importing
+  the standard and its subject; integrating it into the gallery is a separate
+  pass made only when the owner says how.
 - **Dense forest lab:** the prior-art forest
   (`experimental/debug-world/forest*.puck`, [dense landscapes](#dense-landscapes))
   dense enough to stress instancing, streaming, shadows, foliage and its
@@ -4901,28 +4911,30 @@ never booted. The water feature's lab is [the water plan](water.md)'s.
 
 ### Quarantined gates
 
-Owner: the lead, on the owner's call for qualification · dormant · Next: none
-until then. While the campaign proves its composition on the gallery, the
-official world, the fresh debug world and the labs
+Owner: the lead · ordinary · Next: judge each gate below on its merits
+([AGENTS.md](../../AGENTS.md#how-work-is-done), "Gates and recorded values are
+tools"): a gate that pins greenfield work is deleted, and one that speeds work
+up is kept and given a live fixture. While the campaign proves its composition
+on the gallery, the official world, the fresh debug world and the labs
 ([decision](../decisions/engine-design.md#one-live-world-while-the-campaign-runs)),
 these gates have no live fixture; their fixtures sit under
-[`experimental/`](../../experimental/README.md), and each becomes a packet
-when qualification is called.
+[`experimental/`](../../experimental/README.md), and no qualification call is
+planned, so none waits for one.
 
 - Real-World canaries (`puck canary`): one live canary,
-  `tests/Puck.World.Canaries/self-update`. When the rest return, a companion
+  `tests/Puck.World.Canaries/self-update`. If the rest return, a companion
   authority still receives a pre-picked UDP port and the stub-manifest branch
   builds `Puck.Launcher.Stub` in place.
 - Cross-backend parity: the verb is deleted, since no world authors `captures`
   rows or a contract; the World still writes `puck.parity.manifest.v1` for its
-  `captures` rows. On the call, author captures and a contract against the
-  gallery and labs after lighting and body scale land, and restore the
+  `captures` rows. If kept, author captures and a contract against the
+  gallery and labs after lighting and body scale land, then restore the
   comparison from Git history (`src/Puck.Cli.Runs/Parity/`) or rebuild it on
-  `WorldOffscreenLeg`.
+  `WorldOffscreenLeg`; otherwise the manifest writer goes too.
 - Cross-host determinism: the verb is deleted with its manifest quarantined;
-  `puck test --reproduce` shows two runs agree on one host. On the call,
+  `puck test --reproduce` shows two runs agree on one host. If kept,
   restore its recorder from Git history (`src/Puck.Cli.Runs/Determinism/`)
-  over a live manifest.
+  over a live manifest; otherwise leave it deleted.
 - Counted render work (`puck counters`): the floor, Nexus, courtyard and sky
   workloads; the default shadow and seated-avatar workloads stay live.
 - Release qualification's functional canaries and island and ink-pipeline

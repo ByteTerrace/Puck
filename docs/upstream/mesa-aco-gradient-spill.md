@@ -63,5 +63,6 @@ scheduler settings.
 
 ## Report
 
-Not filed yet; the owner files it. A report follows this page's sections and attaches the reduced module, its
-disassembly, the 219 KB starting module and, on request, `RADV_DEBUG=shaders` dumps of both pipelines.
+Not filed, by the owner's choice. A report, if one is ever filed, follows this page's sections and attaches the
+reduced module, its disassembly, the 219 KB starting module and, on request, `RADV_DEBUG=shaders` dumps of both
+pipelines.

@@ -3072,6 +3072,22 @@ follows its pixels; every capture frame discards and re-derives each retained
 state that holds external content, so no unfilled pixel or light reaches a
 capture and no capture waits on it.
 
+**A body in a screen or a portal stands on its ground (the owner's ruling).**
+The owner chose to plant them: bodies seen through a session screen or a
+portal stand on their ground like local ones, at the cost of surface probes per
+scene. A session scene's stamp source (`WorldSessionStampSource.StaticField`)
+therefore answers the destination's query field, since an effector finds no
+ground to plant on without one and holds its authored pose. Rejected: leaving
+those scenes without a field, as they are today. The work is open in
+[portals in play](../plans/portals-in-play.md#build-order), step 17.
+
+**A screen on a boxy shape takes a cube projection (the owner's ruling).**
+Beside the sphere the owner asked for, and the cylinder, a screen's projection
+kinds include a cube projection for screens on boxy shapes. The
+projection frame is evaluated on the renderer's exact hit, with the same
+projection in fixed point for pointer input. The work is open in
+[the screens packet](../plans/open-items.md#screens-on-curved-and-general-sdf-surfaces).
+
 **Glass is a surface of its own after opaque visibility (the owner's ruling).**
 A see-through shell, a window pane and a screen's front glass are drawn as
 transparent surfaces over the opaque image, not painted fakes.

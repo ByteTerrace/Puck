@@ -642,16 +642,18 @@ is proved by a spelling-equivalence pair
 - **G13:** canonical form first: a zero member that means none is omitted.
 - **G14:** constants fold; a template's body splices into a rule body.
 - **G15:** a `let`'s object refuses a quoted enum word (PUCK110).
-- **G16:** a creation's mirrored halves are written once, each limb a template
-  over `side`, with nothing new in the language. The alternative was a mirror
-  construct over a set of shape rows, emitting the reflected copies at compile
-  time; the language needs that only if several creatures want it. The Moth's
-  body (`pilotArm` in `worlds/gallery/avatars/moth/body.puck`) and the power
-  suit (`suitArm` and `suitLeg` in
+- **G16 (the owner's ruling, confirmed):** a creation's mirrored halves are
+  written once, each limb a template over `side`, with nothing new in the
+  language. The owner kept side templates as one general mechanism already in
+  use everywhere, and declined a `mirror` construct over a set of shape rows,
+  which would have emitted the reflected copies at compile time, though three
+  lanes had hand-mirrored three creatures. The Moth's body (`pilotArm` and
+  `pilotLeg` in `worlds/gallery/avatars/moth/body.puck`) and the power suit
+  (`suitArm` and `suitLeg` in
   `worlds/standard/equipment/power-suit/chassis-shapes.puck`) are written this
-  way. The [modeling authoring plan](../plans/modeling-authoring.md#the-decisions)
-  proposes the construct as a `mirror` block; it replaces this choice only if
-  the owner accepts it in that plan's review.
+  way, and so is every later creature. The [modeling authoring
+  plan](../plans/modeling-authoring.md#the-decisions) records the decision
+  beside its other designs.
 - **G17:** one lowering for a write whatever names its row, key or value: an
   interpolated name is a write target wherever a literal is, a local or a
   `for` variable resolves in every argument of a call form as it does in the
