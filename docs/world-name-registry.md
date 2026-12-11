@@ -6734,6 +6734,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].locals[].expression{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].zones` | Zone | Names | Read | `Rule.Zones` |
 | `rules[].poolForEach.pool` | Pool | Names | Read | `RulePoolIteration.Pool` |
+| `rules[].audience` | State | Names | Read | `Rule.Audience` |
 | `identity.travel[].pool` | Pool | Names | Read | `WorldIdentityPool.Pool` |
 | `properties.carriers[].pool` | Pool | Names | Read | `WorldPoolBodyCarrier.Pool` |
 | `properties.carriers[].bindings[].placement` | Placement | Names | Read | `WorldPoolBodyBinding.Placement` |

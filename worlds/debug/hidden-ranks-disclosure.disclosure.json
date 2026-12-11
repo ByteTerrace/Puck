@@ -1,0 +1,90 @@
+{
+  "schema": "puck.disclosure.fixture.v1",
+  "observer": "seat2",
+  "sessions": [
+    "replica",
+    "presentation",
+    "editor"
+  ],
+  "variants": [
+    {
+      "name": "dealt",
+      "steps": []
+    },
+    {
+      "name": "swapped",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state hiddenRanksRank1Of0 cells[key=3].value 12"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state hiddenRanksRank1Of0 cells[key=30].value 2"
+        }
+      ]
+    },
+    {
+      "name": "late-swap",
+      "steps": [
+        {
+          "at": 130,
+          "run": "world.row.set state hiddenRanksRank1Of0 cells[key=30].value 11"
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "at": 121,
+      "run": "world.budget"
+    },
+    {
+      "at": 121,
+      "run": "world.placements"
+    },
+    {
+      "at": 121,
+      "run": "world.state hiddenRanksRank1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.state hiddenRanksLit1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.placement.get station-rank3-face"
+    },
+    {
+      "at": 121,
+      "run": "world.projection"
+    },
+    {
+      "at": 145,
+      "run": "world.placements"
+    },
+    {
+      "at": 145,
+      "run": "world.budget"
+    }
+  ],
+  "fuzz": {
+    "seed": 1,
+    "lines": 64,
+    "actions": 48,
+    "from": 122,
+    "until": 148,
+    "words": [
+      "hiddenRanksRank1Of0",
+      "hiddenRanksArmy1Of0",
+      "hiddenRanksPicked1Of0",
+      "hiddenRanksLit1Of0",
+      "hiddenRanksShownOf0",
+      "station-rank3-face",
+      "3",
+      "12",
+      "30",
+      "true"
+    ]
+  }
+}

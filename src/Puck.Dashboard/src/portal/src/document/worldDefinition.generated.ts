@@ -16892,6 +16892,10 @@ export type WorldRule = {
    * The most bindings of one sweep that may fire, or null for every binding the sweep visits. Only an iterating rule (ForEach or PoolForEach) takes it. Once that many bindings have fired (or been refused) in a tick, the sweep stops: the bindings after it keep their latches and wait for a later tick, exactly as if the sweep had not reached them. The work sheet prices the rule's firings, and the writes they count against exclusive cells, at this number rather than at the iterated row's capacity, so a rule whose gate already admits only a few bindings at a time (a batch window over an ordinal, a key matching one cell) states what it runs and is priced by it.
    */
   maxFirings?: number | null;
+  /**
+   * The row whose readers the rule decides for, or null for a rule that decides for the authority. A rule that plays a seat's part (a computer at an empty chair) names that seat's row, and the compiler judges it as though it wrote that row: it refuses any read whose row withholds from a reader the named row admits (ReadsPastAudience). A family name pairs member by member with the members the rule's binding selects by its own key, so a sweep over every table reads each table's private rows for that table's seat alone.
+   */
+  audience?: string | null;
 };
 
 /**

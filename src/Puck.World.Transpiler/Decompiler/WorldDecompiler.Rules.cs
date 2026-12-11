@@ -66,7 +66,7 @@ public static partial class WorldDecompiler {
     }
 
     private static readonly HashSet<string> RuleKnownKeys = new(comparer: StringComparer.Ordinal) {
-        "name", "gate", "locals", "mode", "forEach", "poolForEach", "maxFirings", "zones", "decision", "effects",
+        "name", "gate", "locals", "mode", "forEach", "poolForEach", "maxFirings", "audience", "zones", "decision", "effects",
     };
 
     private static void AppendRuleBlock(StringBuilder sb, JsonObject rule, int indentLevel) {
@@ -199,6 +199,12 @@ public static partial class WorldDecompiler {
             sb.AppendLine(
                 CultureInfo.InvariantCulture,
                 $"{inner}maxFirings: {FormatModelField(holder: typeof(WorldRule), indentLevel: indentLevel, key: "maxFirings", node: maxFirings)}"
+            );
+        }
+        if (rule["audience"] is { } audience) {
+            sb.AppendLine(
+                CultureInfo.InvariantCulture,
+                $"{inner}audience: {FormatModelField(holder: typeof(WorldRule), indentLevel: indentLevel, key: "audience", node: audience)}"
             );
         }
         if (rule["zones"] is { } zones) {

@@ -199,6 +199,14 @@ public enum RuleRefusal : byte {
     /// <summary>A search result would reveal an input to a wider audience.</summary>
     [Refusal(door: "state.rule.compile", condition: "a search writes an output whose audience a source, score or judge read does not enclose", kind: RefusalKind.Verdict)]
     SearchWidensAudience,
+    /// <summary>A rule that decides for an audience (<see cref="Rule.Audience"/>) reads a row that withholds from a reader
+    /// the audience admits, so its decision would rest on what that reader may not know.</summary>
+    [Refusal(door: "state.rule.compile", condition: "a rule declaring an audience reads a row whose policy does not enclose that audience", kind: RefusalKind.Verdict)]
+    ReadsPastAudience,
+    /// <summary>A rule's audience names no row or family the document declares, or a family the rule's sweep does not
+    /// pair with.</summary>
+    [Refusal(door: "state.rule.compile", condition: "a rule's audience names neither a declared row nor a family of the swept members", kind: RefusalKind.Verdict)]
+    AudienceUnknown,
 
     /// <summary>A rule iterates <c>forEach: $bodies</c> against a section whose document declares no bodies.</summary>
     [Refusal(door: "state.rule.compile", condition: "a rule iterates 'forEach: $bodies' against a document whose body capacity is zero", kind: RefusalKind.Verdict)]

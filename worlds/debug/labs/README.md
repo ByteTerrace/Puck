@@ -832,8 +832,8 @@ Places: `hero` on the floor and `figure` just before the figure.
 
 ### Board games
 
-[board-games.puck](board-games.puck) holds one game station with the gallery
-catalog, including physical chess, Mancala and Reversi. Its four chairs each
+[board-games.puck](board-games.puck) holds one game station playing every game
+of the gallery's catalog; its header says what it holds. Its four chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
 station-table` lists who holds which;
 `WorldEngagement` is the engine's chair contract),

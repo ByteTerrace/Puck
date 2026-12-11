@@ -270,6 +270,22 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   cursor (cyan near, pink far), a selected man (amber) and the last move's two
   squares (terracotta), and each seated player's score line lies inboard of their
   console.
+- **Hidden ranks** draws 15 cm squares centred on the board area, the lakes in
+  water, a creation of its own the station wears while it shows the game, and its
+  pieces stand on the squares as upright tiles the rules pose
+  ([`../standard/games/hidden-ranks/station.puck`](../standard/games/hidden-ranks/station.puck)):
+  red at the near chair, blue at the far. Each tile carries two faces riding its
+  body: the one toward its owner shows its rank to its owner's seat and a blank plate
+  to every other reader, since a player at another machine is never sent the other
+  side's unrevealed ranks; the one toward the other side shows the rank once a strike
+  has shown it. A side's selected piece (an amber ring) and the squares it can reach
+  (green discs) are dealt from rows only that side's seat reads. A square's ring lights
+  for each chair's cursor (cyan near, pink far) and the last move's two squares
+  (terracotta). Each seated player's line holds SHUFFLE (at their left) and READY (at
+  their right) while the armies are arranged, and the score once play begins. Two
+  players at one machine share a screen that draws the operator's view, as the card
+  games' hands do, so they see both armies' ranks until a local screen draws as its
+  seats.
 
 ### Mancala and Reversi
 
@@ -431,6 +447,28 @@ places, and eight of them win. The 104 cards are bodies, so a world stands Spide
 at as many stations at once as its body capacity admits; another station shows
 that Spider is playing at another table until one stops.
 
+Hidden ranks is the two-army game of concealed ranks on a ten by ten board with two
+lakes in its middle. The near chair plays red, which moves first, and the far chair
+blue; the computer plays a side whose chair stands empty, and decides only from what
+that side's seat may know. Each side has forty pieces, upright tiles in its colour
+whose rank faces their owner: a flag, six bombs, a marshal (10), a general (9), two
+colonels (8), three majors (7), four each of captains (6), lieutenants (5) and
+sergeants (4), five miners (3), eight scouts (2) and a spy (S). A game opens with
+each army dealt in a shuffled arrangement on its own four back rows: pick one of your
+pieces and then another to swap their ranks, pick SHUFFLE on your line to deal your
+army afresh, and READY once it suits you (with the keys, step back off your back row
+onto the line). The other side sees none of it. Once both are ready, on your turn
+pick a piece to select it, and every square it can go to lights for you alone; pick a
+lit square to move there. A piece steps one square along a row or column, a scout
+runs any number of empty squares and may strike at the end of its run, and bombs and
+the flag never move; no piece enters a lake. Moving onto an enemy strikes it: both
+ranks are shown to both sides (a struck piece's back shows its rank from then on), the
+higher rank wins and equal ranks both leave the board. The spy takes the marshal only
+when the spy strikes, a miner takes a bomb that any other striker falls to, and
+striking the flag wins. A side that cannot move loses (neither able to move is a
+draw), and no piece may move between the same two squares more than three times
+running. When the game ends every rank is shown, and a pick starts the next.
+
 Poker is no-limit Texas hold'em for two to four players, one at each place that
 sits down, the computer at every empty chair. Each seat sees only its own two
 cards; the button, the blinds, the flop, turn and river follow, and a hand ends at
@@ -443,7 +481,7 @@ everything.
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider` or `poker` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider`, `poker` or `hidden-ranks` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -475,6 +513,8 @@ everything.
 | Read a station's backgammon | `world.state backgammonTurn`, `backgammonDie1`, `backgammonDie2`, `backgammonLeft1`, `backgammonLeft2`, `backgammonBar1`, `backgammonBar2`, `backgammonOff1`, `backgammonOff2`, `backgammonCube`, `backgammonOwner`, `backgammonOffer`, `backgammonWinner`, `backgammonPoints`, `backgammonScore1`, `backgammonScore2`, `backgammonRefusal` (one cell a station), `world.state backgammonPointOf<i>` (each point's checkers, White's positive), `backgammonSpotOf<i>` (where each checker stands) |
 | Play a station's Spider | `spider.deal <i>`, `spider.draw <i>`, `spider.move <i> ...` (the station's number first, as every station command takes; `help spider.move` names the piles) |
 | Play a station's poker | `poker.fold`, `poker.call`, `poker.raise`, `poker.allin` (a station and a seat), `poker.deal <i>`, `poker.match <i>` |
+| Play a station's hidden ranks | `hidden-ranks.shuffle <i> <side>`, `hidden-ranks.swap <i> <side> <a> <b>`, `hidden-ranks.ready <i> <side>` (side 1 red, 2 blue; pieces 0 to 39, piece k on the side's k-th home square), `hidden-ranks.move <i> <side> <from> <to>` (squares row * 10 + column, row 0 nearest the near chair and column 0 at its right), `hidden-ranks.new <i>` |
+| Read a station's hidden ranks | `world.state hiddenRanksPhase` (0 arranging, 1 playing, 2 over), `hiddenRanksTurn`, `hiddenRanksWinner` (3 a draw), `hiddenRanksReady1`, `hiddenRanksReady2`, `hiddenRanksMoves`, `hiddenRanksWins1`, `hiddenRanksWins2`, `hiddenRanksDraws` (one cell a station), `world.state hiddenRanksCellOf<i>` (each piece's square, -1 off the board), `hiddenRanksShownOf<i>` (each struck piece's rank), `hiddenRanksRank1Of<i>` and `hiddenRanksRank2Of<i>` (a side's ranks, read by its seat alone) |
 
 ## Cost
 
@@ -590,6 +630,16 @@ computer playing a game through.
 [`spider-station-tests.puck`](../debug/spider-station-tests.puck) and
 [`spider-tables-tests.puck`](../debug/spider-tables-tests.puck) hold Spider's
 rules, its glass and the quota of stations that stand it at once;
+[`hidden-ranks-tests.puck`](../debug/hidden-ranks-tests.puck) holds hidden ranks'
+rules (the deal, swaps, the setup's end, steps, refusals, the scout's run and strike,
+strikes, the spy, miner, bomb and flag, the side left unable to move, the two-squares
+rule, a new game, and the computer arranging, taking and playing);
+[`hidden-ranks-station-tests.puck`](../debug/hidden-ranks-station-tests.puck) its
+glass (the computer at both empty chairs, a seated player's selection and swap,
+READY and a move, the cancel button, the pieces put away); and
+[`hidden-ranks-disclosure.puck`](../debug/hidden-ranks-disclosure.puck) is the
+noninterference fixture (`puck disclosure`) that changes red's ranks and holds that
+blue's seat is handed the same bytes.
 [`poker-tests.puck`](../debug/poker-tests.puck),
 [`poker-computer-tests.puck`](../debug/poker-computer-tests.puck) and
 [`poker-station-tests.puck`](../debug/poker-station-tests.puck) hold poker's

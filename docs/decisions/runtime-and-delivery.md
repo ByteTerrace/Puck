@@ -97,7 +97,7 @@ a generic name removes the trademark but not the likeness.
 the same treatment.** A game keeps its mechanics, takes a generic name, and is
 re-themed wherever it still resembles the product. Five games ship under
 generic names: `tetromino`, `rulepush` (its player is an imp, and its levels
-and word tiles are Puck's own), `hiddenranks`, `wordspy` (with Puck's own
+and word tiles are Puck's own), `hidden-ranks`, `wordspy` (with Puck's own
 board words), and `paddleball`. A game with a generic name, such as chess, Go,
 Reversi, Hearts or Snake, keeps it. A citation of a real product as prior art,
 such as an emulator reference or a game named for its feel, is not a shipped

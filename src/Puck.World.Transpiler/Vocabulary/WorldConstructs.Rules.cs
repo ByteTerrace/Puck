@@ -56,7 +56,7 @@ public static partial class WorldConstructs {
     private static IReadOnlyList<WorldConstruct> Rules() => [
         new(
             DocumentMember: "rules[]",
-            Grammar: "rule \"name\" { [local …]* [when Gate] [mode: …] [forEach: …] [maxFirings: N] [decision { … }] <effect>* }",
+            Grammar: "rule \"name\" { [local …]* [when Gate] [mode: …] [forEach: …] [maxFirings: N] [audience: row] [decision { … }] <effect>* }",
             Keyword: "rule",
             Members: [
                 QuotedName(key: "name", summary: "The rule's name, which a group claims it by and a trace reports."),
@@ -81,6 +81,13 @@ public static partial class WorldConstructs {
                     Name: "maxFirings",
                     Position: WorldMemberPosition.Property,
                     Summary: "The most bindings of one iterating sweep that may fire in a tick; the sweep stops there, the rest wait for a later tick, and the work sheet prices the rule's firings at this number instead of the iterated row's capacity."
+                ),
+                new(
+                    DocumentKeys: ["audience"],
+                    Kind: WorldMemberKind.Reference,
+                    Name: "audience",
+                    Position: WorldMemberPosition.Property,
+                    Summary: "The row whose readers the rule decides for, such as a seat's audience row for a computer playing that seat: the compiler refuses any read of a row that withholds from a reader the named row admits. A family name pairs each member with the members the rule's binding selects by its own key, so a sweep over every table decides for each table's seat alone."
                 ),
                 new(
                     DocumentKeys: ["effects"],

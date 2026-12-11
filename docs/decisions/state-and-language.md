@@ -2503,6 +2503,63 @@ tick while sending inputs costs only what moved it. The rules that make it sound
 Field state that goes by outputs travels as runs keyed by field ordinal and is
 applied once per delivery; both modes share that one apply path.
 
+### A body shows each reader the face its disclosure allows
+
+A token that is a body on a holodeck can carry hidden information on it: a
+hidden-rank game's piece shows its rank to its owner and a blank face to
+everyone else. **The invariant:** the face a reader is drawn depends only on
+cells that reader may read; a reader withheld a piece's rank is never sent it,
+in state or in the placement rows that pick what is drawn.
+
+**The door.** A face is a placement that rides the body (`attach { placement:
+<body's placement> }`) and responds to state: its `respond` entries pick the
+creation it shows by comparing the hidden row's cell (`rank[piece] == r`), and
+its authored prototype is the face every other reader sees. Every recipient's
+placements pass `WorldStateDisclosure.DisclosedPlacements`, which hands a
+responding row to a reader with the holding bit of every entry over a cell the
+reader may not read cleared (`WorldPlacementResponse.Disclosed`); the reader's
+presentation draws `ShownPrototypeId` from that holding, so the face the
+authority chose never reaches a reader who may not read the row it read. A
+revealed rank is a public row the same face, or a second face on the body's
+other side, responds to. A body's own look stays the same for every reader, and
+its collider is its kit's, so nothing a hidden cell picks moves the
+simulation. Nothing in the engine changes for this: an attached row's
+responses are drawn through the stamp pool, and `WorldPlacementAudiences.Varies`
+already counts a responding row over a withholding row as varying. **Where it
+stops:** the shown face is decided only for the reader's own stream. A local
+screen draws the operator's view until [a local screen draws as its
+seats](../plans/disclosure.md#a-local-screen-draws-as-its-seats), so two seats
+on one machine see both armies' ranks, as they see both Crazy Eights hands; a
+rule that writes a hidden cell into a public row declassifies it, as every rule
+write may.
+
+### A rule that plays for a reader reads as that reader
+
+A computer playing an empty chair in a hidden-information game must decide from
+what that chair's seat may know, never from the other side's hidden rows.
+Rules are the authority's program and read any row, so "the computer's rules
+remember not to read it" is a convention, not a guarantee. **The invariant:** a
+rule that declares `audience: <row>` reads only rows whose declared policy
+encloses that row's (`StateVisibility.Encloses`), the same judgement a
+transform's write meets.
+
+**The door is the compiler.** `RuleCompiler.Compile` runs
+`RuleCompiler.RequireReadsWithinAudience` over the compiled rule's whole read
+set (`CompiledRule.CollectReads`, every branch and a world rule's decision
+included) and refuses `ReadsPastAudience` naming both rows. The rule is judged
+as though it wrote the audience row: an unrelated public row is read freely, a
+row private to the same seat (`readersFrom` the seat's audience row) is read,
+and the other side's private row is refused. A family audience pairs member by
+member with the members the rule's binding selects by its own key
+(`CellAccess.OwnMember`), so one rule sweeping every station decides each
+station's seat from that station's rows alone; a read of a named row or of a
+member by a literal key is judged against every member. **Where it stops:** the
+check reads declarations, so a computer's scratch rows take the seat's audience
+too (an authority-only row does not enclose a seat's), and what the rule writes
+is not judged: its move is public, as a player's is. The hidden-rank game's
+computer (`worlds/standard/games/hidden-ranks/rules.puck`) declares it on every
+rule that weighs or arranges for a side.
+
 ---
 
 [Decisions](README.md) · [The programme](../plans/state-and-language.md)

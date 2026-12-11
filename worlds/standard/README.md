@@ -431,12 +431,26 @@ Backgammon ([`games/backgammon/`](games/backgammon/)) is two:
 | [`rules.puck`](games/backgammon/rules.puck) | Backgammon for any number of tables: each table's board a member of a family, its dice a seeded draw site of its own, the mailbox judging each step (hitting, the bar, bearing off, and the use-both and higher-die rules read in closed form from a survey of the board), the doubling cube, gammons and backgammons, where each checker stands for a presentation, and the computer's play (`backgammonComputer`, optional), which weighs each step by hand and doubles and takes by the pip count. |
 | [`station.puck`](games/backgammon/station.puck) | Backgammon on the game station: the board on the glass, the checkers, the dice's faces and the cube a holodeck pool posed by the rules, White at the near chair and Black at the far, the computer at an empty chair's side, the selected checker's landings and the last turn lit, the pip counts and the score lines. |
 
-| Module | What it provides |
+Mancala ([`games/mancala/`](games/mancala/)) is two:
+
+| Library | What it hands a world |
 |---|---|
-| [Mancala rules](games/mancala/rules.puck) | Author the number of opening seeds and the capture variant. The move plan sows, captures, grants extra turns and sweeps the board at the end. |
-| [Mancala station](games/mancala/station.puck) | Near and far play one row each. The board stands a body for each seed and confirms each move after the last seed settles. |
-| [Reversi rules](games/reversi/rules.puck) | Eight-direction brackets, forced passes and the final disc count. The computer uses member-bound search over the same move judge. |
-| [Reversi station](games/reversi/station.puck) | Black near, White far, with a 64-disc holodeck pool. A settled drop goes through the move judge, and the rules turn the outflanked discs over. |
+| [`rules.puck`](games/mancala/rules.puck) | Mancala for any number of tables, with the opening seeds and the capture variant authored: the move plan sows, captures, grants another turn and sweeps the board at the end. |
+| [`station.puck`](games/mancala/station.puck) | Mancala on the game station: near and far play one row each, the board stands a body for each seed, and a move is confirmed once its last seed settles. |
+
+Reversi ([`games/reversi/`](games/reversi/)) is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/reversi/rules.puck) | Reversi for any number of tables: brackets in eight directions, forced passes and the final disc count, and a computer that searches over the same move judge, a job a table. |
+| [`station.puck`](games/reversi/station.puck) | Reversi on the game station: Black near and White far over a pool of 64 two-faced discs; a settled drop goes through the move judge, and the rules turn the outflanked discs over. |
+
+Hidden ranks, the two-army game of concealed ranks ([`games/hidden-ranks/`](games/hidden-ranks/)), is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/hidden-ranks/rules.puck) | Hidden ranks for any number of tables: each side's forty ranks a family member read by its seat alone, a setup in which each side shuffles and swaps its army unseen, the mailbox judging steps, the scout's run and strikes (which show both ranks to both sides), the spy, miner, bomb and flag, the two-squares rule and the side left unable to move, and the computer's play (`hiddenRanksComputer`, optional), which arranges and weighs moves from what its own seat may read, the compiler refusing any other read (`audience:`). |
+| [`station.puck`](games/hidden-ranks/station.puck) | Hidden ranks on the game station: the board on the glass, the pieces a holodeck pool of upright tiles posed by the rules, each carrying a face toward its owner that shows its rank to its owner's seat alone and a face toward the other side that shows it once struck, red at the near chair and blue at the far, the computer at an empty chair's side, each side's selection and reach dealt from rows its seat alone reads, SHUFFLE and READY on each player's line while the armies are arranged, and the score. |
 
 Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 

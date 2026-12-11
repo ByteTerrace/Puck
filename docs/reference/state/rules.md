@@ -184,6 +184,7 @@ refusal inside the rule, such as `gate`, `locals[0]`, or
 | `ReduceChannelMalformed`, `SymmetryChannelMalformed`, `ArgRowNotKeyed` | A malformed reserved channel, or a key-yielding read over an unkeyed row. |
 | `ZoneTableMalformed` | An empty zone table, an entry that isn't an ordered zone, entries over different token domains or kinds, or `forEach: $zones` with no table. |
 | `BodiesUnserved` | `forEach: $bodies` against a document that declares no bodies. |
+| `ReadsPastAudience`, `AudienceUnknown` | A rule declaring `audience:` reads a row withheld from the readers that row lists, or names no declared row or family ([Decide for a seat](#decide-for-a-seat)). |
 | `RuleGroupMalformed` | A malformed rule group or undo declaration. |
 | `IrreversibleResultRead` | A later effect reads what an irreversible arm writes. |
 | `Vector…` | A vector operand, mix, filter, or destination refused; see [Vectors and embedding spaces](vectors.md). |
@@ -386,6 +387,35 @@ changes. When it doesn't, the bindings past the bound wait, and a Level gate
 that stays open for an early binding can keep a later one waiting indefinitely.
 Only an iterating rule (`forEach` or a pool sweep) takes `maxFirings`, it must be
 at least 1, and a decision refuses it.
+
+### Decide for a seat
+
+A rule that plays a seat's part, such as a computer at an empty chair in a
+hidden-information game, names the seat's audience row (the row private rows
+name as their `readersFrom`) as its `audience`:
+
+```puck
+rule "computer-weigh" {
+  forEach: hiddenRanksGameOf
+  audience: hiddenRanksSeat1Of
+  local own = hiddenRanksRank1Of[$member][0] ?? 0
+  when own > 0
+  hiddenRanksMark[$member] = 1
+}
+```
+
+The compiler judges every row the rule reads, its gate, locals, effects and a
+world rule's decision included, against the readers that row lists
+(`RuleCompiler.RequireReadsWithinAudience`, the enclosure check a transform's
+write meets): a public row and a row private to the same readers are read, and
+a row private to anyone else is refused with `ReadsPastAudience`. Naming a
+family pairs each member with the members the rule's binding selects by its own
+key, so one rule sweeping every table reads each table's private rows for that
+table's seat alone; a read of a named row, or of a member by a literal key, is
+judged against every member. What the rule writes is not judged: a decision is
+published as a player's move is. The rule's own working rows take the seat's
+audience too, since an authority-only row withholds from the seat
+([the decision](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).
 
 ## Choose Level or Edge
 

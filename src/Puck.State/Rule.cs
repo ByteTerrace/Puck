@@ -68,6 +68,13 @@ namespace Puck.State;
 /// writes they count against exclusive cells, at this number rather than at the iterated row's capacity, so a rule whose
 /// gate already admits only a few bindings at a time (a batch window over an ordinal, a key matching one cell) states
 /// what it runs and is priced by it.</param>
+/// <param name="Audience">The row listing the readers the rule decides for (a seat's audience row, which private rows name
+/// as their <c>readersFrom</c>), or <see langword="null"/> for a rule that decides for the authority. A rule that plays a
+/// seat's part (a computer at an empty chair) names that seat's row, and the compiler refuses any read whose row withholds
+/// from a reader the named row lists (<see cref="RuleRefusal.ReadsPastAudience"/>): a public row and a row private to the
+/// same readers are read, a row private to anyone else is not. A family name pairs member by member with the members the
+/// rule's binding selects by its own key, so a sweep over every table reads each table's private rows for that table's
+/// seat alone.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record Rule(
     [property: DocumentName(WorldNameKind.Rule, WorldNameRole.Declares)]
@@ -81,7 +88,9 @@ public record Rule(
     [property: DocumentName(WorldNameKind.Zone, WorldNameRole.Names)]
     [property: JsonPropertyOrder(7)][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Zones = null,
     [property: JsonPropertyOrder(8)][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RulePoolIteration? PoolForEach = null,
-    [property: JsonPropertyOrder(9)][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxFirings = null
+    [property: JsonPropertyOrder(9)][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxFirings = null,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)]
+    [property: JsonPropertyOrder(10)][property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Audience = null
 );
 /// <summary>One rule-level pool sweep. The evaluator snapshots full instance handles at the beginning of its pass,
 /// so releasing a snapshot member cannot make a later reclaim of its slot appear in that same pass.</summary>
