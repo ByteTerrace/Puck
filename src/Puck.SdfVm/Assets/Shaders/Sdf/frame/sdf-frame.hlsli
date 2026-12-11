@@ -5,7 +5,8 @@
 // viewBase) are the views set's block, passGroup, written per view by SdfFrameBlock: imageExtent is the engine extent,
 // the largest a view renders and the per-view visibility record stride; viewportCount every view the frame renders;
 // screenCount one past the highest screen whose source is bound (views only); instanceMaskWordCount the live program's
-// mask width; meshDraws the frame's staged mesh draws, the bound the mesh hit door holds a hit's draw to (sdfMeshResolveHit).
+// mask width; meshDraws the frame's staged mesh draws, the bound the mesh hit door holds a hit's draw to (sdfMeshResolveHit);
+// meshEntries the look entries the frame staged, the bound every look-entry word read holds its entry to (sdfMeshEntryWord).
 // Each view renders through its own set of dispatches, one deep in Z, so a kernel's view is worldViewOf(id.z).
 
 // The view a dispatch-set invocation renders.
