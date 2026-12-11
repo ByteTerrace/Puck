@@ -614,8 +614,7 @@ toward one of its ranged lights reaches the box of the tile's hit points
 (`sdfViewsNarrowSelectionOccluders`), and a binned view's filter pass resolves
 each tile's share of up to eight of the selection's traced lights once
 (`sdfViewsStoreSelectionShares`), which its pixels read in place of their
-probe slots' lists. A view whose selection (the masks' lights and every light
-past them, `sdfViewSelectedLights`) holds more than
+probe slots' lists. A view whose table holds more than
 `SdfViewsTiledLights` lights builds a narrower list for each 8×8 tile
 (`sdfViewsTileLights` in `passes/sdf-views-lights.hlsli`): it bounds the tile's hit points by two boxes,
 the hits nearer than the middle of the tile's depth range and the rest, and keeps
@@ -637,11 +636,11 @@ under the default response and an authored light phase alike, so a room's
 pixels walk the fixtures, screens and emitter faces that light the room and not
 those whose range crosses its walls. A pixel then walks only the lights that can
 reach its tile, and `gpu.lights.visited` and `gpu.lights.faces` count its visits.
-The views stage walks a wave's lists one at a time (`SdfLightVisits` in
+The views stage walks a wave's lists one run at a time (`SdfLightVisits` in
 `shade/sdf-light.hlsli`): every lane of a view walking its selection shares one
-list, a tile's lanes split between its near and far lists, and a visit walks
-one list for the lanes holding it, so the walk's position and the light records
-it reads are the wave's rather than each lane's.
+list, and a binned tile's near and far lists lie in one pool run, which a visit
+walks once while each lane takes its own list's entries, so the walk's position
+and the light records it reads are the wave's rather than each lane's.
 A binned
 view's filter pass decides each tile's masks and writes them into the shade
 bins, where its views kernels read them

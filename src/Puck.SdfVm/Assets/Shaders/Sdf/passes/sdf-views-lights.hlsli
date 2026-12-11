@@ -56,23 +56,13 @@ static const uint SdfViewsFilterRateDetail = 3u;
 // of views reading them, at the waystation's five lights), so tiles pay only where the selected lights that cannot reach
 // a tile's points cost a pixel more than that: a visit to such a light costs about 34 µs a light at full coverage (the
 // lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit half). The threshold counts the
-// view's selection, the lights a pixel without tiles visits (sdfViewSelectedLights), not the table, which holds every
-// light the world streams in whether or not the view reaches it. The count is the pass block's, uniform across a
-// dispatch, so every lane of a group takes the same side of the tile's barriers, and the filter pass and views decide
-// alike.
+// table. The count is the pass block's, uniform across a dispatch,
+// so every lane of a group takes the same side of the tile's barriers, and the filter pass and views decide alike.
 static const uint SdfViewsTiledLights = 32u;
 
-// The lights a pixel walking its view's selection visits (sdfViewLightList): the pass block's masks' lights, then every
-// light of the table past them.
-uint sdfViewSelectedLights() {
-    uint4 bits = (countbits(passGroup.directionalLightMask) + countbits(passGroup.rangedLightMask));
-    uint tableCount = worldLightCount();
-
-    return ((((bits.x + bits.y) + bits.z) + bits.w) + ((tableCount > SdfLightMaskLights) ? (tableCount - SdfLightMaskLights) : 0u));
-}
-// Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a selection past SdfViewsTiledLights.
+// Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a table past SdfViewsTiledLights.
 bool sdfViewsTilesLights() {
-    return (sdfViewSelectedLights() > SdfViewsTiledLights);
+    return (worldLightCount() > SdfViewsTiledLights);
 }
 
 #if defined(SDF_VIEWS_BINNED)
