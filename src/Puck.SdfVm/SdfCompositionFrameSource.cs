@@ -471,9 +471,12 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var code = CodeComponent;
         var codeMoved = (m_pendingRevisions[code] != m_emittedRevisions[code]);
 
-        // Seats too sparse to settle and near the ceiling start over; otherwise the owner of a segment that would settle
-        // is asked whatever its revisions say, which moves that one segment down.
-        if (m_segments.MustReseat) { m_segments.Reseat(); }
+        // Seats too sparse to settle start over; otherwise the owner of a segment that would settle is asked whatever its
+        // revisions say, which moves that one segment down. Starting over lets go of every segment, so every emitter is
+        // asked in this pass: one kept on its standing revisions would be kept holding nothing.
+        var reseated = m_segments.MustReseat;
+
+        if (reseated) { m_segments.Reseat(); }
         var settling = m_segments.SettlingOwner;
 
         m_segments.BeginPass();
@@ -484,7 +487,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 var length = (m_revisionOffsets[(index + 1)] - start);
                 var emitted = m_emitted[index];
 
-                if (emitted && !codeMoved && (index != settling) && m_pendingRevisions.AsSpan(length: length, start: start).SequenceEqual(other: m_emittedRevisions.AsSpan(length: length, start: start))) {
+                if (emitted && !codeMoved && !reseated && (index != settling) && m_pendingRevisions.AsSpan(length: length, start: start).SequenceEqual(other: m_emittedRevisions.AsSpan(length: length, start: start))) {
                     m_segments.KeepOwner(owner: index);
                     continue;
                 }
