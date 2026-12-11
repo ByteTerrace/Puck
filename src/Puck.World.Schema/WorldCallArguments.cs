@@ -160,7 +160,8 @@ public static class WorldCallArguments {
         if ((leaf == typeof(StateChannelRef)) || (leaf == typeof(CellName))) {
             return WorldArgumentForm.Name;
         }
-        if (leaf == typeof(ExpressionProgram)) {
+        // A whole-number argument a rule may compute is an expression, whose literal spells the number it is.
+        if ((leaf == typeof(ExpressionProgram)) || (leaf == typeof(StateInteger))) {
             return WorldArgumentForm.Expression;
         }
         if (leaf.IsEnum) {

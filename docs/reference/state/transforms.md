@@ -164,6 +164,11 @@ The `selector` (a `ZoneSelector`) chooses the tokens:
 
 - `count` moves 1 to 4,096 tokens in one transfer, each selected afresh from
   what remains. `Key` and `Slice` move one selection, so their count is 1.
+  The count may be a value the rule computes, such as a cell, a local or an
+  expression (`deal want from deck to hand`, `count: more - 1`): the firing
+  reads it as a whole number and refuses it as it would a literal out of range
+  or larger than the source holds, and the transfer is priced as moving the
+  source's whole capacity.
 - A literal `key` must name a token when the source's token domain is full (its
   seeded cells fill its capacity, so it never gains a key): the world refuses
   to compile otherwise, since the transfer could only be refused when it runs.
@@ -666,7 +671,12 @@ transform clearEnclosed(row: board, from: cell(moveCell, $value), lower: 2, uppe
 The board must be an `Int` board, and the range can't contain its empty value.
 The origin can be a literal cell or a dynamic key. The row can be a family member a
 sweep binds, such as `goBoard[$member]`, each member a board over its own copy of one
-grid, as `boardCombine`'s can.
+grid, as `boardCombine`'s can. Each bound may be a value the rule computes, so one
+rule clears whichever side was captured (`lower: foe, upper: foe` with
+`local foe = 3 - mark`); a firing whose computed group range takes in the empty
+value, or whose computed boundary range is reversed, is refused
+(`ClearEnclosedRange`), and the transform is priced for the costliest ranges its
+board's planes can read.
 
 ## Move pool tokens along a ray with pushRay
 

@@ -41,10 +41,16 @@ public static partial class ArenaTransforms {
                 refusal: out refusal
             );
         }
+        // A bound the rule computed replaces the transform's own, and is judged here as a literal is at compile time.
+        var lower = binding.Integers.Or(own: enclosed.Lower, place: 0);
+        var upper = binding.Integers.Or(own: enclosed.Upper, place: 1);
+        var boundaryLower = binding.Integers.Or(own: enclosed.BoundaryLower, place: 2);
+        var boundaryUpper = binding.Integers.Or(own: enclosed.BoundaryUpper, place: 3);
+
         if (
-            (enclosed.Lower > enclosed.Upper) ||
-            ((layout.Empty >= enclosed.Lower) && (layout.Empty <= enclosed.Upper)) ||
-            (enclosed.BoundaryLower > enclosed.BoundaryUpper)
+            (lower > upper) ||
+            ((layout.Empty >= lower) && (layout.Empty <= upper)) ||
+            (boundaryLower > boundaryUpper)
         ) {
             return Refuse(
                 code: TransformRefusal.ClearEnclosedRange,
@@ -62,8 +68,8 @@ public static partial class ArenaTransforms {
 
         if (
             !arena.TryReadBoardCell(cell: origin, rowOrdinal: rowOrdinal, value: out var placed) ||
-            !arena.TryReadBoardRange(lower: enclosed.Lower, mask: membersLease.Span, rowOrdinal: rowOrdinal, upper: enclosed.Upper) ||
-            !arena.TryReadBoardRange(lower: enclosed.BoundaryLower, mask: boundaryLease.Span, rowOrdinal: rowOrdinal, upper: enclosed.BoundaryUpper)
+            !arena.TryReadBoardRange(lower: lower, mask: membersLease.Span, rowOrdinal: rowOrdinal, upper: upper) ||
+            !arena.TryReadBoardRange(lower: boundaryLower, mask: boundaryLease.Span, rowOrdinal: rowOrdinal, upper: boundaryUpper)
         ) {
             return Refuse(
                 code: TransformRefusal.ClearEnclosedBoard,

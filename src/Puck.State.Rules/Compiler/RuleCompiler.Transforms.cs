@@ -74,6 +74,13 @@ public static partial class RuleCompiler {
                     transform: out resolved
                 );
             }
+            // A direct mutation has no rule to compute an argument with: it carries every argument as a literal.
+            if (effect is TransformStateEffect { Integers.Length: > 0 }) {
+                reason = "a direct transform carries every whole-number argument as a literal; only a rule computes one";
+                resolved = null;
+
+                return false;
+            }
 
             reason = string.Empty;
 
@@ -241,10 +248,31 @@ public static partial class RuleCompiler {
         );
         var reads = new List<int>();
         var writes = new List<int>();
+        var integers = new List<TransformIntegerRef>();
         CompiledCellRef? keyRef = null;
         LiveRow? fromRow = null;
         LiveRow? toRow = null;
         var sourceCost = RuleWork.Zero;
+        // A whole-number argument: a literal the transform keeps, or a value the rule computes, compiled to an address
+        // a firing reads into the argument's place (TransformIntegers). A computed value that folds to a whole number
+        // is the literal it folds to.
+        long Integer(StateInteger argument, int place, string label, out bool literal) {
+            literal = true;
+            if (argument.Computed is not { } program) {
+                return argument.Literal;
+            }
+            if (TryFoldContextFree(expression: program, kind: out var kind, raw: out var raw) && (kind == CellKind.Int)) {
+                return raw;
+            }
+
+            literal = false;
+            integers.Add(item: new TransformIntegerRef(
+                Place: place,
+                Reference: CompileKeyExpression(context: context, expression: program, ruleName: ruleName, where: label)
+            ));
+
+            return 0L;
+        }
 
         resolved = null;
         switch (transform) {
@@ -354,13 +382,15 @@ public static partial class RuleCompiler {
                         );
                         writes.Add(item: Ordinal(name: transferTo));
                     }
+                    // A count the rule computes is judged when the firing reads it, against what the source holds.
+                    var transferCount = Integer(argument: (transfer.Count ?? 1L), label: "transfer 'count'", literal: out var countLiteral, place: 0);
+
                     if (
                         !Enum.IsDefined(value: transfer.Selector) ||
                         ((transfer.Selector is ZoneSelector.Key or ZoneSelector.Slice) != (transfer.Key is not null)) ||
                         ((transfer.Selector == ZoneSelector.Random) != (transfer.Draw is not null)) ||
-                        (transfer.Count < 1) ||
-                        (transfer.Count > StateTransferCapacity.MaxTransferCount) ||
-                        ((transfer.Selector is ZoneSelector.Key or ZoneSelector.Slice) && (transfer.Count != 1))
+                        (countLiteral && ((transferCount < 1) || (transferCount > StateTransferCapacity.MaxTransferCount))) ||
+                        ((transfer.Selector is ZoneSelector.Key or ZoneSelector.Slice) && (!countLiteral || (transferCount != 1)))
                     ) {
                         throw Invalid(message: $"transfer requires selector arguments matching the selector and a count of 1..{StateTransferCapacity.MaxTransferCount} (exactly 1 by key or slice)");
                     }
@@ -431,7 +461,8 @@ public static partial class RuleCompiler {
                     }
 
                     resolved = new ArenaTransform.Transfer(
-                        Count: transfer.Count,
+                        Count: (countLiteral ? ((int)transferCount) : 1),
+                        CountComputed: !countLiteral,
                         DrawRowOrdinal: ((transfer.Draw is { } site)
                         ? Ordinal(name: site.Spelling)
                         : -1),
@@ -985,18 +1016,24 @@ public static partial class RuleCompiler {
                     if (
                         (enclosedRow.EffectiveDomain is not StateDomain.CellsOf enclosedBoard) ||
                         (context.FindTopology(name: enclosedBoard.Topology) is not { } enclosedTopology) ||
-                        (enclosedRow.Kind != CellKind.Int) ||
-                        (enclosed.Lower > enclosed.Upper) ||
-                        ((enclosedBoard.Empty >= enclosed.Lower) && (enclosedBoard.Empty <= enclosed.Upper))
+                        (enclosedRow.Kind != CellKind.Int)
                     ) {
                         throw Invalid(message: "clearEnclosed requires an integer board and an enclosed range that excludes the board's empty value");
                     }
 
-                    var enclosedOrigin = -1;
-                    var boundaryLower = (enclosed.BoundaryLower ?? enclosedBoard.Empty);
-                    var boundaryUpper = (enclosed.BoundaryUpper ?? enclosedBoard.Empty);
+                    // A bound the rule computes is judged when the firing reads it; a literal pair is judged here.
+                    var lower = Integer(argument: enclosed.Lower, label: "clearEnclosed 'lower'", literal: out var lowerLiteral, place: 0);
+                    var upper = Integer(argument: enclosed.Upper, label: "clearEnclosed 'upper'", literal: out var upperLiteral, place: 1);
+                    var boundaryLower = Integer(argument: (enclosed.BoundaryLower ?? enclosedBoard.Empty), label: "clearEnclosed 'boundaryLower'", literal: out var boundaryLowerLiteral, place: 2);
+                    var boundaryUpper = Integer(argument: (enclosed.BoundaryUpper ?? enclosedBoard.Empty), label: "clearEnclosed 'boundaryUpper'", literal: out var boundaryUpperLiteral, place: 3);
 
-                    if (boundaryLower > boundaryUpper) {
+                    if (lowerLiteral && upperLiteral && ((lower > upper) || ((enclosedBoard.Empty >= lower) && (enclosedBoard.Empty <= upper)))) {
+                        throw Invalid(message: "clearEnclosed requires an integer board and an enclosed range that excludes the board's empty value");
+                    }
+
+                    var enclosedOrigin = -1;
+
+                    if (boundaryLowerLiteral && boundaryUpperLiteral && (boundaryLower > boundaryUpper)) {
                         throw Invalid(message: "clearEnclosed requires an ordered boundary range");
                     }
 
@@ -1023,18 +1060,19 @@ public static partial class RuleCompiler {
                     resolved = new ArenaTransform.ClearEnclosed(
                         BoundaryLower: boundaryLower,
                         BoundaryUpper: boundaryUpper,
+                        BoundsComputed: (integers.Count > 0),
                         From: ((keyRef is null)
                         ? InternKey(
                             context: context,
                             name: enclosedFrom
                         )
                         : default),
-                        Lower: enclosed.Lower,
+                        Lower: lower,
                         Origin: ((keyRef is null)
                         ? enclosedOrigin
                         : -1),
                         RowOrdinal: enclosedOrdinal,
-                        Upper: enclosed.Upper
+                        Upper: upper
                     );
 
                     break;
@@ -1053,6 +1091,7 @@ public static partial class RuleCompiler {
             ) + sourceCost),
             describe: DescribeTransform(transform: transform),
             fromRow: fromRow,
+            integers: [.. integers],
             keyRef: keyRef,
             reads: [.. reads],
             toRow: toRow,
@@ -1354,8 +1393,10 @@ public static partial class RuleCompiler {
         var cells = (topology?.CellCount ?? 0);
         var directions = ((long)(topology?.DirectionCount ?? 0));
         var words = ((long)BitWords.WordsFor(members: cells));
-        var reads = (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.Upper)
-            + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.BoundaryUpper));
+        var reads = (enclosed.BoundsComputed
+            ? (2L * TransformWork.MostBoardRangeRead(cells: cells, context: context, rowOrdinal: enclosed.RowOrdinal))
+            : (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.Upper)
+                + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.BoundaryUpper)));
 
         return ((((directions + (5L * words)) + reads) + (cells * (5L + (3L * directions)))) + TransformWork.BoardCellsWrite(cells: cells, words: words));
     }
@@ -1445,11 +1486,15 @@ public static partial class RuleCompiler {
 
         foreach (var from in froms) {
             var fromMembers = context.RowCapacity(rowOrdinal: from);
+            // A count the rule computes moves at most what the source can hold.
+            var counted = (transfer.CountComputed
+                ? fromMembers
+                : transfer.Count);
             var tokens = Math.Min(
                 val1: fromMembers,
                 val2: (slice
                     ? fromMembers
-                    : transfer.Count)
+                    : counted)
             );
             var reorder = ((2L * fromMembers) + TransformWork.Reorder(
                 context: context,
@@ -1458,7 +1503,7 @@ public static partial class RuleCompiler {
             ));
             var within = (slice
                 ? reorder
-                : (transfer.Count * reorder));
+                : (counted * reorder));
 
             foreach (var to in tos) {
                 var toMembers = context.RowCapacity(rowOrdinal: to);

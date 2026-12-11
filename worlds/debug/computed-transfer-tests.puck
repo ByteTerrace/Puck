@@ -1,0 +1,91 @@
+// A transfer's count read from state: `puck test worlds/debug/computed-transfer-tests.puck --reproduce`. A deal moves as
+// many cards as a cell asks for, a transfer's count may be an expression of the rule's locals, and a count larger than
+// the source holds is refused with nothing moved.
+schema: "puck.world.definition.v1"
+documentId: "computed-transfer-tests"
+
+state {
+  world {
+    slot want = 0
+    slot extra = 0
+    slot dealt = 0
+    table cards capacity(6) {
+      a = 1
+      b = 2
+      c = 3
+      d = 4
+      e = 5
+      f = 6
+    }
+    pile deck of cards capacity(6) {
+      a
+      b
+      c
+      d
+      e
+      f
+    }
+    pile hand of cards capacity(6)
+  }
+}
+
+rule "deal-wanted" {
+  when want > 0 and dealt == 0
+  mode: Edge
+  deal want from deck to hand
+  dealt = 1
+}
+
+rule "deal-more" {
+  local more = extra * 2
+  when extra > 0 and dealt == 1
+  mode: Edge
+  transform transfer(from: deck, to: hand, selector: First, count: more - 1)
+  dealt = 2
+}
+
+test "a deal moves as many cards as a cell asks for" {
+  given {
+    want = 3
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    count(hand) == 3
+    count(deck) == 3
+    hand["a"] == 1
+    hand["c"] == 1
+    dealt == 1
+  }
+}
+
+test "a transfer's count may be an expression of the rule's locals" {
+  given {
+    want = 1
+    extra = 2
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    count(hand) == 4
+    count(deck) == 2
+    hand["d"] == 1
+    dealt == 2
+  }
+}
+
+test "a count larger than the source holds moves nothing" {
+  given {
+    want = 7
+  }
+  when {
+    ticks 2
+  }
+  expect {
+    count(hand) == 0
+    count(deck) == 6
+    dealt == 0
+  }
+}

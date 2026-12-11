@@ -187,7 +187,9 @@ public abstract record StateTransform {
     /// <param name="Draw">A streamDraw site for random selection; absent for other selectors.</param>
     /// <param name="Count">How many tokens move in this one transfer, 1..<c>MaxTransferCount</c>,
     /// each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one,
-    /// and a slice selection moves the keyed token's whole tail (its count is 1).</param>
+    /// and a slice selection moves the keyed token's whole tail (its count is 1). Absent, one token moves. In an
+    /// authored rule it may be a value the rule computes, read every firing and refused when the source holds
+    /// fewer tokens.</param>
     public sealed record Transfer(
         [property: DocumentName(WorldNameKind.Zone, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef From,
         [property: DocumentName(WorldNameKind.Zone, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef To,
@@ -195,7 +197,7 @@ public abstract record StateTransform {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef? Key = null,
         bool InsertFirst = false,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef? Draw = null,
-        int Count = 1
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateInteger? Count = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(writes: ((Draw is null)
@@ -473,13 +475,15 @@ public abstract record StateTransform {
     /// <param name="Upper">The enclosed range's inclusive high end.</param>
     /// <param name="BoundaryLower">The liberty range's inclusive low end. Defaults to the board's empty value.</param>
     /// <param name="BoundaryUpper">The liberty range's inclusive high end. Defaults to the board's empty value.</param>
+    /// <remarks>Each bound may be a value the rule computes, read every firing, so one rule clears whichever side
+    /// was captured; a firing whose enclosed range takes in the board's empty value is refused.</remarks>
     public sealed record ClearEnclosed(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Row,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef From,
-        long Lower,
-        long Upper,
-        long? BoundaryLower = null,
-        long? BoundaryUpper = null
+        StateInteger Lower,
+        StateInteger Upper,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateInteger? BoundaryLower = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateInteger? BoundaryUpper = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(writes: [Row.Spelling]);

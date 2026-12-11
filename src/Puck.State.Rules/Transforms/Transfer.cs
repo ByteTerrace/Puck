@@ -66,10 +66,13 @@ public static partial class ArenaTransforms {
                 refusal: out refusal
             );
         }
+        // A count the rule computed replaces the transform's own, judged as a literal is at compile time.
+        var moving = binding.Integers.Or(own: transfer.Count, place: 0);
+
         if (
-            (transfer.Count < 1) ||
-            (transfer.Count > StateTransferCapacity.MaxTransferCount) ||
-            (keyed && (transfer.Count != 1))
+            (moving < 1L) ||
+            (moving > StateTransferCapacity.MaxTransferCount) ||
+            (keyed && (moving != 1L))
         ) {
             return Refuse(
                 code: TransformRefusal.TransferSelectorArguments,
@@ -91,18 +94,18 @@ public static partial class ArenaTransforms {
 
         var count = arena.CellCount(rowOrdinal: fromOrdinal);
 
-        if (count < transfer.Count) {
+        if (count < moving) {
             return Refuse(
                 code: TransformRefusal.TransferSourceShort,
                 reason: ((count == 0)
                 ? "source zone is empty"
-                : $"source zone holds {count} tokens, fewer than the {transfer.Count} to transfer"),
+                : $"source zone holds {count} tokens, fewer than the {moving} to transfer"),
                 refusal: out refusal
             );
         }
         if (
             (fromOrdinal != toOrdinal) &&
-            !arena.TryReserveCells(rowOrdinal: toOrdinal, required: (arena.CellCount(rowOrdinal: toOrdinal) + transfer.Count), reason: out _)
+            !arena.TryReserveCells(rowOrdinal: toOrdinal, required: (arena.CellCount(rowOrdinal: toOrdinal) + ((int)moving)), reason: out _)
         ) {
             return Refuse(
                 code: TransformRefusal.TransferDestinationFull,
@@ -129,7 +132,7 @@ public static partial class ArenaTransforms {
 
         var sample = 0L;
 
-        for (var token = 0; (token < transfer.Count); token++) {
+        for (var token = 0L; (token < moving); token++) {
             var remaining = arena.CellCount(rowOrdinal: fromOrdinal);
             var selected = transfer.Selector switch {
                 ZoneSelector.First => 0,

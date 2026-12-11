@@ -68,6 +68,7 @@ and spelling-equivalence pair land.
 | A fold over a name nothing binds, whose body indexes its element (`sum(scoresOf, r => r[t])` with no `scoresOf`), was refused as `a cell index needs a row name` at the rule template's line | `worlds/standard/games/cards/card-station.puck` (a deleted `let` left a game's score function folding over it) | The inliner refuses it at the unbound name, in the source it was written in: a fold that indexes its element folds a list the compiler knows, since a row fold reads each cell as a number (`PUCK002`). |
 | Early S11 walls: `function`, `with { }`, `rule template`, `let` record values at typed positions, `flatMap`, `range`/`map`, compile-time `for` in rule bodies, compound assignment (`-=`), shade CSE/DCE/structural folding | Shipped games, debug world, standard package | Closed in [state and language](../plans/state-and-language.md) with pairs in `tests/Puck.World.Transpiler.Tests/SpellingEquivalence/`. |
 | A board flood or mask took its value bounds as literals only (`enclosedAt requires <min>:<max>:…`), so a rule that floods the side to move branched on the side and called the query once per colour, and Go expanded its whole computer once per side | `worlds/standard/games/go/rules.puck` (`(mark == 1) ? goTaken(point, 2, …) : goTaken(point, 1, …)`, `goComputerSide(side: 1, foe: 2)`) | The bounds of `component`, `boundary`, `boundaryAt`, `enclosedAt` and `mask` are expressions (`ChannelSpelling.TakesExpressionAt` with the operation), a computed one is an integer address `BoardOperand` reads each evaluation (`BoardBoundsFrom`, `BoardRanges`), and such a query is priced for the costliest range (`BitmapIndex.MostRangeReads`); Go's door and computer read the side to move. |
+| A transfer's count and a `clearEnclosed`'s bounds were literals, so a count read from state (`count: ask[$each].n`, a rule local) was refused (`PUCK043`, `PUCK031`), a deal of a varying size was one transfer per possible count, and Go cleared a capture through one `clearEnclosed` per side | `worlds/standard/games/go/rules.puck` (a `clearEnclosed` for `mark == 1` and another for `mark == 2`) | Both are `StateInteger` (a literal, or a program the rule computes): `RuleCompiler` compiles a computed one to an integer address, the firing reads it into `TransformIntegers` on the transform's binding, and the transform judges it as it would a literal; a computed count is priced at the source's capacity, computed bounds at the costliest plane read (`TransformWork.MostBoardRangeRead`); a direct mutation carries literals only. `worlds/debug/computed-transfer-tests.puck` proves the deal, the expression count and the refusal. |
 
 ## Open
 
@@ -84,10 +85,6 @@ and the [`sdf-authoring` evals](../../.claude/skills/sdf-authoring/SKILL.md):
   (`cardFaceVariants`). Give `ObjectExpressionNode` the block body's items (property, computed member, `for`, `if`,
   `let`) so the two spellings lower alike.
 
-- **A transfer's count is a literal**: `StateTransform.Transfer.Count` is an int, so a count read from state
-  (`count: ask[$each].n`, or a rule local) is refused at compile (`PUCK043`, `PUCK031`), and a deal of a varying size
-  is spelled as one transfer per possible count. Make the count an operand, priced at the arena's transfer bound
-  (`StateTransferCapacity.MaxTransferCount`) and checked at run time against what the source holds.
 
 - **Cross-representation cost corpus**: pairs whose two spellings cannot share
   one JSON document (static placements vs one creation, `wall - opening` vs box
