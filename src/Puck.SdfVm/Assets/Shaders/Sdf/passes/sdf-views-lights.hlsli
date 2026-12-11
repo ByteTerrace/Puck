@@ -245,6 +245,12 @@ void sdfViewsAppendClusterCells(uint lane, SdfLightGridInfo grid, uint lightLimi
 }
 
 #if defined(SDF_VIEWS_FILTER_PASS)
+// Whether a light's share of the probes about a surface is read where it shades (sdfLightInputs' `traced`), so a tile
+// may resolve it once (sdfViewsStoreShares): a traced ranged light (sdfLightTraces), and a directional whose record asks
+// for shadows, which the probes answer wherever no cascade holds the point.
+bool sdfViewsLightShared(SdfLight record) {
+    return (sdfLightTraces(record) || ((record.Kind == SDF_LIGHT_DIRECTIONAL) && (record.Shadows != 0u)));
+}
 // Adds a traced light to the tile's shared identifiers (sdfViewsStoreShares), the `count`th of them.
 void sdfViewsShareAdd(inout uint4 packedIds, inout uint count, uint lightIndex) {
     uint id = (lightIndex + 1u);
@@ -260,26 +266,30 @@ void sdfViewsShareAdd(inout uint4 packedIds, inout uint count, uint lightIndex) 
     count++;
 }
 void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count);
-// Stores the traced-light shares of a tile of a view whose lights are not tiled (sdfViewsTilesLights), which walks its
-// view's selection: up to SDF_SHADE_TILE_SHARED_LIGHTS of the selection's traced lights, the masks' ranged lights in
-// ascending order, as a tiled view's tile stores its lists' (sdfViewsStoreTileShares). The choice reads only the pass
-// block and the lights table, so every lane makes it alike.
+// Stores the shared lights' shares of a tile of a view whose lights are not tiled (sdfViewsTilesLights), which walks its
+// view's selection: up to SDF_SHADE_TILE_SHARED_LIGHTS of the selection's shared lights (sdfViewsLightShared), the
+// masks' directional lights and then their ranged lights, each side in ascending order, as a tiled view's tile stores its
+// lists' (sdfViewsStoreTileShares). The choice reads only the pass block and the lights table, so every lane makes it
+// alike.
 void sdfViewsStoreSelectionShares(SdfPixel p, uint lane) {
     uint4 packedIds = uint4(0u, 0u, 0u, 0u);
     uint count = 0u;
     uint words = sdfLightMaskWords();
 
-    [loop]
-    for (uint word = 0u; (word < words) && (count < SDF_SHADE_TILE_SHARED_LIGHTS); word++) {
-        uint bits = sdfLightMaskWord(SdfLightSidesRanged, word);
-
+    [unroll]
+    for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
         [loop]
-        while ((bits != 0u) && (count < SDF_SHADE_TILE_SHARED_LIGHTS)) {
-            uint lightIndex = ((word * 32u) + firstbitlow(bits));
+        for (uint word = 0u; (word < words) && (count < SDF_SHADE_TILE_SHARED_LIGHTS); word++) {
+            uint bits = sdfLightMaskWord(sides, word);
 
-            bits &= (bits - 1u);
-            if ((lightIndex < SdfViewsProbeMaxLightIndex) && sdfLightTraces(sdfLights[lightIndex])) {
-                sdfViewsShareAdd(packedIds, count, lightIndex);
+            [loop]
+            while ((bits != 0u) && (count < SDF_SHADE_TILE_SHARED_LIGHTS)) {
+                uint lightIndex = ((word * 32u) + firstbitlow(bits));
+
+                bits &= (bits - 1u);
+                if ((lightIndex < SdfViewsProbeMaxLightIndex) && sdfViewsLightShared(sdfLights[lightIndex])) {
+                    sdfViewsShareAdd(packedIds, count, lightIndex);
+                }
             }
         }
     }
@@ -315,7 +325,8 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
 
         uint lightIndex = (chosen >> 1u);
 
-        if (((chosen & 1u) == 0u) || (lightIndex >= SdfViewsProbeMaxLightIndex)) {
+        // An entry's low bit marks a traced ranged light; a shadowing directional is shared as well.
+        if ((lightIndex >= SdfViewsProbeMaxLightIndex) || (((chosen & 1u) == 0u) && !sdfViewsLightShared(sdfLights[lightIndex]))) {
             continue;
         }
         sdfViewsShareAdd(packedIds, count, lightIndex);
@@ -335,8 +346,10 @@ void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count) {
     int2 cell = (((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE)) - 1) + int2((cellIndex % 4u), (cellIndex / 4u)));
     float2 shares = float2(0.0, 0.0);
 
-    if (((2u * pair) < count) && all(cell >= 0) && all(cell < int2(sdfViewsProbeCells()))) {
-        uint record = sdfViewsProbeRecord(uint2(cell), p.viewIndex);
+    // A cell outside the view reads the nearest one inside it, as the probe lookup reads a pixel's corner there
+    // (sdfViewsProbesAt), so a tile at the view's edge answers its pixels as their own slots would.
+    if ((2u * pair) < count) {
+        uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), (int2(sdfViewsProbeCells()) - 1))), p.viewIndex);
         uint stride = sdfViewsProbePlane();
 
         if ((sdfViewsProbeRecordBuffer[record + (SdfViewsProbeStateWord * stride)] & 0xFFFFu) != 0u) {
