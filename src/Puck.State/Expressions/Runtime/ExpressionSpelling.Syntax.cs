@@ -170,6 +170,7 @@ public static partial class ExpressionSpelling {
             SourceList list => list.Items,
             SourceLet let => [let.Value, let.Body],
             BoundLet let => [let.Value, let.Body],
+            BoundCall call => call.Arguments,
             Unary unary => [unary.Operand],
             Binary binary => [binary.Left, binary.Right],
             Ternary ternary => [ternary.Condition, ternary.WhenTrue, ternary.WhenFalse],
@@ -266,6 +267,10 @@ public static partial class ExpressionSpelling {
                     var body = map(let.Body);
                     return ReferenceEquals(value, let.Value) && ReferenceEquals(body, let.Body)
                         ? let : let with { Value = value, Body = body };
+                }
+            case BoundCall call: {
+                    var mapped = (SourceList)MapSourceChildren(new SourceList(call.Arguments), map);
+                    return ReferenceEquals(mapped.Items, call.Arguments) ? call : call with { Arguments = mapped.Items };
                 }
             case Unary unary: {
                     var operand = map(arg: unary.Operand);

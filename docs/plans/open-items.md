@@ -1217,18 +1217,16 @@ high · Next: the crowd of bot peers, whose counts set the
 [replication](replication.md) bar. Each item is a place or tool built on the
 engine's systems, loading them as real use does.
 
-- [high] **A room of game stations shares one token pool a station.** A station
-  is instanced, not stamped
-  ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)):
-  the gallery compiles to 28.6 MB of document for 40.1M of the 64M compile work
-  limit, printing 58.1M characters of source, with its station placements one
-  station's 830 rows. What the owner's second half asks is still open: each game
-  stands its own holodeck pool, so a station holds every game's tokens (about
-  530 bodies, hidden ranks' 160 face rows among them) where it shows one game at
-  a time and needs its largest game's. One pool a station shared by its games
-  needs a body's kit chosen when it is admitted (`WorldPlacementInhabit.Kit` read
-  from a Text cell the game writes, as a look's creation already is through
-  `holodeckLooks`), each game's rows keyed by the pool's tokens
+- [high] **A room of game stations shares one token pool a station.** The
+  gallery's 830 station placement rows describe one station
+  ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
+  Each game still stands its own holodeck pool, so a station holds every game's
+  tokens (about 530 bodies, hidden ranks' 160 face rows among them) where it
+  shows one game at a time and needs its largest game's. One pool a station
+  shared by its games needs a body's kit chosen when it is admitted
+  (`WorldPlacementInhabit.Kit` read from a Text cell the game writes, as
+  `holodeckLooks` already reads the look's creation), each game's rows keyed by
+  the pool's tokens
   (`station<i>-token<k>`) and its doors writing one shared `live` and `shown`
   row, and an attachment that shows only for its game (hidden ranks' faces).
   Next: the kit read at admission, then the card games (one deck already), then
@@ -1239,11 +1237,7 @@ engine's systems, loading them as real use does.
   every tick at every station (389,244 work units, 8.7 ms on the RTX 2060
   against the spans' 3.5 ms), refusing the gallery's tick; it waits on the
   fold's per-firing price (the six walk cells written and the board's stamp each
-  firing) falling below the spans'. The other fix the owner chose with it, **large functions
-  lowered as shared subprograms** instead of inlined (the rules compiler already
-  steps `ExpressionOp.Call`; no front end emits it), is its own lane's; the
-  rules are 8.1 MB of the gallery's document, the bulk a few rules functions
-  inline into (`hidden-ranks-stalled` 0.64 MB). The tree shades (9.4 MB, one
+  firing) falling below the spans'. The tree shades (9.4 MB, one
   shade a tree) and cel materials (6.9M of compile work) stay with the art and
   rendering work.
 - [high] **Crowds of players.** Nothing connects many peers to one authority.

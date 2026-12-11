@@ -14,7 +14,27 @@ public static partial class WorldDocumentEmitter {
     // Binding walks parsed names and accesses. Computed atoms and quoted names are terminal values: neither is
     // ever sent back through symbol resolution, so a binding cannot inject an operator or capture another name.
     internal static ExpressionProgram BindOperand(OperandExpressionNode operand, DocumentScope scope) =>
-        new OperandBinder(scope).BindProgram(FoldOperand(operand, scope));
+        BindSharedOperand(operand, scope) ?? new OperandBinder(scope).BindProgram(FoldOperand(operand, scope));
+
+    private static ExpressionProgram? BindSharedOperand(OperandExpressionNode operand, DocumentScope scope, bool requireCall = false) {
+        if (operand.Form != DocumentValueForm.Expression || operand.Syntax is not { } source ||
+            !new OperandBinder(scope).MayShare(source)) {
+            return null;
+        }
+        var diagnostics = new DiagnosticBag();
+        var trial = scope.WithDiagnostics(diagnostics);
+        try {
+            var folded = FoldOperand(operand, trial, shareFunctions: true);
+            if (requireCall && (folded.Syntax is not { } syntax || !Syntax.SourceAny(syntax, static node => node is Syntax.BoundCall))) { return null; }
+            var program = new OperandBinder(trial).BindProgram(folded);
+            if (diagnostics.HasErrors) { return null; }
+            scope.Diagnostics.AddRange(diagnostics);
+            return program;
+        } catch (DocumentEvaluationException) {
+            // A parameter used as document data needs the existing call-site specialization.
+            return null;
+        }
+    }
 
     private static Syntax.SyntaxNode BindSyntax(OperandExpressionNode operand, DocumentScope scope) =>
         new OperandBinder(scope).BindFolded(FoldOperand(operand, scope));
@@ -32,12 +52,12 @@ public static partial class WorldDocumentEmitter {
     // lets lowered (OperandBinder.Expand) and what its compile-time constants decide folded (OperandBinder.Fold),
     // or itself when none changes it. The result names nothing but the scope's own bindings, so binding it again with
     // a fresh binder reads it the same.
-    private static OperandExpressionNode FoldOperand(OperandExpressionNode operand, DocumentScope scope) {
+    private static OperandExpressionNode FoldOperand(OperandExpressionNode operand, DocumentScope scope, bool shareFunctions = false) {
         if ((operand.Form != DocumentValueForm.Expression) || (operand.Syntax is not { } syntax)) {
             return operand;
         }
         var binder = new OperandBinder(scope: scope);
-        var inlined = binder.Inline(node: syntax, operand: operand);
+        var inlined = binder.Inline(node: syntax, operand: operand, shareFunctions: shareFunctions);
         var expanded = binder.Expand(node: inlined, operand: operand);
         var folded = binder.RefuseOverflow(node: binder.Fold(node: expanded, operand: operand), operand: operand);
 
@@ -116,18 +136,22 @@ public static partial class WorldDocumentEmitter {
 
     private sealed partial class OperandBinder(DocumentScope scope) {
         private readonly List<InterpolatedStringNode> m_inlinedAtoms = [];
+        private Dictionary<Syntax.SharedFunction, Syntax.SharedFunction>? m_writtenFunctions;
 
         // The atoms an inlined function body or default brought, numbered after the operand's own.
         internal IReadOnlyList<InterpolatedStringNode> InlinedAtoms => m_inlinedAtoms;
 
+        internal bool MayShare(Syntax.SyntaxNode source) => Syntax.SourceAny(source, node =>
+            node is Syntax.SourceCall call && MayInline(call) || node is Syntax.SourceLet { Value: Syntax.SourceLambda });
+
         // Keep ordinary rule syntax in its own tree. Project authored calls into the shared inliner and bring back
         // their expanded syntax, numbering the interpolated atoms after those already in the operand.
-        internal Syntax.SyntaxNode Inline(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            if (((node is not Syntax.SourceLet let) || !BindsCallable(let: let)) && ((node is not Syntax.SourceCall call) || !MayInline(call: call))) {
-                return Syntax.MapSourceChildren(map: child => Inline(node: child, operand: operand), node: node);
+        internal Syntax.SyntaxNode Inline(Syntax.SyntaxNode node, OperandExpressionNode operand, bool shareFunctions = false) {
+            if (!shareFunctions && ((node is not Syntax.SourceLet let) || !BindsCallable(let: let)) && ((node is not Syntax.SourceCall call) || !MayInline(call: call))) {
+                return Syntax.MapSourceChildren(map: child => Inline(node: child, operand: operand, shareFunctions: shareFunctions), node: node);
             }
             var expression = PuckParser.OperandSource(node: node, operand: operand);
-            var inlined = DocumentLowering.InlineFunctions(bindsOnce: true, expression: expression, scope: scope);
+            var inlined = DocumentLowering.InlineFunctions(bindsOnce: true, expression: expression, scope: scope, shareFunctions: shareFunctions);
 
             if (ReferenceEquals(objA: inlined, objB: expression)) { return node; }
             var converted = PuckParser.CreateOperand(expression: inlined, form: DocumentValueForm.Expression);
@@ -252,6 +276,8 @@ public static partial class WorldDocumentEmitter {
 
                         return ((ReferenceEquals(objA: value, objB: bound.Value) && ReferenceEquals(objA: body, objB: bound.Body)) ? bound : bound with { Value = value, Body = body });
                     }
+                case Syntax.BoundCall call:
+                    return Syntax.MapSourceChildren(call, child => Fold(child, operand));
                 case Syntax.SourceName name when (!IsUnbindable(name: name) && (Deferred(name: name.Name, operand: operand) is { } program)):
                     return program;
                 case Syntax.SourceName name when (Constant(name: name, operand: operand) is { } constant):
@@ -513,6 +539,8 @@ public static partial class WorldDocumentEmitter {
                     return WriteValue(DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope), form, operand.Span);
                 case Syntax.SourceCall call:
                     return WriteCall(call, operand);
+                case Syntax.BoundCall call:
+                    return WriteSharedCall(call, operand);
                 case Syntax.Binary binary:
                     return WriteBinary(binary, operand);
                 case Syntax.SourceLambda { AdditionalParameters.Count: 0 } lambda:
@@ -535,6 +563,21 @@ public static partial class WorldDocumentEmitter {
                 default:
                     return Syntax.MapSourceChildren(node, child => Write(child, DocumentValueForm.Expression, operand));
             }
+        }
+
+        private Syntax.SyntaxNode WriteSharedCall(Syntax.BoundCall call, OperandExpressionNode operand) {
+            m_writtenFunctions ??= new(ReferenceEqualityComparer.Instance);
+            if (!m_writtenFunctions.TryGetValue(call.Function, out var function)) {
+                var previous = m_binder;
+                m_binder = null;
+                try {
+                    function = call.Function with { Body = Write(call.Function.Body, DocumentValueForm.Expression, operand) };
+                    m_writtenFunctions.Add(call.Function, function);
+                } finally {
+                    m_binder = previous;
+                }
+            }
+            return call with { Function = function, Arguments = [.. call.Arguments.Select(argument => Write(argument, DocumentValueForm.Expression, operand))] };
         }
         private Syntax.SyntaxNode WriteBinary(Syntax.Binary binary, OperandExpressionNode operand) {
             var spine = new Stack<Syntax.Binary>();

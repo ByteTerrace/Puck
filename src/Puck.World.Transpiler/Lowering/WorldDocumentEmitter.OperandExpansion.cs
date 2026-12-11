@@ -9,6 +9,7 @@ namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
     private sealed partial class OperandBinder {
+        private Dictionary<string, Syntax.SharedFunction>? m_sharedFunctions;
         // Writes out what the operand computes at compile time but reads state through: a fold over a compile-time
         // list (ListFolds) becomes one term per element, each the fold's body with the element in place of its binder.
         // A runtime let keeps a lexical slot when its value is read more than once and is more than one cell's read.
@@ -20,6 +21,9 @@ public static partial class WorldDocumentEmitter {
         // so FoldOperand's result binds the same under any binder of the scope. A tree with neither a let nor a fold
         // over a compile-time list (a row's `count(pile)` included) comes back as the same object.
         internal Syntax.SyntaxNode Expand(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
+            Syntax.SourceLet { Value: Syntax.SourceLambda function, Body: Syntax.SourceCall call } let
+                when let.Name.StartsWith(DocumentLowering.SharedFunctionPrefix, StringComparison.Ordinal) =>
+                ExpandSharedCall(let.Name, function, call, operand),
             Syntax.SourceLet let => ExpandLet(let: let, operand: operand),
             Syntax.SourceCall call when (TryExpandFold(call: call, operand: operand) is { } unrolled) => unrolled,
             Syntax.SourceCall call when (TryExpandReduce(call: call, operand: operand) is { } reduced) => reduced,
@@ -28,6 +32,25 @@ public static partial class WorldDocumentEmitter {
             Syntax.SourceLambda lambda => ExpandLambda(lambda, operand),
             _ => Syntax.MapSourceChildren(map: child => Expand(node: child, operand: operand), node: node),
         };
+
+        private Syntax.BoundCall ExpandSharedCall(string identity, Syntax.SourceLambda lambda, Syntax.SourceCall call, OperandExpressionNode operand) {
+            m_sharedFunctions ??= new(StringComparer.Ordinal);
+            if (!m_sharedFunctions.TryGetValue(identity, out var function)) {
+                string[] names = [lambda.Binder, .. lambda.AdditionalParameters];
+                var parameters = names.Select(static _ => new Syntax.BoundLetRead()).ToArray();
+                var replacements = new Dictionary<string, Syntax.SyntaxNode>(StringComparer.Ordinal);
+                for (var index = 0; index < names.Length; index++) { replacements.Add(names[index], parameters[index]); }
+                var previous = m_binder;
+                m_binder = null;
+                try {
+                    var body = Fold(Expand(Substitute(lambda.Body, replacements), operand), operand);
+                    m_sharedFunctions.Add(identity, function = new(call.Name, parameters, body));
+                } finally {
+                    m_binder = previous;
+                }
+            }
+            return new(function, [.. call.Arguments.Select(argument => Expand(argument.Value, operand))]);
+        }
 
         private Syntax.SyntaxNode ExpandLambda(Syntax.SourceLambda lambda, OperandExpressionNode operand) {
             var previous = m_binder;

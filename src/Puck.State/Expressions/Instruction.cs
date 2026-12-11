@@ -2,6 +2,11 @@ using Puck.Abstractions.Documents;
 
 namespace Puck.State;
 
+/// <summary>A parameter slot and the subprogram that initializes it in the caller's scope.</summary>
+/// <param name="Index">The lexical slot.</param>
+/// <param name="Initializer">The initializer subprogram.</param>
+public readonly record struct CallBinding(int Index, int Initializer);
+
 /// <summary>One instruction of an <see cref="ExpressionProgram"/>: an <see cref="ExpressionOp"/> and, for the
 /// operations that address something the stack cannot carry, the payload that operation needs.</summary>
 /// <remarks>An operation's arity, kind signature, cost, and spelling come from
@@ -159,7 +164,16 @@ public abstract record InstructionPayload {
     ) : InstructionPayload;
     /// <summary>A call site into the program's shared subprogram table.</summary>
     /// <param name="Subprogram">The subprogram's index in <see cref="ExpressionProgram.Subprograms"/>.</param>
-    public sealed record Call(int Subprogram) : InstructionPayload;
+    /// <param name="Bindings">The lexical slot and initializer subprogram of each argument, or null for stack operands.</param>
+    public sealed record Call(int Subprogram, IReadOnlyList<CallBinding>? Bindings = null) : InstructionPayload {
+        /// <inheritdoc/>
+        public bool Equals(Call? other) => other is not null && Subprogram == other.Subprogram &&
+            (Bindings is null ? other.Bindings is null : other.Bindings is not null && Bindings.SequenceEqual(other.Bindings));
+
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(Subprogram, Bindings is null ? 0 : Puck.Maths.SequenceHash.Of(Bindings));
+    }
+
     /// <summary>An exact authored decimal, converted to the destination row's numeric kind at compile time.</summary>
     /// <param name="Value">The exact decimal literal.</param>
     public sealed record Constant(decimal Value) : InstructionPayload {
