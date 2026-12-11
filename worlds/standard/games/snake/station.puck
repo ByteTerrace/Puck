@@ -344,14 +344,9 @@ function snakeCommands(stations) = [
 // their snakes with the sticks' and the glass's own events below.
 let snakeOnStation = boardStation({ rows: "snake", rules: "snake" })
 // The status line: waiting, the run (solo or the arena), or its end and who won.
-function snakeStationCode(m) = (snakeStage[m] == 0) ? 0 :
-  (
-    (snakeStage[m] == 1) ? ((snakeSolo[m] == 1) ? 1 : 2) :
-    (
-      (snakeSolo[m] == 1) ? ((snakeWinner[m] == 5) ? 4 : 3) :
-      ((snakeWinner[m] >= 1 and snakeWinner[m] <= 4) ? (5 + snakeWinner[m]) : ((snakeWinner[m] == 5) ? 4 : 5))
-    )
-  )
+function snakeStationCode(m) = (snakeStage[m] == 0) ? 0 : ((snakeStage[m] == 1) ? ((snakeSolo[m] == 1) ? 1 : 2) :
+  ((snakeSolo[m] == 1) ? ((snakeWinner[m] == 5) ? 4 : 3) : ((snakeWinner[m] >= 1 and snakeWinner[m] <= 4) ? (5 +
+    snakeWinner[m]) : ((snakeWinner[m] == 5) ? 4 : 5))))
 
 template snakeStationRules(stations, game) {
   let pick = gameStationBits.pick

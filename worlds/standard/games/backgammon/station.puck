@@ -660,9 +660,8 @@ template backgammonStationSpots() {
 // The board as the station plays it (../board-station.puck): White from the near chair and Black from the far. Right and
 // left step a chair's cursor one place along the board, round the points and then the bar and the trays; ahead and behind
 // step it across to the point facing it. A press off the board picks nothing.
-function backgammonStationStepped(m, side, cursor, ahead, right) = (ahead != 0) ?
-  ((cursor < 24) ? (23 - cursor) : cursor) :
-backgammonStationStep(cursor, ((side == 0) ? -1 : 1) * right * ((cursor <= 11) ? 1 : -1))
+function backgammonStationStepped(m, side, cursor, ahead, right) = (ahead != 0) ? ((cursor < 24) ? (23 - cursor) :
+  cursor) : backgammonStationStep(cursor, ((side == 0) ? -1 : 1) * right * ((cursor <= 11) ? 1 : -1))
 function backgammonStationAim(x, z, seat) = backgammonStationAimed(
   x - gameStationBoardMid[0],
   z - gameStationBoardMid[1]
@@ -737,8 +736,9 @@ rule template backgammonStationAsk(m, side, action, from = -1, die = 0) {
 }
 
 // Whether the checker of side `side` on place `at` (a point, or the bar) is there at the station under `$member`.
-function backgammonStationHolds(side, at) = (at == backgammonBar) ? (backgammonBarOf(side) > 0) :
-  (at >= 0 and at < 24 and backgammonMine(side, (backgammonPointOf[$member][at] ?? 0)) > 0)
+function backgammonStationHolds(side, at) = (at == backgammonBar) ? (backgammonBarOf(side) > 0) : (at >= 0 and
+  at < 24 and
+  backgammonMine(side, (backgammonPointOf[$member][at] ?? 0)) > 0)
 // A pick: it moves the cursor to the place picked (the cube aside). What it does follows the game: a new game once one is
 // decided, taking a double offered, rolling or offering to double before the roll, and moving or selecting a checker
 // after it.
@@ -798,24 +798,18 @@ rule template backgammonStationCancelled(m, chair, seat) {
   }
 }
 // A selection the board no longer holds as the chair's own checker on its turn with dice to play is let go.
-function backgammonStationKept(m, chair, seat, picked) = (
-  backgammonStationHolds(seat, picked) and
+function backgammonStationKept(m, chair, seat, picked) = (backgammonStationHolds(seat, picked) and
   backgammonTurn[m] == seat and
   backgammonRolled[m] == 1 and
-  backgammonWinner[m] == 0
-) ? picked :
--1
+  backgammonWinner[m] == 0) ? picked : -1
 // The status line: the opening roll, the side to roll (and whether it may double), to move, or answering a double, or
 // the game's end and how it was won.
 function backgammonStationCode(m) = let turn = backgammonTurn[m] in
 let winner = backgammonWinner[m] in
 let may = backgammonCube[m] < 64 and (backgammonOwner[m] == 0 or backgammonOwner[m] == turn) in
 let how = (backgammonOffOf(winner) < 15) ? 3 : ((backgammonPoints[m] / maximum(backgammonCube[m], 1)) - 1) in
-((winner > 0) ? (8 + (4 * (winner - 1)) + how) :
-  (
-    (backgammonOffer[m] > 0) ? (5 + backgammonOffer[m]) :
-    ((turn == 0) ? 16 : ((backgammonRolled[m] == 1) ? (3 + turn) : (may ? (turn - 1) : (1 + turn))))
-  ))
+((winner > 0) ? (8 + (4 * (winner - 1)) + how) : ((backgammonOffer[m] > 0) ? (5 + backgammonOffer[m]) :
+  ((turn == 0) ? 16 : ((backgammonRolled[m] == 1) ? (3 + turn) : (may ? (turn - 1) : (1 + turn))))))
 
 // The stations' backgammon, one set for every station after `gameStationRules`: the station's table follows what it
 // shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks, cancels and selections; the
@@ -847,7 +841,7 @@ template backgammonStationRules(game, count) {
   rule "backgammon-station-hint" {
     local side = backgammonTurn[$member]
     local picked = (side == 1) ? backgammonPickedOf[$member].near : ((side == 2) ? backgammonPickedOf[$member].far : -1)
-    local p =(picked == backgammonBar) ? 25 : ((picked >= 0) ? backgammonDistance(side, picked) : 0)
+    local p = (picked == backgammonBar) ? 25 : ((picked >= 0) ? backgammonDistance(side, picked) : 0)
     local first = backgammonDie1[$member]
     local second = backgammonDie2[$member]
     local byFirst = (

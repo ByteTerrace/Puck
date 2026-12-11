@@ -278,9 +278,11 @@ function mancalaStationStep(m, side, cursor, ahead, right) = clamp(
   (side == 0) ? 0 : 7,
   (side == 0) ? 5 : 12
 )
-function mancalaStationAim(x, z, seat) = (abs(z - mancalaCupZ(7 * seat)) < 0.12 and abs(x) < 0.60) ?
-  ((seat == 0) ? toInt(3 - x / mancalaPitch) : (12 - toInt(3 - x / mancalaPitch))) :
--1
+function mancalaStationAim(x, z, seat) = (abs(z - mancalaCupZ(7 * seat)) < 0.12 and abs(x) < 0.60) ? ((seat == 0) ? toInt(
+      3 - x / mancalaPitch
+    ) :
+    (12 - toInt(3 - x / mancalaPitch))) :
+  -1
 let mancalaOnStation = boardStation(
   mancalaNames with {
     chairs [{ place: gameStationPlaces[0], seat: 0, cursor: 2 }, { place: gameStationPlaces[2], seat: 1, cursor: 9 }]

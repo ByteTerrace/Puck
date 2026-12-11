@@ -414,16 +414,13 @@ rule template checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz
 }
 // While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the man
 // moved, was taken, or the game was set out again) is let go.
-function checkersStationKept(m, chair, seat, picked) = let chained = (
-  (checkersChain[m] >= 0 and checkersTurn[m] == seat) ? (checkersPieceCellOf[m][checkersChain[m]] ?? -1) : -1
-) in
+function checkersStationKept(m, chair, seat, picked) = let chained = ((checkersChain[m] >= 0 and
+  checkersTurn[m] == seat) ? (checkersPieceCellOf[m][checkersChain[m]] ?? -1) : -1) in
 let held = (picked >= 0) ? (checkersCellOf[m][picked] ?? -1) : -1 in
-((chained >= 0) ? chained :
-  (((held >= 0) and (checkersSide[held] == seat) and (checkersTurn[m] == seat)) ? picked : -1))
+((chained >= 0) ? chained : (((held >= 0) and (checkersSide[held] == seat) and (checkersTurn[m] == seat)) ? picked : -1))
 // The status line: the side to move, one that must jump again, or the game's end.
-function checkersStationCode(m) = (checkersWinner[m] == 0) ?
-  ((checkersChain[m] >= 0) ? (checkersTurn[m] + 1) : (checkersTurn[m] - 1)) :
-(checkersWinner[m] + 3)
+function checkersStationCode(m) = (checkersWinner[m] == 0) ? ((checkersChain[m] >= 0) ? (checkersTurn[m] + 1) :
+  (checkersTurn[m] - 1)) : (checkersWinner[m] + 3)
 
 // The stations' checkers, one set for every station after `gameStationRules`: the station's table follows what it
 // shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks and selections; the game's

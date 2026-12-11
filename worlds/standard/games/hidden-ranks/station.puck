@@ -579,9 +579,8 @@ function hiddenRanksStationStep(m, side, cursor, ahead, right) = let stepped = s
   ahead,
   right
 ) in
-(((side == 0) ? (stepped < 10) : (stepped >= 100)) ?
-  ((hiddenRanksPhase[m] == 0) ? ((side == 0) ? (100 + stepped) : stepped) : (cursor % 100)) :
-  ((side == 0) ? (stepped - 10) : stepped))
+(((side == 0) ? (stepped < 10) : (stepped >= 100)) ? ((hiddenRanksPhase[m] == 0) ? ((side == 0) ? (100 + stepped) :
+  stepped) : (cursor % 100)) : ((side == 0) ? (stepped - 10) : stepped))
 let hiddenRanksOnStation = boardStation(
   hiddenRanksNames with {
     chairs: map(
@@ -595,9 +594,9 @@ let hiddenRanksOnStation = boardStation(
 // near player's high columns, the far player's low), READY at their right.
 function hiddenRanksStationShuffles(side, column) = (side == 1) ? (column >= 5) : (column < 5)
 // The status line: the arranging, the side to move, or the game's end.
-function hiddenRanksStationCode(m) = (hiddenRanksPhase[m] == 0) ?
-  ((hiddenRanksReady1[m] == 1) ? 1 : ((hiddenRanksReady2[m] == 1) ? 2 : 0)) :
-((hiddenRanksPhase[m] == 1) ? (2 + hiddenRanksTurn[m]) : (4 + hiddenRanksWinner[m]))
+function hiddenRanksStationCode(m) = (hiddenRanksPhase[m] == 0) ? ((hiddenRanksReady1[m] == 1) ? 1 :
+  ((hiddenRanksReady2[m] == 1) ? 2 : 0)) : ((hiddenRanksPhase[m] == 1) ? (2 + hiddenRanksTurn[m]) : (4 +
+  hiddenRanksWinner[m]))
 
 // A move through a station's mailbox (rules.puck's door): side `side` moves the piece on `from` to `to`.
 rule template hiddenRanksStationAsk(side, from, to) {

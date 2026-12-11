@@ -375,8 +375,9 @@ rule template sudokuStationErase(m, chair, seat) {
   sudokuStationAsk(m: m, action: sudokuActions.erase, cell: sudokuCursorOf[m][chair])
 }
 // The status line: the level, solved, or a deal under way.
-function sudokuStationCode(m) = (sudokuStatus[m] == sudokuStatuses.solved) ? 3 :
-  ((sudokuStatus[m] == sudokuStatuses.none or sudokuStage[m] != 0) ? 4 : sudokuLevel[m])
+function sudokuStationCode(m) = (sudokuStatus[m] == sudokuStatuses.solved) ? 3 : ((sudokuStatus[m] ==
+  sudokuStatuses.none or
+  sudokuStage[m] != 0) ? 4 : sudokuLevel[m])
 
 // The stations' Sudoku, one set for every station after `gameStationRules`: the chairs' steps, picks and cancels, then
 // the game's own rules (rules.puck's `sudokuGame`, `refusesClashes` and `answers` its), then the glass, which follows

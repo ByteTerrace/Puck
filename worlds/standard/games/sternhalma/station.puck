@@ -373,14 +373,10 @@ template sternhalmaStationHoles(count) {
 // The star as the station plays it (../board-station.puck): each place plays its own point's side, its cursor starting on
 // the hole at the middle of its point's back row; a step lands on the hole nearest a step's length along the chair's own
 // frame, or nowhere off the star, and a press off the star picks nothing.
-function sternhalmaStationStep(m, side, cursor, ahead, right) = let x = (
-  sternhalmaStationX(cursor) +
-  sternhalmaStationSpacing * ((ahead * sternhalmaStationAheadX(side)) + (right * sternhalmaStationRightX(side)))
-) in
-let z = (
-  sternhalmaStationZ(cursor) +
-  sternhalmaStationSpacing * ((ahead * sternhalmaStationAheadZ(side)) + (right * sternhalmaStationRightZ(side)))
-) in
+function sternhalmaStationStep(m, side, cursor, ahead, right) = let x = (sternhalmaStationX(cursor) +
+  sternhalmaStationSpacing * ((ahead * sternhalmaStationAheadX(side)) + (right * sternhalmaStationRightX(side)))) in
+let z = (sternhalmaStationZ(cursor) +
+  sternhalmaStationSpacing * ((ahead * sternhalmaStationAheadZ(side)) + (right * sternhalmaStationRightZ(side)))) in
 sternhalmaStationNearest(x, z)
 function sternhalmaStationAim(x, z, seat) = sternhalmaStationNearest(
   x - gameStationBoardMid[0],
@@ -505,14 +501,14 @@ rule template sternhalmaStationCancelled(m, chair, seat) {
 }
 // A selection the board no longer holds as the chair's own marble on its turn (the marble moved, or the game was set out
 // again) is let go.
-function sternhalmaStationKept(m, chair, seat, picked) = let held = (
-  (picked >= 0) ? ((sternhalmaBoard[m][picked] ?? 0) - 1) : -1
-) in
+function sternhalmaStationKept(m, chair, seat, picked) = let held = ((picked >= 0) ? ((sternhalmaBoard[m][picked] ?? 0) -
+    1) :
+  -1) in
 ((held >= 0 and floor(held / 10) == seat and sternhalmaTurn[m] == seat and sternhalmaWinner[m] < 0) ? picked : -1)
 function sternhalmaStationGoing(m) = sternhalmaWinner[m] < 0
 // The status line: the side to move, or the game's end.
-function sternhalmaStationCode(m) = (sternhalmaWinner[m] < 0) ? sternhalmaTurn[m] :
-  ((sternhalmaWinner[m] == 6) ? 12 : (6 + sternhalmaWinner[m]))
+function sternhalmaStationCode(m) = (sternhalmaWinner[m] < 0) ? sternhalmaTurn[m] : ((sternhalmaWinner[m] == 6) ? 12 :
+  (6 + sternhalmaWinner[m]))
 
 // The stations' Sternhalma, one set for every station after `gameStationRules`: the station's table follows what it
 // shows, its sides follow who sits down before the first move, and the computer takes the sides whose chairs stand

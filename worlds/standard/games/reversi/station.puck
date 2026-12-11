@@ -271,9 +271,10 @@ function reversiStationStep(m, side, cursor, ahead, right) = boardStationGridSte
   ahead,
   right
 )
-function reversiStationAim(x, z, seat) = (abs(x) < reversiEdge and abs(z) < reversiEdge) ?
-  (toInt((z + reversiEdge) / reversiPitch) * 8 + toInt((x + reversiEdge) / reversiPitch)) :
--1
+function reversiStationAim(x, z, seat) = (abs(x) < reversiEdge and abs(z) < reversiEdge) ? (toInt(
+  (z + reversiEdge) / reversiPitch
+) * 8 +
+  toInt((x + reversiEdge) / reversiPitch)) : -1
 let reversiOnStation = boardStation(
   reversiNames with {
     chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 19 }, { place: gameStationPlaces[2], seat: 2, cursor: 44 }]

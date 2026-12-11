@@ -87,7 +87,7 @@ template boardStationComputers(board) {
   rule $"{board.rules}-station-computers" {
     when any(
       board.chairs,
-      chair => $"{board.rows}Computer{chair.seat}"[$member] != 1 - gameStationChairOf[$member][chair.place.name]
+      chair -> $"{board.rows}Computer{chair.seat}"[$member] != 1 - gameStationChairOf[$member][chair.place.name]
     )
     mode: Level
     forEach: gameStationOf
@@ -178,9 +178,11 @@ template boardStationPick(board, picked, may = boardStationAlways) {
     if board.searched {
       when search(ply) == 0
     }
-    when (boardStationLive(board, $member) and
-      (gameStationEdgesOf[$member][$each] & gameStationBits.pick) != 0 and
-      may($member, $each, seat))
+    when boardStationLive(board, $member) and (gameStationEdgesOf[$member][$each] & gameStationBits.pick) != 0 and may(
+        $member,
+        $each,
+        seat
+      )
     if board.door {
       when boardDoorClear(board, $member)
     }
@@ -300,6 +302,6 @@ function boardStationGridStep(grid, side, cursor, ahead, right) = boardStationTu
 // The cell of a grid under the glass point `x` across and `z` away, or -1 off the board.
 function boardStationGridAim(grid, x, z) = let bx = (grid.across > 0) ? (x - grid.x0) : (grid.x0 - x) in
 let bz = (grid.away > 0) ? (z - grid.z0) : (grid.z0 - z) in
-((bx >= 0 and bx < grid.columns * grid.size and bz >= 0 and bz < grid.rows * grid.size) ?
-  (grid.columns * toInt(bz / grid.size) + toInt(bx / grid.size)) :
--1)
+((bx >= 0 and bx < grid.columns * grid.size and bz >= 0 and bz < grid.rows * grid.size) ? (grid.columns *
+  toInt(bz / grid.size) +
+  toInt(bx / grid.size)) : -1)

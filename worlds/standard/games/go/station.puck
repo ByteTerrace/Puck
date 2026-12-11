@@ -305,21 +305,17 @@ template goStationGrids(count) {
 // right, the board from its left, so the two are each other's mirror across the middle column; a pick lands on the point
 // nearest it.
 let goStationGrid = { columns: goStationSize, rows: goStationSize, turn: "columns" }
-function goStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
-  goStationGrid,
-  side,
-  cursor,
-  ahead,
-  right
-)
+function goStationStep(m, side, cursor, ahead, right) = boardStationGridStep(goStationGrid, side, cursor, ahead, right)
 function goStationAim(x, z, seat) = let across = ((goStationLeft - x) / goStationSpacing) + 0.5 in
 let along = ((z - goStationNear) / goStationSpacing) + 0.5 in
-((across >= 0 and across < goStationSize and along >= 0 and along < goStationSize) ?
-  ((goStationSize * toInt(along)) + toInt(across)) :
--1)
+((across >= 0 and across < goStationSize and along >= 0 and along < goStationSize) ? ((goStationSize * toInt(along)) +
+  toInt(across)) : -1)
 let goOnStation = boardStation(
   goNames with {
-    chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 180 }, { place: gameStationPlaces[2], seat: 2, cursor: 180 }]
+    chairs [
+      { place: gameStationPlaces[0], seat: 1, cursor: 180 }
+      { place: gameStationPlaces[2], seat: 2, cursor: 180 }
+    ]
     step: goStationStep
     aim: goStationAim
   }
@@ -362,8 +358,8 @@ rule template goStationPass(m, chair, seat) {
 }
 function goStationGoing(m) = goWinner[m] == 0
 // The status line: the side to move (or the pass it answers), the count, or the game's end.
-function goStationCode(m) = (goWinner[m] != 0) ? (4 + goWinner[m]) :
-  ((goScoring[m] >= 0) ? 4 : ((goPasses[m] == 1) ? (4 - goTurn[m]) : (goTurn[m] - 1)))
+function goStationCode(m) = (goWinner[m] != 0) ? (4 + goWinner[m]) : ((goScoring[m] >= 0) ? 4 :
+  ((goPasses[m] == 1) ? (4 - goTurn[m]) : (goTurn[m] - 1)))
 
 // The stations' Go, one set for every station after `gameStationRules`: the station's table follows what it shows and
 // the computer takes the sides whose chairs stand empty; the chairs' steps, picks and passes; the game's own rules

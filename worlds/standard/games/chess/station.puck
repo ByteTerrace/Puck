@@ -82,15 +82,17 @@ function chessStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
   right
 )
 function chessStationAim(x, z, seat) = boardStationGridAim(chessStationGrid, x, z)
-let chessOnStation = boardStation({
-  rows: "chess"
-  rules: "chess"
-  chairs [{ place: gameStationPlaces[0], seat: 0, cursor: 11 }, { place: gameStationPlaces[2], seat: 1, cursor: 51 }]
-  step: chessStationStep
-  aim: chessStationAim
-  door: false
-  searched: true
-})
+let chessOnStation = boardStation(
+  {
+    rows: "chess"
+    rules: "chess"
+    chairs [{ place: gameStationPlaces[0], seat: 0, cursor: 11 }, { place: gameStationPlaces[2], seat: 1, cursor: 51 }]
+    step: chessStationStep
+    aim: chessStationAim
+    door: false
+    searched: true
+  }
+)
 
 // The pieces' two sides: ivory with amber trim, charcoal with teal trim, each glowing faintly as the glass's content does.
 let chessStationPieces = [
@@ -297,13 +299,7 @@ template chessStationGrids(count) {
 template chessStationState(stations, autoplay = null) {
   let count = length(stations)
 
-  boardStationState(
-    board: chessOnStation,
-    count: count,
-    lines: chessStationLineTexts,
-    picks: true,
-    pointers: true
-  )
+  boardStationState(board: chessOnStation, count: count, lines: chessStationLineTexts, picks: true, pointers: true)
   table chessStationShowOf[count] capacity(1) {
     shown = 1
   }
@@ -471,12 +467,10 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
   // square no longer holds a piece of the side to move.
   rule "chess-station-cancel" {
     local picked = chessPickedOf[$member][$each]
-    when (search(ply) == 0 and
-      picked >= 0 and
-      ((gameStationEdgesOf[$member][$each] & gameStationBits.cancel) != 0 or
+    when search(ply) == 0 and picked >= 0 and ((gameStationEdgesOf[$member][$each] & gameStationBits.cancel) != 0 or
         gameStationChairOf[$member][$each] == 0 or
         gameStationGame[$member] != game or
-        (chessBoard[$member][picked] * (1 - 2 * chessTurn[$member])) <= 0))
+        (chessBoard[$member][picked] * (1 - 2 * chessTurn[$member])) <= 0)
     mode: Level
     forEach: chessPickedOf
     chessPickedOf[$member][$each] = -1
@@ -501,8 +495,10 @@ rule template chessStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
   local picked = chessPickedOf[m][chair]
   local own = (chessBoard[m][cursor] * (1 - 2 * turn)) > 0
   local ours = (
-    (turn == seat) and (chessComputerSide[m] != turn) and (chessComputerOf[m].pending == 0) and
-      (chessPutDownOf[m].judging == 0)
+    (turn == seat) and
+    (chessComputerSide[m] != turn) and
+    (chessComputerOf[m].pending == 0) and
+    (chessPutDownOf[m].judging == 0)
   )
   if picked < 0 {
     if own and ours and chessSettleHold[m] == chessStationSettleTicks {
@@ -657,8 +653,8 @@ template chessStationGlass(game) {
   boardStationStatus(board: chessOnStation with { row: game }, code: chessStationCode)
 }
 function chessStationCode(m) = let turn = chessTurn[m] in
-(((chessHalfmoveClock[m] >= 150) or (chessRepetitionCount[m] >= 5)) ? 5 :
-  ((chessComputerSide[m] == turn) ? 4 : ((chessInCheckOf[m][turn] == 1) ? (2 + turn) : turn)))
+(((chessHalfmoveClock[m] >= 150) or (chessRepetitionCount[m] >= 5)) ? 5 : ((chessComputerSide[m] == turn) ? 4 :
+  ((chessInCheckOf[m][turn] == 1) ? (2 + turn) : turn)))
 
 // The console's commands over every station: `chess.move` requests a move through the game's move door, which the
 // game's apply and judge take as they take a seated player's: the station's number (0 for the world's first), then the
