@@ -4144,7 +4144,7 @@ The standard's own surface:
     a bake-independent estimate (check: `world.budget` names the span that
     wrote the Moth's largest group);
   - a browser of placeable creations;
-  - named attachment frames ([the modeling plan](modeling-authoring.md)'s S5).
+  - named attachment frames ([the modeling plan](modeling-authoring.md)'s S4).
 - [low] The inline mesh path (`WorldPrototypeMesh`) is validated, pinned and
   extended by transmission's `solid`, and no world authors one: wire or cover
   it ([transmission](transmission.md) is its nearest owner), not delete it.
@@ -4536,6 +4536,13 @@ owns the model.
   sweep already binds every lift and cancel; give surfaces the same, with each
   surface's rules (the shape station, `panel.puck`, `learn-panel.puck`,
   `touch-tests.puck`) checking that a lift landed where it selects.
+- [medium] The launcher does not install the GameInput redistributable, so the
+  Share button, the Elite paddles, more than four pads and impulse-trigger
+  rumble need the service on a clean Windows install and are absent without it
+  ([the owner's ruling](../decisions/input-channels.md#the-gameinput-redistributable-ships)):
+  install it from the launcher (`Puck.Launcher`) on Windows, as a step of the
+  signed install, and run the Xbox pad's features on a clean install to prove
+  them.
 - [medium] A controller Puck reads raw (`SteamControllerTriton`) while the
   Steam client runs is driven twice: Steam applies its Desktop Configuration
   to every window it did not launch, so on the Steam Machine the 2026 Steam

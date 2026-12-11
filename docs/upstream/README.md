@@ -20,7 +20,7 @@ that drops the workaround deletes the page.
 
 | Page | Component | Report |
 |---|---|---|
-| [ACO's scheduler miscompiles a spilling compute kernel](mesa-aco-gradient-spill.md) | Mesa RADV/ACO | Not filed yet |
+| [ACO's scheduler miscompiles a spilling compute kernel](mesa-aco-gradient-spill.md) | Mesa RADV/ACO | Not filed, by the owner's choice |
 | [DXC's optimizer deletes a waterfall loop's lane test](dxc-waterfall-loop.md) | DirectX Shader Compiler | Not filed yet |
 | [WARP's shader JIT takes time quadratic in a kernel's loop-nested code](warp-jit-quadratic.md) | WARP (`d3d10warp.dll`) | Not filed yet |
 | [Claude Code's git calls carry an incomplete GIT_CONFIG pair](claude-code-worktree-git-config.md) | Claude Code | Not filed yet |
