@@ -134,7 +134,9 @@ is merged. `puck worktree-report --into <integration branch>`
 ([reference](../../../../docs/reference/cli.md#puck-worktree-reportremoval-report)) lists each local branch
 and worktree with whether its work landed and what blocks its removal; it changes nothing. Never
 remove a worktree a running review or lane still reads, and never chain a removal after its merge in
-one command: remove it only after its merge commit exists.
+one command: remove it only after its merge commit exists. Remove a worktree's directory junctions first: `git worktree
+remove` deletes through them, into whatever they point at
+([the caution](../../../../docs/development/contributing.md#hardware-and-toolchain-cautions)).
 
 **The batch's proof.** The sweep (`puck sweep --tour --baseline <previous report.json>`,
 [CLI reference](../../../../docs/reference/cli.md#puck-sweepa-worlds-sweep)) is the batch's proof
