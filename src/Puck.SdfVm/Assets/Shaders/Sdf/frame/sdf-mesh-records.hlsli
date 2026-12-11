@@ -14,22 +14,15 @@ uint sdfMeshEntryOf(uint record) {
     return (sdfMeshRecordWord(record + SDF_MESH_ENTRY_WORD) - 1u);
 }
 // A word of a look entry (SdfMeshRecord's entry layout): what a look decides, its mesh's words, flags, material,
-// generation, box and band. An entry past the bound table reads zero, which shows nothing (SDF_MESH_ENTRY_SHOWS_FLAG
-// clear): a record naming no entry, or one past the table, can address no mesh word.
+// generation, box and band. An entry past the frame's staged entries (passGroup.meshEntries, one uniform compare, never
+// the buffer's size) reads zero, which shows nothing (SDF_MESH_ENTRY_SHOWS_FLAG clear): a record naming no entry, or one
+// past the staged entries, can address no mesh word.
 uint sdfMeshEntryWord(uint entry, uint word) {
-    uint words;
-    uint stride;
-
-    sdfMeshEntries.GetDimensions(words, stride);
-    return ((entry < (words / SDF_MESH_ENTRY_WORDS)) ? sdfMeshEntries[(entry * SDF_MESH_ENTRY_WORDS) + word] : 0u);
+    return ((entry < passGroup.meshEntries) ? sdfMeshEntries[(entry * SDF_MESH_ENTRY_WORDS) + word] : 0u);
 }
-// The look entries the bound table holds.
+// The look entries the frame staged in the bound table.
 uint sdfMeshEntryCount() {
-    uint words;
-    uint stride;
-
-    sdfMeshEntries.GetDimensions(words, stride);
-    return (words / SDF_MESH_ENTRY_WORDS);
+    return passGroup.meshEntries;
 }
 // A word of the look entry a record names.
 uint sdfMeshLookWord(uint record, uint word) {

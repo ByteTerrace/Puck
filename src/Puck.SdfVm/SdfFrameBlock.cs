@@ -30,7 +30,9 @@ namespace Puck.SdfVm;
 /// <param name="ShadeGlosses">The first vector of the gloss table each view of the frame reads (<see cref="SdfShadeGlossTable"/>),
 /// by view, zero for a view that reads its materials' rows, or <see langword="null"/> for none; a new list whenever the
 /// tables repack it.</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null, IReadOnlyList<uint>? ShadeGlosses = null) {
+/// <param name="MeshEntries">The look entries the bound entry region holds, the bound every look-entry word read holds its
+/// entry to.</param>
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null, IReadOnlyList<uint>? ShadeGlosses = null, uint MeshEntries = 0u) {
     /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
     /// <returns>The vector, or zero for a view that wears its materials' own.</returns>
@@ -125,6 +127,7 @@ public static partial class SdfFrameBlock {
     private static readonly int FlowClock = Offset(member: SdfWorldPackage.FlowClock);
     private static readonly int WorldLanes = Offset(member: SdfWorldPackage.WorldLanes);
     private static readonly int MeshDraws = Offset(member: SdfWorldPackage.MeshDraws);
+    private static readonly int MeshEntries = Offset(member: SdfWorldPackage.MeshEntryCount);
     private static readonly int NearDistance = Offset(member: SdfWorldPackage.NearDistance);
     private static readonly int ViewClip = Offset(member: SdfWorldPackage.ViewClip);
     private static readonly int ShadeView = Offset(member: SdfWorldPackage.ShadeView);
@@ -313,6 +316,7 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: ViewBase, value: 0u);
         WriteUInt32(block: block, offset: ScreenCount, value: tables.ScreenCount);
         WriteUInt32(block: block, offset: MeshDraws, value: tables.MeshDraws);
+        WriteUInt32(block: block, offset: MeshEntries, value: tables.MeshEntries);
         WriteVector3(block: block, offset: ViewPosition, value: camera.Position);
         WriteVector4(block: block, offset: ThinViewer, value: new Vector4(value: camera.Position, w: 1f));
         WriteVector3(block: block, offset: ViewRight, value: camera.Right);

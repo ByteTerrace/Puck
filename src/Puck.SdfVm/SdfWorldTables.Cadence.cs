@@ -307,7 +307,7 @@ public sealed partial class SdfWorldTables {
         // (NoteStagedRow, NoteUnnamedRow), so a list that grows where a pass draws nothing leaves the pass standing.
         var occluderMask = OccluderMaskOf(frame: frame, view: clamped);
 
-        SdfFrameBlock.Write(block: block, frame: frame, height: 0u, occluderMask: occluderMask, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u) }), view: clamped, width: 0u);
+        SdfFrameBlock.Write(block: block, frame: frame, height: 0u, occluderMask: occluderMask, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u), MeshEntries = Math.Min(val1: values.MeshEntries, val2: 1u) }), view: clamped, width: 0u);
         SdfFrameBlock.WriteMeshShadows(block: block, cascades: in cascades);
         NoteBlockMoves(block: block, inputs: inputs);
         inputs.Whole = ProbeHash.Compute(values: block);
