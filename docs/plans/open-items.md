@@ -2920,9 +2920,8 @@ Artefacts still to isolate:
 
 ### Vulkan regressions and GPU robustness
 
-Owner: rendering (GPU leg) · medium · Next: one draw identity, which
-[visibility](visibility.md)'s V1 and V2 build on; then Vulkan's crossing frame
-and the pixel-pass gap at locked clocks.
+Owner: rendering (GPU leg) · medium · Next: Vulkan's crossing frame and the
+pixel-pass gap at locked clocks.
 
 - [high] **A mid-frame split of the open submission batch can re-arm an
   outstanding fence**: reading `DirectXDeviceContext.CommandQueueHandle`
@@ -3004,11 +3003,6 @@ and the pixel-pass gap at locked clocks.
   math. Check: absent at 1600 by 900 and a few odd sizes on both backends.
 - [low] The windowed frame bar opens at 2560 by 1421 on a 1440-high display;
   a borderless window would give the full 1440.
-- [medium, before V1] Draw identity is tracked twice (`SdfMesh`'s counter read
-  in `sdf-mesh-selection.hlsli`; `SdfWorldTables.MeshRegion.cs`) and
-  `sdf-mesh-occlusion.comp.hlsl` checks neither, so a renumbering hands a draw
-  a neighbour's level and visible bit: one per-record generation checked for
-  both.
 - [medium] The bake's output differs by backend (Vulkan's sample and triangle
   counts differ slightly): compare `[sdf.mesh-bake] slow` and per-group counts.
 - [medium] A Vulkan cold bake once lost the device on a nested view's first
@@ -3036,9 +3030,8 @@ and the pixel-pass gap at locked clocks.
 - [medium] Harden D3D12 binding and bring-up around a device removal:
   descriptor writes (`DirectXGpuBindings.WriteBuffer`, `WriteSampler`,
   `WriteStorageImage`, `ViewSlot`) and `AllocateSet` do not check the heaps
-  are still the device's; `DirectXDeviceContext.EnsureCreated` takes no lock;
-  pipeline, pool, set and command-buffer tokens are bare `GCHandle`s with no
-  generation (`DirectXImageViews` shows the checked form).
+  are still the device's; pipeline, pool, set and command-buffer tokens are
+  bare `GCHandle`s with no generation (`DirectXImageViews` shows the checked form).
 - [low] The draw path's lows: `SdfMeshCull.Keeps` and its HLSL twin kept equal
   by nothing; Vulkan never checks `maxDrawIndirectCount`
   (`VulkanGpuRecorder`); the single-slot Vulkan fallback hard-codes mesh push
@@ -3047,17 +3040,14 @@ and the pixel-pass gap at locked clocks.
   staging instead of being refused where built; stale comments in
   `SdfMeshOcclusion.cs`, `SdfWorldPassRecorder.cs`, `SdfMesh.cs`,
   `sdf-mesh-shadow.vert.hlsl`, `IGpuRecorder.cs`.
-- [low] `ShaderPipelineRenderNode`'s frame recording has no one owner: a
-  `FrameJob` owning recording, cadence checkpoint, copy, publication and error
-  generation fixes the sticky `LastRecordError` across a device loss, layout
-  assigned while recording, and `AbandonRecording` disposing the old pool
-  first.
+- [low · unconfirmed] `ShaderPipelineRenderNode` may still assign its frame
+  layout (`m_frameLayout`) while recording: read it against the frame's
+  prepare, record and commit split (`PrepareFrame`, `RecordFrame`,
+  `CommitFrame`) and move it into preparation if so.
 - [low] `VulkanImportedWritableImage.BeginWrite` submits its queue family
   acquire every frame, splitting the batch: defer it into the batch.
 - [low] The drain split is attributed differently per backend (`QueueDoor`
   against `GpuQueueCause.Drain`): use one form.
-- [low] `VulkanGpuPipelineFactory` reads statistics before checking
-  `CapturesStatistics`.
 - [low · unconfirmed] `SdfMeshProbeGpuWork.Scene.cs` fills a merged upload gap
   with the new export's words, zeroing old-only words if that upload were
   cancelled.
@@ -3083,14 +3073,22 @@ RADV.
 - [high] **A heavy rebake still costs the frame its bar**: while the gallery
   rebakes most groups (after a window resize) the GPU is busy about 30 ms a
   frame and two thirds of frames miss, though the bake workers run at
-  `HostThreadClass.Background`. The bake's GPU work needs a per-frame budget,
-  and work on the runtime's thread pool needs a classed pool.
+  `HostThreadClass.Background`. The bake's GPU jobs are already admitted
+  against one frame allowance (`SdfGpuWorkBudget`), so read which jobs overrun
+  it: a job priced below what it runs, a job admitted alone with nothing in
+  flight whatever its price, or GPU work outside the budget. One heavy sample's
+  walk past the allowance is [the frame budget's step 3](frame-budget.md#open-steps).
+  Work on the runtime's thread pool needs a classed pool.
 - [high] **The field pass's cost grows with the objects near its plane**:
-  `world.slice.live camera mode both` in a settled gallery loses the device on
-  RADV, one dispatch outliving the graphics-ring timeout. `sdf-world-field`
-  walks every `SdfFieldEntries` entry whose sphere could beat the pixel's best
-  (about 130 overlap near the avatar). The fix is a walk whose cost follows the
-  instances that can win at a point.
+  `sdf-world-field` walks, for each query, the `SdfFieldEntries` entries its
+  tile kept whose spheres could beat the query's best, nearest first, about
+  130 near the avatar in a settled gallery. The pass no longer loses the device
+  on RADV, since it dispatches a band of tiles a frame sized by its measured
+  evaluations (`SdfFieldBands`, `SdfFieldView.EvaluationBudget`), but a full
+  sweep of a 2560×1440 view then takes about 960 frames. The fix is a walk
+  whose cost follows the instances that can win at a point; a band budget
+  calibrated from the pass's own timestamps would replace the evaluation
+  count.
 - [medium] **Tests that fail only on Linux**: `RunDirectorySweepLawTests`
   (path too long, symlinks), `TemporaryDirectory`'s symlink teardown,
   `WorldDocumentCarrierLawTests`' ordering, and a hang in `Puck.Shaders.Tests`.
@@ -3195,9 +3193,8 @@ motion line and `world.counters render.record` show:
 - [low] An opening's emission reaches every shading scope, since no peak
   bounds its luminance; a bound from the window's exposure share would let an
   out-of-reach view stand.
-- [medium] An unbuilt idea: a creation every view's sight hides poses at its
-  cheapest tier; a pose is then at most one floor period old when it comes
-  into view.
+- [medium] A creation every view's sight hides poses at its cheapest tier:
+  [virtual geometry's G5](virtual-geometry.md#open-build-order).
 
 ### Depth of field
 
@@ -3382,6 +3379,12 @@ scheduling · high · Next: the engine gaps behind these misses, ahead of any
 look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
 steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
+
+The valley (its walls and rim, the glacier, the caldera water, the overlook
+and the lawn) moved with the old debug world into
+`experimental/debug-world/`, which no lane builds or boots, so the items below
+that judge those places wait for a live world to rebuild them; the engine gaps
+they found stand on their own.
 
 - [low] The moth lab's look stage draws its lamps as bare dark boxes hanging in
   the air (`moth-stage-lamps` in `worlds/debug/labs/moth.puck`), so they read
