@@ -547,8 +547,9 @@ public sealed partial class SdfMeshPathBake {
     public Func<SdfProgram, int, bool>? Emitting { get; init; }
     // Whether a group carries a material the held program emits from, asked as its trace is chosen rather than kept from
     // its plan, so an appearance edit that keeps the group's geometry reaches it.
-    private bool Emits(SdfMeshBakeGroup group) {
-        if ((Emitting is not { } emitting) || (Volatile.Read(location: ref m_program) is not { } program)) { return false; }
+    private bool Emits(SdfMeshBakeGroup group) => EmitsUnder(group: group, program: Volatile.Read(location: ref m_program));
+    private bool EmitsUnder(SdfMeshBakeGroup group, SdfProgram? program) {
+        if ((Emitting is not { } emitting) || (program is null)) { return false; }
         foreach (var material in group.MaterialOrder) {
             if (emitting(arg1: program, arg2: material)) { return true; }
         }
@@ -557,6 +558,14 @@ public sealed partial class SdfMeshPathBake {
     // The mesh the irradiance volume traces in a group's place (Group.Trace), or null for the drawn one, which an emitting
     // group always traces (Emits).
     private SdfMesh? TraceOf(Group group) => (Emits(group: group) ? null : group.Trace);
+    // Touches every group that emits under one program and not under the other, whose trace (TraceOf) the dresser's looks
+    // carry; asked through Emitting alone, so the bake reads no appearance.
+    private void TouchEmissionMoved(SdfProgram? before, SdfProgram after) {
+        if ((Emitting is null) || (before is null)) { return; }
+        foreach (var group in m_groups) {
+            if (!group.Retired && (EmitsUnder(group: group, program: before) != EmitsUnder(group: group, program: after))) { Touch(group: group); }
+        }
+    }
     /// <summary>Gets or sets the identity of the bake on the kernels it dispatches (<see cref="SdfMeshStore.IdentityOf"/>),
     /// under which a new program's groups load from the library's store and its meshes are written there; the residency
     /// sets it from its kernel set. A group keeps the identity its program started under. A program that misses groups
@@ -1006,6 +1015,10 @@ public sealed partial class SdfMeshPathBake {
             // frame. A program that shares the held one's field (SdfProgram.SharesField: only its appearance moved) is
             // adopted as it stands: every group, plan and bake in flight reads the field alone.
             if (!ReferenceEquals(objA: frame.Program, objB: m_program) && frame.Program.SharesField(other: m_program)) {
+                // Which groups trace what they draw (Emits) is read from the held program's appearance, and the dresser's
+                // looks carry the trace (FrameAccess.TraceOf): an appearance that moves a group's emission touches it,
+                // asked while both programs are held.
+                TouchEmissionMoved(after: frame.Program, before: m_program);
                 Adopt(program: frame.Program);
             }
             // A new program whose delta names what it changes from the held one is adopted for those changes alone; a lost

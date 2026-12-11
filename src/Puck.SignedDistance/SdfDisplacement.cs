@@ -37,11 +37,36 @@ public abstract class SdfDisplacement {
     /// <summary>Writes the displacement's header: <see cref="Kind"/> first, then the kind's own words.</summary>
     /// <param name="header">The header's words, <see cref="HeaderWords"/> long, float words as their bits.</param>
     public abstract void WriteHeader(Span<uint> header);
-    /// <summary>Returns the box every displaced point of a mesh lies in, given the box its baked vertices lie in.</summary>
+    /// <summary>Gets how the displacement widens the box its mesh's baked vertices lie in (<see cref="Bound"/>), in a
+    /// form that holds for any mesh, so a draw record carries it beside a look whose mesh it does not know.</summary>
+    public abstract SdfDisplacementGrowth Growth { get; }
+    /// <summary>Returns the box every displaced point of a mesh lies in, given the box its baked vertices lie in: that box
+    /// grown by <see cref="Growth"/>.</summary>
     /// <param name="low">The baked vertices' least corner, in the draw's object space.</param>
     /// <param name="high">The baked vertices' greatest corner.</param>
     /// <returns>The displaced box.</returns>
-    public abstract (Vector3 Low, Vector3 High) Bound(Vector3 low, Vector3 high);
+    public (Vector3 Low, Vector3 High) Bound(Vector3 low, Vector3 high) => Growth.Apply(low: low, high: high);
+}
+
+/// <summary>How a displacement widens a mesh's box (<see cref="SdfDisplacement.Growth"/>): the box grown by
+/// <paramref name="Grow"/> along every axis, then joined with the box from <paramref name="JoinLow"/> to
+/// <paramref name="JoinHigh"/>. An axis the join leaves alone holds positive infinity in <paramref name="JoinLow"/> and
+/// negative infinity in <paramref name="JoinHigh"/>.</summary>
+/// <param name="Grow">The growth along every axis, in object units, not negative.</param>
+/// <param name="JoinLow">The least corner of the joined box.</param>
+/// <param name="JoinHigh">The greatest corner of the joined box.</param>
+public readonly record struct SdfDisplacementGrowth(float Grow, Vector3 JoinLow, Vector3 JoinHigh) {
+    /// <summary>Gets the growth of no displacement: the box as it is.</summary>
+    public static SdfDisplacementGrowth None => new(Grow: 0f, JoinLow: new Vector3(value: float.PositiveInfinity), JoinHigh: new Vector3(value: float.NegativeInfinity));
+
+    /// <summary>Returns a box grown, then joined.</summary>
+    /// <param name="low">The box's least corner.</param>
+    /// <param name="high">The box's greatest corner.</param>
+    /// <returns>The widened box.</returns>
+    public (Vector3 Low, Vector3 High) Apply(Vector3 low, Vector3 high) => (
+        Vector3.Min(value1: (low - new Vector3(value: Grow)), value2: JoinLow),
+        Vector3.Max(value1: (high + new Vector3(value: Grow)), value2: JoinHigh)
+    );
 }
 
 /// <summary>
@@ -159,5 +184,5 @@ public sealed class SdfSheetDisplacement : SdfDisplacement {
         header[12] = BitConverter.SingleToUInt32Bits(value: m_gradientT.Z);
     }
     /// <inheritdoc/>
-    public override (Vector3 Low, Vector3 High) Bound(Vector3 low, Vector3 high) => ((low - new Vector3(value: Reach)), (high + new Vector3(value: Reach)));
+    public override SdfDisplacementGrowth Growth => (SdfDisplacementGrowth.None with { Grow = Reach });
 }
