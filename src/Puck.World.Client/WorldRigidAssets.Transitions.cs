@@ -102,8 +102,8 @@ public sealed partial class WorldRigidAssets {
         SeatRemnants();
     }
     // Lays streamed scatter copies, then remnants and previews, at the copies' tail, after bodies and static copies, and
-    // moves CopiesRevision. The scatter goes first, since it keeps its copies' positions across a stream step
-    // (WorldScatterView.Copies): a remnant or preview that comes or goes moves no scatter copy.
+    // moves CopiesRevision. The composition seats each copy by identity (SdfCompositionFrameSource.SeatCopies), so the
+    // order here moves no copy's index in the frame: a step costs the copies that joined or left.
     private void SeatRemnants() => SeatTail();
     private void SeatTail() {
         var fixedCopies = (m_bodies.Count + m_staticCopies.Count);

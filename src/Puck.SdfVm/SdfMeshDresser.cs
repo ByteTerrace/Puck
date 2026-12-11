@@ -53,7 +53,6 @@ public sealed class SdfMeshDresser : IDisposable {
         // -1) when nothing copies it. The placements stay dense from zero, so a placement that comes or goes moves no
         // other (Reseat).
         public readonly List<int> Placed = [];
-        public readonly Dictionary<int, int> PlacementOf = [];
         public int Stride;
         // The look the group's entries hold, once it has one.
         public GroupLook Look;
@@ -592,7 +591,9 @@ public sealed class SdfMeshDresser : IDisposable {
         } else {
             if (moved) {
                 GrowPages(count: count, state: state);
-                foreach (var placement in m_dirtyPlacements) {
+                // In placement order, so the rows written run upward through the pages and their journal coalesces.
+                m_dirtyPlacements.Sort();
+                foreach (var placement in m_dirtyPlacements.Members) {
                     if (placement >= count) { continue; }
                     m_reseated += BindPlacement(frame: frame, matrices: ref matrices, placement: placement, state: state, updated: ref updated, visited: ref visited);
                 }
@@ -602,7 +603,7 @@ public sealed class SdfMeshDresser : IDisposable {
                 // The placements stand in the order their moves left, not the copies' order a rebuild gives.
                 m_writer.Reorder();
             }
-            if (relook && copyless && (count == 1) && !m_dirtyPlacements.Contains(item: 0)) {
+            if (relook && copyless && (count == 1) && !m_dirtyPlacements.Contains(index: 0)) {
                 // A group drawn once rebinds its placement with its look: a group drawn once in pieces names each piece.
                 m_laid += BindPlacement(frame: frame, matrices: ref matrices, placement: 0, state: state, updated: ref updated, visited: ref visited);
             }
@@ -709,11 +710,14 @@ public sealed class SdfMeshDresser : IDisposable {
         var (page, offset) = RowOf(placement: placement, state: state);
         var copy = state.Placed[placement];
         var look = state.Look;
+        DrawBinding? first = null;
 
         for (var slot = 0; (slot < state.Stride); slot++) {
             var row = ((page.Start + offset) + slot);
             var binding = Binding(copyIndex: copy, entry: (state.Entries.Start + slot), group: look.Group, identity: ((copy < 0) ? IdentityOf(look: in look, slot: slot) : null), row: row);
 
+            // Every row of a placement draws one copy of one group, so they share what their poses derive of the pair.
+            if (first is null) { first = binding; } else { binding.ShareDerived(other: first); }
             Bind(binding: binding, frame: frame, matrices: ref matrices, offset: (offset + slot), run: page);
             visited++; updated++;
         }
@@ -827,42 +831,50 @@ public sealed class SdfMeshDresser : IDisposable {
     // Lets go of a group's selector entry when the dresser lets go of its state, so the map holds no group it dropped.
     private void Forget(SdfMeshBakeGroup group) => _ = m_bySelector.Unlist(key: (group.Selector, group.Dynamic), listed: group);
 
-    // Whether the group's placements hold exactly the copies: as a set, or, for the canonical layout, in their order.
-    private static bool SamePlacements(IReadOnlyList<int>? copies, OwnerState state, bool canonical) {
+    // Whether the group's placements hold exactly the copies: as a set, or, for the canonical layout, in their order. A
+    // group's copies (FrameAccess.CopiesOf) and its placements each name a copy at most once, so equal counts and every
+    // copy placed are the same set.
+    private bool SamePlacements(IReadOnlyList<int>? copies, OwnerState state, bool canonical) {
         if (copies is null) { return ((state.Placed.Count == 1) && (state.Placed[0] < 0)); }
         if (copies.Count != state.Placed.Count) { return false; }
-        for (var index = 0; (index < copies.Count); index++) {
-            if (canonical ? (state.Placed[index] != copies[index]) : !state.PlacementOf.ContainsKey(key: copies[index])) { return false; }
+        if (canonical) {
+            for (var index = 0; (index < copies.Count); index++) { if (state.Placed[index] != copies[index]) { return false; } }
+            return true;
         }
+        MarkPlaced(state: state);
+        for (var index = 0; (index < copies.Count); index++) { if (!m_placedCopies.Contains(index: copies[index])) { return false; } }
         return true;
+    }
+    // Marks the copies a group's placements draw (m_placedCopies), the group drawn once marking none.
+    private void MarkPlaced(OwnerState state) {
+        m_placedCopies.Clear();
+        foreach (var copy in state.Placed) { if (copy >= 0) { _ = m_placedCopies.Add(index: copy); } }
     }
     // Lays the placements out in the copies' order (or the group once), every one to be bound.
     private static void Place(IReadOnlyList<int>? copies, OwnerState state) {
         state.Placed.Clear();
-        state.PlacementOf.Clear();
         if (copies is null) {
             state.Placed.Add(item: -1);
             return;
         }
-        for (var index = 0; (index < copies.Count); index++) {
-            state.Placed.Add(item: copies[index]);
-            state.PlacementOf[copies[index]] = index;
-        }
+        for (var index = 0; (index < copies.Count); index++) { state.Placed.Add(item: copies[index]); }
     }
     // Moves the placements to the copies: each copy that joined takes the placement of a copy that left, the lowest first,
     // so a copy that only moved to another position (a streamed copy taking a vacated one) rebinds its one placement;
     // the copies that left past those give their placements to the last placement, from the last, and the copies that
     // joined past those take the placement past the last. The placements whose copy changed are marked to bind
-    // (m_dirtyPlacements).
+    // (m_dirtyPlacements). The copies and the placements are compared through marks indexed by copy (m_wantedCopies,
+    // m_placedCopies), so a reseat costs two passes of array reads over the group, and no hashing.
     private void Reseat(IReadOnlyList<int>? copies, OwnerState state) {
         var wanted = m_wantedCopies;
         var leaving = m_leavingPlacements;
 
         wanted.Clear();
         leaving.Clear();
-        if (copies is not null) { for (var index = 0; (index < copies.Count); index++) { _ = wanted.Add(item: copies[index]); } }
+        MarkPlaced(state: state);
+        if (copies is not null) { for (var index = 0; (index < copies.Count); index++) { _ = wanted.Add(index: copies[index]); } }
         for (var placement = 0; (placement < state.Placed.Count); placement++) {
-            if (!wanted.Contains(item: state.Placed[placement])) { leaving.Add(item: placement); }
+            if (!wanted.Contains(index: state.Placed[placement])) { leaving.Add(item: placement); }
         }
         var paired = 0;
 
@@ -870,18 +882,15 @@ public sealed class SdfMeshDresser : IDisposable {
             for (var index = 0; (index < copies.Count); index++) {
                 var copy = copies[index];
 
-                if (state.PlacementOf.ContainsKey(key: copy)) { continue; }
+                if (m_placedCopies.Contains(index: copy)) { continue; }
                 if (paired < leaving.Count) {
                     var placement = leaving[paired++];
 
-                    _ = state.PlacementOf.Remove(key: state.Placed[placement]);
                     state.Placed[placement] = copy;
-                    state.PlacementOf[copy] = placement;
-                    _ = m_dirtyPlacements.Add(item: placement);
+                    _ = m_dirtyPlacements.Add(index: placement);
                     continue;
                 }
-                state.PlacementOf[copy] = state.Placed.Count;
-                _ = m_dirtyPlacements.Add(item: state.Placed.Count);
+                _ = m_dirtyPlacements.Add(index: state.Placed.Count);
                 state.Placed.Add(item: copy);
             }
         }
@@ -891,22 +900,21 @@ public sealed class SdfMeshDresser : IDisposable {
             var placement = leaving[at];
             var last = (state.Placed.Count - 1);
 
-            _ = state.PlacementOf.Remove(key: state.Placed[placement]);
             if (placement != last) {
-                var moved = state.Placed[last];
-
-                state.Placed[placement] = moved;
-                state.PlacementOf[moved] = placement;
-                _ = m_dirtyPlacements.Add(item: placement);
+                state.Placed[placement] = state.Placed[last];
+                _ = m_dirtyPlacements.Add(index: placement);
             }
             state.Placed.RemoveAt(index: last);
         }
+        m_placedCopies.Clear();
+        wanted.Clear();
     }
 
-    // The placements a reseat moved, and the copies a group's placements are moved to, kept across dresses so a dress
-    // allocates none.
-    private readonly HashSet<int> m_dirtyPlacements = [];
-    private readonly HashSet<int> m_wantedCopies = [];
+    // The placements a reseat moved, and the copies a group's placements draw and are moved to, kept across dresses so a
+    // dress allocates none.
+    private readonly MarkedIndexSet m_dirtyPlacements = new();
+    private readonly MarkedIndexSet m_placedCopies = new();
+    private readonly MarkedIndexSet m_wantedCopies = new();
     private readonly List<int> m_leavingPlacements = [];
 
     // Lets go of the rows a copy's own mesh held at an index, if any.
@@ -1151,6 +1159,13 @@ public sealed class SdfMeshDresser : IDisposable {
         // Takes a replacement in its predecessor's place (Adopt): the replacement shares the plan the binding reads, so
         // the draw it posed stands, and the next pose reads the replacement.
         public void Retarget(SdfMeshBakeGroup group) => m_group = group;
+        // Takes what another binding's pose derived of its copy (its pick surface and motion identity), which this one's
+        // pose keeps only where it matches this binding's copy and group (Repose): the rows of one placement then make
+        // one of each between them rather than one a row.
+        public void ShareDerived(DrawBinding other) {
+            if (other.m_pickIdentity is { } surface) { m_pickIdentity = surface; }
+            if (other.m_motionIdentity is { } motion) { (m_motionSource, m_motionGroup, m_motionIdentity) = (other.m_motionSource, other.m_motionGroup, motion); }
+        }
 
         // The motion identity's source and the group whose selector it was made with (Repose), which it is made again only
         // when either differs from.

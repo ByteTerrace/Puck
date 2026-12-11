@@ -89,6 +89,22 @@ public sealed partial class SdfWorldTables {
         // with the producer roster, whose row indices are also the staged indices.
         var draws = frame.DrawRows;
 
+        if (!m_meshTransformCutsAll && (draws.Rows is { } rows)) {
+            // Dressed rows say which of them read a cut slot: those that name one as their frame slot, the skinned rows
+            // and a clip's carried copies (SdfMeshRows.AddRowsReading), each judged as the walk would judge it.
+            m_reseatCandidates.Clear();
+            rows.AddRowsReading(rows: m_reseatCandidates, slotEnd: m_meshCutTransformCount, slots: m_meshTransformReseats);
+            m_reseatCandidates.Sort();
+            SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.ReseatDrawsScanned, m_reseatCandidates.Count);
+            foreach (var index in m_reseatCandidates.Members) {
+                if (index >= draws.Count) { break; }
+                var draw = draws[index];
+
+                if (MeshTransformWasReseated(draw: in draw)) { m_reseatedDraws.Add(length: 1, start: index); }
+            }
+            m_reseatCandidates.Clear();
+            return;
+        }
         SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.ReseatDrawsScanned, draws.Count);
         for (var index = 0; (index < draws.Count); index++) {
             var draw = draws[index];
@@ -96,6 +112,8 @@ public sealed partial class SdfWorldTables {
             if (MeshTransformWasReseated(draw: in draw)) { m_reseatedDraws.Add(length: 1, start: index); }
         }
     }
+    // The rows a cut's slots may reach, judged one by one (PrepareMeshTransformCuts).
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_reseatCandidates = new();
     private void CommitMeshTransformCuts(SdfFrame frame) {
         m_meshTransformCursor.Commit();
         m_programSlotCuts.Clear();

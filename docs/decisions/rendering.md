@@ -1205,7 +1205,16 @@ consumed the runs. This is the one mechanism for the scene emitters' draw rows
 roots and the bodies' rows. An emitter's per-pack list of rewritten copies
 (`ISdfSceneEmitter.MeshInstanceChanges`) is that journal's input: the
 composition reads it in the same capture and owes those rows into its own
-journal.
+journal. A copy's row in that journal is its index in the frame's copies, which
+it keeps for as long as any emitter's roster holds it, whatever joins or leaves
+a roster and however an emitter orders its own list
+(`SdfCompositionFrameSource.SeatCopies`): a copy that joins takes the index of
+one that left, an index no joiner takes takes the last copy, and a copy two
+rosters hold, or one roster holds twice, is one copy at one index until its last
+roster lets it go. So a change of
+rosters costs every consumer of the copies (the bake's copy index, the dresser,
+the transform table's root rows) the copies that joined, left or moved, never
+the copies laid after them.
 
 **Boxes.** The residency's tables stage every draw record a frame changed in
 one place (`SdfWorldTables.StageChangedDraws`, with `Unname` for a row that

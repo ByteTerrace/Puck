@@ -592,13 +592,18 @@ public sealed partial class SdfWorldTables {
                 // A draw that moved with the slot it rides has the record it had: the kernels pose it from the slot's row,
                 // and the motion scopes judge it as that slot moves (CollectMovedSlots).
                 var recordStands = ((difference == SdfMeshDrawDifference.None) || (difference == SdfMeshDrawDifference.Slot));
+                var restaged = (m_restagedRecords.Remove(item: index) | !sameRoster);
+
+                // A candidate whose record stands as staged, on a slot no cut reseated, is done: the journal's coarsened
+                // runs name many such rows beside the ones that changed, and they resolve no look.
+                if (!restaged && (difference == SdfMeshDrawDifference.None) && !m_reseatedDraws.Contains(value: index)) { continue; }
                 // The row's draw and the one staged before, each resolved through its entry as the entries stand now: a
                 // change of look alone was fed to the rows naming its entry as the entries were staged (NoteRowLook).
                 var draw = (row.NamesEntry ? row.WithLook(look: StagedLook(entry: row.Entry)) : row);
 
                 // A row whose look changed how its record's words are written (NoteEntryRows) is written again though its
                 // record compares equal.
-                if ((m_restagedRecords.Remove(item: index) | !sameRoster) || !recordStands || (m_reseatedDraws.Contains(value: index) && MeshTransformWasReseated(draw: in draw))) {
+                if (restaged || !recordStands || (m_reseatedDraws.Contains(value: index) && MeshTransformWasReseated(draw: in draw))) {
                     var record = records.Slice(length: SdfMeshRecord.DrawWords, start: (index * SdfMeshRecord.DrawWords));
                     var previous = StagedDraw(row: index);
                     var entry = (row.NamesEntry ? row.Entry : -1);
