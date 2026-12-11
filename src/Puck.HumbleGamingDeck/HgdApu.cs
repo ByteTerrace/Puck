@@ -308,9 +308,17 @@ public sealed partial class HgdApu : ISnapshotable {
         var after = ((clocks - timer) - 1);
         var length = (reload + 1);
 
-        timer = ((ushort)(reload - (after % length)));
+        if (after < length) {
+            timer = ((ushort)(reload - after));
 
-        return (1 + (after / length));
+            return 1;
+        }
+
+        var (expiries, rest) = Math.DivRem(left: after, right: length);
+
+        timer = ((ushort)(reload - rest));
+
+        return (1 + expiries);
     }
 
     private static void WritePulseControl(ref Pulse pulse, byte value) {

@@ -165,7 +165,7 @@ public abstract class HgdBoard : ISnapshotable {
         var toFall = Wrap(value: ((m_fallResidue + period) - m_cursorPhase), period: period);
 
         m_m2Cursor = masterHalfTick;
-        m_cursorPhase = ((length < period) ? Wrap(value: (m_cursorPhase + length), period: period) : ((m_cursorPhase + (length % period)) % period));
+        m_cursorPhase = Reduce(value: (m_cursorPhase + length), period: period);
         AdvanceM2(
             fallFirst: (toFall < toRise),
             falls: EdgesWithin(distance: toFall, length: length, period: period),
@@ -200,8 +200,25 @@ public abstract class HgdBoard : ISnapshotable {
 
         var rest = ((length - 1UL) - distance);
 
-        return ((rest < period) ? 1UL : (1UL + (rest / period)));
+        return ((rest < period) ? 1UL : (1UL + Quotient(value: rest, period: period)));
     }
+    // A span between a board's observations is a few periods, so short quotients count by subtraction; a long one, as
+    // at the end of a frame, divides.
+    private static ulong Quotient(ulong value, ulong period) {
+        if (value >= (8UL * period)) {
+            return (value / period);
+        }
+
+        var quotient = 0UL;
+
+        for (; (value >= period); value -= period) {
+            ++quotient;
+        }
+
+        return quotient;
+    }
+    private static ulong Reduce(ulong value, ulong period) =>
+        (value - (Quotient(value: value, period: period) * period));
     // A value below twice the period, reduced below it.
     private static ulong Wrap(ulong value, ulong period) =>
         ((value >= period) ? (value - period) : value);
