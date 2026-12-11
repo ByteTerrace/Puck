@@ -18,8 +18,19 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-sky-preset-");
         var source = Path.Combine(path1: scratch.RootPath, path2: "probe.puck");
 
-        // The library and the one it imports, which places the sun as a star.
-        foreach (var library in new[] { "skies", "stars" }) {
+        // The library and every standard library its imports reach (the sun is a star, a star's pull is gravity's), so a
+        // library that gains an import still compiles here.
+        var libraries = new List<string> { "skies" };
+
+        for (var at = 0; (at < libraries.Count); at++) {
+            foreach (var line in File.ReadLines(path: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/{libraries[at]}.puck"))) {
+                if (line.StartsWith(value: "import \"", comparisonType: StringComparison.Ordinal) && (line.IndexOf(value: '"', startIndex: 8) is > 8 and var end) &&
+                    (line[8..end] is var imported) && !imported.Contains(value: '/') && !libraries.Contains(item: imported)) {
+                    libraries.Add(item: imported);
+                }
+            }
+        }
+        foreach (var library in libraries) {
             File.Copy(destFileName: Path.Combine(path1: scratch.RootPath, path2: $"{library}.puck"), sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/{library}.puck"));
         }
         File.WriteAllText(

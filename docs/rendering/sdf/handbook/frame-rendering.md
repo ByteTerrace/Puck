@@ -2336,7 +2336,10 @@ nothing; the far entry draws its rectangles at its authored rate. `world.rates`
 counts each entry's whole redraws (`shadow-<entry>.static`), shares
 (`.share`), rectangle redraws (`.live`) and holds (`.held`), once per world
 upload, and `world.residency`'s `shadows` line prints the shadow work's GPU
-time, the anchors and each entry's state, with its last whole redraw's measured
+time, that time by the step it went to (`gpu-steps`: a drawing's selection of
+its casters, the depth layer's raster, the exit layer's, the block bounds'
+reduction, the optical layer and what no step named, each a mean over the
+measured uploads), the anchors and each entry's state, with its last whole redraw's measured
 triangles and what ended its holds.
 
 ### The distant shadow map
