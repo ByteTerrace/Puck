@@ -4391,14 +4391,15 @@ rule VM.
 10. **Packages as worked examples**: a rules module with no setting, stamped as
     `use rules(...)` (`experimental/worlds/familiars/`; large).
 11. **Board tables II** on the `board(` primitive: hex lines
-    (`games/hexlines.puck`; small); mancala (`games/mancala.puck`; small);
+    (`games/hexlines.puck`; small);
     the backgammon station's computer on the `chance` search node
     (`ArenaSearch.Chance.cs`), which no world reaches now: the station weighs
     each step by hand (`backgammonComputer`) because a world holds at most 16
     search jobs and the gallery's chess already takes 12, one a station, so this
     first needs jobs priced by what they search rather than capped by count
     (`SearchCapacity`), and a job that searches a whole turn of steps under one
-    roll (medium).
+    roll (medium). Reversi already authors one search job per station.
+    Chess and Reversi together need 24 jobs in the twelve-station gallery.
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
     owns the order): Spider and poker play at the game station; what is left is
     that packet's.
@@ -4419,10 +4420,11 @@ every ported feature running as a `puck sweep` signal or a
 Not ported again (the debug world has them in another form): the granaries,
 Klondike, FreeCell and the solitaire collection, physical chess (the game
 station's holodeck chess), Go, Chinese checkers and backgammon (the game
-station's Go, Sternhalma and backgammon), the arcade cabinets and handhelds, the
+station's Go, Sternhalma and backgammon), Mancala and Reversi (also on the game
+station), the arcade cabinets and handhelds, the
 studio, the picture-frame doors, the Wonderland shrink, the wanderer and
 companion, the beacon probe track, the capture stations (`puck sweep`), and the
-sky and indirect-light rooms. Reversi and Alchemy are not ported at all
+sky and indirect-light rooms. Alchemy stays in prior art
 ([the owner's ruling](../decisions/play.md#tabletop)). The quarantined gates and fixtures are [quarantined gates](#quarantined-gates)'.
 
 ### Card tables in the board game room

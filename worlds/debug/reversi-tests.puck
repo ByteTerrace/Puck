@@ -1,0 +1,78 @@
+schema: "puck.world.definition.v1"
+documentId: "reversi-tests"
+
+import "../standard/games/reversi/rules"
+
+state {
+  reversiGrids(count: 2)
+  world {
+    reversiState(count: 2)
+  }
+}
+reversiRules(count: 2)
+
+test "black brackets the opening at the second table" {
+  given {
+    reversiMoveOf1.play = 19
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    reversiBoard1[19] == 1
+    reversiBoard1[27] == 1
+    reversiPositionOf1.black == 4
+    reversiPositionOf1.white == 1
+    reversiTurn1 == 2
+    reversiBoard0[19] == 0
+    reversiBoard0[27] == 2
+  }
+}
+
+test "a non-bracketing move leaves the board alone" {
+  given {
+    reversiMoveOf0.play = 0
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    reversiPositionOf0.rejected == 1
+    reversiBoard0[0] == 0
+    reversiTurn0 == 1
+  }
+}
+
+test "one play flips two different rays" {
+  given {
+    reversiBoard0[27] = 1
+    reversiBoard0[43] = 1
+    reversiBoard0[44] = 2
+    reversiMoveOf0.play = 45
+  }
+  when {
+    ticks 5
+  }
+  expect {
+    reversiBoard0[45] == 1
+    reversiBoard0[44] == 1
+    reversiBoard0[36] == 1
+  }
+}
+
+test "the game ends on two forced passes even with empty squares" {
+  given {
+    reversiBoard0[27] = 1
+    reversiBoard0[36] = 1
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    reversiPositionOf0.passes == 2
+    reversiPositionOf0.winner == 1
+    reversiPositionOf0.black == 4
+    reversiPositionOf0.white == 0
+    reversiBoard0[0] == 0
+  }
+}

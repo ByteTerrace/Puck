@@ -1,0 +1,554 @@
+import "../../game-station-set"
+import "../../holodeck"
+import "../../kits"
+import "rules"
+
+let reversiLook = {
+  dark: "#173E37"
+  light: "#24574B"
+  rim: "#B18A50"
+  black: "#242631"
+  white: "#EEEADC"
+  near: "#5ED8EC"
+  far: "#F5A4CB"
+}
+let reversiPitch = 0.144
+let reversiEdge = 4 * reversiPitch
+let reversiHalfDisc = 0.008
+let reversiDiscRadius = 0.055
+let reversiSettle = 14
+let reversiHolo = { live: "reversiLive", at: "reversiAt", shown: "reversiShown", since: "reversiSince" }
+let reversiStatusLines = [
+  "BLACK TO MOVE"
+  "WHITE TO MOVE"
+  "WHITE PASSES"
+  "BLACK PASSES"
+  "BLACK WINS"
+  "WHITE WINS"
+  "DRAW"
+]
+
+function reversiSquareX(p) = ((p % 8) - 3.5) * reversiPitch
+function reversiSquareZ(p) = (floor(p / 8) - 3.5) * reversiPitch
+function reversiTrayX(n) = n < 32 ? 0.70 : -0.70
+function reversiTrayZ(n) = ((n % 4) - 1.5) * 0.146
+function reversiTraySpot(n) = [
+  reversiTrayX(n),
+  0.05 + reversiHalfDisc + floor((n % 32) / 4) * (2 * reversiHalfDisc + 0.001),
+  reversiTrayZ(n)
+]
+function reversiDiscId(station, n) = $"{station.id}-reversi-disc{n}"
+function reversiBodies(station) = map(
+  reversiCells,
+  n => {
+    id: reversiDiscId(station, n)
+    prototype: "reversi-disc"
+    look: "reversi-disc"
+    at [0, (gameStationSurface - 0.05), 0]
+  }
+)
+
+template reversiDisc(blackUp = true, x = 0, y = 0, z = 0) {
+  shape Cylinder $"black-{x}-{z}" {
+    position [x, (y + (blackUp ? 0.004 : -0.004)), z]
+    scale [reversiDiscRadius, 0.004, reversiDiscRadius]
+    material: 0
+  }
+  shape Cylinder $"white-{x}-{z}" {
+    position [x, (y + (blackUp ? -0.004 : 0.004)), z]
+    scale [reversiDiscRadius, 0.004, reversiDiscRadius]
+    material: 1
+  }
+}
+
+template reversiStationPrototypes(stations, game) {
+  gameStationTokenBlank(id: "reversi-blank")
+  let look = game.look
+  let discPalette = [{ color: look.black, roughness: 0.45 }, { color: look.white, roughness: 0.38 }]
+  prototype "reversi-disc" {
+    document {
+      name: "reversi-disc"
+      schema: "puck.creation.v2"
+      palette: discPalette
+      reversiDisc()
+    }
+  }
+  prototype "reversi-emblem" {
+    document {
+      name: "reversi-emblem"
+      schema: "puck.creation.v2"
+      palette: concat(discPalette, [{ color: look.dark }, { color: look.light }])
+      for k in range(0, 9) {
+        let x = (k % 3 - 1) * reversiPitch
+        let z = (floor(k / 3) - 1) * reversiPitch
+        shape Box $"square{k}" {
+          position [x, 0, z]
+          scale [0.069, 0.009, 0.069]
+          material: 2 + k % 2
+        }
+        if k != 0 and k != 8 {
+          reversiDisc(x: x, y: 0.017, z: z, blackUp: (k % 3 != 1))
+        }
+      }
+    }
+  }
+  for (station, s) in stations {
+    prototype $"{station.id}-reversi-board" {
+      localMaterials: true
+      document {
+        name: $"{station.id}-reversi-board"
+        schema: "puck.creation.v2"
+        palette: concat(
+          [{ color: look.rim, roughness: 0.42 }],
+          concat(
+            map(
+              range(0, 16),
+              band => {
+                color: band % 2 == 0 ? look.light : look.dark
+                roughness: 0.6
+                paints: map(range(0, 4), k => reversiRingPaint(s, band, k, look))
+              }
+            ),
+            map(
+              gameStationDuel,
+              chair => {
+                color: look.dark
+                paints [reversiScoreLine(s, chair, look)]
+              }
+            )
+          )
+        )
+        shape Box "frame" {
+          material: 0
+          position [0, (gameStationSurface - 0.004), 0]
+          scale [0.79, 0.005, 0.588]
+        }
+        for p in reversiCells {
+          let r = floor(p / 8)
+          shape Box $"square{p}" {
+            material: 1 + 2 * r + (p + r) % 2
+            position [reversiSquareX(p), (gameStationSurface + 0.002), reversiSquareZ(p)]
+            scale [0.070, 0.003, 0.070]
+          }
+        }
+        for (chair, side) in gameStationDuel {
+          shape Box $"score-{chair.name}" {
+            material: 17 + side
+            position: gameStationPlacePoint(chair, 0, gameStationInner - 0.030, gameStationSurface)
+            scale [0.60, 0.003, 0.016]
+          }
+        }
+      }
+    }
+  }
+}
+
+function reversiBandCell(band, k) = 8 * floor(band / 2) + 2 * k + (floor(band / 2) + band) % 2
+function reversiRingPaint(s, band, k, look) = displayRing(
+  [reversiSquareX(reversiBandCell(band, k)), (gameStationSurface + 0.006), reversiSquareZ(reversiBandCell(band, k))],
+  [0.064, 0.064],
+  $"state.reversiRingOf{s}.{reversiBandCell(band, k)}",
+  0.006,
+  0.07
+) with { inks [(band % 2 == 0 ? look.light : look.dark), look.near, look.far, look.rim] }
+function reversiScoreLine(s, chair, look) = gameStationPlaceLine(
+  { at [0, 0, 0] },
+  chair,
+  $"BLACK {{state.reversiPositionOf{s}.black}}   WHITE {{state.reversiPositionOf{s}.white}}",
+  gameStationLineInk(s, chair)
+) with { inks [look.dark, chair.ink] }
+
+template reversiStationWorld(stations, row, game, options) {
+  let count = length(stations)
+  let rosters = map(stations, station => reversiBodies(station))
+  looks: map(stillLooks(["reversi-disc"]), look => look with { transition: holodeckTransition })
+  pieceKit(
+    name: "reversiDisc",
+    collider: box(halfExtents: [0.039, reversiHalfDisc, 0.039], rotation: [0, 0, 0, 1]),
+    mass: 0.032,
+    friction: 0.56
+  )
+  prototypes {
+    reversiStationPrototypes(stations: stations, game: game)
+  }
+  placements {
+    for (station, s) in stations {
+      placement $"{station.id}-reversi" {
+        prototype: "reversi-blank"
+        position: station.at
+        yawDegrees: gameStationYaw(station)
+        if not isAbsent(station.parent) {
+          parent: station.parent
+        }
+        board {
+          occupancy: $"reversiBoard{s}"
+          topology: $"reversiBoard{s}"
+        }
+        respond [{
+            when: state(state: gameStationGame, key: $"{s}", comparison: Equal, value: row)
+            prototypeId: $"{station.id}-reversi-board"
+          }
+        ]
+      }
+      holodeckPool(
+        bodies: rosters[s],
+        kit: "reversiDisc",
+        pool: $"{s}",
+        parent: $"{station.id}-reversi",
+        rows: reversiHolo
+      )
+    }
+  }
+  state {
+    reversiGrids(
+      count: count,
+      pitch: reversiPitch,
+      origin: [(0 - reversiEdge), gameStationSurface, (0 - reversiEdge)],
+      band: 0.12
+    )
+    lattices [
+      graph(
+        name: "reversiTrays",
+        origin: [0, 0, 0],
+        cellSize: 0.018,
+        cells: map(reversiCells, n => { id: $"{n}", centre: reversiTraySpot(n) }),
+        directions: [{ name: "none", opposite: "none" }],
+        edges: []
+      )
+    ]
+    world {
+      reversiState(count: count, playing: 0)
+      table reversiDiscOf[count] as s capacity(64) ruleOwned {
+        for n in reversiCells {
+          [reversiDiscId(stations[s], n)] = n
+        }
+      }
+      table reversiDiscCellOf[count] capacity(64) = map(reversiCells, n => reversiOpening(n) > 0 ? n : -1 - n)
+      table reversiFitOf[count] as s capacity(64) {
+        for n in reversiCells {
+          [reversiDiscId(stations[s], n)] = 0
+        }
+      }
+      table reversiRingOf[count] capacity(64) = map(reversiCells, n => 0)
+      table reversiSquareNo capacity(64) ruleOwned = reversiCells
+      table reversiGlassOf[count] capacity(9) {
+        near = 19
+        far = 44
+        pending = -1
+        disc = -1
+        judging = 0
+        due = 0
+        ready = 0
+        tidy = 0
+        status = -1
+      }
+      table reversiLines: Text capacity(length(reversiStatusLines)) ruleOwned = reversiStatusLines
+      holodeckState(
+        bodies: flatMap(rosters, bodies => bodies),
+        pools: map(range(0, count), s => $"{s}"),
+        rows: reversiHolo
+      )
+    }
+  }
+  for (station, s) in stations {
+    reversiSearch(name: $"reversiComputer-{station.id}", index: s)
+  }
+}
+
+rule template reversiPut(point) {
+  reversiGlassOf[$member].pending = point
+  reversiGlassOf[$member].ready = 0
+  reversiGlassOf[$member].due = $tick + reversiSettle
+}
+
+template reversiStationPlay(stations, row, game, options) {
+  rule "reversi-show" {
+    local shown = gameStationGame[$member] == row
+    when search(ply) == 0 and reversiPlaying[$member] != shown
+    mode: Level
+    forEach: reversiTableOf
+    reversiPlaying[$member] = shown
+    reversiGlassOf[$member].ready = 0
+    reversiGlassOf[$member].status = -1
+    reversiGlassOf[$member].due = $tick + reversiSettle
+    holodeckShow(
+      pool: $member,
+      shown: shown and reversiPositionOf[$member].winner == 0,
+      shownRow: reversiShown,
+      since: reversiSince
+    )
+  }
+
+  rule "reversi-new" {
+    when search(ply) == 0 and reversiPlaying[$member] and (gameStationFresh($member) or
+        reversiPositionOf[$member].reset)
+    mode: Level
+    forEach: reversiTableOf
+    for n in reversiCells {
+      reversiDiscCellOf[$member][n] = reversiOpening(n) > 0 ? n : -1 - n
+    }
+    reversiGlassOf[$member].pending = -1
+    reversiGlassOf[$member].disc = -1
+    reversiGlassOf[$member].judging = 0
+    reversiGlassOf[$member].ready = 0
+    reversiGlassOf[$member].tidy = 1 - reversiGlassOf[$member].tidy
+    reversiGlassOf[$member].due = $tick + reversiSettle
+    reversiPositionOf[$member].reset = 1
+    if reversiShown[$member] == 0 {
+      holodeckShow(pool: $member, shown: 1, shownRow: reversiShown, since: reversiSince)
+    }
+  }
+
+  for (chair, i) in gameStationDuel {
+    let side = i + 1
+    rule $"reversi-cursor-{chair.name}" {
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      when search(ply) == 0 and reversiPlaying[$member] and (ahead or right)
+      mode: Edge
+      forEach: reversiTableOf
+      reversiGlassOf[$member][chair.name] = seatStepCellOn(
+        chair.side,
+        reversiGlassOf[$member][chair.name],
+        8,
+        8,
+        ahead,
+        right
+      )
+    }
+
+    rule $"reversi-pick-{chair.name}" {
+      local pointer = gameStationPointerOf[$member][chair.name]
+      local x = gameStationCellX(pointer)
+      local z = gameStationCellZ(pointer)
+      local inside = abs(x) < reversiEdge and abs(z) < reversiEdge
+      local point = (
+        pointer < 0 ? reversiGlassOf[$member][chair.name] :
+        (inside ? toInt((z + reversiEdge) / reversiPitch) * 8 + toInt((x + reversiEdge) / reversiPitch) : -1)
+      )
+      when search(ply) == 0 and reversiPlaying[$member] and (
+          gameStationEdgesOf[$member][chair.name] & gameStationBits.pick
+        ) != 0 and point >= 0
+      mode: Edge
+      forEach: reversiTableOf
+      reversiGlassOf[$member][chair.name] = point
+      if reversiGlassOf[$member].ready and reversiTurn[$member] == side and reversiPositionOf[$member].winner == 0 {
+        if reversiBoard[$member][point] == 0 {
+          reversiPut(point: point)
+        } else {
+          reversiPositionOf[$member].rejected += 1
+        }
+      }
+    }
+  }
+
+  // Choose the topmost available disc on the moving side's tray, or use the other tray if it is empty.
+  rule "reversi-draw-disc" {
+    local turn = reversiTurn[$member]
+    local black = -1 - (min(reversiDiscCellOf[$member], atLeast: -32, atMost: -1) ?? 0)
+    local white = -1 - (min(reversiDiscCellOf[$member], atLeast: -64, atMost: -33) ?? 0)
+    when (search(ply) == 0 and
+      reversiPlaying[$member] and
+      reversiGlassOf[$member].pending >= 0 and
+      reversiGlassOf[$member].disc == -1)
+    mode: Level
+    forEach: reversiTableOf
+    reversiGlassOf[$member].disc = turn == 1 and black >= 0 ? black : (white >= 0 ? white : black)
+  }
+
+  rule "reversi-read-disc" {
+    local n = reversiDiscOf[$member][$each]
+    local pending = reversiGlassOf[$member].disc == n
+    local want = pending ? reversiGlassOf[$member].pending : maximum(-1, reversiDiscCellOf[$member][n])
+    local colour = pending ? reversiTurn[$member] : (reversiBoard[$member][want] ?? 0)
+    local seen = board(cellOf, reversiBoard[$member], placement, $each)
+    local vertical = upright(placement, $each)
+    local correctFace = colour == 1 ? vertical >= 0.75 : vertical <= -0.75
+    local fits = seen == want and (want < 0 or correctFace) ? 1 : -1
+    when search(ply) == 0 and holodeckStands($member, reversiLive, reversiAt, reversiShown, reversiSince) and fact(
+        placement,
+        $each,
+        Resting
+      ) and reversiFitOf[$member][$each] != fits
+    mode: Level
+    forEach: reversiDiscOf
+    reversiFitOf[$member][$each] = fits
+  }
+
+  rule "reversi-judge-set-down" {
+    when (search(ply) == 0 and
+      reversiPlaying[$member] and
+      reversiGlassOf[$member].disc >= 0 and
+      $tick >= reversiGlassOf[$member].due and
+      physics(quiescent, reversiDiscOf[$member]) and
+      count(reversiFitOf[$member], atLeast: 1, atMost: 1) == 64)
+    mode: Level
+    forEach: reversiTableOf
+    reversiMoveOf[$member].play = reversiGlassOf[$member].pending
+    reversiGlassOf[$member].judging = 1
+  }
+
+  reversiRules(count: length(stations), physical: true)
+
+  rule "reversi-finish-set-down" {
+    when search(ply) == 0 and reversiGlassOf[$member].judging
+    mode: Level
+    forEach: reversiTableOf
+    if reversiVerdict[$member] == 1 {
+      reversiDiscCellOf[$member][reversiGlassOf[$member].disc] = reversiGlassOf[$member].pending
+    }
+    reversiGlassOf[$member].pending = -1
+    reversiGlassOf[$member].disc = -1
+    reversiGlassOf[$member].judging = 0
+    reversiGlassOf[$member].due = $tick + reversiSettle
+  }
+
+  for face in [1, 2] {
+    rule $"reversi-pose-board-disc-{face}" {
+      local n = reversiDiscOf[$member][$each]
+      local pending = reversiGlassOf[$member].disc == n
+      local square = pending ? reversiGlassOf[$member].pending : reversiDiscCellOf[$member][n]
+      local colour = pending ? reversiTurn[$member] : (reversiBoard[$member][square] ?? 0)
+      local mark = holodeckMark($member, square + 64 * (face - 1) + 192 * reversiGlassOf[$member].tidy, reversiSince)
+      when search(ply) == 0 and square >= 0 and colour == face and reversiAt[$each] != mark and holodeckStands(
+          $member,
+          reversiLive,
+          reversiAt,
+          reversiShown,
+          reversiSince
+        )
+      mode: Level
+      forEach: reversiDiscOf
+      reversiFitOf[$member][$each] = 0
+      poseCell(
+        key: `placement:$each`,
+        topology: reversiBoard[$member],
+        expression: square,
+        offset: [0, 0.052, 0],
+        rollDegrees: 180 * (face - 1)
+      )
+      reversiAt[$each] = mark
+    }
+
+    rule $"reversi-pose-tray-disc-{face}" {
+      local n = reversiDiscOf[$member][$each]
+      local mark = holodeckMark($member, 128 + n + 192 * reversiGlassOf[$member].tidy, reversiSince)
+      when (search(ply) == 0 and
+        (n / 32) == (face - 1) and
+        reversiDiscCellOf[$member][n] < 0 and
+        reversiGlassOf[$member].disc != n and
+        reversiAt[$each] != mark and
+        holodeckStands($member, reversiLive, reversiAt, reversiShown, reversiSince))
+      mode: Level
+      forEach: reversiDiscOf
+      reversiFitOf[$member][$each] = 0
+      poseCell(
+        key: `placement:$each`,
+        topology: reversiTrays,
+        expression: n,
+        frame: `placement:$each`,
+        offset: [0, 0, 0],
+        rollDegrees: 180 * (face - 1)
+      )
+      reversiAt[$each] = mark
+    }
+  }
+
+  rule "reversi-tidy-disc" {
+    when (search(ply) == 0 and
+      reversiPlaying[$member] and
+      $tick >= reversiGlassOf[$member].due and
+      reversiFitOf[$member][$each] == -1)
+    mode: Level
+    forEach: reversiDiscOf
+    reversiFitOf[$member][$each] = 0
+    holodeckTidy(at: reversiAt)
+  }
+
+  rule "reversi-ready" {
+    local ready = (
+      reversiShown[$member] and
+      reversiGlassOf[$member].pending < 0 and
+      $tick >= reversiGlassOf[$member].due and
+      physics(quiescent, reversiDiscOf[$member]) and
+      count(reversiFitOf[$member], atLeast: 1, atMost: 1) == 64
+    )
+    when search(ply) == 0 and reversiGlassOf[$member].ready != ready
+    mode: Level
+    forEach: reversiTableOf
+    reversiGlassOf[$member].ready = ready
+  }
+
+  rule "reversi-computer-chair" {
+    local chair = reversiTurn[$member] == 1 ? gameStationChairOf[$member].near : gameStationChairOf[$member].far
+    local enabled = (
+      reversiGlassOf[$member].ready and
+      chair == 0 and
+      reversiPositionOf[$member].winner == 0 and
+      count(reversiMobilityOf[$member], atLeast: 0, atMost: 0) < 8
+    )
+    when search(ply) == 0 and reversiEnabled[$member] != enabled
+    mode: Level
+    forEach: reversiTableOf
+    reversiEnabled[$member] = enabled
+  }
+
+  rule "reversi-computer-place" {
+    local point = reversiBestOf[$member].to
+    when (search(ply) == 0 and
+      reversiEnabled[$member] and
+      point >= 0 and
+      reversiBestOf[$member].revision == reversiRevision[$member])
+    mode: Level
+    forEach: reversiTableOf
+    reversiPut(point: point)
+    reversiEnabled[$member] = 0
+  }
+
+  rule "reversi-ring" {
+    local p = reversiSquareNo[$each]
+    local near = gameStationChairOf[$member].near and reversiGlassOf[$member].near == p
+    local far = gameStationChairOf[$member].far and reversiGlassOf[$member].far == p
+    local ink = near ? 1 : (far ? 2 : (reversiPositionOf[$member].last == p ? 3 : 0))
+    when search(ply) == 0 and reversiPlaying[$member] and reversiRingOf[$member][$each] != ink
+    mode: Level
+    forEach: reversiRingOf
+    reversiRingOf[$member][$each] = ink
+  }
+
+  rule "reversi-status" {
+    local turn = reversiTurn[$member]
+    local winner = reversiPositionOf[$member].winner
+    local code = winner > 0 ? winner + 3 : (reversiPositionOf[$member].passes > 0 ? turn + 1 : turn - 1)
+    when search(ply) == 0 and reversiPlaying[$member] and reversiGlassOf[$member].status != code
+    mode: Level
+    forEach: reversiTableOf
+    reversiGlassOf[$member].status = code
+    setState(state: gameStationStatus, key: $member, fromState: reversiLines, fromKey: code)
+  }
+  rule "reversi-release-finished" {
+    when (search(ply) == 0 and
+      reversiShown[$member] and
+      reversiGlassOf[$member].ready and
+      reversiPositionOf[$member].winner > 0 and
+      $tick >= (reversiGlassOf[$member].due + 45))
+    mode: Level
+    forEach: reversiTableOf
+    holodeckShow(pool: $member, shown: 0, shownRow: reversiShown, since: reversiSince)
+  }
+}
+
+function reversiGame(look = reversiLook) = gameStationGameOf(
+  {
+    id: "reversi"
+    title: "REVERSI"
+    description: "Trap rival discs between your own and flip them.\nFinish with more of your colour showing."
+    emblem: "reversi-emblem"
+    look: look
+    bodies: reversiBodies
+    world: reversiStationWorld
+    play: reversiStationPlay
+  }
+)
+let reversiStationGame = reversiGame()

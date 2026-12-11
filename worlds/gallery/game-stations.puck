@@ -40,6 +40,8 @@ import "../standard/games/checkers/station"
 import "../standard/games/go/station"
 import "../standard/games/sternhalma/station"
 import "../standard/games/backgammon/station"
+import "../standard/games/mancala/station"
+import "../standard/games/reversi/station"
 
 // The catalog, in the order the chooser browses it. Each record carries its game's title, the description the chooser
 // shows each seated player and the hologram it turns; a world overrides one with `with` (Spider played in two suits:
@@ -58,6 +60,8 @@ let gameStationCatalog = [
   backgammonStationGame
   spiderStationGame
   pokerStationGame
+  mancalaStationGame
+  reversiStationGame
 ]
 // The catalog's games whose ids `ids` names, in the catalog's order: what a test world composes when it plays only
 // those, each at its place in that list.

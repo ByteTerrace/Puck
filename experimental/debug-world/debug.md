@@ -262,7 +262,7 @@ case, `stage` when omitted:
 | `cards` | At the near chair of the board game room's first game station, `a1` ([`game-station.md`](../gallery/game-station.md)), close enough to sit | +Z, across the glass |
 | `auction`, `shedding` | South of the sealed-bid auction and shedding card tables in the board game room ([`auction.puck`](auction.puck), [`shedding.puck`](shedding.puck)) | +Z, across the table |
 | `deduction`, `skirmish` | North of the social-deduction and fog-of-war skirmish tables in the board game room ([`deduction.puck`](deduction.puck), [`skirmish.puck`](skirmish.puck)) | -Z, across the table |
-| `chess`, `go`, `reversi`, `alchemy`, `granaries` | At White's edge of the chess table, Black's of the Go and Reversi tables, and the south edge of the Alchemy and granary tables, along the projecting wing's windows; each close enough to sit | +Z, across the board |
+| `chess`, `go`, `alchemy`, `granaries` | At White's edge of the chess table, Black's of the Go table, and the south edge of the Alchemy and granary tables, along the projecting wing's windows; each close enough to sit | +Z, across the board |
 | `desktop` | (12.4, 0.05, 23.7), behind the chair at the desktop computer against the gallery's west wall | -X, toward the monitor |
 | `press` | (13, 0.05, 18.8), a step south of the typesetter's bench against the gallery's west wall ([`press.md`](press.md)), close enough to sit | -X, the bench ahead and left of her |
 | `painting-room` | Where the gallery's lobby meets the painting wing | East, along the wing's south wall and its paintings |

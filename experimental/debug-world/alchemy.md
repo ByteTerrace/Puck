@@ -1,8 +1,7 @@
 # Debug world Alchemy table
 
 The debug world stands an Alchemy table in the gallery hall's board game room,
-on level 2 ([`shapes.md`](../gallery/shapes.md#the-board-game-room)), east of the Reversi
-table ([`reversi.md`](reversi.md)). The workbench is an 8×5 grid of 0.14 m cells,
+on level 2, along the projecting wing's windows. The workbench is an 8×5 grid of 0.14 m cells,
 its centre at (58, 9.905, 10.3), over the table's placement (`alchemyTable` in
 `alchemy.puck`), on a table 3.5 m by 1.7 m whose top is 0.8 m
 over the floor. You start with four elements—Air, Earth, Fire and Water—and

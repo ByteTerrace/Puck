@@ -157,7 +157,8 @@ cost at most twelve times one station's costliest change ([Cost](#cost)).
   each station's pool of each is keyed by its place in the list. A materialized
   body takes the population's highest free slot, so a world sizes its bodies
   for the largest token game each station hosts (`gameStationRoomBodies`, from
-  each record's `bodies`: a card game's 52 cards and its markers), and Spider's
+  each record's `bodies` or its authored body count). The catalog includes
+  Reversi's 64 discs and Mancala's 48 seeds at the default opening. Spider reserves
   second deck for its record's `limit` stations.
 
 Worlds that stand stations:
@@ -269,6 +270,33 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   cursor (cyan near, pink far), a selected man (amber) and the last move's two
   squares (terracotta), and each seated player's score line lies inboard of their
   console.
+
+### Mancala and Reversi
+
+**Mancala** starts with four seeds in each of six pits per row. The near
+chair tends the near row and the far chair tends the far row. Pick a pit in
+your row to sow its seeds counterclockwise, skipping the other store. A last
+seed in your store earns another turn. A last seed in an empty pit on your
+side takes that seed and the seeds opposite, provided the opposite pit holds
+seeds. Once either row is empty, its opponent collects the remaining seeds
+in their own store. The larger store wins. The seed bodies move one at a
+time, and a move stands when the seeds settle in the planned cups. Authors
+can change the opening seed count and capture variant with
+[`mancalaGame`](../standard/games/mancala/station.puck).
+
+**Reversi** starts with four discs in the centre. Black plays from the near
+chair and White from the far chair. Pick an empty square to drop a disc.
+The table reads the settled disc's square and face before judging brackets
+in all eight directions. Every bracketed disc flips. A side without a legal
+move passes automatically, and the game counts the discs when neither side
+can move. [World Othello Federation rules](https://www.worldothello.org/about/about-othello/othello-rules/official-rules/english)
+
+In both games the computer plays each empty chair. NEW GAME resets the
+opening. For rules and physical arrangements, see the [Mancala rules
+scenarios](../debug/mancala-tests.puck), [Mancala station
+scenarios](../debug/mancala-station-tests.puck), [Reversi rules
+scenarios](../debug/reversi-tests.puck) and [Reversi station
+scenarios](../debug/reversi-station-tests.puck).
 
 ## Playing at a station
 
