@@ -190,7 +190,9 @@ public static partial class ExpressionSpelling {
                 return StateChannelRef.Parse(name.Name);
             case SourceIndex { Target: SourceName { Quoted: false } row } index:
                 var inner = ResolveSyntaxKey(index.Index, binder);
-                if (inner.Call?.Channel != "expr") {
+                // A cell indirection names a fixed or bound inner key; one keyed by the fold member is a computed key,
+                // whose program reads the member in the body.
+                if ((inner.Call?.Channel != "expr") && (inner.Spelling != RuleFacts.FoldMemberKey)) {
                     return StateChannelRef.OfCall(new ChannelCall("cell", [ChannelSpelling.Argument(row.Name), .. KeyWords(inner)]));
                 }
                 break;
@@ -205,11 +207,9 @@ public static partial class ExpressionSpelling {
                 return read.Reference;
             }
         }
-        var program = EmitProgram(resolved);
-        if (program.Instructions.Any(static instruction => instruction.Operation == ExpressionOp.Member)) {
-            throw new SyntaxException($"a key computes from the fold member '{binder}'; a key reads the member only bare, as [{binder}]");
-        }
-        return ComputedKey(program);
+        // A key may compute from the fold member: its program runs in the body in front of the read, as the bare
+        // member's one token does.
+        return ComputedKey(EmitProgram(resolved));
     }
 
     /// <summary>Returns the key a computed program names: the rule local the program reads, when it is one bare read

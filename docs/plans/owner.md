@@ -7,6 +7,11 @@ A call here is what the engine should do, or an owner-only action. A look value 
 ## Decide
 
 - **The chase camera with its back to the stair wall**: swing the boom, rise over the wall, or switch to first person there ([motion](open-items.md#dual-stick-play-and-the-moths-motion)). Beside it, the owner's side-by-side playtest of `fade` against `cutaway` in the lift and the stairwell settles which occlusion treatment is the default ([the chase camera](../decisions/play.md#the-chase-camera)).
+- **Folding together the fixes for the station room's expansion**, once the running lanes (the shared board-station
+  layer, the hidden-ranks fixes, the fold spread over ticks) have landed. The owner asked to settle which options to
+  combine then. The measured causes and the candidate fixes (a station's content defined once and instanced by place, one
+  token pool a station shared by its games, large functions as shared subprograms, the gallery's tree shades and cel
+  materials) are in [the open item](open-items.md#the-debug-world-at-mmo-scale).
 - **The modeling plan's remaining language constructs.** The rotation builtins, `relativeTo` placement and named frames wait for the owner's review of [the modeling authoring plan](modeling-authoring.md) before their slices are dispatched.
 
 ## Owner-only actions

@@ -52,13 +52,13 @@ test "a seated player arranges red's army by swapping two pieces" {
 
 test "a second pick on another of red's pieces swaps their ranks" {
   given {
+    hiddenRanksShuffleAsk1[0] = 0
     hiddenRanksRank1Of0[30] = 2
     hiddenRanksRank1Of0[31] = 9
   }
   when {
     seat1: body.press interact
     ticks 5
-    seat1: world.state.cell.set hiddenRanksShuffleAsk1 0 0
     seat1: source.pointer.direction 0 -1 0
     seat1: source.pointer.origin -0.675 3 -0.225
     ticks 3
@@ -70,7 +70,9 @@ test "a second pick on another of red's pieces swaps their ranks" {
     ticks 3
   }
   expect {
-    hiddenRanksSwapDone1[0] == 1
+    hiddenRanksSwap1Of0.done == 1
+    hiddenRanksRank1Of0[30] == 9
+    hiddenRanksRank1Of0[31] == 2
     hiddenRanksCellOf0[30] == 30
     hiddenRanksPicked1Of0.at == -1
   }
@@ -80,17 +82,17 @@ test "a second pick on another of red's pieces swaps their ranks" {
 // piece selects it, the squares it can reach light for red, and a pick on the square ahead moves it.
 test "READY begins play and a pick moves a piece" {
   given {
+    hiddenRanksShuffleAsk1[0] = 0
     hiddenRanksRank1Of0[30] = 6
   }
   when {
     seat1: body.press interact
     ticks 5
-    seat1: world.state.cell.set hiddenRanksShuffleAsk1 0 0
     seat1: source.pointer.direction 0 -1 0
     seat1: source.pointer.origin -0.3 3 -0.8
     ticks 3
     seat1: body.press confirm
-    ticks 5
+    ticks 35
     seat1: source.pointer.origin -0.675 3 -0.225
     ticks 3
     seat1: body.press confirm
@@ -105,7 +107,8 @@ test "READY begins play and a pick moves a piece" {
     hiddenRanksPhase[0] == 1
     hiddenRanksCellOf0[30] == 40
     hiddenRanksLastTo[0] == 40
-    hiddenRanksStationRingCodeOf0[40] == 3
+    hiddenRanksStationRingCodeOf0[30] == 3
+    hiddenRanksStationRingCodeOf0[40] == 1
   }
 }
 

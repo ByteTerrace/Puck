@@ -127,5 +127,11 @@ public static class VectorFixture {
             Kind: CellKind.Int,
             Capacity: 4
         ),
+        // An audience row: the readers a rule deciding for a seat names.
+        new StateRow(
+            Name: RulesFixture.Name(value: "seats"),
+            Kind: CellKind.Text,
+            Capacity: 1
+        ),
     ];
 }

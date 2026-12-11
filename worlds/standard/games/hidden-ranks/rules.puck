@@ -36,8 +36,8 @@
 //
 // A table opens in the setup phase (`hiddenRanksPhase` 0): each side's army is dealt to its home squares in a shuffled
 // arrangement, which the side may shuffle again (`hiddenRanksShuffleAsk<s>`) or change by swapping two of its pieces'
-// ranks (`hiddenRanksSwapA<s>`, `hiddenRanksSwapB<s>`, bumping `hiddenRanksSwapAsk<s>`); a swap moves no body, so the
-// other side sees nothing of it. Once both sides are ready (`hiddenRanksReady<s>`) play begins (phase 1), and once one
+// ranks (`a` and `b` of `hiddenRanksSwap<s>Of<t>`, bumping its `ask`), a row the side's seat alone reads; a swap moves
+// no body, so the other side sees nothing of it. Once both sides are ready (`hiddenRanksReady<s>`) play begins (phase 1), and once one
 // side wins or neither can move it is over (phase 2), every rank shown.
 //
 // A move goes through a table's mailbox: a request names the side moving (`mark`), the square a piece moves `from` and
@@ -81,8 +81,7 @@ let hiddenRanksFields = [
   { name: "Draws", value: 0 }
 ]
 // Each side's fields, one row a field and side keyed by table: whether it is ready, its shuffles asked and answered, the
-// tick its army's arrangement was last read off the shuffled pile, the computer's arranging step, its swaps asked and
-// answered and the two pieces of the last, the two-squares count (the piece moving between two squares and how many
+// tick its army's arrangement was last read off the shuffled pile, the computer's arranging step, the two-squares count (the piece moving between two squares and how many
 // times running), and whether the computer plays it.
 let hiddenRanksSideFields = [
   { name: "Ready", value: 0 }
@@ -90,10 +89,6 @@ let hiddenRanksSideFields = [
   { name: "Shuffled", value: 0 }
   { name: "Mapping", value: 0 }
   { name: "Arrange", value: 0 }
-  { name: "SwapAsk", value: 0 }
-  { name: "SwapDone", value: 0 }
-  { name: "SwapA", value: -1 }
-  { name: "SwapB", value: -1 }
   { name: "ShuttlePiece", value: -1 }
   { name: "ShuttleA", value: -1 }
   { name: "ShuttleB", value: -1 }
@@ -163,7 +158,10 @@ template hiddenRanksState(
     table $"hiddenRanksRank{s}Of"[count] as t: Int capacity(40) bounds(0..12) visibility(
       readersFrom: $"hiddenRanksSeat{s}Of{t}"
     ) = map(range(0, 40), k => 0)
-    pile $"hiddenRanksArmy{s}Of"[count] as t of hiddenRanksTokens capacity(40) visibility(
+    // Each army's tokens are a domain of its own: an ordered zone's tokens lie in that zone alone, so two armies, or two
+    // tables' armies, never share a token whose zones withhold from different readers.
+    table $"hiddenRanksTokens{s}Of"[count] capacity(40) = range(0, 40)
+    pile $"hiddenRanksArmy{s}Of"[count] as t of $"hiddenRanksTokens{s}Of{t}" capacity(40) visibility(
       readersFrom: $"hiddenRanksSeat{s}Of{t}"
     ) = map(range(0, 40), k => $"{k}")
     for t in range(0, count) {
@@ -171,8 +169,15 @@ template hiddenRanksState(
         readersFrom: $"hiddenRanksSeat{s}Of{t}"
       )
     }
-    // The computer's working cells: the step it is at (-1 at rest), the worth of the best move it has weighed and that
-    // move, packed as piece * 100 + square.
+    // The side's swaps, read by its seat alone: the two pieces of the last (0 to 39), and the swaps asked and answered.
+    table $"hiddenRanksSwap{s}Of"[count] as t capacity(4) visibility(readersFrom: $"hiddenRanksSeat{s}Of{t}") {
+      a = -1
+      b = -1
+      ask = 0
+      done = 0
+    }
+    // The computer's working cells: the step it is at (-1 at rest), the best move it has weighed, packed as its worth,
+    // the square it goes to and the square it leaves (hiddenRanksPack), and that move again for the turn's end.
     table $"hiddenRanksThink{s}Of"[count] as t capacity(3) visibility(readersFrom: $"hiddenRanksSeat{s}Of{t}") {
       step = -1
       best = -1000000
@@ -196,10 +201,9 @@ template hiddenRanksState(
   table hiddenRanksSideOf[count] capacity(40) = range(0, 40)
   table hiddenRanksSpanOf[count] capacity(hiddenRanksWeighSpan) = range(0, hiddenRanksWeighSpan)
 
-  // The army's tokens and each token's rank, the lakes, each square's row and column, a rank's worth to the computer,
+  // Each army token's rank, the lakes, each square's row and column, a rank's worth to the computer,
   // and each piece's, side piece's and span place's number by its key, which every table shares. These lookups are
   // rule-owned and no rule writes them, so play never changes them and a read of one wakes no table's rules.
-  table hiddenRanksTokens capacity(40) ruleOwned = range(0, 40)
   table hiddenRanksArmyRank capacity(40) ruleOwned = hiddenRanksArmy
   table hiddenRanksLake capacity(100) ruleOwned = map(range(0, 100), c => contains(hiddenRanksLakes, c) ? 1 : 0)
   table hiddenRanksWorth capacity(13) ruleOwned = [0, 30, 20, 40, 30, 40, 50, 60, 70, 90, 100, 0, 1000]
@@ -327,12 +331,12 @@ template hiddenRanksGame(count) {
     }
     rule $"hidden-ranks-swap-{s}" {
       forEach: hiddenRanksGameOf
-      local a = $"hiddenRanksSwapA{s}"[$member]
-      local b = $"hiddenRanksSwapB{s}"[$member]
+      local a = $"hiddenRanksSwap{s}Of"[$member].a
+      local b = $"hiddenRanksSwap{s}Of"[$member].b
       local ra = $"hiddenRanksRank{s}Of"[$member][a] ?? 0
       local rb = $"hiddenRanksRank{s}Of"[$member][b] ?? 0
-      when $"hiddenRanksSwapAsk{s}"[$member] != $"hiddenRanksSwapDone{s}"[$member]
-      $"hiddenRanksSwapDone{s}"[$member] = $"hiddenRanksSwapAsk{s}"[$member]
+      when $"hiddenRanksSwap{s}Of"[$member].ask != $"hiddenRanksSwap{s}Of"[$member].done
+      $"hiddenRanksSwap{s}Of"[$member].done = $"hiddenRanksSwap{s}Of"[$member].ask
       if (hiddenRanksPhase[$member] == 0 and
         $"hiddenRanksReady{s}"[$member] == 0 and
         a >= 0 and

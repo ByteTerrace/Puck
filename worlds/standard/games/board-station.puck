@@ -20,6 +20,10 @@
 //                     (true)
 //   strict            whether a press on the glass off the board picks nothing; otherwise it picks at the cursor (false)
 //   searched          whether a search judges the game's rules, so every station rule holds while it searches (false)
+//   private           whether each chair's cursor is its seat's own, in rows the game keeps read by that seat alone, so
+//                     the layer keeps no chair rows and the game sweeps no chair with it (false): a rule reading as a
+//                     seat names that seat's audience once for all its bindings, never one a swept chair
+//                     (docs/reference/state/rules.md, "Decide for a seat")
 //
 // Each chair's state is a cell of a row a station keyed by the chair's place (`near`, `far`, ...), and every per-chair rule
 // sweeps that row (`forEach: <rows>CursorOf`, `$member` the station and `$each` the chair), so one rule plays every chair
@@ -43,7 +47,7 @@ function boardStationLive(board, m) = gameStationGame[m] == board.row
 // it has picked up (`picks`, -1 for none), the pick cell its pointer last followed (`pointers`) and the cell its cursor's
 // mark was last put on (`marks`); each chair's seat; and the status line's last code and its lines, one a code.
 template boardStationState(board, count, lines = [], picks = false, pointers = false, marks = false) {
-  let seated = board.chairs ?? []
+  let seated = (board.private ?? false) ? [] : (board.chairs ?? [])
   let chairs = length(seated)
   if chairs > 0 {
     table $"{board.rows}CursorOf"[count] capacity(chairs) {

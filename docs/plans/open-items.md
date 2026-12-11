@@ -1113,6 +1113,33 @@ high · Next: the crowd of bot peers, whose counts set the
 [replication](replication.md) bar. Each item is a place or tool built on the
 engine's systems, loading them as real use does.
 
+- [high] **A room of game stations expands per station.** With twelve stations
+  of eighteen games, `worlds/gallery/gallery.puck` compiles to 42 MB of
+  document (a 45 MB `.puckb`) for 83.9M of the 128M compile work limit
+  (`DocumentEvaluationBudget.WorkLimit`, raised from 64M for this batch), and
+  its printed source passes the 64-million-character source limit, so
+  `ProjectionLawTests.AShippedSourceProjects` refuses the gallery, the debug
+  world and the official world (`PUCK047`). Measured from the emitted document:
+  - placements 8.4 MB, 7.9 MB of it station-owned: 11,102 rows, a body row for
+    every token of every game at every station whether shown or not (hidden
+    ranks' 1,920 face rows each carry 12 responses);
+  - prototypes 10.6 MB, 7.0 MB station-owned: each game's board creation once
+    a station, the copies differing only in which station's rows their paints
+    read (`goStoneCodeOf0` against `goStoneCodeOf1`), since a paint keys state by
+    the body wearing it (`state.<row>.$body`) but by no placement;
+  - shades 9.4 MB, nearly all the gallery's tree bark, one shade a tree;
+  - rules 8.2 MB, 0.75 MB per station, the bulk a few rules functions inline
+    into (`hidden-ranks-stalled` 0.64 MB);
+  - compile work: per-station board paints and panels about 17M, the gallery's
+    cel materials 6.9M.
+
+  Candidate fixes, to be folded together with the owner once the running lanes
+  land ([owner's page](owner.md#decide)): a station's content defined once and
+  instanced by place (a paint key for the wearing placement beside `$body`); one
+  token pool a station, shared by the games it shows one at a time; large
+  functions lowered as shared subprograms (`ExpressionOp.Call`, which no front
+  end emits) instead of inlined; and the tree shades and cel materials shared
+  rather than emitted per tree.
 - [high] **Crowds of players.** Nothing connects many peers to one authority.
   Build a `puck` verb connecting N headless bot peers with scripted movement
   to an authority, the hosted one included, reusing the federation link and
