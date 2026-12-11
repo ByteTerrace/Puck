@@ -4,8 +4,11 @@ using Puck.Maths;
 
 namespace Puck.State;
 
-/// <summary>Hard bounds for a search runtime: how many jobs, shapes, and candidates one document (or one
-/// hand-built job set) may declare, and the fixed magnitudes its search math never overflows.</summary>
+/// <summary>Hard bounds for a search runtime: what one job may declare (shapes, depth, candidates), what one job set
+/// may hold resident and spend each tick, and the fixed magnitudes its search math never overflows.</summary>
+/// <remarks>A job set is not bounded by how many jobs it holds but by what they cost: each job is priced from its
+/// plan (<c>ArenaSearchPlan.ResidentBytes</c> and <see cref="SearchWork.Upkeep"/>), and the set is admitted only while
+/// the sums stay inside <see cref="MaxResidentBytes"/> and <see cref="MaxUpkeepUnitsPerTick"/>.</remarks>
 public static class SearchCapacity {
     /// <summary>The magnitude a terminal position (no accepted relocation) scores for the side to move, and the
     /// negamax search window's width — shifted down from <see cref="long.MaxValue"/> so a value repeatedly negated
@@ -19,10 +22,15 @@ public static class SearchCapacity {
     public const int MaxDepth = 64;
     /// <summary>The most tree iterations one job runs before it lands.</summary>
     public const int MaxIterations = 65_536;
-    /// <summary>The most jobs one document declares. A job with a score holds its own transposition table and a
-    /// tree job its own node pool, so this multiplies <see cref="TranspositionEntries"/> and
-    /// <see cref="TreeNodes"/>.</summary>
-    public const int MaxJobs = 16;
+    /// <summary>The most bytes one job set holds resident: every job's tables and working state at the sizes its plan
+    /// sets, summed (<c>ArenaSearchPlan.ResidentBytes</c>). A quarter of one arena's own ceiling
+    /// (<see cref="ArenaCapacity.MaxBytes"/>): a search is the arena's speculation, never a second world.</summary>
+    public const long MaxResidentBytes = (ArenaCapacity.MaxBytes / 4L);
+    /// <summary>The most work units every job's per-tick upkeep (its audience checks and input-stamp fold,
+    /// <see cref="SearchWork.Upkeep"/>) may spend together in one tick. A tick also steps one job, within
+    /// <see cref="MaxWorkUnitsPerStep"/> less that job's own upkeep, so the search lane of a tick is at most this plus
+    /// <see cref="MaxWorkUnitsPerStep"/>, however many jobs a world declares.</summary>
+    public const long MaxUpkeepUnitsPerTick = (1L << 18);
     /// <summary>The most move patterns one <c>relocate</c> shape declares; resolving a candidate tests each.</summary>
     public const int MaxMovePatterns = 64;
     /// <summary>The most offsets one move pattern steps along; resolving a candidate may walk each ray.</summary>
@@ -41,10 +49,16 @@ public static class SearchCapacity {
     /// <summary>The most candidate shapes one job declares; each adds its candidates to the walk, which the node
     /// ceiling counts.</summary>
     public const int MaxShapesPerJob = 16;
-    /// <summary>The transposition table's entries per job with a score: a power of two, indexed by the low bits of a
-    /// position's frame hash. An entry is three eight-byte words, so a table is 192 KiB. A restart discards it by
-    /// moving the job to its next generation (<see cref="TranspositionGenerations"/>).</summary>
+    /// <summary>The transposition table's entries for a job that keeps one (<see cref="TranspositionEntriesOf"/>): a
+    /// power of two, indexed by the low bits of a position's frame hash. An entry is three eight-byte words
+    /// (<see cref="TranspositionEntryBytes"/>), so a table is 192 KiB. A restart discards it by moving the job to its
+    /// next generation (<see cref="TranspositionGenerations"/>).</summary>
     public const int TranspositionEntries = 8_192;
+    /// <summary>The bytes one transposition entry holds: its key, its value and its meta word.</summary>
+    public const int TranspositionEntryBytes = (3 * sizeof(long));
+    /// <summary>The bytes one tree node holds across the pool's parallel arrays: nine 32-bit links, cursors and
+    /// candidate fields, and the 64-bit visit count and value total.</summary>
+    public const int TreeNodeBytes = ((9 * sizeof(int)) + (2 * sizeof(long)));
     /// <summary>The generations a job's transposition table cycles through before wrapping, each an entry's stamp: an
     /// entry is live only while its stamp is the job's current generation, so a restart discards the whole table by
     /// moving to the next one.</summary>
@@ -53,8 +67,37 @@ public static class SearchCapacity {
     /// generation together cover the table, so each entry is cleared before the generation that stored it comes round
     /// again.</summary>
     public const int TranspositionSweep = ((TranspositionEntries + (TranspositionGenerations - 1)) / TranspositionGenerations);
-    /// <summary>The tree nodes one job with an outcome may grow: 48 bytes a node, 384 KiB a job.</summary>
+    /// <summary>The most tree nodes one MonteCarlo job's pool holds (<see cref="TreeNodesOf"/>), at
+    /// <see cref="TreeNodeBytes"/> a node.</summary>
     public const int TreeNodes = 8_192;
+
+    /// <summary>Returns how many transposition entries a job keeps: <see cref="TranspositionEntries"/> when its walk
+    /// can store a value, otherwise none. A value is stored only for a ply below the root that a deeper ply was
+    /// searched beneath, without a draw beneath it: that needs a two-sided score (one <c>score</c> under negamax, not
+    /// per-seat scores), a depth of at least two, and no chance ply at the root or the first ply. A job without one
+    /// never probes or stores, so holding no table changes nothing it lands.</summary>
+    /// <param name="scored">Whether the job compares plies by one score its judge reads.</param>
+    /// <param name="method">How the job compares plies.</param>
+    /// <param name="perSeat">Whether the job folds per-seat scores (max-n).</param>
+    /// <param name="depth">The plies the job searches ahead.</param>
+    /// <param name="chanceAtDepth">The ply its chance node replaces, or a negative value for a job with none.</param>
+    /// <returns>The entries, zero or <see cref="TranspositionEntries"/>.</returns>
+    public static int TranspositionEntriesOf(bool scored, SearchMethod method, bool perSeat, int depth, int chanceAtDepth) => (
+        scored && !perSeat && (method == SearchMethod.Negamax) && (depth >= 2) && ((chanceAtDepth < 0) || (chanceAtDepth >= 2))
+            ? TranspositionEntries
+            : 0
+    );
+    /// <summary>Returns how many nodes a job's tree pool holds: none for a negamax job, and for a MonteCarlo job one
+    /// more than the iterations it runs (at least one), at most <see cref="TreeNodes"/>. The root is made when the tree
+    /// starts and an iteration grows at most one node, so a tree never holds more and a pool of that size never fills
+    /// before the last iteration ends, exactly as a pool of <see cref="TreeNodes"/> would not.</summary>
+    /// <param name="method">How the job compares plies.</param>
+    /// <param name="iterations">The tree iterations the job runs; a job runs at least one.</param>
+    /// <returns>The nodes.</returns>
+    public static int TreeNodesOf(SearchMethod method, int iterations) => ((method == SearchMethod.MonteCarlo)
+        ? ((int)Math.Min(val1: TreeNodes, val2: (Math.Max(val1: 1L, val2: iterations) + 1L)))
+        : 0
+    );
 }
 /// <summary>How a job with a score compares plies.</summary>
 [JsonConverter(typeof(StrictEnumConverter<SearchMethod>))]
@@ -330,4 +373,11 @@ public sealed record SearchPlan(
 ) {
     /// <summary>Gets a value indicating whether the job compares plies by a score its judge reads.</summary>
     public bool Scored { get; init; }
+    /// <summary>Gets the most cells the tokens row can hold, read from declarations: what the job's per-token state is
+    /// priced at. A search refuses to install the job over an arena whose tokens row holds more.</summary>
+    public required int TokenCapacity { get; init; }
+    /// <summary>Gets the most cells the per-seat scores row can hold, read from declarations, or zero for a job with
+    /// none: what the job's per-seat state is priced at. A search refuses to install the job over an arena whose scores
+    /// row holds more.</summary>
+    public required int SeatCapacity { get; init; }
 }

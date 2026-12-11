@@ -63,6 +63,8 @@ public sealed class ArenaSearchPositionKeyLawTests {
             Method: method
         ) {
             Scored = scored,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
     private static void Write(Position position, string row, long value) => Assert.True(condition: position.Arena.TryWrite(
         key: position.SlotKey,

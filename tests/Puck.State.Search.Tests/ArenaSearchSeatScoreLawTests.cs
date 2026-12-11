@@ -116,7 +116,10 @@ public sealed class ArenaSearchSeatScoreLawTests {
                     CompanionIndex: -1
                 )],
             Scores: "scores"
-        );
+        ) {
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
+        };
 
     // Depth 2, three seats, and a scores row: root (seat 0) moves to cell 1 or 2; whichever it picks, seat 1 then
     // has exactly one reply (cell 1 to 3, or cell 2 to 4), landing the position the scores row is read from. Seat

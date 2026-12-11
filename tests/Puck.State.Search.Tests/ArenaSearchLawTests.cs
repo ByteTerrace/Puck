@@ -86,6 +86,8 @@ public sealed class ArenaSearchLawTests {
             Method: method
         ) {
             Scored = scored,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
 
     [Fact]

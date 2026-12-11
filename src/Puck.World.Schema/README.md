@@ -3461,8 +3461,8 @@ candidates are its own) so the parent can read its own seat back out of it.
 default, above) or `MonteCarlo`, for a game whose score is only a terminal outcome.
 A `MonteCarlo` job tree-searches after its root walk: `iterations` (default 256)
 rounds of UCB1 selection from the root, expansion that judges every candidate
-of the leaf once and keeps the accepted ones as children (a pool of
-`SearchCapacity.TreeNodes`), a playout that draws candidates from the
+of the leaf once and keeps the accepted ones as children (a pool of one node
+more than the iterations, at most `SearchCapacity.TreeNodes`), a playout that draws candidates from the
 job's own SplitMix64 stream seeded by the plan's `DrawSeed` (zero for every
 world job)—never an RNG in simulation state—until nothing is accepted or the depth cap, then the score read there
 from the side that just moved and folded back along the path with alternating
@@ -3474,8 +3474,11 @@ Search spends work, not nodes. One judge run costs the frame-evaluable judge
 rules' work sheet, tallied like the tick's, so a judge rule's `maxFirings`
 lowers every candidate's price too. `SearchCapacity.MaxWorkUnitsPerStep`, less every
 job's worst-case fold of its input dependency rows (the stamp that tells it its inputs moved), is every
-job's allowance. Position-key prices use only that job's plan and judge rows;
-unrelated state is never folded or charged. A tick
+job's allowance, and those folds and audience checks, the job's upkeep, are
+summed across the section and held with every job's resident bytes to the
+search's budgets (`ArenaSearch.TryAdmit`), so a section is refused by its price,
+never by how many jobs it declares. Position-key prices use only that job's plan
+and judge rows; unrelated state is never folded or charged. A tick
 steps one job with work to do (enabled, and its inputs moved, its walk open or
 its answer not yet landed), the tick's turn picking which when several have it
 (`ArenaSearch.Step`), and nothing carries to the next tick. Every unit of the walk has

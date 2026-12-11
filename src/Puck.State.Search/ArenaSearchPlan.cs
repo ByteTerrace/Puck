@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Puck.Maths;
 
 namespace Puck.State;
 
@@ -150,6 +151,57 @@ public sealed record ArenaSearchPlan(
     int EnabledOrdinal = -1,
     int RevisionOrdinal = -1
 ) {
+    // A CellKey is an address word and its key table's reference.
+    private const long KeyBytes = (sizeof(ulong) + sizeof(ulong));
+    // A ply's record: seven 64-bit words (window, entry, base turn, best, beta, chance weight, key), the 128-bit chance
+    // sum, six 32-bit cursors and best-move fields, and the reference to its seat vector (ArenaSearch.Level).
+    internal const long LevelBytes = ((7 * sizeof(long)) + 16 + (6 * sizeof(int)) + sizeof(ulong));
+
+    /// <summary>Gets the most cells the tokens row can hold, read from declarations, which the job's per-token state is
+    /// sized within.</summary>
+    public required int TokenCapacity { get; init; }
+    /// <summary>Gets the most cells the per-seat scores row can hold, read from declarations, or zero.</summary>
+    public required int SeatCapacity { get; init; }
+    /// <summary>Gets how many transposition entries the job keeps (<see cref="SearchCapacity.TranspositionEntriesOf"/>).</summary>
+    public int TranspositionEntries => SearchCapacity.TranspositionEntriesOf(
+        chanceAtDepth: (Chance?.AtDepth ?? -1),
+        depth: Depth,
+        method: Method,
+        perSeat: (ScoresOrdinal >= 0),
+        scored: Scored
+    );
+    /// <summary>Gets how many nodes the job's tree pool holds (<see cref="SearchCapacity.TreeNodesOf"/>).</summary>
+    public int TreeNodes => SearchCapacity.TreeNodesOf(method: Method, iterations: Iterations);
+    /// <summary>Gets how many journal scopes the job may hold open at once: a move and a chance draw a ply, and the
+    /// playout a tree job holds beneath its path.</summary>
+    public int ScopeCapacity => ((2 * Depth) + 4);
+    /// <summary>Gets the bytes the job holds resident, at the sizes this plan sets: its transposition table and tree
+    /// pool, its per-token outputs and keys at <see cref="TokenCapacity"/>, its ply records and seat vectors at
+    /// <see cref="SeatCapacity"/>, its scope cursors and move-reach bitsets, and its reach and chance keys. Object
+    /// headers and the per-row input stamp (bounded by <see cref="SearchWork.Upkeep"/>, which folds every row it
+    /// stamps) are not counted.</summary>
+    /// <remarks>A function of the plan alone, so admitting a job set never reads the arena's state.</remarks>
+    public long ResidentBytes {
+        get {
+            var cellWords = (long)BitWords.WordsFor(members: CellCount);
+            var levels = Math.Max(val1: 0, val2: (Depth - 1));
+            var reach = Shapes.Any(static shape => shape.Moves is not null);
+            var perToken = ((2L * sizeof(long)) + KeyBytes + ((ReachOrdinal >= 0) ? (cellWords * sizeof(long)) : 0L));
+            var nodes = TreeNodes;
+
+            return (
+                (TokenCapacity * perToken) +
+                ((levels + 1L) * LevelBytes) + (((levels + 1L) * sizeof(long)) * SeatCapacity) + (KeyBytes * SeatCapacity) +
+                ((4L * sizeof(int)) * ScopeCapacity) +
+                (reach ? ((ScopeCapacity + 1L) * (sizeof(ulong) + (2L * cellWords * sizeof(ulong)))) : 0L) +
+                (((ReachOrdinal >= 0) && (Topology is not null)) ? (KeyBytes * CellCount) : 0L) +
+                (KeyBytes * (Chance?.CellCount ?? 0)) +
+                (((long)TranspositionEntries) * SearchCapacity.TranspositionEntryBytes) +
+                ((nodes > 0) ? ((((long)nodes) * SearchCapacity.TreeNodeBytes) + (sizeof(int) * (Depth + 2L))) : 0L)
+            );
+        }
+    }
+
     /// <summary>Every row that can affect a candidate, its judgement, its score or its published metadata.</summary>
     public int[] Dependencies(IReadOnlyList<int> judgeRows) => new[] {
         TokensOrdinal, TurnOrdinal, VerdictOrdinal, ScoresOrdinal, Chance?.RowOrdinal ?? -1,
@@ -370,7 +422,10 @@ public sealed record ArenaSearchPlan(
             EnabledOrdinal: enabled,
             RevisionOrdinal: revision,
             ScoresOrdinal: scores
-        );
+        ) {
+            SeatCapacity = plan.SeatCapacity,
+            TokenCapacity = plan.TokenCapacity,
+        };
         reason = string.Empty;
 
         return true;

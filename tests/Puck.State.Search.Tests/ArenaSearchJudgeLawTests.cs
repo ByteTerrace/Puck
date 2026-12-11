@@ -138,7 +138,10 @@ public sealed class ArenaSearchJudgeLawTests {
                 )],
             Counts: "counts",
             Legal: "legal"
-        );
+        ) {
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
+        };
     private static Puck.State.Rules.CompiledRule[] StampingRules(Position position) {
         var section = new StampSection(rows: position.Rows);
         var context = new Puck.State.Rules.RuleCompileContext(
