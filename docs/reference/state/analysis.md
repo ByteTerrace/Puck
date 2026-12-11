@@ -202,8 +202,14 @@ same judgement the due list's schedule is built from and charges the line
   mirrored form, `cell != source` with `cell = source`, holds when both sides
   are the same read of nothing the firing writes: one plain cell, or one local
   of the rule (`local target = …`, `when cell != target`, `cell = target`).
-  A closure over a mirrored value that itself moves with time is priced as
-  firing again.
+  A firing that only reorders a row (a sort or a shuffle) keeps its members,
+  so it does not move a local that reads that row only as its count: `local
+  held = count(hand)`, `when sorted != held`, `sort hand`, `sorted = held`
+  closes (`RuleResponse.CountedOnly`). A closure over a mirrored value that
+  itself moves with time is priced as firing again. A firing that removes its
+  own binding's key from the row it sweeps (`remove row[$each]`, or
+  `row[$member][$each]` over a family) ends the binding, so it closes whatever
+  its gate reads (`RuleResponse.RemovesOwnBinding`).
 - **The tested cell may be a host fact** an effect sets exactly
   (`IFactSettingEffect`). In Puck.World that is a body's counter register read
   and written for the body bound to `$each`
@@ -221,7 +227,15 @@ same judgement the due list's schedule is built from and charges the line
   a deadline read from a shared cell), one move reaches every binding: every
   check, and every firing. A deadline each binding reads under its own key
   (`$tick >= due[$each]`) reaches only the bindings it is due for, since a
-  keyed sweep's due list wakes those bindings alone.
+  keyed sweep's due list wakes those bindings alone. A row play cannot change
+  is no change at all, so its read opens nothing
+  (`RuleCompileContext.RowChangesInPlay`): in Puck.World a `ruleOwned` row,
+  whose outside writes the composition refuses, that no rule writes, no search
+  answers into and nothing follows. Mark a lookup table `ruleOwned` (a card's
+  rank, a board's neighbour table): read at a computed key it is otherwise
+  shared, and one move of it would open every binding of every member, every
+  game station's at once. A line whose one change opens every binding names
+  the read that shares it in its account (`(shared: row …)`).
 - **A gate that never holds** on the host fires nothing there
   (`RuleResponse.NeverHolds`): a host whose search ply is fixed answers the live
   ply, zero, so a gate that `search(ply) > 0` closes is a search judge's line,
@@ -602,7 +616,10 @@ the firings the evaluator counted since the latches began, and the work those
 cost at the sheet's own prices: setup per sweep that snapshotted its keys,
 check per evaluation that ran, fire per firing. Every count is deterministic, so two runs of one document and
 input print the same sheet. `settled=` counts the skips that stood for a Level
-firing proven to change nothing, and `armed=` the firings that queued an arm
+firing proven to change nothing, `guarded=` the evaluations a sweep's guard
+closed (the gate's leading conjuncts that read nothing but the member, read
+once for it), which run neither the gate nor the locals it reads and are
+charged no check, and `armed=` the firings that queued an arm
 that leaves the arena (each makes the host derive its fact versions again). The
 costliest line comes first, with its schedule and, for a Level rule, the
 schedule a firing stands on, so a rule that spends because its firing changes a

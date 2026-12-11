@@ -69,6 +69,9 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         public long Skips { get; internal set; }
         /// <summary>Gets how many of <see cref="Skips"/> stood for a Level firing proven to change nothing.</summary>
         public long Settled { get; internal set; }
+        /// <summary>Gets how many of <see cref="Evaluations"/> its sweep's guard closed (<c>RuleSweepGuard</c>), read once
+        /// for their member, without running their judged locals or gate.</summary>
+        public long Guarded { get; internal set; }
         /// <summary>Gets how many firings ran and committed.</summary>
         public long Firings { get; internal set; }
         /// <summary>Gets how many of <see cref="Firings"/> queued an arm that leaves the arena (a cue, a pose, a

@@ -176,8 +176,9 @@ let rootStation = { id: "station", at [0, -0.5, 0] }
 // cells say), then each other game's glass, chairs and status line. A game's row is its place in `games`. Each station
 // boots choosing a game, or on the row `start` names (chess's, where the stations play chess against themselves). Size
 // the world's population for `gameStationRoomBodies` of its stations and games.
-template gameStationSet(stations, autoplay = null, start = null, games = gameStationCatalog) {
+template gameStationSet(stations, autoplay = null, start = null, starts = null, games = gameStationCatalog) {
   let first = (start != null) ? start : ((autoplay != null) ? 0 : -1)
+  let firsts = (starts != null) ? map(starts, id => gameStationGameRow(games, id)) : null
   let cards = any(gameStationCardGames, id => gameStationHas(games, id))
   commands: gameStationSetCommands(stations, games)
 
@@ -341,7 +342,7 @@ template gameStationSet(stations, autoplay = null, start = null, games = gameSta
       pokerSlotsGraph()
     }
     world {
-      gameStationState(stations: stations, catalog: games, start: first)
+      gameStationState(stations: stations, catalog: games, start: first, starts: firsts)
       if gameStationHas(games, "chess") {
         chessGameState(
           keys: map(stations, station => chessStationKeys(station)),
@@ -497,9 +498,10 @@ template gameStationSet(stations, autoplay = null, start = null, games = gameSta
 // and the world's part of every station (`gameStationSet`, `autoplay` its). game-station-root.puck, the board games labs
 // and the stations' test worlds stand on it. Each imports the chess types. A world standing more bodies beside the
 // stations names their count in `extraBodies`, one whose later seats must stand from boot (a test seating seat 2 at
-// the far chair) names each seat's `activation`, and one whose stations boot on a game names its row in `start`. A test
-// world composes only the games it plays (`games`, `gameStationGames([...])`), each at its place in that list, so it
-// compiles and boots those games alone.
+// the far chair) names each seat's `activation`, one whose stations boot on a game names its row in `start`, and one
+// whose stations each boot on a game of their own names each one's id in `starts`. A test world composes only the games
+// it plays (`games`, `gameStationGames([...])`), each at its place in that list, so it compiles and boots those games
+// alone.
 template gameStationRoom(
   stations,
   seats = gameStationSeats,
@@ -507,6 +509,7 @@ template gameStationRoom(
   autoplay = null,
   activation = null,
   start = null,
+  starts = null,
   games = gameStationCatalog
 ) {
   bodies {
@@ -557,7 +560,7 @@ template gameStationRoom(
     }
   }
 
-  gameStationSet(stations: stations, autoplay: autoplay, start: start, games: games)
+  gameStationSet(stations: stations, autoplay: autoplay, start: start, starts: starts, games: games)
 }
 
 // The console's commands over every station: `station.game` and `station.games`, and each composed game's own

@@ -335,8 +335,14 @@ same condition, so the evaluator records a closed verdict without running the
 rest of the gate. The verdict, the reads it captures and the latch bookkeeping
 are a judged closed gate's. A condition joins the guard only when the analysis
 can prove it free of `$each`, and only while the conditions before it stop the
-gate when false. A rule whose locals or live rows are judged before its gate
-takes no guard.
+gate when false. The guard reads no local, so while it reads closed the
+bindings skip the locals judged before the gate too: a computer player's weigh,
+whose locals score a candidate move, costs nothing on the side whose turn it is
+not when its gate opens `when computer[$member] == 1 and turn[$member] == side
+and worth > best[$member]`. A rule with live rows to select takes no guard, and
+neither does an Edge rule with locals judged before its gate, since a local
+that cannot evaluate holds the edge where a closed gate would reset it.
+`world.budget.rules --spent` counts the bindings a guard closed as `guarded=`.
 
 ### Bound how many bindings fire
 

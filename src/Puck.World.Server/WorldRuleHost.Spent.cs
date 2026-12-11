@@ -53,7 +53,7 @@ public sealed partial class WorldRuleHost {
 
                 var spent = state.Spent;
                 var cost = (prices.TryGetValue(key: (rule.Name, isInteraction), value: out var priced) ? priced : default);
-                var ran = (spent.Evaluations - spent.Skips);
+                var ran = ((spent.Evaluations - spent.Skips) - spent.Guarded);
 
                 totals = totals with {
                     Sweeps = (totals.Sweeps + spent.Sweeps),
@@ -120,26 +120,27 @@ public sealed partial class WorldRuleHost {
 
         var ticks = m_ruleGateHeld.SpentTicks;
         var shown = Math.Min(val1: top, val2: lines.Count);
-        long visits = 0L, elided = 0L, evaluations = 0L, skips = 0L, settled = 0L, firings = 0L, work = 0L;
+        long visits = 0L, elided = 0L, evaluations = 0L, skips = 0L, settled = 0L, guarded = 0L, firings = 0L, work = 0L;
 
         foreach (var line in lines) {
             visits += line.Spent.Visits;
             evaluations += line.Spent.Evaluations;
             skips += line.Spent.Skips;
             settled += line.Spent.Settled;
+            guarded += line.Spent.Guarded;
             firings += line.Spent.Firings;
             elided += line.Spent.Elided;
             work += line.Work;
         }
 
         var output = new List<string>(capacity: (shown + 1)) {
-            $"[world.budget.rules --spent: {ticks} tick(s), {lines.Count} line(s), showing {shown}; visits={visits} elided={elided} evaluations={evaluations} skips={skips} settled={settled} firings={firings} work={work} work/tick={PerTick(total: work, ticks: ticks)}]",
+            $"[world.budget.rules --spent: {ticks} tick(s), {lines.Count} line(s), showing {shown}; visits={visits} elided={elided} evaluations={evaluations} skips={skips} settled={settled} guarded={guarded} firings={firings} work={work} work/tick={PerTick(total: work, ticks: ticks)}]",
         };
 
         for (var index = 0; (index < shown); index++) {
             var line = lines[index];
 
-            output.Add(item: $"[world.budget.rules --spent {line.Name}{(line.IsInteraction ? " interaction" : string.Empty)} visits={line.Spent.Visits} elided={line.Spent.Elided} evaluations={line.Spent.Evaluations} skips={line.Spent.Skips} settled={line.Spent.Settled} firings={line.Spent.Firings} armed={line.Spent.Armed} work={line.Work} work/tick={PerTick(total: line.Work, ticks: ticks)}; {DescribeSchedule(latch: line.Latch, rule: line.Rule)}]");
+            output.Add(item: $"[world.budget.rules --spent {line.Name}{(line.IsInteraction ? " interaction" : string.Empty)} visits={line.Spent.Visits} elided={line.Spent.Elided} evaluations={line.Spent.Evaluations} skips={line.Spent.Skips} settled={line.Spent.Settled} guarded={line.Spent.Guarded} firings={line.Spent.Firings} armed={line.Spent.Armed} work={line.Work} work/tick={PerTick(total: line.Work, ticks: ticks)}; {DescribeSchedule(latch: line.Latch, rule: line.Rule)}]");
         }
 
         return output;
@@ -152,7 +153,7 @@ public sealed partial class WorldRuleHost {
 
                 var spent = state.Spent;
                 var cost = (prices.TryGetValue(key: (rule.Name, isInteraction), value: out var priced) ? priced : default);
-                var ran = (spent.Evaluations - spent.Skips);
+                var ran = ((spent.Evaluations - spent.Skips) - spent.Guarded);
 
                 lines.Add(item: new SpentLine(
                     IsInteraction: isInteraction,

@@ -824,8 +824,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     private bool m_guardClosed;
 
     // Whether a sweep's guard (CompiledGate.SweepGuard) reads closed for the binding in flight, so its gate reads closed
-    // at the same conjunct and need not run. Only a binding whose gate runs first can take it: a rule with a live row
-    // to select or a local judged before its gate decides from those too. The guard's reads are the gate's own, so the
+    // at the same conjunct and need not run, nor its judged locals (RuleSweepGuard.ForRule says which rules take one: a
+    // rule with a live row to select decides from that too). The guard's reads are the gate's own, so the
     // read set, the versions a verdict captures and the latch bookkeeping are those of a judged closed verdict. A guard
     // that faults or reads open leaves the binding to its gate, which reports the fault as it always does.
     private bool GuardCloses(CompiledRule rule) {
@@ -841,7 +841,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         if (!ReferenceEquals(objA: m_guardRule, objB: rule) || !ReferenceEquals(objA: m_guardArena, objB: arena) ||
             (m_guardMoves != moves) || (m_guardTick != tick) || !m_guardMember.Equals(other: member)) {
             // The first binding under these inputs judges its own gate, so a member with one key (a sweep over a
-            // family of single-cell rows) never reads its guard beside its gate; the next binding reads the guard.
+            // family of single-cell rows) never reads its guard beside its gate; the next binding reads the guard. A
+            // rule judging locals before its gate reads the guard first even so, since the guard spares the locals.
             m_guardRule = rule;
             m_guardArena = arena;
             m_guardMoves = moves;
@@ -850,7 +851,9 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             m_guardRead = false;
             m_guardClosed = false;
 
-            return false;
+            if (!JudgesLocals(rule: rule)) {
+                return false;
+            }
         }
         if (!m_guardRead) {
             var frame = new EvaluationFrame(reader: m_host);
@@ -866,6 +869,16 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         return m_guardClosed;
     }
 
+    // Whether a rule binds any local before its gate (one not deferred to the firing).
+    private static bool JudgesLocals(CompiledRule rule) {
+        for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
+            if (!rule.IsDeferred(ordinal: ordinal)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     // The member a sweep position binds, or -1 outside a family sweep.
     private int MemberAt(int position) => ((position < m_eachMemberScratch.Count) ? m_eachMemberScratch[position] : -1);
     // The position after a member's run of keys, which EachKeys lays out contiguously.
@@ -1050,7 +1063,13 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             return (refires ? RuleOutcome.Fired : RuleOutcome.Idle);
         }
 
-        var judged = (((trace is null) && GuardCloses(rule: rule))
+        var guarded = ((trace is null) && GuardCloses(rule: rule));
+
+        if (guarded) {
+            state.Spent.Guarded++;
+        }
+
+        var judged = (guarded
             ? new Judgement(Decided: true, Faulted: false, Open: false, WakeTick: ((schedule?.Deadline is { } guardDeadline)
                 ? WakeTick(deadline: guardDeadline, gate: rule.Gate, tick: tick)
                 : ulong.MaxValue))
