@@ -81,6 +81,10 @@ public interface IWorldFacts : IFacet {
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>
     Fact Read(BodyKinematicsOperand operand);
+    /// <summary>Returns when the press action a body's kit binds to a channel last fired.</summary>
+    /// <param name="operand">The operand.</param>
+    /// <returns>The fact.</returns>
+    Fact Read(BodyFiringOperand operand);
     /// <summary>Returns one read of the record store on the identity a body drives under.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>
@@ -117,6 +121,10 @@ public interface IWorldFacts : IFacet {
     /// <param name="operand">The operand.</param>
     /// <returns>The fact; absent when no contact event is bound.</returns>
     Fact Read(ContactOperand operand);
+    /// <summary>Returns one facet of the strike meeting a <c>strikes()</c> sweep bound to <c>$each</c>.</summary>
+    /// <param name="operand">The operand.</param>
+    /// <returns>The fact; absent when no meeting is bound.</returns>
+    Fact Read(StrikeOperand operand);
     /// <summary>Returns the body a tag-row walk chooses: the nearest tagged body, or a target query's pick.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>

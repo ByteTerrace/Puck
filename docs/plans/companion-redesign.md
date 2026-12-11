@@ -186,16 +186,28 @@ real authority fixtures as evidence:
    `EveryRecallIsNoticedOnItsOwn`, `APendingTitleWaitsForItsHopBeforeARecall`, `AReleaseDuringAPendingHopWaitsForTheHopToResolve`,
    `H5_ReleaseIsHomesRecordAndTheCustodianRetiresOnIt`.
 8. **Lifetime.** Reaping widened to titles away, pending hops, in-doubt departures and shed
-   images; the silo's deactivation (`WorldSiloHost.DeactivateAsync`) sweeping before its
-   final checkpoint as the explicit stop already does (`WorldInstanceHost.Stop`), with shed
-   images waiting for step 6; retries per obligation bounded
-   by the lease deadline and the drain; status racing a delayed commit across a reconnect.
+   images; the silo's deactivation sweeping before its final checkpoint as the explicit
+   stop already does (`WorldInstanceHost.Stop`), with shed images waiting for step 6.
+   Today `WorldSiloHost.DeactivateCoreAsync` retires without sending visiting companions
+   home and freezes without the final custody check (`WorldServer.TryFreezeForRetirement`):
+   route it through `WorldInstanceHost.Stop` with the silo store as `DurableImages`, with a
+   completion that waits for a durable image. Retries per obligation bounded
+   by the lease deadline and the drain: a source now gives a reservation up after
+   `TransferRetryCeiling` transient refusals where the model only re-sends, so the model
+   needs the give-up move. Status racing a delayed commit across a reconnect. No law yet
+   shows the federation correlation of custody steps (`WorldRemoteAuthority`'s `HopQuery`,
+   `HopRequest`, `CustodyQuery`, `HopSettled`): two concurrent questions about different
+   keys must not share an answer.
    Laws: `AStatusQueryMayPassADelayedCommitAfterAReconnect`, `AReconnectResendsADelayedReservation`, `ARefusedAppendIsATransientRefusalTheRequesterRetries`,
    `AnUncertainArrivalIsResolvedOnlyByTheDestinationsRecovery`.
-9. **Role drivers and disclosure.** `TryRoleVerdict` before stored grants, (role, pin)
-   runtimes, the one `body.where` door; `worlds/standard/` declaring `accept`; the debug
-   world's faerie moved to registers. These are engine construction with their existing
-   regression legs, not model traces.
+9. **Role drivers and disclosure.** The rest of [the companion decision](../decisions/companions.md):
+   the destination honouring its role declaration (the visitor's pinned driver under
+   `accept`, a substituted driver, or refusing), so the standard companion is driven where
+   it arrives (`TryRoleVerdict` before stored grants, (role, pin) runtimes, the one
+   `body.where` door, `worlds/standard/` declaring `accept`); the player's HUD notice on a
+   refusal; the companion's lasting state in registers (the debug world's faerie moved to
+   registers). These are engine construction with their existing regression legs, not
+   model traces.
 10. **The debug world.** The faerie crosses into the night painting and the garden and
     comes home; the sweep's companion signals; the player's notices on the HUD.
 
@@ -214,10 +226,10 @@ captures demonstrate the composed behavior.
   second embodiment left at the dead destination earns nothing settled and issues claims
   only in that host's namespace, so it costs nothing; waiting forever would let a host with
   a `*` admission row trap every companion and character that visits it. Step 7 builds it.
-- A companion that follows its player into a world reachable from home but whose hop home
+- Ruled by the owner ([the ruling](../decisions/companions.md#the-owners-rulings)): a
+  companion that follows its player into a world reachable from home but whose hop home
   refuses as `Pending` for longer than the destination holds the lease crosses later or not
-  at all (the player goes on alone and is told). Whether the player should be able to wait
-  at the door for the hop is a product call.
+  at all, and the player crosses, goes on alone and is told, without waiting at the door.
 
 ---
 

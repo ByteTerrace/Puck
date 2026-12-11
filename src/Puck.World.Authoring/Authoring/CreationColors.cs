@@ -99,7 +99,7 @@ public static class CreationColors {
             entry.Color, entry.Fill, entry.Bleed, entry.Glass?.Scatter, entry.Flow?.Surface?.Color, entry.Weathering?.Deposit?.Color,
             .. (entry.Weathering?.Under ?? []).Select(selector: static reveal => reveal?.Surface?.Color),
             .. (entry.Inset?.Paint.Stops ?? []).Select(selector: static stop => stop?.Color),
-            .. (entry.Paints ?? []).SelectMany(selector: static paint => (IEnumerable<string?>)[paint?.Color, paint?.Repeat?.Tone]),
+            .. (entry.Paints ?? []).SelectMany(selector: static paint => (IEnumerable<string?>)[paint?.Color, paint?.Repeat?.Tone, .. (paint?.Inks ?? [])]),
         ];
 
         return fields.Where(predicate: IsReference)!;
@@ -123,6 +123,7 @@ public static class CreationColors {
             Paints = ((entry.Paints is { } paints) ? [.. paints.Select(selector: paint => ((paint is null) ? paint! : (paint with {
                 Color = Of(value: paint.Color)!,
                 Repeat = ((paint.Repeat is { } repeat) ? (repeat with { Tone = Of(value: repeat.Tone) }) : null),
+                Inks = ((paint.Inks is { } inks) ? [.. inks.Select(selector: ink => Of(value: ink)!)] : null),
             })))] : null),
         };
     }

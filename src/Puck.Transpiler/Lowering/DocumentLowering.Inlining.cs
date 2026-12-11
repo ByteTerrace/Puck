@@ -1,3 +1,4 @@
+using Puck.Assets.Documents;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -104,17 +105,10 @@ public static partial class DocumentLowering {
                             if (resolved) { return PuckPrinter.ValueSyntax(value: walked); }
                         }
                         if (scope.TryGetExpression(path.Head, out var headBound, out _) && (headBound is DocumentBoundExpression)) {
-                            var target = Apply(expression: headBound);
+                            var target = Primary(node: Apply(expression: headBound));
 
                             foreach (var segment in path.Segments.Skip(count: 1)) {
-                                if (SelectedMember(member: segment, target: target) is { } selected) {
-                                    target = selected;
-                                    continue;
-                                }
-                                if (target is not (IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode)) {
-                                    target = target with { Parenthesized = true };
-                                }
-                                target = new MemberAccessExpressionNode(Target: target, Member: segment, Offset: id.Offset, Length: id.Length, Line: id.Line, Column: id.Column);
+                                target = Selected(read: new MemberAccessExpressionNode(Target: target, Member: segment, Offset: id.Offset, Length: id.Length, Line: id.Line, Column: id.Column));
                             }
                             return target with { Parenthesized = (id.Parenthesized || target.Parenthesized) };
                         }
@@ -138,33 +132,78 @@ public static partial class DocumentLowering {
                 case CallExpressionNode { IsBuiltin: false } call when
                     ((shadowed?.Contains(item: call.Name) != true) && (CallableNamed(call.Name, scope) is { } callee)):
                     return ApplyCall(call: call, callee: callee);
-                case CallExpressionNode fold when ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: true):
-                    return base.RewriteExpression(expression: InlineFoldCallbacks(fold: KnownFoldList(fold: fold)));
-                case MemberAccessExpressionNode:
-                    var rewritten = base.RewriteExpression(expression: expression);
+                case CallExpressionNode fold when ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: true): {
+                        var written = InlineFoldCallbacks(fold: KnownFoldList(fold: fold));
 
-                    return (((rewritten is MemberAccessExpressionNode access) && (SelectedMember(member: access.Member, target: access.Target) is { } member))
-                        ? member with { Parenthesized = (access.Parenthesized || member.Parenthesized) }
-                        : rewritten);
+                        return (RefusesUnboundList(fold: written)
+                            ? new LiteralExpressionNode(0m, Offset: fold.Offset, Length: fold.Length, Line: fold.Line, Column: fold.Column)
+                            : base.RewriteExpression(expression: written));
+                    }
             }
-            return base.RewriteExpression(expression: expression);
-        }
-        // The value a member read selects from an object the compiler wrote in as a literal (a constant record a
-        // function's body captured, an argument bound to one), written in place of the read: `{ hold: 20 }.hold` is the
-        // value `20`, as the same read through a `let` of that record is, so a record chosen at run time between
-        // literals costs its members alone. Null where the target is no such literal, names its keys by computed
-        // expressions, or holds no such key; the first of a duplicated key stands (ObjectMembers).
-        private static ExpressionNode? SelectedMember(ExpressionNode target, string member) {
-            if (target is not ObjectExpressionNode record) { return null; }
-            ExpressionNode? selected = null;
-
-            foreach (var property in record.Properties) {
-                if (property.NameExpression is not null) { return null; }
-                if ((selected is null) && (property.Name == member)) { selected = property.Value; }
-            }
-            return selected;
+            return Selected(read: base.RewriteExpression(expression: expression));
         }
 
+        // A member or literal index read of a record or list written out in the operand (a value the compiler knows,
+        // written in by ValueSyntax) is the element it selects, and through a runtime choice or a let it is the choice or
+        // let of the elements selected. The rule language holds no record or list, so this is the one spelling an
+        // inlined read of a known record can lower to, the same as the values written by hand.
+        private ExpressionNode Selected(ExpressionNode read) {
+            var (target, key, array) = read switch {
+                MemberAccessExpressionNode access => (access.Target, access.Member, false),
+                IndexExpressionNode { Index: LiteralExpressionNode { Value: string member } } index => (index.Target, member, false),
+                IndexExpressionNode { Index: LiteralExpressionNode { Value: long or ulong or int or decimal } literal } index when
+                    (DecimalValues.FromLiteral(literal: literal) is var at && decimal.IsInteger(value: at) && (at >= 0m) && (at <= int.MaxValue)) =>
+                    (index.Target, ((int)at).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), true),
+                _ => (null, null, false),
+            };
+
+            return (((target is not null) && TrySelect(target: target, key: key!, array: array, selected: out var selected))
+                ? (selected with { Parenthesized = (read.Parenthesized || selected.Parenthesized) })
+                : read);
+        }
+        private bool TrySelect(ExpressionNode target, string key, bool array, out ExpressionNode selected) {
+            switch (target) {
+                case ArrayExpressionNode or ObjectExpressionNode when (((target is ArrayExpressionNode) == array) && (WrittenElements(expr: target, scope: scope) is { } elements)):
+                    foreach (var element in elements) {
+                        if (string.Equals(a: element.Key, b: key, comparisonType: StringComparison.Ordinal)) {
+                            selected = Primary(node: element.Expression);
+                            return true;
+                        }
+                    }
+                    break;
+                case ConditionalExpressionNode choice when (TrySelect(target: choice.WhenTrue, key: key, array: array, selected: out var whenTrue) &&
+                    TrySelect(target: choice.WhenFalse, key: key, array: array, selected: out var whenFalse)):
+                    selected = (choice with { WhenTrue = whenTrue, WhenFalse = whenFalse, Parenthesized = true });
+                    return true;
+                case LetExpressionNode let when TrySelect(target: let.Body, key: key, array: array, selected: out var body):
+                    selected = (let with { Body = body, Parenthesized = true });
+                    return true;
+            }
+            selected = target;
+            return false;
+        }
+        // An expression in an operator's or a read's place, grouped unless it is a primary, so its operators keep their
+        // own precedence.
+        private static ExpressionNode Primary(ExpressionNode node) =>
+            ((node is IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode)
+                ? node : (node with { Parenthesized = true }));
+
+        // A fold whose body indexes its element reads a list the compiler knows, since a fold over a row's cells reads
+        // each cell as one number. Over a bare name nothing binds, it is refused at that name, in the source it was
+        // written in (an inlined body's own), rather than where the operand lowers.
+        private bool RefusesUnboundList(CallExpressionNode fold) {
+            if ((fold.Arguments is not [{ Name: null, Value: IdentifierExpressionNode list }, { Name: null, Value: LambdaExpressionNode { Parameters: [var element, ..] } lambda }, ..]) ||
+                list.Name.StartsWith(value: '`') || list.Name.StartsWith(value: '$') || QualifiedName.Parse(text: list.Name).IsQualified ||
+                (shadowed?.Contains(item: list.Name) == true) || Binds(scope: scope, name: list.Name) || ((outer is not null) && Binds(scope: outer, name: list.Name)) ||
+                (Reads(name: element, node: lambda.Body, vocabulary: scope.Vocabulary, indexed: true) == 0) || scope.TryReadBinding(name: list.Name, value: out _)) {
+                return false;
+            }
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.OperandParse, message: DiagnosticText.Compose(
+                fix: $"Bind '{list.Name}' with a 'let', a parameter or a loop, or fold a row's cells with a body that reads '{element}' as a number",
+                problem: $"'{fold.Name}' indexes its element '{element}', so it folds a list the compiler knows, and no let, parameter or loop variable holds '{list.Name}'"
+            ), span: list.Span);
+            return true;
+        }
         // A fold's list that an authored function computes from values the compiler knows, evaluated as the document
         // value it is and written in as a list literal, so the fold unrolls over it as over a `let`. Inlined instead, the
         // function's body (a map or filter over lambdas) would stand in an operand the rule language cannot hold.
@@ -239,17 +278,26 @@ public static partial class DocumentLowering {
         // Whether a scope gives a name a meaning of its own: a local, a bound argument or a constant.
         private static bool Binds(DocumentScope scope, string name) => (scope.Locals.ContainsKey(key: name) ||
             scope.Constants.ContainsKey(key: name) || (scope.TryGetExpression(name, out var bound, out _) && (bound is not null)));
-        // How many times an expression reads a name, as itself or as the head of a dotted name, where nothing it binds
-        // hides the name.
-        private static int Reads(string name, SyntaxNode node, IDocumentVocabulary vocabulary) {
-            var count = ((node is IdentifierExpressionNode id) && ((id.Name == name) || (QualifiedName.Parse(text: id.Name) is { IsQualified: true } path && (path.Head == name)))) ? 1 : 0;
+    }
 
-            foreach (var child in node.Children()) {
-                if (SyntaxScopes.Binds(child: child, node: node, vocabulary: vocabulary).Any(predicate: binder => (binder.Name == name))) { continue; }
-                count += Reads(name: name, node: child, vocabulary: vocabulary);
-            }
-            return count;
+    /// <summary>Counts how many times an expression reads a name, as itself or as the head of a dotted name
+    /// (<c>place.side</c> reads <c>place</c>), where nothing the expression binds hides the name
+    /// (<see cref="SyntaxScopes.Binds"/>).</summary>
+    /// <param name="name">The name.</param>
+    /// <param name="node">The expression.</param>
+    /// <param name="vocabulary">The vocabulary whose forms bind names.</param>
+    /// <param name="indexed">Whether only the reads a bracket indexes count (<c>name[key]</c>), each the name bare.</param>
+    /// <returns>The number of reads.</returns>
+    public static int Reads(string name, SyntaxNode node, IDocumentVocabulary vocabulary, bool indexed = false) {
+        var count = (indexed
+            ? ((node is IndexExpressionNode { Target: IdentifierExpressionNode target }) && (target.Name == name))
+            : ((node is IdentifierExpressionNode id) && ((id.Name == name) || (QualifiedName.Parse(text: id.Name) is { IsQualified: true } path && (path.Head == name))))) ? 1 : 0;
+
+        foreach (var child in node.Children()) {
+            if (SyntaxScopes.Binds(child: child, node: node, vocabulary: vocabulary).Any(predicate: binder => (binder.Name == name))) { continue; }
+            count += Reads(indexed: indexed, name: name, node: child, vocabulary: vocabulary);
         }
+        return count;
     }
 
     // Whether the compiler knows an expression's value in a scope: every name it reads is a literal, a constant, a

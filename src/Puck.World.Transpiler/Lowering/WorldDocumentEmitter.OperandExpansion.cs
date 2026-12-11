@@ -162,8 +162,8 @@ public static partial class WorldDocumentEmitter {
             m_overflows = null;
             return (refused ? new Syntax.Literal(Value: 0m) : node);
 
-            static bool Reaches(Syntax.SyntaxNode node, Syntax.SyntaxNode placeholder) => (ReferenceEquals(objA: node, objB: placeholder) ||
-                Syntax.SourceChildren(node: node).Any(predicate: child => Reaches(node: child, placeholder: placeholder)));
+            static bool Reaches(Syntax.SyntaxNode node, Syntax.SyntaxNode placeholder) =>
+                Syntax.SourceAny(node: node, match: current => ReferenceEquals(objA: current, objB: placeholder));
         }
 
         // The list a fold's first argument stands for, when the compiler knows it: a list written out, a binding holding
@@ -270,12 +270,10 @@ public static partial class WorldDocumentEmitter {
         }
 
         // A computed name such as $\"along{e}\" can name a runtime rule local.
-        private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
-            Syntax.SourceAtom atom => RuleLocalsOf(scope) is { } locals &&
-                DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope) is JsonValue computed &&
-                computed.TryGetValue<string>(out var text) && locals.Contains(text),
-            _ => Syntax.SourceChildren(node).Any(child => ReadsLocalByComputedName(child, operand)),
-        };
+        private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => Syntax.SourceAny(node: node, match: current =>
+            ((current is Syntax.SourceAtom atom) && (RuleLocalsOf(scope) is { } locals) &&
+                (DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope) is JsonValue computed) &&
+                computed.TryGetValue<string>(out var text) && locals.Contains(text)));
         // Whether the compiler knows the value: every name it reads is a compile-time binding, an enum member or a
         // literal name, and every call is a builtin over such values. A row read, a rule local, a reserved `$` name or
         // a call the rule evaluates makes it a value that reads state.
@@ -325,7 +323,9 @@ public static partial class WorldDocumentEmitter {
                 Syntax.SourceName { Quoted: false } read when (read.Name == name) => ElementSyntax(operand: operand, value: value),
                 Syntax.SourceAccess or Syntax.SourceIndex when ((value is JsonObject or JsonArray) && (Root(node: current) is Syntax.SourceName { Quoted: false } root) && (root.Name == name)) =>
                     Spelled(read: ReadThrough(node: current)),
-                Syntax.SourceAtom atom when ReadsName(expression: AtomAt(index: atom.Index, operand: operand), name: name) =>
+                // A hole reads the name bare or as the head of a dotted read (`$"seat{place.side}"`), so either one
+                // spells the atom per element.
+                Syntax.SourceAtom atom when (DocumentLowering.Reads(name: name, node: AtomAt(index: atom.Index, operand: operand), vocabulary: scope.Vocabulary) > 0) =>
                     ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope.WithLocal(name: name, value: value))),
                 Syntax.SourceLambda lambda when ((lambda.Binder == name) || lambda.AdditionalParameters.Contains(value: name)) => lambda,
                 Syntax.SourceLet let when (let.Name == name) => let with { Value = Rebind(current: let.Value) },
@@ -400,8 +400,5 @@ public static partial class WorldDocumentEmitter {
             ? operand.Atoms[index].Value
             : m_inlinedAtoms[(index - operand.Atoms.Count)]);
         private static Syntax.SyntaxNode Root(Syntax.SyntaxNode node) => PuckParser.OperandRoot(node: node);
-        // Whether an interpolated string's holes read the name.
-        private static bool ReadsName(SyntaxNode expression, string name) => (((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
-            expression.Children().Any(predicate: child => ReadsName(expression: child, name: name)));
     }
 }

@@ -12,8 +12,7 @@
 //   glance    the body moves (a movement key held, or it is in the air): the arm comes up part way (`glance`) and the
 //             camera focuses in as far, a look at the screen while moving
 //
-// Whether the world pauses while the menu is open is the world's pause policy (docs/plans/hub-and-saves.md, gap 10), not
-// this library's; the body keeps every movement control while it is open. At a machine the pad's Menu button is the
+// Whether the world pauses while the menu is open is the world's pause policy, not this library's; the body keeps every movement control while it is open. At a machine the pad's Menu button is the
 // machine's Start, and holding it for `hold` opens the menu (docs/decisions/play.md, "Menu and an emulated console's
 // Start"). The step buttons (the d-pad's up and down) move the mark on a page and the page buttons (the d-pad's left
 // and right) turn the pages; confirm (the pad's South) acts on the marked line.
@@ -46,7 +45,7 @@
 // shows the menu of the body `key` names (`menuScreenPaints`), the first seat by default.
 //
 //   import "../standard/menu"
-//   menuPlay(kinds: rosterKinds)
+//   menuPlay(kinds: companionKinds)
 //   // in the avatar's or suit's creation, the worn screen (worn-screen.puck), whose glass wears `menuScreenPaints`
 //   // in a world with input modes: families [menuFamily(), ...] and `menu` among a family's channels
 //
@@ -299,7 +298,7 @@ template menuPlay(
   // A seat engaged at a machine holds `start` (the pad's Menu button) for `hold` to open the menu, or to close it: a
   // press arms the due tick and a seat still holding `start` when it passes toggles the menu as the menu key does. A
   // tap is only the machine's Start. `start` is offered only where a machine reads it, so a seat that walks never
-  // arms this. The machine still reads the press itself (docs/plans/hub-and-saves.md, gap 11).
+  // arms this. The machine still reads the press itself.
   rule "menu-hold-arm" {
     forEach: $players
     when channel(each, start) >= 1

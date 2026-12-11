@@ -26,10 +26,10 @@ a stage table ("The visible melt") that this plan's acceptance reads against.
 
 Gap numbers name rows of [the engine gaps](open-items.md#the-engine-gaps).
 
-- **Gap 5 — Depth-over-bed water response:** `sdfGlassThicknessAt` uses view-ray path length alone with one scatter colour and coefficient, flattening shallow banks and hiding submerged stones. First compare the same sloping bed overhead vs grazing angle to separate path-length haze from material response, then expose bed depth if needed.
-- **Gap 15 — Presentation particle pool (W3):** build a generic GPU presentation particle pool for waterfall spray, plunge splashes and foam rings/streaks.
-- **Gap 8 — Moving cutter with relief:** allow a retreating glacier cut on a relieved creation without shrinking the whole creation ([the design](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts); [bake detail](open-items.md#bake-detail)).
-- **Gaps 1 and 4 — Terrain spacing and relief masks:** close remaining relief-mask wavelength/GPU steps in [the terrain pass](terrain-pass.md#open-order-of-work).
+- **Gap 5 — Depth-over-bed water response:** `sdfGlassThicknessAt` uses view-ray path length alone with one scatter colour and coefficient, and nothing gives shading the water's depth over its bed, so the lake, pool, river and plunge read as one flat colour, with no clear shallows and the stones invisible. First compare the same sloping bed overhead and from a low angle, recording the opaque geometry, the ray's path through water and the material's response at each angle: the existing haze grows with path length, so the comparison must isolate why stones disappear before a depth input is added. A mechanism under the water, this plan's.
+- **Gap 15 — Presentation particle pool (W3):** build a generic GPU presentation particle pool for waterfall spray, plunge splashes and foam rings/streaks (lane R3).
+- **Gap 8 — Moving cutter with relief:** allow a retreating glacier cut on a relieved creation without shrinking the whole creation; the glacier cannot retreat by a cut, so lane A2's glacier waits on it ([the design](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts); [bake detail](open-items.md#bake-detail)).
+- **Gaps 1 and 4 — Terrain spacing and relief masks:** the glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on the remaining relief-mask wavelength and GPU steps in [the terrain pass](terrain-pass.md#open-order-of-work).
 
 ## Gap 8: a cutter that moves against the surface it cuts
 
@@ -178,13 +178,13 @@ A placement declares a tile size, and the emitter writes one instance per tile,
 the field cut by the tile's box grown by an overlap. Each tile is an ordinary
 group and a closed surface whose closing face lies inside its neighbour, so
 neighbours at different tiers or different steps overlap and never open a
-hole. G3 builds that unit (it is not built yet; the streaming plan's step 10
-then reuses it for terrain) for both emitters: the static stamper, as the
-streaming plan describes, and the pooled root surface
+hole. The static stamper already emits that unit for a relieved creation
+larger than one tile (`WorldPlacementStamper.SourceTilesOf`), holding in each
+tile only the shapes whose box, grown by their blend's reach and the relief's
+amplitude, meets the tile's box. G3 brings it to the pooled root surface
 (`WorldPlacementStamper.EmitRootSurface`), where each tile is a dynamic
-instance that bakes separately on the root's slot. A tile holds only the shapes
-whose box (`CreationStampEmitter.ShapeStampBox`), grown by their blend's reach
-and the relief's amplitude, meets the tile's box.
+instance that bakes separately on the root's slot, and lets an operand cut
+static tiles.
 
 A cutter that moves must stay in every tile it can reach, so its instructions
 are in many tiles, and a plain pose key would re-bake all of them on every
@@ -319,7 +319,7 @@ before and after G3, on Direct3D 12 and Vulkan.
 ### W3. The presentation particle pool
 
 Not built. Generated particles
-([the waystation lab](waystation.md#generated-particles)) draw motion that has
+([the handbook](../rendering/sdf/handbook/frame-rendering.md#the-sky-once-and-a-composite-last)) draw motion that has
 a closed form without a pool, through `render.particles` and the particle
 kernel; the pool is for the spray that collides, and it joins that kernel's
 light as one more birth kind, with no draw of its own. The weather decision
@@ -413,7 +413,7 @@ count holds on the Deck.
 
 ### Eye inside a medium
 
-Built for a single closed glass solid in W1 above: when a ray starts inside
+Built for a single closed glass solid: when a ray starts inside
 glass, back faces leave a positive winding in the glass pass's signed distance
 sums, each interval clips against the opaque hit so submerged beds still
 receive per-ray absorption, and a single homogeneous starting medium scatters
@@ -428,7 +428,7 @@ colour that deepens with the length of water each ray crosses.
 
 ## Open lab and measurement work
 
-1. **Visual elements first:** concept pack (`docs/game/art/`) and standard-package materials for snow, rain, water and ice at the visual bar by day and night.
+1. **Visual elements first:** concept pack (`docs/game/art/`, which an agent artist writes, Codex as primary artist) and standard-package materials for snow, rain, water and ice, element by element, each meeting the visual bar in motion by day and night, with every look value authored in the standard. The lab's high peak and waterfall are seen from outside the gallery. Stage 1 fills [gap 5](#open-engine-gaps-before-look-sculpting) and the [eye inside a medium](#eye-inside-a-medium) check where the scene needs them.
 2. **Hydrology loop in the lab:** rebuild the glacier/lake, falls ribbon with wet-rock lane, stone-lined pool and readable glass reservoir chamber in `worlds/debug/labs/`, then connect melt -> fall -> evaporation -> weather.
 3. **Quiet-window GPU check:** measure glass pass GPU timing and register count against `views` (`world.gpu-timing`).
 4. **Deferred:** live-arena stage checkpoint verb (D1) if a second long-arc feature needs snapshot jumps; optional field-driven flow velocity (W2b) and bounded screen-space glass reflections (W4b) gated by captures.
@@ -441,8 +441,10 @@ counter or a state reading named here, never by watching the arc in real time.
 ### The arc's proof is a scenario
 
 The simulation half of done is the claims below, read by running
-`puck test experimental/debug-world/water-arc-tests.puck` (prior art, no longer run) and `puck test worlds/debug/water-chain-tests.puck`,
-with `--reproduce` showing two runs agree. The scenarios are the instrument
+`puck test worlds/debug/water-chain-tests.puck` (the chain alone; the
+whole-world arc's scenario, `experimental/debug-world/water-arc-tests.puck`,
+is prior art and returns with the lab), with `--reproduce` showing two runs
+agree. The scenarios are the instrument
 that reads the claims, not a gate: a deliberate correction to the chain
 re-records what it changes. The claims, each read from a probe at a
 simulated milestone (`worlds/debug/water-arc.puck` holds the probes):
@@ -543,8 +545,8 @@ stages 1 and 5 on Vulkan) run from one script on the merged head, reviewed
 view by view against the art pack's panels and the table above, with the
 arc's claims read from its scenario, the counts within budget and the frame
 bar read by [the one recipe](streaming-and-memory.md#how-the-bars-are-read).
-The series is a tour in the old debug world's `experimental/debug-world/sweep.json` (prior art), so `puck sweep --tour`
-repeats it; its captures and contact sheet are evidence in the closing change's
+The series is a tour of the lab, so `puck sweep --tour` repeats it (the old
+debug world's tour, `experimental/debug-world/sweep.json`, is its prior art); its captures and contact sheet are evidence in the closing change's
 commit, never committed files.
 
 ## The lanes
@@ -574,7 +576,7 @@ is the third.
 
 **Check.** The rim view at stages 1, 2 and 4; `creation stats` for the glacier's bake groups; counts.
 
-**As built.** The glacier is one tongue of ice (`glacierMass`, in `experimental/debug-world/glacier-site.puck`) filling a U-shaped trough that runs down a ridge behind the lake to its back shore at the ridge's own mean slope (the ridge `glacierRidge`, the trough and two grooves `valleyCuts`, the moraine banked on both lips `valleyMounds`, all the north-west wall's own rock in a warm palette; the sector's relief stays out of every cut through `terrainCarveMask`, so the ice lies on the floor and against the walls the cut puts there). The ice is one convex tongue, widest in the basin and narrowing down the ramp to three lobes standing in the lake, its crest proud of the moraine's lips: rows of bent slabs across the flow, each an arc concave up-glacier, merged into one body with low blue risers on the tongue and slots between the icefall's rows (a pale lip over deeper blue walls and a cobalt floor); snow lenses on every up-facing plane that thin to nothing before their edges; splaying crevasses in from the margins; a snowfield névé that climbs into the head wall and feathers over its lip, opened by lens crevasses and a bergschrund; grit along both margins and a moraine stripe down the flow; a scalloped toe, wet at the waterline, with a portal at its foot; and a low relief that melts every face into one skin. A melt channel runs down the tongue and falls into the lake, its water and the churn where it and the portal meet the lake a second, smooth creation (`glacierMass` with `meltPalette`) that shrinks with the ice. Nothing in the ice moves but its size. It melts by shrinking with `glacierLength` about its head, so the volume is `glacier`'s and the toe retreats up the trough as the ice thins; what is left bare at T is the scoured trough, its grooves and the moraine. The lake is the body of water the bowl holds (`lakeSurface`): a cylinder whose top slides with `lakeLevel`, intersected with the bowl's own ellipsoid, so the water ends where the bowl's floor rises to the level and no side stands bare. The floor under it is a lining laid in the same ellipsoid (`lakeStones`' `beds`), so the stones lie on the authored bowl whatever the terrain's relief leaves of it; the cobbles gather in clusters and the boulders heap on the bank, and the breeze over it is calm. The lake’s mix of slow drift and faster outlet flow comes from its authored `flow.region`. Lane A3 owns the falls ribbon.
+**As built in the prior art** (`experimental/debug-world/glacier-site.puck`, which the lab rebuilds from; no live world places it). The glacier is one tongue of ice (`glacierMass`) filling a U-shaped trough that runs down a ridge behind the lake to its back shore at the ridge's own mean slope (the ridge `glacierRidge`, the trough and two grooves `valleyCuts`, the moraine banked on both lips `valleyMounds`, all the north-west wall's own rock in a warm palette; the sector's relief stays out of every cut through `terrainCarveMask`, so the ice lies on the floor and against the walls the cut puts there). The ice is one convex tongue, widest in the basin and narrowing down the ramp to three lobes standing in the lake, its crest proud of the moraine's lips: rows of bent slabs across the flow, each an arc concave up-glacier, merged into one body with low blue risers on the tongue and slots between the icefall's rows (a pale lip over deeper blue walls and a cobalt floor); snow lenses on every up-facing plane that thin to nothing before their edges; splaying crevasses in from the margins; a snowfield névé that climbs into the head wall and feathers over its lip, opened by lens crevasses and a bergschrund; grit along both margins and a moraine stripe down the flow; a scalloped toe, wet at the waterline, with a portal at its foot; and a low relief that melts every face into one skin. A melt channel runs down the tongue and falls into the lake, its water and the churn where it and the portal meet the lake a second, smooth creation (`glacierMass` with `meltPalette`) that shrinks with the ice. Nothing in the ice moves but its size. It melts by shrinking with `glacierLength` about its head, so the volume is `glacier`'s and the toe retreats up the trough as the ice thins; what is left bare at T is the scoured trough, its grooves and the moraine. The lake is the body of water the bowl holds (`lakeSurface`): a cylinder whose top slides with `lakeLevel`, intersected with the bowl's own ellipsoid, so the water ends where the bowl's floor rises to the level and no side stands bare. The floor under it is a lining laid in the same ellipsoid (`lakeStones`' `beds`), so the stones lie on the authored bowl whatever the terrain's relief leaves of it; the cobbles gather in clusters and the boulders heap on the bank, and the breeze over it is calm. The lake’s mix of slow drift and faster outlet flow comes from its authored `flow.region`. Lane A3 owns the falls ribbon.
 
 ### A3. The falls on the face
 
@@ -616,7 +618,7 @@ As [W3](#w3-the-presentation-particle-pool): the splash at the plunge pocket and
 
 ### P1. The tour and the budget
 
-**Outcome.** The full-arc capture series as rows of the old debug world's `experimental/debug-world/sweep.json` (prior art): `water.speed 60`, the five stages at their ticks, the seven views, exposure pinned, lockstep on; the counts of the budget table read at the pool, the falls and the lake; `host.frames` read by the lead's quiet window.
+**Outcome.** The full-arc capture series as rows of the lab's tour (the old debug world's `experimental/debug-world/sweep.json` is the prior art): `water.speed 60`, the five stages at their ticks, the seven views, exposure pinned, lockstep on; the counts of the budget table read at the pool, the falls and the lake; `host.frames` read by the lead's quiet window.
 
 **Check.** `puck sweep --tour` reports every water stop; the contact sheet reviewed against the art pack.
 
@@ -630,20 +632,13 @@ Deferred to [open items](open-items.md#water) with its mechanism named: a verb t
 rendering plan's list stop
 the water reaching its look, and each is filled before the look work that
 would tune around it (the owner's ruling,
-[AGENTS.md](../../AGENTS.md#pucks-purpose)). The remaining gaps below determine which authoring lanes can proceed.
-
-| Gap | In this plan's terms | Owner |
-|---|---|---|
-| 5. Water's colour and opacity do not follow depth over the bed | The glass medium is a function of the path length along the view ray (`sdfGlassThicknessAt`), with one scatter colour and one coefficient per material, and nothing gives shading the water's depth over its bed. The lake, pool, river and plunge read as one flat colour, with no clear shallows and the stones invisible | This plan, as a mechanism under the water |
-| 15. The falls have no spray or splash | The gap list's L4: the particle pool ([W3](#w3-the-presentation-particle-pool)) is not built | This plan, lane R3 |
-| 8. A moving cutter does not re-carve a baked group | The glacier cannot retreat by a cut and melts by sinking, so lane A2's glacier waits on it | [Gap 8, above](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
-| 1 and 4. Terrain bakes coarser than it declares, and relief cannot be masked | The glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on them | [The terrain pass](terrain-pass.md#open-order-of-work) |
-
-Gap 5 still calls for a comparison of the same sloping bed from overhead and from a low angle. Record the opaque geometry, the ray’s path through water and the material’s response at each angle. The existing haze grows with path length, so the comparison must isolate why stones disappear before adding a depth input. Gap 15 follows `water`, which changes
-the pass the particles draw through. Lane A2
-is built and awaits its look critic; its remaining misses are gaps 1, 4 and
-8, so no further sculpting of the lake or glacier runs until they land. The
-rest of the order follows. The simulation is the feature's truth and every look binds to
+[AGENTS.md](../../AGENTS.md#pucks-purpose)). The gaps that remain are
+[the open engine gaps](#open-engine-gaps-before-look-sculpting) above, and
+they determine which authoring lanes can proceed. Gap 15 follows `water`,
+which changes the pass the particles draw through. Lane A2 was built in the
+prior art and awaits its rebuild in the lab and its look critic; its remaining
+misses are gaps 1, 4 and 8, so no further sculpting of the lake or glacier
+runs until they land. The rest of the order follows. The simulation is the feature's truth and every look binds to
 it. A3 to A5 then run in parallel (A5's pane acceptance waits on the two-glass-layers lane). R3 next, since it adds a pass. P1 lands with the last authoring lane. R4 and D1 after the integration acceptance.
 
 ---

@@ -1,0 +1,89 @@
+// The group-framing lab: a camera program that holds every body of a group inside one shared view. Four bodies stand on
+// the stage's floor, the Moth (seat 1) and three fighters that stand where they are put, and `group-frame` is the
+// standard's `groupCamera` (../../standard/camera.puck) riding the whole live population: a fixed heading, its distance
+// not authored but fitted each frame so every body's whole collision volume, with half a metre to spare, lies inside the
+// view at the view's own aspect. Boot it with `--world worlds/debug/labs/group-framing.puck`, then show the shared view
+// with `view.override camera group-frame` (back with `view.override camera auto`).
+//
+//   group-frame       the distance alone: stands back as far as the group needs, up to 80 m.
+//   group-frame-lens  the distance capped at 18 m, after which the lens opens up to 1.7 rad of vertical field of view
+//                     to hold what the distance cannot.
+//
+// Move one body far from the other three with `body.pose <x> <y> <z> 0 0 0 <body>` (bodies are numbered from the seat's
+// 0; `body.where` lists where each stands) and read the view from the world: `world.view.camera` names the eye, the aim
+// point and the field of view, and `world.view.pick` at the view's edges names what stands there. The floor is 96 m
+// across; a body posed past its edge falls.
+//
+// Its document id is `group-framing-lab`.
+
+schema: "puck.world.definition.v1"
+documentId: "group-framing-lab"
+
+import "stage" defaults
+import "lab-standard"
+import "lab-kit"
+import "../still-noon"
+import "../../standard/camera"
+import "../../standard/kits"
+
+metadata {
+  title: "Group framing lab"
+  description: "A shared-screen camera that fits every body of a group in view: the distance, then the lens, closed form."
+}
+
+spawnPoints [
+  { id: "start", position [0, 0, 0], yawDegrees: 0 }
+]
+
+bodies {
+  seatSpawns [start]
+}
+
+labFloor(halfX: 48, halfZ: 48)
+
+// The fighters: capsule bodies the seat does not drive, standing where the document puts them.
+kits [
+  {
+    name: "lab-fighter"
+    bodyContact: Solid
+    bodyMotionProgram: "walk"
+    collider: capsule(endpoint: [0, 1.1, 0], radius: 0.3)
+    motion: walkerMotion
+  }
+]
+
+markerBody("lab-fighter", color: "#B5651D")
+
+placements {
+  for fighter in [
+    { id: "fighter-east", at [4, 0, -3] }
+    { id: "fighter-west", at [-4, 0, -3] }
+    { id: "fighter-south", at [0, 0, 5] }
+  ] {
+    placement $"{fighter.id}" {
+      prototype: "lab-fighter"
+      position: fighter.at
+      inhabit: pointInhabit(kit: "lab-fighter", look: "lab-fighter", source: "Idle")
+    }
+  }
+}
+
+cameras [
+  groupCamera(name: "group-frame", yaw: 0.4, pitch: 0.85, nearest: 6, farthest: 80, margin: 0.5, width: 1280, height: 720)
+  groupCamera(
+    name: "group-frame-lens",
+    yaw: 0.4,
+    pitch: 0.85,
+    nearest: 6,
+    farthest: 18,
+    widest: 1.7,
+    margin: 0.5,
+    width: 1280,
+    height: 720
+  )
+]
+
+views {
+  cameraLayout("group-frame")
+  cameraLayout("group-frame-lens")
+}

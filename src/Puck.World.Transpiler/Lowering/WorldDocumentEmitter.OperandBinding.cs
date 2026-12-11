@@ -59,10 +59,9 @@ public static partial class WorldDocumentEmitter {
     }
     // Whether rule syntax written in `scope` reads what only the rule knows as it runs: one of its locals or a reserved
     // binding (`$each`, `$member`, `$tick`), itself or through a parameter whose argument does.
-    private static bool ReadsLocal(Syntax.SyntaxNode node, DocumentScope scope) =>
-        (((node is Syntax.SourceName { Quoted: false } name) &&
-            (name.Name.StartsWith(value: '$') || IsRuleLocal(name: name.Name, scope: scope) || IsLocalParameter(name: name.Name, scope: scope))) ||
-        Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocal(node: child, scope: scope)));
+    private static bool ReadsLocal(Syntax.SyntaxNode node, DocumentScope scope) => Syntax.SourceAny(node: node, match: current =>
+        ((current is Syntax.SourceName { Quoted: false } name) &&
+            (name.Name.StartsWith(value: '$') || IsRuleLocal(name: name.Name, scope: scope) || IsLocalParameter(name: name.Name, scope: scope))));
     // The one answer to which names a rule operand reads as it runs and which the compiler knows, which the binder and
     // the compile-time `if` fold both read. A rule's local is read at run time unless a spliced template's parameter or
     // a compile-time loop's variable of the same name (DocumentScope.RuleBinders) is inner to it.
@@ -147,7 +146,12 @@ public static partial class WorldDocumentEmitter {
             (ListFolds.Shaped(arguments: call.Arguments.Count, name: call.Name, secondIsLambda: true) &&
                 ((call.Arguments[1].Value is Syntax.SourceName or Syntax.SourceAccess or Syntax.SourceCall) ||
                  ((call.Arguments[0].Value is Syntax.SourceCall list) && IsAuthoredCallable(name: list.Name)) ||
-                 ((call.Name == "first") && (call.Arguments.Count == 4) && (call.Arguments[2].Value is not Syntax.SourceLambda)))));
+                 ((call.Name == "first") && (call.Arguments.Count == 4) && (call.Arguments[2].Value is not Syntax.SourceLambda)) ||
+                 // A fold over a bare name whose body indexes its element, which the inliner refuses at the name when
+                 // nothing binds it.
+                 ((call.Arguments[0].Value is Syntax.SourceName { Quoted: false } folded) && !folded.Name.StartsWith(value: '$') &&
+                  (call.Arguments[1].Value is Syntax.SourceLambda lambda) &&
+                  Syntax.SourceAny(node: lambda.Body, match: node => ((node is Syntax.SourceIndex { Target: Syntax.SourceName { Quoted: false } target }) && (target.Name == lambda.Binder)))))));
         private bool IsAuthoredCallable(string name) => (!IsRuntimeName(name: name) && scope.Constants.ContainsKey(key: name) &&
             DocumentLowering.IsCallable(new IdentifierExpressionNode(name), scope));
         // A let the shared inliner expands: one binding a function, which a body calls. A let of a bare name no binding
@@ -291,8 +295,7 @@ public static partial class WorldDocumentEmitter {
                     IsCompileTime(node: absence.Arguments[0].Value)):
                     return ElementSyntax(operand: operand, value: DocumentLowering.EvaluateAbsence(read: ToCompileTime(node: absence.Arguments[0].Value, operand: operand), scope: scope));
                 case Syntax.Binary binary: {
-                        var left = Fold(node: binary.Left, operand: operand);
-                        var right = Fold(node: binary.Right, operand: operand);
+                        var (left, right) = Comparands(left: Fold(node: binary.Left, operand: operand), leftOperand: operand, operation: binary.Operator, right: Fold(node: binary.Right, operand: operand), rightOperand: operand);
 
                         if (ResidualFold.FoldBinary(left: left, operation: binary.Operator, right: right) is { } result) { return result; }
                         return ((ReferenceEquals(objA: left, objB: binary.Left) && ReferenceEquals(objA: right, objB: binary.Right)) ? binary : binary with { Left = left, Right = right });
@@ -335,6 +338,37 @@ public static partial class WorldDocumentEmitter {
                 default:
                     return node;
             }
+        }
+        // A comparison's two folded sides, each from the operand that wrote it. Compared with a text literal by `==` or
+        // `!=`, a compile-time value holding text stands as that text (TextComparand): the literal makes the comparison
+        // one of text, as a Text row makes an assignment one (CompileTimeText), so ResidualFold folds it. Everywhere else
+        // such a value names the row its text spells, as WriteName writes it.
+        internal (Syntax.SyntaxNode Left, Syntax.SyntaxNode Right) Comparands(Syntax.SyntaxNode left, OperandExpressionNode leftOperand, string operation, Syntax.SyntaxNode right, OperandExpressionNode rightOperand) {
+            if (operation is not ("==" or "!=")) {
+                return (left, right);
+            }
+            if ((Syntax.Ungrouped(node: right) is Syntax.SourceString) && (TextComparand(node: left, operand: leftOperand) is { } leftText)) {
+                return (leftText, right);
+            }
+            if ((Syntax.Ungrouped(node: left) is Syntax.SourceString) && (TextComparand(node: right, operand: rightOperand) is { } rightText)) {
+                return (left, rightText);
+            }
+            return (left, right);
+        }
+        // The text a compile-time value holds, as a text literal: a bare name the compiler binds (a let, a template
+        // parameter, a loop variable) or a read through a compile-time record or list. Null for anything else, a number
+        // held as text, a computed name (an atom, which P4a keeps a name) and a read through a binding holding a name
+        // (a row's member) included.
+        private Syntax.SourceString? TextComparand(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+            var value = Syntax.Ungrouped(node: node) switch {
+                Syntax.SourceName { Quoted: false, Name: not ("true" or "false" or "null") } name when (!IsUnbindable(name: name) && TryReadCompileTimeName(bound: out var bound, name: name.Name, scope: scope)) => bound,
+                Syntax.SourceAccess or Syntax.SourceIndex when (HasBoundRoot(node: node) && (RuntimeIndex(node: node, operand: operand) is null)) =>
+                    DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope),
+                _ => null,
+            };
+
+            return (((value is JsonValue scalar) && !DocumentLowering.IsRefusedRead(value: value) && scalar.TryGetValue<string>(value: out var text) &&
+                !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) ? new Syntax.SourceString(Value: text) : null);
         }
         // The index along a read's chain whose list the compiler knows and whose key the rule reads as it runs, with that
         // list; null when the read has none.
@@ -512,8 +546,11 @@ public static partial class WorldDocumentEmitter {
             if (name.Quoted) {
                 return form == DocumentValueForm.Expression && !Syntax.IsBareName(name.Name) ? LocalRead(name) : name;
             }
+            // A rule local read as a value or as a key is the local's read either way, so `key: card` and `[card]`
+            // over a local `card` both name the `$local:` key, as a computed key over it does (ComputedKey). Only
+            // a name position reads the bare name, which names a row and never a local.
             if (IsRuntimeName(name: name.Name) || name.Name.StartsWith('$')) {
-                return form == DocumentValueForm.Expression ? LocalRead(name) : name;
+                return form == DocumentValueForm.Name ? name : LocalRead(name);
             }
             if (form != DocumentValueForm.Name && BoundLocalArgument(name: name.Name, scope: scope) is { } argument) {
                 return Grouped(argument);

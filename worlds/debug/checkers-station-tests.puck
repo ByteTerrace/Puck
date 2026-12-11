@@ -10,7 +10,7 @@ documentId: "checkers-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 6)
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["checkers"]))
 
 // The station stands each man on its square, and no crown while no man is a king.
 test "the men stand on their squares" {

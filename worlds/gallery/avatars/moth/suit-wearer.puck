@@ -1,0 +1,62 @@
+// The Moth as a power suit's wearer (../../../standard/equipment/power-suit/chassis.puck's header lists a wearer's
+// members): her head as the suit's hood carries it, her blink, and the surfaces of her skin, hair and eyes on the suit's
+// palette. A library: the gallery's suits (suits.puck) wear her through `mothSuitWearer`, and so may another world's
+// avatar, which passes the row its look switch reads, the kinds its worn screen lists and the moves its rig plays.
+import "../../../standard/styles"
+import "../../../standard/equipment/power-suit/chassis" { suitStyles }
+import "head"
+
+// Where her face stands in a power suit, and its scale: the head's pivot lands at `mothSuitHeadAt`, scaled by
+// `mothSuitHeadScale` (head.puck's `mothHead`; her pilot's own scale is body.puck's `pilotHeadScale`).
+let mothSuitHeadScale = 0.74
+let mothSuitHeadAt = [0, 1.715, -0.172]
+
+// Her head, as the power suit's hood carries it: the hood's bone and the palette slots its wearer's roles stand at.
+template mothSuitHead(parentName, slots) {
+  mothHead(
+    mothSuitHeadScale,
+    mothSuitHeadAt,
+    parentName,
+    slots.skin,
+    slots.lip,
+    slots.eyeWhite,
+    slots.iris,
+    slots.pupil,
+    slots.catchlight,
+    slots.hair
+  )
+}
+
+// Her skin: a warm brown with a softer cel look than the plates', and her mouth and lash lines painted on it.
+function mothSuitSkin(styles) = {
+  color: "#A45E37"
+  styleSelect: styles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
+  roughness: 0.62
+  specular: 0.04
+  emissive: 0
+  coat: 0
+  wrap: 0.22
+  fill: "#663621"
+  paints: mothSkinPaints(mothSuitHeadScale)
+}
+
+// The wearer a power suit takes: her head, her blink and the surfaces of her skin, hair and eyes, shaded plain or with
+// the cel look by the row `styleState` names (`"state.<row>"`), with the kinds its worn screen lists (`screenKinds`) and
+// the moves its rig plays (`moves`: `mantleSeconds`, `turnSeconds`, `footLift`).
+function mothSuitWearer(styleState, screenKinds, moves) = let styles = suitStyles(styleState) in
+{
+  head: mothSuitHead
+  frames [mothBlinkFrame(mothSuitHeadAt, mothSuitHeadScale)]
+  styleState: styleState
+  screenKinds: screenKinds
+  moves: moves
+  palette {
+    skin: mothSuitSkin(styles)
+    hair: mothHairSurface with { styleSelect: styles }
+    eyeWhite: mothEyeWhiteSurface with { paints: mothLidPaints(mothSuitHeadScale) }
+    lip { color: "#754137", styleSelect: styles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
+    iris { color: "#89481D", styleSelect: styles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
+    pupil { color: "#110D13", styleSelect: styles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
+    catchlight { color: "#FFF8EF", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
+  }
+}

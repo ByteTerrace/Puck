@@ -30,6 +30,25 @@ framing shown while `<name>Shown` is 1: `<command>` plays it from the start and
 `<command>.stop` hands the view back, and a route plays it with the same lines.
 Its lab is [`../debug/labs/cinematic.puck`](../debug/labs/cinematic.puck).
 
+[side-on.puck](side-on.puck) is the seat of a game seen from the side, a
+platformer or a side-scrolling exploration game. A world seats its player
+through the player module with the chase camera left out
+(`player(avatar: …, chase: false)`) and expands `sideOnCamera(…)`, a fixed view
+square onto the lane that frames a focus the rules keep a little ahead of the
+body and inside the world's bounds, with `sideOnInputs()` (the `up` and `down`
+channels) and `sideOnControls()` (a binding page that runs the body along the
+lane and binds nothing across it). The camera is a perspective one, so scenery
+standing behind and in front of the lane moves against it as the view travels.
+The moves are player actions ([player/actions.puck](player/actions.puck)):
+`jumpAction`'s `buffer`, `coyote`, `wall` (`wallJump`) and `drop`
+(`dropThrough`), `wallSlideAction` and `glideAction`; a form's own fall arc and
+feel are `playerForm`'s `gravity`, `sink` and `motion`, and a form whose
+`motion` carries `plane: sideOnPlane()` moves only in the lane's plane, whatever
+pushes it. A platform a body
+jumps up through is a placement whose solid is met from above
+(`solid { from [0, 1, 0] }`). Its lab is
+[`../debug/labs/platforming.puck`](../debug/labs/platforming.puck).
+
 [machines.puck](machines.puck) writes a hosted machine's row for each engine Puck
 ships (`brickMachine`, `advancedBrickMachine`, `deckMachine`), each engine's
 picture (`brickVideo`, `advancedBrickVideo`, `deckVideo`, and `videoAspect`), and
@@ -72,6 +91,16 @@ that chooses where a body stands by where it fell lays the depths alone with
 sector. The physics lab (`../debug/labs/physics.puck`) recovers its pieces
 with it.
 
+[combat/](combat/) holds the rules of a match of a few fighters on one screen, as data a world imports and gives its
+values to. [combat/match.puck](combat/match.puck) is health, the wounds a strike deals (read from the tick's strike
+meetings, `forEach: strikes()`), hitstop (the struck body's own clock), knock-outs, and rounds that end with one fighter
+standing, score, and reset every fighter to its spawn. [combat/gems.puck](combat/gems.puck) is stones on pads, taken by the
+first fighter in a reach, knocked back by a hit, and spent three at a time to change a fighter into a powered form for a
+while, through the player's `suit` register. [combat/props.puck](combat/props.puck) is a weapon that spawns from a holodeck
+pool and arms the fighter that takes it, and a rigid prop a strike throws. They read each other's rows by name
+(`downOn`, `combatPhase`, `combatEpoch`, `combatBonus`), so a world takes the match first. The Lanternfray world
+(`../lanternfray/`) composes them; its tests (`../lanternfray/lanternfray-tests.puck`) read each rule.
+
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
 it admits, the partner's grant it follows, and whether the agreement stands),
@@ -111,8 +140,16 @@ swaps the active companion.
 its palette slots, and the screen brings its geometry, cover, glass, the arm's raise and the camera's focus.
 [companion-roster.puck](companion-roster.puck) is the companions a character keeps, one active at a time:
 `companionRoster(kinds, granted)` keeps them on body registers saved as the character's facts and records, and dresses a
-companion (`companion(roster: true)`) as the active kind. The debug world set's Moth wears all three
-(`../gallery/avatars/moth/moth.puck`), and its lab is `../debug/labs/menu.puck`.
+companion (`companion(roster: true)`) as the active kind.
+[companions/](companions/kinds.puck) holds the standard's companions, Mintstitch and Tangerine: `companionKinds` is the
+roster's list of them and `companionKindCreations()` writes their creations. A world offers them by passing the kinds to
+its player (`player(companions:, granted:)` in [player/player.puck](player/player.puck)), which then authors the menu
+and the roster whatever avatar it wears; the debug world set's player does (`../gallery/player.puck`), and the menu's
+lab is `../debug/labs/menu.puck`.
+[companion-expression.puck](companion-expression.puck) is how a roster companion shows its mood: the registers its body
+keeps the mood in, the rules that choose it from its owner's cues and its own senses, the drivers and curves a
+creation's rig poses by it, the lanes and shade functions its materials light by it, and the two lights it carries.
+Its lab is `../debug/labs/companion.puck`.
 
 [lockon.puck](lockon.puck) is lock-on targeting: `lockOn(targets)` declares what
 can be targeted (the `lockable` row), the lock and cycle keys, the rules that pick
@@ -275,6 +312,21 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 The Moth is the gallery's avatar ([`../gallery/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with three
 power suits worn from the equipment kit below; the plain walker (`walker.puck`) is a one-form avatar on the same module.
 
+## Fighting
+
+[`fighting/`](fighting/fighting.puck) is the fighting kit: a fighter is a player form whose action list adds the kit's
+moves ([`fighting/moves.puck`](fighting/moves.puck)'s `fighterForm`, a library): a light strike, a heavy strike that
+swings round the body, an evade, a grab, a throw and a guard, each on its own channel, each strike the engine's
+(`strike`), its windup on a `tell` timer the avatar's rig and look animate. The document
+[`fighting/fighting.puck`](fighting/fighting.puck) declares the channels, the fighter's registers and the tuning, and
+holds what a meeting does as rules a world overrides by name: a hit's damage, push and hitstop (through each body's
+own clock, `bodies.localTimeRate: fightTime`), an evade's window, a guard graded by its press's time against the
+contact (`fired(…)` against `strike(each, …)`: a parry inside `fightParryTicks`, a block outside it), a grab that
+picks up the fighter it meets (`carryBody`) and a throw that releases and launches it in one operation
+(`releaseCarried`). [`contexts/fighting.puck`](contexts/fighting.puck)'s `fightingControls()` binds the moves to the
+keyboard beside the on-foot page. The fighting-kit lab proves it
+([`../debug/labs/fighting-kit.puck`](../debug/labs/fighting-kit.puck)).
+
 ## Equipment
 
 [`equipment/`](equipment/README.md) is the kit a creation is dressed from: the equipment slots (`slots.puck`) and the
@@ -284,7 +336,10 @@ suits from. It imports nothing from a world.
 ## Games
 
 Each game in [`games/`](games/) is a folder of module libraries a world composes as it needs, each usable without the
-others. Chess ([`games/chess/`](games/chess/)) is four:
+others. A game has one name, taken from the words of its title: kebab-case for its folder and files, its catalog id,
+its rules and its console verbs (`tic-tac-toe`, `crazy-eights.play`), and camelCase for its rows, templates and
+functions (`ticTacToeTable`, `crazyEightsGame`). A computer player is a game's computer everywhere
+(`<game>Computer`), and a game's console commands are `<game>Commands`. Chess ([`games/chess/`](games/chess/)) is four:
 
 | Library | What it hands a world |
 |---|---|
@@ -297,36 +352,56 @@ A world that only plays imports `rules` and judges a drawn board (`chessJudge(di
 pieces imports `pieces`; one that stands its own pieces under the rules imports both. Each library's header shows the
 templates it expands and the order its rules run in.
 
-The card games ([`games/cards/`](games/cards/)) share one deck:
+The card games ([`games/cards/`](games/cards/)) share one deck, one table library and one station layer, each game
+a file of its rules (`<game>.puck`) and one of its station (`<game>-station.puck`):
 
 | Library | What it hands a world |
 |---|---|
 | [`deck.puck`](games/cards/deck.puck) | The deck every card game shares: `Suit`, each card's rank, suit and suit filters (`cardDeckState`, once a world), `cardKey`, the patterns games match runs with (`cardPatterns`, once a world), and a deck a table for a game that hides cards (`cardTableDecks`). |
+| [`table.puck`](games/cards/table.puck) | What every card game's tables share, named by a game's `{ rows, rules }` record: the tables and their shared fields (`cardTableState`), each table's deck and its stock (public, sealed, or sealed beside a count every reader sees), each seat's player, score, hand and sealed inbox; the new deal and new match (`cardTableAsk`), gathering, shuffling and dealing (`cardTableGather`, `cardTableShuffle`, `cardTableDeal`), the pace clock, hand sorting, stale-request refusals and the computer's play (`cardSeatComputer`). A game adds its own effects to a shared rule through hooks, rule templates passed by name. |
 | [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant, the faces by card number (`cardFaces`) and a deal's variants showing them (`cardFaceVariants`). No game needs it. |
-| [`station-deck.puck`](games/cards/station-deck.puck) | A game station's deck: 52 card bodies standing while the station shows a card game, which that game poses, with the faces, the back, two outlines and the `cardSlab` kit. Patience and Crazy Eights share it. |
-| [`klondike.puck`](games/cards/klondike.puck) | Klondike over the deck: its tables (`klondikeTable`, each playing while 1), each table's mailbox and piles, and its rules. |
-| [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the deck, shaped as Klondike is (`freecellTable`). |
-| [`solitaire.puck`](games/cards/solitaire.puck) | Both games on one set of tables, each table showing one (`solitaireTable`), with the console's commands. |
-| [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the station's deck posed into it, and the near chair's play. It brings the collection. |
-| [`crazy-eights.puck`](games/cards/crazy-eights.puck) | Crazy Eights over the deck: its tables (`crazyEightsTable`), each seat's hidden hand read by whoever sits there (`crazyEightsSeat<s>Of`) and kept in suit and rank order, each seat's sealed inbox, eights naming a suit, the rules (`crazyEightsGame`), and the computer's play (`crazyEightsComputer`, optional). |
-| [`crazy-eights-station.puck`](games/cards/crazy-eights-station.puck) | Crazy Eights on the game station: SOUTH and NORTH at the chairs, the computer at WEST and EAST, each hand lying flat in a rack dealt face up to its holder and as backs to everyone else, the discard pile the station's deck, the chairs' play, the status and score lines. |
-| [`hearts.puck`](games/cards/hearts.puck) | Hearts for four seats over the deck: its tables (`heartsTable`), each seat's hidden hand read by whoever sits there (`heartsSeat<s>Of`), each seat's sealed inbox, the rules (`heartsGame`), and the computer's play at the seats it plays (`heartsComputer`, optional). |
+| [`card-station.puck`](games/cards/card-station.puck) | What every card game's station shares: the station's deck, 52 card bodies a game poses while the station shows it; a game's table following the station and its first deal (`cardStationTable`); each chair playing the seat at its side, the computer every empty one (`cardStationChairs`); racks, a seat's cards in a row along its edge dealt face up to the seat's player and as backs to everyone else, the cursor's card raised (`cardRack*`, `cardStationHands`); the cursor, pointer, keys and pick (`cardStationPlay`); and the status and score lines. |
+| [`klondike.puck`](games/cards/klondike.puck) | Klondike over the card tables: one seat, its piles, its draw count and its rules, played through the seat's inbox (`klondikeAct1Of`). |
+| [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the card tables, shaped as Klondike is (`freecellTable`, `freecellAct1Of`). |
+| [`solitaire-station.puck`](games/cards/solitaire-station.puck) | What every solitaire game's station shares, driven by the game's layout data: the piles on the glass, the station's deck posed into them, the cursor, the pointer and keys, lifting and playing a run, and the status line. A third solitaire game is its layout and its rules alone. |
+| [`klondike-station.puck`](games/cards/klondike-station.puck) | Klondike on the game station: its layout, its emblem and its console commands (`klondike.deal`, `klondike.draw`, `klondike.move`). |
+| [`freecell-station.puck`](games/cards/freecell-station.puck) | FreeCell on the game station: its layout, its emblem and its console commands (`freecell.deal`, `freecell.move`). |
+| [`spider.puck`](games/cards/spider.puck) | Spider over the card tables, on two decks of 104 cards with one, two or four suits (`spiderState(suits:)`, four by default): runs of one suit moved down the ten columns, the stock dealing a card to each column but never onto an empty one, a finished king-to-ace run leaving, and the win at eight. |
+| [`spider-station.puck`](games/cards/spider-station.puck) | Spider on the game station: its layout of ten fanned columns, the stock and the eight finished runs, its own 104 card bodies, its emblem and console commands, at as many stations at once as the world's body capacity admits (`gameStationSpiderTables`). |
+| [`poker.puck`](games/cards/poker.puck) | No-limit Texas hold'em for two to four seats over the card tables: blinds and the button, the four betting rounds with full raises reopening, all-ins with side pots, the showdown by the best five of seven (`pokerStrengthOf`), and the computer's betting from its own cards and the public ones (optional). |
+| [`poker-station.puck`](games/cards/poker-station.puck) | Poker on the game station over the card station: every chair playing its seat and the computer the empty ones, the hole cards in each seat's rack read by its player alone and shown at the showdown, the board's cards, six buttons a seat (fold, check or call, three raises, all-in), the status and score lines. |
+| [`crazy-eights.puck`](games/cards/crazy-eights.puck) | Crazy Eights over the card tables: each seat's hidden hand read by whoever sits there and kept in suit and rank order, the stock counted by every reader, eights naming a suit, the rules (`crazyEightsGame`), and the computer's play (`crazyEightsComputer`, optional). |
+| [`crazy-eights-station.puck`](games/cards/crazy-eights-station.puck) | Crazy Eights on the game station over the card station: every chair playing its seat and the computer the empty ones, each hand in its rack, the hands shown in a rack every reader reads once counted, the discard pile the station's deck, the stock and its cursor, the status and score lines. |
+| [`hearts.puck`](games/cards/hearts.puck) | Hearts for four seats over the card tables: each seat's hidden hand and the cards it picks to pass, the trick and the tricks taken, the rules (`heartsGame`), and the computer's play at the seats it plays (`heartsComputer`, optional). |
+| [`hearts-station.puck`](games/cards/hearts-station.puck) | Hearts on the game station over the card station: every chair playing its seat and the computer the empty ones, each hand in its rack, the picked cards in a pass rack of their own, the trick face up in front of the seat that played each card, each seat's tricks taken stacked face down at its corner, the status and score lines. |
 
 A world playing one game imports that game alone and expands the deck's state and patterns beside the game's
-([`../debug/patience-alone-tests.puck`](../debug/patience-alone-tests.puck) plays both patience games that way, each on
-tables of its own, and [`../debug/hearts-tests.puck`](../debug/hearts-tests.puck) plays Hearts); one showing cards with
-no game imports `faces`; the game station's patience imports `station`. A new card game builds on `deck.puck` as these
-do: its own tables row, its own requests, and the deck's rows and patterns. A game that hides cards gives each table
-its own deck (`cardTableDecks`), as Hearts does, since a card is hidden wherever any pile holding it is hidden, and
-proves what each reader learns with a disclosure fixture
-([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck)).
+([`../debug/solitaire-rules-tests.puck`](../debug/solitaire-rules-tests.puck) plays both solitaire games that way, each
+on tables of its own, and [`../debug/hearts-tests.puck`](../debug/hearts-tests.puck) plays Hearts); one showing cards
+with no game imports `faces`; a game station's Klondike imports `klondike-station`. A new card game builds on
+`table.puck` as these do: the shared tables, seats, requests and deal, with only its rules of play its own, and its
+station on `card-station.puck`. A game that hides cards gives each table its own deck (`cardTableDecks`), as Hearts and
+Crazy Eights do, since a card is hidden wherever any pile holding it is hidden (a game that hides none shares
+`cardDeck`, as the solitaires do), and proves what each reader learns with a disclosure fixture
+([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck),
+[`../debug/crazy-eights-disclosure.puck`](../debug/crazy-eights-disclosure.puck) at a station).
 
-Tic-tac-toe ([`games/tictactoe/`](games/tictactoe/)) is two:
+A card table also stands as a world of its own, with no place and no bodies, which a browser tab or a hosted
+authority runs so the website, a phone and the engine play one game alike
+([`games/table-world.puck`](games/table-world.puck)): `crazyEightsTableWorld` expands one Crazy Eights table, the
+grants each seated principal needs over its own inbox and the deal and match requests (`table.puck`'s
+`cardTableGrants`), and the game's phone presentation
+([`games/cards/crazy-eights-phone.puck`](games/cards/crazy-eights-phone.puck)'s `crazyEightsPhone`), an interface
+surface laid out portrait for the Pixel line that reads the table as its seat may and acts through the seat's inbox. The
+website's table ([`../official/tables/crazy-eights.puck`](../official/tables/crazy-eights.puck)) and the card table lab
+([`../debug/labs/card-table.puck`](../debug/labs/card-table.puck)) both expand it.
+
+Tic-tac-toe ([`games/tic-tac-toe/`](games/tic-tac-toe/)) is two:
 
 | Library | What it hands a world |
 |---|---|
-| [`rules.puck`](games/tictactoe/rules.puck) | N in a row over a box of cells: the classic board of three a side, or a cube of four a side on four layers, every line of the box listed when the world compiles, each table's mailbox, the win and draw, and the computer's play (`tictactoeComputer`, optional). |
-| [`station.puck`](games/tictactoe/station.puck) | Tic-tac-toe on the game station: the classic board on the glass, X at the near chair and O at the far, the computer at an empty chair's mark, the score lines. |
+| [`rules.puck`](games/tic-tac-toe/rules.puck) | N in a row over a box of cells: the classic board of three a side, or a cube of four a side on four layers, every line of the box listed when the world compiles, each table's mailbox, the win and draw, and the computer's play (`ticTacToeComputer`, optional). |
+| [`station.puck`](games/tic-tac-toe/station.puck) | Tic-tac-toe on the game station: the classic board on the glass, X at the near chair and O at the far, the computer at an empty chair's mark, the score lines. |
 
 Checkers ([`games/checkers/`](games/checkers/)) is two:
 
@@ -334,6 +409,35 @@ Checkers ([`games/checkers/`](games/checkers/)) is two:
 |---|---|
 | [`rules.puck`](games/checkers/rules.puck) | English draughts on an 8x8 board: both views of the board kept together, each table's mailbox, steps and jumps with captures compulsory and a jumping piece jumping on, crowning, the loss with no move left and the quiet draw, and the computer's play (`checkersComputer`, optional), which weighs one direction a tick. |
 | [`station.puck`](games/checkers/station.puck) | Checkers on the game station: the board on the glass, the men as a holodeck pool posed by the rules with a crown for each king, cream at the near chair and red at the far, the computer at an empty chair's side, the rings and score lines. |
+
+Go ([`games/go/`](games/go/)) is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/go/rules.puck) | Go on a board of any size (19 by default): each table's board a member of a family over its own four-neighbour grid, the mailbox with pass and resign, captures and the no-suicide rule judged by board queries, exact simple ko, the Tromp-Taylor area count with komi, and the computer's play (`goComputer`, optional), which weighs a row of points a tick. |
+| [`station.puck`](games/go/station.puck) | Go on the game station: the full nineteen-line board on the glass in blocks of paints, Black at the near chair and White at the far, the computer at an empty chair's side, the last stone and each chair's cursor tinted, the count's areas shaded, the cancel button passing, the score lines. |
+
+Sternhalma, Chinese checkers ([`games/sternhalma/`](games/sternhalma/)), is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/sternhalma/rules.puck) | Sternhalma on the 121-hole star for two, three, four or six sides: each table's star a graph of its own, the mailbox judging a step or a chain of hops (one `boardHops` field from the moving marble), a marble kept inside its target point once there, the win and the move limit's draw, and the computer's play (`sternhalmaComputer`, optional), which weighs each marble's reach, a span of holes a tick, toward the deepest target hole its side has yet to fill. |
+| [`station.puck`](games/sternhalma/station.puck) | Sternhalma on the game station: the star on the glass, the marbles a holodeck pool posed by the rules, a place's side in its own colour at each of the four places, two sides or four by who sits down before the first move, the computer at every empty chair's side, the selected marble's reach and the last move lit, the score lines. |
+
+Backgammon ([`games/backgammon/`](games/backgammon/)) is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/backgammon/rules.puck) | Backgammon for any number of tables: each table's board a member of a family, its dice a seeded draw site of its own, the mailbox judging each step (hitting, the bar, bearing off, and the use-both and higher-die rules read in closed form from a survey of the board), the doubling cube, gammons and backgammons, where each checker stands for a presentation, and the computer's play (`backgammonComputer`, optional), which weighs each step by hand and doubles and takes by the pip count. |
+| [`station.puck`](games/backgammon/station.puck) | Backgammon on the game station: the board on the glass, the checkers, the dice's faces and the cube a holodeck pool posed by the rules, White at the near chair and Black at the far, the computer at an empty chair's side, the selected checker's landings and the last turn lit, the pip counts and the score lines. |
+
+Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
+
+| Library | What it hands a world |
+|---|---|
+| [`puzzles.puck`](games/sudoku/puzzles.puck) | The standard puzzles: twelve a level, easy, medium and hard, each with its one answer. |
+| [`rules.puck`](games/sudoku/rules.puck) | Sudoku over a grid of 81 cells: each table's mailbox, a deal laying a puzzle under a seeded scramble, digits and pencil marks written and clashes marked, and the solve. |
+| [`station.puck`](games/sudoku/station.puck) | Sudoku on the game station: the board and a pad of buttons drawn on a board creation the station wears while it shows Sudoku, played from either chair. |
 
 ## The documents
 
@@ -487,8 +591,9 @@ over `architecture.puck`'s `faceFill` and `faceText`, which the gallery's consol
 of a world plays one set of rules (`gameStationRules`, each rule sweeping the stations), and its state is a cell
 under its place in the world's list or its member of a family of rows; the board area's panels are cut into bands every
 game's paints share (`gameStationBoardPanels`). A game draws itself on a station from its own state:
-`games/chess/station.puck`, `games/cards/station.puck`, `games/cards/crazy-eights-station.puck`,
-`games/sudoku/station.puck`, `games/tictactoe/station.puck` and `games/checkers/station.puck`, each also handing over
+`games/chess/station.puck`, `games/cards/klondike-station.puck`, `games/cards/freecell-station.puck`,
+`games/cards/crazy-eights-station.puck`, `games/cards/hearts-station.puck`, `games/sudoku/station.puck`,
+`games/tic-tac-toe/station.puck` and `games/checkers/station.puck`, each also handing over
 its game's emblem with its prototypes. `holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,

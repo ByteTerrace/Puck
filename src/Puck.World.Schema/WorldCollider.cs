@@ -17,22 +17,31 @@ namespace Puck.World;
 /// nonzero meets none of the row's colliders, and every other body meets them all. The authority decides it from the
 /// moving body's own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a
 /// puzzle's reward) is the predicate. <see langword="null"/> or empty: every body meets the row.</param>
+/// <param name="From">The side the row is met from, a direction in the row's own frame, of any length: a body meets
+/// the row's colliders only while it stands clear of them on that side, its lowest point along the direction no lower
+/// than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names
+/// <c>[0, 1, 0]</c>; a gate a body walks through one way names the way it may not go back. The authority decides it
+/// from the moving body's pose at the start of each of its steps. <see langword="null"/>: the row is met from every
+/// side.</param>
 /// <remarks>A creation's live <c>sizeBy</c> uniformly scales its complete contact shape, including this margin.
-/// Numerical query padding and the world's body-contact skin remain in world units. A row with passes is kept by row
-/// in the contact providers' live set (<see cref="WorldPlacementStamp.CollidesLive"/>), which is what lets one body's
-/// sweep leave it out; rigid bodies, navigation and the presentation query field do not read passes (the presentation
-/// field leaves a passable row out, so a camera never stops in front of a body that crossed it).</remarks>
+/// Numerical query padding and the world's body-contact skin remain in world units. A row some body may pass is kept
+/// by row in the contact providers' live set (<see cref="WorldPlacementStamp.CollidesLive"/>), which is what lets one
+/// body's sweep leave it out; rigid bodies, navigation and the presentation query field read neither passes nor a
+/// side (the presentation field leaves a passable row out, so a camera never stops in front of a body that crossed
+/// it).</remarks>
 public sealed record WorldSolid(
     [property: DocumentUnit("m")] float Margin = 0f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), DocumentText("a per-body slot name")] IReadOnlyList<string>? Passes = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), DocumentText("a per-body slot name")] IReadOnlyList<string>? Passes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? From = null
 ) {
     /// <summary>The most distinct pass registers one document's solid rows may name together: contact holds a body's
     /// passes as one bit each of a 64-bit mask.</summary>
     public const int MaxPassRegisters = 64;
 
-    /// <summary>Gets whether some body may pass the row: it names at least one pass register.</summary>
+    /// <summary>Gets whether some body may pass the row: it names at least one pass register, or a side it is met
+    /// from.</summary>
     [JsonIgnore]
-    public bool Gated => (Passes is { Count: > 0 });
+    public bool Gated => ((Passes is { Count: > 0 }) || (From is not null));
 }
 /// <summary>A kit's closed body-volume vocabulary. A kit with no collider is not solved against the contact field.</summary>
 [JsonDerivedType(typeof(WorldCollider.Sphere), typeDiscriminator: "sphere")]
@@ -250,6 +259,17 @@ public readonly struct FixedWorldCollider : IEquatable<FixedWorldCollider> {
     /// vertical cylinder about its foot that holds every volume and the height of their top above the foot, derived once
     /// when the collider is compiled; both zero for a default collider.</summary>
     public (FixedQ4816 Radius, FixedQ4816 Top) Girth => (m_compiled?.Girth ?? default);
+
+    /// <summary>Returns the girth cylinder at a live scale as presentation floats: how high its midpoint stands above the
+    /// foot and its radius. Presentation only; nothing here feeds simulation.</summary>
+    /// <param name="scale">The body's live scale; a scale that is not a positive finite number reads as one.</param>
+    /// <returns>The midpoint's height above the foot and the radius, both in metres.</returns>
+    public (float Lift, float Radius) Cylinder(float scale) {
+        var (radius, top) = Girth;
+        var factor = ((float.IsFinite(f: scale) && (scale > 0f)) ? scale : 1f);
+
+        return ((((float)top) * 0.5f * factor), (((float)radius) * factor));
+    }
 
     /// <summary>Compiles every kit's collider, one entry a kit row.</summary>
     /// <param name="kits">The kit rows.</param>

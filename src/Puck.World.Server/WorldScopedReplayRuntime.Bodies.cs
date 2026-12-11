@@ -42,6 +42,11 @@ public sealed partial class WorldScopedReplayRuntime {
                 case WorldBodyStateEffect state:
                     CollectBodyWrite(key: state.Key, keyFrom: state.KeyFrom, into: into, players: players);
                     break;
+                case WorldCarryEffect or WorldReleaseEffect:
+                    // A carry moves a body the firing names through another: its target is read live, so no scope's
+                    // bodies stand apart from it.
+                    into.Add(item: -1);
+                    break;
                 case WorldIdentityFactEffect identity:
                     CollectBodyWrite(key: identity.Key, keyFrom: identity.KeyFrom, into: into, players: players);
                     break;

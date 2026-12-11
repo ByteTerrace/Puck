@@ -1,0 +1,169 @@
+// The side-on seat, a library: a seat whose body is seen from the side and moves along one lane, as a platformer or a
+// side-scrolling exploration game plays. It hands its importers templates and functions and emits no document.
+//
+// A world seats its player through the player module with the chase camera left out, and expands the side-on camera
+// and inputs in its place:
+//
+//   import "../standard/player/player"
+//   import "../standard/side-on"
+//   player(avatar: myAvatar, chase: false)
+//   sideOnInputs()
+//   sideOnCamera(distance: 14, bounds: { x0: 0, x1: 120, y0: 0, y1: 40 })
+//   bindingOverlays [sideOnControls()]
+//
+// The lane runs along world X with Y up, and the camera stands on +Z looking down -Z, so +X is the picture's right. The
+// move pair is camera-framed (../inputs.puck), so the controls bind only `strafe`: a push right runs the body along +X,
+// and nothing drives it across the lane. A world's own platforming (a form's jump, wall slide and glide) is its
+// avatar's action list (player/actions.puck).
+//
+// Nothing drives a body across the lane, and `sideOnPlane` makes it so that nothing can carry it there either: a form
+// whose `motion` holds it (`motion: { plane: sideOnPlane() }`) moves only in the lane's plane, whatever pushes it.
+//
+// The camera is a perspective one, so scenery at other depths than the lane's moves against it as the camera travels:
+// what stands `d` metres behind the lane crosses the picture at `distance / (distance + d)` of the lane's pace, and
+// what stands in front of it faster. A wider `fieldOfView` from nearer strengthens that; a narrow one from far flattens
+// it.
+
+import "player-rows"
+
+// The lane's plane as a form's motion plane: every point whose depth is `plane`, the world Z the lane stands at (the
+// camera's `plane`).
+function sideOnPlane(plane = 0) = { normal [0, 0, 1], offset: plane }
+
+// The channels a side-on seat adds to the standard's (../inputs.puck): `up` and `down`, held, which a world's rules
+// and actions read beside `jump` and `interact` (a look up, a drop through a platform, a door).
+template sideOnInputs() {
+  channels [
+    { composition: true, name: "up", shape: Binary }
+    { composition: true, name: "down", shape: Binary }
+  ]
+}
+
+// The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a
+// focus the rules keep for each player.
+//
+// The focus stands `height` metres above the body's feet and leads it by `lead` metres the way it was last pushed, the
+// lead swinging round at `leadSpeed` metres a second when the push reverses, so the picture opens ahead of a run
+// without snapping. `bounds` ({ x0, x1, y0, y1 }, metres in the lane) keeps the focus inside a rectangle, so the
+// picture stops at the edge of the place instead of showing what lies past it; null leaves it free. The focus eases
+// between ticks on its own response rows: `frequency` and `damping` along the lane, `rise` and `riseDamping` up and
+// down, which a softer value lets a jump play out inside the picture. The eye stands `distance` metres in front of
+// the lane `plane` (the lane's world Z), looking square onto it with a `fieldOfView` radians tall. `rateHz` is the
+// world's `simulation.rateHz`, which the lead's swing is stepped by.
+template sideOnCamera(
+  rig = "side-on-camera",
+  distance = 14,
+  height = 1.6,
+  fieldOfView = 0.8,
+  lead = 2.4,
+  leadSpeed = 6,
+  bounds = null,
+  plane = 0,
+  frequency = 5,
+  damping = 1,
+  rise = 2.6,
+  riseDamping = 1,
+  rateHz = 60
+) {
+  dynamics [
+    { name: $"{rig}-along", f: frequency, r: 0, zeta: damping }
+    { name: $"{rig}-rise", f: rise, r: 0, zeta: riseDamping }
+  ]
+
+  playerRow(name: "sideOnLead", kind: "Fixed")
+  playerRow(name: "sideOnFocusX", kind: "Fixed", ease: $"{rig}-along")
+  playerRow(name: "sideOnFocusY", kind: "Fixed", ease: $"{rig}-rise")
+
+  // The lead follows the push, a step a tick; with no push it stays where it is, so a body that stops keeps the picture
+  // it ran into.
+  rule $"{rig}-lead" {
+    forEach: $players
+    local push = channel(each, strafe)
+    local held = sideOnLead[$each] ?? 0
+    local wanted = (push > 0.3) ? lead : ((push < -0.3) ? (0 - lead) : held)
+    local next = held + clamp(wanted - held, 0 - (leadSpeed / rateHz), leadSpeed / rateHz)
+    when next != held
+    mode: Level
+    sideOnLead[$each] = next
+  }
+
+  // The rectangle the focus is kept in: the world's, or one too wide to meet.
+  let open = 1000000
+  let x0 = (bounds == null) ? (0 - open) : bounds.x0
+  let x1 = (bounds == null) ? open : bounds.x1
+  let y0 = (bounds == null) ? (0 - open) : bounds.y0
+  let y1 = (bounds == null) ? open : bounds.y1
+
+  rule $"{rig}-focus" {
+    forEach: $players
+    local x = clamp(bodyPosition(each, x) + (sideOnLead[$each] ?? 0), x0, x1)
+    local y = clamp(bodyPosition(each, y) + height, y0, y1)
+    when (sideOnFocusX[$each] ?? 0) != x or (sideOnFocusY[$each] ?? 0) != y
+    mode: Level
+    sideOnFocusX[$each] = x
+    sideOnFocusY[$each] = y
+  }
+
+  views {
+    seatRig {
+      name: rig
+      version: "puck.camera.program.v1"
+      operations [
+        anchor(subject: boundPoint(x: "state.sideOnFocusX.$body", y: "state.sideOnFocusY.$body", z: plane))
+        offset(value: [0, 0, distance], worldAxes: true)
+        lookAt(
+          subject: boundPoint(x: "state.sideOnFocusX.$body", y: "state.sideOnFocusY.$body", z: plane),
+          worldAxes: true
+        )
+        fieldOfView(fieldOfViewRadians: fieldOfView)
+      ]
+    }
+  }
+}
+
+// The side-on seat's controls, a binding overlay row: the resting page of the default group. A and D, the d-pad and
+// the left stick run the body along the lane; W and S, the d-pad and the stick hold `up` and `down`; Space or the
+// pad's South jumps; E or the pad's North is the context button. `actions` are the entries a world's own game adds.
+function sideOnControls(actions = []) = {
+  id: "side-on"
+  document {
+    version: "puck.input.bindings.v1"
+    modifiers []
+    chords [
+      {
+        chord []
+        group: "play"
+        page {
+          id: "base"
+          label: "Move"
+          entries: concat(
+            [
+              { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
+              { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
+              { channel: "strafe", id: "run", scale: 1, sources ["gamepad.leftStick.x"] }
+              { channel: "up", id: "up", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
+              { channel: "down", id: "down", scale: 1, sources ["keyboard.s", "gamepad.dpadDown"] }
+              { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
+              // The key that jumps also opens a glide, which answers only to a press in the air (player/actions.puck).
+              {
+                channel: "glide"
+                id: "glide"
+                label: "Glide"
+                scale: 1
+                sources ["keyboard.space", "gamepad.buttonSouth"]
+              }
+              {
+                channel: "interact"
+                id: "interact"
+                label: "Interact"
+                scale: 1
+                sources ["keyboard.e", "gamepad.buttonNorth"]
+              }
+            ],
+            actions
+          )
+        }
+      }
+    ]
+  }
+}

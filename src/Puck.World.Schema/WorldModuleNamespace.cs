@@ -1344,6 +1344,8 @@ public static class WorldModuleNamespace {
         (ChannelName(spelling: WorldRuleFacts.BodyPositionPrefix), static read => read.BodyReferenceThen(rows: null)),
         (ChannelName(spelling: WorldRuleFacts.BodyForwardPrefix), static read => read.BodyReferenceThen(rows: null)),
         (ChannelName(spelling: WorldRuleFacts.KinematicsPrefix), static read => read.BodyReferenceThen(rows: null)),
+        // A channel is the world's input vocabulary, which no module renames.
+        (ChannelName(spelling: WorldRuleFacts.FiredPrefix), static read => read.BodyReferenceThen(rows: null)),
         // A screen index is the document's own, which no module renames.
         (ChannelName(spelling: WorldRuleFacts.EngagedPrefix), static read => read.BodyReferenceThen(rows: null)),
         (ChannelName(spelling: WorldRuleFacts.BodyStatePrefix), static read => read.BodyReferenceThen(rows: null)),

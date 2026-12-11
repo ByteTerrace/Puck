@@ -12,11 +12,11 @@ import "../standard/games/cards/crazy-eights"
 state {
   world {
     cardDeckState()
-    crazyEightsState(count: 2, players: 4, seats: [["seat1", "", "", ""]], pace: 0)
+    crazyEightsState(count: 2, seats: 4, players: [["seat1", "", "", ""]], pace: 0)
   }
 }
-crazyEightsGame(players: 4)
-crazyEightsComputer(players: 4)
+crazyEightsGame(seats: 4)
+crazyEightsComputer(seats: 4)
 
 // The seat asks for hands and acts through its own inbox at the first table, as a player's seat would be granted to:
 // writing cells, and only in those rows.
@@ -41,11 +41,11 @@ test "a deal gives each seat five cards and turns one up" {
     count(crazyEightsHeld1Of0) == 5
     count(crazyEightsHand4Of0) == 5
     count(crazyEightsDiscardOf0) == 1
-    count(crazyEightsSealedOf0) == 31
     count(crazyEightsStockOf0) == 31
+    count(crazyEightsStockShownOf0) == 31
     crazyEightsRank[0] != 8
     crazyEightsStage[1] == 0
-    count(crazyEightsSealedOf1) == 52
+    count(crazyEightsStockOf1) == 52
   }
 }
 
@@ -67,8 +67,8 @@ test "four computers play a hand through" {
     crazyEightsCounted[0] == 1
     crazyEightsWinner[0] > 0
     (count(crazyEightsHeld1Of0) + count(crazyEightsHeld2Of0) + count(crazyEightsHeld3Of0) + count(crazyEightsHeld4Of0)) == 0
-    (count(crazyEightsStockOf0) + count(crazyEightsDiscardOf0) + count(crazyEightsHand1Of0) + count(crazyEightsHand2Of0) + count(crazyEightsHand3Of0) + count(crazyEightsHand4Of0)) == 52
-    count(crazyEightsSealedOf0) == count(crazyEightsStockOf0)
+    (count(crazyEightsStockShownOf0) + count(crazyEightsDiscardOf0) + count(crazyEightsHand1Of0) + count(crazyEightsHand2Of0) + count(crazyEightsHand3Of0) + count(crazyEightsHand4Of0)) == 52
+    count(crazyEightsStockOf0) == count(crazyEightsStockShownOf0)
   }
 }
 
@@ -89,7 +89,7 @@ test "a spent stock is made again from the discard pile" {
   expect {
     crazyEightsStage[0] >= 5
     crazyEightsReshuffles[0] > 0
-    (count(crazyEightsStockOf0) + count(crazyEightsDiscardOf0) + count(crazyEightsHand1Of0) + count(crazyEightsHand2Of0) + count(crazyEightsHand3Of0) + count(crazyEightsHand4Of0)) == 52
+    (count(crazyEightsStockShownOf0) + count(crazyEightsDiscardOf0) + count(crazyEightsHand1Of0) + count(crazyEightsHand2Of0) + count(crazyEightsHand3Of0) + count(crazyEightsHand4Of0)) == 52
   }
 }
 
@@ -107,7 +107,7 @@ test "a table of computers plays a match to its end" {
   }
   expect {
     crazyEightsStage[0] == 6
-    crazyEightsMatchWinner[0] > 0
+    crazyEightsWinners[0] > 0
     maximum(maximum(crazyEightsScore1[0], crazyEightsScore2[0]), maximum(crazyEightsScore3[0], crazyEightsScore4[0])) >= 100
   }
 }
@@ -250,8 +250,8 @@ test "a draw takes the stock's top card" {
     crazyEightsAct1Of0.result == 1
     count(crazyEightsHeld1Of0) == 1
     count(crazyEightsHand1Of0) == 1
-    count(crazyEightsSealedOf0) == 51
     count(crazyEightsStockOf0) == 51
+    count(crazyEightsStockShownOf0) == 51
     crazyEightsDrawn[0] == 1
     crazyEightsTurn[0] == 1
   }
@@ -339,7 +339,7 @@ test "a score reaching the target ends the match" {
   }
   expect {
     crazyEightsStage[0] == 6
-    crazyEightsMatchWinner[0] == 1
+    crazyEightsWinners[0] == 1
     crazyEightsScore1[0] == 100
   }
 }
@@ -385,6 +385,6 @@ test "a new match asked for mid-hand deals afresh" {
     crazyEightsScore2[0] == 0
     count(crazyEightsHeld1Of0) == 5
     count(crazyEightsHand1Of0) == 5
-    count(crazyEightsSealedOf0) == 31
+    count(crazyEightsStockOf0) == 31
   }
 }

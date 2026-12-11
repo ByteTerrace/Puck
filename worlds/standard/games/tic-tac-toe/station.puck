@@ -1,0 +1,426 @@
+// Tic-tac-toe on a game station (../../game-station.puck): the classic board of three a side drawn on the glass, X played
+// from the near chair and O from the far one, the computer playing the mark whose chair stands empty, by the rules' one
+// set for every station (rules.puck), station i playing table i. A module library: what a world holds per station (its
+// board's creation and placement), what it holds for every station, and the rules, which sweep the stations
+// (`$member` a station's place in the world's list) as the game's own rules sweep their tables.
+//
+//   import "../standard/games/tic-tac-toe/station"
+//   prototypes { ticTacToeStationPrototype(station: s, index: i)  ticTacToeStationPrototypes() }
+//   placements { ticTacToeStationBoard(station: s, index: i, game: g) }   // each station's; g the game's catalog row
+//   state { world { ticTacToeStationState(stations: ss) } }
+//   ticTacToeStationRules(game: g)                                        // after gameStationRules
+//   commands: ticTacToeCommands(ss)
+//
+// The board is a creation of its own lying a millimetre over the glass, which the station's placement wears while the
+// station shows tic-tac-toe and swaps for a blank one otherwise. Its cells run row by row from the near chair's top left
+// (rules.puck's keys): each is two paints, its fill and its mark, reading a member of a family a station keyed by cell,
+// which the rules rewrite only when what it shows changes. A seated chair's cursor lights its cell (the far chair's in the
+// rival's colour), and a won line lights in the winner's colour. A score line lies inboard of each seated player's
+// console (gameStationPlaceLine).
+//
+// A pick on a cell claims it on the chair's turn, and with no pointer on the board claims the cursor's cell; the keys
+// step the cursor. Once the game is decided a pick starts the next, and NEW GAME starts one at any time; the mark that
+// did not start the last game starts the next.
+import "../../game-station"
+import "rules"
+
+// The board's cells and its rectangle in the station's frame, centred on the board area.
+let ticTacToeStationCell = 0.3
+let ticTacToeStationBoard = {
+  x0: (gameStationBoardMid[0] - (1.5 * ticTacToeStationCell))
+  x1: (gameStationBoardMid[0] + (1.5 * ticTacToeStationCell))
+  z0: (gameStationBoardMid[1] - (1.5 * ticTacToeStationCell))
+  z1: (gameStationBoardMid[1] + (1.5 * ticTacToeStationCell))
+}
+// The board's panels lie `ticTacToeStationLift` over the glass, `ticTacToeStationSkin` thick; the grid stands over them.
+let ticTacToeStationSkin = 0.0005
+let ticTacToeStationLift = (gameStationSurface + 0.0007)
+let ticTacToeStationTop = (ticTacToeStationLift + ticTacToeStationSkin)
+// The score lines' strips, between the board and each edge of the board area.
+let ticTacToeStationNearScore = gameStationNearLine
+let ticTacToeStationFarScore = gameStationFarLine
+
+// A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them.
+function ticTacToeStationCellAt(k) = [
+  (ticTacToeStationBoard.x1 - (ticTacToeStationCell * ((k % 3) + 0.5))),
+  (ticTacToeStationBoard.z1 - (ticTacToeStationCell * (floor(k / 3) + 0.5)))
+]
+
+// The board's look, in the station's family (gameStationLook): a cell's fill at rest, under each chair's cursor and on a
+// won line; each mark's ink; the grid.
+let ticTacToeStationLook = {
+  glass: gameStationLook.glass
+  cell: "#123A40"
+  cursor: "#2F7C86"
+  rival: "#7A4466"
+  won: "#8A6A1E"
+  x: gameStationLook.cursor
+  o: gameStationLook.rival
+  lines: gameStationLook.title
+}
+// The fill codes the rules write, each the place of its ink in a cell's fill paint's inks.
+let ticTacToeStationFills = { cell: 0, cursor: 1, rival: 2, won: 3 }
+let ticTacToeStationGlyphTexts = ["", "X", "O"]
+let ticTacToeStationLineTexts = [
+  "X TO MOVE"
+  "O TO MOVE"
+  "X WINS  -  PICK FOR A NEW GAME"
+  "O WINS  -  PICK FOR A NEW GAME"
+  "A DRAW  -  PICK FOR A NEW GAME"
+]
+
+// A cell's two paints on station `index`'s board: its fill in the ink its fill code numbers, and its mark in its mark's.
+function ticTacToeStationCellPaints(index, k, look) = [
+  displayFill(
+    [ticTacToeStationCellAt(k)[0], ticTacToeStationTop, ticTacToeStationCellAt(k)[1]],
+    [((ticTacToeStationCell / 2) - 0.012), ((ticTacToeStationCell / 2) - 0.012)],
+    $"state.ticTacToeFillCodeOf{index}.{k}",
+    0.02
+  ) with { inks [look.cell, look.cursor, look.rival, look.won] }
+  displayText(
+    [ticTacToeStationCellAt(k)[0], ticTacToeStationTop, ticTacToeStationCellAt(k)[1]],
+    [((ticTacToeStationCell / 2) - 0.02), ((ticTacToeStationCell / 2) - 0.02)],
+    $"{{state.ticTacToeGlyphOf{index}.{k}}}",
+    $"state.ticTacToeMarkCodeOf{index}.{k}",
+    0.24
+  ) with { inks [look.x, look.x, look.o] }
+]
+function ticTacToeStationScore(index) = $"X  {{state.ticTacToeXWins.{index}}}        DRAWS  {{state.ticTacToeDraws.{index}}}        O  {{state.ticTacToeOWins.{index}}}"
+
+// Station `index`'s board, `<id>-ticTacToe`, in the station's own frame: a panel a row of cells and one a score strip,
+// all a millimetre over the glass, and the grid standing over them.
+template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) {
+  let wide = ((ticTacToeStationBoard.x1 - ticTacToeStationBoard.x0) / 2)
+  let midX = ((ticTacToeStationBoard.x0 + ticTacToeStationBoard.x1) / 2)
+  let midZ = ((ticTacToeStationBoard.z0 + ticTacToeStationBoard.z1) / 2)
+  prototype $"{station.id}-ticTacToe" {
+    localMaterials: true
+    document {
+      name: $"{station.id}-ticTacToe"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(
+          range(0, 3),
+          r => (look.glass with {
+            paints: flatMap(range((3 * r), ((3 * r) + 3)), k => ticTacToeStationCellPaints(index, k, look))
+          })
+        ),
+        [
+          (look.glass with {
+            paints [
+              displayText(
+                [
+                  gameStationMid(ticTacToeStationNearScore)[0]
+                  ticTacToeStationTop
+                  gameStationMid(ticTacToeStationNearScore)[1]
+                ],
+                gameStationHalfOf(ticTacToeStationNearScore),
+                ticTacToeStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[0]),
+                0.03
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+          (look.glass with {
+            paints [
+              displayText(
+                [
+                  gameStationMid(ticTacToeStationFarScore)[0]
+                  ticTacToeStationTop
+                  gameStationMid(ticTacToeStationFarScore)[1]
+                ],
+                gameStationHalfOf(ticTacToeStationFarScore),
+                ticTacToeStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[2]),
+                0.03,
+                "center",
+                displayReadingFar
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+          { color: look.lines, roughness: 0.4, specular: 0.2, emissive: 300 }
+        ]
+      )
+      for r in range(0, 3) {
+        shape Box $"row-{r}" {
+          material: r
+          position [midX, ticTacToeStationLift, (ticTacToeStationBoard.z1 - (ticTacToeStationCell * (r + 0.5)))]
+          scale [wide, ticTacToeStationSkin, (ticTacToeStationCell / 2)]
+        }
+      }
+      for (strip, s) in [
+        gameStationLineSpan(ticTacToeStationNearScore, ticTacToeStationBoard.z0)
+        gameStationLineSpan(ticTacToeStationFarScore, ticTacToeStationBoard.z1)
+      ] {
+        shape Box $"score-{s}" {
+          material: 3 + s
+          position [gameStationMid(strip)[0], ticTacToeStationLift, gameStationMid(strip)[1]]
+          scale [gameStationHalfOf(strip)[0], ticTacToeStationSkin, gameStationHalfOf(strip)[1]]
+        }
+      }
+      for line in [1, 2] {
+        shape Box $"across-{line}" {
+          material: 5
+          position [midX, (ticTacToeStationTop + 0.002), (ticTacToeStationBoard.z1 - (ticTacToeStationCell * line))]
+          scale [(wide - 0.02), 0.002, 0.005]
+        }
+        shape Box $"down-{line}" {
+          material: 5
+          position [(ticTacToeStationBoard.x1 - (ticTacToeStationCell * line)), (ticTacToeStationTop + 0.002), midZ]
+          scale [0.005, 0.002, ((ticTacToeStationBoard.z1 - ticTacToeStationBoard.z0) / 2 - 0.02)]
+        }
+      }
+    }
+  }
+}
+
+template ticTacToeStationPrototypes() {
+  gameStationTokenBlank(id: "ticTacToeStationBlank")
+  ticTacToeStationEmblem()
+}
+
+// The hologram the station's chooser turns for tic-tac-toe (`ticTacToeEmblem`, game-station.puck's): the grid's four
+// bright bars, an amber X in two corners and an O between them.
+template ticTacToeStationEmblem() {
+  prototype "ticTacToeEmblem" {
+    document {
+      name: "ticTacToeEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (at, k) in [-0.04, 0.04] {
+        gameStationHoloBar(name: $"down-{k}", at: [at, 0.14, 0], half: [0.007, 0.12, 0.01])
+        gameStationHoloBar(name: $"across-{k}", at: [0, (0.14 + at), 0], half: [0.12, 0.007, 0.01])
+      }
+      for (cell, k) in [[-0.08, 0.22], [0.08, 0.06]] {
+        for turn in [45, -45] {
+          gameStationHoloBar(
+            name: $"x-{k}-{turn}",
+            at: [cell[0], cell[1], 0],
+            half: [0.03, 0.008, 0.01],
+            q: rotate([0, 0, 1], turn),
+            material: gameStationHoloAccent
+          )
+        }
+      }
+      gameStationHoloRing(name: "o", at: [0, 0.14, 0], radius: 0.03)
+    }
+  }
+}
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (tic-tac-toe's place in the
+// station's catalog).
+template ticTacToeStationBoard(station, index, game) {
+  placement $"{station.id}-ticTacToe" {
+    prototype: "ticTacToeStationBlank"
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: $"{station.id}-ticTacToe"
+      }
+    ]
+  }
+}
+
+// What the world holds for the stations' tic-tac-toe, inside its `state.world` block: the game's tables, one a station,
+// none playing until its station shows the game (rules.puck); each station's cursors (keyed `near` and `far`, at the
+// centre) and status line's last code; its members of the families the board's paints read (each cell's fill code and
+// mark, which number their inks, and its mark's glyph); and the lookups every station's rules copy from.
+template ticTacToeStationState(stations) {
+  let count = length(stations)
+
+  ticTacToeState(count: count, pace: 40, playing: 0)
+  table ticTacToeCursorOf[count] capacity(2) {
+    near = 4
+    far = 4
+  }
+  table ticTacToeStationStatus capacity(count) = map(range(0, count), s => -1)
+  table ticTacToeFillCodeOf[count] capacity(9) = map(range(0, 9), k => ticTacToeStationFills.cell)
+  table ticTacToeMarkCodeOf[count] capacity(9) = map(range(0, 9), k => 0)
+  table ticTacToeGlyphOf[count]: Text capacity(9) = map(range(0, 9), k => "")
+
+  // A mark's glyph keyed by the mark.
+  table ticTacToeStationGlyphs: Text capacity(3) = ticTacToeStationGlyphTexts
+  table ticTacToeStationLines: Text capacity(length(ticTacToeStationLineTexts)) = ticTacToeStationLineTexts
+}
+
+// A move through a station's mailbox (rules.puck's door): `mark` claims `cell`.
+rule template ticTacToeStationAsk(mark, cell) {
+  ticTacToeMark[$member] = mark
+  ticTacToeCell[$member] = cell
+  ticTacToeRequest[$member] += 1
+}
+
+// The stations' tic-tac-toe, one set for every station after `gameStationRules`: the station's table follows what it
+// shows and the computer takes the marks whose chairs stand empty; the chairs' presses; the game's own rules
+// (rules.puck) and the computer's; then the glass, which follows what the game wrote. A chair's press is taken only while
+// the station's mailbox is empty, so no request overwrites one the door has not answered.
+template ticTacToeStationRules(game) {
+  rule "tic-tac-toe-station-follow" {
+    local shown = gameStationGame[$member] == game
+    when ticTacToeTable[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    ticTacToeTable[$member] = shown
+  }
+  rule "tic-tac-toe-station-computers" {
+    local x = 1 - gameStationChairOf[$member].near
+    local o = 1 - gameStationChairOf[$member].far
+    when ticTacToeComputerX[$member] != x or ticTacToeComputerO[$member] != o
+    mode: Level
+    forEach: gameStationOf
+    ticTacToeComputerX[$member] = x
+    ticTacToeComputerO[$member] = o
+  }
+  rule "tic-tac-toe-station-new" {
+    when gameStationGame[$member] == game and gameStationFresh($member)
+    mode: Level
+    forEach: gameStationOf
+    ticTacToeAsk[$member] += 1
+  }
+
+  for chair in gameStationDuel {
+    let mark = (chair.name == "near") ? 1 : 2
+
+    // A step moves the chair's cursor a cell in its own frame. The step's grid counts from the near chair's right and
+    // nearest row (contexts/tabletop.puck's), the board's cells from its top left, so a cell `k` is the step's `8 - k`.
+    rule $"tic-tac-toe-station-step-{chair.name}" {
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      when gameStationGame[$member] == game and (ahead or right)
+      mode: Level
+      forEach: gameStationOf
+      ticTacToeCursorOf[$member][chair.name] = (
+        8 - seatStepCellOn(chair.side, 8 - ticTacToeCursorOf[$member][chair.name], 3, 3, ahead, right)
+      )
+    }
+
+    // A pick: on a board cell it moves the cursor there and claims the cell on the chair's turn; with no pointer on the
+    // board it claims the cursor's cell; once the game is decided it starts the next.
+    rule $"tic-tac-toe-station-pick-{chair.name}" {
+      local pointed = gameStationPointerOf[$member][chair.name]
+      local bx = ticTacToeStationBoard.x1 - gameStationCellX(pointed)
+      local bz = ticTacToeStationBoard.z1 - gameStationCellZ(pointed)
+      local onBoard = (
+        pointed >= 0 and bx >= 0 and bx < 3 * ticTacToeStationCell and bz >= 0 and bz < 3 * ticTacToeStationCell
+      )
+      local k = (
+        onBoard ? (3 * toInt(bz / ticTacToeStationCell) + toInt(bx / ticTacToeStationCell)) :
+        ticTacToeCursorOf[$member][chair.name]
+      )
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
+        ticTacToeRequest[$member] == ticTacToeApplied[$member])
+      mode: Edge
+      forEach: gameStationOf
+      if ticTacToeWinner[$member] {
+        ticTacToeAsk[$member] += 1
+      } else {
+        ticTacToeCursorOf[$member][chair.name] = k
+        if ticTacToeTurn[$member] == mark {
+          ticTacToeStationAsk(mark: mark, cell: k)
+        }
+      }
+    }
+  }
+
+  ticTacToeGame()
+  ticTacToeComputer()
+
+  // Each cell's fill, written when what it shows changes: a won line, then a seated chair's cursor, then the rest.
+  rule "tic-tac-toe-station-fill" {
+    local at = ticTacToeCellNo[$each]
+    local line = ticTacToeWonLine[$member]
+    local onLine = line >= 0 and sum(range(0, 3), j -> ($"ticTacToeLineCell{j}"[line] ?? -1) == at) > 0
+    local fill = (
+      onLine ? ticTacToeStationFills.won :
+      (
+        (
+          gameStationChairOf[$member].near != 0 and
+          ticTacToeCursorOf[$member].near == at and
+          ticTacToeWinner[$member] == 0
+        ) ? ticTacToeStationFills.cursor :
+        (
+          (
+            gameStationChairOf[$member].far != 0 and
+            ticTacToeCursorOf[$member].far == at and
+            ticTacToeWinner[$member] == 0
+          ) ? ticTacToeStationFills.rival :
+          ticTacToeStationFills.cell
+        )
+      )
+    )
+    when ticTacToeFillCodeOf[$member][$each] != fill
+    mode: Level
+    forEach: ticTacToeFillCodeOf
+    ticTacToeFillCodeOf[$member][$each] = fill
+  }
+
+  // Each cell's mark, which numbers its ink, and its glyph, written when the cell's mark changes.
+  rule "tic-tac-toe-station-mark" {
+    local mark = ticTacToeBoardOf[$member][$each]
+    when ticTacToeMarkCodeOf[$member][$each] != mark
+    mode: Level
+    forEach: ticTacToeMarkCodeOf
+    ticTacToeMarkCodeOf[$member][$each] = mark
+    setState(
+      state: ticTacToeGlyphOf[$member],
+      key: $each,
+      fromState: ticTacToeStationGlyphs,
+      fromKey: ticTacToeMarkCodeOf[$member][$each]
+    )
+  }
+
+  // The status line while tic-tac-toe is shown: the mark to move, or the game's end.
+  rule "tic-tac-toe-station-status" {
+    local winner = ticTacToeWinner[$member]
+    local code = (
+      (gameStationGame[$member] != game) ? -1 : ((winner == 0) ? (ticTacToeTurn[$member] - 1) : (winner + 1))
+    )
+    when ticTacToeStationStatus[$member] != code
+    mode: Level
+    forEach: gameStationOf
+    ticTacToeStationStatus[$member] = code
+    if code >= 0 {
+      setState(
+        state: gameStationStatus,
+        key: $member,
+        fromState: ticTacToeStationLines,
+        fromKey: ticTacToeStationStatus[$member]
+      )
+    }
+  }
+}
+
+// The console's commands over every station: `tic-tac-toe.move` claims a cell for a mark, `tic-tac-toe.new` starts a game.
+function ticTacToeCommands(stations) = [
+  {
+    name: "tic-tac-toe.move"
+    help: "Claims a cell of a game station's tic-tac-toe for a mark on its turn: the station's number (0 for the world's first station), the mark (1 X, 2 O) and the cell (row * 3 + column from the near chair's top left)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "mark", kind: Choice, values ["1", "2"] }
+      { name: "cell", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set ticTacToeMark {station} {mark}"
+      "world.state.cell.set ticTacToeCell {station} {cell}"
+      "world.state.cell.set ticTacToeRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "tic-tac-toe.new"
+    help: "Starts a new game of tic-tac-toe on a game station, the mark that did not start the last moving first."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set ticTacToeAsk {station} 1 add"
+    ]
+  }
+]

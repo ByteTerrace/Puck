@@ -24,11 +24,11 @@
         },
         {
           "at": 80,
-          "run": "world.row.set state crazyEightsSealedOf0 cells[key=4].key \"42\""
+          "run": "world.row.set state crazyEightsStockOf0 cells[key=4].key \"42\""
         },
         {
           "at": 80,
-          "run": "world.row.set state crazyEightsStockOf0 cells[key=4].key \"42\""
+          "run": "world.row.set state crazyEightsStockShownOf0 cells[key=4].key \"42\""
         }
       ]
     },
@@ -58,11 +58,11 @@
         },
         {
           "at": 130,
-          "run": "world.row.set state crazyEightsSealedOf0 cells[key=0].key \"13\""
+          "run": "world.row.set state crazyEightsStockOf0 cells[key=0].key \"13\""
         },
         {
           "at": 130,
-          "run": "world.row.set state crazyEightsStockOf0 cells[key=0].key \"13\""
+          "run": "world.row.set state crazyEightsStockShownOf0 cells[key=0].key \"13\""
         }
       ]
     }
@@ -82,15 +82,11 @@
     },
     {
       "at": 121,
-      "run": "world.state eightsFace1Of0"
+      "run": "world.state crazyEightsRackFace1Of0"
     },
     {
       "at": 121,
-      "run": "world.state eightsFaced1Of0"
-    },
-    {
-      "at": 121,
-      "run": "world.state crazyEightsSealedOf0"
+      "run": "world.state crazyEightsStockOf0"
     },
     {
       "at": 121,
@@ -110,7 +106,7 @@
     },
     {
       "at": 145,
-      "run": "world.state eightsRack1Of0"
+      "run": "world.state crazyEightsRack1Of0"
     },
     {
       "at": 145,
@@ -124,14 +120,13 @@
     "from": 122,
     "until": 148,
     "words": [
-      "crazyEightsSealedOf0",
       "crazyEightsStockOf0",
+      "crazyEightsStockShownOf0",
       "crazyEightsHand1Of0",
       "crazyEightsHeld1Of0",
-      "eightsFace1Of0",
-      "eightsFaced1Of0",
+      "crazyEightsRackFace1Of0",
       "crazyEightsAct1Of0",
-      "eightsRack1Of0",
+      "crazyEightsRack1Of0",
       "play",
       "draw",
       "4",
@@ -140,7 +135,7 @@
       "42",
       "99",
       "true",
-      "{state.eightsFace1Of0.73}",
+      "{state.crazyEightsRackFace1Of0.73}",
       "station-eights-rack1/73"
     ]
   }

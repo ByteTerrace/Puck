@@ -715,7 +715,11 @@ records. The bytes are for comparing and hashing; nothing parses them back.
 
 Definitions hold declarations and seeds. A running world reads columns through
 `StateReader`; it never exports a second live row list for each tick. The
-committed journal marks changed rows for publication. `CaptureSnapshot` retains
+committed journal marks changed rows for publication. A world whose arena takes
+a new layout publishes every document row whole in its next tick snapshot
+(`WorldServer.TakeWholeCells`): a reader rebuilds its rows from the delivered
+definition, which holds declarations and seeds, so a cell the arena carried
+across and nothing writes again would otherwise read its declaration. `CaptureSnapshot` retains
 columns, capacities and key names directly, and `RestoreSnapshot` binds stored
 key ordinals to the restored catalog. Export is for document edits and explicit
 read-back or save boundaries.
@@ -859,7 +863,7 @@ Construction, imports, and visibility writes refuse a total past the ceiling,
 and an import is measured as a whole before any row changes. Key mints draw on
 whatever the layout and visibility leave.
 
-The counts beside the byte ceiling, such as `StateCapacity.MaxRows` (1,024 rows
+The counts beside the byte ceiling, such as `StateCapacity.MaxRows` (8,192 rows
 per section), bound what one declaration may ask for and name the storage they
 size. They're engine constants: none is a preallocated buffer, and a world
 can't set its own. Several content areas that each fit comfortably on their own

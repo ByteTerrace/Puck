@@ -50,34 +50,75 @@ function sprintAction(multiplier = 2, channel = "run") = noAction with {
 }
 
 // Jump: a press on the ground launches at `speed` metres a second, and while `airJumps` more remain, a press in the
-// air launches again. Letting go while still rising keeps `cut` of the rise, so a tap is a hop. Leaving the ground
-// without jumping (walking off a ledge) spends the ground jump. The `jumps` counter holds what is left and refills on
-// landing; every body that jumps shares it, holding `capacity`, so a kit with fewer air jumps reads the same counter
-// against a higher floor. `when` adds predicates every press must also pass (a suit's flight mode turns its jump into
-// thrust). A press on a face is the climb's leap, never a jump.
-function jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = []) = noAction with {
+// air launches again. Letting go while still rising keeps `cut` of the rise, so a tap is a hop. A press stays armed
+// for `buffer` seconds, so one made a moment before landing jumps on landing. Leaving the ground without jumping
+// (walking off a ledge) spends the ground jump `coyote` seconds later, so a press just past the edge still jumps. The
+// `jumps` counter holds what is left and refills on landing; every body that jumps shares it, holding `capacity`, so a
+// kit with fewer air jumps reads the same counter against a higher floor. `when` adds predicates every press must also
+// pass (a suit's flight mode turns its jump into thrust). A press on a face is the climb's leap, never a jump, unless
+// the form jumps off walls: `wall` (`wallJump(...)`) makes a press on a face a wall jump, which outranks the others.
+// `drop` (`dropThrough(...)`) makes a press on the ground with its channel held a drop through the platform the body
+// stands on, which outranks them all.
+function jumpAction(
+  speed,
+  airJumps = 0,
+  cut = 0.45,
+  capacity = 2,
+  when = [],
+  buffer = 0,
+  coyote = 0,
+  wall = null,
+  drop = null
+) = noAction with {
   name: "jump"
-  registers [
-    { name: "jumps", kind: "Counter", initial: capacity, resetFact: "Grounded" }
-  ]
+  registers: concat(
+    [{ name: "jumps", kind: "Counter", initial: capacity, resetFact: "Grounded" }],
+    ((wall == null) ? [] : [timerRegister("wallJumping")]),
+    ((drop == null) ? [] : [flagRegister("dropping"), timerRegister("dropHeld")])
+  )
   actions {
     jump {
-      onPress {
-        gate: all(
-          predicates: concat(
-            [
-              compareState(state: jumps, comparison: Greater, value: (capacity - 1 - airJumps))
-              { $type: "not", predicate: now(fact: HoldingUnwalkable) }
-            ],
-            when
-          )
-        )
-        latchSeconds: 0
-        effects [
-          setVerticalVelocity(velocity: speed)
-          addState(state: jumps, value: -1)
+      onPress: concat(
+        ((drop == null) ? [] : [
+          {
+            gate: all(predicates: concat([held(channel: drop.channel), now(fact: Grounded)], when))
+            latchSeconds: 0
+            effects [
+              setState(state: dropping, value: 1)
+              startTimer(state: dropHeld, seconds: drop.seconds)
+            ]
+          }
+        ]),
+        ((wall == null) ? [] : [
+          {
+            gate: all(predicates: concat([now(fact: HoldingUnwalkable)], when))
+            latchSeconds: buffer
+            effects [
+              setVerticalVelocity(velocity: wall.speed)
+              planarImpulse(bodyDirection: [0, 0, 1], speed: wall.push, durationSeconds: wall.seconds)
+              startTimer(state: wallJumping, seconds: wall.seconds)
+            ]
+          }
+        ]),
+        [
+          {
+            gate: all(
+              predicates: concat(
+                [
+                  compareState(state: jumps, comparison: Greater, value: (capacity - 1 - airJumps))
+                  { $type: "not", predicate: now(fact: HoldingUnwalkable) }
+                ],
+                when
+              )
+            )
+            latchSeconds: buffer
+            effects [
+              setVerticalVelocity(velocity: speed)
+              addState(state: jumps, value: -1)
+            ]
+          }
         ]
-      }
+      )
       onRelease {
         gate: all(predicates: concat([now(fact: Rising)], when))
         latchSeconds: 0
@@ -85,19 +126,133 @@ function jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = []) = 
           scaleVerticalVelocity(factor: cut)
         ]
       }
-      onFact [
-        {
-          fact: "Airborne"
-          mode: "Edge"
-          gate: compareState(state: jumps, comparison: Equal, value: capacity)
-          effects [
-            addState(state: jumps, value: -1)
-          ]
-        }
-      ]
+      onFact: concat(
+        [
+          {
+            fact: "Airborne"
+            mode: "Level"
+            gate: all(
+              predicates: concat(
+                [compareState(state: jumps, comparison: Equal, value: capacity)],
+                ((coyote > 0) ? [{ $type: "not", predicate: recently(fact: Grounded, windowSeconds: coyote) }] : [])
+              )
+            )
+            effects [
+              addState(state: jumps, value: -1)
+            ]
+          }
+        ],
+        // The drop's pass is given back once its time is up, wherever that finds the body.
+        ((drop == null) ? [] : map(
+          ["Grounded", "Airborne"],
+          fact => {
+            fact: fact
+            mode: "Level"
+            gate: all(
+              predicates: [
+                compareState(state: dropping, comparison: Equal, value: 1)
+                timerElapsed(state: "dropHeld")
+              ]
+            )
+            effects [
+              setState(state: dropping, value: 0)
+            ]
+          }
+        ))
+      )
     }
   }
   hook: "jumps"
+}
+
+// A drop through a platform, for `jumpAction`'s `drop`: a jump press on the ground while `channel` is held raises the
+// body's `dropping` register for `seconds`, and a platform whose solid row names it (`solid { passes ["dropping"] }`)
+// lets the body through while it is raised. A platform met from above (`solid { from [0, 1, 0] }`) then stays open to
+// the body until it has fallen clear, so the time need only start the fall. On ground that names no such pass the
+// press does nothing.
+function dropThrough(channel = "down", seconds = 0.2) = { channel: channel, seconds: seconds }
+
+// A jump off a wall, for `jumpAction`'s `wall`: a press while the body holds a face it cannot stand on (a wall slide's
+// or a climb's) launches it at `speed` metres a second and pushes it away from the face at `push` for `seconds`, which
+// its `wallJumping` timer runs for. The push is added to what the body is driven at, so a body still driven into the
+// wall leaves it by the difference.
+function wallJump(speed, push = 9, seconds = 0.15) = { speed: speed, push: push, seconds: seconds }
+
+// Wall slide: in the air, a body driven into a holdable wall (the world's `collision.defaultHold`, a placement's
+// `grip { holdable }`) holds it, facing it, and slides down it no faster than `speed` metres a second, falling at
+// `fall` metres a second squared until it does. `cone` is the faces that are walls (degrees from gravity-up), `reach`
+// how far the body's middle may stand from one, and `alignment` how squarely it must be driven into it. The hold
+// publishes the HoldingUnwalkable fact, which a wall jump (`jumpAction`'s `wall`) and an avatar's pose read. `when`
+// adds predicates the hold must also pass. `rise` is the arc it rises under while it still carries a jump up the face,
+// the form's own by default.
+function wallSlideAction(
+  speed = 3,
+  fall = 30,
+  rise = standardGravity.rise,
+  cone = [80, 100],
+  reach = 0.5,
+  alignment = 0.6,
+  when = []
+) = noAction with {
+  name: "wallSlide"
+  holds [
+    {
+      name: "wallSlide"
+      bond: Surface
+      hold: Gravity
+      cone: cone
+      reach: reach
+      forward: Surface
+      onDrive: true
+      driveAlignment: alignment
+      trackDegrees: 30
+      gravity { fall: fall, rise: rise }
+      envelope { sinkSpeed: speed }
+      when: all(predicates: concat([{ $type: "not", predicate: now(fact: Grounded) }], when))
+    }
+  ]
+}
+
+// Glide: a press of the `glide` channel in the air opens the glide, and while it stays held and the body is falling
+// the body sinks no faster than `speed` metres a second, falling at `fall` metres a second squared until it does.
+// Letting go closes it, and so does landing. The controls bind `glide` to the key that jumps, so a jump from the
+// ground held on is only a jump, and a second press in the air glides. `when` adds predicates the press must also pass
+// (a register a world sets once the body has earned the glide). Its hook, `gliding`, reads 1 while the glide is open.
+function glideAction(speed = 2.5, fall = 12, rise = standardGravity.rise, when = []) = noAction with {
+  name: "glide"
+  registers [
+    { name: "gliding", kind: "Counter", initial: 0, resetFact: "Grounded", envelope { $type: "set", values [0, 1] } }
+  ]
+  holds [
+    fallHold with {
+      name: "glide"
+      gravity { fall: fall, rise: rise }
+      envelope { sinkSpeed: speed }
+      when: all(predicates: [compareState(state: gliding, comparison: Equal, value: 1), now(fact: Falling)])
+    }
+  ]
+  actions {
+    glide {
+      onPress [
+        {
+          gate: all(
+            predicates: concat([now(fact: Airborne), { $type: "not", predicate: now(fact: HoldingUnwalkable) }], when)
+          )
+          latchSeconds: 0
+          effects [
+            setState(state: gliding, value: 1)
+          ]
+        }
+      ]
+      onRelease {
+        latchSeconds: 0
+        effects [
+          setState(state: gliding, value: 0)
+        ]
+      }
+    }
+  }
+  hook: "gliding"
 }
 
 // Dash: a timed burst of `speed` metres a second for `duration` along the direction the body is moving (or faces),
@@ -107,15 +262,17 @@ function dashAction(speed = 14, duration = 0.2, cooldown = 0.8) = noAction with 
   registers [timerRegister("dashCooldown"), timerRegister("dashActive")]
   actions {
     dash {
-      onPress {
-        gate: timerElapsed(state: "dashCooldown")
-        latchSeconds: 0
-        effects [
-          planarImpulse(bodyDirection: [0, 0, -1], speed: speed, durationSeconds: duration, useMoveDirection: true)
-          startTimer(state: dashCooldown, seconds: cooldown)
-          startTimer(state: dashActive, seconds: duration)
-        ]
-      }
+      onPress [
+        {
+          gate: timerElapsed(state: "dashCooldown")
+          latchSeconds: 0
+          effects [
+            planarImpulse(bodyDirection: [0, 0, -1], speed: speed, durationSeconds: duration, useMoveDirection: true)
+            startTimer(state: dashCooldown, seconds: cooldown)
+            startTimer(state: dashActive, seconds: duration)
+          ]
+        }
+      ]
     }
   }
   hook: "dashActive"
@@ -158,11 +315,21 @@ function supportTravel(direction, height, depth, reach, carry, seconds, curve) =
 
 // Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. In the air it takes
 // any ledge whose top is within `height` of its feet the moment it is driven into the face, so a jump that falls short
-// of a top still lands on it; on the ground it takes one while the `run` channel is held, so walking against a counter
-// is not a climb. The face may stand `reach` ahead, the body arrives `depth` past its top in `seconds`, and it leaves
-// at `carry` of the speed it was commanding, so a run carries on over the edge. Its hook, `mantling`, runs for the
-// pull: the anticipation and the reach are the avatar's pose over it. `when` adds predicates every attempt passes.
-function mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = []) = noAction with {
+// of a top still lands on it; on the ground it takes one while `ground` holds, by default while the `run` channel is
+// held, so walking against a counter is not a climb (a seat that binds no `run`, such as the side-on one, passes
+// `ground: []` and walks up any ledge within `height`). The face may stand `reach` ahead, the body arrives `depth` past
+// its top in `seconds`, and it leaves at `carry` of the speed it was commanding, so a run carries on over the edge. Its
+// hook, `mantling`, runs for the pull: the anticipation and the reach are the avatar's pose over it. `when` adds
+// predicates every attempt passes.
+function mantleAction(
+  height = 1.9,
+  depth = 0.45,
+  seconds = 0.3s,
+  reach = 0.5,
+  carry = 1,
+  when = [],
+  ground = [held(channel: "run")]
+) = noAction with {
   name: "mantle"
   registers [timerRegister("mantling")]
   actions {
@@ -180,7 +347,9 @@ function mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, c
         {
           fact: "Grounded"
           mode: "Level"
-          gate: all(predicates: concat([held(channel: "run")], when))
+          gate: all(
+            predicates: concat(concat([{ $type: "not", predicate: now(fact: HoldingUnwalkable) }], ground), when)
+          )
           effects [
             supportTravel(Command, height, depth, reach, carry, seconds, Linear)
             startTimer(state: mantling, seconds: seconds)
@@ -373,13 +542,15 @@ function climbAction(
     // The context button disengages a face as it leaves a terminal, and the regrab timer holds the face off for a moment
     // after.
     interact {
-      onPress {
-        gate: now(fact: HoldingUnwalkable)
-        latchSeconds: 0
-        effects [
-          startTimer(state: climbRest, seconds: regrabSeconds)
-        ]
-      }
+      onPress [
+        {
+          gate: now(fact: HoldingUnwalkable)
+          latchSeconds: 0
+          effects [
+            startTimer(state: climbRest, seconds: regrabSeconds)
+          ]
+        }
+      ]
     }
   }
   hook: "stamina"
@@ -421,12 +592,14 @@ function jetpackAction(speed = 10, spendRate = 0.001, capacity = 1000) = noActio
   // A press is counted, then flipped on the next tick whether the body stands or flies: on to `capacity`, or off to 0.
   actions {
     flight {
-      onPress {
-        latchSeconds: 0
-        effects [
-          setState(state: flightPress, value: 1)
-        ]
-      }
+      onPress [
+        {
+          latchSeconds: 0
+          effects [
+            setState(state: flightPress, value: 1)
+          ]
+        }
+      ]
       onFact: concat(
         map(
           ["Grounded", "Airborne"],

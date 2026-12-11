@@ -1,0 +1,15 @@
+// The website's Crazy Eights table: one table as a world of its own (../../standard/games/table-world.puck), which a
+// visitor plays in a browser tab against three computers. The official build publishes it beside the official world
+// as a root of this package, composed and validated like the entry.
+
+schema: "puck.world.definition.v1"
+documentId: "crazy-eights-table"
+
+import "../../standard/games/table-world"
+
+metadata {
+  title: "Crazy Eights"
+  description: "Match the top card by suit or rank and be the first to empty your hand. Eights are wild: play one to call the next suit."
+}
+
+crazyEightsTableWorld(players: ["seat1", "", "", ""], computers: [2, 3, 4])

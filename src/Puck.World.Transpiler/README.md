@@ -699,7 +699,7 @@ family index to select it by.
 so members that differ by index are still one declaration and stay consecutive rows, as a family's members must:
 
 ```puck
-table patienceMarkerOf[count] as s capacity(2) {
+table solitaireMarkerOf[count] as s capacity(2) {
   $"{stations[s].id}-cursor" = 0
   $"{stations[s].id}-held" = 1
 }

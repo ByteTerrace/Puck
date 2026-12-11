@@ -1033,7 +1033,7 @@
       }
     },
     "WorldAnchorGroup": {
-      "description": "Rides the smoothed CENTROID of a set of population entities \u2014 the establishing-shot anchor. Also publishes the set\u0027s SPREAD (mean distance from the centroid), which a camera program\u0027s Offset consumes through its SpreadPullback. A group has no facing, so its orientation resolves to identity.",
+      "description": "Rides the smoothed CENTROID of a set of population entities \u2014 the establishing-shot anchor. Also publishes each active member\u0027s bounding sphere, which a camera program\u0027s FitGroup fits the view to. A group has no facing, so its orientation resolves to identity.",
       "properties": {
         "$type": {
           "const": "group"
@@ -1043,7 +1043,7 @@
           "description": "The 0-based entity indices in the set, or null for the whole live population (every active entity). Each index is validated against the authored population capacity."
         },
         "smoothRate": {
-          "description": "The exponential smoothing rate (per second) the centroid/spread ease at (validated positive and finite) \u2014 seeded un-smoothed on first resolve so a camera does not fly in from the origin.",
+          "description": "The exponential smoothing rate (per second) the centroid, and a group fit\u0027s slide across the view, ease at (validated positive and finite) \u2014 seeded un-smoothed on first resolve so a camera does not fly in from the origin.",
           "type": "number"
         }
       },
@@ -1707,7 +1707,7 @@
       "title": "WorldRenderSkyTexture"
     },
     "WorldRenderSkyLayerDisc": {
-      "description": "The visible disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
+      "description": "The visible disc about one directional light\u0027s direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.",
       "properties": {
         "$type": {
           "const": "skyDisc"
@@ -1752,6 +1752,14 @@
           "description": "The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document\u0027s lights merge in ahead of it. A name no directional light carries draws nothing.",
           "type": [
             "string",
+            "null"
+          ],
+          "default": null
+        },
+        "edge": {
+          "description": "The share of the disc\u0027s radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image\u0027s rim. Absent is the glow, and a textured disc\u0027s rim of a fiftieth of the radius. A structural value: a key never states it.",
+          "type": [
+            "number",
             "null"
           ],
           "default": null
@@ -4252,6 +4260,11 @@
           "$ref": "#/$defs/StringListNullable",
           "description": "Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row\u0027s colliders, and every other body meets them all. The authority decides it from the moving body\u0027s own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle\u0027s reward) is the predicate. null or empty: every body meets the row.",
           "default": null
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The side the row is met from, a direction in the row\u0027s own frame, of any length: a body meets the row\u0027s colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body\u0027s pose at the start of each of its steps. null: the row is met from every side.",
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -4453,11 +4466,6 @@
           "description": "Whether Value uses world axes rather than the subject\u0027s own.",
           "type": "boolean",
           "default": false
-        },
-        "spreadPullback": {
-          "description": "The group-spread multiplier applied to the offset \u2014 meaningful only when the program\u0027s OWN externally supplied reference is a Group establishing shot (zero, and thus inert, everywhere else).",
-          "type": "number",
-          "default": 0
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
@@ -4921,6 +4929,62 @@
       "additionalProperties": false,
       "title": "WorldCameraProgramOpClearance"
     },
+    "WorldCameraProgramOpFitGroup": {
+      "description": "Fits the view to the group the camera is anchored on (Group) so every member\u0027s body stays inside the frame: the caller places the eye on the view axis the program chose, at the smallest distance from its aim point at which each active member\u0027s bounding sphere (its position plus its collision extent at its live scale, widened by Margin) lies inside the frustum at the view\u0027s aspect. The fit is closed form each frame, from the members\u0027 positions as the frame draws them. The frame opens at once, so a member never waits outside the view, and closes at CloseRate, so it does not pump as fighters pass one another. The program picks the orientation (an offset or orbit places the eye in the direction it should look from, and a look-at aims it); the distance those ops author is replaced by the fit. At most one per program; inert for a camera not anchored on a group. The fit holds a member in view while the distance stays within MaximumDistance and, when MaximumFieldOfView is authored, the lens within it; a group wider than both allow leaves its outermost members outside the view.",
+      "properties": {
+        "$type": {
+          "const": "fitGroup"
+        },
+        "margin": {
+          "description": "The metres added to every member\u0027s radius, so the frame leaves that much room round each body.",
+          "type": "number",
+          "default": 0
+        },
+        "minimumDistance": {
+          "description": "The nearest the eye stands to the aim point, so a lone or close group is not framed tighter than this.",
+          "type": "number",
+          "default": 0
+        },
+        "maximumDistance": {
+          "description": "The farthest the eye stands from the aim point; absent, no limit.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "maximumFieldOfView": {
+          "description": "The widest vertical field of view the fit may open the lens to once the eye stands at MaximumDistance; absent, the lens stays the program\u0027s own.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "closeRate": {
+          "description": "The fastest the frame closes, as the fraction of its current size it sheds each second; absent, it closes at once.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "centre": {
+          "description": "Whether the aim point slides across the view to the middle of the group\u0027s extent, so a lone outlier is framed with the others rather than at the edge; false keeps the aim point the program chose. The slide eases at the group anchor\u0027s own smoothing rate.",
+          "type": "boolean",
+          "default": false
+        },
+        "opcode": {
+          "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldCameraProgramOpFitGroup"
+    },
     "WorldCameraProgramOpCut": {
       "description": "Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and clears a volume about the line of sight, from the eye to the far side of that surface plus Skin, Radius wide at the eye and widening by Spread a metre, so every wall before it is seen through where it crosses the line of sight while the ground beside the line and everything outside the volume draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program\u0027s Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat\u0027s camera (its chase rig, a camera mode\u0027s program, or a held framing\u0027s). Every parameter is a literal or a state.\u003Crow\u003E[.\u003Ckey\u003E] binding. Distances are metres.",
       "properties": {
@@ -5020,6 +5084,9 @@
         },
         {
           "$ref": "#/$defs/WorldCameraProgramOpClearance"
+        },
+        {
+          "$ref": "#/$defs/WorldCameraProgramOpFitGroup"
         },
         {
           "$ref": "#/$defs/WorldCameraProgramOpCut"
@@ -8278,6 +8345,38 @@
       "additionalProperties": false,
       "title": "StateTransformBoardDistance"
     },
+    "StateTransformBoardHops": {
+      "description": "Writes into an integer board every cell\u0027s fewest hops from one source cell, in one firing: the field the jumpDistance board query answers for one destination, for every destination at once, as a halma or Chinese checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of Board that is occupied (its value differs from that board\u0027s empty value) onto an empty cell beyond it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a chain reaches its fewest hops, and every other cell Unreached. Only cells whose value changes are written.",
+      "properties": {
+        "$type": {
+          "const": "boardHops"
+        },
+        "row": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The integer board written. It admits 0 and Unreached, and its declared upper bound limits the hops it holds: a cell farther reads unreached."
+        },
+        "board": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The board read for occupancy, over the same topology."
+        },
+        "from": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The source cell: a cell of the topology, or a dynamic key naming one."
+        },
+        "unreached": {
+          "description": "The value a cell no chain reaches reads: negative, or greater than the most hops the row holds, so no hop count reads as it.",
+          "type": "integer",
+          "default": -1
+        }
+      },
+      "required": [
+        "row",
+        "board",
+        "from"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformBoardHops"
+    },
     "StateTransformArrange": {
       "description": "Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell \u2014 the inverse of $reduce:arrangementRank: rank 0 is the token domain\u0027s own order, and a rank at or past k! refuses.",
       "properties": {
@@ -8699,6 +8798,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformBoardDistance"
+        },
+        {
+          "$ref": "#/$defs/StateTransformBoardHops"
         },
         {
           "$ref": "#/$defs/StateTransformArrange"
@@ -9317,6 +9419,67 @@
       "additionalProperties": false,
       "title": "WorldEffectTimedMove"
     },
+    "WorldEffectStrike": {
+      "description": "Starts a strike: what the body\u0027s action reaches with, a sphere of Radius whose centre moves in the body\u0027s own frame from From to To over ActiveSeconds after StartupSeconds, along a timed move\u0027s curve, arc and yaw. Each tick the window is open, the authority reports where the sphere first meets another body, and a world rule reads those meetings with forEach: strikes(); what a meeting does is the rule\u0027s. A body holds one strike at a time: a new strike replaces the one it holds, and a strike meets each body once. A kit\u0027s action\u0027s only; the default kit strikes nothing.",
+      "properties": {
+        "$type": {
+          "const": "strike"
+        },
+        "name": {
+          "description": "The strike\u0027s name, which a rule\u0027s strike(each, name, \u003Cname\u003E) reads.",
+          "type": "string"
+        },
+        "radius": {
+          "description": "The sphere\u0027s radius, in body-sized world units, positive.",
+          "type": "number"
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The centre where the window opens, in the body\u0027s frame (\u002BX right, \u002BY up, \u2212Z forward), in body-sized world units."
+        },
+        "to": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The centre where the window closes, before the turn, in the same frame and units."
+        },
+        "activeSeconds": {
+          "description": "How long the window stays open, a positive exact whole number of engine ticks.",
+          "type": "number"
+        },
+        "startupSeconds": {
+          "description": "How long after the strike starts its window opens, a non-negative exact whole number of engine ticks.",
+          "type": "number",
+          "default": 0
+        },
+        "arc": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The offset the centre\u0027s path stands off the straight line at its middle, in the body\u0027s frame and body-sized units: the path is a parabola that leaves and arrives on the line.",
+          "default": null
+        },
+        "yawDegrees": {
+          "description": "The signed turn the centre\u0027s path makes about the body\u0027s up over the window, in Puck\u0027s yaw convention: a swing round the body.",
+          "type": "number",
+          "default": 0
+        },
+        "curve": {
+          "description": "How the centre\u0027s progress runs over the window.",
+          "enum": [
+            "Linear",
+            "Smoothstep"
+          ],
+          "default": "Linear",
+          "title": "BodyMotionCurve"
+        }
+      },
+      "required": [
+        "name",
+        "radius",
+        "from",
+        "to",
+        "activeSeconds"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectStrike"
+    },
     "WorldEffectStartTimer": {
       "description": "Starts a named timer slot with an authored duration.",
       "properties": {
@@ -9481,6 +9644,55 @@
       ],
       "additionalProperties": false,
       "title": "WorldEffectApplyRigidImpulse"
+    },
+    "WorldEffectCarryBody": {
+      "description": "Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier\u0027s kit authors a carry facet, the target has a collider and stands within the carrier\u0027s reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier\u0027s ceiling; a kinematic one (a walker) weighs nothing against it. While carried, the target follows the carrier\u0027s carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.",
+      "properties": {
+        "$type": {
+          "const": "carryBody"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The carrier \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "targetKey": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body picked up, addressed the same way."
+        }
+      },
+      "required": [
+        "key",
+        "targetKey"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectCarryBody"
+    },
+    "WorldEffectReleaseCarried": {
+      "description": "Releases what a body carries and launches it, in one operation: the target leaves the carry point with the carrier\u0027s own velocity plus Launch, turned by the carrier\u0027s facing. A rigid target takes the sum as its rigid velocity, held to the world\u0027s rigid speed ceiling. A kinematic target takes the launch\u0027s rise along its up as its vertical velocity and its planar part as an overlay riding for LaunchSeconds (the overlay planarImpulse rides), or added to its planar velocity when that is zero. The neutral default, no launch, is the plain release body.release makes. Refused by name, with nothing released, when the body carries nothing, the released pose penetrates geometry or another body, or the launched velocity does not fit.",
+      "properties": {
+        "$type": {
+          "const": "releaseCarried"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The carrier \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "launch": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The launch velocity in the carrier\u0027s frame (\u002BX right, \u002BY up, \u2212Z forward), in metres a second; null for none.",
+          "default": null
+        },
+        "launchSeconds": {
+          "description": "How long a kinematic target\u0027s planar launch rides, at least zero.",
+          "type": "number",
+          "default": 0
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectReleaseCarried"
     },
     "WorldFieldWriteOp": {
       "description": "How a transform writes a field cell.",
@@ -12987,7 +13199,7 @@
       "title": "WorldEffectReleaseIdentityRecord"
     },
     "WorldEffectSetBodyState": {
-      "description": "Writes one state.body counter of a world-addressed body: the register a kit\u0027s own setState writes, in the arena\u0027s participant lane, settled through the register\u0027s envelope. The register is the body\u0027s, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.",
+      "description": "Writes one state.body register of a world-addressed body: the register a kit\u0027s own setState or startTimer writes, in the arena\u0027s participant lane, settled through the register\u0027s envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops it. The register is the body\u0027s, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.",
       "properties": {
         "$type": {
           "const": "setBodyState"
@@ -12997,7 +13209,7 @@
           "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
         },
         "state": {
-          "description": "The state.body counter.",
+          "description": "The state.body register, a counter or a timer.",
           "type": "string"
         },
         "value": {
@@ -13123,6 +13335,9 @@
           "$ref": "#/$defs/WorldEffectTimedMove"
         },
         {
+          "$ref": "#/$defs/WorldEffectStrike"
+        },
+        {
           "$ref": "#/$defs/WorldEffectStartTimer"
         },
         {
@@ -13133,6 +13348,12 @@
         },
         {
           "$ref": "#/$defs/WorldEffectApplyRigidImpulse"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectCarryBody"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectReleaseCarried"
         },
         {
           "$ref": "#/$defs/WorldEffectPaintField"
@@ -14543,6 +14764,20 @@
             "number",
             "null"
           ],
+          "default": null
+        },
+        "inks": {
+          "description": "Gets the inks the paint\u0027s colour chooses from, or null. The list is owned.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "default": null
         }
       },
@@ -16215,6 +16450,258 @@
       ],
       "additionalProperties": false,
       "title": "WorldChannelSelection"
+    },
+    "WorldInterfaceNodeKind": {
+      "description": "What a WorldInterfaceNode is: how it lays its children out, or what it draws.",
+      "enum": [
+        "Column",
+        "Row",
+        "Stack",
+        "Collection",
+        "Text",
+        "Image",
+        "Box",
+        "Button"
+      ],
+      "title": "WorldInterfaceNodeKind",
+      "x-enumDescriptions": {
+        "Column": "Lays its children out top to bottom.",
+        "Row": "Lays its children out left to right.",
+        "Stack": "Lays its children over one another, each filling its rectangle.",
+        "Collection": "Repeats its one child for every cell of a row its reader reads, laid out as a row or a column.",
+        "Text": "Draws a line of text from a template.",
+        "Image": "Draws a creation\u0027s image, named from a table by a bound index.",
+        "Box": "Fills, rounds and outlines its rectangle, behind its children.",
+        "Button": "Lays its children over one another and dispatches a cell write when its reader taps it."
+      }
+    },
+    "WorldInterfaceSizing": {
+      "description": "How a node takes up its parent\u0027s main axis or its cross axis.",
+      "enum": [
+        "Fit",
+        "Fill",
+        "Fixed"
+      ],
+      "title": "WorldInterfaceSizing",
+      "x-enumDescriptions": {
+        "Fit": "As much as its content needs.",
+        "Fill": "A share of the room its siblings leave, by weight; across the axis, all of it.",
+        "Fixed": "An authored length, in the surface\u0027s logical units."
+      }
+    },
+    "WorldInterfaceSize": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sizing": {
+          "$ref": "#/$defs/WorldInterfaceSizing",
+          "description": "How the node takes up the axis."
+        },
+        "value": {
+          "description": "The length in logical units for Fixed, which requires it; the weight for Fill, 1 when absent; refused for Fit.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldInterfaceSize"
+    },
+    "WorldInterfaceAlignment": {
+      "description": "Where a parent places its children along an axis when they leave room over.",
+      "enum": [
+        "Start",
+        "Center",
+        "End",
+        "Spread"
+      ],
+      "title": "WorldInterfaceAlignment",
+      "x-enumDescriptions": {
+        "Start": "At the axis\u0027s start (the left or the top).",
+        "Center": "Centred.",
+        "End": "At the axis\u0027s end (the right or the bottom).",
+        "Spread": "Along a layout node\u0027s main axis only: centred at the node\u0027s gap while the children fit, and once they do not, the gap narrowed (into an overlap) so the children span the room exactly, as a hand of cards fans to the width it has."
+      }
+    },
+    "WorldInterfaceWrite": {
+      "description": "The cell write a Button dispatches when its reader taps it, the write a seat makes from the console: each member a template its bindings fill ({$key}, {state.row.key}).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "row": {
+          "description": "The row\u0027s name.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The cell\u0027s key.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value, in the row\u0027s console spelling.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "row",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "WorldInterfaceWrite"
+    },
+    "WorldInterfaceNode": {
+      "description": "One node of an interface surface\u0027s tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "id": {
+          "description": "The node\u0027s id, unique among its siblings: a node\u0027s instance id is the path of ids from its surface\u0027s root, a collection\u0027s instance adding its cell\u0027s key, or a back\u0027s place.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorldInterfaceNodeKind",
+          "description": "What the node is."
+        },
+        "width": {
+          "$ref": "#/$defs/WorldInterfaceSize",
+          "description": "The node\u0027s width, or null to fit its content.",
+          "default": null
+        },
+        "height": {
+          "$ref": "#/$defs/WorldInterfaceSize",
+          "description": "The node\u0027s height, or null to fit its content.",
+          "default": null
+        },
+        "padding": {
+          "description": "The room inside the node\u0027s edges before its children, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "gap": {
+          "description": "The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.",
+          "type": "number",
+          "default": 0
+        },
+        "justify": {
+          "$ref": "#/$defs/WorldInterfaceAlignment",
+          "description": "Where the children sit along the main axis when they leave room over.",
+          "default": "Start"
+        },
+        "align": {
+          "$ref": "#/$defs/WorldInterfaceAlignment",
+          "description": "Where each child sits across the axis when it does not fill it.",
+          "default": "Start"
+        },
+        "across": {
+          "description": "Whether a collection lays its instances out left to right (true) or top to bottom.",
+          "type": "boolean",
+          "default": false
+        },
+        "row": {
+          "description": "The row a collection repeats its child over, as its reader reads it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "last": {
+          "description": "How many of a collection\u0027s cells it shows, counted back from the row\u0027s last (a pile\u0027s top cards), or 0 for every cell.",
+          "type": "integer",
+          "default": 0
+        },
+        "template": {
+          "description": "A text node\u0027s template, read as WorldInterfaceTemplate reads every template.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fontSize": {
+          "description": "A text node\u0027s em, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "ink": {
+          "description": "A text node\u0027s colour, or a box\u0027s fill: a literal colour or a state.row.key reference to a text cell holding one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "image": {
+          "description": "An image node\u0027s creation name, a template ({faces[$key]} picks a card\u0027s face from a surface list); a node whose name fills empty draws nothing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "stroke": {
+          "description": "A box\u0027s outline colour, or null for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "strokeWidth": {
+          "description": "A box\u0027s outline width, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "radius": {
+          "description": "A box\u0027s corner radius, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "write": {
+          "$ref": "#/$defs/WorldInterfaceWrite",
+          "description": "A button\u0027s cell write.",
+          "default": null
+        },
+        "label": {
+          "description": "The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "when": {
+          "$ref": "#/$defs/WorldPlacementResponseCondition",
+          "description": "The condition the node shows under, or null for always.",
+          "default": null
+        },
+        "children": {
+          "$ref": "#/$defs/WorldInterfaceNodeList",
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "title": "WorldInterfaceNode"
+    },
+    "WorldInterfaceNodeList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/WorldInterfaceNode"
+      }
     },
     "ShapeNonNullable54": {
       "anyOf": [

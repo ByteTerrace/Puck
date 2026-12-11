@@ -528,7 +528,9 @@ clock only keeps the host from running faster than the world's rate
 The display follows the extent its host asks each frame to fill
 (`WorldDisplayExtent`): a windowed display follows the window's client area, so
 a resize or a maximize renders at the window's own pixels, and the document's
-`host.width` and `host.height` are only the window's first client size. A
+`host.width` and `host.height` are only the window's first client size. The
+engine has no window size of its own, so a windowed boot of a document that
+authors neither (and passes no `--width` and `--height`) is refused. A
 minimized window keeps the display as it was. On the frame that reports a new
 extent, the render root (`RenderGraphRuntimeNode.Resize`) schedules every
 instance against it, every camera and session view fits its declared extent to
@@ -598,6 +600,12 @@ continues. Its full control table is
 `views.seatRig` authors framing, `views.seatControl` authors the
 world's `World|Body` yaw reference and pitch envelope, and
 `seatDefaults.seatCameraFeel` authors portable sensitivity/inversion/arming/rate.
+A seat rig that reaches an `orbit` op takes live yaw and pitch input, which
+`seatControl` bounds, so it needs one. A rig that reaches none frames a fixed
+view and may leave `seatControl` out: no look input, follow, crossing or jump
+turns its look, and the frame its camera-framed movement resolves in is the way
+the rig's own picture faces (`WorldSeatViewState.NotePresented`). The
+standard's side-on camera (`worlds/standard/side-on.puck`) is one.
 `world.view.camera [player] [full|<key>,<key>...]` reads the last composed
 camera's eye, target, forward direction and vertical field of view. The
 `source` is `seat`, `framing` or `override`. The `camera` field names an
@@ -1536,8 +1544,11 @@ Physical chess stands on the gallery's game station, whose holodeck stands the
 pieces as bodies while chess is shown
 ([`station.puck`](../../worlds/standard/games/chess/station.puck); its
 [notes](../../worlds/gallery/game-station.md) cover play, its computer opponent,
-and its scenarios), near the board game room's prior-art Go and Reversi tables
-([Go](../../experimental/debug-world/go.md), [Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the
+and its scenarios; Go, Sternhalma and backgammon are among its games, [`go/station.puck`](../../worlds/standard/games/go/station.puck),
+[`sternhalma/station.puck`](../../worlds/standard/games/sternhalma/station.puck) and
+[`backgammon/station.puck`](../../worlds/standard/games/backgammon/station.puck)),
+near the board game room's prior-art Reversi table
+([Reversi](../../experimental/debug-world/reversi.md)). Its board uses the tabletop primitive (see the
 [schema reference](../Puck.World.Schema/README.md#discrete-boards-cards-and-turns)),
 and `world.tabletop` reads the board's frame, observation, and bound rows.
 
@@ -2600,7 +2611,10 @@ an ink outline through the `inkLow`/`inkHigh` curvature band.
 `render.sky.layers[]` is the authored-order stack of repeatable `gradient`,
 `skyDisc`, `stars`, `clouds`, `aurora`, `noise`, `pattern`, `panorama`
 and `panel` layers, with opacity, blend, visibility, masks, transforms and
-quality tiers. `render.atmosphere` controls the air outside that stack: a
+quality tiers. A `skyDisc` is a glow, a flat disc when it states an `edge` (the
+share of its radius the rim fades over, in `(0, 1]`; an add blend draws a bright
+disc, an over blend an opaque one), or the image a `texture` screen shows, whose
+rim is the `edge` or a fiftieth of the radius. `render.atmosphere` controls the air outside that stack: a
 `fog { density, color, anisotropy, height { base, falloff } }` in-scatters the
 sky or its authored colour, and the light of the directional lights by its
 anisotropy's phase when positive (zero by default); a `haze { amount, anisotropy, height }` scatters the sky and
@@ -2693,7 +2707,7 @@ section's `clock` and `keys` hold partial records that address a light or a
 layer by its `name`, of its own kind (`keys [ { at: 0, layers { sun:
 skyDisc(intensity: 0) } } ]`), each field keyed through the keys that state it. A
 key states values only: a count, a seed, a kind, a name, a light's shadowing,
-the sun disc's light slot and a gradient's stop count are structure and
+the sun disc's light slot and edge and a gradient's stop count are structure and
 refused by name, as is a field keyed both by its own keys and by the
 section's. Values that must hold an order (a gradient's stop elevations, the
 ink band's `inkLow` below its `inkHigh`) key on one clock and bind no state

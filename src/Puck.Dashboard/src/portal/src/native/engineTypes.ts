@@ -199,9 +199,108 @@ export interface LanguageServerChannel {
   close(): void;
 }
 
+/** One cell of a table row as a player reads it (`BrowserTableCell`): an anonymous back (`hidden`, empty key, zero
+ * value) stands for a cell the player may not read. */
+export interface TableCell {
+  key: string;
+  value: bigint;
+  text: string | null;
+  hidden: boolean;
+}
+
+/** One table row as a player reads it (`BrowserTableRow`), with the count of cells its policy withheld. */
+export interface TableRow {
+  name: string;
+  kind: CellKindName;
+  cells: TableCell[];
+  hiddenCount: number;
+}
+
+/** The authority's decision on a player's write, reported by the step that drained it. */
+export interface TableWriteDecision {
+  applied: boolean;
+  code: string;
+  detail: string;
+}
+
+/** One glyph of a laid-out text run, at its pen position from the node's left edge. */
+export interface InterfaceGlyph {
+  text: string;
+  x: number;
+}
+
+/** One paint command of a laid-out interface node, in viewport units (CSS pixels). */
+export interface InterfacePaint {
+  kind: "Box" | "Text" | "Image";
+  fill: string | null;
+  stroke: string | null;
+  strokeWidth: number;
+  radius: number;
+  ink: string | null;
+  em: number;
+  baseline: number;
+  glyphs: InterfaceGlyph[] | null;
+  image: string | null;
+}
+
+/** One laid-out interface node: its id (stable across frames), its rectangle, its paint, and what a screen reader and
+ * focus read of it. */
+export interface InterfaceNode {
+  id: string;
+  role: "button" | "text" | "img" | "group";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  paint: InterfacePaint[];
+  label: string | null;
+  enabled: boolean;
+  focusOrder: number;
+}
+
+/** An interface surface laid out for one viewport, as the table's seat is shown it. */
+export interface InterfaceFrame {
+  scale: number;
+  width: number;
+  height: number;
+  nodes: InterfaceNode[];
+}
+
+/** What an engine build says about itself (`Version`). */
+export interface EngineVersion {
+  /** The world document schema tag the build parses and validates against. */
+  schemaVersion: string;
+  /** The content identity of the world schema the build was built with, which a schema bundle must carry as its
+   * `x-puck.identity` for the engine to boot against it; absent from a build that carries none. */
+  schemaIdentity?: string | null;
+  engine: string;
+  /** The commit the build was made at: provenance, shown and never compared. */
+  commit: string;
+}
+
 /** The engine handle every host implementation (inline or worker) exposes identically. */
 export interface WorldEngine {
-  version(): Promise<{ schemaVersion: string; engine: string; commit: string }>;
+  /** Sets the font (a TrueType or OpenType file, base64) every interface surface measures and places its text in. */
+  interfaceFont(base64: string): Promise<void>;
+  /** Lays one of a running table's interface surfaces out for a viewport, as its seat is shown it. */
+  tableFrame(handle: string, surface: string, width: number, height: number): Promise<InterfaceFrame>;
+  /** Activates a node of a table's surface as its seat, the one path every activation takes; reports whether it
+   * submitted a write, which the next `tableStep` decides. */
+  tableActivate(handle: string, surface: string, node: string): Promise<boolean>;
+  /** Boots a world's authority in the engine over a standalone document for the one seat (a principal token, `seat1`)
+   * the page plays as: every later read and write of the table is that seat's. */
+  tableOpen(json: string, seat: string): Promise<{ ok: true; handle: string; rateHz: number } | { ok: false; errors: EngineDiagnostic[]; error: string | null }>;
+  /** Advances a running table by whole ticks at its document's rate; reports the decision on the latest drained write. */
+  tableStep(handle: string, ticks: number): Promise<{ tick: bigint; lastWrite: TableWriteDecision | null }>;
+  /** Reads rows of a running table as its seat may read them. */
+  tableView(handle: string, rows: readonly string[]): Promise<TableRow[]>;
+  /** Submits one cell write as the table's seat, as its console would; the next `tableStep` decides it. */
+  tableWrite(handle: string, row: string, key: string, value: string): Promise<void>;
+  /** Hashes a running table's state store. */
+  tableHash(handle: string): Promise<string>;
+  /** Stops a running table. */
+  tableClose(handle: string): Promise<void>;
+  version(): Promise<EngineVersion>;
   parse(json: string): Promise<ParseResult>;
   parseFragment(fragmentJson: string, hostJson: string, alias: string): Promise<ParseResult>;
   canonicalize(json: string): Promise<ParseResult>;

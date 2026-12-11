@@ -83,8 +83,9 @@ them.
 - `gate` and `affected` hold the heavy lease through each heavy suite, and
   `puck test` holds it whenever it runs more than one world; a single world
   stays unleased. The verbs that bake or trace in their own process
-  (`mesh audit`, `mesh preview`, `mesh scene`) hold it through their work
-  and take `--wait` like `puck lease heavy`, defaulting to two hours. None of these is wrapped by hand. A child of a process that already
+  (`mesh audit`, `mesh preview`, `mesh scene`) and the browser engine's
+  publish (`official engine`) hold it through their work and take `--wait`
+  like `puck lease heavy`, defaulting to two hours. None of these is wrapped by hand. A child of a process that already
   holds a lease is admitted beside its parent's slot, so a run does not wait
   on itself.
 - A GPU lease does not reserve CPU or memory. Parallel headless replay workers

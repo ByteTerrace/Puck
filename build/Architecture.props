@@ -327,13 +327,16 @@
              leaf's dependency. Keeping one durable writer avoids a weaker independent stub implementation. -->
         <PuckArchitectureProfile Include="Puck.Launcher.Stub" Allow="Puck.Confinement;Puck.Abstractions;Puck.Maths" />
         <!-- The browser-wasm engine (docs/project-map.md's Puck.World.Browser row): Schema's closure plus
-             Puck.World.Schema itself, since this project references it directly, and the authoring toolchain
-             (Puck.Transpiler, Puck.World.Transpiler) the studio edits .puck sources through. Composition-roots layer, same as
-             every other host that composes a whole world document and runs it standalone — this one runs it inside
-             a browser tab instead of a desktop process. Its profile is what proves this project never grows a
-             Presentation, Backends, or Puck.World.Server edge just because it happens to sit at Composition roots'
-             rank: nothing here renders, hosts a network peer, or runs authoritative mutation. -->
-        <PuckArchitectureProfile Include="Puck.World.Browser" Forbid="Backends;Presentation;Puck.World.Server;Puck.Embeddings" />
+             Puck.World.Schema itself, since this project references it directly, the authoring toolchain
+             (Puck.Transpiler, Puck.World.Transpiler) the studio edits .puck sources through, and a world's authority
+             (Puck.World.Server, with Puck.World.Machines' host standing no engines), which a website table runs in
+             the tab so a solo game plays the same rules on the same authority a hosted table does. Composition-roots
+             layer, same as every other host that composes a whole world document and runs it standalone; this one
+             runs it inside a browser tab instead of a desktop process. Its profile is what proves this project never
+             grows a Presentation, Backends or embeddings edge just because it happens to sit at Composition roots'
+             rank: nothing here renders, and embeddings reach a world only through their dynamically loaded
+             extension. -->
+        <PuckArchitectureProfile Include="Puck.World.Browser" Forbid="Backends;Presentation;Puck.Embeddings" />
     </ItemGroup>
 
     <!--

@@ -22,7 +22,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
 
     /// <summary>The spelling a refusal quotes for one body reference.</summary>
     public static readonly string BodyRefVocabulary =
-        (("a 'body:<n>', 'argmax:<row>'/'argmin:<row>', 'cell:<row>:<key>', 'chair:<boardRow>:<side>', 'placement:<id>'/'placement:$each', or a bound " +
+        (("a 'body:<n>', 'argmax:<row>'/'argmin:<row>', 'cell:<row>:<key>', 'chair:<boardRow>:<side>', 'placement:<id>'/'placement:$each', 'strike:striker'/'strike:struck' inside 'forEach: strikes()', or a bound " +
         string.Join(
         separator: '/',
         values: RuleBindingTokens.Bindings.Select(selector: static entry => $"'{RuleBindingTokens.ReferenceTokenOf(keyToken: entry.KeyToken)}'")
@@ -54,6 +54,49 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     };
 
     private string? m_identityNamespace;
+    // The catalog ordinals of the rows the world's rules write, once the price sheet has told the context which rules
+    // run (LearnRuleWrites); null until then, when every row may change.
+    private HashSet<int>? m_ruleWritten;
+    // The rows a search job writes its answer into.
+    private HashSet<string>? m_searchWritten;
+
+    /// <summary>Learns which rows the world's rules write, so a rule-owned row that no rule writes, no search answers
+    /// into and no other world's row feeds is one play cannot change (<see cref="RowChangesInPlay"/>).</summary>
+    /// <param name="rules">Every rule and interaction the world runs.</param>
+    public void LearnRuleWrites(IEnumerable<Puck.State.Rules.CompiledRule> rules) {
+        ArgumentNullException.ThrowIfNull(argument: rules);
+
+        var written = new HashSet<int>();
+        var writes = new List<Puck.State.CellAccess>();
+
+        foreach (var rule in rules) {
+            writes.Clear();
+            rule.CollectWrites(into: writes);
+            foreach (var write in writes) {
+                _ = written.Add(item: write.RowOrdinal);
+            }
+        }
+        m_ruleWritten = written;
+    }
+    /// <inheritdoc/>
+    /// <remarks>A rule-owned row refuses every write from outside the rules (a player's, the console's, a door's
+    /// mutation), so once the rules are known, such a row no rule writes, no search answers into and no follow feeds
+    /// cannot change in play.</remarks>
+    public override bool RowChangesInPlay(int rowOrdinal) {
+        if ((m_ruleWritten is not { } written) || written.Contains(item: rowOrdinal)) {
+            return true;
+        }
+        if (
+            (FindRowAt(rowOrdinal: rowOrdinal) is not { } declaration) ||
+            (WorldDefinitionRows.FindStateRow(rows: Definition.State, name: declaration.Name.Value) is not { RuleOwned: true, Follows: null, HostOwned: false } row)
+        ) {
+            return true;
+        }
+
+        m_searchWritten ??= [.. (Definition.SearchRaw?.Jobs ?? []).Select(selector: static job => job.Best).OfType<string>()];
+
+        return m_searchWritten.Contains(item: row.Name.Value);
+    }
 
     /// <inheritdoc/>
     public override bool AdmitsPublication(string name) =>
@@ -122,6 +165,13 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                 Subject: subject,
                 Surface: surface
             );
+        }
+        if (reference.Call is { Channel: WorldStrikeIteration.Channel } strikes) {
+            if (strikes.Count != 0) {
+                throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'forEach' sweeps '{reference.Spelling}', which does not spell 'strikes()'");
+            }
+            Needs.Add(facet: FacetRef.Of<IWorldStrikes>());
+            return new WorldStrikeIteration(Bodies: Definition.Population.Capacity);
         }
         if (reference.Call is not { Channel: "inputEvents" } call) { return null; }
         if (call.Count < 1) { throw new RuleException(WorldRuleRefusal.ChannelMalformed, ruleName, "inputEvents expects one input owner"); }
@@ -549,8 +599,9 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
 
         // A body reference names the body as the key: the `bodyIndex` read compiled as the expression key of that one
         // read (the `$expr:` spelling's program), resolved at every firing, so a placement's inhabitant is the body
-        // the census seats now and -1 (no body) while it has none.
-        if (reference.Call is { Channel: BodyIndexChannel }) {
+        // the census seats now and -1 (no body) while it has none. A strike meeting's striker or struck body
+        // (`key: strike(each, struck)`) is the same: the read compiled as the key, resolved at every firing.
+        if (reference.Call is { Channel: BodyIndexChannel or WorldStrikes.ReadChannel }) {
             return (-1, default, RuleCompiler.CompileKeyExpression(
                 context: this,
                 expression: new Puck.State.ExpressionProgram([Puck.State.Instruction.Operand(name: reference)]),
@@ -769,6 +820,23 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                     Kind: CompiledBodyRefKind.Placement,
                     Row: null
                 );
+            case WorldStrikes.BodyReference: {
+                    StrikeParty? party = value switch {
+                        "striker" => StrikeParty.Striker,
+                        "struck" => StrikeParty.Struck,
+                        _ => null,
+                    };
+
+                    if ((party is null) || (Iteration is not WorldStrikeIteration)) {
+                        throw new RuleException(
+                            detail: $"'{channel}' names 'strike:{value}' — spell 'strike:striker' or 'strike:struck' inside 'forEach: strikes()'",
+                            refusal: WorldRuleRefusal.StrikeMalformed,
+                            ruleName: ruleName
+                        );
+                    }
+
+                    return new CompiledBodyRef(Index: ((int)party.Value), Kind: CompiledBodyRefKind.Strike, Row: null);
+                }
             default:
                 throw new RuleException(
                     detail: $"'{channel}' names body-reference token '{kind}:{value}' — expected {BodyRefVocabulary}",
@@ -822,6 +890,7 @@ public static partial class WorldFactsVocabulary {
             BodyMotionArm<WorldEffect.ScaleVerticalVelocity>(discriminator: "scaleVerticalVelocity"),
             BodyMotionArm<WorldEffect.PlanarImpulse>(discriminator: "planarImpulse"),
             BodyMotionArm<WorldEffect.TimedMove>(discriminator: "timedMove"),
+            BodyProgramArm<WorldEffect.Strike>(discriminator: WorldStrikes.EffectDiscriminator),
             BodyProgramArm<WorldEffect.StartTimer>(discriminator: "startTimer"),
             BodyMotionArm<WorldEffect.Designate>(discriminator: "designate"),
             new WorldFactsEffectArm(
@@ -841,6 +910,16 @@ public static partial class WorldFactsVocabulary {
                 ),
                 discriminator: "applyRigidImpulse",
                 effectType: typeof(WorldEffect.ApplyRigidImpulse)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveCarry(context: context, effect: ((WorldEffect.CarryBody)effect), ruleName: ruleName),
+                discriminator: "carryBody",
+                effectType: typeof(WorldEffect.CarryBody)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveRelease(context: context, effect: ((WorldEffect.ReleaseCarried)effect), ruleName: ruleName),
+                discriminator: "releaseCarried",
+                effectType: typeof(WorldEffect.ReleaseCarried)
             ),
             new WorldFactsEffectArm(
                 compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveFieldPaint(

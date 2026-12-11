@@ -282,12 +282,13 @@ public sealed class FixedSweepGrid {
         var low = m_cellStart[cell];
         var high = m_cellStart[(cell + 1)];
         var end = high;
-        // A cell's slice is sorted by least X, and a sphere whose least X lies more than a cell width before the box
-        // ends before it: its X interval is at most two of the largest radii wide.
-        var lowest = box.Minimum.X.Value.SubtractSaturating(right: m_width);
+        // A cell's slice is sorted by least X, and a sphere whose least X lies more than two of the largest radii before
+        // the box ends before it: its X interval is at most that wide. Wide arithmetic, since at carrier-scale radii the
+        // two radii do not fit the raw carrier the cell width saturates in.
+        var lowest = (((Int128)box.Minimum.X.Value) - (((Int128)m_maximumRadius) * 2));
 
         low += PartitionPoint.Of(
-            isBefore: static (state, entry) => (state.Rows[entry].Bounds.Minimum.X.Value < state.Lowest),
+            isBefore: static (state, entry) => (((Int128)state.Rows[entry].Bounds.Minimum.X.Value) < state.Lowest),
             span: m_entries.AsSpan(length: (high - low), start: low),
             state: (Rows: m_rows, Lowest: lowest)
         );

@@ -1,0 +1,25 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table seats capacity(1) = [1]
+    table cards capacity(8) = range(0, 8)
+    pile stockOf[1] of cards capacity(8) = map(range(0, 8), k => $"{k}")
+    pile wasteOf[1] of cards capacity(8)
+    table askOf[1] capacity(2) {
+      card = 5
+      done = 0
+    }
+  }
+}
+
+rule "move" {
+  forEach: seats
+  local card = askOf[$each].card
+  when askOf[$each].done == 0
+  transaction {
+    transform transfer(from: stockOf[$each], to: wasteOf[$each], selector: Slice, key: (card))
+    askOf[$each].done = 1
+  }
+}

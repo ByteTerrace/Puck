@@ -161,18 +161,18 @@ public class LinterCoverageTests {
         );
     }
     // A root that declares `schema` and no `basis` is still a root: a basis-shaped discriminator would leave every
-    // standalone world (backgammon, chinese-checkers, moth, pipeline) with neither reference lint nor semantic
-    // validation, so a misspelled row inside its own rules would be reported by nothing.
+    // standalone world (mancala, moth, pipeline) with neither reference lint nor semantic validation, so a misspelled
+    // row inside its own rules would be reported by nothing.
     [Fact]
     public void StandaloneRootWithNoBasisReportsItsOwnMisspelledStateRow() {
         var fullPath = Path.Combine(
             path1: ShippedWorlds.FindDirectory(),
-            path2: "games/backgammon.puck"
+            path2: "games/mancala.puck"
         );
         var decompiled = File.ReadAllText(path: fullPath);
 
-        const string Original = "when checkerPoint[w0] !=";
-        const string Misspelled = "when checkerPointXTYPO[w0] !=";
+        const string Original = "when mancalaMoveRequest !=";
+        const string Misspelled = "when mancalaMoveRequestXTYPO !=";
         var typoAt = decompiled.IndexOf(
             comparisonType: StringComparison.Ordinal,
             value: Original
@@ -226,7 +226,7 @@ public class LinterCoverageTests {
         );
 
         Assert.Contains(
-            "checkerPointXTYPO",
+            "mancalaMoveRequestXTYPO",
             lintFinding.Message,
             StringComparison.Ordinal
         );

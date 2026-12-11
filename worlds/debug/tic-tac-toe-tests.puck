@@ -1,0 +1,196 @@
+// Tic-tac-toe played as cells alone from the standard's library (../standard/games/tic-tac-toe/rules.puck), the classic
+// game of three a side: `puck test worlds/debug/tic-tac-toe-tests.puck --reproduce`. Two tables, X played by `seat1` through
+// the mailbox; a test that wants the computer at a mark says so. A cell is keyed row * 3 + column, 4 the centre.
+
+schema: "puck.world.definition.v1"
+documentId: "tic-tac-toe-tests"
+
+import "../standard/games/tic-tac-toe/rules"
+
+state {
+  world {
+    ticTacToeState(count: 2, pace: 0)
+  }
+}
+ticTacToeGame()
+ticTacToeComputer()
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeMark" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeRequest" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeAsk" }
+]
+
+// The classic box has eight lines, the centre lying on four of them and a corner on three.
+test "the classic box lists its eight lines" {
+  expect {
+    count(ticTacToeLineOf0) == 8
+    ticTacToeThrough3[4] >= 0
+    ticTacToeThrough2[0] >= 0
+    ticTacToeThrough3[0] == -1
+  }
+}
+
+// X claims the centre; the turn passes to O and the other table is untouched.
+test "a move claims a cell and passes the turn" {
+  when {
+    seat1: world.state.cell.set ticTacToeMark 0 1
+    seat1: world.state.cell.set ticTacToeCell 0 4
+    seat1: world.state.cell.set ticTacToeRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    ticTacToeResult[0] == 1
+    ticTacToeBoardOf0[4] == 1
+    ticTacToeTurn[0] == 2
+    ticTacToeMoves[0] == 1
+    ticTacToeBoardOf1[4] == 0
+  }
+}
+
+// A move out of turn is refused and claims nothing.
+test "a move out of turn is refused" {
+  when {
+    seat1: world.state.cell.set ticTacToeMark 0 2
+    seat1: world.state.cell.set ticTacToeCell 0 0
+    seat1: world.state.cell.set ticTacToeRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    ticTacToeResult[0] == -1
+    ticTacToeBoardOf0[0] == 0
+    ticTacToeTurn[0] == 1
+  }
+}
+
+// A move on a claimed cell is refused.
+test "a move on a claimed cell is refused" {
+  given {
+    ticTacToeBoardOf0[4] = 2
+  }
+  when {
+    seat1: world.state.cell.set ticTacToeMark 0 1
+    seat1: world.state.cell.set ticTacToeCell 0 4
+    seat1: world.state.cell.set ticTacToeRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    ticTacToeResult[0] == -1
+    ticTacToeBoardOf0[4] == 2
+  }
+}
+
+// X completing the top row wins, the line is named and the win counted; a further move is refused.
+test "a whole line wins" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[1] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeBoardOf0[8] = 2
+    ticTacToeMoves[0] = 4
+  }
+  when {
+    seat1: world.state.cell.set ticTacToeMark 0 1
+    seat1: world.state.cell.set ticTacToeCell 0 2
+    seat1: world.state.cell.set ticTacToeRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    ticTacToeWinner[0] == 1
+    ticTacToeXWins[0] == 1
+    ticTacToeLineCell0[ticTacToeWonLine[0]] == 0
+    ticTacToeLineCell2[ticTacToeWonLine[0]] == 2
+  }
+}
+
+// A full board with no line won is a draw.
+test "a full board with no line is a draw" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[1] = 2
+    ticTacToeBoardOf0[2] = 1
+    ticTacToeBoardOf0[3] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeBoardOf0[5] = 2
+    ticTacToeBoardOf0[6] = 2
+    ticTacToeBoardOf0[7] = 1
+    ticTacToeMoves[0] = 8
+  }
+  when {
+    seat1: world.state.cell.set ticTacToeMark 0 1
+    seat1: world.state.cell.set ticTacToeCell 0 8
+    seat1: world.state.cell.set ticTacToeRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    ticTacToeWinner[0] == 3
+    ticTacToeDraws[0] == 1
+  }
+}
+
+// The computer at O takes the win when it has one, and blocks X's line when it has none.
+test "the computer wins when it can and blocks otherwise" {
+  given {
+    ticTacToeComputerO[0] = 1
+    ticTacToeTurn[0] = 2
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[1] = 1
+    ticTacToeBoardOf0[3] = 2
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeMoves[0] = 4
+    ticTacToeComputerO[1] = 1
+    ticTacToeTurn[1] = 2
+    ticTacToeBoardOf1[0] = 1
+    ticTacToeBoardOf1[1] = 1
+    ticTacToeBoardOf1[4] = 2
+    ticTacToeMoves[1] = 3
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    ticTacToeBoardOf0[5] == 2
+    ticTacToeWinner[0] == 2
+    ticTacToeBoardOf1[2] == 2
+    ticTacToeWinner[1] == 0
+  }
+}
+
+// Two computers play a game through, which ends with a winner or a draw, and wait for a new game.
+test "two computers play a game through" {
+  given {
+    ticTacToeComputerX[0] = 1
+    ticTacToeComputerO[0] = 1
+  }
+  when {
+    ticks 30
+  }
+  expect {
+    ticTacToeWinner[0] > 0
+    (ticTacToeXWins[0] + ticTacToeOWins[0] + ticTacToeDraws[0]) == 1
+    ticTacToeMoves[0] >= 5
+  }
+}
+
+// A new game asked for clears the board in the tick it is asked, and the mark that did not start the last starts.
+test "a new game clears the board and the other mark starts" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeMoves[0] = 2
+    ticTacToeWinner[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set ticTacToeAsk 0 1 add
+    ticks 2
+  }
+  expect {
+    ticTacToeGames[0] == 1
+    ticTacToeWinner[0] == 0
+    ticTacToeMoves[0] == 0
+    ticTacToeTurn[0] == 2
+    sum(ticTacToeBoardOf0) == 0
+  }
+}

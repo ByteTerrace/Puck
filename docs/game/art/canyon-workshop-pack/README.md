@@ -73,7 +73,7 @@ The existing implementation and functions are mapped by
 [gallery.puck](../../../../worlds/gallery/gallery.puck),
 [paintings.puck](../../../../experimental/debug-world/paintings.puck) (prior art) and
 [the game station](../../../../worlds/standard/game-station.puck) and
-[go.puck](../../../../experimental/debug-world/go.puck) (prior art). The
+[its Go board](../../../../worlds/standard/games/go/station.puck). The
 [SDF authoring skill](../../../../.claude/skills/sdf-authoring/SKILL.md)
 owns the primitive and surface vocabulary; the
 [Moth pack](../moth-concept-pack/README.md) owns the character's fixed design.

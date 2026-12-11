@@ -572,7 +572,7 @@ public static partial class WorldSchema {
     public static JsonObject Bundle(SplitSchema split) {
         var root = ((JsonObject)split.Root.DeepClone()!);
 
-        StampBundleCommit(root: root);
+        StampBundleIdentity(root: root, split: split);
 
         var sectionsByName = split.Sections.ToDictionary(
             keySelector: s => s.Name,

@@ -1,0 +1,219 @@
+{
+  "description": "The interface surfaces: retained UI trees a host lays out for each reader.",
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "surfaces": {
+      "description": "Gets the authored surfaces, coalesced in the accessor as Elements is.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "One interface surface: a tree a reader is shown, laid out for that reader\u0027s viewport.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "description": "The surface\u0027s id, unique within the section; a host asks for a surface by it.",
+            "type": "string"
+          },
+          "root": {
+            "description": "The tree\u0027s root node.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "The node\u0027s id, unique among its siblings: a node\u0027s instance id is the path of ids from its surface\u0027s root, a collection\u0027s instance adding its cell\u0027s key, or a back\u0027s place.",
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceNodeKind",
+                "description": "What the node is."
+              },
+              "width": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceSize",
+                "description": "The node\u0027s width, or null to fit its content.",
+                "default": null
+              },
+              "height": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceSize",
+                "description": "The node\u0027s height, or null to fit its content.",
+                "default": null
+              },
+              "padding": {
+                "description": "The room inside the node\u0027s edges before its children, in logical units.",
+                "type": "number",
+                "default": 0
+              },
+              "gap": {
+                "description": "The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.",
+                "type": "number",
+                "default": 0
+              },
+              "justify": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceAlignment",
+                "description": "Where the children sit along the main axis when they leave room over.",
+                "default": "Start"
+              },
+              "align": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceAlignment",
+                "description": "Where each child sits across the axis when it does not fill it.",
+                "default": "Start"
+              },
+              "across": {
+                "description": "Whether a collection lays its instances out left to right (true) or top to bottom.",
+                "type": "boolean",
+                "default": false
+              },
+              "row": {
+                "description": "The row a collection repeats its child over, as its reader reads it.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "last": {
+                "description": "How many of a collection\u0027s cells it shows, counted back from the row\u0027s last (a pile\u0027s top cards), or 0 for every cell.",
+                "type": "integer",
+                "default": 0
+              },
+              "template": {
+                "description": "A text node\u0027s template, read as WorldInterfaceTemplate reads every template.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "fontSize": {
+                "description": "A text node\u0027s em, in logical units.",
+                "type": "number",
+                "default": 0
+              },
+              "ink": {
+                "description": "A text node\u0027s colour, or a box\u0027s fill: a literal colour or a state.row.key reference to a text cell holding one.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "image": {
+                "description": "An image node\u0027s creation name, a template ({faces[$key]} picks a card\u0027s face from a surface list); a node whose name fills empty draws nothing.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "stroke": {
+                "description": "A box\u0027s outline colour, or null for none.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "strokeWidth": {
+                "description": "A box\u0027s outline width, in logical units.",
+                "type": "number",
+                "default": 0
+              },
+              "radius": {
+                "description": "A box\u0027s corner radius, in logical units.",
+                "type": "number",
+                "default": 0
+              },
+              "write": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceWrite",
+                "description": "A button\u0027s cell write.",
+                "default": null
+              },
+              "label": {
+                "description": "The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "when": {
+                "$ref": "./common.schema.json#/$defs/WorldPlacementResponseCondition",
+                "description": "The condition the node shows under, or null for always.",
+                "default": null
+              },
+              "children": {
+                "$ref": "./common.schema.json#/$defs/WorldInterfaceNodeList",
+                "description": "Gets the node\u0027s children. Absent and empty read alike, coalesced here as Elements is.",
+                "default": null
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": false,
+            "title": "WorldInterfaceNode"
+          },
+          "width": {
+            "description": "The surface\u0027s design width in logical units: a host scales the tree so this many units span its viewport\u0027s width, and lays it out to the viewport\u0027s height at that scale.",
+            "type": "number",
+            "default": 360
+          },
+          "lists": {
+            "description": "Gets the surface\u0027s lists, coalesced in the accessor as Elements is.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "A named list of words a surface\u0027s templates index ({names[$key]}): a card\u0027s spoken name or its face\u0027s creation name by the card\u0027s key.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "id": {
+                  "description": "The list\u0027s name, unique within its surface.",
+                  "type": "string"
+                },
+                "items": {
+                  "description": "The words, indexed from 0.",
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "items"
+              ],
+              "additionalProperties": false,
+              "title": "WorldInterfaceList"
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "id",
+          "root"
+        ],
+        "additionalProperties": false,
+        "title": "WorldInterfaceSurface"
+      },
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "default": null,
+  "title": "WorldInterfaceSection"
+}

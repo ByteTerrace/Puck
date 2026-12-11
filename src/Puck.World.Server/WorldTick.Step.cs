@@ -358,6 +358,9 @@ public sealed partial class WorldTick {
         // from the facet either side needs) BEFORE the advance passes, so an orphaned target re-enters rigid
         // integration and contact in the same tick its carrier disappeared rather than skipping one.
         Host.Engagement.ResolveMounts();
+        // The strike stage keeps where every body stands as the tick begins, and takes the tick's meetings once the bodies
+        // have stepped, before any rule writes (WorldPopulation.Strikes.cs).
+        Host.Population.BeginStrikes();
         // The bodies sample what they read of the field regions before either half of the tick advances them, so a
         // medium hold's phase-4 law reads this tick's surface, never last tick's.
         Host.Population.StepBodies(
@@ -368,6 +371,7 @@ public sealed partial class WorldTick {
             regionResistance: RegionResistance(tick: tick),
             jobs: Host.Jobs
         );
+        Host.Population.ResolveStrikes(stepTicks: context.StepTicks, tick: tick);
         // The nets step on the authority alone, after the bodies that hold and lean on them have moved, so the next tick's
         // contact colliders and rides read where this tick's bodies left them (WorldPopulation.StepNets).
         Host.Population.StepNets(definition: Host.Document.Definition, engineTick: stepStartEngineTick, stepTicks: context.StepTicks, tick: tick);
@@ -688,7 +692,7 @@ public sealed partial class WorldTick {
         }
         var input = submission.Input;
 
-        if (!Host.Input.TryAdmit(inputOwner, input, out var reason, submission.EntityIndex, retime: remote)) {
+        if (!Host.Input.TryAdmit(batch: in input, bodyIndex: submission.EntityIndex, presses: out var presses, principal: inputOwner, reason: out var reason, retime: remote)) {
             Host.Input.RejectControllerBatch(principal: inputOwner);
             if (!remote && m_inputRefused.Set(key: submission.EntityIndex, reason: reason) && Host.Output.HasNarrationSink) {
                 Host.Output.Narrate(channel: "input.refused", text: $"[input.refused: {inputOwner.Describe()} body:{submission.EntityIndex}: {reason}]");
@@ -696,7 +700,7 @@ public sealed partial class WorldTick {
             return new(InputRefusal: reason, Permission: verdict);
         }
         if (!remote) { _ = m_inputRefused.Clear(key: submission.EntityIndex); }
-        var applied = WorldAcceptedInput.Fold(mapping: Host.Population.InputCatalog.Mappings[input.Mapping].Channels, submission: in submission, target: body.Channels);
+        var applied = WorldAcceptedInput.Fold(mapping: Host.Population.InputCatalog.Mappings[input.Mapping], presses: in presses, submission: in submission, target: body.Channels);
 
         foreach (var scope in Host.ScopedReplaySpan) { scope.Observe(intent: in submission); }
         ApplyAcceptedBodyInput(applied: in applied, body: body);

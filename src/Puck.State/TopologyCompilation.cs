@@ -12,9 +12,11 @@ public static class TopologyCompilation {
     /// (<c>1L &lt;&lt; direction</c>), above a Box's unauthored 26 (the largest default set) so a custom vocabulary is
     /// never narrower than what every kind already carries.</summary>
     public const int MaxDirections = (sizeof(long) * 8);
-    /// <summary>The maximum named topologies in one document. A compiled topology holds one four-byte neighbour
-    /// per cell per direction and one centre per cell, at most about a mebibyte each.</summary>
-    public const int MaxTopologies = 64;
+    /// <summary>The most discrete cells one document's topologies hold together. A compiled topology holds one
+    /// four-byte neighbour per cell per direction and one centre per cell, so the document's compiled adjacency is at
+    /// most this many cells at <see cref="MaxDirections"/> each (64 MiB of neighbours), however many topologies
+    /// share it.</summary>
+    public const int MaxDocumentCells = (64 * MaxCells);
 
     /// <summary>The greatest axial hexagon radius whose cell count (<c>1 + 3r(r + 1)</c>) still fits
     /// <see cref="MaxCells"/>, computed rather than authored so the two bounds can never drift apart.</summary>

@@ -469,6 +469,20 @@ random fields of turned, scaled and mirrored shapes.
 positions reach the carrier's ends, and holds every point answer inside its
 bounds or both refusing.
 
+### Contact on a relieved or blended solid
+
+One field serves drawing and contact. A solid placement whose creation carries
+relief, or whose shapes meet by a smooth or carving blend, compiles a field
+collider whose surface is the creation's fixed-point program (its contact
+shapes, their blends and any relief over their union), not its primitives
+(`WorldColliderSet.ReliefCollider`). `WorldColliderSet` keeps its grid and
+bounds cull, everything else stays analytic, and there is no world-wide switch
+to field contact. A body advances by the certified field bound: the solid
+field's solvers carry a `CertifiedFieldSweep` over the contact bounds, spending
+at most `FixedFieldContactSolver.DefaultSweepBoundsQueryBudget` bound queries
+(`WorldSolidField`). Grounding and the slope test read the field's normal, so
+the walkable slope is the drawn slope.
+
 ### Region tapes
 
 A point query's skips are decided again at every sample, over the whole

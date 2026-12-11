@@ -64,6 +64,7 @@ public sealed partial record WorldDefinition(
     IReadOnlyList<WorldGrant>? GrantsRaw = null,
     WorldHudSection? HudRaw = null,
     WorldIconographySection? IconsRaw = null,
+    WorldInterfaceSection? InterfaceRaw = null,
     WorldStateSection? StateRaw = null,
     WorldInputHoldAuthoring? InputHoldRaw = null,
     WorldThemeSection? ThemeRaw = null,
@@ -222,6 +223,9 @@ public sealed partial record WorldDefinition(
     /// <summary>The icon repertoire the HUD and bindings draw from.</summary>
     [JsonPropertyName("icons"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorldIconographySection? IconsRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Icons); return field; } init; } = IconsRaw;
+    /// <summary>The interface surfaces: retained UI trees a host lays out for each reader.</summary>
+    [JsonPropertyName("interface"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorldInterfaceSection? InterfaceRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Interface); return field; } init; } = InterfaceRaw;
     private readonly WorldStateSection? m_state = StateRaw;
     /// <summary>The world's state: its rows and cells, body and identity state, lattices, spaces, enums, families, records and pools.</summary>
     [JsonPropertyName("state"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -546,6 +550,10 @@ public sealed partial record WorldDefinition(
     /// cursor, no panels); a world authors its own row or inherits its basis's.</summary>
     [JsonIgnore]
     public WorldHudSection Hud => (HudRaw ?? WorldHudSection.Absent);
+    /// <summary>Gets the <c>interface</c> section — ABSENT resolves to <see cref="WorldInterfaceSection.Absent"/> (no
+    /// surfaces).</summary>
+    [JsonIgnore]
+    public WorldInterfaceSection Interface => (InterfaceRaw ?? WorldInterfaceSection.Absent);
     /// <summary>Gets the <c>icons</c> section — ABSENT resolves to <see cref="WorldIconographySection.Absent"/> (no
     /// icons); a world authors its own repertoire or inherits its basis's.</summary>
     [JsonIgnore]

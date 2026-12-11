@@ -78,6 +78,9 @@ public enum CompiledBodyRefKind : byte {
     /// control application holds that chair's port, a local seat's or a remote peer's alike, or none while it stands
     /// empty.</summary>
     Chair,
+    /// <summary>A party to the strike meeting a <c>forEach: strikes()</c> sweep binds (<c>strike:striker</c> or
+    /// <c>strike:struck</c>): <see cref="CompiledBodyRef.Index"/> is a <see cref="StrikeParty"/>.</summary>
+    Strike,
 }
 /// <summary>One compiled body reference.</summary>
 /// <param name="Kind">How the reference resolves.</param>
@@ -137,7 +140,7 @@ public enum WorldRuleRefusal : byte {
     BodyFactMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$bodyState:' channel does not spell '$bodyState:<bodyRef>:<slot>' with a slot the document's state.body or state.identity declares", kind: RefusalKind.Verdict)]
     BodyStateMalformed,
-    [Refusal(door: "world.rule.compile", condition: "a 'setBodyState' effect names a register state.body does not declare as a Counter", kind: RefusalKind.Verdict)]
+    [Refusal(door: "world.rule.compile", condition: "a 'setBodyState' effect names a register state.body does not declare", kind: RefusalKind.Verdict)]
     BodyStateUnwritable,
     [Refusal(door: "world.rule.compile", condition: "a '$bodyPosition:' channel does not spell '$bodyPosition:<bodyRef>:<axis>' with an axis of x, y or z", kind: RefusalKind.Verdict)]
     BodyPositionMalformed,
@@ -183,6 +186,10 @@ public enum WorldRuleRefusal : byte {
     SpawnPointUnknown,
     [Refusal(door: "world.rule.compile", condition: "a '$kinematics:' channel does not spell '$kinematics:<bodyRef>:<witness>' with a witness name WorldKinematicsVocabulary declares", kind: RefusalKind.Verdict)]
     KinematicsMalformed,
+    [Refusal(door: "world.rule.compile", condition: "a '$fired:' channel does not spell '$fired:<bodyRef>:<channel>:tick|time' with a channel the document declares", kind: RefusalKind.Verdict)]
+    FiredMalformed,
+    [Refusal(door: "world.rule.compile", condition: "a 'releaseCarried' effect authors a launch that is not finite or a negative launchSeconds", kind: RefusalKind.Verdict)]
+    CarryMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$record:', '$recordFind:', '$recordCount:' or '$recordFree:' channel does not spell its body reference, then a pool and the slot, key field, value and field its read names as cell names and literals", kind: RefusalKind.Verdict)]
     IdentityRecordReadMalformed,
     [Refusal(door: "world.rule.compile", condition: "an '$inGroup:' channel does not spell '$inGroup:<bodyRef>:<group>' with a group id", kind: RefusalKind.Verdict)]
@@ -193,6 +200,8 @@ public enum WorldRuleRefusal : byte {
     NetMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$curvePoint:', '$curveDirection:', '$curveLength:' or '$curveStation:' channel does not name a declared curves row that compiles, a point or direction does not spell an axis of x, y or z and a distance expression, or a station does not name one of the curve's points by number", kind: RefusalKind.Verdict)]
     CurveMalformed,
+    [Refusal(door: "world.rule.compile", condition: "a 'strike(...)' read, a 'strike:' body reference or a 'strikes()' sweep is spelled outside its shape: the read must be 'strike(each, striker|struck|tick|time|angle|speed)' or 'strike(each, name, <strike>)' naming a strike some kit's action starts, inside 'forEach: strikes()'", kind: RefusalKind.Verdict)]
+    StrikeMalformed,
 }
 /// <summary>The runtime refusals only a world-owned effect arm can draw; the state-neutral ones are
 /// <see cref="RuleEffectRefusal"/>'s, and both share the evaluator's ledger.</summary>
@@ -229,4 +238,7 @@ public enum WorldRuleEffectRefusal : byte {
 
     [Refusal(door: "world.rule.effect", condition: "an 'applyRigidImpulse' effect's magnitude cell is absent, or the resulting impulse is not representable or exceeds the world's declared rigid speed ceiling", kind: RefusalKind.Verdict)]
     RigidImpulseOutOfRange,
+
+    [Refusal(door: "world.rule.effect", condition: "a 'carryBody' or 'releaseCarried' effect is refused by the population's carry check (no carry facet, out of reach, already carrying, nothing carried, a released pose that penetrates, a launch over the rigid speed ceiling), or names a body another carry of the firing names", kind: RefusalKind.Verdict)]
+    CarryRefused,
 }

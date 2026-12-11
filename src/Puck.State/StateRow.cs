@@ -378,9 +378,10 @@ public static class StateCapacity {
     /// <summary>The section's enum-count ceiling: one name table of at most <see cref="MaxEnumMembers"/> names
     /// each, held once by the catalog.</summary>
     public const int MaxEnums = 256;
-    /// <summary>The section's family-count ceiling: one member-ordinal table per family in the catalog. A family's
-    /// own size is bounded by <see cref="MaxRows"/>, since its members are rows.</summary>
-    public const int MaxFamilies = 256;
+    /// <summary>The section's family-count ceiling: one member-ordinal table per family in the catalog. Every family
+    /// holds at least one member and its members are rows, so the row ceiling bounds the families and their members
+    /// alike.</summary>
+    public const int MaxFamilies = MaxRows;
     /// <summary>The most explicit readers one row or cell visibility may retain.</summary>
     public const int MaxVisibilityReaders = 32;
     /// <summary>The most UTF-16 code units one explicit visibility reader token may retain.</summary>
@@ -388,8 +389,9 @@ public static class StateCapacity {
     /// <summary>The section's row-count ceiling. A row is one layout record, one key-to-slot map, and one version,
     /// generation and change stamp in every arena over the catalog; its cells are counted by the arena's byte
     /// ceiling (<see cref="ArenaCapacity.MaxBytes"/>), and what a rule does across rows is priced on the work
-    /// sheet.</summary>
-    public const int MaxRows = 4096;
+    /// sheet. A world standing a dozen game stations keeps a family member a station for each game's per-station
+    /// state, so its sections run to several thousand rows.</summary>
+    public const int MaxRows = 8192;
     /// <summary>The most cells a catalog lays out: every row at its cell ceiling. An arena image's per-cell tables are
     /// bounded by it.</summary>
     public const int MaxCells = (MaxRows * MaxCellsPerRow);

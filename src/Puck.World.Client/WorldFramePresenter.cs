@@ -1466,8 +1466,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         bloom = m_settings.ResolveBloom(m_client.Definition.Render, cameraRow.Rig.Bloom);
 
+        var placed = PlacedExtent(height: height, region: region, width: width);
         var pose = m_client.NamedCameraFramer(name: name, slot: 0).Resolve(
             anchors: AnchorResolver(),
+            aspect: (placed.X / placed.Y),
             camera: cameraRow,
             client: m_client,
             definition: m_client.Definition,
@@ -1481,8 +1483,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         if (!m_namedCameraCuts.TryGetValue(key: name, value: out var cut)) {
             m_namedCameraCuts[name] = cut = new WorldViewCut();
         }
-
-        var placed = PlacedExtent(height: height, region: region, width: width);
 
         target = pose.Target;
         program = cameraRow.Rig;

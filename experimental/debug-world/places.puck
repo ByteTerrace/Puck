@@ -163,7 +163,7 @@ spawnPoints [
   { id: "devices", position [(4 + galleryWestShift), 0.05, 30.5], yawDegrees: 90 }
   // At the near chair of the debug world's game station (game-station-deck.puck), White's side of its holodeck chess
   // board, inside its engage radius: the context button sits her down. The board game room's tables have places of
-  // their own beside them (go.puck, reversi.puck, alchemy.puck, granaries.puck), and the room's own place is
+  // their own beside them (reversi.puck, alchemy.puck, granaries.puck), and the room's own place is
   // `boardroom` (gallery/gallery.puck).
   {
     id: "chess"

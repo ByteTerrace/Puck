@@ -131,7 +131,7 @@ public static class WorldRecipientMutations {
     /// <param name="kind">A concrete mutation kind.</param>
     /// <returns><see langword="true"/> when the door resolves the kind's installed value.</returns>
     /// <exception cref="ArgumentException"><paramref name="kind"/> is not a concrete mutation kind.</exception>
-    public static bool ResolvesReplaced(Type kind) {
+    public static bool ResolvesReplaced([System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicConstructors)] Type kind) {
         ArgumentNullException.ThrowIfNull(kind);
         if (!typeof(WorldMutation).IsAssignableFrom(kind) || kind.IsAbstract) { throw new ArgumentException("not a concrete mutation kind", nameof(kind)); }
         // A resolver captures its mutation without reading it, so an uninitialized instance selects its arm.

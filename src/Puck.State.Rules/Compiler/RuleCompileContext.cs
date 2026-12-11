@@ -20,6 +20,8 @@ public class RuleCompileContext : IRuleCostContext {
     private readonly List<RuleInstanceBinding> m_instanceBindings = [];
     private readonly HashSet<int> m_releasedInstanceSlots = [];
 
+    private readonly IReadOnlyList<StateRow> m_expandedRows;
+    private readonly Dictionary<string, int> m_rowIndexByName;
     private readonly string?[] m_tableErrors;
     private readonly CompiledTable?[] m_tables;
 
@@ -44,7 +46,16 @@ public class RuleCompileContext : IRuleCostContext {
         // section's row universe. Keep the compiler's metadata view over that same universe: resolving a generated
         // field by ordinal and then pricing it against only the authored rows would silently fall back to the
         // section-wide ceiling.
-        Rows = StateRowDeclaration.FromRows(rows: StateCatalog.ExpandRows(section: section));
+        m_expandedRows = StateCatalog.ExpandRows(section: section);
+        Rows = StateRowDeclaration.FromRows(rows: m_expandedRows);
+        // Every name a rule reads is resolved here, so a world's rows are found by one map built once rather than a scan
+        // a lookup (a whole document's rules times its rows); the first row of a name wins, as the scan's did.
+        m_rowIndexByName = new Dictionary<string, int>(capacity: m_expandedRows.Count, comparer: StringComparer.Ordinal);
+        for (var index = 0; (index < m_expandedRows.Count); index++) {
+            if (m_expandedRows[index] is { } expanded) {
+                _ = m_rowIndexByName.TryAdd(key: expanded.Name.Value, value: index);
+            }
+        }
         SimulationRateHz = simulationRateHz;
         Spaces = (section?.Spaces ?? []);
         Tables = (tables ?? []);
@@ -151,6 +162,13 @@ public class RuleCompileContext : IRuleCostContext {
 
         return ValueBounds.Exactly(values: values);
     }
+    /// <summary>Returns whether play can change a row at all: whether any rule, host, player or other world can write it
+    /// while the world runs. A read of a row play cannot change opens no binding (<see cref="RuleResponse"/>): a lookup
+    /// every station's rules read at a computed key wakes none of them. Only an administrative edit or an install can
+    /// change such a row, and an install prices the document again.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <returns><see langword="true"/> for every row by default, since only a host knows every writer of a row.</returns>
+    public virtual bool RowChangesInPlay(int rowOrdinal) => true;
     /// <summary>Returns whether a row holds still on a tick in which no rule or host writes it: a document row with
     /// no advance or cycle on it or its cells (<see cref="ArenaLayout.VariesWithTime"/>), stored by the arena. It is the test a schedule applies to a row
     /// it names (<see cref="RuleSchedule.Build"/>), read from declarations.</summary>
@@ -359,7 +377,11 @@ public class RuleCompileContext : IRuleCostContext {
     /// <remarks>Pool field compilation and costing use <see cref="FindRowAt"/> after resolving a pool handle.</remarks>
     /// <param name="name">The row name.</param>
     /// <returns>The row, or <see langword="null"/>.</returns>
-    public StateRowDeclaration? FindRow(string name) => StateRows.FindStateRow(name: name, rows: Rows);
+    public StateRowDeclaration? FindRow(string name) => (m_rowIndexByName.TryGetValue(key: name, value: out var index) &&
+        Rows[index] is { Generated: false } row) ? row : null;
+    // The expanded row an authored name names, with its seeded cells, as FindRow finds its declaration.
+    private StateRow? FindExpandedRow(string name) => (m_rowIndexByName.TryGetValue(key: name, value: out var index) &&
+        m_expandedRows[index] is { Generated: false } row) ? row : null;
     /// <summary>Finds a declared or generated storage row by its catalog ordinal.</summary>
     /// <param name="rowOrdinal">The catalog ordinal.</param>
     /// <returns>The row, or <see langword="null"/>.</returns>
@@ -419,7 +441,7 @@ public class RuleCompileContext : IRuleCostContext {
         // A token domain is itself a row and may be keyed over another; the step count bounds a cycle the validator
         // refuses anyway.
         for (var step = 0; (step < StateCapacity.MaxRows); step++) {
-            var seeds = StateRows.FindStateRow(StateCatalog.ExpandRows(section: Section), row.Name);
+            var seeds = FindExpandedRow(name: row.Name.Value);
 
             if ((seeds?.HasCell(key: key) == true) || ((row.EffectiveDomain is StateDomain.CellsOf domain) &&
                 (FindTopology(name: domain.Topology) is { } topology) &&
@@ -434,6 +456,34 @@ public class RuleCompileContext : IRuleCostContext {
 
         return false;
     }
+    /// <summary>Returns whether every token a zone over <paramref name="tokenDomain"/> can hold is a key a row keyed over
+    /// <paramref name="keyDomain"/>'s keys may hold: the two rows are one, or the token domain is full (its seeded cells
+    /// fill its capacity, so it gains no key) and each of its keys is one <paramref name="keyDomain"/> declares. A
+    /// table's own deck holding the shared deck's keys answers true, so a pattern over its piles reads the shared deck's
+    /// per-card rows by <c>$token</c>.</summary>
+    /// <param name="tokenDomain">The zone's token domain row.</param>
+    /// <param name="keyDomain">The row whose keys the read row is keyed over.</param>
+    /// <returns>Whether a token of the zone always addresses a cell of the read row.</returns>
+    public virtual bool TokensAreKeysOf(string tokenDomain, string keyDomain) {
+        if (tokenDomain == keyDomain) { return true; }
+        if ((FindRow(name: keyDomain) is not { } keyRow) || (FullTokens(tokenDomain: tokenDomain) is not { } tokens)) {
+            return false;
+        }
+        foreach (var token in tokens) {
+            if (!DeclaresCell(key: token.Key, row: keyRow)) { return false; }
+        }
+
+        return true;
+    }
+    /// <summary>Returns the tokens of a full token domain: its seeded cells, when they fill its declared capacity, so the
+    /// domain gains no key and its tokens are known when a rule compiles.</summary>
+    /// <param name="tokenDomain">The token domain row.</param>
+    /// <returns>The domain's cells, or <see langword="null"/> when it is not declared, holds no cells, or could gain a
+    /// key.</returns>
+    public IReadOnlyList<StateCell>? FullTokens(string tokenDomain) => ((
+        (FindExpandedRow(name: tokenDomain) is { Cells: { } tokens } tokenRow) &&
+        (tokenRow.Capacity is { } capacity) && (capacity == tokens.Count)
+    ) ? tokens : null);
     /// <summary>Creates a read of a declared row; a document context may select the facet that owns its cells.</summary>
     /// <param name="row">The declared row.</param>
     /// <param name="rowOrdinal">Its catalog ordinal.</param>

@@ -38,8 +38,9 @@ The discrete substrate shares `state.lattices` with physical fields. Declare a
 discrete cases—a `"box"` case exists too, for a 3-layer discrete board; the document's own
 `"field"` case is `WorldFieldTopology`, registered through `WorldJsonVocabulary`) and bind an
 integer/boolean row through `domain: { "$type": "cellsOf", "topology": "map", "empty": 0 }`. Only
-a `"field"` lattice creates physical field storage. A world may declare at most 64 topologies, including
-any number of named physical field regions within the aggregate byte budgets. Each discrete topology admits 4096 cells; a row of any domain may author a
+a `"field"` lattice creates physical field storage, and a world may declare any number of named physical field
+regions within the aggregate byte budgets. Each discrete topology admits 4096 cells, and a world's discrete
+topologies hold at most 262,144 cells together (`TopologyCompilation.MaxDocumentCells`); a row of any domain may author a
 capacity up to 4096 cells, and a slot or keys row that authors none gets 128. What all of a document's state may
 occupy together is one figure in bytes, `ArenaCapacity.MaxBytes` (64 MiB): the arena's layout measures every column
 at its full width, and a document that lays out past the ceiling is refused at the row that crossed. `world.state`
@@ -630,7 +631,9 @@ push, and the speed below which it turns at once), the up-axis steering ceilings
 rates; `WorldTurn.MaxPitch` is the drive frame's own pitch clamp; `groundSnap` is
 the downward reach within which a grounded walker follows a surface (0.3 m
 by default, scaled with the body, zero disables it); `stepHeight` is the tallest riser a grounded walker
-walks up onto, scaled with the body, zero by default and never negative), the
+walks up onto, scaled with the body, zero by default and never negative; `plane` (`WorldMotionPlane`: a `normal`
+and an `offset` along it) is a plane of the world the kit's bodies move in, held at the one door every move of a
+body goes through, so no push, impulse or carrier takes a body out of it, and absent by default), the
 frame its MoveAdvance/MoveStrafe channel rows are authored in
 (`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative,
 `Heading` body-relative with `Turn` steering—the stick's
@@ -784,12 +787,21 @@ compile here into `Puck.Physics`' fixed collider vocabulary; contact geometry
 does not live in the document assembly. A solid's `passes` (`WorldSolid.Passes`)
 name body counter registers: a body holding any of them nonzero meets none of
 the row's colliders and every other body meets them all, decided on the
-authority from the moving body's own registers. Such a row is kept live by row
-(`WorldPlacementStamp.CollidesLive`), the set one body's sweep can leave a row
-out of (`WorldColliderSet.HoldPasses`, opened only by
-`WorldPopulation.HoldPasses`). The validator refuses a pass that names no
+authority from the moving body's own registers. A solid's `from`
+(`WorldSolid.From`) is the side it is met from, a direction in the row's own
+frame: a body meets the row only while it stands clear of it on that side, its
+lowest point along the direction no lower than the row's highest, and passes
+through it otherwise, so `from [0, 1, 0]` is a platform a body jumps up through
+and lands on. The authority decides it from the body's pose at the start of
+each of its steps (`WorldColliderSet.PassedSides`), within the contact skin, so
+a body standing on the row keeps meeting it. A convex collider is measured to
+its support point and a field collider to its frame's box. A row with passes
+or a side is kept live by row (`WorldPlacementStamp.CollidesLive`), the set one
+body's sweep can leave a row out of (`WorldColliderSet.HoldPasses`, opened only
+by `WorldPopulation.HoldPasses`). The validator refuses a pass that names no
 declared counter, a repeated one, more than `WorldSolid.MaxPassRegisters`
-distinct registers across the document, and passes on a screen's slab.
+distinct registers across the document, a `from` that is zero or not finite,
+and passes or a side on a screen's slab.
 `WorldAddonRow` similarly gained `MemoryWatches` (`WorldAddonMemoryWatch`
 rows: `Screen`/`Address`/`Length`)—the machine-memory-watch event family's
 addon-scoped declaration.
@@ -1905,7 +1917,14 @@ bound color moving rebuilds the program or rebakes the decal that baked it. `Wor
 names no declared text cell, or one whose text is not a hex color; the
 `CreationCanonicalizer` admits only the binding's syntax (a creation on its own
 has no world to resolve against—the world validator resolves it at the
-placement). `render.lighting`/`render.sky`/`render.environment` colors speak
+placement). A palette paint may instead list `inks` (1 to
+`PalettePaintDocument.MaxInks` `#RRGGBB` literals): its `color` then names a
+whole-number cell (Int or Bool) and the paint takes the ink that value numbers,
+the first for a value off the list (`PalettePaintDocument.InkOf`), read through
+the mirror's number slot (`WorldBakedColors.Whole`). A board's code row thereby
+colours its paints directly, with no Text row a rule copies each ink into; the
+world validator refuses an ink paint whose cell is not a declared Int or Bool
+cell. `render.lighting`/`render.sky`/`render.environment` colors speak
 `BindableColor` instead—the theme vocabulary's generalized form of the
 identical binding grammar, which may also be keyed on a clock (a scalar's key
 may hold keys of its own on another clock, so one value follows several clocks

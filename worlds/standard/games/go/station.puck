@@ -1,0 +1,575 @@
+// Go on a game station (../../game-station.puck): a nineteen-line board drawn on the glass, Black played from the near chair
+// and White from the far one, the computer playing a side whose chair stands empty, by the rules' one set for every
+// station (rules.puck), station i playing table i. A module library: what a world holds per station (its board's creation
+// and placement), what it holds for every station, and the rules, which sweep the stations (`$member` a station's place
+// in the world's list) as the game's own rules sweep their tables.
+//
+//   import "../standard/games/go/station"
+//   prototypes { goStationPrototype(station: s, index: i)  goStationPrototypes() }
+//   placements { goStationBoard(station: s, index: i, game: g) }   // each station's; g the game's catalog row
+//   state { goStationGrids(count: n)  world { goStationState(stations: ss) } }
+//   goStationRules(game: g, count: n)                              // after gameStationRules
+//   commands: goCommands(ss)
+//
+// The board is a creation of its own lying a millimetre over the glass, which the station's placement wears while the
+// station shows Go and swaps for a blank one otherwise. A material draws at most 32 paints, each over the one before, so
+// the board is cut into blocks of five lines across by four along, each a panel of its own drawing its wood, the stretch
+// of every line that crosses it, its star point and then its stones, so a stone lies over the lines. A point's stone is
+// one round paint whose ink a member of a family a station keyed by point numbers (its code, `goStationCodes`), which the
+// rules rewrite only when what it shows changes: the bare wood, a stone of either colour, the last stone played in a brighter tint, a seated chair's cursor, and
+// once the count has run, the empty points each side owns. A point is the rules' own (row * 19 + column): row 0 nearest
+// the near chair, column 0 at its left. A score line lies inboard of each seated player's console (gameStationPlaceLine).
+//
+// A pick on a point plays it on the chair's turn, and with no pointer on the board plays the cursor's point; the keys step
+// the cursor and the cancel button passes. Once the game is decided a pick starts the next, and NEW GAME starts one at
+// any time.
+import "../../game-station"
+import "rules"
+
+// The board's lines: nineteen a side, `goStationSpacing` apart, round the board area's middle, with `goStationMargin`
+// of wood beyond the outer lines. A point's centre in the station's frame, [x, z]: column 0 at the near player's left,
+// row 0 nearest them.
+let goStationSize = 19
+let goStationPoints = (goStationSize * goStationSize)
+let goStationSpacing = 0.068
+let goStationMargin = 0.04
+let goStationReach = ((goStationSpacing * ((goStationSize - 1) / 2)) + goStationMargin)
+let goStationLeft = (gameStationBoardMid[0] + (goStationSpacing * ((goStationSize - 1) / 2)))
+let goStationNear = (gameStationBoardMid[1] - (goStationSpacing * ((goStationSize - 1) / 2)))
+function goStationAt(point) = [
+  (goStationLeft - (goStationSpacing * (point % goStationSize))),
+  (goStationNear + (goStationSpacing * floor(point / goStationSize)))
+]
+let goStationStone = 0.031
+let goStationLine = 0.0016
+let goStationStar = 0.0055
+// A round paint's corners, a hair inside its half-width, the most a fill carries: a disc to the eye.
+let goStationRound = 0.96
+// The star points: the fourth line in from each edge and the middle line, both ways.
+let goStationStars = flatMap([3, 9, 15], r => map([3, 9, 15], c => ((r * goStationSize) + c)))
+// The board's panels lie `goStationLift` over the glass, `goStationSkin` thick.
+let goStationSkin = 0.0005
+let goStationLift = (gameStationSurface + 0.0007)
+let goStationTop = (goStationLift + goStationSkin)
+// The blocks the board is cut into: columns 0-4, 5-9, 10-14 and 15-18 across, rows 0-3, 4-7, 8-11, 12-15 and 16-18
+// along; a block's paints are its wood, three to five lines along and four or five across, at most one star point and at
+// most twenty stones.
+let goStationBlockColumns = [[0, 5], [5, 10], [10, 15], [15, 19]]
+let goStationBlockRows = [[0, 4], [4, 8], [8, 12], [12, 16], [16, 19]]
+let goStationBlocks = flatMap(
+  goStationBlockRows,
+  rows => map(goStationBlockColumns, columns => { rows: rows, columns: columns })
+)
+// A block's rectangle in the station's frame: a line's half-spacing either side of its first and last line, out to the
+// board's edge on an outer block.
+function goStationBlockEdge(low, high, last) = [
+  ((low == 0) ? (0 - goStationReach) : (goStationSpacing * (low - ((goStationSize - 1) / 2) - 0.5))),
+  ((high == last) ? goStationReach : (goStationSpacing * (high - ((goStationSize - 1) / 2) - 0.5)))
+]
+function goStationBlockRect(block) = {
+  x0: (gameStationBoardMid[0] - goStationBlockEdge(block.columns[0], block.columns[1], goStationSize)[1])
+  x1: (gameStationBoardMid[0] - goStationBlockEdge(block.columns[0], block.columns[1], goStationSize)[0])
+  z0: (gameStationBoardMid[1] + goStationBlockEdge(block.rows[0], block.rows[1], goStationSize)[0])
+  z1: (gameStationBoardMid[1] + goStationBlockEdge(block.rows[0], block.rows[1], goStationSize)[1])
+}
+// The score lines' strips, between the board and each edge of the board area.
+let goStationNearScore = gameStationNearLine
+let goStationFarScore = gameStationFarLine
+
+// The board's look, in the station's family (gameStationLook): the wood and its lines, each stone's ink and the last
+// stone's brighter tint, a seated chair's cursor on an empty point and on a stone (the far chair's in its own tint), and
+// the ink of an empty point each side owns once the count has run.
+let goStationLook = {
+  glass: gameStationLook.glass
+  wood: "#3B2E1C"
+  lines: "#D9B46A"
+  black: "#14171A"
+  white: "#ECE6D6"
+  blackLast: "#2F6A78"
+  whiteLast: "#F4CF72"
+  cursor: "#4E7A80"
+  rival: "#8A6A80"
+  blackCursor: "#33454A"
+  whiteCursor: "#C9C1AE"
+  blackArea: "#262A2C"
+  whiteArea: "#8F8878"
+}
+// The marks a point may carry, a bit each: the last stone played, the near chair's cursor and the far chair's.
+let goStationMarks = { last: 1, near: 2, far: 4 }
+// The codes the rules write for a point, each the place of its ink in `goStationInkList`.
+let goStationCodes = {
+  empty: 0
+  black: 1
+  white: 2
+  blackLast: 3
+  whiteLast: 4
+  cursor: 5
+  rival: 6
+  blackCursor: 7
+  whiteCursor: 8
+  blackArea: 9
+  whiteArea: 10
+}
+function goStationInkList(look) = [
+  look.wood
+  look.black
+  look.white
+  look.blackLast
+  look.whiteLast
+  look.cursor
+  look.rival
+  look.blackCursor
+  look.whiteCursor
+  look.blackArea
+  look.whiteArea
+]
+let goStationLineTexts = [
+  "BLACK TO MOVE  -  CANCEL TO PASS"
+  "WHITE TO MOVE  -  CANCEL TO PASS"
+  "BLACK PASSED  -  WHITE TO MOVE"
+  "WHITE PASSED  -  BLACK TO MOVE"
+  "COUNTING THE BOARD"
+  "BLACK WINS  -  PICK FOR A NEW GAME"
+  "WHITE WINS  -  PICK FOR A NEW GAME"
+  "A DRAWN COUNT  -  PICK FOR A NEW GAME"
+]
+
+// A block's paints on station `index`'s board: its wood, the lines crossing it (each a strip from the first line to the
+// last, drawn only on this block's panel), its star point and its stones.
+function goStationBlockPaints(index, block, look) = concat(
+  [
+    displayFill(
+      [gameStationMid(goStationBlockRect(block))[0], goStationTop, gameStationMid(goStationBlockRect(block))[1]],
+      gameStationHalfOf(goStationBlockRect(block)),
+      look.wood
+    )
+  ],
+  map(
+    range(block.rows[0], block.rows[1]),
+    r => displayFill(
+      [gameStationBoardMid[0], goStationTop, goStationAt(r * goStationSize)[1]],
+      [(goStationSpacing * ((goStationSize - 1) / 2)) + goStationLine, goStationLine],
+      look.lines
+    )
+  ),
+  map(
+    range(block.columns[0], block.columns[1]),
+    c => displayFill(
+      [goStationAt(c)[0], goStationTop, gameStationBoardMid[1]],
+      [goStationLine, (goStationSpacing * ((goStationSize - 1) / 2)) + goStationLine],
+      look.lines
+    )
+  ),
+  map(
+    filter(
+      goStationStars,
+      p => ((p % goStationSize) >= block.columns[0] and
+        (p % goStationSize) < block.columns[1] and
+        floor(p / goStationSize) >= block.rows[0] and
+        floor(p / goStationSize) < block.rows[1])
+    ),
+    p => displayFill(
+      [goStationAt(p)[0], goStationTop, goStationAt(p)[1]],
+      [goStationStar, goStationStar],
+      look.lines,
+      (goStationStar * goStationRound)
+    )
+  ),
+  flatMap(
+    range(block.rows[0], block.rows[1]),
+    r => map(
+      range(block.columns[0], block.columns[1]),
+      c => displayFill(
+        [goStationAt((r * goStationSize) + c)[0], goStationTop, goStationAt((r * goStationSize) + c)[1]],
+        [goStationStone, goStationStone],
+        $"state.goStoneCodeOf{index}.{(r * goStationSize) + c}",
+        (goStationStone * goStationRound)
+      ) with { inks: goStationInkList(look) }
+    )
+  )
+)
+function goStationScore(index) = $"BLACK  {{state.goWins1.{index}}}      TAKEN  {{state.goCaptures1.{index}}} : {{state.goCaptures2.{index}}}      AREA  {{state.goArea1.{index}}} : {{state.goArea2.{index}}}      WHITE  {{state.goWins2.{index}}}"
+
+// Station `index`'s board, `<id>-go`, in the station's own frame: a panel a block of the board and one a score strip, all
+// a millimetre over the glass.
+template goStationPrototype(station, index, look = goStationLook) {
+  prototype $"{station.id}-go" {
+    localMaterials: true
+    document {
+      name: $"{station.id}-go"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(goStationBlocks, block => (look.glass with { paints: goStationBlockPaints(index, block, look) })),
+        [
+          (look.glass with {
+            paints [
+              displayText(
+                [gameStationMid(goStationNearScore)[0], goStationTop, gameStationMid(goStationNearScore)[1]],
+                gameStationHalfOf(goStationNearScore),
+                goStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[0]),
+                0.026
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+          (look.glass with {
+            paints [
+              displayText(
+                [gameStationMid(goStationFarScore)[0], goStationTop, gameStationMid(goStationFarScore)[1]],
+                gameStationHalfOf(goStationFarScore),
+                goStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[2]),
+                0.026,
+                "center",
+                displayReadingFar
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+        ]
+      )
+      for (block, b) in goStationBlocks {
+        shape Box $"block-{b}" {
+          material: b
+          position [
+            gameStationMid(goStationBlockRect(block))[0]
+            goStationLift
+            gameStationMid(goStationBlockRect(block))[1]
+          ]
+          scale [
+            gameStationHalfOf(goStationBlockRect(block))[0]
+            goStationSkin
+            gameStationHalfOf(goStationBlockRect(block))[1]
+          ]
+        }
+      }
+      for (strip, s) in [
+        gameStationLineSpan(goStationNearScore, (gameStationBoardMid[1] - goStationReach))
+        gameStationLineSpan(goStationFarScore, (gameStationBoardMid[1] + goStationReach))
+      ] {
+        shape Box $"score-{s}" {
+          material: length(goStationBlocks) + s
+          position [gameStationMid(strip)[0], goStationLift, gameStationMid(strip)[1]]
+          scale [gameStationHalfOf(strip)[0], goStationSkin, gameStationHalfOf(strip)[1]]
+        }
+      }
+    }
+  }
+}
+
+template goStationPrototypes() {
+  gameStationTokenBlank(id: "goStationBlank")
+  goStationEmblem()
+}
+
+// The hologram the station's chooser turns for Go (`goEmblem`, game-station.puck's): a corner of the board's lines, three
+// bright bars each way, with an amber stone and a pale one ringed on two of its points.
+template goStationEmblem() {
+  prototype "goEmblem" {
+    document {
+      name: "goEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (at, k) in [-0.07, 0, 0.07] {
+        gameStationHoloBar(name: $"down-{k}", at: [at, 0.14, 0], half: [0.005, 0.11, 0.01])
+        gameStationHoloBar(name: $"across-{k}", at: [0, (0.14 + at), 0], half: [0.11, 0.005, 0.01])
+      }
+      gameStationHoloRing(name: "black", at: [0, 0.14, 0.012], radius: 0.03, material: gameStationHoloAccent)
+      gameStationHoloRing(name: "white", at: [0.07, 0.07, 0.012], radius: 0.03)
+    }
+  }
+}
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (Go's place in the station's
+// catalog).
+template goStationBoard(station, index, game) {
+  placement $"{station.id}-go" {
+    prototype: "goStationBlank"
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: $"{station.id}-go"
+      }
+    ]
+  }
+}
+
+// Every station's board grid, inside the world's `state` block: the rules' topology alone, never anchored, since the
+// station reads a pick off its own pick grid.
+template goStationGrids(count) {
+  goGrids(count: count, size: goStationSize)
+}
+
+// What the world holds for the stations' Go, inside its `state.world` block: the game's tables, one a station, none
+// playing until its station shows the game (rules.puck); each chair's cursor (a row a chair keyed by station, at the
+// middle point) and each station's status line's last code; its member of the family whose codes the board's stones
+// read, each code naming its ink in `goStationInkList`; and the status lines every station's rules copy from.
+template goStationState(stations) {
+  let count = length(stations)
+
+  goState(count: count, size: goStationSize, pace: 40, playing: 0)
+  for chair in gameStationDuel {
+    table $"goCursor{chair.name}" capacity(count) = map(range(0, count), s => 180)
+  }
+  table goStationStatus capacity(count) = map(range(0, count), s => -1)
+  for kind in ["Last", "near", "far"] {
+    table $"goMarked{kind}" capacity(count) = map(range(0, count), s => -1)
+  }
+  table goMarkOf[count] capacity(goStationPoints) = map(range(0, goStationPoints), p => 0)
+  table goStoneCodeOf[count] capacity(goStationPoints) = map(range(0, goStationPoints), p => goStationCodes.empty)
+  table goStationLines: Text capacity(length(goStationLineTexts)) = goStationLineTexts
+}
+
+// A move through a station's mailbox (rules.puck's door): `mark` plays `point`, -1 a pass.
+rule template goStationAsk(mark, point) {
+  goMark[$member] = mark
+  goPoint[$member] = point
+  goRequest[$member] += 1
+}
+
+// The step grid of contexts/tabletop.puck counts a point from the near chair's right, the board from its left: the two
+// are each other's mirror across the middle column.
+function goStationStep(point) = (point - (point % goStationSize)) + ((goStationSize - 1) - (point % goStationSize))
+
+// The stations' Go, one set for every station after `gameStationRules`: the station's table follows what it shows and
+// the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the
+// computer's; then the glass, which follows what the game wrote. A chair's press is taken only while the station's
+// mailbox is empty, so no request overwrites one the door has not answered. `count` is the number of stations.
+template goStationRules(game, count) {
+  rule "go-station-follow" {
+    local shown = gameStationGame[$member] == game
+    when goTable[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    goTable[$member] = shown
+  }
+  rule "go-station-computers" {
+    local black = 1 - gameStationChairOf[$member].near
+    local white = 1 - gameStationChairOf[$member].far
+    when goComputer1[$member] != black or goComputer2[$member] != white
+    mode: Level
+    forEach: gameStationOf
+    goComputer1[$member] = black
+    goComputer2[$member] = white
+  }
+  rule "go-station-new" {
+    when gameStationGame[$member] == game and gameStationFresh($member)
+    mode: Level
+    forEach: gameStationOf
+    goAsk[$member] += 1
+  }
+
+  for chair in gameStationDuel {
+    let mark = (chair.name == "near") ? 1 : 2
+
+    // A step moves the chair's cursor a point in its own frame.
+    rule $"go-station-step-{chair.name}" {
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      when gameStationGame[$member] == game and (ahead or right)
+      mode: Level
+      forEach: gameStationOf
+      $"goCursor{chair.name}"[$member] = goStationStep(
+        seatStepCellOn(
+          chair.side,
+          goStationStep($"goCursor{chair.name}"[$member]),
+          goStationSize,
+          goStationSize,
+          ahead,
+          right
+        )
+      )
+    }
+
+    // A pick: on the board it moves the cursor to the nearest point and plays it on the chair's turn; with no pointer on
+    // the board it plays the cursor's point; once the game is decided it starts the next.
+    rule $"go-station-pick-{chair.name}" {
+      local pointed = gameStationPointerOf[$member][chair.name]
+      local across = ((goStationLeft - gameStationCellX(pointed)) / goStationSpacing) + 0.5
+      local along = ((gameStationCellZ(pointed) - goStationNear) / goStationSpacing) + 0.5
+      local onBoard = pointed >= 0 and across >= 0 and across < goStationSize and along >= 0 and along < goStationSize
+      local point = onBoard ? ((goStationSize * toInt(along)) + toInt(across)) : $"goCursor{chair.name}"[$member]
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
+        goRequest[$member] == goApplied[$member])
+      mode: Edge
+      forEach: gameStationOf
+      if goWinner[$member] {
+        goAsk[$member] += 1
+      } else {
+        $"goCursor{chair.name}"[$member] = point
+        if goTurn[$member] == mark {
+          goStationAsk(mark: mark, point: point)
+        }
+      }
+    }
+
+    // The cancel button passes on the chair's turn.
+    rule $"go-station-pass-{chair.name}" {
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 and
+        goRequest[$member] == goApplied[$member] and
+        goWinner[$member] == 0 and
+        goTurn[$member] == mark)
+      mode: Edge
+      forEach: gameStationOf
+      goStationAsk(mark: mark, point: -1)
+    }
+  }
+
+  goGame(count: count, size: goStationSize)
+  goComputer(size: goStationSize)
+
+  // Each point's stone, written when what it shows changes: a stone (the last played brighter, under a seated chair's
+  // cursor dimmer), a seated chair's cursor on an empty point, the side owning an empty point once the count has run,
+  // and the bare wood.
+  // The marks a point carries (`goStationMarks`): the last stone played, and each seated chair's cursor while the game
+  // goes on. A station's marks move only on the points they leave and reach, so a move wakes those points alone and
+  // the stone rule below reads nothing a whole station shares. `goMarked<kind>` is the point a kind's mark was last put
+  // on, -1 for none.
+  rule "go-station-mark-last" {
+    local point = goLast[$member]
+    local was = goMarkedLast[$member]
+    when point != was
+    mode: Level
+    forEach: gameStationOf
+    goStationMove(kind: "Last", bit: goStationMarks.last, was: was, point: point)
+  }
+  for chair in gameStationDuel {
+    let bit = (chair.name == "near") ? goStationMarks.near : goStationMarks.far
+
+    rule $"go-station-mark-{chair.name}" {
+      local point = (
+        (goWinner[$member] == 0 and gameStationChairOf[$member][chair.name] != 0) ? $"goCursor{chair.name}"[$member] :
+        -1
+      )
+      local was = $"goMarked{chair.name}"[$member]
+      when point != was
+      mode: Level
+      forEach: gameStationOf
+      goStationMove(kind: chair.name, bit: bit, was: was, point: point)
+    }
+  }
+
+  rule "go-station-stone" {
+    local stone = goBoard[$member][$each] ?? 0
+    local marks = goMarkOf[$member][$each] ?? 0
+    local last = (marks & goStationMarks.last) != 0
+    local near = (marks & goStationMarks.near) != 0
+    local far = (marks & goStationMarks.far) != 0
+    // A count writes each point's owner when a game ends and a new game clears them, so a non-zero owner is a counted
+    // game's.
+    local owner = goOwner[$member][$each] ?? 0
+    local code = (
+      (stone == 1) ?
+        (last ? goStationCodes.blackLast : ((near or far) ? goStationCodes.blackCursor : goStationCodes.black)) :
+      (
+        (stone == 2) ?
+          (last ? goStationCodes.whiteLast : ((near or far) ? goStationCodes.whiteCursor : goStationCodes.white)) :
+        (
+          near ? goStationCodes.cursor :
+          (
+            far ? goStationCodes.rival :
+            ((owner == 1) ? goStationCodes.blackArea : ((owner == 2) ? goStationCodes.whiteArea : goStationCodes.empty))
+          )
+        )
+      )
+    )
+    when goStoneCodeOf[$member][$each] != code
+    mode: Level
+    forEach: goStoneCodeOf
+    goStoneCodeOf[$member][$each] = code
+  }
+
+  // The status line while Go is shown: the side to move (or the pass it answers), the count, or the game's end.
+  rule "go-station-status" {
+    local winner = goWinner[$member]
+    local turn = goTurn[$member]
+    local code = (
+      (gameStationGame[$member] != game) ? -1 :
+      (
+        (winner != 0) ? (4 + winner) :
+        ((goScoring[$member] >= 0) ? 4 : ((goPasses[$member] == 1) ? (4 - turn) : (turn - 1)))
+      )
+    )
+    when goStationStatus[$member] != code
+    mode: Level
+    forEach: gameStationOf
+    goStationStatus[$member] = code
+    if code >= 0 {
+      setState(state: gameStationStatus, key: $member, fromState: goStationLines, fromKey: goStationStatus[$member])
+    }
+  }
+}
+
+// A mark of one kind (`kind`, its bit `bit`) moved from the point `was` to the point `point` (-1 for none): a station's
+// binding alone, writing the two points it moves between.
+rule template goStationMove(kind, bit, was, point) {
+  if was >= 0 {
+    goMarkOf[$member][was] = goMarkOf[$member][was] & (~bit)
+  }
+  if point >= 0 {
+    goMarkOf[$member][point] = goMarkOf[$member][point] | bit
+  }
+  $"goMarked{kind}"[$member] = point
+}
+
+// The console's commands over every station: `go.move` plays a point for a side, `go.pass` passes, `go.resign` resigns
+// and `go.new` starts a game.
+function goCommands(stations) = [
+  {
+    name: "go.move"
+    help: "Plays a stone on a game station's Go for a side on its turn: the station's number (0 for the world's first station), the side (1 Black, 2 White) and the point (row * 19 + column, row 0 nearest the near chair and column 0 at its left)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+      { name: "point", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set goMark {station} {side}"
+      "world.state.cell.set goPoint {station} {point}"
+      "world.state.cell.set goRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "go.pass"
+    help: "Passes for a side on its turn at a game station's Go; two passes in a row end the game and count the board."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+    ]
+    lines [
+      "world.state.cell.set goMark {station} {side}"
+      "world.state.cell.set goPoint {station} -1"
+      "world.state.cell.set goRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "go.resign"
+    help: "Resigns a game station's Go for a side, whoever's turn it is."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+    ]
+    lines [
+      "world.state.cell.set goMark {station} {side}"
+      "world.state.cell.set goPoint {station} -2"
+      "world.state.cell.set goRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "go.new"
+    help: "Starts a new game of Go on a game station, Black to move."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set goAsk {station} 1 add"
+    ]
+  }
+]

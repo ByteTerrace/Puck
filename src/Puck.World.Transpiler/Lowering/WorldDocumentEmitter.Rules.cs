@@ -703,13 +703,16 @@ public static partial class WorldDocumentEmitter {
                     var left = FoldOperand(operand: cmp.Left, scope: scope);
                     var right = FoldOperand(operand: cmp.Right, scope: scope);
 
-                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (ResidualFold.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
+                    // A compile-time text compared with a text literal is text (OperandBinder.Comparands), so `mode ==
+                    // "counted"` folds where `mode` holds text; compared with a number, a binding holding text names
+                    // the row it spells (`site == 1` reads the row named by `site`).
+                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) &&
+                        (new OperandBinder(scope: scope).Comparands(left: x, leftOperand: left, operation: cmp.Comparator, right: y, rightOperand: right) is var (textX, textY)) &&
+                        (ResidualFold.FoldBinary(left: textX, operation: cmp.Comparator, right: textY) is ExpressionSpelling.Literal decided)) {
                         return (null, (decided.Value != 0m));
                     }
-                    // A comparison over compile-time non-row values (`null`, records, arrays, or two string literals)
-                    // folds by document equality. A binding holding a string compared against a number or string
-                    // literal is not folded here because in a rule operand a string binding names a state row
-                    // (`site == 1` reads the row named by `site`, and `moodRow == "calm"` reads a Text row).
+                    // A comparison over compile-time non-row values (`null`, records or arrays) folds by document
+                    // equality.
                     if ((cmp.Comparator == "!=") && (cmp.Right.Offset == 0) && (cmp.Right.Length == 0) &&
                         (Unwrap(node: right.Syntax) is ExpressionSpelling.Literal { Value: 0m }) &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var truthValue) &&
@@ -719,9 +722,7 @@ public static partial class WorldDocumentEmitter {
                     if ((cmp.Comparator is "==" or "!=") &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var leftValue) &&
                         TryCompileTimeGateValue(operand: right, scope: scope, value: out var rightValue) &&
-                        ((leftValue is null or JsonObject or JsonArray) ||
-                         (rightValue is null or JsonObject or JsonArray) ||
-                         ((Unwrap(node: left.Syntax) is ExpressionSpelling.SourceString) && (Unwrap(node: right.Syntax) is ExpressionSpelling.SourceString)))) {
+                        ((leftValue is null or JsonObject or JsonArray) || (rightValue is null or JsonObject or JsonArray))) {
                         var equal = DocumentValueEqualityComparer.Values.Equals(x: leftValue, y: rightValue);
 
                         return (null, ((cmp.Comparator == "==") ? equal : !equal));
@@ -1972,7 +1973,7 @@ public static partial class WorldDocumentEmitter {
 
     // Every effect that addresses one cell resolves its target here, so an assignment, a removal and a schedule
     // agree on what a target spelling means and refuse the same targets.
-    private static EffectTarget ResolveEffectTarget(RowRefNode target, DocumentScope scope) {
+    private static EffectTarget ResolveEffectTarget(RowRefNode target, DocumentScope scope, bool wholeRow = false) {
         // A row named by a binding that holds a name (a template parameter, a loop variable) is that row, as the same
         // name read in an expression is.
         if (!PoolBindings(scope: scope).Names.Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
@@ -1987,7 +1988,12 @@ public static partial class WorldDocumentEmitter {
         if ((target.Operand is { } operand) && !GetOrCreateStateFamilies(scope: scope).ContainsKey(key: target.Name)) {
             var program = BindOperand(operand: operand, scope: scope);
 
-            if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
+            if (wholeRow && (program.Instructions is [{ Payload: InstructionPayload.State familyMember }]) && GetOrCreateStateFamilies(scope: scope).ContainsKey(key: familyMember.Name.Spelling)) {
+                // A family's member named through a computed row name (`$"{game}StockOf"[$each]`) is the member the
+                // family's own name selects, a whole row to `shuffle`, `draw` and `deal` as the same target spelled
+                // by name is.
+                target = (target with { Name = familyMember.Name.Spelling, Key = familyMember.Key?.Spelling, KeyAtom = null, Operand = null });
+            } else if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
                 return new EffectTarget(
                     Key: state.Key,
                     Row: state.Name.Spelling,
@@ -2075,7 +2081,7 @@ public static partial class WorldDocumentEmitter {
     // The row a whole-row effect names (`push`, `draw`, `deal`, `shuffle`): resolved as every effect target is, and
     // refused when it addresses one cell, which such an effect has no use for.
     private static JsonNode ResolveEffectRow(RowRefNode target, DocumentScope scope, string effect) {
-        var resolved = ResolveEffectTarget(scope: scope, target: target);
+        var resolved = ResolveEffectTarget(scope: scope, target: target, wholeRow: true);
 
         if (resolved.Key is not null) {
             scope.Diagnostics.ReportError(

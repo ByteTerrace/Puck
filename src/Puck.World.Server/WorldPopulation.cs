@@ -500,8 +500,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
                 }
 
                 // A slot going inactive releases its body: the discontinuity door runs first, while the slot still
-                // holds it.
+                // holds it, and the strike stage keeps the path it took this tick.
                 if (field) {
+                    if (Body is { } leaving) { Owner.NoteStrikeDeparture(body: leaving, index: Index); }
                     Owner.DisturbBody(index: Index);
                 }
 
@@ -509,6 +510,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
 
                 if (value) {
                     Lane.Join(ordinal: Index);
+                    Owner.NoteStrikeArrival(index: Index);
                 } else {
                     Lane.Leave(ordinal: Index);
                 }
@@ -522,11 +524,13 @@ public sealed partial class WorldPopulation : IWorldCarriers {
                 // The outgoing body passes the discontinuity door while the slot still holds it, so the door wakes
                 // what rests on it and forgets its contacts before the slot forgets the body.
                 if (field is { } previous) {
+                    if (Active) { Owner.NoteStrikeDeparture(body: previous, index: Index); }
                     Owner.DisturbBody(index: Index);
                     previous.BindPopulation(index: Index, population: null);
                 }
                 field = value;
                 value?.BindPopulation(index: Index, population: Owner);
+                if (value is not null) { Owner.NoteStrikeArrival(index: Index); }
                 Owner.BodyEntryChanged(index: Index);
             }
         }

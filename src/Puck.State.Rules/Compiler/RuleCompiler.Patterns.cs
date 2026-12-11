@@ -31,9 +31,10 @@ public static partial class RuleCompiler {
             foreach (var token in tokens) {
                 if (
                     (token.Operand is IStateAddressedOperand { KeyFrom: { Binding: BoundKey.Token or BoundKey.Previous } } operand) &&
-                    ((context.FindRowAt(rowOrdinal: operand.RowOrdinal) is not { } row) || (row.EffectiveDomain is not StateDomain.KeysOf keysOf) || (keysOf.Row.Value != tokenDomain))
+                    ((context.FindRowAt(rowOrdinal: operand.RowOrdinal) is not { } row) || (row.EffectiveDomain is not StateDomain.KeysOf keysOf) ||
+                        !context.TokensAreKeysOf(keyDomain: keysOf.Row.Value, tokenDomain: tokenDomain))
                 ) {
-                    reason = $"pattern '{pattern.Name}' value reads a row by $token or $previous which must be keyed over token domain '{tokenDomain}'";
+                    reason = $"pattern '{pattern.Name}' value reads a row by $token or $previous which must be keyed over token domain '{tokenDomain}', or over a row declaring every key of that full domain";
                     tokens = null;
 
                     return false;

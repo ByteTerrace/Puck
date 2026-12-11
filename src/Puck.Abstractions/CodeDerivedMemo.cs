@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Puck.Abstractions;
 
@@ -12,7 +13,7 @@ namespace Puck.Abstractions;
 /// <typeparam name="TKey">The type of the keys.</typeparam>
 /// <typeparam name="TValue">The type of the derived values.</typeparam>
 /// <param name="bound">The most values held at once, at least one.</param>
-public sealed class CodeDerivedMemo<TKey, TValue>(int bound) where TKey : notnull {
+public sealed class CodeDerivedMemo<TKey, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TValue>(int bound) where TKey : notnull {
     private Generation m_generation = new(revision: CodeRevision.Current);
 
     // The values one code revision derived, each a lazy derivation so racing callers share one.

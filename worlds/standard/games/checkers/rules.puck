@@ -102,13 +102,14 @@ template checkersState(count, computers = [], pace = 30, playing = 1) {
   table checkersJumpsOf[count] capacity(24) = map(range(0, 24), p => 0)
   table checkersStepsOf[count] capacity(24) = map(range(0, 24), p => (((p >= 8) and (p < 16)) ? 1 : 0))
 
-  // Keyed by square * 4 + direction: the square one step along it and the square a jump lands on, or -1.
-  table checkersStepTo capacity(256) = map(range(0, 256), k => checkersToward(floor(k / 4), (k % 4), 1))
-  table checkersJumpTo capacity(256) = map(range(0, 256), k => checkersToward(floor(k / 4), (k % 4), 2))
-  table checkersSide capacity(24) = map(range(0, 24), p => checkersSideOf(p))
-  table checkersStartAt capacity(64) = map(range(0, 64), cell => checkersStartPiece(cell))
-  table checkersStartCell capacity(24) = checkersStartSquares
-  table checkersPieceNo capacity(24) = range(0, 24)
+  // Keyed by square * 4 + direction: the square one step along it and the square a jump lands on, or -1. These lookups
+  // are rule-owned and no rule writes them, so play never changes them and a read of one wakes no table's rules.
+  table checkersStepTo capacity(256) ruleOwned = map(range(0, 256), k => checkersToward(floor(k / 4), (k % 4), 1))
+  table checkersJumpTo capacity(256) ruleOwned = map(range(0, 256), k => checkersToward(floor(k / 4), (k % 4), 2))
+  table checkersSide capacity(24) ruleOwned = map(range(0, 24), p => checkersSideOf(p))
+  table checkersStartAt capacity(64) ruleOwned = map(range(0, 64), cell => checkersStartPiece(cell))
+  table checkersStartCell capacity(24) ruleOwned = checkersStartSquares
+  table checkersPieceNo capacity(24) ruleOwned = range(0, 24)
 }
 
 // Whether the piece numbered `piece` (-1 for none) is an enemy of side `side`.
@@ -314,6 +315,30 @@ function checkersExposed(table, at, to, side) = any(
 function checkersRises(to, side, king) = ((((king == 0) and ((side == 1) ? (to >= 56) : (to < 8))) ? 300 : 0) +
   ((king == 0) ? ((side == 1) ? floor(to / 8) : (7 - floor(to / 8))) * 4 : 0))
 function checkersJumpWorth(to, side, king) = (2000 + checkersRises(to, side, king))
+// What piece `p` of side `side` at table `table` is worth moving along direction `d`: its jump's worth while it can jump,
+// else while its side has no jump its step's, each packed with the direction and whether it jumps (worth * 8 + d * 2 +
+// jump); -1 for no move, a captured piece, or a piece other than the one jumping again while a jump goes on.
+function checkersComputerWorth(table, p, d, side) = (((checkersPieceCellOf[table][p] < 0) or
+  ((checkersChain[table] >= 0) and (checkersChain[table] != p))) ? -1 : ((checkersMayGo(
+  d,
+  side,
+  checkersKingOf[table][p]
+) and checkersCanJump(table, checkersPieceCellOf[table][p], d, side)) ? ((checkersJumpWorth(
+  checkersJumpTo[checkersPieceCellOf[table][p] * 4 + d] ?? 0,
+  side,
+  checkersKingOf[table][p]
+) * 8) +
+  (d * 2) +
+  1) : ((checkersMayGo(d, side, checkersKingOf[table][p]) and
+  checkersJumpers(table, side) == 0 and
+  checkersCanStep(table, checkersPieceCellOf[table][p], d)) ? ((checkersStepWorth(
+  table,
+  checkersPieceCellOf[table][p],
+  checkersStepTo[checkersPieceCellOf[table][p] * 4 + d] ?? 0,
+  side,
+  checkersKingOf[table][p]
+) * 8) +
+  (d * 2)) : -1)))
 function checkersStepWorth(table, at, to, side, king) = ((500 + checkersRises(to, side, king)) -
   (checkersExposed(table, at, to, side) ? 400 : 0))
 // Whether side `side` may be choosing a move at the table under `$each` (or `$member`, as `table`): a computer playing
@@ -340,31 +365,22 @@ template checkersComputer() {
       checkersBest[$each] = -1
       checkersChoice[$each] = -1
     }
+    // The direction's best move of the side's own twelve pieces, one fold a table: each move's worth packed over the
+    // piece (worth * 32 + 31 - piece), so the greatest is the best worth and, on a tie, the lowest numbered piece.
     rule $"checkers-computer-weigh-{side}" {
-      forEach: checkersPieceCellOf
-      local at = checkersPieceCellOf[$member][$each]
-      local king = checkersKingOf[$member][$each]
-      local d = checkersPhase[$member]
-      local jumpTo = checkersJumpTo[at * 4 + d] ?? 0
-      local stepTo = checkersStepTo[at * 4 + d] ?? 0
-      local worth = (
-        (checkersMayGo(d, side, king) and checkersCanJump($member, at, d, side)) ?
-          ((checkersJumpWorth(jumpTo, side, king) * 8) + (d * 2) + 1) :
-        (
-          (checkersMayGo(d, side, king) and $"checkersJumpers{side}"[$member] == 0 and checkersCanStep($member, at, d)) ?
-            ((checkersStepWorth($member, at, stepTo, side, king) * 8) + (d * 2)) :
-          -1
-        )
+      forEach: checkersTable
+      local d = checkersPhase[$each]
+      local packed = maximum(
+        range((side - 1) * 12, side * 12),
+        p => ((checkersComputerWorth($each, p, d, side) * 32) + (31 - p))
       )
-      when ($"checkersComputer{side}"[$member] == 1 and
-        checkersThinks($member, side) and
+      local worth = floorDivide(packed, 32)
+      when ($"checkersComputer{side}"[$each] == 1 and
+        checkersThinks($each, side) and
         d < 4 and
-        checkersSide[$each] == side and
-        at >= 0 and
-        (checkersChain[$member] < 0 or checkersChain[$member] == checkersPieceNo[$each]) and
-        worth > checkersBest[$member])
-      checkersBest[$member] = worth
-      checkersChoice[$member] = (checkersPieceNo[$each] * 8) + (worth % 8)
+        worth > checkersBest[$each])
+      checkersBest[$each] = worth
+      checkersChoice[$each] = ((31 - floorModulo(packed, 32)) * 8) + floorModulo(worth, 8)
     }
     rule $"checkers-computer-turn-{side}" {
       forEach: checkersTable

@@ -66,6 +66,7 @@ async function buildFixture() {
     composed: [
       { documentId: 'puck', name: 'puck', path: 'objects/sha256/ee/composed', hash: composedHash, size: composedBytes.length, contentType: 'application/json', pin: 'sha256-64/8899aabbccddeeff', identity: null },
     ],
+    entry: 'puck',
     assets: [
       { family: 'music', name: 'theme', source: 'music/theme.json', path: 'objects/sha256/ff/asset', hash: assetHash, size: assetBytes.length, contentType: 'application/json', pin: null },
     ],
@@ -143,7 +144,7 @@ test('manifest.parseManifest refuses an object hash that is not sha256 over 64 l
     worldSchemaBundle: { path: 'objects/sha256/aa/bundle', hash: lower },
     engine: { entry: 'main.mjs', files: [{ name: 'main.mjs', path: 'objects/sha256/bb/main', hash: lower }] },
     sources: [{ name: 'counter.puck', path: 'objects/sha256/cc/source', hash: lower }],
-    documents: [], composed: [], assets: [],
+    documents: [], composed: [{ name: 'counter', path: 'objects/sha256/dd/composed', hash: lower }], entry: 'counter', assets: [],
     ...patch,
   });
 

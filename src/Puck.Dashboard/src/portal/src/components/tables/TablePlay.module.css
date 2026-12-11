@@ -1,0 +1,48 @@
+.page {
+  min-height: 100dvh;
+  display: flex;
+  justify-content: center;
+  background: #081315;
+}
+
+.table {
+  position: relative;
+  touch-action: manipulation;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+/* Each button the frame lays out, at its rectangle: invisible over the canvas that draws it, so a tap lands on the
+   control itself, and outlined when the keyboard focuses it. */
+.control {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.control:disabled {
+  cursor: default;
+}
+
+.control:focus-visible {
+  outline: 3px solid #ffc46a;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* The frame's labelled nodes other than its buttons, for a screen reader in reading order, drawn by the canvas instead. */
+.readout {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

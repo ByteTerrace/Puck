@@ -446,7 +446,12 @@ public sealed class WorldPresentationManifest {
                     continue;
                 }
 
-                AddColor(token: paint.Color);
+                // A paint with inks reads its cell as the number that picks its ink, not as a colour.
+                if (paint.Inks is not null) {
+                    Add(binding: StateBinding.Parse(token: paint.Color), conversion: WorldStateConversion.Number);
+                } else {
+                    AddColor(token: paint.Color);
+                }
                 if (paint.Text is not { } paintText) {
                     continue;
                 }

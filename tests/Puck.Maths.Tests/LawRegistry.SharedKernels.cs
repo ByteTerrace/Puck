@@ -216,6 +216,12 @@ internal static partial class LawRegistry {
             id: "scalar.from-degrees-double-ladder"
         ),
         SweptCase(
+            claim: SharedKernelClaims.ToDegreesVsExactRational,
+            domain: DegreeConversion,
+            id: "scalar.to-degrees-vs-exact-rational",
+            width: 1
+        ),
+        SweptCase(
             claim: (left, right) => SharedKernelClaims.WrapAngleResidueAndRange(
                 deep: false,
                 left: left,

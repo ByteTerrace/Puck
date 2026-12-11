@@ -29,6 +29,8 @@ export interface OfficialFileRef {
 export interface LazyOfficialSet {
   names(): readonly string[];
   get(name: string): Promise<string>;
+  /** The entry's verified bytes, for a binary entry (a font). */
+  bytes(name: string): Promise<Uint8Array>;
 }
 
 export type OfficialSource = "network" | "offline-cache";
@@ -76,26 +78,26 @@ function buildLazySet<T extends ManifestFileEntry & { name: string }>(
   keyOf: (entry: T) => string = (entry) => entry.name,
 ): LazyOfficialSet {
   const byKey = new Map<string, T>(entries.map((entry) => [keyOf(entry), entry]));
-  const pending = new Map<string, Promise<string>>();
+  const pending = new Map<string, Promise<Uint8Array>>();
+  const bytes = (name: string): Promise<Uint8Array> => {
+    const entry = byKey.get(name);
+    if (!entry) {
+      throw new Error(`official manifest names no entry '${name}'.`);
+    }
+    let promise = pending.get(name);
+    if (!promise) {
+      promise = fetchVerifiedBytes(official, fetchImpl, byteStore, entry);
+      pending.set(name, promise);
+    }
+    return promise;
+  };
 
   return {
     names(): readonly string[] {
       return [...byKey.keys()];
     },
-    get(name: string): Promise<string> {
-      const entry = byKey.get(name);
-      if (!entry) {
-        throw new Error(`official manifest names no entry '${name}'.`);
-      }
-      let promise = pending.get(name);
-      if (!promise) {
-        promise = fetchVerifiedBytes(official, fetchImpl, byteStore, entry).then((bytes) =>
-          new TextDecoder().decode(bytes),
-        );
-        pending.set(name, promise);
-      }
-      return promise;
-    },
+    get: (name: string): Promise<string> => bytes(name).then((verified) => new TextDecoder().decode(verified)),
+    bytes,
   };
 }
 
@@ -176,14 +178,24 @@ export async function loadOfficial(
   };
 }
 
-/** The commit the manifest's generator was built at: the world schema bundle's own `x-puck.commit`, the one build
- * identity a manifest carries for the code that wrote it, or `null` when the bundle names none. `build.commit`
- * names the worlds tree instead. */
-export function generatorCommit(official: Pick<OfficialLoad, "schemaBundle">): string | null {
+// A text member of the world schema bundle's own `x-puck` block, or `null` when the bundle names none.
+function bundleIdentityMember(official: Pick<OfficialLoad, "schemaBundle">, member: "identity" | "commit"): string | null {
   const bundle = official.schemaBundle;
   if (typeof bundle !== "object" || bundle === null) return null;
   const identity = (bundle as Record<string, unknown>)["x-puck"];
   if (typeof identity !== "object" || identity === null) return null;
-  const commit = (identity as Record<string, unknown>).commit;
-  return typeof commit === "string" ? commit : null;
+  const value = (identity as Record<string, unknown>)[member];
+  return typeof value === "string" ? value : null;
+}
+
+/** The content identity of the world schema the manifest's bundle describes: its own `x-puck.identity`, which the
+ * engine the manifest ships must report as `schemaIdentity`, or `null` when the bundle names none. */
+export function schemaBundleIdentity(official: Pick<OfficialLoad, "schemaBundle">): string | null {
+  return bundleIdentityMember(official, "identity");
+}
+
+/** The commit the manifest's generator was built at: the world schema bundle's own `x-puck.commit`, provenance that is
+ * shown and never compared, or `null` when the bundle names none. `build.commit` names the worlds tree instead. */
+export function generatorCommit(official: Pick<OfficialLoad, "schemaBundle">): string | null {
+  return bundleIdentityMember(official, "commit");
 }

@@ -1,0 +1,69 @@
+// The computer at the poker table: `puck test worlds/debug/poker-computer-tests.puck --reproduce`. Four computers play
+// no-limit hold'em at one table (../standard/games/cards/poker.puck's `pokerComputer`), each hand dealt by the table itself
+// a tick after the last, and the claims are what every hand shares: the chips are conserved, every hand ends, the match
+// ends once one seat holds them all, and a table of the computer and a seat whose player acts is played by both. The
+// computer reads only its own hole cards, the community cards, the chips, the bets and the standings; the cards each seat
+// holds are the seeded stream's.
+
+schema: "puck.world.definition.v1"
+documentId: "poker-computer-tests"
+
+import "../standard/games/cards/poker"
+
+state {
+  world {
+    cardDeckState()
+    pokerState(
+      count: 1,
+      seats: 4,
+      players: [["seat1", "", "", ""]],
+      computers: [1, 2, 3, 4],
+      pace: 1,
+      auto: 1,
+      stack: 200
+    )
+  }
+}
+pokerGame(seats: 4)
+pokerComputer(seats: 4)
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerAsk" }
+]
+
+// Four computers play hand after hand: each ends, the chips are always the 800 the seats started with (those in the pot or
+// awaiting award counted), and a match between them is decided.
+test "four computers play hands through and the chips are conserved" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 2400
+  }
+  expect {
+    pokerHandNo[0] >= 6
+    (pokerScore1[0] + pokerScore2[0] + pokerScore3[0] + pokerScore4[0] + (pokerStage[0] >= 4 ? (pokerRem1[0] + pokerRem2[0] + pokerRem3[0] + pokerRem4[0]) : (pokerTotal1[0] + pokerTotal2[0] + pokerTotal3[0] + pokerTotal4[0]))) == 800
+    pokerScore1[0] >= 0
+    pokerScore2[0] >= 0
+    pokerScore3[0] >= 0
+    pokerScore4[0] >= 0
+  }
+}
+
+// A match between computers is won: one seat holds every chip, and the table does not deal on.
+test "a match between computers is won by one seat" {
+  given {
+    pokerScore1[0] = 40
+    pokerScore2[0] = 40
+    pokerScore3[0] = 0
+    pokerScore4[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 4000
+  }
+  expect {
+    pokerStage[0] == 6
+    pokerScore1[0] == 80 or pokerScore2[0] == 80
+    pokerWinners[0] > 0
+  }
+}

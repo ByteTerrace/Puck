@@ -22,6 +22,7 @@ public sealed class WorldBakedColors {
 
     // One resolver a palette entry's layer colors read through, built once rather than per registered palette.
     private Func<string, Vector3>? m_layerColor;
+    private Func<string, long?>? m_whole;
     private int m_checkedColorRevision;
     private int m_checkedRevision;
     private int m_checkedGeneration;
@@ -68,6 +69,9 @@ public sealed class WorldBakedColors {
         fallback: Vector3.Zero,
         value: value
     ));
+    /// <summary>Gets the reader a paint with inks picks its ink through (<see cref="ResolveWhole"/>), one delegate for
+    /// the life of these colors.</summary>
+    public Func<string, long?> Whole => (m_whole ??= token => ResolveWhole(token: token));
 
     /// <summary>Starts a build: forgets the colors the previous build baked.</summary>
     public void Begin() {

@@ -46,10 +46,9 @@ the selected art direction ([valley and gallery](../game/art/valley-and-gallery.
 so features meet at their seams instead of standing apart. Most of its features
 are debug tools disguised as architecture: the avatar studio is a lawn pavilion
 that visitors use as a photo area. Polish is engine systems doing real work,
-not toy demonstrations. The owner's example is the lift: its displays could be
-an authored cartridge on one emulated machine, mirrored to every screen and
-driven by the lift's own state, and its ride an authored motion program. A
-feature that fakes the system it shows proves nothing.
+not toy demonstrations. A feature that fakes the system it shows proves
+nothing. The owner kept the lift as it is: its displays and its ride stay as
+authored.
 
 **The release launches from a hub.** The debug world models the planned
 release (the owner's ruling). A hub world is the launching point for player
@@ -110,8 +109,8 @@ imagine an instance where we allow pauses to make runs less stressful."
   stressful.
 - A session another person shares over a network is a shared session: `local`
   never pauses it, and only a `shared` policy lets a player pause it.
-  [The hub plan](../plans/hub-and-saves.md) designs
-  it and records what is built.
+  [The hub plan](../plans/hub-and-saves.md#the-pause-policy-h6) designs
+  it.
 
 **Menu and an emulated console's Start** (the owner's ruling). An engaged
 machine reads the pad's Menu button as its own Start, so Start would have had to
@@ -128,8 +127,8 @@ menu." The menu is the one menu above.
   which one answers: an engaged machine's family offers `start`, and the menu
   family stays offered there so its pages take the seat's controls.
 - The machine still receives the Start press of a hold. Sending it Start only on a
-  tap's release, and nothing on a hold, is the engine's input step recorded in the
-  hub plan (gap 11).
+  tap's release, and nothing on a hold, is the engine's input step recorded in
+  [the hub plan](../plans/hub-and-saves.md#withholding-a-holds-start-h4b) (H4b).
 
 The owner's further rulings on the shape:
 - **A character claims, a world clamps.** A player's identity carries its own
@@ -309,7 +308,8 @@ reads. Whether the world pauses while it is open is the world's pause policy.
 **Companions live on the menu's companions page (the owner's ruling).** The
 player keeps companions in a roster, a page of the menu, and swaps the active
 one at will. The first two are Mintstitch and Tangerine
-(`docs/game/art/companion-concept-pack/`), which are content names and stay.
+(`docs/game/art/companion-concept-pack/`), which are content names and stay;
+their creations are the standard's (`worlds/standard/companions/`).
 One companion is active at a time; the roster is owned by the character and
 travels with them across worlds.
 
@@ -762,11 +762,34 @@ eases a named camera's boom as it eases a seat's, so the shot trails a move;
 `ridingCamera` in `worlds/standard/camera.puck` authors the pattern, and the
 camera-operator lab (`worlds/debug/labs/camera-operator.puck`) proves it.
 
+**A shared screen frames a group by an exact fit, never by a mean.** Fighters on
+one screen are unplayable once one of them leaves it, and the mean distance of a
+group from its centroid says nothing about its outermost member: one body far
+from three clustered ones barely moves it. A group anchor therefore publishes
+each active member's bounding sphere (its collider's girth at its live scale
+standing on its position), and the `fitGroup` camera op asks the caller for the
+smallest distance along the view axis the program chose at which every sphere,
+widened by an authored margin, lies inside the frustum at the view's own aspect;
+past an authored farthest distance the lens opens instead, up to an authored
+widest. Both are closed form: a sphere lies inside a side of the frustum when its
+lateral offset plus its radius over the cosine of the side's half angle fits
+within the half angle's tangent times its depth, which is one bound on the
+distance per side per member, and sliding the aim point across the view to the
+group's middle moves two opposite sides' bounds by plus and minus the slide, so
+the best slide is half their difference. The frame opens at once and closes at an
+authored fraction of its size per second, so it neither leaves a member outside
+nor pumps; the distance is always solved against the slide the frame actually
+shows. The program keeps choosing the orientation, so a fixed heading keeps the
+screen's directions the same for every player. The frame is presentation only
+(`SdfCameraGroupFramer`, applied by `WorldNamedCameraFramer` from the one
+`WorldGroupAnchors` resolve of the frame); the standard's `groupCamera` authors it
+and the group-framing lab (`worlds/debug/labs/group-framing.puck`) proves it.
+
 ## Tabletop
 
 **The game station is the table, and its board is a holodeck** (the owner's
 direction). The multi-game station (`worlds/standard/game-station.puck`) is
-where board and card games are played. When it shows a game that uses tokens,
+where the worlds play board and card games. When it shows a game that uses tokens,
 its board materializes that game's tokens as real bodies (the standard chess
 set, `worlds/standard/games/chess/pieces.puck`; the deck's cards): players pick them
 up, set them down and knock them over, and the game is judged from where they
@@ -774,6 +797,101 @@ physically settle. When the game changes or ends the tokens dematerialize, so
 the board is dynamic and ephemeral but physical while it stands. The old
 physical chess table is retired with no side-by-side comparison kept, and the
 single-purpose game displays retire as the owner migrates them.
+
+**A board's glass reads the codes its rules keep.** A point, ring, button or
+line that changes colour is a paint listing its inks, whose colour names the
+whole-number cell the game's rules already write (a ring's code, a chair held,
+the game browsed), so the paint takes the ink that value numbers
+(`PalettePaintDocument.Inks`). No rule copies an ink into a Text row: such rows
+cost a text slot a cell at every station, a second write each time a code
+changed, and a lookup row every station's rules read. One cell may light many
+paints, each listing its own inks: every pip of the chooser reads the browsed
+game, lit only at its own place.
+
+**The web and the phone are entry points to Puck (the owner's rulings).** Anyone
+may play there. Each card game is playable on the website and on a phone on its
+own, solo or with others, under the same rules as the gallery's stations: the
+same `.puck` modules in the same engine, never a reimplementation. A web or
+phone player sits at the same table as players in the engine when the table's
+rules allow it, so one game can mix players on all three. The website's game
+pages start the Puck companion app, which grows into a full app in the direction
+Zelda Notes points: the game publishes a player's play and the app reads it, and
+the app grants what a world then redeems. [The web and phone plan](../plans/web-and-phone.md)
+builds it.
+
+**A phone's presentation is first class (the owner's ruling).** A game's phone
+presentation is designed as if the phone were the player's only view of Puck,
+with the same rules and the same look as the station, so a player who plays
+chess in the gallery is at home playing it on the phone. The owner's words:
+"Imagine Puck chess, but designed first on the phone. Same rule engine, same
+aesthetic, but the UX/UI is designed as if the phone/web is the only viewpoint
+the user ever has." The phone is one more perspective on the table, as
+[one world, many perspectives](#the-game) rules, and the seamless move between
+the web, the phone and the engine is the experience being built.
+
+**Both clients are first class, and the move between them is seamless both ways
+(the owner's ruling).** A player at a table in a browser and a player at a
+station in the engine each get a quality game: neither client is a reduced copy
+of the other, and each is judged on its own devices (the engine on the frame
+bars, the browser on the Pixel line). Seamless runs in both directions. A web
+player and an engine player sit at the same table and see each other's play as
+it happens, and a game moves between the clients either way: a hand begun on a
+phone continues at a gallery station, and a game begun at a station continues
+on the phone. The owner's words: "Make sure both web browser users and in-engine
+users have a quality game experience; seamless in both directions."
+
+**Stations show live games (the owner's ruling).** A station nobody is using may
+show other players' games in progress as its idle play, wherever those players
+sit, when its author wants that.
+
+**The phone client is prepared for the Pixel line (the owner's ruling).** The
+web and phone client is designed, laid out and judged on Google's Pixel phones in
+Chrome on Android: a portrait viewport 412 CSS pixels wide at a device pixel
+ratio of 2.625 (the Pixel 8 reports 412 by 915, the Pixel 9 412 by 923 or 924),
+so the standard's phone presentations author that width, and the play checks
+measure on a Pixel.
+
+**Who may sit, play and watch is authored (the owner's ruling).** Whether a
+table can be watched, who may join it and whether its hands are open are rules
+of play the player, the group and the table author, each with a neutral engine
+default; the engine decides none of them.
+
+**A game's phone presentation is a module beside its station.** Both clients
+play one game and draw it differently, so each game carries a second
+presentation module beside its station module: a UI tree
+([the UI decisions](ui.md#one-tree-as-presentation)) laid out portrait-first.
+Its root belongs to one admitted seat: it reads the table only as that seat's
+disclosure admits, so every paint, label, node id and image it produces comes
+from that view, and a back it is shown carries a presentation identity (its
+place in its pile) that names no card. Its controls act as that seat and no
+other, through the one command path every activation takes. A presentation that
+shows which moves are legal reads the predicate the game's rules already hold
+(`crazyEightsMayPlay`) through the rules, rather than working legality out
+itself. It shares the standard's look by reference (the station's palette and
+inks, the deck's faces, the chess set) and authors its own geometry. A creation
+reaches it as an image, a product of the shared bake drawn from an authored view
+under authored lighting with a neutral default: a derived product
+([decision](engine-design.md#a-derived-product-is-a-cache-never-the-truth))
+keyed by the creation, its palette, the view, the resolution and the deriving
+code, which the official build publishes and a browser derives again on a miss,
+the published copy holding no authority over the result. Meshes follow when a
+presentation needs moving viewpoints or bodies, and no presentation evaluates a
+signed-distance program per pixel in a browser. Weighed and refused: a
+hand-written page per game, which would put a game's layout and look where no
+author can reach them and grow a second interface system
+([the code reading](../plans/web-and-phone/research-presentation-code.md),
+[the second family's](../plans/web-and-phone/research-presentation-codex.md)).
+
+**Reversi and Alchemy are let go** (the owner's ruling). They left the live
+worlds with the old debug world, and no plan rebuilds them, as game-station
+games or otherwise. The owner's words: "Let them go: delete every plan item that
+depends on them, the tabletop chairs item included. They remain as prior art in
+experimental/." Their documents and tests stay in `experimental/debug-world/`
+as prior art. That ruling let Go go with them; a ruling in another session
+rebuilt Go as a game-station game and retired its experimental copy (the owner's
+words: "Move go to the game station, refactoring as retiring the debug version",
+then "Move Chinese checkers, go, and backgammon"), so Go now lives in
+`worlds/standard/games/go/`.
 
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of
@@ -848,7 +966,9 @@ document. The standard's player module (`worlds/standard/player/player.puck`) re
 - **An avatar** is a body form, the suits it owns, the one it is born wearing and its companion's offset.
 
 The module authors the kits, the registers the actions use (once), the `form` selectors the worn-suit register drives,
-the suit switch, the chase camera, the play layout and the companion. Switching suits is a register write, so a
+the suit switch, the chase camera, the play layout and the companion. Given the kinds of companion a world offers
+(`player(companions:, granted:)`), it also authors the menu and the companion roster, so a player has them whatever
+avatar it wears and no avatar document authors either. Switching suits is a register write, so a
 rule, a replay, the console and a crossing switch it alike, and a world that reads more than the suit (noclip, a craft)
 refines the `form` selectors by name. An avatar or a suit authors no world setting: light, air, floor, gravity, bodies
 and spawn points are the world's (the debug world set's settings are `worlds/gallery/set.puck`, and each world of the
@@ -1050,6 +1170,61 @@ become, is open work and lives in
   action. The engine only resolves climbability at contact, at the same
   per-contact cost whatever the world's default, so a fully climbable world
   costs no more per contact than one wall does.
+
+## Building and digging in play
+
+Players snap authored modules together and dig and fill authored ground through
+the same mutation path an author's edit takes. The open work is
+[construction](../plans/construction.md)'s.
+
+- **Sockets.** A creation row declares `sockets`: each a named frame in the
+  creation (a point and a heading), a `kind` it plugs in as, the kinds it
+  `accepts`, how many `turns` a module may take in it, and optional `cells`, a
+  lattice of mounting points (a grid is one socket with cells). A socket cell
+  holds one module. A socket's `clear` asks the authority to refuse a module
+  that would meet a body or another mounted module (its parent and its own
+  children apart: their mating is the author's). Every default refuses nothing
+  and accepts nothing, so a creation without sockets is what it was.
+- **Placing is an attachment.** A placed module is an ordinary placement with
+  its parent, its stock solid, and a `mount`: the parent's socket and cell, its
+  own plug socket, and a turn. The seat sends `WorldMutation.Attach` with that
+  row and no pose. The authority derives the pose in fixed point from the two
+  sockets (`WorldSocketMount`) and writes it into the row; the validator
+  refuses a mounted row whose pose is not its mount's, whose plug the socket
+  does not accept, whose cell is outside the lattice or already held, or whose
+  id is taken. An authored mounted row is posed the same way before admission
+  (`WorldSocketMount.PoseMounted`), so a document names an attachment and never
+  its pose. `Attach` is its own mutation kind so an admission row can grant
+  building (`kindMask: "Attach"`) without granting authoring.
+- **Digging is a stroke.** A creation row's `dig` makes it diggable: a
+  quantum, a box the strokes stay inside, a list of brushes, the material cut
+  faces and fills show, how many strokes it holds, and `clear`. The seat sends
+  `WorldMutation.Stroke` (cut or fill, a cell of the quantum, a brush); the
+  authority appends the brush as a generated shape after the authored ones (a
+  subtraction for a cut, a union for a fill), so the authored ground is
+  untouched and undo drops exactly the stroke. The creation reinstalls whole
+  and rebakes; contact reads the new shapes analytically.
+- **One path.** Both kinds compose, validate, journal, undo, redo and reach a
+  remote seat as every mutation does. A refused edit never reaches the
+  journal, so it leaves no undo depth. Clearance
+  (`WorldConstructionClearance`) takes the material an edit adds (a module's
+  additive shapes, a fill's brush) as fixed-point oriented boxes and refuses
+  the install when one meets an active body's collider volumes, where the
+  socket or dig asks; it runs for a fresh edit and for an undo or redo that
+  toggles one. The box bounds the shape, so clearance is conservative near a
+  rounded module. The validator judges modules against each other with the
+  same boxes (`WorldSocketMount.Overlaps`, through the placement spatial
+  index): a module on a clear socket that sinks more than a millimetre into
+  another is refused, and touching modules stand. A dig's bounds are met on
+  the decimals the author wrote (`Puck.Maths.DecimalSpelling`), so a brush
+  that meets a bound exactly stays inside it.
+- **The ghost.** A held module is drawn in its seat's view alone, where the
+  authority would mount it: a rigid copy of the module's own template that no
+  world holds (`WorldRigidAssets.SetPreviews`), posed by the authority's own
+  derivation (`WorldSocketMount.TryMount`) and tinted by the marks row's ghost
+  look (`WorldMarksGhost`), in its refused tint when the seat may not edit or
+  the module would meet another (`WorldSocketMount.Meets`, the validator's rule
+  for one candidate row).
 
 ## Decided here
 

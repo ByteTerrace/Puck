@@ -302,7 +302,7 @@ each seat's current score. Each ply maximizes the moving seat's own entry and
 never negates a reply, because one seat's gain isn't assumed to be another's
 loss. A max-n job searches the full window without pruning on another seat's
 bound and keeps no transposition table. `best.score` holds the root mover's own
-value. The Chinese checkers world in `worlds/parlor/` is a shipped example.
+value.
 
 ### Monte Carlo tree search
 
@@ -340,8 +340,7 @@ the optimal move.
 ## Account for chance
 
 A **chance node** replaces one ply's move choice with a weighted average over
-possible random outcomes. In the backgammon world, two dice are the chance
-row:
+possible random outcomes. In a dice game, two dice are the chance row:
 
 ```puck
 chance {
@@ -388,7 +387,7 @@ an answer only when it still fits the position.
   and apply an answer only while `best.revision` equals the current revision.
 
 A game station's holodeck chess (`worlds/standard/games/chess/station.puck`, over the rules library's `chessMoveDoor`) applies its answer this way: `chess-ai-request` fires only when
-the station's `chessAiEnabled` is 1, its `chessAiBestOf` member's `revision` equals its `chessAiRevision`, and the physics has
+the station's `chessComputerEnabled` is 1, its `chessComputerBestOf` member's `revision` equals its `chessComputerRevision`, and the physics has
 settled.
 
 ### One job for each member of a set of rules

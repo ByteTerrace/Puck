@@ -1,0 +1,352 @@
+// Go played as cells alone from the standard's library (../standard/games/go/rules.puck):
+// `puck test worlds/debug/go-tests.puck --reproduce`. Two tables of a five-line board, a side's moves posted by `seat1`
+// through the mailbox; a test that wants the computer at a side says so. A point is row * 5 + column, row 0 Black's
+// edge: 0 to 4 its first line, 12 the centre.
+
+schema: "puck.world.definition.v1"
+documentId: "go-tests"
+
+import "../standard/games/go/rules"
+
+state {
+  goGrids(count: 2, size: 5)
+  world {
+    goState(count: 2, size: 5, pace: 0)
+  }
+}
+goGame(count: 2, size: 5, komi: 0.5)
+goComputer(size: 5)
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:goMark" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:goPoint" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:goRequest" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:goAsk" }
+]
+
+test "the board starts empty with Black to move" {
+  when {
+    ticks 2
+  }
+  expect {
+    goTurn[0] == 1
+    goWinner[0] == 0
+    goStones1[0] == 0
+    goKo[0] == -1
+  }
+}
+
+// Black's stone lands on the centre; the turn passes and the other table is untouched.
+test "a stone lands on an empty point and the turn passes" {
+  when {
+    seat1: world.state.cell.set goMark 0 1
+    seat1: world.state.cell.set goPoint 0 12
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == 1
+    goBoard0[12] == 1
+    goStones1[0] == 1
+    goLast[0] == 12
+    goTurn[0] == 2
+    goTurn[1] == 1
+  }
+}
+
+test "a stone out of turn or on a stone is refused" {
+  given {
+    goBoard0[12] = 1
+    goTurn[0] = 2
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 1
+    seat1: world.state.cell.set goPoint 0 7
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == -1
+    goRefusal[0] == 1
+    goBoard0[7] == 0
+  }
+}
+
+test "a stone on a stone is refused" {
+  given {
+    goBoard0[12] = 1
+    goTurn[0] = 2
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 12
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == -1
+    goRefusal[0] == 3
+    goBoard0[12] == 1
+  }
+}
+
+// White's corner stone on 0 has one liberty left, 5, beside Black's stone on 1: Black's stone there lifts it.
+test "a group with no liberty left is captured" {
+  given {
+    goBoard0[0] = 2
+    goBoard0[1] = 1
+    goStones1[0] = 1
+    goStones2[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 1
+    seat1: world.state.cell.set goPoint 0 5
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == 1
+    goBoard0[0] == 0
+    goBoard0[5] == 1
+    goCaptures1[0] == 1
+    goStones2[0] == 0
+    goStones1[0] == 2
+  }
+}
+
+// Both tables stand the same corner; Black captures at the second alone, and the first table's stone stays: a capture
+// lifts stones off the board of the table it is played at.
+test "a capture lifts stones at its own table alone" {
+  given {
+    goBoard0[0] = 2
+    goBoard0[1] = 1
+    goBoard1[0] = 2
+    goBoard1[1] = 1
+    goStones1[1] = 1
+    goStones2[1] = 1
+  }
+  when {
+    seat1: world.state.cell.set goMark 1 1
+    seat1: world.state.cell.set goPoint 1 5
+    seat1: world.state.cell.set goRequest 1 1 add
+    ticks 2
+  }
+  expect {
+    goResult[1] == 1
+    goBoard1[0] == 0
+    goBoard1[5] == 1
+    goBoard0[0] == 2
+    goBoard0[5] == 0
+  }
+}
+
+// Black holds 1 and 5 round the corner: White's stone on 0 would have no liberty and capture nothing.
+test "a stone without a liberty that captures nothing is refused" {
+  given {
+    goBoard0[1] = 1
+    goBoard0[5] = 1
+    goTurn[0] = 2
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 0
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == -1
+    goRefusal[0] == 4
+    goBoard0[0] == 0
+  }
+}
+
+// A ko: White's stone on 6 sits inside Black's 1, 5 and 11 with one liberty, 7, and White's 2, 8 and 12 stand round 7.
+// Black's stone on 7 lifts White's on 6 and touches nothing but White, so White may not retake on 6 at once; once each
+// side has played elsewhere, White may.
+test "a single stone may not be retaken at once" {
+  given {
+    goBoard0[1] = 1
+    goBoard0[5] = 1
+    goBoard0[11] = 1
+    goBoard0[6] = 2
+    goBoard0[2] = 2
+    goBoard0[8] = 2
+    goBoard0[12] = 2
+    goStones1[0] = 3
+    goStones2[0] = 4
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 1
+    seat1: world.state.cell.set goPoint 0 7
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 6
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goBoard0[6] == 0
+    goBoard0[7] == 1
+    goKo[0] == 6
+    goResult[0] == -1
+    goRefusal[0] == 5
+    goTurn[0] == 2
+  }
+}
+
+test "the ko may be retaken after a move elsewhere" {
+  given {
+    goBoard0[1] = 1
+    goBoard0[5] = 1
+    goBoard0[11] = 1
+    goBoard0[7] = 1
+    goBoard0[2] = 2
+    goBoard0[8] = 2
+    goBoard0[12] = 2
+    goKo[0] = -1
+    goTurn[0] = 2
+    goStones1[0] = 4
+    goStones2[0] = 3
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 6
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == 1
+    goBoard0[6] == 2
+    goBoard0[7] == 0
+    goKo[0] == 7
+  }
+}
+
+// Black's wall down the middle column and White's beside it split the board: Black's area is its fifteen points, White's
+// its ten, and half a point of komi does not close the gap. Two passes start the count.
+test "two passes end the game and the count scores by area" {
+  given {
+    goBoard0[2] = 1
+    goBoard0[7] = 1
+    goBoard0[12] = 1
+    goBoard0[17] = 1
+    goBoard0[22] = 1
+    goBoard0[3] = 2
+    goBoard0[8] = 2
+    goBoard0[13] = 2
+    goBoard0[18] = 2
+    goBoard0[23] = 2
+  }
+  when {
+    seat1: world.state.cell.set goMark 0 1
+    seat1: world.state.cell.set goPoint 0 -1
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 -1
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 10
+  }
+  expect {
+    goPasses[0] == 2
+    goScoring[0] == -1
+    goArea1[0] == 15
+    goArea2[0] == 10
+    goOwner0[0] == 1
+    goOwner0[2] == 1
+    goOwner0[4] == 2
+    goOwner0[3] == 2
+    goWinner[0] == 1
+    goWins1[0] == 1
+  }
+}
+
+test "a stone after a pass clears the run of passes" {
+  when {
+    seat1: world.state.cell.set goMark 0 1
+    seat1: world.state.cell.set goPoint 0 -1
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 12
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goPasses[0] == 0
+    goResult[0] == 1
+    goTurn[0] == 1
+    goScoring[0] == -1
+  }
+}
+
+test "a side may resign on the other's turn" {
+  when {
+    seat1: world.state.cell.set goMark 0 2
+    seat1: world.state.cell.set goPoint 0 -2
+    seat1: world.state.cell.set goRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    goResult[0] == 3
+    goWinner[0] == 1
+    goWins1[0] == 1
+  }
+}
+
+test "a new game clears the board" {
+  given {
+    goBoard0[12] = 1
+    goStones1[0] = 1
+    goTurn[0] = 2
+  }
+  when {
+    seat1: world.state.cell.set goAsk 0 1 add
+    ticks 2
+  }
+  expect {
+    goBoard0[12] == 0
+    goStones1[0] == 0
+    goTurn[0] == 1
+    goGames[0] == 1
+  }
+}
+
+// The computer at White, to move with Black's corner stone on 0 in atari from White's on 1: it captures on 5.
+test "the computer captures what it can" {
+  given {
+    goBoard0[0] = 1
+    goBoard0[1] = 2
+    goStones1[0] = 1
+    goStones2[0] = 1
+    goTurn[0] = 2
+    goComputer2[0] = 1
+  }
+  when {
+    ticks 14
+  }
+  expect {
+    goBoard0[5] == 2
+    goBoard0[0] == 0
+    goCaptures2[0] == 1
+    goTurn[0] == 1
+  }
+}
+
+// The computer at Black on an empty board opens on the third line, never on the edge.
+test "the computer opens away from the edge" {
+  given {
+    goComputer1[0] = 1
+  }
+  when {
+    ticks 14
+  }
+  expect {
+    goMoves[0] == 1
+    goStones1[0] == 1
+    goBoard0[0] == 0
+    goBoard0[12] == 1
+  }
+}

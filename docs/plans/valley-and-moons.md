@@ -57,6 +57,48 @@ A deep valley around the gallery under a sky with federated moons reached seamle
 Still open, for when the work reaches them: whether the moons dominate the day
 or the night, and how long the ascent is.
 
+## The bar a rebuilt valley meets
+
+The old valley (its walls and rim, the glacier, the caldera water, the overlook
+and the lawn) moved with the old debug world into `experimental/debug-world/`,
+which no lane builds or boots. What its look critics and the owner found there
+is the bar the rebuilt places meet, beside the walk above; the engine gaps they
+found stand on their own in [the visual bar](open-items.md#the-engine-gaps).
+The walls wait on [the terrain pass](terrain-pass.md)'s steps 4, 3, 6 and 7,
+and the caldera water on [water](water.md)'s gaps 5 and 8; the caldera water's
+first proof follows them.
+
+- [high] The rim and walls (`valley-north-west` and siblings) were one olive
+  colour with blotches and lumpy surfaces, with none of the direction's
+  strata, ledges or vegetation, and a flat blue-purple hard-edged region at the
+  north-west rim.
+- [high] The owner's walkthrough, stopped after two places: at the stage the
+  ground was flat and bland (wants the terrain program's breakup, micro relief,
+  denser rule-placed cover; dapples read as smears; rocks as soft blobs); at
+  the glacier the ice read as a striped road on a ridge (domes for cliffs,
+  patchy snow lenses, dice-like moraine boulders, no framing peaks); the
+  overlook's chase camera started inside a wall. The ground and walls wait on
+  the terrain pass's relief and materials, not more sculpting.
+- [high] The caldera water failed its reference
+  ([caldera pack](../game/art/caldera-water-pack/README.md)): the glacier
+  (`glacierMass`), rebuilt, awaited its look critic; the falls were a flat slab
+  with tile seams and an opaque white impact disc; the pool flat cyan with a
+  hard edge; the river ran in a concrete trough. Rebuild each to its panel,
+  building the rendering features they need ([water](water.md)).
+- [high] Cel is the debug world's treatment
+  ([decision](../decisions/rendering.md#a-light-is-shadowed-wherever-it-lights-and-cel-shading-is-a-style-per-material)),
+  opted into per material (`celMaterial`). Owed: the walls' shade reading as
+  mass (limited by the domes' smooth macro form), each place's guide naming
+  its outside references, and dawn and night legs.
+- [high] The lawn's trees read as inflatable toys (smooth lobes, tube trunks,
+  one green, one species): a research round on tree structure through the SDF
+  bake, then trees authored in `worlds/standard/foliage.puck`.
+- [high] Whites took a yellow-green cast at noon from what the debug world
+  authored (`lawnTurf` about twice a real lawn's reflectance outshining the sky
+  `dayCycle`; `wonderWall` bouncing green): a look call for the lead.
+- [medium] Daylight at spawn washed colours out at `day` 0.6: re-check under
+  the image meter.
+
 ## Remaining phases
 
 - **Phase 2 — The second moon, and what the first still lacks.** *Check:* a windowed boot of `worlds/debug/debug.puck` on both backends shows the moon lit on its sun side over the moon door, the door's glass shows the pole pad, a crossing lands on the pad and the return lands at the door (`body.where`, `world.transfer`), the moon's `day` and `moonBeacon` follow the debug world's, and the moon's sky shows the valley without a full residency of it (`world.residency`). Still to rebuild from `experimental/debug-world/`: the ship and its launch pad, the `moon` flight route, the doors opened in play (`agreement.puck`), the sun's world and the companion on the moon, exposure that follows altitude, a moon lab under `worlds/debug/labs/`, and the moon trip on the debug world's benchmark route. Measure before adding the second moon.
@@ -70,16 +112,23 @@ or the night, and how long the ascent is.
 
 Built mechanisms: radial terrain octants, radial `WorldGravityArea`, `InfinityViewSpec` (`Follows`, `Bound`, `GeometryCoverage`, `FarProduct` / `SdfFarProduct`), `WorldClockView` (`altitude`), nested keyed clocks (`IWorldKeyTrack.NestedAt`), `WorldMount` rider/camera/boarding/crossing (`WorldMountBoard`, `EntitySnapshot.Mount`), `WorldAdjacencyPresentation.Apart`, `WorldRouteStep.Fly`, `jetpack` template, `ActionFact.Weightless`, and followed `day`.
 
+The round trip flew only in the old debug world (prior art), and not
+continuously: the valley's exposure blew out above about 1,500 m, the valley
+dropped out of view below at the seam, and the crossing stalled. The ship and
+its route are not rebuilt, so no live world has flown it.
+
 Open gaps on the trip (in priority order):
 1. **The moon door's boot-time moon residency, and the crossing stall.** A door's glass that joins the moon's endpoint scene makes a full routed residency of the moon (`routed$<n>~global4~moon`, as large as the moon's own), which the debug world held from boot with the body at spawn, never sighted and never parked. Two mechanisms are meant to close it, neither yet checked in a run: a routed residency is judged by sight from its first frame (`SdfWorldResidency.JudgeBySight`), so one no view sees parks; and the door's glass draws the moon's far product while it stands under `farProductBelow` pixels on the display (`worlds/moon/link.puck`'s `moonDoorFarBelow`), joining the moon's scene only once it is larger. Done when a cold boot at spawn lists no moon residency in `world.residency`, walking to the door makes one once its glass passes the threshold, walking away releases it, and settled captures either side of the threshold show no pop. Unverified: whether a windowed trip still stalls on crossing; measure it on the trip before working on it.
-2. **Device allocation refusal crashes the World.** `SdfMeshRegionStore.EnsureCapacity` throws when multi-residency memory budgets fill; a refusal must shed detail rather than aborting.
-3. **Articulation across a joined seam.** Propagate neighbour part poses and sizes inside the seam band ([cross-world](cross-world.md#open-cross-world-interactions)).
-4. **Full-frame crossings (non-up-aligned).** `WorldFrameIsometry` and adjacency validation currently admit yaw only, forcing moon arrival at the far pole; carry full 3D orientation, up and angular velocity (Phase 6).
-5. **Door crossings with riders.** Portal doors do not yet carry a ship's pilot rider automatically (only adjacency crossings do).
-6. **Vehicle custody title.** Define ship ownership/recall custody under [companion custody](companion-redesign.md).
-7. **Moon terrain facet resolution.** Raise moon surface detail with [terrain pass](terrain-pass.md) so ground stops showing coarse facets underfoot.
-8. **Pre-start moon routed residency.** Warm the seam neighbour's routed residency while inside the approach band so the crossing frame does zero residency planning (removes 210–330 ms crossing hitches).
-9. **Replay tape seam content.** Record neighbour contact-band bodies and definition identity on the tape (`WorldEventFeed`) so re-driving a cross-seam contact tick is self-contained.
+2. **Full-frame crossings (non-up-aligned).** `WorldFrameIsometry` and adjacency validation currently admit yaw only, forcing moon arrival at the far pole; carry full 3D orientation, up and angular velocity (Phase 6).
+3. **Door crossings with riders.** Portal doors do not yet carry a ship's pilot rider automatically (only adjacency crossings do: `WorldInstanceHost`'s adjacency transfer collects the mount's riders and enqueues each).
+4. **Vehicle custody title.** Define ship ownership/recall custody under [companion custody](companion-redesign.md).
+5. **Moon terrain facet resolution.** Raise moon surface detail with [terrain pass](terrain-pass.md) so ground stops showing coarse facets underfoot.
+
+Articulation across a joined seam and the pre-started neighbour residency are
+[cross-world](cross-world.md#open-cross-world-interactions)'s items 1 and 2.
+Taping the seam's neighbour content, so re-driving a cross-seam contact tick
+is self-contained, is the neighbour record in
+[transfers, federation and server](open-items.md#transfers-federation-and-server).
 
 ---
 

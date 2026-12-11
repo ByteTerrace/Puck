@@ -13,16 +13,18 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        ValidateTrigger(
-            trigger: spec.OnPress,
-            stateSlots: stateSlots,
-            targetRegisterNames: targetRegisterNames,
-            stateRows: stateRows,
-            channelNames: channelNames,
-            latchLegitimate: true,
-            path: $"{path}.onPress",
-            errors: errors
-        );
+        for (var index = 0; (index < (spec.OnPress?.Count ?? 0)); index++) {
+            ValidateTrigger(
+                trigger: spec.OnPress![index],
+                stateSlots: stateSlots,
+                targetRegisterNames: targetRegisterNames,
+                stateRows: stateRows,
+                channelNames: channelNames,
+                latchLegitimate: true,
+                path: $"{path}.onPress[{index}]",
+                errors: errors
+            );
+        }
         ValidateTrigger(
             trigger: spec.OnRelease,
             stateSlots: stateSlots,
@@ -308,8 +310,14 @@ public static partial class WorldDefinitionValidator {
                     value: add.Value
                 );
                 break;
-            case ActionEffect.TransformState or ActionEffect.RemoveStateCell or ActionEffect.ScheduleState or ActionEffect.Transaction or ActionEffect.If or WorldEffect.EmitCue or WorldEffect.ApplyRigidImpulse or WorldEffect.PaintField:
+            case ActionEffect.TransformState or ActionEffect.RemoveStateCell or ActionEffect.ScheduleState or ActionEffect.Transaction or ActionEffect.If or WorldEffect.EmitCue or WorldEffect.ApplyRigidImpulse or WorldEffect.PaintField or
+                WorldEffect.CarryBody or WorldEffect.ReleaseCarried:
                 errors.Add(item: $"{path} is a world-rule effect, which has no body-action meaning — admissible only inside a world rule's own effects.");
+                break;
+            case WorldEffect.Strike strike:
+                if (!WorldBodyEffects.TryLowerStrike(effect: strike, reason: out var strikeReason, strike: out _)) {
+                    errors.Add(item: $"{path}: {strikeReason}.");
+                }
                 break;
             case WorldEffect.StartTimer timer:
                 if (!stateSlots.TryGetValue(

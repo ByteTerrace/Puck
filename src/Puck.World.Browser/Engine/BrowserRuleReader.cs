@@ -179,6 +179,13 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
             value: 0L
         )
     );
+    Fact IWorldFacts.Read(BodyFiringOperand operand) => Record(
+        operand: nameof(BodyFiringOperand),
+        fact: Fact.Finite(
+            kind: operand.ValueKind,
+            value: (operand.Time ? 0L : -1L)
+        )
+    );
     Fact IWorldFacts.Read(GroupMemberOperand operand) => Record(
         operand: nameof(GroupMemberOperand),
         fact: Fact.Finite(
@@ -251,6 +258,11 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
     // No host means no contact events, so no `$contacts:` sweep ever binds one.
     Fact IWorldFacts.Read(ContactOperand operand) => Record(
         operand: nameof(ContactOperand),
+        fact: Fact.Absent(kind: operand.ValueKind)
+    );
+    // No bodies step here, so no strike meets one and no `strikes()` sweep binds a meeting.
+    Fact IWorldFacts.Read(StrikeOperand operand) => Record(
+        operand: nameof(StrikeOperand),
         fact: Fact.Absent(kind: operand.ValueKind)
     );
     Fact IWorldFacts.Read(IdentityRecordOperand operand) => Record(

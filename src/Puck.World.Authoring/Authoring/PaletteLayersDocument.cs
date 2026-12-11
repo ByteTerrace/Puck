@@ -304,6 +304,10 @@ public sealed record PalettePaintTextDocument(
 /// <param name="Softness">The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the
 /// primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as
 /// crisp as the pixel.</param>
+/// <param name="Inks">The inks the paint chooses its colour from, #RRGGBB each, or null for a paint whose
+/// <paramref name="Color"/> is its colour. With inks, <paramref name="Color"/> is a state binding naming a whole-number
+/// cell (an Int, an enum member's ordinal, or a Bool as zero or one), and the paint takes the ink that value numbers,
+/// the first for a value off the list: a cell's code picks its colour without a Text cell to hold it.</param>
 public sealed record PalettePaintDocument(
     SdfSolidPrimitive Type,
     [property: DocumentText("a color literal")] string Color,
@@ -322,18 +326,36 @@ public sealed record PalettePaintDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeCurveDocument? Curve = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PalettePaintTextDocument? Text = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PalettePaintRepeatDocument? Repeat = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Softness = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Softness = null,
+    IReadOnlyList<string>? Inks = null
 ) {
+    /// <summary>The most inks one paint chooses from.</summary>
+    public const int MaxInks = 64;
+
+    /// <summary>Gets the inks the paint's colour chooses from, or <see langword="null"/>. The list is owned.</summary>
+    [DocumentText("color literals")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Inks { get => field; init => field = OwnedLists.Freeze(items: value); } = OwnedLists.Freeze(items: Inks);
+
+    /// <summary>Returns the ink a whole-number value numbers: the value's own ink, or the first for a value off the list
+    /// or none.</summary>
+    /// <param name="value">The bound cell's value, or <see langword="null"/> when it holds none.</param>
+    /// <returns>The ink, or <see cref="Color"/> for a paint without inks.</returns>
+    public string InkOf(long? value) => ((Inks is not { Count: > 0 } inks) ? Color :
+        NumberedItems.At(items: inks, otherwise: inks[0], value: value)!);
+
     /// <summary>Resolves the engine paint at a placement scale.</summary>
     /// <param name="resolve">The color resolver.</param>
     /// <param name="scale">The placement scale the paint's lengths multiply by; positive.</param>
     /// <param name="slot">The dynamic transform slot of <see cref="Parent"/>, or <see cref="SdfPaint.WinningFrame"/>.</param>
     /// <param name="text">The surface text slot the paint's <see cref="Text"/> draws through, or
     /// <see cref="SdfPaint.NoText"/> for a paint without one.</param>
+    /// <param name="whole">Reads the whole-number cell a paint with <see cref="Inks"/> binds, or <see langword="null"/>
+    /// where no state is read, which takes the first ink.</param>
     /// <returns>The paint.</returns>
     /// <exception cref="ArgumentException">The primitive emits something a paint cannot carry.</exception>
-    public SdfPaint ToPaint(Func<string, Vector3> resolve, float scale = 1f, int slot = SdfPaint.WinningFrame, int text = SdfPaint.NoText) => new(
-        Color: resolve(Color),
+    public SdfPaint ToPaint(Func<string, Vector3> resolve, float scale = 1f, int slot = SdfPaint.WinningFrame, int text = SdfPaint.NoText, Func<string, long?>? whole = null) => new(
+        Color: resolve(InkOf(value: ((Inks is null) || (whole is null)) ? null : whole(Color))),
         Origin: ((Position?.Value ?? Vector3.Zero) * scale),
         Rotation: (Rotation?.Value ?? Quaternion.Identity),
         Shape: SdfPaintShape.Of(

@@ -101,6 +101,10 @@ public static class WorldAssetRowLoader {
         AssetRowFamilies.Patch => Canonicalized<SynthPatchDocument>(bytes, document => Loaded.From(SynthPatchCanonicalizer.Canonicalize(document: document, source: name))),
         AssetRowFamilies.Table => Canonicalized<TableDocument>(bytes, document => Loaded.From(TableCanonicalizer.Canonicalize(document: document, source: name))),
         AssetRowFamilies.Tune => Canonicalized<AudioDocument>(bytes, document => Loaded.From(AudioCanonicalizer.Canonicalize(document: document, source: name))),
+        // A font is its own canonical form: its bytes, pinned by their sha256, as a text section's font row declares.
+        AssetRowFamilies.Font => (Puck.Text.OpenTypeFontFace.HasFontSignature(bytes: bytes.Span)
+            ? new Loaded(Hash: Puck.Abstractions.ContentDigest.HexOf(content: bytes.Span), Bytes: bytes.ToArray(), Error: null)
+            : Loaded.Failed("the file is no TrueType or OpenType font.")),
         _ => Loaded.Failed($"'{family}' is not an asset row family."),
     };
     private static Loaded Canonicalized<TDocument>(ReadOnlyMemory<byte> bytes, Func<TDocument, Loaded> canonicalize) where TDocument : class {

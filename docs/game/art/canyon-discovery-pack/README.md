@@ -21,7 +21,7 @@ into experiments rather than a compulsory tour through every exhibit.
 | 0: arrival and portal court | Guide/map and desktop nook at the core; destination paintings and same-room pair in one wing; fall well in its own end bay. | Choose a destination, see through a portal before crossing, try a shortcut, or enter the fall loop. |
 | 0: device and Wonderland annex | Linked handheld benches and a console lounge, physically adjoining the normal doorway and quarter-scale portal route into the same room. | Play alone or linked, pick up a real-size handheld where supported, and revisit familiar objects while small. |
 | 1: shape commons | Sixteen walk-around stations as four clusters of four; wide cross aisle and neutral local inspection light. | Choose an example at any station, change its settings, compare results, pause motion and reset that station. |
-| 2: game commons | Six distinct tables with generous approach and spectator space, looking onto the canyon terrace. | Sit at chess, Go, Reversi, Alchemy, the granary board, or patience. |
+| 2: game commons | Six distinct tables with generous approach and spectator space, looking onto the canyon terrace. | Sit at chess, Go, Reversi, Alchemy, the granary board, or solitaire. |
 | 3: studio and movement terrace | Neutral avatar/rig turntable, cameras and pose controls, with an open terrace and route down to the camera/light passage. | Study a pose, motion and view, then try movement in a room or in the open. |
 | Lawn and rim | Straight distance-comparison lane, steps/ramps, clear flight ground, stream path and overlook ascent. | Compare near/far motion and screens, test clearance and grounding, then fly up to the rim. |
 
@@ -180,11 +180,11 @@ loose pieces cluttering the public route.
 | Table | Visible identity |
 |---|---|
 | [Chess](../../../../worlds/gallery/game-station.md) | Square board, opposing seats, chunky pieces and capture trays. |
-| [Go](../../../../experimental/debug-world/go.md) (prior art) | Timber board, black/white stones and bowls. |
+| [Go](../../../../worlds/gallery/game-station.md) | Timber board, black/white stones and bowls. |
 | [Reversi](../../../../experimental/debug-world/reversi.md) (prior art) | Distinct disc board and side trays. |
 | [Alchemy](../../../../experimental/debug-world/alchemy.md) (prior art) | Discovery cauldron, two ingredient wells, element medallions and recipe-book readout. |
 | [Granary board](../../../../worlds/debug/granaries.md) | A four-by-four physical resource board with timber stores, water/power providers and a readout lectern. It demonstrates observed provider state as a small living model. |
-| [Patience](../../../../worlds/gallery/game-station.md) | The game station: a table whose glass plays chess, Klondike and FreeCell, with columns, stock/waste and foundations; one playing seat. |
+| [Solitaire](../../../../worlds/gallery/game-station.md) | The game station: a table whose glass plays chess, Klondike and FreeCell, with columns, stock/waste and foundations; one playing seat. |
 
 Actual board topology, piece identities and game positions come from the
 authored games. The scenes establish furniture, approach and shared-room

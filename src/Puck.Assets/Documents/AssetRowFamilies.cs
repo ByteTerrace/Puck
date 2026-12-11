@@ -20,7 +20,9 @@ public static class AssetRowFamilies {
     public const string Table = "table";
     /// <summary>A <c>WorldTune</c> row (<c>puck.tune.v1</c>).</summary>
     public const string Tune = "tune";
+    /// <summary>A text section's font file, pinned by the sha256 of its bytes.</summary>
+    public const string Font = "font";
 
     /// <summary>Every family, the set an official manifest entry's family must belong to.</summary>
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(comparer: StringComparer.Ordinal) { Music, Patch, Table, Tune };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(comparer: StringComparer.Ordinal) { Font, Music, Patch, Table, Tune };
 }

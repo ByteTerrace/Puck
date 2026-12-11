@@ -6,7 +6,7 @@
 // throws versus returns an `ok:false` arm, which export an engine build may lack) exist in exactly one place.
 import { wasmCallCounts } from "./wasmCounts";
 import { EngineCapabilityMissing, type SourceCompileResult, type SourceComposeResult, type SourceDiagnostic, type SourceSeverity } from "./engineTypes";
-import type { CellKindName, CellValue, EngineCell, EngineCore, EngineCostBound, EngineCostReport, EngineDiagnostic, EngineHostOptions, JudgeTrace, LspIdleResult, LspMessage, ParseResult, RowInfo, SourceMap } from "./engineTypes";
+import type { CellKindName, CellValue, EngineCell, EngineCore, EngineCostBound, EngineCostReport, EngineDiagnostic, EngineHostOptions, EngineVersion, JudgeTrace, LspIdleResult, LspMessage, ParseResult, RowInfo, SourceMap, TableRow, TableWriteDecision, InterfaceFrame } from "./engineTypes";
 
 /** The raw `[JSExport]` surface `main.mjs`'s `createEngine()` resolves — every member synchronous, taking and
  * returning JSON strings (see `Puck.World.Browser.Exports.BrowserExports`). */
@@ -34,6 +34,15 @@ export interface RawBrowserExports {
   ComposeSource?(path: string): string;
   Lsp?(message: string): string;
   LspIdle?(): string;
+  TableOpen?(json: string, seat: string): string;
+  TableStep?(handle: string, ticks: string): string;
+  TableView?(handle: string, rowsJson: string): string;
+  TableWrite?(handle: string, row: string, key: string, value: string): string;
+  TableHash?(handle: string): string;
+  TableClose?(handle: string): string;
+  InterfaceFont?(base64: string): string;
+  TableFrame?(handle: string, surface: string, width: string, height: string): string;
+  TableActivate?(handle: string, surface: string, node: string): string;
 }
 
 /** `main.mjs`'s own `createEngine(options)` signature — the subset `wrapRawExports`'s callers need. */
@@ -225,7 +234,7 @@ export function wrapRawExports(raw: RawBrowserExports, disposeCore?: () => void)
         : { ok: false, validated: false, errors: mapDiagnostics(result.errors) };
     },
     async version() {
-      return JSON.parse(raw.Version()) as { schemaVersion: string; engine: string; commit: string };
+      return JSON.parse(raw.Version()) as EngineVersion;
     },
     async parse(json) {
       return mapParseResult(raw.Parse(json));
@@ -295,6 +304,49 @@ export function wrapRawExports(raw: RawBrowserExports, disposeCore?: () => void)
     },
     async wasmCounts() {
       return wasmCallCounts();
+    },
+    async tableOpen(json, seat) {
+      const result = JSON.parse(requireExport(raw, "TableOpen")(json, seat)) as
+        | { ok: true; handle: string; rateHz: number }
+        | { ok: false; errors: { path: string | null; message: string }[] | null; error: string | null };
+      return result.ok ? { ok: true, handle: result.handle, rateHz: result.rateHz } : { ok: false, errors: mapDiagnostics(result.errors ?? []), error: result.error };
+    },
+    async tableStep(handle, ticks) {
+      const result = JSON.parse(requireExport(raw, "TableStep")(handle, String(ticks))) as
+        { ok: boolean; tick: string; lastWrite: TableWriteDecision | null; error: string | null };
+      if (!result.ok) throw new Error(result.error ?? `tableStep: handle '${handle}' names no running table.`);
+      return { tick: BigInt(result.tick), lastWrite: result.lastWrite };
+    },
+    async tableView(handle, rows) {
+      const result = JSON.parse(requireExport(raw, "TableView")(handle, JSON.stringify(rows))) as
+        { ok: boolean; rows: { name: string; kind: CellKindName; hiddenCount: number; cells: { key: string; value: string; text: string | null; hidden: boolean }[] }[] | null; error: string | null };
+      if (!result.ok || !result.rows) throw new Error(result.error ?? `tableView: handle '${handle}' names no running table.`);
+      return result.rows.map((row): TableRow => ({ ...row, cells: row.cells.map((cell) => ({ ...cell, value: BigInt(cell.value) })) }));
+    },
+    async tableWrite(handle, row, key, value) {
+      checkAcknowledged(requireExport(raw, "TableWrite")(handle, row, key, value));
+    },
+    async tableHash(handle) {
+      const result = JSON.parse(requireExport(raw, "TableHash")(handle)) as { ok: boolean; hash: string; error?: string };
+      if (!result.ok) throw new Error(result.error ?? `tableHash: handle '${handle}' names no running table.`);
+      return result.hash;
+    },
+    async tableClose(handle) {
+      requireExport(raw, "TableClose")(handle);
+    },
+    async interfaceFont(base64) {
+      checkAcknowledged(requireExport(raw, "InterfaceFont")(base64));
+    },
+    async tableFrame(handle, surface, width, height) {
+      const result = JSON.parse(requireExport(raw, "TableFrame")(handle, surface, String(width), String(height))) as
+        { ok: boolean; frame: InterfaceFrame | null; error: string | null };
+      if (!result.ok || !result.frame) throw new Error(result.error ?? `tableFrame: handle '${handle}' laid no frame.`);
+      return result.frame;
+    },
+    async tableActivate(handle, surface, node) {
+      const result = JSON.parse(requireExport(raw, "TableActivate")(handle, surface, node)) as { ok: boolean; submitted: boolean; error: string | null };
+      if (!result.ok) throw new Error(result.error ?? `tableActivate: handle '${handle}' names no running table.`);
+      return result.submitted;
     },
     async dispose() {
       disposeCore?.();

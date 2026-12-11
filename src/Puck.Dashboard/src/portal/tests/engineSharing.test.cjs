@@ -90,7 +90,7 @@ test('an engine file whose stored copy is tampered is refused by name before the
 });
 
 if (!fs.existsSync(path.join(bundle, 'main.mjs'))) {
-  test(`engineSharing (SKIPPED: no AppBundle at ${bundle} — run 'dotnet publish src/Puck.World.Browser -c Release')`, { skip: true }, () => {});
+  test(`engineSharing (SKIPPED: no AppBundle at ${bundle} — run 'puck official engine')`, { skip: true }, () => {});
 } else {
   /** Every AppBundle file as the official manifest names it: by its bundle-relative name, with a URL and a hash. */
   function engineFiles() {

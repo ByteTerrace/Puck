@@ -13,7 +13,7 @@
 // rules), `world.counters physics` (contacts, bodies awake, solver work), `world.search` (each station's job: restarts,
 // lastRestart, spent and peak tick), `host.frames` (the tick's parts: rules, motion, contact) and `world.status` (bodies
 // against capacity). `world.state chessStationPlies0` reads the first station's turns played and `chessStationGames0`
-// its games set up afresh; `station.chess 3 11 27` plays e2-e4 at station s3 through its move door. `puck test
+// its games set up afresh; `chess.move 3 11 27` plays e2-e4 at station s3 through its move door. `puck test
 // worlds/debug/labs/board-games-stress.puck --reproduce` plays every station's first turns twice and compares the runs.
 
 schema: "puck.world.definition.v1"

@@ -84,6 +84,7 @@ public readonly partial record struct BodyPoseSection(
 /// <param name="GroundNormal">The unit normal of the walkable ground the body stood on when its last contact phase
 /// ended, or zero when it stood on none.</param>
 /// <param name="GroundLine">The line the body is drawn along over a run of steps.</param>
+/// <param name="Strike">The strike the body holds, with its serial, its clock and the bodies it has met.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionSection(
     [WireSent] FixedVector3 PlanarVelocity,
@@ -137,10 +138,16 @@ public readonly partial record struct BodyMotionSection(
     [WireSent] FixedVector3 TetherAnchorPointOrLocalOffset,
     [WireSent] BodyKinematicsWitness Kinematics,
     [WireSent] FixedVector3 GroundNormal,
-    [WireSent] BodyGroundLine GroundLine
+    [WireSent] BodyGroundLine GroundLine,
+    [WireSent] WorldBodyStrike Strike
 ) : IContinuationSection<BodyMotionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Motion;
+    /// <summary>Returns the section as a client's prediction compares it: its strike without the met set, which only
+    /// the strike stage (<see cref="WorldPopulation.ResolveStrikes"/>) reads and writes.</summary>
+    /// <param name="value">The section.</param>
+    /// <returns>The section as compared.</returns>
+    public static BodyMotionSection Predicted(in BodyMotionSection value) => (value.Strike.MetWords.IsEmpty ? value : (value with { Strike = value.Strike.WithoutMet() }));
 }
 /// <summary>The counts and frames that tick or settle while a body idles: the up-turn carry, the sleep floor, island
 /// membership, the advance latch and the timed windows still running.</summary>
@@ -216,6 +223,11 @@ public partial record struct BodyInputImagesSection : IContinuationSection<BodyI
     [WireSent] public ushort Mapping;
     /// <summary>The input epoch the mapping was selected at.</summary>
     [WireSent] public ulong Epoch;
+    /// <summary>The tick, plus one, of the earliest press the staged submission carries on each channel, zero for none
+    /// (<see cref="WorldAcceptedInput.Presses"/>).</summary>
+    [WireSent] public PerChannel<ulong> PressTicks;
+    /// <summary>That press's seconds into its tick.</summary>
+    [WireSent] public PerChannel<FixedQ4816> PressOffsets;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.InputImages;
@@ -286,6 +298,11 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
     [WireSent] public PerChannel<ulong> LaneLatch;
     /// <summary>Each lane's previous-evaluation fact bits.</summary>
     [WireSent] public PerChannel<ulong> LaneFactHeld;
+    /// <summary>The authority tick each lane's press action last fired in, plus one; zero for a lane that has not fired.</summary>
+    [WireSent] public PerChannel<ulong> LaneFiredTick;
+    /// <summary>The fraction of that tick each lane's press action fired at: its press's admitted instant inside the
+    /// tick, in <c>[0, 1)</c>, or zero for a press with no instant of its own.</summary>
+    [WireSent] public PerChannel<FixedQ4816> LaneFiredTime;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Action;
@@ -295,7 +312,7 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
     /// <inheritdoc/>
     public override readonly bool Equals(object? obj) => ((obj is BodyActionSection other) && Equals(other: other));
     /// <inheritdoc/>
-    public override readonly int GetHashCode() => HashCode.Combine(TimerTicks, TimerValues, PreviousBit, PendingPress, PendingValue, LaneLatch, LaneFactHeld);
+    public override readonly int GetHashCode() => HashCode.Combine(HashCode.Combine(TimerTicks, TimerValues, PreviousBit, PendingPress, PendingValue, LaneLatch, LaneFactHeld), LaneFiredTick, LaneFiredTime);
 }
 /// <summary>The action lanes' Recently-gate clocks, every lane's in lane order. Which lane owns which clocks is the
 /// kit's compiled bindings to say, so the table carries the clocks alone.</summary>

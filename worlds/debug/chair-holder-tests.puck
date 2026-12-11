@@ -10,7 +10,7 @@ documentId: "chair-holder-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation])
+gameStationRoom(stations: [rootStation], games: gameStationGames(["tic-tac-toe"]))
 
 state {
   world {

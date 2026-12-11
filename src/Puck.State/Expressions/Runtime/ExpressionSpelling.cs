@@ -88,8 +88,7 @@ public static partial class ExpressionSpelling {
 
                 break;
             case ChannelArgument.Zone zone:
-                // The bracketed selector lexes as part of the reserved name. Its local reads keep the channel spelling.
-                into.Append(value: zone.Spelling);
+                AppendZone(context: new PrintContext(Source: true), into: into, zone: zone);
 
                 break;
             default:
@@ -106,6 +105,12 @@ public static partial class ExpressionSpelling {
                 break;
         }
     }
+    // A live zone prints its selector in the dialect around it: the source reads `$zones[…]`'s bracket as a source
+    // expression, where a literal key the document dialect writes bare (`row[from]`) would read as an expression.
+    private static void AppendZone(StringBuilder into, ChannelArgument.Zone zone, PrintContext context) =>
+        into.Append(value: RuleFacts.LiveZonePrefix)
+            .Append(value: (TryPrint(zone.Program, 0, out var selector, context) ? selector : Print(program: zone.Program)))
+            .Append(value: ']');
     private static string Reprint(string infix) => ((TryParse(
         error: out _,
         program: out var program,
@@ -902,10 +907,17 @@ public static partial class ExpressionSpelling {
                 length: length,
                 startIndex: index
             );
-            // Document indices can be printed through the channel grammar. A source index can
-            // also carry lexical declarations; in that case respell reserved names inside it.
+            // An index that spells no colon channel stays as written, since the parser refuses any operand this
+            // changes as a colon spelling; the channel grammar's print would respell sugar such as a dotted cell
+            // (`game[$each].from`). A document index that spells one is printed through the channel grammar. A source
+            // index can also carry lexical declarations; in that case respell reserved names inside it.
             if (StateChannelRef.IsLiveZoneSpelling(name)) {
-                if (TryParse(name[RuleFacts.LiveZonePrefix.Length..^1], out var zone, out _) &&
+                var written = name[RuleFacts.LiveZonePrefix.Length..^1];
+
+                if (string.Equals(a: ToSourceDialect(text: written), b: written, comparisonType: StringComparison.Ordinal)) {
+                    into.Append(value: name);
+                    index += length;
+                } else if (TryParse(written, out var zone, out _) &&
                     TryPrintSource(new ExpressionProgram([Instruction.Operand(StateChannelRef.OfCall(
                         new ChannelCall("zones", [new ChannelArgument.Zone(zone)])))]), out var selection)) {
                     into.Append(selection);
@@ -1263,6 +1275,11 @@ public static partial class ExpressionSpelling {
                 TryPrint(index.Program, 0, out var selector, context)) {
                 into.Append(PrintName(family.Text)).Append('[').Append(selector).Append(']');
                 if (Key is { } selectedKey) { PrintIndex(into, selectedKey, context); }
+                return;
+            }
+            if (context.Source && (Key is null) && Name.StartsWith(value: RuleFacts.LiveZonePrefix, comparisonType: StringComparison.Ordinal) &&
+                Reference.Call is { Channel: "zones", Arguments: [ChannelArgument.Zone zone] }) {
+                AppendZone(context: context, into: into, zone: zone);
                 return;
             }
             if (TypedName is { } typed) {

@@ -109,6 +109,27 @@ The classes are ASCII by design. A rule built on the runtime's Unicode letter ta
 print bare whenever the runtime's Unicode version changed. It would also let two names that look identical be
 different text, for example composed and decomposed accents or a Cyrillic `а` for a Latin `a`.
 
+### A binding that holds text, in a rule
+
+A rule reads a compile-time binding (a `let`, a template parameter, a loop variable, or a member of a record or
+list one holds) by the value it holds. A number is that number. Text is either the name of a row or plain text, and
+where it stands decides which:
+
+- Compared by `==` or `!=` with a text literal, it is its text, and the comparison is decided at compile time. Inside
+  `template choose(mode)`, `if mode == "counted" { … } else { … }` called with `mode: "sealed"` keeps only the `else`
+  branch, and `when stock != "public" and …` keeps only the rest of the gate. A row that happens to be named `sealed`
+  changes nothing.
+- Written to a `Text` row, it is its text (`label[$each] = mode` writes `sealed`). Written to a numeric row, it names
+  the row read.
+- Everywhere else it names the row its text spells: a bare read (`site == 1` reads the row whose name `site`
+  holds), the row an index, a fold or an effect addresses (`pile[$each]`, `count(pile)`, `remove pile[k]`), and a
+  comparison with a number or with another binding.
+
+An interpolated string in a comparison is a computed name, never text, so `$"{mood}" == "calm"` compares the `Text`
+row whose name `mood` holds with `calm`. The rows a world declares never decide the reading: a template's rows have
+computed names and are known only once the whole world has lowered, so a rule that asked which rows exist would read
+differently if its calls were reordered.
+
 ## Row declarations: `table`/`slot`/`pile`/`grid`
 
 ```puck
@@ -125,17 +146,17 @@ A cell body holds `key = value` entries, a computed key (`$"{s}-held" = 1`, `[ex
 compile-time `let`, `for` and `if` that produce more entries:
 
 ```puck
-template patienceState(stations) {
+template solitaireState(stations) {
   let count = length(stations)
 
   for z in range(2, 9) {
     pile $"klondikeDown{z}Of"[count] of cardDeck capacity(z - 1)
   }
-  table patienceMarkerOf[count] as s capacity(2) {
+  table solitaireMarkerOf[count] as s capacity(2) {
     $"{stations[s].id}-cursor" = 0
     $"{stations[s].id}-held" = 1
   }
-  table patienceDealt capacity(52 * count) {
+  table solitaireDealt capacity(52 * count) {
     for station in stations {
       for k in range(0, 52) {
         $"{station.id}-card{k}" = -1
@@ -182,8 +203,10 @@ lowering does not print and reparse that AST or rewrite identifiers in source te
 Binding distinguishes expression names, row names, literal keys and quoted names. An interpolation atom is
 resolved once, so its value cannot inject an operator or become another compile-time binding. Parentheses in
 key position remain significant: `row.key` names a literal key, while `row[key]` evaluates the lexical value
-`key`. An unknown bare word is an error. `row["key"]` spells a string key. Read a local by its name;
-`local(name)`, the `row[(key)]` wrapper and `row[slot[$value]]` are retired. Functions are recognized only
+`key`. An unknown bare word is an error. `row["key"]` spells a string key. Read a local by its name, in a
+value, inside brackets and in a call's key argument alike (`transfer(…, key: card)` keys by a local `card`); only
+a position that names a row reads a bare name as the row. `local(name)`, the `row[(key)]` wrapper and
+`row[slot[$value]]` are retired. Functions are recognized only
 in call position, so a local named `sign` reads as `sign`, while `sign(value)` calls the function.
 Family folds retain their runtime subprograms. Embedded vector literals resolve in the instruction program,
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.
@@ -682,6 +705,12 @@ expression. A function can also fill a collection callback, as in
 expansion draws PUCK048. Storing, comparing or printing a lambda draws PUCK042; a
 declared function or template is held by its name ([below](#holding-a-function-or-a-template)).
 
+A rule operand holds numbers, names and text, never a record or a list. Where an inlined body reads a member or a
+literal index of a record or list the compiler knows, the read is the element it selects. Through a choice made at
+run time it is the choice between the elements: with `function byLevel(level, read) = (level <= 1) ? read(levels[1])
+: read(levels[2])`, `byLevel(pilot, l => l.think)` lowers to `(pilot <= 1) ? 60 : 15` when those levels think at 60
+and 15.
+
 During document evaluation, a function or template argument is evaluated where the call wrote it, when the body
 first reads it. Later reads reuse that value and an unused argument is never evaluated. A default is written in the
 declaration and reads the parameters before it. In `function f(a, b = a * 2) = a + b`, `f(1)` evaluates to 3
@@ -711,6 +740,10 @@ template wear(item, colourway) {
   let paints = item.paints(colourway)              // calls hatPaints
 }
 ```
+
+A rule template is held the same way, and a rule body that calls the binding splices the template it holds: a
+library's shared rule takes the caller's effects as a hook (`worlds/standard/games/cards/table.puck`'s
+`cardTableShuffle(onShuffle: heartsDealReset)` splices `heartsDealReset(t: $each, seats: seats)` into its shuffle).
 
 The reference names the declaration, so an import's rename rewrites it with every other read of the name: a selective
 or aliased import keeps it working, and `puck lint` and `puck symbol --uses` count it as a use of the declaration. It

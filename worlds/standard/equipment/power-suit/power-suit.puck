@@ -3,7 +3,8 @@
 // rig, bake groups, 32-slot palette map, IK effectors and worn screens, and every item declares the armour pieces a form
 // change sheds layer by layer and a body's armour damage takes off one by one. The palette and the items' paints name the
 // colourway's roles, and the suit declares its colourway as its named colours, so `powerSuitColourway` makes another
-// colourway an attachment of colours alone, which a look's `suitColourwayChoice` wears at runtime.
+// colourway an attachment of colours alone, which a look's `suitColourwayChoice` wears at runtime. The volumes the items
+// fire burn in the exhaust of the colourway the suit is built in.
 //
 // An item is a self-contained unit (items/<slot>/): it rides the chassis's bones by name, owns its shape ids and bake
 // groups, adds paints by palette role, and declares itself as a record of its slot, its shapes template, its paints and
@@ -19,9 +20,11 @@ import "colourways"
 import "sets"
 
 // One creation prototype named `id`, wearing `set` in `colourway` over `wearer` (chassis.puck's header holds the
-// wearer's members). A set's back slot may be `null`: the suit then has no back item and no heel jets' plumes.
+// wearer's members). A set's back slot may be `null`: the suit then has no back item and no heel jets' plumes. A wearer
+// whose `screenKinds` is null wears no worn screens.
 template powerSuit(id, set, colourway, wearer) {
   let hasBack = set.back != null
+  let hasScreens = wearer.screenKinds != null
   let headShapes = set.head.shapes
   let chestShapes = set.chest.shapes
   let legsShapes = set.legs.shapes
@@ -53,14 +56,14 @@ template powerSuit(id, set, colourway, wearer) {
         // Topological emission order: the pelvis root and the legs, the torso with the chest and arms (parented to the
         // pelvis), the head and its hood (parented to the torso), then the back item (parented to the torso).
         legsShapes(hasHeelJets: hasBack)
-        chestShapes()
+        chestShapes(wornScreens: hasScreens)
         headShapes(wearerHead: wearer.head)
         if hasBack {
           backShapes()
         }
 
-        drivers: suitDrivers(wearer.moves)
-        volumes: concat(backVolumes, hasBack ? set.legs.volumes : [])
+        drivers: suitDrivers(wearer.moves, hasScreens)
+        volumes: map(concat(backVolumes, hasBack ? set.legs.volumes : []), v => v with { ramp: colourway.exhaust })
         suitEffectors(wearer.moves.footLift)
       }
     }

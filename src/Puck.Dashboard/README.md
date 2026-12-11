@@ -29,9 +29,8 @@ the local content tree and start its server. Leave the server running:
 
 ```bash
 dotnet publish src/Puck.Cli -c Release -o src/Puck.Cli/publish
-dotnet publish src/Puck.World.Browser -c Release
 src/Puck.Cli/publish/puck.exe official build --tree artifacts/official --channel dev \
-  --engine src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot --worlds worlds/official --allow-dirty
+  --worlds worlds/official --allow-dirty
 src/Puck.Cli/publish/puck.exe official serve --tree artifacts/official --port 61102
 ```
 
@@ -356,9 +355,10 @@ path relative to the worlds tree holding the packages
 (`gallery/building/toybox.puck`), so a source's relative import names another
 `sources[]` file. A `documents[]` entry is named by its document name
 (`gallery/building/toybox`, `official/official`), which the studio treats as
-opaque, and names the `sources[]` file that authors it; `composed[]` names the
-island root, the package's entry. The
-studio finds the island root through `composed[]`, never by a file name.
+opaque, and names the `sources[]` file that authors it; `composed[]` names every
+world the package authors, and the manifest's `entry` names the island root among
+them, the package's entry. The studio finds the island root through `entry`, never
+by a file name or a position.
 
 `native/engineBoot.ts`'s `bootEngineFromOfficial` boots the engine from those
 same verified files (a dedicated Worker in the browser, inline in Node tests).
@@ -381,12 +381,14 @@ its WebAssembly calls (`native/wasmCounts.ts`); a development build exposes the
 studio as `window.__puckStudio`, so `context.languageEngine.wasmCounts()` and
 `context.worldEngine.wasmCounts()` show one compile and no compile. After boot,
 `bootEngineFromOfficial` requires `engine.version()` to report the manifest's
-`build.worldSchema` and the commit its world schema bundle was generated at
-(the bundle's `x-puck.commit`, read by `generatorCommit`). A mismatch disposes
-the engine and refuses by name rather than running a source against an engine
-build the manifest did not vouch for. The manifest's `build.commit` names the
-worlds tree it was built from, not an engine build, so it takes no part in that
-check. The studio's build line shows it, abbreviated, marked `+ local edits`
+`build.worldSchema` and the content identity of the world schema its bundle
+describes (the bundle's `x-puck.identity`, read by `schemaBundleIdentity`, which
+the engine reports as `schemaIdentity`). A mismatch, or an engine or bundle
+that names no identity, disposes the engine and refuses by name rather than
+running a source against an engine built with another schema. Commits take no
+part: the bundle's `x-puck.commit` (`generatorCommit`) and the engine's own
+`commit` are provenance the refusal names, and the manifest's `build.commit`
+names the worlds tree it was built from. The studio's build line shows it, abbreviated, marked `+ local edits`
 when `build.dirty` is set, and as `worlds tree outside git` when it is `none`. `native/engineTypes.ts` is the one place
 every engine answer is decoded, source and language calls included; a call an
 older engine build lacks throws `EngineCapabilityMissing` by name.
@@ -527,6 +529,27 @@ masthead with a **Reveal** that shows its span in the editor. Local drafts
 (`drafts/DraftsPanel.tsx`) list each draft's changed-file count; nothing here
 uploads, publishes, or generates a share link. An unreadable local library
 reports its error without crashing the editor or overwriting stored data.
+
+## Playing a table
+
+`/play/<table>` plays one of the official build's table worlds
+(`official/tables/<table>`, Crazy Eights when the path names none) full screen,
+phone first ([the web and phone plan](../../docs/plans/web-and-phone.md)).
+`components/tables/TablePlay.tsx` loads the official build, boots the engine in
+a worker, opens the table's authority there for seat 1
+(`tables/tableSession.ts`), and steps it at the document's rate. Each step lays
+the table's `phone` interface surface out for the window (at most 480 CSS
+pixels wide, a wider window centring it), and `tables/interfaceCanvas.ts` draws
+the frame on a canvas at the device's pixel ratio, each glyph where the engine
+placed it, in the table's own font, which the official build publishes as a
+`font` asset and the page loads both into the engine and as a `FontFace`. Every
+button of the frame is a native HTML button at its rectangle, invisible over
+the canvas and in the frame's focus order, so a tap, a key and a screen reader
+all press the same control, and each press activates the engine's node: the one
+activation path the authority judges as the seat's move. Every other node the
+frame labels (a line of text, the discard pile's top card by name) is a
+screen reader's readout in frame order, drawn by the canvas instead. A card is
+drawn as a stand-in until the build publishes the deck's images.
 
 ## Limitations
 

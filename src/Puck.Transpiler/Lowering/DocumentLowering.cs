@@ -3162,7 +3162,11 @@ public static partial class DocumentLowering {
                 case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call }: {
                         var resolvedName = call.Name;
 
-                        if (active.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
+                        if (TryHeldReference(member: DocumentCallableReference.TemplateMember, name: call.Name, referenced: out var heldTemplate, scope: active)) {
+                            // A parameter or binding holding a template (a rule template passed by name) splices the
+                            // template it holds, as BindTemplate expands it.
+                            resolvedName = heldTemplate;
+                        } else if (active.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
                             resolvedName = boundName;
                         }
                         if (inRuleBody) {

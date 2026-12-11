@@ -45,6 +45,8 @@ public sealed partial class WorldBody {
         for (var lane = 0; (lane < ActionLaneCount); lane++) {
             hash.Add(value: Action.LaneLatch[lane]);
             hash.Add(value: Action.LaneFactHeld[lane]);
+            hash.Add(value: Action.LaneFiredTick[lane]);
+            hash.Add(value: Action.LaneFiredTime[lane].Value);
             var recency = LaneRecency(lane: lane);
 
             hash.Add(value: ((uint)recency.Length));
@@ -117,6 +119,12 @@ public sealed partial class WorldBody {
         // This is the input-hold runtime replaying its selected historical image, not a new writer publication.
         // Keep restored fold residue until SetHeldChannels supplies a replacement image (neutral included).
         InputImagesEdit.Held = input.HeldChannels;
+        var pressTicks = input.PressTicks;
+
+        if (((ReadOnlySpan<ulong>)pressTicks).IndexOfAnyExcept(value: 0UL) >= 0) {
+            InputImagesEdit.PressTicks = pressTicks;
+            InputImagesEdit.PressOffsets = input.PressOffsets;
+        }
     }
     internal void TakeDurableStateOutputs(ulong tick, int entityIndex, List<DurableStateOutput> outputs) {
         // A register write is marked through the holder's write side, which moves its version: while the version
@@ -167,14 +175,64 @@ public sealed partial class WorldBody {
         var input = new WorldSubmittedInput(
             HasIntent: InputImages.HasSubmitted,
             HeldChannels: InputImages.Held,
-            Intent: InputImages.Submitted
+            Intent: InputImages.Submitted,
+            PressOffsets: InputImages.PressOffsets,
+            PressTicks: InputImages.PressTicks
         );
 
+        ClearPresses();
         InputImagesEdit.Submitted = default;
         InputImagesEdit.HasSubmitted = false;
         InputImagesEdit.Held = default;
 
         return input;
+    }
+    // The press instants the step's submission carried (NextIntent takes them as it takes the submission), which the
+    // press triggers read: rewritten by every step before any trigger reads it, so no part of the body's continuation.
+    private WorldPressImage m_stepPresses;
+
+    // Drops the staged press instants with the submission they arrived with.
+    private void ClearPresses() {
+        if (((ReadOnlySpan<ulong>)InputImages.PressTicks).IndexOfAnyExcept(value: 0UL) >= 0) {
+            InputImagesEdit.PressTicks = default;
+            InputImagesEdit.PressOffsets = default;
+        }
+    }
+    /// <summary>Reads when the press action bound to a channel last fired: the authority tick and the fraction of it at
+    /// its press's admitted instant.</summary>
+    /// <param name="channel">The channel the action is bound to, by name.</param>
+    /// <param name="tick">The tick it fired in, when this returns <see langword="true"/>.</param>
+    /// <param name="fraction">The fraction of that tick, in <c>[0, 1)</c>.</param>
+    /// <returns><see langword="true"/> when the body's channels name the channel and its press action has fired.</returns>
+    public bool TryReadFiring(string channel, out ulong tick, out FixedQ4816 fraction) {
+        tick = 0UL;
+        fraction = FixedQ4816.Zero;
+        if (!m_channels.TryGetOrdinal(name: channel, ordinal: out var ordinal) || (ordinal >= ActionLaneCount) || (Action.LaneFiredTick[ordinal] == 0UL)) {
+            return false;
+        }
+
+        tick = (Action.LaneFiredTick[ordinal] - 1UL);
+        fraction = Action.LaneFiredTime[ordinal];
+        return true;
+    }
+    // When a press action fires: its press's judged time when this step's submission carried the edge, as the tick and
+    // the fraction of it, with how far into the body's own step that time stands, in its engine ticks (negative for a
+    // press judged in an earlier tick than the one taking it); this tick's start for a press with no event of its own,
+    // or a latch that fires late.
+    private (ulong Tick, FixedQ4816 Fraction, long Lead) FiringInstant(int ordinal, bool pressed, ulong stepTicks) {
+        if (!pressed || !m_stepPresses.TryGet(offset: out var offset, ordinal: ordinal, tick: out var tick) || (m_inputPassTickTicks == 0UL) || (tick > m_inputPassTick)) {
+            return (m_inputPassTick, FixedQ4816.Zero, 0L);
+        }
+
+        // Seconds into its tick, as a share of a tick's engine ticks, rounded down and held inside the tick.
+        var fraction = (long)Int128.Clamp(
+            value: ((((Int128)offset.Value) * FixedTickConversion.TicksPerSecond) / m_inputPassTickTicks),
+            min: 0,
+            max: (FixedQ4816.One.Value - 1L)
+        );
+        var lead = (((((Int128)fraction) * stepTicks) >> FixedQ4816.FractionBitCount) - (((Int128)(m_inputPassTick - tick)) * stepTicks));
+
+        return (tick, FixedQ4816.FromRawBits(value: fraction), (long)Int128.Clamp(value: lead, min: long.MinValue / 2, max: long.MaxValue / 2));
     }
 
     /// <summary>Reads one effective durable counter for a visited-world decision.</summary>
@@ -365,14 +423,21 @@ public sealed partial class WorldBody {
     private ref readonly BodyDurableInputSection DurableInput => ref m_durableInput.Read;
 
     /// <summary>Writes one register a world rule's <c>setBodyState</c> addresses, settled through the register's
-    /// envelope as a kit action's write is. The lane write joins the firing's journal scope, so a rewound firing
-    /// rewinds it.</summary>
+    /// envelope as a kit action's write is. A counter takes the value; a timer takes it as seconds and holds the engine
+    /// ticks they last, rounded up (<see cref="FixedTickConversion.DurationEngineTicks(FixedQ4816)"/>), so it counts
+    /// down from them as a kit action's <c>startTimer</c> does, and a value of zero or less stops it. The lane write
+    /// joins the firing's journal scope, so a rewound firing rewinds it.</summary>
     /// <param name="slot">The register's slot in the world's register file.</param>
-    /// <param name="requested">The requested value, in raw counter bits.</param>
+    /// <param name="requested">The requested value, in raw fixed-point bits: a counter's value, or a timer's
+    /// seconds.</param>
     /// <param name="rule">The firing effect's authored spelling, for the read-back.</param>
     internal void ApplyRuleState(int slot, long requested, string rule) => ApplyRawState(
         reason: rule,
-        requested: requested,
+        requested: ((m_actionStateDefinitions[slot].Kind == ActionStateKind.Timer)
+            ? ((requested > 0L)
+                ? unchecked((long)Math.Min(val1: FixedTickConversion.DurationEngineTicks(seconds: FixedQ4816.FromRawBits(value: requested)), val2: (ulong)long.MaxValue))
+                : 0L)
+            : requested),
         slot: slot,
         writer: "rule"
     );
@@ -492,6 +557,7 @@ public sealed partial class WorldBody {
     // switch (the hold belongs to whichever target now owns the intent), but NOT for Stop, which clears timed presses
     // itself right after calling this (see Stop's own remarks).
     private void ClearTransientInput() {
+        ClearPresses();
         InputImagesEdit.Submitted = default;
         InputImagesEdit.HasSubmitted = false;
         InputImagesEdit.Producer = default;
@@ -748,33 +814,52 @@ public sealed partial class WorldBody {
                 if (clock != m_laneRecency.Read[(recencyStart + slot)]) { m_laneRecency.Write[(recencyStart + slot)] = clock; }
             }
 
-            if (binding.OnPress is { } press) {
+            scratch.Strikes = binding.Strikes;
+            if (binding.OnPress.Length != 0) {
+                // The lane keeps one press clock, which runs for the longest latch among the alternatives.
+                var longest = binding.PressLatchTicks;
                 var latch = (pressed
-                    ? press.LatchTicks
+                    ? longest
                     : Action.LaneLatch[ordinal].SubtractSaturating(right: scratch.StepTicks)
                 );
 
                 if (Action.LaneLatch[ordinal] != latch) { ActionEdit.LaneLatch[ordinal] = latch; }
 
-                // LatchSeconds 0 means THIS TICK ONLY, which is what the field always documented. Demanding a
-                // strictly positive latch made zero structurally dead — a zero-latch press could never fire, however
-                // open its gate was. The press is pending when its latch is still running OR when this very tick is
-                // its edge; consuming it still clears the latch.
-                if (
-                    (pressed || (Action.LaneLatch[ordinal] > 0)) &&
-                    GateOpen(
-                    gate: press.Gate,
-                    intent: in scratch.Intent,
-                    recencyLane: ordinal
-                )
-                ) {
-                    if (ApplyEffects(
-                        effects: press.Effects,
-                        scratch: ref scratch,
-                        logicalChannel: logicalChannel
-                    )) {
-                        if (InputEpoch != inputEpoch) { return; }
-                        ActionEdit.LaneLatch[ordinal] = 0;
+                // An alternative is armed on the tick of the press, and afterwards while the clock as this tick began
+                // still reads above what its own shorter latch leaves of the longest, so a latch of zero is that tick
+                // alone and a lone press stays armed for as many ticks as its latch spans. The first armed alternative
+                // whose gate holds fires, and its firing consumes the press for every other.
+                for (var alternative = 0; (alternative < binding.OnPress.Length); alternative++) {
+                    var press = binding.OnPress[alternative];
+
+                    if (
+                        (pressed || (Action.LaneLatch[ordinal] > (longest - press.LatchTicks))) &&
+                        GateOpen(
+                        gate: press.Gate,
+                        intent: in scratch.Intent,
+                        recencyLane: ordinal
+                    )
+                    ) {
+                        // The action fires at its press's admitted instant: what it starts (a strike) counts from
+                        // there, and the lane keeps the instant for the rules that grade against it.
+                        var (firedTick, fraction, lead) = FiringInstant(ordinal: ordinal, pressed: pressed, stepTicks: scratch.StepTicks);
+
+                        scratch.FiringLead = lead;
+                        var fired = ApplyEffects(
+                            effects: press.Effects,
+                            scratch: ref scratch,
+                            logicalChannel: logicalChannel
+                        );
+
+                        scratch.FiringLead = 0L;
+                        if (fired) {
+                            if (InputEpoch != inputEpoch) { return; }
+                            ActionEdit.LaneLatch[ordinal] = 0;
+                            ActionEdit.LaneFiredTick[ordinal] = (firedTick + 1UL);
+                            ActionEdit.LaneFiredTime[ordinal] = fraction;
+                        }
+
+                        break;
                     }
                 }
             }
@@ -828,6 +913,7 @@ public sealed partial class WorldBody {
                 }
             }
         }
+        scratch.Strikes = null;
     }
     private static long Raw(DurableStateValue value, ActionStateKind kind) => ((kind == ActionStateKind.Counter)
         ? value.Value.Value

@@ -1,6 +1,6 @@
 # Instrument and dance play
 
-An active bard play style in `worlds/standard/` and `worlds/debug`: playing a worn wind instrument (analog breath trigger + four vent buttons) and dance-fighting in time to the world's shared `MusicClock` (`WorldInputMusicClock`, `CreationRig`, `CreationClip`, `WorldHapticDirector`), with phrases mixing notes and moves.
+An active bard play style in `worlds/standard/` and `worlds/debug`: playing a worn wind instrument (analog breath trigger + four vent buttons) and dance-fighting in time to the world's shared `MusicClock` (`WorldInputMusicClock`, `CreationRig`, `CreationClip`, `WorldHapticDirector`), with phrases mixing notes and moves. One feature lead lane holds every lane of this plan to its stage's checks; the work is owner-requested and high priority.
 
 ## What the owner asked for
 
@@ -37,25 +37,33 @@ The intent, in this plan's words:
 6. The work is meant to load several systems at once and show where they must
    improve.
 
+The feature is accepted only by stage 6's end-to-end capture series, judged
+against the owner's words and [the concept pack](../game/art/instrument-play-pack/README.md).
+
 ## Remaining engine gaps
 
-- **Body render lanes (gap D):** expand beyond 4 per-body render lanes (`SdfLanes`, 3 already used on the Moth) so four vents, breath and beat pulse can drive separate emissives.
+- **The research round:** readable hand and finger animation and procedural
+  against authored layering have no synthesis in the tree;
+  [pose clips](instrument-play/pose-clips.md#what-the-research-round-could-change)
+  names the choices it could overturn.
+- **Body render lanes (gap D):** expand beyond 4 per-body render lanes (`SdfLanes.SlotCount`, 3 already used on the Moth) so four vents, breath and beat pulse can drive separate emissives.
 - **Small-joint blended seams (gap E):** measure finger/knuckle skinning on the bare pilot hand once modeled (current moving-blend envelope allows <= 60° turn and 2-owner blends).
 - **Present-latency measurement (gap H):** offer an automatic calibration starting value once [benchmark](benchmark.md#open-build-stages) stage 8 records input-to-display latency.
-- **Delivered rule cues & music conditions (gaps I–K):**
-  - Collect one-tick gameplay cues via `RuleEvaluator.Commit` / `WorldRuleHost.FireGameplayCue` carrying name, optional text, optional integer argument (opt-in millihertz pitch on synth patches or same-named look frame), source tick and body generation.
-  - Materialize cues only on recipient snapshot delivery filtered by `WorldRecipientView` rule footprint and visible target entity (never in primers, never carried past their tick).
-  - Let `puck.music.v1` scores match `cue:<name>` after recipient disclosure, propagate authored layer gain to bed emitters, and update `VoiceSynth` voice stealing (live and offline) to replace lowest gain-weighted envelope (oldest on ties) past 32 voices.
-- **Crowd & per-body dependencies:** skinned/multi-slot draw bounds & coarser levels ([virtual geometry](virtual-geometry.md) D2), GPU/compiled rig motion ([visibility](visibility.md) V2), keying Moth ability pose cells by body instead of body 0, physical-pad haptics feel pass, and limb-accurate strikes/telegraphs/parries ([play](play.md#active--near-term-packages) readable interaction).
+- **The pose clips' remaining steps:** step 8's windowed readings, and step 9, the Moth's hand, which is stage 2 below ([pose clips](instrument-play/pose-clips.md#steps-each-with-its-check)).
+- **Delivered cues' remaining defects** are [media and capture](open-items.md#media-and-capture)'s: a late listener is not primed with the score's state, and a cue, beat or bar boundary defeats a projection's throttle.
+- **Crowd & per-body dependencies:** skinned/multi-slot draw bounds & coarser levels ([virtual geometry](virtual-geometry.md#open-build-order) G3a and G3b), GPU/compiled rig motion ([visibility](visibility.md) V2c), keying the Moth's ability pose cells by body ([the Moth's motion](open-items.md#dual-stick-play-and-the-moths-motion)), physical-pad haptics feel pass, and limb-accurate strikes/telegraphs/parries ([play](play.md#readable-interaction) readable interaction).
+- **The rig's cost to other clients:** the rig's caps are off and a world's creations pay a counted cost (`sdf.creations.terms.evaluated`, `sdf.creations.effectors.solves`). A visiting look's rig is work another client must do, and admitting it waits on a budget the plan that admits visiting looks owns.
+- **The debug tooling's Go and Tour pages:** the bard holds both triggers, so bringing those pages back needs another modifier or a context (a small authored-controls lane).
+- [low · unconfirmed] In `puck test` a press scheduled in tick T landed in the judge's interval T+2: find whether the harness or the ingress adds the tick.
 
 ## Open stages (stages 0–1 rhythm judge & haptics exist)
 
-- **Stage 2 — The hands play:** sculpt worn gauntlet vents on the Moth, add close hand cameras, verify `puck motion` sheets (`play-idle`, `play-walk`, `play-run`, four-note phrase), 8-frame burst without temporal trail/flicker, close finger shadows, and `puck mesh audit`.
-- **Stage 3 — Sound & music answer:** wire delivered note cues with pitch arguments, music layer gain/embellishments, and beat haptics; verify `capture.start` clip and remote-authority `speaker.state` parity.
-- **Stage 4 — The body dances:** author dance input mode and three moves (step, spin, leap) using `easedTimedMove` + `setVerticalVelocity`, active-tick beat-graded strikes, `puck motion` stance/camera bursts, and `--reproduce`.
+- **Stage 2 — The hands play:** sculpt worn gauntlet vents on the Moth, add close hand cameras, verify `puck motion` sheets (`play-idle`, `play-walk`, `play-run`, four-note phrase), 8-frame burst without temporal trail/flicker, close finger shadows, and `puck mesh audit`. The art pack's chase view hides the instrument's vent lights at four metres: this stage places or lights the deck so a chase camera reads it.
+- **Stage 3 — Sound & music answer:** wire the instrument's notes as delivered cues with pitch arguments (the engine side, `emitCue` and `pitchFromCueArgument`, is in [the audio reference](../reference/audio.md#delivered-rule-cues)), music layer gain/embellishments, and beat haptics; verify `capture.start` clip and remote-authority `speaker.state` parity.
+- **Stage 4 — The body dances:** author dance input mode and three moves (step, spin, leap) using the `timedMove` effect + `setVerticalVelocity`, active-tick beat-graded strikes, `puck motion` stance/camera bursts, and `--reproduce`.
 - **Stage 5 — One rhythm:** author mixed note+move phrases, finisher moves, and playing-while-dancing arm/leg layering with ally haste/shield and enemy resonance effects.
 - **Stage 6 — The places:** build gallery call-and-response exhibit (no HUD tutorial text), valley stage, benchmark route chapter, and full D3D12/Vulkan capture review.
-- **Stage 7 — A crowd:** measure 8, 32 and 128 performers at 2560×1440 on RTX 4070 (and 32 remote) checking per-performer draws, vertices, field queries, rule work and voices scale linearly.
+- **Stage 7 — A crowd:** measure 8, 32 and 128 performers at 2560×1440 on RTX 4070 (and 32 remote) checking per-performer draws, vertices, field queries, rule work and voices scale linearly. It waits on [virtual geometry](virtual-geometry.md)'s bounds for many-part bodies and the benchmark's remote route.
 
 ## The play expressions
 
@@ -81,4 +89,4 @@ without waiting for the bard to finish.
 
 ---
 
-[Plans](README.md) · [Play](play.md) · [Open items](open-items.md#dual-stick-play-and-the-moths-motion)
+[Plans](README.md) · [Play](play.md) · [Open items](open-items.md)

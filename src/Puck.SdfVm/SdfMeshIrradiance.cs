@@ -1248,7 +1248,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // staging lays the era's own out (VolumeChangeOf), and until then the views read nothing.
             if (m_volume.Era != m_era) { return Converging(stage: converging ? SdfMeshConvergenceStage.Refill : SdfMeshConvergenceStage.None); }
             Grant(budget: frame.IndirectBudget);
-            if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(); }
+            if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(cause: "light-check"); }
             var sampleSlots = Math.Max(1, demand.RenderedCount);
             if (m_cameraSamples.Length != sampleSlots) {
                 m_cameraSamples = new CameraSample?[sampleSlots];
@@ -1280,12 +1280,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_demand = demand;
             m_layout = layout;
             if (resizing || relaid) { m_layoutGeneration++; }
+            // A drain lights every probe of the windows, in an order the windows alone set (CompareDrainOrder), so while
+            // its key stands a converging frame whose readers alone moved owes nothing: another drain would make the
+            // same light, a whole volume's relight for each tick a riding camera moves. The guard still follows the
+            // readers, so the next frame is measured against where they now are.
+            if (readersMoved && converging && !m_owed && (m_drained == DrainKey())) {
+                m_readerDemand = demand;
+                readersMoved = false;
+                followed = false;
+            }
 
             if (guardChanged || readersMoved) {
                 m_readerDemand = demand;
                 m_readersFilled = false;
                 m_traceOwed = true;
-                if (!m_owed) { Owe(); }
+                if (!m_owed) { Owe(cause: (guardChanged ? "guard" : "readers")); }
             }
 
             foreach (var level in m_levels) {
@@ -1310,7 +1319,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (moved) {
                 m_windowValid = true;
                 m_readersFilled = false;
-                Owe();
+                Owe(cause: "windows");
                 m_traceOwed = true;
                 OweRefill();
             }
@@ -1436,7 +1445,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_drained = default;
         foreach (var level in m_levels) { level.Published = default; level.Changed.Clear(); }
         m_published = default;
-        Owe();
+        Owe(cause: "publication");
         m_traceOwed = true;
     }
     // Ends the publication a publish step that could not run was accepted under (SdfMeshProbeGpuWork.Lose): the volume
@@ -1694,7 +1703,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // the frame count.
     private void Grant(SdfIndirectBudget budget) {
         budget.Validate();
-        if (budget.Age != m_budget.Age && m_scene is not null) { Owe(); }
+        if (budget.Age != m_budget.Age && m_scene is not null) { Owe(cause: "age-budget"); }
         m_budget = budget;
 
         if (budget.RelightPerFrame > 0) { m_relightCredits = Banked(credits: m_relightCredits, perFrame: budget.RelightPerFrame); }
@@ -1716,12 +1725,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_traceCredits = Math.Max(val1: (m_traceCredits - traces), val2: -DrainBatchProbes);
         }
     }
-    // Owes the worker work; the clock the done line reports starts when the volume leaves its settled state.
-    private void Owe() {
+    // Owes the worker work; the clock the done line reports starts when the volume leaves its settled state, and `cause`
+    // names what took it out of that state, which the done line reports (owed-by): the first cause since it settled.
+    private void Owe(string cause) {
         m_nextLightCheck = 0;
         m_sweepsSince = 0;
         m_unconvergedReported = false;
         if (!m_owed) {
+            m_owedBy = cause;
             m_clock.Restart();
             m_traced = 0;
             m_relit = 0;
@@ -1740,7 +1751,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_changes.Add(item: (m_geometry, changed));
         if (m_changes.Count > MaxChanges) { m_changes.RemoveAt(index: 0); }
         m_changesSnapshot = null;
-        Owe();
+        Owe(cause: "geometry");
         m_traceOwed = true;
     }
     // The hierarchy over the world boxes of the static draws one static draw list holds and the other does not, counted
@@ -2868,7 +2879,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_versionTimes = m_versionTimes[(MaxVersionTimes / 2)..];
             m_versionBase += (MaxVersionTimes / 2);
         }
-        Owe();
+        Owe(cause: "lighting");
     }
     private long m_lightingMatches;
     /// <summary>Gets how many staged frames the volume's lighting answered: each frame whose lighting it had captured
@@ -3495,7 +3506,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         foreach (var level in m_levels) { probes += level.Cache.Count; }
         m_reported = true;
-        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} owed-by={m_owedBy} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
     }
     // Lists eligible probes, every one for a drain. The shared order puts trace demand first, then the probes the views
     // are owed after a lighting jump (Candidate.Seen), then relight age relative to its bound with view/change weights,

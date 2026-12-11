@@ -147,7 +147,7 @@ public static partial class WorldDefinitionValidator {
                 );
                 // A screen's slab joins the static colliders, which hold no row a body's passes could leave out.
                 if (screenSolid.Gated) {
-                    errors.Add(item: $"{path}.solid.passes: a screen's slab collides with every body; a placement's solid row carries passes.");
+                    errors.Add(item: $"{path}.solid: a screen's slab collides with every body from every side; a placement's solid row carries passes and a side.");
                 }
                 RequirePositiveEffectiveExtent(
                     halfExtents: new Vector3(
@@ -415,6 +415,7 @@ public static partial class WorldDefinitionValidator {
         var seenFirstPerson = false;
         var seenClearance = false;
         var seenCut = false;
+        var seenFitGroup = false;
         var aimedAtSubject = false;
 
         for (var index = 0; (index < operations.Count); index++) {
@@ -448,11 +449,35 @@ public static partial class WorldDefinitionValidator {
                         errors.Add(item: $"{opPath}.value must contain finite coordinates.");
                     }
 
-                    RequireFinite(
-                        value: offset.SpreadPullback,
-                        name: new Subject(Member: ".spreadPullback", Path: opPath),
-                        errors: errors
-                    );
+                    break;
+                case WorldCameraProgramOp.FitGroup fitGroup:
+                    if (seenFitGroup) {
+                        errors.Add(item: $"{opPath} is a second 'fitGroup' op — at most one is admitted.");
+                    }
+
+                    seenFitGroup = true;
+                    RequireNonNegative(value: fitGroup.Margin, name: new Subject(Member: ".margin", Path: opPath), errors: errors);
+                    RequireNonNegative(value: fitGroup.MinimumDistance, name: new Subject(Member: ".minimumDistance", Path: opPath), errors: errors);
+
+                    if (fitGroup.MaximumDistance is { } maximumDistance) {
+                        RequirePositive(value: maximumDistance, name: new Subject(Member: ".maximumDistance", Path: opPath), errors: errors);
+
+                        if (maximumDistance < fitGroup.MinimumDistance) {
+                            errors.Add(item: $"{opPath}.maximumDistance must not be less than minimumDistance.");
+                        }
+                    }
+
+                    if (fitGroup.MaximumFieldOfView is { } maximumFieldOfView) {
+                        RequirePositive(value: maximumFieldOfView, name: new Subject(Member: ".maximumFieldOfView", Path: opPath), errors: errors);
+
+                        if (maximumFieldOfView >= MathF.PI) {
+                            errors.Add(item: $"{opPath}.maximumFieldOfView must be below pi radians.");
+                        }
+                    }
+
+                    if (fitGroup.CloseRate is { } closeRate) {
+                        RequirePositive(value: closeRate, name: new Subject(Member: ".closeRate", Path: opPath), errors: errors);
+                    }
 
                     break;
                 case WorldCameraProgramOp.FirstPerson firstPerson:
@@ -1668,15 +1693,17 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        // A document that seats no body looks through no seat rig, so it may author layouts and pipelines alone.
-        if ((views.SeatRigRaw is null) || (views.SeatControlRaw is null)) {
+        // A document that seats no body looks through no seat rig, so it may author layouts and pipelines alone. A seat
+        // rig that reaches an orbit op takes live yaw and pitch input, which seatControl bounds; one that reaches none
+        // frames a fixed view, which no look input moves, and may leave seatControl out.
+        if (views.SeatRigRaw is null) {
             if (capacity > 0) {
-                errors.Add(item: $"views.seatRig and views.seatControl are required when bodies.capacity ({capacity}) is nonzero; the engine declares no seat rig (author both, or name a basis document that does).");
-            } else if ((views.SeatRigRaw is null) != (views.SeatControlRaw is null)) {
-                errors.Add(item: "views.seatRig and views.seatControl are authored together or not at all.");
+                errors.Add(item: $"views.seatRig is required when bodies.capacity ({capacity}) is nonzero; the engine declares no seat rig (author one, or name a basis document that does).");
+            } else if (views.SeatControlRaw is not null) {
+                errors.Add(item: "views.seatControl is authored beside views.seatRig or not at all.");
             }
         }
-        if ((views.SeatRigRaw is { } seatRig) && (views.SeatControlRaw is { } seatControl)) {
+        if (views.SeatRigRaw is { } seatRig) {
             ValidateProgram(
                 curveNames: curveNames,
                 definition: definition,
@@ -1686,13 +1713,14 @@ public static partial class WorldDefinitionValidator {
                 placementIds: placementIds,
                 program: seatRig
             );
-            ValidateSeatControl(
-                control: seatControl,
-                errors: errors,
-                path: "views.seatControl"
-            );
-            if (WorldCameraPrograms.SeatOrbit(views: views) is null) {
-                errors.Add(item: "views.seatRig must reach an 'orbit' op, its own or through its select's default or its blend's 'a' among the views section's programs, because seatControl declares live yaw/pitch input; use cameras for non-interactive authored views.");
+            if (views.SeatControlRaw is { } seatControl) {
+                ValidateSeatControl(
+                    control: seatControl,
+                    errors: errors,
+                    path: "views.seatControl"
+                );
+            } else if (WorldCameraPrograms.SeatOrbit(views: views) is not null) {
+                errors.Add(item: "views.seatControl is required beside a views.seatRig that reaches an 'orbit' op, its own or through its select's default or its blend's 'a' among the views section's programs: the orbit takes live yaw and pitch input, which seatControl bounds. A rig that reaches no orbit frames a fixed view and needs none.");
             }
         }
 

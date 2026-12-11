@@ -301,6 +301,67 @@ menu. Each subject is judged by `world.view.camera` while it moves: the eye move
 with what it rides, never standing at the world origin or the thing's resting
 place. Places: `start`, where the seats boot.
 
+### Group framing
+
+[group-framing.puck](group-framing.puck): the standard's shared-screen camera
+(`groupCamera`, [camera.puck](../../standard/camera.puck)) holding four bodies
+in one view, on the stage. The Moth and three fighters that stand where they are
+put are one group; `group-frame` rides its centroid at a fixed heading and its
+`fitGroup` op stands the eye back, each frame, by the exact distance at which
+every body's whole collision volume (its girth at its live scale, plus half a
+metre) lies inside the frustum at the view's own aspect. `group-frame-lens` caps
+that distance at 18 m and opens the lens up to 1.7 rad to hold what the distance
+cannot. `view.override camera group-frame` shows it and `view.override camera
+auto` returns. Move one body far from the other three with
+`body.pose <x> <y> <z> 0 0 0 <body>` and watch the frame: it opens at once, so the
+far body is never outside it, and closes slowly (0.6 of its size a second) as the
+body returns. What to read: `world.view.camera` (the eye and aim point move so
+the group's extent stays centred, the distance grows with the far body, the field
+of view stays 0.9 rad on `group-frame` and widens only past 18 m on
+`group-frame-lens`), and `world.view.pick` at the view's four edges, which names
+the far body's volume wherever it is nearest the edge. Places: `start`.
+
+### Strikes
+
+[strikes.puck](strikes.puck): a strike, what a body's action reaches with,
+meeting the bodies it sweeps through ([strikes](../../../docs/reference/physics.md#strikes)),
+on the stage. Two Moths in their mech suits carry five strikes in place of
+their dash and mantle: a jab on `dash`, a low swing on `mantle`, and three on
+channels the lab declares, `strikeArc` (an overhand whose two ends fall short and
+whose bow reaches, inside one tick), `strikeSweep` (a half turn through her front
+inside one tick) and `strikeCrowd` (a wide sphere over a crowd of seventeen
+stones). A rigid ball rests to the east. Rules read every meeting with
+`forEach: strikes()`: a jab pushes the struck Moth back, a swing throws what it
+meets. What to read: `body.where` (`strike=`, its clock, `met=` and its predicted
+`sweep=` box) after `body.press dash`, and the lab's `jab*` cells in
+`world.state`, graded against the striker's own firing time
+(`fired(strike, striker, dash, tick|time)`). Its `test` blocks are its proof,
+including a pad press 1/64 s into its tick meeting that much later (`puck test
+worlds/debug/labs/strikes.puck --reproduce`). Places: `start`, and `ahead`, 2 m
+north facing it.
+
+### Fighting kit
+
+[fighting-kit.puck](fighting-kit.puck): the standard's fighting kit
+([fighting/](../../standard/fighting/fighting.puck)) on two Moths on the stage,
+each in her mech suit as a fighter (`fighterForm`): a light strike, a rotating
+heavy strike, an evade, a grab, a throw and a guard beside her own walk, jump
+and suit actions, and a carry point. Seat 1 fights on the keyboard (J light, K
+heavy, L evade, U grab and throw, I guard, from `fightingControls()`); every move
+is also `body.press <channel>`. Everything a hit does is the standard's rules:
+damage, a push, hitstop through each fighter's own clock (`fightTime`), and a
+guard graded by its press's time against the strike's contact, inside the
+three-tick parry window a parry, outside it a block. The tell: every windup
+runs on her dash hook, which leans her and burns her back pods over the strike's
+own startup. What to read: `body.state 1` for the struck Moth's `fightHealth`,
+`fightGrade` (0 hit, 1 block, 2 parry, 3 evaded), `fightGradeLead` and
+`fightTime`; `body.where` for `strike=` and, through a grab and a throw,
+`carrying=` and `carriedBy=`. Its `test` blocks prove a hit, a rotating strike,
+a near miss, a trade, an evade, a guard either side of the parry window by
+seven ten-thousandths of a second, and a grab then a throw (`puck test
+worlds/debug/labs/fighting-kit.puck --reproduce`). Places: `start`, and `ahead`,
+1.5 m north facing it.
+
 ### Companion
 
 [companion.puck](companion.puck): the standard companion
@@ -401,6 +462,46 @@ that index:
   `world.view.pick` or a presented burst shows it facing its travel, turning
   through a heading change over a few tenths of a second, never snapping; while
   it hovers it keeps the heading it last flew on.
+- **The expression.** Each companion wears its roster kind's creation
+  ([Mintstitch](../../standard/companions/mintstitch.puck) and
+  [Tangerine](../../standard/companions/tangerine.puck), built to
+  [the build specification](../../../docs/game/art/companion-concept-pack/build-spec.md)),
+  and shows its mood in its eye, its pose and its light
+  ([companion-expression.puck](../../standard/companion-expression.puck)).
+  `companion.mood <owner> <mood> <seconds>` cues a mood by its position in
+  `companionMoods` (0 content to 14 focused) and `companion.mood.clear <owner>`
+  drops it; `body.state <body>` reads `companionMood`, and `body.rig <body> lid`
+  the lid's turn. The cameras `companion-portrait` and `companion-portrait-2`
+  ride before each companion's face (`view.override camera companion-portrait`).
+  Windowed, in presented bursts: its wings or flippers beat as it hovers, its
+  eye follows what it attends to and blinks, `lab.swing` startles and scares
+  seat 1's companion, a noticed interest delights it and then holds its
+  curiosity, a lock focuses it and the guided flight makes it determined, and
+  each cued mood lights the regions the build specification names in that
+  mood's tint. A change of mood cross-fades the two moods' light, with no dark
+  frame between them (pause a few ticks after a cue to hold one), and the
+  beat, the blink and the startle move at the display's rate between ticks.
+  `lab.sky.night` shows the light as a glow, and `world.lighting` lists the
+  two lights each companion carries (`companion0-glow`), which trade power
+  and tint through a change (`world.state companionGlowPower0`).
+  `view.override layout companion-portraits` shows both portraits side by
+  side. Mintstitch's antennae lean by mood, trail its acceleration and ring;
+  each mood arrives with a kick (delight springs open, a scare recoils); and
+  the hover beat quickens with a lively mood and with speed.
+  [companion-tests.puck](companion-tests.puck) reads what the simulation
+  decides headless (`puck test worlds/debug/labs/companion-tests.puck --jobs 1
+  --reproduce`): the mood each cue and sense asks for, a cue's lapse, danger's
+  hold, the startle, the blink's rest and the lights' power.
+  [companion-motion.scenarios.json](companion-motion.scenarios.json) is the
+  companions' motion judged on pinned ticks (`puck motion --world
+  worlds/debug/labs/companion.puck --scenarios
+  worlds/debug/labs/companion-motion.scenarios.json`): the hover, the blink,
+  the startle, each of the fifteen moods as it arrives and as it holds, and a
+  dart and a walk beside its owner for each kind, on the `companion-motion`
+  layout (both portraits, seat 1's companion from its side, and the chase).
+  Each scenario's note says what its sheet should show. `lab.feed.off` hides
+  the window's feed of the companion's eye, which otherwise covers a corner
+  of every capture; the scenarios switch it off themselves.
 - **The guided flight.** Windowed on `companion-chase`, both laps play in one
   unbroken shot from behind her companion as it leads her, turning toward each point
   as she nears the last, through the tower's pylons and back over the start,
@@ -626,6 +727,37 @@ replays every tick with the schedule off and compares the states): the crates st
 roll the ramp down and give up their height, a walker run into a stack moves its first crate, a walker run at the walls
 stops at the first, and a walker steps up the low flight of stairs.
 
+### Platforming
+
+[platforming.puck](platforming.puck): the motion a side-on game is made of, at 60 ticks a second. A capsule runner is
+seated through the standard's side-on seat ([side-on.puck](../../standard/side-on.puck)): the player module with its
+chase camera left out, the side-on camera, a fixed view that frames a focus the rules keep ahead of the body, and
+controls that bind only the run along the lane. The runner's moves are the standard's player actions
+([actions.puck](../../standard/player/actions.puck)): a jump with a buffer and a grace off a ledge
+(`jumpAction`'s `buffer` and `coyote`), a wall slide (`wallSlideAction`), a wall jump (`wallJump`), a drop through a
+platform (`dropThrough`) and a glide (`glideAction`). Its motion is held to the lane's plane
+(`motion: { plane: sideOnPlane() }`), so a body posed off the lane stands on it again from its next move.
+
+The course runs along world X, left to right: two steps (1 m and 2.5 m), a ledge 3.5 m up, two walls 4 m apart whose
+faces a body can hold, and three shelves a jump apart, each a solid met from above only
+(`solid { from [0, 1, 0] passes ["dropping"] }`).
+
+Places: `start`, `walls` and `shelves`; `debug.go <place>` poses a body there.
+What decides each, read with `body.where 0` after scripted presses (`body.press strafe 1 1`, `body.press jump 1 0.3`):
+
+- **The run.** A held `strafe` reaches 8 m/s inside a tenth of a second and stops as fast, the body facing along X and
+  its Z staying 0.
+- **The jump.** A held jump tops out about 3.2 m up after a third of a second; a tap is a hop. A press up to a tenth
+  of a second before landing jumps on landing, and one up to a tenth of a second after running off an edge still
+  jumps.
+- **The walls.** Driven into a wall in the air the body holds it (`facts=…holdingunwalkable`) and slides at 3 m/s. A
+  jump key still held from the ground does not jump off it; a fresh press does, and its `wallJumping` timer runs.
+- **The shelves.** A jump from under a shelf passes through it and lands on its top. `body.press down 1 0.3` then a
+  jump press drops through to the shelf below, which catches the body.
+- **The glide.** A `glide` press in the air, held, holds the fall at 2.5 m/s; letting go falls again.
+- **The view.** `world.view.camera` reads an eye 14 m in front of the lane looking down -Z whatever way the body
+  spawns or turns, and the picture stops at the course's ends.
+
 ### Shapes
 
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as
@@ -686,8 +818,8 @@ Places: `hero` on the floor and `figure` just before the figure.
 ### Board games
 
 [board-games.puck](board-games.puck): the physical chess table beside a game
-station playing chess, Klondike and FreeCell; its header says what it holds and
-why the Go and Reversi tables are not there yet. The station's two chairs each
+station playing chess, Klondike and FreeCell; its header says what it holds.
+The station's two chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
 station-table` lists who holds which;
 `WorldEngagement` is the engine's chair contract),
@@ -696,6 +828,16 @@ worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`
 stages the pair.
 [board-games-stress.puck](board-games-stress.puck) is its stress root, not a
 lab.
+
+### Card table
+
+[card-table.puck](card-table.puck): one Crazy Eights table as a world of its
+own, with no floor and no bodies, a player at seat 1 against three computers.
+It is the table the website runs in a browser tab
+([`Puck.World.Browser`](../../../src/Puck.World.Browser/README.md#running-a-table))
+and a hosted authority runs for players on several machines
+([the web and phone plan](../../../docs/plans/web-and-phone.md)). Its header
+lists the inbox writes a player makes and the rows a player reads.
 
 ### Portals
 

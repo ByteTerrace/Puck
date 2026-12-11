@@ -228,7 +228,7 @@ public static class McpCommand {
 
         using (RoutedConsole.Capture(into: TextWriter.Synchronized(writer: transcript))) {
             try {
-                exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, path: path, reproduce: request.Reproduce);
+                exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, paths: [path], reproduce: request.Reproduce);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)) {
                 Console.Error.WriteLine(value: $"ERROR: {exception.Message}");
                 exit = 2;

@@ -366,7 +366,9 @@ A few details apply across the vocabulary:
   whatever cell `pieceCell[king]` holds.
 - A `jumpDistance` hop jumps over one occupied neighbour onto the empty cell
   beyond it in the same direction; a chain may change direction, and the
-  mover's own cell counts as vacated.
+  mover's own cell counts as vacated. When every destination of one source is
+  wanted, the [`boardHops`](transforms.md#boardhops) transform writes each
+  cell's hops in one firing, by the same search.
 - `component`, `boundary`, `boundaryAt`, `enclosedAt`, `attacks`, and `mask`
   need an Int or Bool row; the component family's `maxVisits` is 1 to the cell
   count.
@@ -527,10 +529,11 @@ C# code can evaluate a set against an arena itself with
 ## Limitations
 
 - A discrete topology holds at most `TopologyCompilation.MaxCells` (4,096)
-  cells, with 1 to 4,096 cells along each axis. A world document declares at
-  most 64 topologies (`TopologyCompilation.MaxTopologies`), including multiple
-  named physical regions. Each physical region owns its lattice and reactions;
-  aggregate primer and sampled-surface byte budgets bound their combined allocation.
+  cells, with 1 to 4,096 cells along each axis. A world document's discrete
+  topologies hold at most 262,144 cells together
+  (`TopologyCompilation.MaxDocumentCells`), however many there are. Each named
+  physical region owns its lattice and reactions; aggregate primer and
+  sampled-surface byte budgets bound their combined allocation.
 - A hex radius is at most 36, derived from the cell ceiling.
 - Masks, `boardShift`, `boardRay`, `boardImage`, `boardSlide`, and `writeSet` from a mask
   work only on topologies of at most 64 cells. Use `boardCombine` or a declared

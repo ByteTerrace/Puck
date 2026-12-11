@@ -116,6 +116,37 @@ public static class WorldEffect {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? TowardOffset = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldContactTarget? Contact = null
     ) : ActionEffect;
+    /// <summary>Starts a strike: what the body's action reaches with, a sphere of <paramref name="Radius"/> whose centre
+    /// moves in the body's own frame from <paramref name="From"/> to <paramref name="To"/> over
+    /// <paramref name="ActiveSeconds"/> after <paramref name="StartupSeconds"/>, along a timed move's curve, arc and yaw.
+    /// Each tick the window is open, the authority reports where the sphere first meets another body, and a world rule
+    /// reads those meetings with <c>forEach: strikes()</c>; what a meeting does is the rule's. A body holds one strike at a
+    /// time: a new strike replaces the one it holds, and a strike meets each body once. A kit's action's only; the
+    /// default kit strikes nothing.</summary>
+    /// <param name="Name">The strike's name, which a rule's <c>strike(each, name, &lt;name&gt;)</c> reads.</param>
+    /// <param name="Radius">The sphere's radius, in body-sized world units, positive.</param>
+    /// <param name="From">The centre where the window opens, in the body's frame (<c>+X</c> right, <c>+Y</c> up,
+    /// <c>−Z</c> forward), in body-sized world units.</param>
+    /// <param name="To">The centre where the window closes, before the turn, in the same frame and units.</param>
+    /// <param name="ActiveSeconds">How long the window stays open, a positive exact whole number of engine ticks.</param>
+    /// <param name="StartupSeconds">How long after the strike starts its window opens, a non-negative exact whole number
+    /// of engine ticks.</param>
+    /// <param name="Arc">The offset the centre's path stands off the straight line at its middle, in the body's frame
+    /// and body-sized units: the path is a parabola that leaves and arrives on the line.</param>
+    /// <param name="YawDegrees">The signed turn the centre's path makes about the body's up over the window, in Puck's
+    /// yaw convention: a swing round the body.</param>
+    /// <param name="Curve">How the centre's progress runs over the window.</param>
+    public sealed record Strike(
+        [property: DocumentText("a strike name")] string Name,
+        decimal Radius,
+        [property: DocumentUnit("m")] DocumentVector3 From,
+        [property: DocumentUnit("m")] DocumentVector3 To,
+        [property: DocumentUnit("s")] decimal ActiveSeconds,
+        [property: DocumentUnit("s")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] decimal StartupSeconds = 0m,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Arc = null,
+        [property: DocumentUnit("deg")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] decimal YawDegrees = 0m,
+        BodyMotionCurve Curve = BodyMotionCurve.Linear
+    ) : ActionEffect;
     /// <summary>Starts a named timer slot with an authored duration.</summary>
     public sealed record StartTimer(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string State,
@@ -196,6 +227,35 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef MagnitudeState,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateChannelRef? MagnitudeKey = null
+    ) : ActionEffect;
+    /// <summary>Begins a carry: the body <paramref name="Key"/> names picks up the body <paramref name="TargetKey"/>
+    /// names, by the relationship <c>body.carry</c> begins (<c>WorldPopulation.TryBeginCarry</c>). The carrier's kit
+    /// authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a
+    /// party to a carry. A rigid target weighs its mass against the carrier's ceiling; a kinematic one (a walker) weighs
+    /// nothing against it. While carried, the target follows the carrier's carry point and takes no step of its own.
+    /// Refused by name when any of that does not hold, so the firing applies none of its effects.</summary>
+    /// <param name="Key">The carrier — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="TargetKey">The body picked up, addressed the same way.</param>
+    public sealed record CarryBody(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef TargetKey
+    ) : ActionEffect;
+    /// <summary>Releases what a body carries and launches it, in one operation: the target leaves the carry point with
+    /// the carrier's own velocity plus <paramref name="Launch"/>, turned by the carrier's facing. A rigid target takes the
+    /// sum as its rigid velocity, held to the world's rigid speed ceiling. A kinematic target takes the launch's rise
+    /// along its up as its vertical velocity and its planar part as an overlay riding for
+    /// <paramref name="LaunchSeconds"/> (the overlay <c>planarImpulse</c> rides), or added to its planar velocity when
+    /// that is zero. The neutral default, no launch, is the plain release <c>body.release</c> makes. Refused by name,
+    /// with nothing released, when the body carries nothing, the released pose penetrates geometry or another body, or
+    /// the launched velocity does not fit.</summary>
+    /// <param name="Key">The carrier — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="Launch">The launch velocity in the carrier's frame (<c>+X</c> right, <c>+Y</c> up, <c>−Z</c>
+    /// forward), in metres a second; <see langword="null"/> for none.</param>
+    /// <param name="LaunchSeconds">How long a kinematic target's planar launch rides, at least zero.</param>
+    public sealed record ReleaseCarried(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Launch = null,
+        decimal LaunchSeconds = 0
     ) : ActionEffect;
     /// <summary>Paints one lattice field cell, or the cube of <paramref name="Radius"/> around it.</summary>
     public sealed record PaintField(
@@ -353,13 +413,16 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Generation = null
     ) : ActionEffect;
-    /// <summary>Writes one <c>state.body</c> counter of a world-addressed body: the register a kit's own
-    /// <c>setState</c> writes, in the arena's participant lane, settled through the register's envelope. The register
-    /// is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds
-    /// one like any body. Exactly one of <paramref name="Value"/> and <paramref name="Expression"/> is authored. A kit
-    /// writes its own registers with <c>setState</c>, so this arm refuses in a kit.</summary>
+    /// <summary>Writes one <c>state.body</c> register of a world-addressed body: the register a kit's own
+    /// <c>setState</c> or <c>startTimer</c> writes, in the arena's participant lane, settled through the register's
+    /// envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole
+    /// engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops
+    /// it. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an
+    /// anonymous seat holds one like any body. Exactly one of <paramref name="Value"/> and
+    /// <paramref name="Expression"/> is authored. A kit writes its own registers with <c>setState</c>, so this arm
+    /// refuses in a kit.</summary>
     /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
-    /// <param name="State">The <c>state.body</c> counter.</param>
+    /// <param name="State">The <c>state.body</c> register, a counter or a timer.</param>
     /// <param name="Value">The literal value.</param>
     /// <param name="Expression">A bounded fixed-point expression evaluated at fire time.</param>
     public sealed record SetBodyState(
@@ -511,10 +574,13 @@ public readonly record struct WorldGameplayCue(string Name, string? Payload, int
 /// <param name="LatchSeconds">How long a press stays armed waiting for the gate (the jump buffer).</param>
 public sealed record ActionTrigger(IReadOnlyList<ActionEffect> Effects, ActionPredicate? Gate = null, float LatchSeconds = 0f);
 /// <summary>One authored action: what fires on press, on release, and on a body fact's edge.</summary>
-/// <param name="OnPress">The press trigger.</param>
+/// <param name="OnPress">What a press may be, in the order the alternatives outrank one another: while a press is
+/// armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires
+/// at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first).
+/// Each trigger's latch runs from the press, so alternatives may wait different lengths.</param>
 /// <param name="OnRelease">The release trigger.</param>
 /// <param name="OnFact">The fact-edge triggers.</param>
-public sealed record ActionSpec(ActionTrigger? OnPress = null, ActionTrigger? OnRelease = null, IReadOnlyList<ActionFactTrigger>? OnFact = null);
+public sealed record ActionSpec(IReadOnlyList<ActionTrigger>? OnPress = null, ActionTrigger? OnRelease = null, IReadOnlyList<ActionFactTrigger>? OnFact = null);
 /// <summary>A trigger that fires on a body fact, level or edge.</summary>
 /// <param name="Fact">The body fact.</param>
 /// <param name="Effects">The effects applied in order.</param>

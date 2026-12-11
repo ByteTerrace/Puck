@@ -199,30 +199,13 @@ the commit that recorded this section.
    fine exterior cells in the same mesh. Keep the closing box and certify
    burial from the tile's own field. Measure the cold bake on every machine.
 2. The lab with the stock path: placing modules, digging and filling through
-   the authority, contact and undo, local and remote. Measure edit to contact
-   and edit to first correct frame, split by consumer. Its design follows.
+   the authority, contact and undo, local and remote. The lab
+   (`worlds/debug/labs/construction.puck`) and the stock path stand: sockets,
+   attachments, strokes, clearance and the ghost are
+   [play's decision](../decisions/play.md#building-and-digging-in-play). Open:
+   measure edit to contact and edit to first correct frame, split by consumer,
+   and rebuild the tool on aims.
 
-   - **Sockets.** A creation row declares `sockets`: each a named frame in the
-     creation (a point and a heading), a `kind` it plugs in as, the kinds it
-     `accepts`, how many `turns` a module may take in it, and optional `cells`,
-     a lattice of mounting points (a grid is one socket with cells). A socket
-     cell holds one module. A socket's `clear` asks the authority to refuse a
-     module that would meet a body or another mounted module (its parent and
-     its own children apart: their mating is the author's). Every default
-     refuses nothing and accepts nothing, so a creation without sockets is what
-     it was.
-   - **Placing is an attachment.** A placed module is an ordinary placement with
-     its parent, its stock solid, and a `mount`: the parent's socket and cell,
-     its own plug socket, and a turn. The seat sends `WorldMutation.Attach`
-     with that row and no pose. The authority derives the pose in fixed point
-     from the two sockets (`WorldSocketMount`) and writes it into the row; the
-     validator refuses a mounted row whose pose is not its mount's, whose plug
-     the socket does not accept, whose cell is outside the lattice or already
-     held, or whose id is taken. An authored mounted row is posed the same way
-     before admission (`WorldSocketMount.PoseMounted`), so a document names an
-     attachment and never its pose. `Attach` is its own mutation kind so an
-     admission row can grant building (`kindMask: "Attach"`) without granting
-     authoring.
    - **The tool.** `build.place`, `build.cut` and `build.fill` choose a socket
      cell or a quantum cell from the seat's aim (the editor's aim and surface
      probes, or a point a script names with `at`) and submit the edit;
@@ -234,39 +217,23 @@ the commit that recorded this section.
      cursor ring at the brush's reach for a stroke. The
      projection carries a creation's sockets and dig, so a presentation-tier
      seat targets as the authority's own seats do.
-   - **Digging is a stroke.** A creation row's `dig` makes it diggable: a
-     quantum, a box the strokes stay inside, a list of brushes, the material cut
-     faces and fills show, how many strokes it holds, and `clear`. The seat
-     sends `WorldMutation.Stroke` (cut or fill, a cell of the quantum, a brush);
-     the authority appends the brush as a generated shape after the authored
-     ones (a subtraction for a cut, a union for a fill), so the authored ground
-     is untouched and undo drops exactly the stroke. The creation reinstalls
-     whole and rebakes; contact reads the new shapes analytically.
-   - **One path.** Both kinds compose, validate, journal, undo, redo and reach a
-     remote seat as every mutation does. A refused edit never reaches the
-     journal, so it leaves no undo depth. Clearance takes the material an edit
-     adds (a module's additive shapes, a fill's brush) as fixed-point oriented
-     boxes and refuses the install when one meets an active body's collider
-     volumes, where the socket or dig asks; it runs for a fresh edit and for an
-     undo or redo that toggles one. The box bounds the shape, so clearance is
-     conservative near a rounded module. The validator judges modules against
-     each other with the same boxes (`WorldSocketMount.Overlaps`, through the
-     placement spatial index): a module on a clear socket that sinks more than
-     a millimetre into another is refused, and touching modules stand. A
-     dig's bounds are met on the decimals the author wrote
-     (`Puck.Maths.DecimalSpelling`), so a brush that meets a bound exactly
-     stays inside it.
-   - **The ghost.** A held module is drawn in its seat's view alone, where the
-     authority would mount it: a rigid copy of the module's own template that
-     no world holds (`WorldRigidAssets.SetPreviews`), posed by the authority's
-     own derivation (`WorldSocketMount.TryMount`) and tinted by the world's
-     `editor.preview`, in the refused tint when the seat may not edit or the
-     module would meet another (`WorldSocketMount.Meets`, the validator's rule
-     for one candidate row).
-   - **Open.** A creation the rigid catalog cannot copy (an animated or
-     inhabited one, an authored mesh) shows no ghost. The refused tint has not
-     been seen in play. A cross-seat undo of the same creation is refused by
-     the journal's row-conflict rule.
+   - **Open.** The refused tint has not been seen in play. A cross-seat undo
+     of the same creation is refused by the journal's row-conflict rule. A
+     creation the rigid catalog cannot copy shows no ghost, which is
+     [the editor's placing follow-ups](editor.md#open-packages)'.
+   - **The tool moves onto aims (the owner's ruling).** The C# tool answers the
+     build tool's question (where what a seat holds would land, then place it as
+     the seat's edit) by a path of its own: its choices live in presentation
+     state no rule reads, and it edits from the client through its own queue.
+     The standard's build tool (`worlds/standard/editor.puck`) already answers
+     that question in Puck, with rules over aims (`aimPlace`, `aimMove`,
+     `aimRemove`) and marks. Construction is rebuilt on those aims, with a
+     socket rest, mount and dig effects, and its choices in Puck cells, so one
+     build mechanism remains and its behaviour is Puck. The C# tool is then
+     deleted: the `build.*` verbs of `WorldEditorCommandModule` and its
+     `Construction` and `Pending` partials, `WorldEditorEditQueue`,
+     `WorldBuildTargets`, the construction state in `WorldEditorSeats` and its
+     part of `WorldFramePresenter.Editor`.
    - **Reused, not built.** The aim and surface probes of the editor, the seat
      contexts and binding pages of the standard, the grant kind masks, the
      generated names of `GeneratedName`, the creation canonicalizer and the one

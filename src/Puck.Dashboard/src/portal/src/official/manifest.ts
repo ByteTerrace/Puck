@@ -79,7 +79,7 @@ export interface ManifestSourceEntry extends ManifestFileEntry {
   readonly name: string;
 }
 
-export type AssetFamily = "music" | "table" | "patch" | "tune";
+export type AssetFamily = "font" | "music" | "table" | "patch" | "tune";
 
 export interface ManifestAssetEntry extends ManifestFileEntry {
   readonly family: AssetFamily;
@@ -97,6 +97,9 @@ export interface OfficialManifest {
   readonly sources: readonly ManifestSourceEntry[];
   readonly documents: readonly ManifestDocumentEntry[];
   readonly composed: readonly ManifestComposedEntry[];
+  /** The name of the composed world the published package boots; every other composed world (a website's table) is
+   * one a visitor opens on its own. */
+  readonly entry: string;
   readonly assets: readonly ManifestAssetEntry[];
   readonly signature: string | null;
 }
@@ -171,6 +174,11 @@ export function parseManifest(text: string): OfficialManifest {
   }
 
   refuseMalformedHashes(value);
+
+  const entry = value.entry;
+  if (typeof entry !== "string" || !Array.isArray(value.composed) || !value.composed.some((world) => isRecord(world) && world.name === entry)) {
+    throw new ManifestRefusal(`official manifest entry '${String(entry)}' names no composed world.`);
+  }
 
   return value as unknown as OfficialManifest;
 }

@@ -645,7 +645,7 @@ public static class WorldBodyRefReads {
         return (body.Kind switch {
             CompiledBodyRefKind.Binding when (BoundKey)body.Index == BoundKey.Each => 1L,
             CompiledBodyRefKind.Literal or CompiledBodyRefKind.Binding => RuleWork.Zero,
-            CompiledBodyRefKind.Placement or CompiledBodyRefKind.Chair => 1L,
+            CompiledBodyRefKind.Placement or CompiledBodyRefKind.Chair or CompiledBodyRefKind.Strike => 1L,
             CompiledBodyRefKind.Cell => 3L,
             _ => (body.Handle.IsValid ? context.RowCapacity(rowOrdinal: body.Handle.Ordinal) : RuleWork.Unmodeled(reason: "an extremum body reference names no row")),
         });

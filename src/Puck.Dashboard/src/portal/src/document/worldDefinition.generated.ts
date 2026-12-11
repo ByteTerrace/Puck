@@ -144,6 +144,10 @@ export type WorldDefinition = {
    */
   icons?: WorldIconographySection | null;
   /**
+   * The interface surfaces: retained UI trees a host lays out for each reader.
+   */
+  interface?: WorldInterfaceSection | null;
+  /**
    * The world's state: its rows and cells, body and identity state, lattices, spaces, enums, families, records and pools.
    */
   state?: WorldStateSection | null;
@@ -347,7 +351,7 @@ export type WorldDefinition = {
 /**
  * An authored effect row a rule fires when its gate holds. The arms declared here are the ones this library owns — every one addresses a state row and nothing else; a document project appends its own derived arms (a participant's kinematics, a presentation cue, a whole-row document upsert) through its own rule vocabulary (RuleVocabulary.ExtendJson) rather than by editing this list.
  */
-export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectEditState | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
+export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStrike | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectCarryBody | WorldEffectReleaseCarried | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectEditState | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
 
 /**
  * Adds to a named state cell — the same shape as SetState, here the source is the addend rather than the replacement.
@@ -794,9 +798,9 @@ export type ActionPredicateNullable2 = ActionPredicateCompareState | ActionPredi
 
 export type ActionSpec = {
   /**
-   * The press trigger.
+   * What a press may be, in the order the alternatives outrank one another: while a press is armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first). Each trigger's latch runs from the press, so alternatives may wait different lengths.
    */
-  onPress?: ActionTrigger | null;
+  onPress?: (ActionTrigger | null)[] | null;
   /**
    * The release trigger.
    */
@@ -1103,7 +1107,7 @@ export type BodyHoldKind = "None" | "Gravity" | "Pull" | "Lift";
 
 export type BodyMotionCurve = "Linear" | "Smoothstep";
 
-export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove";
+export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove" | "Strike";
 
 export type BodyMotionProgram = {
   /**
@@ -1715,6 +1719,10 @@ export type CreationDocument = {
    * The creation's named colours (null = none), each a name and a colour (see CreationColorDocument). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or paint tone written @<name> takes the named colour when the creation is normalized (CreationColors). An attachment's colours replace its base's colours of the same names, so an attachment that carries only colours recolours every surface and paint naming them.
    */
   colors?: (CreationColorDocument | null)[] | null;
+  /**
+   * The finest spacing, in metres at the creation's drawn size, its bake contours a small feature at (null = DefaultFinestDetail): a rounding, a thin plate or a small round shape asks for a spacing its size implies, and bakes no finer than this. A palm-sized creation seen at palm scale authors a finer one so its rivets and stalks contour round; a view too far to resolve the spacing never bakes it. Between MinFinestDetail and MaxFinestDetail.
+   */
+  finestDetail?: number | null;
   [k: string]: unknown;
 };
 
@@ -3286,6 +3294,10 @@ export type PalettePaintDocument = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Gets the inks the paint's colour chooses from, or null. The list is owned.
+   */
+  inks?: (string | null)[] | null;
 };
 
 export type PalettePaintDocumentVariant2 = {
@@ -3357,6 +3369,10 @@ export type PalettePaintDocumentVariant2 = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Gets the inks the paint's colour chooses from, or null. The list is owned.
+   */
+  inks?: string[] | null;
 };
 
 /**
@@ -5834,7 +5850,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformBoardHops | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5913,6 +5929,29 @@ export type StateTransformBoardDistance = {
   limit?: number | null;
   /**
    * The value a cell with no goal within the limit reads: negative, or greater than the greatest distance written, so no distance reads as it.
+   */
+  unreached?: number;
+};
+
+/**
+ * Writes into an integer board every cell's fewest hops from one source cell, in one firing: the field the jumpDistance board query answers for one destination, for every destination at once, as a halma or Chinese checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of Board that is occupied (its value differs from that board's empty value) onto an empty cell beyond it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a chain reaches its fewest hops, and every other cell Unreached. Only cells whose value changes are written.
+ */
+export type StateTransformBoardHops = {
+  $type?: "boardHops";
+  /**
+   * The integer board written. It admits 0 and Unreached, and its declared upper bound limits the hops it holds: a cell farther reads unreached.
+   */
+  row: StateChannelRefNonNullable;
+  /**
+   * The board read for occupancy, over the same topology.
+   */
+  board: StateChannelRefNonNullable;
+  /**
+   * The source cell: a cell of the topology, or a dynamic key naming one.
+   */
+  from: StateChannelRefNonNullable;
+  /**
+   * The value a cell no chain reaches reads: negative, or greater than the most hops the row holds, so no hop count reads as it.
    */
   unreached?: number;
 };
@@ -6852,7 +6891,7 @@ export type WorldAnchorEntityPart = {
 };
 
 /**
- * Rides the smoothed CENTROID of a set of population entities — the establishing-shot anchor. Also publishes the set's SPREAD (mean distance from the centroid), which a camera program's Offset consumes through its SpreadPullback. A group has no facing, so its orientation resolves to identity.
+ * Rides the smoothed CENTROID of a set of population entities — the establishing-shot anchor. Also publishes each active member's bounding sphere, which a camera program's FitGroup fits the view to. A group has no facing, so its orientation resolves to identity.
  */
 export type WorldAnchorGroup = {
   $type?: "group";
@@ -6861,7 +6900,7 @@ export type WorldAnchorGroup = {
    */
   indices: Int32List | null;
   /**
-   * The exponential smoothing rate (per second) the centroid/spread ease at (validated positive and finite) — seeded un-smoothed on first resolve so a camera does not fly in from the origin.
+   * The exponential smoothing rate (per second) the centroid, and a group fit's slide across the view, ease at (validated positive and finite) — seeded un-smoothed on first resolve so a camera does not fly in from the origin.
    */
   smoothRate: number;
 };
@@ -7525,7 +7564,7 @@ export type WorldCameraProgram = {
 /**
  * One instruction in an authored camera program's ordered op list — the presentation-side pose algebra bodyMotionPrograms established for sim-side movement, promoted to cameras: an authored rig is an ordered list of these trivial ops rather than a bespoke closed motion/aim union, so a new camera behavior is authored data, never new engine code. This is the AUTHORING vocabulary only: Puck.World.Client.WorldCameraRigCompiler translates it to Puck.SdfVm.Views.SdfCameraOp and resolves each frame's bindings and subject poses, and Puck.SdfVm.Views.SdfCameraProgramEvaluator — which parses no document — walks the result. Floats throughout; presentation carries no fixed-point burden.
  */
-export type WorldCameraProgramOp = WorldCameraProgramOpAnchor | WorldCameraProgramOpOffset | WorldCameraProgramOpLookAt | WorldCameraProgramOpOrbit | WorldCameraProgramOpPath | WorldCameraProgramOpDynamics | WorldCameraProgramOpClampPitch | WorldCameraProgramOpFieldOfView | WorldCameraProgramOpBlend | WorldCameraProgramOpSelectProgram | WorldCameraProgramOpFirstPerson | WorldCameraProgramOpClearance | WorldCameraProgramOpCut | null;
+export type WorldCameraProgramOp = WorldCameraProgramOpAnchor | WorldCameraProgramOpOffset | WorldCameraProgramOpLookAt | WorldCameraProgramOpOrbit | WorldCameraProgramOpPath | WorldCameraProgramOpDynamics | WorldCameraProgramOpClampPitch | WorldCameraProgramOpFieldOfView | WorldCameraProgramOpBlend | WorldCameraProgramOpSelectProgram | WorldCameraProgramOpFirstPerson | WorldCameraProgramOpClearance | WorldCameraProgramOpFitGroup | WorldCameraProgramOpCut | null;
 
 /**
  * Establishes the CURRENT subject — the pose Offset/Orbit place the eye relative to, and LookAt aims along the facing of when it names no subject of its own. Also re-seeds the eye at the resolved subject's own position (the "first person" default before any Offset/Orbit runs). At most one per program, and it must be the first operation when present; a program that omits it starts from Reference implicitly.
@@ -7743,6 +7782,41 @@ export type WorldCameraProgramOpFirstPerson = {
   opcode?: string | null;
 };
 
+/**
+ * Fits the view to the group the camera is anchored on (Group) so every member's body stays inside the frame: the caller places the eye on the view axis the program chose, at the smallest distance from its aim point at which each active member's bounding sphere (its position plus its collision extent at its live scale, widened by Margin) lies inside the frustum at the view's aspect. The fit is closed form each frame, from the members' positions as the frame draws them. The frame opens at once, so a member never waits outside the view, and closes at CloseRate, so it does not pump as fighters pass one another. The program picks the orientation (an offset or orbit places the eye in the direction it should look from, and a look-at aims it); the distance those ops author is replaced by the fit. At most one per program; inert for a camera not anchored on a group. The fit holds a member in view while the distance stays within MaximumDistance and, when MaximumFieldOfView is authored, the lens within it; a group wider than both allow leaves its outermost members outside the view.
+ */
+export type WorldCameraProgramOpFitGroup = {
+  $type?: "fitGroup";
+  /**
+   * The metres added to every member's radius, so the frame leaves that much room round each body.
+   */
+  margin?: number;
+  /**
+   * The nearest the eye stands to the aim point, so a lone or close group is not framed tighter than this.
+   */
+  minimumDistance?: number;
+  /**
+   * The farthest the eye stands from the aim point; absent, no limit.
+   */
+  maximumDistance?: number | null;
+  /**
+   * The widest vertical field of view the fit may open the lens to once the eye stands at MaximumDistance; absent, the lens stays the program's own.
+   */
+  maximumFieldOfView?: number | null;
+  /**
+   * The fastest the frame closes, as the fraction of its current size it sheds each second; absent, it closes at once.
+   */
+  closeRate?: number | null;
+  /**
+   * Whether the aim point slides across the view to the middle of the group's extent, so a lone outlier is framed with the others rather than at the edge; false keeps the aim point the program chose. The slide eases at the group anchor's own smoothing rate.
+   */
+  centre?: boolean;
+  /**
+   * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
+   */
+  opcode?: string | null;
+};
+
 export type WorldCameraProgramOpList = (WorldCameraProgramOp | null)[];
 
 /**
@@ -7785,10 +7859,6 @@ export type WorldCameraProgramOpOffset = {
    * Whether Value uses world axes rather than the subject's own.
    */
   worldAxes?: boolean;
-  /**
-   * The group-spread multiplier applied to the offset — meaningful only when the program's OWN externally supplied reference is a Group establishing shot (zero, and thus inert, everywhere else).
-   */
-  spreadPullback?: number;
   /**
    * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
    */
@@ -8841,6 +8911,21 @@ export type WorldEffectApplyRigidImpulse = {
 };
 
 /**
+ * Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier's kit authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier's ceiling; a kinematic one (a walker) weighs nothing against it. While carried, the target follows the carrier's carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.
+ */
+export type WorldEffectCarryBody = {
+  $type?: "carryBody";
+  /**
+   * The carrier — an index, a $cell: indirection, or a bound key.
+   */
+  key: StateChannelRefNonNullable;
+  /**
+   * The body picked up, addressed the same way.
+   */
+  targetKey: StateChannelRefNonNullable;
+};
+
+/**
  * Claims a pair joining two live instances of an identity's pools (a link between two notes, a tag on a note) and writes its fields, as ClaimIdentityRecord claims an instance.
  */
 export type WorldEffectClaimIdentityPair = {
@@ -9096,6 +9181,25 @@ export type WorldEffectPoseCell = {
 };
 
 /**
+ * Releases what a body carries and launches it, in one operation: the target leaves the carry point with the carrier's own velocity plus Launch, turned by the carrier's facing. A rigid target takes the sum as its rigid velocity, held to the world's rigid speed ceiling. A kinematic target takes the launch's rise along its up as its vertical velocity and its planar part as an overlay riding for LaunchSeconds (the overlay planarImpulse rides), or added to its planar velocity when that is zero. The neutral default, no launch, is the plain release body.release makes. Refused by name, with nothing released, when the body carries nothing, the released pose penetrates geometry or another body, or the launched velocity does not fit.
+ */
+export type WorldEffectReleaseCarried = {
+  $type?: "releaseCarried";
+  /**
+   * The carrier — an index, a $cell: indirection, or a bound key.
+   */
+  key: StateChannelRefNonNullable;
+  /**
+   * The launch velocity in the carrier's frame (+X right, +Y up, −Z forward), in metres a second; null for none.
+   */
+  launch?: DocumentVector3;
+  /**
+   * How long a kinematic target's planar launch rides, at least zero.
+   */
+  launchSeconds?: number;
+};
+
+/**
  * Releases the live instance in one slot of an identity's record pool, and every pair it is an endpoint of; the slot's generation advances, so a reference to the released lifetime reads absent.
  */
 export type WorldEffectReleaseIdentityRecord = {
@@ -9172,7 +9276,7 @@ export type WorldEffectScaleVerticalVelocity = {
 };
 
 /**
- * Writes one state.body counter of a world-addressed body: the register a kit's own setState writes, in the arena's participant lane, settled through the register's envelope. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.
+ * Writes one state.body register of a world-addressed body: the register a kit's own setState or startTimer writes, in the arena's participant lane, settled through the register's envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops it. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.
  */
 export type WorldEffectSetBodyState = {
   $type?: "setBodyState";
@@ -9181,7 +9285,7 @@ export type WorldEffectSetBodyState = {
    */
   key: StateChannelRefNonNullable;
   /**
-   * The state.body counter.
+   * The state.body register, a counter or a timer.
    */
   state: string;
   /**
@@ -9271,6 +9375,49 @@ export type WorldEffectStartTimer = {
   state: string;
   seconds: number;
   target?: ActionTarget;
+};
+
+/**
+ * Starts a strike: what the body's action reaches with, a sphere of Radius whose centre moves in the body's own frame from From to To over ActiveSeconds after StartupSeconds, along a timed move's curve, arc and yaw. Each tick the window is open, the authority reports where the sphere first meets another body, and a world rule reads those meetings with forEach: strikes(); what a meeting does is the rule's. A body holds one strike at a time: a new strike replaces the one it holds, and a strike meets each body once. A kit's action's only; the default kit strikes nothing.
+ */
+export type WorldEffectStrike = {
+  $type?: "strike";
+  /**
+   * The strike's name, which a rule's strike(each, name, <name>) reads.
+   */
+  name: string;
+  /**
+   * The sphere's radius, in body-sized world units, positive.
+   */
+  radius: number;
+  /**
+   * The centre where the window opens, in the body's frame (+X right, +Y up, −Z forward), in body-sized world units.
+   */
+  from: DocumentVector3;
+  /**
+   * The centre where the window closes, before the turn, in the same frame and units.
+   */
+  to: DocumentVector3;
+  /**
+   * How long the window stays open, a positive exact whole number of engine ticks.
+   */
+  activeSeconds: number;
+  /**
+   * How long after the strike starts its window opens, a non-negative exact whole number of engine ticks.
+   */
+  startupSeconds?: number;
+  /**
+   * The offset the centre's path stands off the straight line at its middle, in the body's frame and body-sized units: the path is a parabola that leaves and arrives on the line.
+   */
+  arc?: DocumentVector3;
+  /**
+   * The signed turn the centre's path makes about the body's up over the window, in Puck's yaw convention: a swing round the body.
+   */
+  yawDegrees?: number;
+  /**
+   * How the centre's progress runs over the window.
+   */
+  curve?: BodyMotionCurve;
 };
 
 /**
@@ -11263,6 +11410,180 @@ export type WorldInteractionsSection = {
   interactions: (WorldInteraction | null)[];
 };
 
+/**
+ * Where a parent places its children along an axis when they leave room over.
+ */
+export type WorldInterfaceAlignment = "Start" | "Center" | "End" | "Spread";
+
+export type WorldInterfaceList = {
+  /**
+   * The list's name, unique within its surface.
+   */
+  id: string;
+  /**
+   * The words, indexed from 0.
+   */
+  items: (string | null)[];
+};
+
+/**
+ * One node of an interface surface's tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.
+ */
+export type WorldInterfaceNode = {
+  /**
+   * The node's id, unique among its siblings: a node's instance id is the path of ids from its surface's root, a collection's instance adding its cell's key, or a back's place.
+   */
+  id: string;
+  /**
+   * What the node is.
+   */
+  kind: WorldInterfaceNodeKind;
+  /**
+   * The node's width, or null to fit its content.
+   */
+  width?: WorldInterfaceSize | null;
+  /**
+   * The node's height, or null to fit its content.
+   */
+  height?: WorldInterfaceSize | null;
+  /**
+   * The room inside the node's edges before its children, in logical units.
+   */
+  padding?: number;
+  /**
+   * The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.
+   */
+  gap?: number;
+  /**
+   * Where the children sit along the main axis when they leave room over.
+   */
+  justify?: WorldInterfaceAlignment;
+  /**
+   * Where each child sits across the axis when it does not fill it.
+   */
+  align?: WorldInterfaceAlignment;
+  /**
+   * Whether a collection lays its instances out left to right (true) or top to bottom.
+   */
+  across?: boolean;
+  /**
+   * The row a collection repeats its child over, as its reader reads it.
+   */
+  row?: string | null;
+  /**
+   * How many of a collection's cells it shows, counted back from the row's last (a pile's top cards), or 0 for every cell.
+   */
+  last?: number;
+  /**
+   * A text node's template, read as WorldInterfaceTemplate reads every template.
+   */
+  template?: string | null;
+  /**
+   * A text node's em, in logical units.
+   */
+  fontSize?: number;
+  /**
+   * A text node's colour, or a box's fill: a literal colour or a state.row.key reference to a text cell holding one.
+   */
+  ink?: string | null;
+  /**
+   * An image node's creation name, a template ({faces[$key]} picks a card's face from a surface list); a node whose name fills empty draws nothing.
+   */
+  image?: string | null;
+  /**
+   * A box's outline colour, or null for none.
+   */
+  stroke?: string | null;
+  /**
+   * A box's outline width, in logical units.
+   */
+  strokeWidth?: number;
+  /**
+   * A box's corner radius, in logical units.
+   */
+  radius?: number;
+  /**
+   * A button's cell write.
+   */
+  write?: WorldInterfaceWrite | null;
+  /**
+   * The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.
+   */
+  label?: string | null;
+  /**
+   * The condition the node shows under, or null for always.
+   */
+  when?: WorldPlacementResponseCondition | null;
+  children?: WorldInterfaceNodeList | null;
+};
+
+/**
+ * What a WorldInterfaceNode is: how it lays its children out, or what it draws.
+ */
+export type WorldInterfaceNodeKind = "Column" | "Row" | "Stack" | "Collection" | "Text" | "Image" | "Box" | "Button";
+
+export type WorldInterfaceNodeList = (WorldInterfaceNode | null)[];
+
+export type WorldInterfaceSection = {
+  /**
+   * Gets the authored surfaces, coalesced in the accessor as Elements is.
+   */
+  surfaces?: (WorldInterfaceSurface | null)[] | null;
+};
+
+export type WorldInterfaceSize = {
+  /**
+   * How the node takes up the axis.
+   */
+  sizing?: WorldInterfaceSizing;
+  /**
+   * The length in logical units for Fixed, which requires it; the weight for Fill, 1 when absent; refused for Fit.
+   */
+  value?: number | null;
+};
+
+/**
+ * How a node takes up its parent's main axis or its cross axis.
+ */
+export type WorldInterfaceSizing = "Fit" | "Fill" | "Fixed";
+
+export type WorldInterfaceSurface = {
+  /**
+   * The surface's id, unique within the section; a host asks for a surface by it.
+   */
+  id: string;
+  /**
+   * The tree's root node.
+   */
+  root: WorldInterfaceNode;
+  /**
+   * The surface's design width in logical units: a host scales the tree so this many units span its viewport's width, and lays it out to the viewport's height at that scale.
+   */
+  width?: number;
+  /**
+   * Gets the surface's lists, coalesced in the accessor as Elements is.
+   */
+  lists?: (WorldInterfaceList | null)[] | null;
+};
+
+/**
+ * The cell write a Button dispatches when its reader taps it, the write a seat makes from the console: each member a template its bindings fill ({$key}, {state.row.key}).
+ */
+export type WorldInterfaceWrite = {
+  /**
+   * The row's name.
+   */
+  row: string;
+  /**
+   * The cell's key.
+   */
+  key: string;
+  /**
+   * The value, in the row's console spelling.
+   */
+  value: string;
+};
+
 export type WorldKeyLightRow = {
   /**
    * The row's stable id, unique within the section.
@@ -12121,6 +12442,10 @@ export type WorldMotion = {
    * How a grade changes a grounded walk's speed — see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.
    */
   slope?: WorldSlope | null;
+  /**
+   * The plane a body of this kit moves in — see WorldMotionPlane. Omitted (null), nothing holds it to one.
+   */
+  plane?: WorldMotionPlane | null;
 };
 
 export type WorldMotionDefaults = {
@@ -12145,6 +12470,17 @@ export type WorldMotionFactors = {
   caps?: string | null;
   medium?: string | null;
   reach?: string | null;
+};
+
+export type WorldMotionPlane = {
+  /**
+   * The plane's normal in the world's frame, finite and nonzero; its length is not read.
+   */
+  normal: DocumentVector3;
+  /**
+   * Where the plane stands along its unit normal from the world's origin, in metres. Zero, the default, passes through the origin.
+   */
+  offset?: number;
 };
 
 export type WorldMount = {
@@ -15450,7 +15786,7 @@ export type WorldRenderSkyLayerClouds = {
 };
 
 /**
- * The visible disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
+ * The visible disc about one directional light's direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.
  */
 export type WorldRenderSkyLayerDisc = {
   $type?: "skyDisc";
@@ -15482,6 +15818,10 @@ export type WorldRenderSkyLayerDisc = {
    * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
    */
   follows?: string | null;
+  /**
+   * The share of the disc's radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image's rim. Absent is the glow, and a textured disc's rim of a fiftieth of the radius. A structural value: a key never states it.
+   */
+  edge?: number | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
@@ -17822,6 +18162,10 @@ export type WorldSolid = {
    * Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row's colliders, and every other body meets them all. The authority decides it from the moving body's own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle's reward) is the predicate. null or empty: every body meets the row.
    */
   passes?: StringListNullable | null;
+  /**
+   * The side the row is met from, a direction in the row's own frame, of any length: a body meets the row's colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body's pose at the start of each of its steps. null: the row is met from every side.
+   */
+  from?: DocumentVector3;
 };
 
 /**

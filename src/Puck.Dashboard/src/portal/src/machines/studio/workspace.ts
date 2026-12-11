@@ -15,7 +15,7 @@ export type OpenedWorkspace = Pick<WorkspaceState, "documentName" | "role" | "dr
 
 /** The source the island check composes for a fragment: the manifest's composed island root's own source. */
 export function islandRootSource(official: OfficialLoad): string | null {
-  const root = official.manifest.composed[0];
+  const root = official.manifest.composed.find((world) => world.name === official.manifest.entry);
   if (!root) return null;
   return official.manifest.documents.find((document) => document.name === root.name)?.source ?? null;
 }

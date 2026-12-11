@@ -1,0 +1,188 @@
+// The fighting kit's moves: what a fighter does with the six fighting channels (fighting.puck declares them), as
+// actions of the player module's one shape (../player/actions.puck's `noAction`), so a fighter is a walker whose form
+// lists them beside its walk, jump and sprint. A module library: it hands its importers functions and lets and emits no
+// document.
+//
+//   strikeLight   a quick jab: short windup, short reach, short recovery
+//   strikeHeavy   a wide swing round the body: a long windup that reads from across the arena, a long recovery
+//   evade         a quick step back that the strikes of its first fifth of a second pass through
+//   grab          a short reach that picks up the fighter it meets
+//   throw         with a fighter held, a throw: released and launched in one operation (the standard binds it to the
+//                 grab's button, so pressing that again throws)
+//   guard        held, a guard: a strike that meets it does chip damage, and one that meets it within the parry window
+//                 of the press is turned aside (fighting.puck's grading)
+//
+// Every strike is the engine's (`strike`): a sphere moving along its own timed path, met by the strike stage and read by
+// fighting.puck's rules, which own what a hit does. Each move also starts two of the fighter's timers from the same
+// timing it gives its strike: its `tell` runs over the windup, which the fighter's look and rig read to show the windup on
+// the body before the strike lands, and `fightBusy` over windup, swing and recovery, which gates every move so a fighter
+// commits to what it pressed. A move's times are seconds; its lengths are body-sized metres in the fighter's frame (+X
+// right, +Y up, -Z forward). The moves declare no registers of their own: fighting.puck declares the kit's, once.
+//
+// A fighter's form lists `fightingActions()` after its own actions (`fighterForm`), and carries the carry point its
+// throws hold a fighter at (`fightingCarry`), which the player module's `playerKit` gives its kit.
+
+import "../player/actions"
+
+// The registers the moves and fighting.puck's rules read and write, which fighting.puck declares.
+let fightingRegisters = [
+  { name: "fightHealth", kind: "Counter", initial: 100, envelope { $type: "range", minimum: 0, maximum: 100 } }
+  // The body's own clock (bodies.localTimeRate): 1 is normal time; a hit holds it low for a moment (hitstop).
+  { name: "fightTime", kind: "Counter", initial: 1, envelope { $type: "range", minimum: 0, maximum: 1 } }
+  // The world tick a hitstop ends on.
+  { name: "fightTimeUntil", kind: "Counter", initial: 0 }
+  timerRegister("fightWindup")
+  timerRegister("fightBusy")
+  timerRegister("fightEvading")
+  flagRegister("fightGuarding")
+  flagRegister("fightHolding")
+  flagRegister("fightThrowing")
+  // The grade of the latest strike that met the body (fighting.puck): 0 a hit, 1 a block, 2 a parry, 3 evaded.
+  { name: "fightGrade", kind: "Counter", initial: -1, envelope { $type: "range", minimum: -1, maximum: 3 } }
+  // How many ticks before that strike's contact the guard was pressed, and the world tick of the contact.
+  { name: "fightGradeLead", kind: "Counter", initial: -1 }
+  { name: "fightGradeTick", kind: "Counter", initial: -1 }
+]
+
+// What every move's press passes: the fighter is not committed to a move already, nor holding its guard.
+let fightingFree = [
+  timerElapsed(state: "fightBusy")
+  compareState(state: fightGuarding, comparison: Equal, value: 0)
+]
+
+// The light strike: a jab from the right hand, 0.3 m to 1.1 m ahead at chest height.
+function lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.25, reachFrom = [0.15, 1.25, -0.3], reachTo = [0.05, 1.25, -1.1], tell = "fightWindup") = noAction with {
+  name: "lightStrike"
+  actions {
+    strikeLight {
+      onPress [
+        {
+          gate: all(predicates: fightingFree)
+          latchSeconds: 0.1
+          effects [
+            strike(name: "light", radius: radius, from: reachFrom, to: reachTo, startupSeconds: startup, activeSeconds: active)
+            startTimer(state: tell, seconds: startup)
+            startTimer(state: fightBusy, seconds: (startup + active + recovery))
+          ]
+        }
+      ]
+    }
+  }
+}
+
+// The heavy strike: a swing from the right side through the front to the left, a little above the waist, eased in and
+// out, with a long windup that reads from across the arena.
+function heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35, reach = [0.9, 1.05, -0.35], turnDegrees = 110, tell = "fightWindup") = noAction with {
+  name: "heavyStrike"
+  actions {
+    strikeHeavy {
+      onPress [
+        {
+          gate: all(predicates: fightingFree)
+          latchSeconds: 0.1
+          effects [
+            strike(name: "heavy", radius: radius, from: reach, to: reach, yawDegrees: turnDegrees, startupSeconds: startup, activeSeconds: active, curve: Smoothstep)
+            startTimer(state: tell, seconds: startup)
+            startTimer(state: fightBusy, seconds: (startup + active + recovery))
+          ]
+        }
+      ]
+    }
+  }
+}
+
+// The evade: a quick step back, `distance` metres over `seconds`, whose first `invulnerable` seconds a strike passes
+// through (fighting.puck's grading reads `fightEvading`).
+function evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery = 0.2) = noAction with {
+  name: "evade"
+  actions {
+    evade {
+      onPress [
+        {
+          gate: all(predicates: fightingFree)
+          latchSeconds: 0.1
+          effects [
+            timedMove(right: 0, forward: (0 - distance), yawDegrees: 0, durationSeconds: seconds, curve: Smoothstep, exclusive: true)
+            startTimer(state: fightEvading, seconds: invulnerable)
+            startTimer(state: fightBusy, seconds: (seconds + recovery))
+          ]
+        }
+      ]
+    }
+  }
+}
+
+// The grab: a short reach that picks up the fighter it meets (fighting.puck's `fighting-grab`), and, on the `throw`
+// channel the standard binds to the same button, the throw that asks fighting.puck's `fighting-throw` to release and
+// launch what it holds. Each lane's gate reads the holding register, so one button grabs with empty hands and throws
+// with full ones.
+function grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, reach = [0, 1.1, -0.75], throwRecovery = 0.3, tell = "fightWindup") = noAction with {
+  name: "grab"
+  actions {
+    grab {
+      onPress [
+        {
+          gate: all(predicates: concat(fightingFree, [compareState(state: fightHolding, comparison: Equal, value: 0)]))
+          latchSeconds: 0.1
+          effects [
+            strike(name: "grab", radius: radius, from: reach, to: reach, startupSeconds: startup, activeSeconds: active)
+            startTimer(state: tell, seconds: startup)
+            startTimer(state: fightBusy, seconds: (startup + active + recovery))
+          ]
+        }
+      ]
+    }
+    throw {
+      onPress [
+        {
+          gate: all(predicates: [timerElapsed(state: "fightBusy"), compareState(state: fightHolding, comparison: Equal, value: 1)])
+          latchSeconds: 0.1
+          effects [
+            setState(state: fightThrowing, value: 1)
+            startTimer(state: fightBusy, seconds: throwRecovery)
+          ]
+        }
+      ]
+    }
+  }
+}
+
+// The guard: held, the fighter guards; let go, it stops. Its press is the time a parry is graded from
+// (fired(<fighter>, guard, tick|time)).
+function guardMove() = noAction with {
+  name: "guard"
+  actions {
+    guard {
+      onPress [
+        {
+          gate: timerElapsed(state: "fightBusy")
+          latchSeconds: 0
+          effects [setState(state: fightGuarding, value: 1)]
+        }
+      ]
+      onRelease {
+        latchSeconds: 0
+        effects [setState(state: fightGuarding, value: 0)]
+      }
+    }
+  }
+}
+
+// Every move, each with its default tuning.
+// `tell` names the timer register every strike's windup runs on: the kit's own `fightWindup` by default, or a hook an
+// avatar's rig and look already animate (the Moth's `dashActive`, which leans her and burns her back pods).
+function fightingActions(tell = "fightWindup") = [lightStrike(tell: tell), heavyStrike(tell: tell), evadeMove(), grabMove(tell: tell), guardMove()]
+
+// The carry point a fighter holds a grabbed fighter at, in its own frame, and how far it reaches to take one.
+function fightingCarry(offset = [0, 0.7, -0.95], reach = 1.6) = {
+  offset: offset
+  massEquivalent: 1
+  maxCarryFraction: 1
+  maxReach: reach
+}
+
+// A player form as a fighter: its own actions, then the fighting moves, and the carry point.
+function fighterForm(form, actions = fightingActions(), carry = fightingCarry()) = form with {
+  actions: concat(form.actions, actions)
+  carry: carry
+}

@@ -3,9 +3,11 @@
 The three patience games bundled with Windows XP. Klondike, and the collection
 that selects between the games (`solitaire.puck`), now live in `worlds/debug`
 (`klondike.puck`, `solitaire.puck`) behind the card table
-([`cardtable.md`](../../../../../worlds/debug/cardtable.md)); Spider and FreeCell remain here
-as prior art: state rows, patterns and rules with the console as their playing
-surface.
+([`cardtable.md`](../../../../../worlds/debug/cardtable.md)); FreeCell remains here as prior
+art: state rows, patterns and rules with the console as their playing surface.
+Spider and poker are the game station's now
+([`worlds/standard/games/cards/`](../../../../../../worlds/standard/games/cards/)), and their
+sources here are retired; what this page says of them describes the retired versions.
 
 Every game in this directory is authored as `.puck` source, and the directory
 holds sources only. The game's build compiles each one into its own output
@@ -17,7 +19,7 @@ names a game by its document name (`games/poker`), never a file.
 | Table | Module | Options |
 |---|---|---|
 | 1 | Klondike (revived as `worlds/debug/klondike.puck`) | Draw one (`option=1`) or three (`option=3`); unlimited stock passes |
-| 2 | [Spider](spider.puck) | One, two, or four suits (`option=1`, `2`, or `4`) |
+| 2 | Spider (retired; the game station's `spider.puck`) | One, two, or four suits (`option=1`, `2`, or `4`) |
 | 3 | [FreeCell](freecell.puck) | Four free cells and eight columns (`option=1`) |
 
 ## Start and inspect a game
@@ -178,51 +180,23 @@ identify the bundled games; the
 [FreeCell FAQ](https://www.solitairelaboratory.com/fcfaq.html) distinguishes legal
 single-card play from limitations in older automatic multi-card shortcuts.
 
-## Backgammon—the chance-node probe
+## Backgammon
 
-[backgammon.puck](backgammon.puck) is a standalone, self-contained
-document (its own `documentId`, headless `host.presentation: "none"`) rather
-than an importable module: the market's probe for the `search` section's
-`chance` node, run on its own rather than composed into the island. A `points`
-ring topology of 24 cells carries four checkers (`checkerPoint`, keyed `w0`/`w1`
-for white, `b0`/`b1` for black; off the ring at `-1` means on the bar), a
-two-cell `dice` row draws `uniformRange 1..6` on each cell (`world.generate
-dice` rerolls it), and `cube` is a plain, inert row standing in for the
-doubling cube. One `ai` search job supplies both seats: `relocate`
-(`displace: false`—checkers share a point, no hitting) and `drop` (bar entry)
-are its shapes, `depth: 2` with a `chance` node at ply 1 averages the position
-over the 36 dice pairs the search's own next roll might be, and `score` reads
-each side's own pip progress. Four per-checker judge rules (`backgammon-legal-*`) compute legality against a
-shadow `origPoint` row: an ordinary rule, `backgammon-sync-orig`, keeps it
-mirrored to `checkerPoint` on every real tick (a hypothetical candidate's own
-scratch copy never persists past its own judge pass, so `origPoint` still
-reads the real pre-move position inside one). The classic backgammon check—
-no other move while a checker of the same side sits on the bar—reads as
-`origPoint[<other checker>] != -1` in each of the four expressions.
+Backgammon is the game station's now
+([`worlds/standard/games/backgammon/`](../../../../../../worlds/standard/games/backgammon/)),
+with the whole game: hitting, the bar, bearing off, the rule that a turn uses
+as many dice as it can, the doubling cube, gammons and backgammons, and a
+computer opponent. The four-checker probe this section described, written to
+exercise the `search` section's `chance` node, is retired; the chance mechanism
+itself stays proven by
+[ArenaSearchChanceLawTests](../../../../../../tests/Puck.State.Search.Tests/ArenaSearchChanceLawTests.cs).
 
-Two deliberate reductions, stated plainly rather than left to be discovered:
-hitting is not modelled (`displace: false`, no blot/point-ownership check), and
-bearing checkers off the board is not a distinct removal step—a side's
-checkers reaching their own endpoint (23 for white, 0 for black) stands in for
-it. Both are honest simplifications of a probe proving the chance-node
-primitive, not the licensed rules of backgammon. Setting a starting position
-must author it into the document rather than poke a live `checkerPoint`/`dice`
-cell post-boot: those cells are exactly what the four judge rules above watch,
-so an external write crosses the same rules the search's own hypothetical walk
-does and flips `turn` for real before anything else runs.
-
-[ArenaSearchChanceLawTests](../../../../../tests/Puck.State.Search.Tests/ArenaSearchChanceLawTests.cs)
-proves the chance mechanism itself—an expectiminimax value over a two-outcome
-chance equalling the hand-computed average, and a `Method: Tree` job's playout
-drawing from the job's own stream so two independently built runtimes with the
-same seed make the same choice.
-[BackgammonLawTests](../../../../../tests/Puck.World.Games.Tests/BackgammonLawTests.cs)
-proves the document: the bar-occupied refusal (with its control—a checker's
-own bar entry stays legal) and the same position with a clear bar.
 ## Chinese Checkers—physical marbles and jump chains
 
-[chinese-checkers.puck](../../../../../worlds/parlor/chinese-checkers.puck), now
-part of the [Parlor package](../../../../../worlds/parlor/README.md), boots on its own with a wooden
+Chinese checkers is the game station's Sternhalma now
+([`worlds/standard/games/sternhalma/`](../../../../../../worlds/standard/games/sternhalma/)),
+its rules and computer rebuilt in the standard and its marbles posed by the rules.
+What follows describes the retired physical version. It booted on its own with a wooden
 board, 121 recessed holes, and ten physical marbles per player. The default
 three players occupy alternating camps. Change the source's `playerCamps` to
 `[0, 3]` for two players, `[0, 1, 3, 4]` for four, or `[0, 1, 2, 3, 4, 5]` for
@@ -256,17 +230,12 @@ opponent, without deeper tactical search.
 The generic `$board:jumpDistance` query visits each reachable cell once rather
 than enumerating every possible hop sequence. The AI considers at most
 `pieceCount * 121` endpoints per search, under the engine's per-tick work budget.
-Run `puck test worlds/parlor/chinese-checkers.puck` from the repository root
-for physical settling and AI scenarios through the real executable. The CLI
-suite runs these package scenarios automatically.
-[ChineseCheckersLawTests](../../../../../tests/Puck.World.Games.Tests/ChineseCheckersLawTests.cs)
-loads the package source directly and compares its judge with an independent
-endpoint oracle, including physical correction, AI turns and stale answers.
 
 ## Reversi and Go
 
-Reversi and Go are the debug world's now, played on real tables in its board game room:
-[Reversi](../../../../../../worlds/debug/reversi.md) and [Go](../../../../../../worlds/debug/go.md).
+Reversi is the debug world's now, played on a real table in its board game room
+([Reversi](../../../../../../worlds/debug/reversi.md)); Go is the game station's
+([`worlds/standard/games/go/`](../../../../../../worlds/standard/games/go/)).
 
 ## Tetromino—a staged piece life, a bag, and a full-row pattern
 

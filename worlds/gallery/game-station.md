@@ -42,12 +42,12 @@ that anchors them), and the pieces and cards its games stand on it.
   materializes that game's tokens as real bodies (the standard chess set's
   pieces, the deck's cards, checkers' men) and releases them when the game changes or ends.
   Players pick pieces up, set them down and knock them over, and the game is
-  judged from where they settle. The station is the one place chess is played;
+  judged from where they settle. The station is where the worlds play chess;
   the old physical chess table is retired, and the single-purpose game displays
   retire as the owner migrates them
   ([the decision](../../docs/decisions/play.md#tabletop)).
 - **Two seats for chess.** A player in the far chair plays the other side; with
-  no one there the computer plays it. Anyone else watches. Patience stays one
+  no one there the computer plays it. Anyone else watches. Klondike and FreeCell stay one
   player's.
 - **Crazy Eights is played on the standard holo table, as chess is.** Its hidden
   hands lie flat on the glass, each read by whoever holds the seat's chair: a
@@ -91,24 +91,25 @@ as one set of rules plus each station's own change ([Cost](#cost)).
 - **Every station's state**, a cell under its place or its member of a family of
   rows: the rows its paints and the console read (`gameStationGame`, -1 while
   choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationDescription`,
-  `gameStationStatus`, `gameStationPickOf<i>`, `gameStationPipInkOf<i>`, the
-  chess board's `chessStationBoardInkOf<i>` and `chessStationRingInkOf<i>`), its
+  `gameStationStatus`, `gameStationPickOf<i>`, the chess board's
+  `chessStationShowOf<i>` and `chessStationRingCodeOf<i>`, each a code that
+  numbers its paints' inks), its
   chairs (`gameStationChairOf<i>`, the presses beside it, and each chair's press
   in `gameStationPressOf<i>`), its chess game
   (`chessTurn<i>`, `chessBoard<i>`, `chessPieceCellOf<i>` and the rest of
   the standard's chess rules' `chessGameState`,
   [`../standard/games/chess/rules.puck`](../standard/games/chess/rules.puck)), its play at
   the glass ([`../standard/games/chess/station.puck`](../standard/games/chess/station.puck)'s
-  `chessStationState`) and its patience tables.
+  `chessStationState`) and its Klondike and FreeCell tables.
 - **The rules**, one set at the world's top level: the station's deck standing while
   a card game is shown (`cardStationRules`,
-  [`station-deck.puck`](../standard/games/cards/station-deck.puck)), the patience collection
-  ([`solitaire.puck`](../standard/games/cards/solitaire.puck)), Klondike
+  [`card-station.puck`](../standard/games/cards/card-station.puck)), Klondike
   ([`klondike.puck`](../standard/games/cards/klondike.puck)), FreeCell
-  ([`freecell.puck`](../standard/games/cards/freecell.puck)), the patience layout
-  (`patienceSetRules`) and Crazy Eights
-  ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)), which sweep the stations' tables
-  (`forEach: solitaireTable`, and each game its own, `klondikeTable`, `freecellTable` and `crazyEightsTable`, each
+  ([`freecell.puck`](../standard/games/cards/freecell.puck)), Crazy Eights
+  ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)) and Hearts
+  ([`hearts.puck`](../standard/games/cards/hearts.puck)), each over the card tables
+  ([`table.puck`](../standard/games/cards/table.puck)), which sweep the stations' tables
+  (`forEach:` each game its own, `klondikeTable`, `freecellTable`, `crazyEightsTable` and `heartsTable`, each
   playing while the station shows that game) or a family whose member `i` is station `i`'s
   (`forEach: cardStationCardOf`); then the chairs, each station's touches (one
   sweep a station, `forEach: contacts(<id>-table)`) and the chooser
@@ -116,12 +117,13 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   play, holodeck and glass, which sweep the stations (`forEach: gameStationOf`,
   one cell a station) or every station's pieces (`forEach: chessPieceCodeOf`,
   the piece bound to `$each` and the station to `$member`); and the rules
-  that read the chairs (`patienceStationRules`, Sudoku's, `crazyEightsStationRules`,
-  `tictactoeStationRules` and `checkersStationRules`, over tic-tac-toe's and
+  that read the chairs (`klondikeStationRules` and `freecellStationRules`, the
+  solitaire station's own ([`solitaire-station.puck`](../standard/games/cards/solitaire-station.puck)), Sudoku's,
+  `crazyEightsStationRules`, `heartsStationRules`, `ticTacToeStationRules` and `checkersStationRules`, over tic-tac-toe's and
   checkers' own rules,
-  [`../standard/games/tictactoe/rules.puck`](../standard/games/tictactoe/rules.puck) and
+  [`../standard/games/tic-tac-toe/rules.puck`](../standard/games/tic-tac-toe/rules.puck) and
   [`../standard/games/checkers/rules.puck`](../standard/games/checkers/rules.puck)).
-- **Each station's chess computer** is a search job of its own, `chessAI-<id>`, over
+- **Each station's chess computer** is a search job of its own, `chessComputerSearch-<id>`, over
   its own game's rows: its judge evaluates every rule for its own station's
   bindings alone (the job's `member`), and a row only another station's bindings
   read is no input of the job, so a move at one station never restarts
@@ -163,7 +165,7 @@ Worlds that stand stations:
   [`klondike-tests.puck`](../debug/klondike-tests.puck),
   [`freecell-tests.puck`](../debug/freecell-tests.puck),
   [`game-station-chooser-tests.puck`](../debug/game-station-chooser-tests.puck),
-  [`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck),
+  [`tic-tac-toe-station-tests.puck`](../debug/tic-tac-toe-station-tests.puck),
   [`checkers-station-tests.puck`](../debug/checkers-station-tests.puck)) stand
   stations of their own on `gameStationRoom`, the root's small room, which boots
   them choosing unless a test world names a game to `start` on.
@@ -234,7 +236,7 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   ([`../standard/games/cards/crazy-eights-station.puck`](../standard/games/cards/crazy-eights-station.puck)).
 - **Tic-tac-toe** draws its board of three 30 cm cells a side centred on the
   board area, a creation of its own the station wears while it shows the game
-  ([`../standard/games/tictactoe/station.puck`](../standard/games/tictactoe/station.puck)).
+  ([`../standard/games/tic-tac-toe/station.puck`](../standard/games/tic-tac-toe/station.puck)).
   The near chair plays X and the far chair O; a seated chair's cursor lights its
   cell, a won line lights amber, and each seated player's score line lies inboard
   of their console.
@@ -277,7 +279,7 @@ While choosing, ‹ and › browse, and so do a swipe across the glass (toward y
 left for the next game), a tap on a pip and the left and right keys; PLAY, a tap
 on the ring and Space, Enter or South play the game browsed. Any seated player
 chooses. While a game is shown, GAMES goes back to choosing and NEW GAME starts
-the game shown afresh (chess sets every piece back, patience deals again), from
+the game shown afresh (chess sets every piece back, a solitaire deals again), from
 any seated player's console. A two-player game seats the near and far places; a
 player at the left or right place watches it and works its console. In chess, on your
 side's turn with the board at rest, a pick on your piece lifts its body, which
@@ -289,7 +291,7 @@ set-down or a piece knocked over alike, is put back as the last legal one stood,
 every body standing on its square again. The computer plays the side whose
 chair stands empty (Black when no one sits at all, neither when both chairs are
 taken), and its move stands its piece's body on the new square to settle and be
-judged like yours. In patience, the
+judged like yours. In Klondike and FreeCell, the
 pointer reaches any card of a fan and the keys stand on a column's last card;
 a pick on a face-up card lifts it and every card after it, and a pick on
 another pile plays the run there.
@@ -327,11 +329,73 @@ reaching the far row is crowned and may then move backward. You lose with no mov
 left; forty moves each with no capture and no man moving is a draw. Once a game
 is decided a pick anywhere on the board starts the next.
 
+In Go, the near chair plays Black, which moves first, and the far chair White;
+the computer plays a side whose chair stands empty. The board is the full
+nineteen lines. Tap a point on your turn to play a stone there, or step the
+cursor with the keys and pick; the cancel button passes. A group whose last
+liberty you take is lifted, a stone with no liberty that captures nothing is
+refused, and a single stone just captured may not be retaken at once (ko). Two
+passes in a row end the game, which is counted by area: your stones plus the
+empty points only your stones reach, with 7.5 points to White. Stones left on
+the board count as alive, so capture dead stones before passing. After the count
+each side's area is shaded on the board, and a pick starts the next game. The
+last stone played shows brighter.
+
+In Sternhalma (Chinese checkers), each place plays the point of the star nearest
+it with ten marbles in its own colour: cyan at the near chair, amber at the left,
+pink at the far and green at the right. A game is two sides, near and far, unless
+someone sits at the left or right place before its first move, when it is four;
+the computer plays every side whose chair stands empty. Pick one of your marbles
+on your turn to select it, and every hole it can reach lights: an empty hole a
+step away, or any hole a chain of hops over single marbles of any colour lands
+in. Pick a lit hole to move there, or another of your marbles to change the
+selection; the cancel button lets the selection go, or passes with nothing
+selected. A marble that reaches the opposite point may move within it but never
+leave it. The first side with all ten marbles in the opposite point wins, and
+the game is drawn after 1,200 moves. The last move's two holes show brighter, and a pick starts the next
+game once one is decided.
+
+In backgammon, the near chair plays White, whose home board lies at its right,
+and the far chair Black; the computer plays a side whose chair stands empty. Each
+game opens with each side rolling one die, the higher moving first with both. On
+your turn a pick rolls the dice, or a pick on the cube in the bar's middle offers
+to double; facing a double, a pick takes it and the cancel button drops the game,
+losing the stake as it stood. Once rolled, pick one of your checkers (or your bar)
+and every point it can move to by a die you have left lights, the tray when it can
+bear off; pick a lit point to move there. A checker landing on a lone checker of
+the other side sends it to the bar, a side with a checker on the bar must enter it
+first, and checkers bear off once all fifteen are home. A turn must use as many
+dice as it can, and the higher die when only one can be used, so a step that would
+waste a die is refused; the turn passes by itself once its dice are used or none
+can be. The first side to bear off all fifteen wins the stake, twice it for a
+gammon (the other side has borne off none) and three times for a backgammon (the
+other side also has a checker on the bar or in the winner's home board). The
+score line keeps each side's points and the cube's stake, each tray shows its
+side's pip count, and the points the last turn moved between show brighter.
+
+Spider is played on two decks, with one, two or four suits (four unless the world
+authors fewer). Ten columns are dealt, 54 cards with only each column's last face
+up, and 50 wait in the stock. Move a card, or a run of one suit in descending
+order, onto a card one rank higher of any suit or onto an empty column; pick the
+stock to deal one card onto every column, which it refuses while any column
+stands empty. A finished run from king to ace of one suit leaves for the finished
+places, and eight of them win. The 104 cards are bodies, so a world stands Spider
+at as many stations at once as its body capacity admits; another station shows
+that Spider is playing at another table until one stops.
+
+Poker is no-limit Texas hold'em for two to four players, one at each place that
+sits down, the computer at every empty chair. Each seat sees only its own two
+cards; the button, the blinds, the flop, turn and river follow, and a hand ends at
+the showdown (the best five of the seven cards) or when every other seat folds,
+side pots split among the seats each covers. On your turn your console's buttons
+fold, check or call, raise by the least raise, half the pot or the pot, or put in
+everything.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tictactoe` or `checkers` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider` or `poker` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -339,20 +403,30 @@ is decided a pick anywhere on the board starts the next.
 | Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
 | Read the holodeck's pieces | `world.state chessShown` (1 while a station's pieces stand), `chessLive` (1 a piece the game wants), `chessAt` (the mark of the square each was last stood on), `chessPieceCellOf<i>` (the game's squares) |
 | Read a station's turns played | `world.state chessStationPlies<i>`, `chessStationGames<i>` (games a self-playing station set up afresh) |
-| Move in a station's chess | `station.chess <i> 11 27` (e2 to e4) |
+| Move in a station's chess | `chess.move <i> 11 27` (e2 to e4) |
 | Start a station's chess afresh | `world.state.cell.set chessFreshOf<i> request 1` |
-| Deal or move in patience | `klondike.deal <i> 1`, `klondike.draw <i>`, `klondike.move <i> <from> <to> <card>`, `freecell.deal <i>`, `freecell.move <i> <from> <to> <card>` (each takes the station's number, 0 for the first) |
-| Read a station's Klondike | `world.state klondikeRequest`, `klondikeStatus`, `klondikeDeals` (one cell a station), `world.state klondikePile2Of<i>`, `klondikeDown2Of<i>` (a column's face-down part), `klondikeFaceDownOf<i>` (a card's face: 1 down) |
-| Read a station's FreeCell | `world.state freecellRequest`, `freecellStatus`, `freecellDeals` (one cell a station), `world.state freecellPile8Of<i>` |
-| Read where each card lies | `world.state patienceSlotOf<i>` (a card's slot), `patienceCardAtOf<i>` (a slot's card), `patienceSeatZone` and the other `patienceSeat…` rows (one cell a station) |
+| Deal or move in Klondike or FreeCell | `klondike.deal <i> 1`, `klondike.draw <i>`, `klondike.move <i> <from> <to> <card>`, `freecell.deal <i>`, `freecell.move <i> <from> <to> <card>` (each takes the station's number, 0 for the first) |
+| Read a station's Klondike | `world.state klondikeStage` (0 waiting, 1 gathering, 2 dealing, 3 playing, 4 won), `klondikeHandNo`, `klondikeScore1` (one cell a station), `klondikeAct1Of<i>` (the seat's inbox: `result` 1 played, -1 refused, and `taken`), `world.state klondikePile2Of<i>`, `klondikeDown2Of<i>` (a column's face-down part; a card lies face down exactly when it is in `klondikeStockOf<i>` or a face-down part) |
+| Read a station's FreeCell | `world.state freecellStage`, `freecellHandNo` (one cell a station), `freecellAct1Of<i>`, `world.state freecellPile8Of<i>` |
+| Read where each card lies | `world.state klondikeStationSlotOf<i>` (a card's slot: twice the layout's slot, one more face down), `klondikeStationCardAtOf<i>` (a slot's card), `klondikeStationSeatZone` and the other `klondikeStationSeat…` rows (one cell a station); FreeCell's are `freecellStation…` |
 | Deal or move in Sudoku | `sudoku.deal <i> <level>` (0 easy, 1 medium, 2 hard), `sudoku.move <i> <cell> <digit>` (cell row * 9 + column from the near chair's top left; digit 0 clears), `sudoku.mark <i> <cell> <digit>` |
 | Read a station's Sudoku | `world.state sudokuStatus`, `sudokuLevel`, `sudokuFilled`, `sudokuClashes`, `sudokuResult` (one cell a station), `world.state sudokuCellOf<i>`, `sudokuGivenOf<i>`, `sudokuMarksOf<i>`, `sudokuClashOf<i>`, `sudokuCursorOf<i>` |
-| Play a station's Crazy Eights | `eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `eights.suit <i> <seat> <suit>`, `eights.draw <i> <seat>`, `eights.pass <i> <seat>`, `eights.deal <i>`, `eights.match <i>` |
-| Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `eightsRack1Of<i>` (the places a hand lies at) |
-| Play a station's tic-tac-toe | `tictactoe.move <i> <mark> <cell>` (mark 1 X, 2 O; cell row * 3 + column from the near chair's top left), `tictactoe.new <i>` |
-| Read a station's tic-tac-toe | `world.state tictactoeTurn`, `tictactoeWinner`, `tictactoeXWins`, `tictactoeOWins`, `tictactoeDraws` (one cell a station), `world.state tictactoeBoardOf<i>` |
+| Play a station's Crazy Eights | `crazy-eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `crazy-eights.suit <i> <seat> <suit>`, `crazy-eights.draw <i> <seat>`, `crazy-eights.pass <i> <seat>`, `crazy-eights.deal <i>`, `crazy-eights.match <i>` |
+| Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `crazyEightsRack1Of<i>` (the places a hand lies at), `crazyEightsPlacesOf<i>` (each place's cursor) |
+| Play a station's Hearts | `hearts.pass <i> <seat> <card>` (seat 1 SOUTH to 4 EAST; a picked card again takes it back), `hearts.play <i> <seat> <card>`, `hearts.deal <i>`, `hearts.match <i>` |
+| Read a station's Hearts | `world.state heartsStage`, `heartsTurn`, `heartsPassBy`, `heartsTrickNo`, `heartsScore1` to `4`, `heartsRound1` to `4` (one cell a station), `world.state heartsTrickOf<i>`, `heartsWon1Of<i>`, `heartsHand1Of<i>` (backs to whoever does not hold the seat), `heartsTray1Of<i>` (a seat's picked cards, backs likewise), `heartsRack1Of<i>`, `heartsPassRack1Of<i>`, `heartsPlacesOf<i>` |
+| Play a station's tic-tac-toe | `tic-tac-toe.move <i> <mark> <cell>` (mark 1 X, 2 O; cell row * 3 + column from the near chair's top left), `tic-tac-toe.new <i>` |
+| Read a station's tic-tac-toe | `world.state ticTacToeTurn`, `ticTacToeWinner`, `ticTacToeXWins`, `ticTacToeOWins`, `ticTacToeDraws` (one cell a station), `world.state ticTacToeBoardOf<i>` |
 | Play a station's checkers | `checkers.move <i> <side> <from> <to>` (side 1 cream, 2 red; squares row * 8 + column, row 0 nearest the near chair and column 0 at its right), `checkers.new <i>` |
 | Read a station's checkers | `world.state checkersTurn`, `checkersChain`, `checkersWinner`, `checkersWins1`, `checkersWins2`, `checkersDraws` (one cell a station), `world.state checkersCellOf<i>` (each square's piece), `checkersPieceCellOf<i>`, `checkersKingOf<i>`, `checkersLive` (which men and crowns stand) |
+| Play a station's Go | `go.move <i> <side> <point>` (side 1 Black, 2 White; point row * 19 + column, row 0 nearest the near chair and column 0 at its left), `go.pass <i> <side>`, `go.resign <i> <side>`, `go.new <i>` |
+| Read a station's Go | `world.state goTurn`, `goWinner`, `goPasses`, `goKo`, `goCaptures1`, `goCaptures2`, `goArea1`, `goArea2`, `goWins1`, `goWins2` (one cell a station), `world.state goBoard<i>` (each point's stone: 0 empty, 1 Black, 2 White) |
+| Play a station's Sternhalma | `sternhalma.move <i> <side> <from> <to>` (side 0 cyan, 1 amber, 3 pink, 4 green; holes numbered row by row from the near point's tip, each row from the near player's right), `sternhalma.pass <i> <side>`, `sternhalma.new <i>` |
+| Read a station's Sternhalma | `world.state sternhalmaTurn`, `sternhalmaWinner` (-1 playing, a side, 6 drawn), `sternhalmaMoves`, `sternhalmaSidesOf`, `sternhalmaRefusal`, `sternhalmaWins0` to `sternhalmaWins5` (one cell a station), `world.state sternhalmaBoard<i>` (each hole's marble plus one, 0 empty), `sternhalmaMarbleOf<i>` (each marble's hole) |
+| Play a station's backgammon | `backgammon.roll <i> <side>`, `backgammon.move <i> <side> <from> <die>` (side 1 White, 2 Black; points 0 to 23 along White's way home, 24 the side's bar), `backgammon.double <i> <side>`, `backgammon.take <i> <side>`, `backgammon.drop <i> <side>`, `backgammon.new <i>` |
+| Read a station's backgammon | `world.state backgammonTurn`, `backgammonDie1`, `backgammonDie2`, `backgammonLeft1`, `backgammonLeft2`, `backgammonBar1`, `backgammonBar2`, `backgammonOff1`, `backgammonOff2`, `backgammonCube`, `backgammonOwner`, `backgammonOffer`, `backgammonWinner`, `backgammonPoints`, `backgammonScore1`, `backgammonScore2`, `backgammonRefusal` (one cell a station), `world.state backgammonPointOf<i>` (each point's checkers, White's positive), `backgammonSpotOf<i>` (where each checker stands) |
+| Play a station's Spider | `spider.deal <i>`, `spider.draw <i>`, `spider.move <i> ...` (the station's number first, as every station command takes; `help spider.move` names the piles) |
+| Play a station's poker | `poker.fold`, `poker.call`, `poker.raise`, `poker.allin` (a station and a seat), `poker.deal <i>`, `poker.match <i>` |
 
 ## Cost
 
@@ -401,7 +475,7 @@ rules are judged by change, so at rest they do no work.
 ## Tests
 
 [`klondike-tests.puck`](../debug/klondike-tests.puck) and
-[`freecell-tests.puck`](../debug/freecell-tests.puck) hold the patience scenarios on
+[`freecell-tests.puck`](../debug/freecell-tests.puck) hold the Klondike and FreeCell scenarios on
 stations of their own, reading only what every seeded deal shares;
 `freecell-tests.puck` also stands two stations and claims a game at one never
 touches the other; `klondike-tests.puck` also claims the cards stand while
@@ -424,10 +498,10 @@ holds the chooser and touch: every way to browse and play, GAMES, a finger slid
 off a button, a finger from a player standing at the table, the far and left
 places' own consoles, a finger on another place's console pressing nothing, the
 pointer and the keys, and a finger playing tic-tac-toe.
-[`tictactoe-station-tests.puck`](../debug/tictactoe-station-tests.puck) holds
+[`tic-tac-toe-station-tests.puck`](../debug/tic-tac-toe-station-tests.puck) holds
 tic-tac-toe at the glass, and
-[`tictactoe-tests.puck`](../debug/tictactoe-tests.puck) and
-[`tictactoe-cube-tests.puck`](../debug/tictactoe-cube-tests.puck) its rules on the
+[`tic-tac-toe-tests.puck`](../debug/tic-tac-toe-tests.puck) and
+[`tic-tac-toe-cube-tests.puck`](../debug/tic-tac-toe-cube-tests.puck) its rules on the
 classic board and the four-a-side cube.
 [`checkers-station-tests.puck`](../debug/checkers-station-tests.puck) holds
 checkers at the glass (the men standing, a tap selecting and moving a man, a
@@ -435,5 +509,35 @@ drag, a crown standing on a king, the men put away), and
 [`checkers-tests.puck`](../debug/checkers-tests.puck) its rules: steps,
 refusals, compulsory and chained captures, crowning, a king stepping back, the
 computer capturing and moving when every move is exposed, a game played through
-and a new game. Run them with
+and a new game. [`go-station-tests.puck`](../debug/go-station-tests.puck) holds Go
+at the glass (the computer playing both empty chairs, a pick playing Black and
+the computer answering, the cancel button passing, a pick starting the next game,
+the count shading each side's area), and [`go-tests.puck`](../debug/go-tests.puck)
+its rules on a five-line board: placing, refusals, capture at its own table,
+suicide, ko and its retaking, passes and the area count, resignation, a new game,
+and the computer capturing and opening.
+[`sternhalma-station-tests.puck`](../debug/sternhalma-station-tests.puck) holds
+Sternhalma at the glass (the computer playing both empty chairs, a player at the
+left place making the game four sides, a pick selecting a
+marble and lighting its reach, a pick moving it, the cancel button, a pick starting
+the next game), and [`sternhalma-tests.puck`](../debug/sternhalma-tests.puck) its
+rules: steps, hop chains, refusals, the target point kept, the win, four sides,
+and the computer playing a game through to a win.
+[`backgammon-station-tests.puck`](../debug/backgammon-station-tests.puck) holds
+backgammon at the glass (the computer playing both empty chairs, a pick rolling, a
+pick selecting a checker and lighting where it can go, a pick moving it, the
+cancel button, a pick on the cube offering a double the computer takes, a pick
+starting the next game), and [`backgammon-tests.puck`](../debug/backgammon-tests.puck)
+its rules: the opening roll, steps, blocked points, hitting, entering from the
+bar, the use-both and higher-die rules, bearing off, gammons and backgammons,
+doubles, a roll that cannot be played, the cube taken and dropped, and the
+computer playing a game through.
+[`spider-tests.puck`](../debug/spider-tests.puck),
+[`spider-station-tests.puck`](../debug/spider-station-tests.puck) and
+[`spider-tables-tests.puck`](../debug/spider-tables-tests.puck) hold Spider's
+rules, its glass and the quota of stations that stand it at once;
+[`poker-tests.puck`](../debug/poker-tests.puck),
+[`poker-computer-tests.puck`](../debug/poker-computer-tests.puck) and
+[`poker-station-tests.puck`](../debug/poker-station-tests.puck) hold poker's
+betting, side pots, showdowns and computer, and its glass. Run them with
 `puck test <file> --reproduce --jobs 1`.

@@ -114,6 +114,19 @@ public static partial class CreationCanonicalizer {
                     Refuse(field: "type", message: $"a text paint needs a bounded primitive to lay its text out in, not {paint.Type}.");
                 }
             }
+            if (paint.Inks is { } inks) {
+                if ((inks.Count == 0) || (inks.Count > PalettePaintDocument.MaxInks)) {
+                    Refuse(field: "inks", message: $"inks lists 1 to {PalettePaintDocument.MaxInks} inks, not {inks.Count}.");
+                }
+                if (!DocumentIdentifier.IsCellReference(value: paint.Color)) {
+                    Refuse(field: "color", message: "a paint with inks names the whole-number cell that picks its ink: a state.<row>[.<key>] binding.");
+                }
+                for (var ink = 0; (ink < inks.Count); ink++) {
+                    if (!HexColor.TryParse(color: out _, value: inks[ink])) {
+                        Refuse(field: $"inks[{ink}]", message: $"ink '{inks[ink]}' is not a #RRGGBB colour.");
+                    }
+                }
+            }
             if (paint.Repeat is { } repeat) {
                 var cell = repeat.Cell.Value;
 

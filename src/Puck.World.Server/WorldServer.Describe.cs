@@ -394,7 +394,9 @@ public sealed partial class WorldServer {
                                 ? $" forEach {WorldPlayerIteration.Spelling}"
                                 : ((rule.Iteration is WorldContactIteration contacts)
                                     ? $" forEach contacts({contacts.Surface})"
-                                    : string.Empty)))))
+                                    : ((rule.Iteration is WorldStrikeIteration)
+                                        ? $" forEach {WorldStrikeIteration.Channel}()"
+                                        : string.Empty))))))
             ));
 
             lines.Add(item: $"{rule.Name} mode={rule.Mode.ToString().ToLowerInvariant()}{scope}{boundValues} latch={(held

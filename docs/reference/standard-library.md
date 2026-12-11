@@ -114,7 +114,9 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 | `lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, height = 900)` | A fixed camera row for a 'cameras' section: 'eye' looking at 'target', 'fov' radians wide, focused 'focusDistance' metres out and rendered 'width' by 'height' pixels. |
 | `overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = pi / 3, focusDistance = 20, width = 1280, height = 900)` | An elevated overview camera over 'origin': the standard framing for a world with no local seat or session camera, which a world wires as 'views { defaultCamera: "overview" }' and places in 'cameras'. |
 | `ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, clock = "World", width = 960, height = 540)` | A camera row that rides one thing in the world and frames another, as a camera operator does, for a 'cameras' section. |
-| `cameraFeedPanel(id, camera)` | A HUD panel, for a 'hud' section's 'panels', showing the camera 'camera' in the window's top-right corner beside the player's own view: a riding camera's shot of what it films, say. |
+| `groupCamera(name, indices = null, yaw = 0, pitch = 0.9, aim = [0, 0.9, 0], fov = 0.9, margin = 0.5, nearest = 7, farthest = 40, widest = null, closeRate = 0.6, centre = true, smoothRate = 6, clock = "World", width = 1280, height = 720)` | A shared-screen camera row for a 'cameras' section: one view that holds every body of a group, for fighters on one screen. |
+| `cameraFeedPanel(id, camera, visible = null)` | A HUD panel, for a 'hud' section's 'panels', showing the camera 'camera' in the window's top-right corner beside the player's own view: a riding camera's shot of what it films, say. |
+| `cameraFeedFrame(id, camera)` |  |
 | `cameraPod(name = "camera-pod", size = 1)` | A camera pod's creation, the look of a camera a thing carries (a body's shoulder pod, a companion's crown): a dark rounded body with its lens on its forward (-Z) face, 10 cm across, 8 cm tall and 14 cm long at 'size' 1. |
 | `cameraOperatorResponse(frequency = 1.4, damping = 0.8)` | The 'camera-operator' response a 'ridingCamera' eases on: a filming hand's lag, slower than the chase camera's boom and a little under-damped, so the shot trails a turn and settles just past it. |
 | `cameraLayout(name, camera = name)` | A 'views' layout that shows one fixed camera of a 'cameras' section across the whole window, for inspecting a creation or framing a place from the same eye every time: 'name' is the layout's, 'camera' the camera's (the same by default). |
@@ -209,6 +211,73 @@ Values: `rigidSettling`, `overlapSensing`, `bodyCollision`.
 
 Values: `colorHexDigits`.
 
+## combat/gems.puck
+
+| Declaration | What it does |
+|---|---|
+| `gemBody(pad, prototype, look)` | The stone of 'pad': the pool's body for it, wearing 'prototype' under 'look'. |
+| `combatGems(fighters, pads, prototype, base, powered, look = prototype, kit = "combatGem", need = 3, seconds = 12, bonus = 6)` | A gem economy of 'fighters' bodies over 'pads' (each '{ id, at }'), the stones wearing the creation 'prototype' under 'look'. |
+
+Values: `gemRows`, `gemReachRadius`, `gemReachHeight`, `gemSettle`.
+
+## combat/match.puck
+
+| Declaration | What it does |
+|---|---|
+| `combatHit(name, damage, push, stop = 0.1)` | One fighter's hit: the strike 'name' (a kit action's 'strike') takes 'damage' and shoves 'push' metres a second for a quarter of a second; the struck body freezes for 'stop' seconds. |
+| `combatMatch(fighters, spawns, hits, health = 100, wins = 2)` | The rows and rules of a match of 'fighters' bodies, the first body indices. |
+
+Values: `combatPause`, `combatDownSeconds`.
+
+## combat/props.puck
+
+| Declaration | What it does |
+|---|---|
+| `combatWeapon(fighters, id, at, prototype, look = prototype, kit = "combatWeapon", seconds = 10, bonus = 4, respawn = 8)` | A weapon of the creation 'prototype' (under 'look') standing at 'at' among 'fighters' fighters. |
+| `combatProp(fighters, id, kick = 8.0)` | The rigid body of the placement 'id' thrown by a strike that meets it: 'kick' newton seconds along the striker's facing. |
+
+Values: `weaponRows`, `weaponReachRadius`, `weaponReachHeight`.
+
+## companion-expression.puck
+
+| Declaration | What it does |
+|---|---|
+| `companionMoodId(name)` |  |
+| `companionMoodCurve(name, values)` | A world 'curves' row keyed by mood: 'values' holds one number a mood, in 'companionMoods'' order, and a swing whose wave is 'curve:<name>', on a driver whose phase is the mood's turn ('companionMoodTurn'), reads that mood's number. |
+| `companionMoodLevels(name, values)` |  |
+| `companionMoodSwings(curve, axis, pivot, amplitude = 1)` | A part's pose by mood: swings (or slides) on the mood shown and the mood left, cross-fading, each reading 'curve' (a 'companionMoodCurve' row's name) as radians (or metres) times 'amplitude'. |
+| `companionMoodSlides(curve, axis, amplitude = 1)` |  |
+| `companionNearSwings(curve, axis, pivot, amplitude = 1)` | A one-sided pose by mood: a swing that turns one way while the companion attends to its right and the other way while it attends to its left. |
+| `companionAccentSwing(curve, axis, pivot, amplitude = 1)` | A part's kick as a mood arrives: a swing (or a slide) on the accent, reading 'curve' as the mood curves are read. |
+| `companionAccentSlide(curve, axis, amplitude = 1)` |  |
+| `companionFlapDriver(seconds, pace)` | A hover beat's driver: 'seconds' a beat at rest, quicker by the mood and the speed, its reach by the mood. |
+| `companionRadians(degrees)` | A list of degrees as radians, for a mood curve of angles. |
+| `companionShadeFace()` | The lanes, read back: the mood shown and the mood left, the near side (1 right, 2 left), the syllable, the beat, the age of the mood shown in beats, and the blend. |
+| `companionShadeMood()` |  |
+| `companionShadeMoodFrom()` |  |
+| `companionShadeNear()` |  |
+| `companionShadeSpeech()` |  |
+| `companionShadeBeat()` |  |
+| `companionShadeAge()` |  |
+| `companionShadeBlend()` |  |
+| `companionEmittedShares(shown, adaptation)` | The shares of a mood's emission that parts emit, from how bright each is meant to show beside the brightest ('shown', rows of numbers in 0 .. |
+| `companionShadePick(mood, rows)` | One mood's row from a list of them, a number or a vector: a tree of choices on the four bits of the mood's position, so every table a program reads shares four tests, where a chain of comparisons would be a test a row. |
+| `companionShadeHalf(high, upper, lower)` |  |
+| `companionShadeQuarter(mood, rows, first)` |  |
+| `companionShadePair(mood, rows, first)` |  |
+| `companionShadeOne(mood, rows, first)` |  |
+| `companionShadeSwell(beat, at, over)` | A swell: 1 at 'at', easing to 0 half of 'over' either side, repeating each beat. |
+| `companionShadeEnvelope(mood, beat)` | A mood's level over its beat, 0 to 1. |
+| `companionShadeNits(row, level, motion, beat, age, along, anchor, soft)` | The nits a mood lights a region's point to: 'row' is the mood's row of the region's table, 'level' its envelope now ('companionShadeEnvelope'), 'motion' its row of 'companionMoodMotions', 'beat' the beat, 'age' the mood's age in beats, 'along' the point's coordinate, 0 to 1, 'anchor' where the span is anchored (0 at the coordinate's start, 1 at its end) and 'soft' the width of its edges. |
+| `companionShadeRegion(mood, age, along, table, anchor, soft)` | The same for a region that reads one table: the mood's light at 'along'. |
+| `companionShadeGlow(from, to, more)` | The light of the mood left and of the mood shown, 'from' and 'to' nits, cross-faded: the tint in its first three members, times the nits, and the nits in its fourth. |
+| `companionShadeLit(base, glow, full, cover)` | A surface of 'base' colour under a glow ('companionShadeGlow'): the glow's own tint, by 'cover' of the surface once the glow reaches 'full' nits. |
+| `companionExpressionRig()` | What a world whose bodies wear an expressive companion declares, once: the registers a companion's body keeps its expression in, and the curves and followers its rig reads them through. |
+| `companionExpressionMoods()` | What the rules that choose a companion's mood share: the console's cue commands. |
+| `companionExpression(owner, blinkRest = [70, 190], glowAt = [0, 0.06, -0.02])` | One owner's companion's expression (companion.puck's 'companion(owner:)' is expanded beside it). |
+
+Values: `companionMoods`, `companionMoodScared`, `companionMoodAngry`, `companionMoodWorried`, `companionMoodFocused`, `companionMoodDetermined`, `companionMoodDelighted`, `companionMoodTired`, `companionMoodCurious`, `companionMoodContent`, `companionTickSeconds`, `companionMoodBeatTicks`, `companionMoodFadeTicks`, `companionMoodRates`, `companionMoodFadeRates`, `companionMoodReaches`, `companionBlinkSeconds`, `companionStartleSeconds`, `companionAgeSpan`, `companionPoseFade`, `companionAccentSeconds`, `companionMoodFlapRates`, `companionMoodFlapReaches`, `companionMoodLumens`, `companionMoodHexes`, `companionMoodHold`, `companionDelightHold`, `companionMoodSlots`, `companionMoodGain`, `companionMoodTurn`, `companionMoodStep`, `companionRunSpan`, `companionExpressionCurves`, `companionExpressionDynamics`, `companionExpressionDrivers`, `companionMoodTints`, `companionMoodEnvelopes`, `companionMoodEchoes`, `companionMoodMotions`, `companionShadeAged`.
+
 ## companion-roster.puck
 
 | Declaration | What it does |
@@ -230,6 +299,63 @@ Values: `rosterLimit`.
 | `companionEye(owner, name = null, eyeOffset = [0, 0.13, -0.1], fov = 1.0, focusDistance = 6, response = "camera-operator")` | The companion's eye: a camera that sees what the companion sees, riding its body and looking the way it faces (camera.puck's 'ridingCamera' with nothing framed), so a screen, a HUD frame or a seat framing that names it shows the world from the companion's own perspective. |
 
 Values: `companionSenseKeys`.
+
+## companions/kinds.puck
+
+| Declaration | What it does |
+|---|---|
+| `companionKindCreations()` | The kinds' creations, and the curves their rigs share (parts.puck), for a world's document. |
+
+Values: `companionKinds`.
+
+## companions/mintstitch.puck
+
+| Declaration | What it does |
+|---|---|
+| `mintGroupAntenna(side)` |  |
+| `mintGroupWing(upper, side)` |  |
+| `mintWingSwings(sweep, pivot, beat, lag, curve, kick, dart, hold, flare)` | A wing's swings about its hinge: 'sweep' is the axis that sweeps it toward the rear, 'beat' its hover beat in degrees, 'lag' how far behind the upper pair it beats, 'curve' its mood curve, 'kick' its accent's, and 'dart', 'hold' and 'flare' its sweep in degrees at full acceleration, in a full glide and at a startle's peak. |
+| `mintArc(t, from, via, to)` | An arc of embroidery across a wing: the height at 't' along it of the quadratic through 'from', 'via' and 'to'. |
+| `mintWeave(color, share)` | A wing's surface, on every slot a wing wears: its three cream arcs and dashed ochre hem on both faces, the root seam (a dark welt behind, a light channel in front), and the mood's light in the stitches and through the felt. |
+| `mintWingNits(mood, age, wing, stitch, wash, along)` | The nits one mood lights a wing's point to: on its stitches and in its felt, 'stitch' and 'wash' their share of the point, at 'along' from root to tip, by the share of the mood the wing takes ('wing' picks it from the four). |
+| `mintWingShade()` |  |
+| `mintRuffShade()` | The ruff's lobes: the mood's light through their faces, across the throat from the left cheek to the right, and a syllable through the middle of it. |
+| `mintstitchShapes()` |  |
+| `mintstitchCreature()` |  |
+
+Values: `mintFelt`, `mintRuff`, `mintLobeLight`, `mintLobeDark`, `mintKnuckle`, `mintUpperWing`, `mintLowerWing`, `mintQuiltMiddle`, `mintQuiltSide`, `mintBrassDark`, `mintBrass`, `mintGasket`, `mintEye`, `mintLid`, `mintGroupBody`, `mintGroupEye`, `mintGroupLid`, `mintEyeAt`, `mintEyeRadius`, `mintLidRadius`, `mintWings`, `mintLidTravel`, `mintMoodLid`, `mintMoodElevation`, `mintMoodYaw`, `mintMoodBank`, `mintMoodPitch`, `mintMoodUpper`, `mintMoodLower`, `mintMoodNear`, `mintMoodFar`, `mintMoodAntenna`, `mintMoodSplay`, `mintAccentUpper`, `mintMoodHover`, `mintCurves`, `mintDrivers`, `mintLightAdaptation`, `mintStitches`, `mintWash`, `mintRuffLight`, `mintEyeLight`, `mintWingAnchors`, `mintWingShown`, `mintWingShares`, `mintEyeTurns`.
+
+## companions/parts.puck
+
+| Declaration | What it does |
+|---|---|
+| `companionPoint(p)` |  |
+| `degreesSine(degrees)` |  |
+| `degreesCosine(degrees)` |  |
+| `companionAnnulus(name, at, radius, bore, halfDepth, edge, material, group, parentName)` | A bored cylinder about the creation's Z axis: an outer cylinder 'halfDepth' either way from 'at', its bore cut a millimetre past both faces, in a bake group of its own so the cut reaches nothing else. |
+| `companionEyeShapes(at, radius, lidRadius, lidOpen, lidTravel, lidCurve, elevCurve, yawCurve, eyeMaterial, lidMaterial, eyeGroup, lidGroup, parentName, lidDrop = 0.11)` | The eye: a globe that turns with the gaze, and an upper lid, a cap of a sphere concentric with it. |
+| `companionEyePaints(radius, limbus, iris, pupil, limbusColor, irisColor, pupilColor, catchlightColor)` | The globe's ocular paints, riding the gaze: a limbus, an iris and a pupil about its forward axis, each a disc projected onto the front hemisphere, and one catchlight up and to the viewer's left. |
+| `companionEyeDisc(radius, disc, color)` |  |
+| `companionLidPaints(lidRadius, rimColor, lidDrop = 0.11)` | The lid's darker closing edge: a band along the cap's cut. |
+| `companionShadeLine(away, half, pixel)` | A line 'half' wide either side of a curve a point lies 'away' from, its edge a pixel soft. |
+| `companionRingShade(radius, half, height, front, speech, table, turns)` | A channel of light round the eye, on the brass about it: a ring 'half' either side of 'radius' about the eye's axis, 'height' above the rig pivot, on the face in front of 'front', all in centimetres. |
+
+Values: `companionCm`, `companionPivot`, `companionAccentLifts`, `companionAccentPitches`, `companionAccentCurves`.
+
+## companions/tangerine.puck
+
+| Declaration | What it does |
+|---|---|
+| `tangGroupFlipper(side)` |  |
+| `tangDomeNits(mood, age, up, side)` | The nits one mood lights the dome's point to, 'up' from the skirt to the crown, by the share its cheek takes of the mood ('side' is 1 on the near cheek and 0 on the far). |
+| `tangDomeShade()` | The dome's enamel, lit from inside by the mood: up it from the skirt to the crown, a one-sided mood on one cheek, and a syllable through its lower middle. |
+| `tangKeelShade()` | The skirt, with the keel lamp set flush in its front: a dark gasket about a milk-blue diffuser, which the mood lights from its middle outward and a syllable lights along its length, a little of the lamp's own cyan in every mood's tint. |
+| `tangFlipperShade()` | A flipper: cream enamel, burnt orange past the tip of its bowl, and the mood's light in a channel round the bowl's outer lip, from its leading edge round the tip to its trailing edge. |
+| `tangerineShapes()` |  |
+| `tangChip(x, y)` | A chip in the dome's enamel at 'x', 'y' on its front, in centimetres from the rig pivot: a small ellipse projected onto the shell. |
+| `tangerineCreature()` |  |
+
+Values: `tangEnamel`, `tangSeat`, `tangSkirt`, `tangBrassDark`, `tangBrass`, `tangBrassBright`, `tangBezel`, `tangEar`, `tangEarInset`, `tangCream`, `tangEye`, `tangLid`, `tangGroupBody`, `tangGroupDome`, `tangGroupEye`, `tangGroupLid`, `tangEyeAt`, `tangEyeRadius`, `tangLidRadius`, `tangDomeAt`, `tangDomeHalf`, `tangSkirtAt`, `tangHinge`, `tangBowlAt`, `tangBowlCant`, `tangLidTravel`, `tangMoodLid`, `tangMoodElevation`, `tangMoodYaw`, `tangMoodBank`, `tangMoodPitch`, `tangMoodFlipper`, `tangMoodNear`, `tangMoodFar`, `tangAccentFlipper`, `tangMoodHover`, `tangCurves`, `tangDrivers`, `tangLightAdaptation`, `tangDomeLight`, `tangBezelLight`, `tangKeelLight`, `tangFlipperLight`, `tangDomeAnchors`, `tangDomeShown`, `tangDomeShares`, `tangBezelTurns`.
 
 ## conifer.puck
 
@@ -294,6 +420,12 @@ Values: `blockKinds`, `constructionPalette`, `digBrushes`.
 | `conversationPlay(speakers, script, radius = 1.5, height = 2, stepUpSources = [ "keyboard.w" "gamepad.dpadUp" ], stepDownSources = [ "keyboard.s" "gamepad.dpadDown" ], pickSources = [ "keyboard.space" "gamepad.buttonSouth" ], leaveSources = ["gamepad.rightShoulder"], backSources = ["gamepad.buttonEast"])` | The conversations of 'speakers', each { at }: a world point the speaker is talked to from, within 'radius' on the ground plane and 'height' up or down. |
 
 Values: `conversationLimit`.
+
+## contexts/fighting.puck
+
+| Declaration | What it does |
+|---|---|
+| `fightingControls()` |  |
 
 ## contexts/modes.puck
 
@@ -431,7 +563,7 @@ Values: `toggleSources`, `buildSeats`, `buildEditsPerTick`, `mono`.
 | `suitTorso()` |  |
 | `suitBracer(side, isRight, material)` | The gauntlet on one forearm in the suit's 'material': the bracer (a piece, off at the third step of damage), the rim at its wrist and the cut that opens its mouth, all riding the bracer. |
 | `suitBackPlates()` | The back carapace: an ivory yoke across the shoulder blades and a lower plate, one piece, in a group of its own. |
-| `suitArm(side, isRight)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. |
+| `suitArm(side, isRight, screens)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen while 'screens' holds, and the gloved hand. |
 | `suitPelvis()` |  |
 | `suitPelvisPlates(beltMaterial, claspMaterial)` | The pelvis's plates: the lavender V in front and the shell behind, and the belt with its clasp. |
 | `suitLeg(side, isRight, backArch, bootMaterial, soleMaterial)` | One leg's bones and the plates every suit wears on it: the charcoal thigh and knee, the knee guard, the greave (the shin's own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the boot on its sole. |
@@ -455,21 +587,24 @@ Values: `gauntletLathe`, `suitBootPlan`, `suitGreaveLathe`.
 | `grpThighVent(isRight)` |  |
 | `suitStyles(state)` |  |
 | `suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = [])` | Smooth soft satin-matte ceramic finish, with no plastic gloss and no edge weathering noise. |
+| `suitThrusterCoreSlot(colourway)` | A back item's thruster core in a colourway's 'lightCore', lit by render lane 2. |
+| `suitThrusterLensSlot(colourway)` | A back item's thruster lens, round its core, in a colourway's 'light', lit by render lane 2. |
+| `suitLightSlot(colourway)` | A suit's running lights in a colourway's 'light': lit at all times, in the accent slot of a suit whose parts ask for it ('lights'). |
 | `mergeSuitPaints(items)` | The paints of a list of items, joined role by role in the list's order. |
 | `suitPrimarySlot(styles, colourway, paints)` | The primary and secondary plate slots: the satin ceramic finish of the colourway's two plate colours, carrying the paints of a role. |
 | `suitSecondarySlot(styles, colourway, paints)` |  |
 | `buildSuitPalette(colourway, wearer, p)` | The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots ('wearer.palette', one surface for each of its roles) and the paints 'p' the equipment items add, by role ('mergeSuitPaints'). |
-| `suitUpperArmSwings(side, isRight)` |  |
-| `suitForearmSwings(side, isRight)` |  |
+| `suitUpperArmSwings(side, isRight, screens)` |  |
+| `suitForearmSwings(side, isRight, screens)` |  |
 | `suitThighSwings(isRight)` | The thigh sweeps along the wearer's travel: forward, back, or out and in for a sidestep. |
 | `suitShinSwings(isRight)` |  |
 | `suitBootSwings(isRight)` |  |
 | `suitPodSwings(isRight)` |  |
-| `suitDrivers(moves)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over). |
+| `suitDrivers(moves, screens)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over), and 'screens' whether the suit wears worn screens, whose raise its arms ride. |
 | `suitEffectors(footLift)` | The IK effectors. |
 | `suitHeelExhaust(side, seed)` | A heel thruster's exhaust, fired by the boot's heel lens ('heelLight-<side>', lit by lane 3) straight back along the lens's axis. |
 
-Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterGlow`, `matThrusterCyan`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitCelStyle`, `suitCelLook`, `suitLightSlot`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`, `suitExhaustRamp`.
+Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterCore`, `matThrusterLens`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitUnwornSlot`, `suitCelStyle`, `suitCelLook`, `suitCharcoalSurface`, `suitGunmetalSurface`, `suitSteelSurface`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`.
 
 ## equipment/power-suit/colourways.puck
 
@@ -477,14 +612,14 @@ Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHea
 |---|---|
 | `suitColours(colourway)` | A colourway as a creation's named colours, one a role. |
 
-Values: `suitColourRoles`, `suitColourRefs`, `lavenderIvoryColourway`, `boneTealColourway`.
+Values: `suitColourRoles`, `suitColourRefs`, `suitCyanLight`, `suitCyanCore`, `suitCyanExhaust`, `lavenderIvoryColourway`, `boneTealColourway`.
 
 ## equipment/power-suit/items/back/bell.puck
 
 | Declaration | What it does |
 |---|---|
 | `bellPaints(colourway)` | The paints the bell adds, by palette role: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark rivet in each outer plate, in the collar's frame, on the ivory. |
-| `bellShapes()` |  |
+| `bellShapes(mount = "torso")` | Emits the bell, its shell riding the shape 'mount': the suit's torso, or what a creation showing the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it). |
 
 Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 
@@ -499,7 +634,7 @@ Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 | `sweptWingsWingPaints(side, isRight, colourway)` | The paints one wing adds (a pod role): the mid-wing chevron, the bevelled hatch and stud trace and the cyan wingtip slit in the purple. |
 | `sweptWingsPaints(colourway)` |  |
 | `sweptWingsPodExhaust(side, isRight, seed)` |  |
-| `sweptWingsShapes()` |  |
+| `sweptWingsShapes(mount = "torso")` | Emits the swept wings, the pods and their hinges riding the shape 'mount': the suit's torso, or what a creation showing the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it). |
 
 Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfWidth`, `chevronNx`, `chevronNy`, `sweptWingsExhaust`.
 
@@ -508,7 +643,7 @@ Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`,
 | Declaration | What it does |
 |---|---|
 | `steppedPlatesPaints(colourway)` | The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right). |
-| `steppedPlatesShapes()` |  |
+| `steppedPlatesShapes(wornScreens)` | Emits the stepped plates over the chassis's torso and arms, whose forearms carry worn screens while 'wornScreens' holds. |
 
 Values: `steppedPlates`, `grpAbPlates`.
 
@@ -518,7 +653,7 @@ Values: `steppedPlates`, `grpAbPlates`.
 |---|---|
 | `tieredPauldronsPaints(colourway)` | The paints the tiered pauldrons add, by palette role: chest bevels and rivets, clavicle seams, the sternum bevel and the golden pauldron panel traces. |
 | `tieredPauldronsCapPaints(colourway, side, second)` | A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers. |
-| `tieredPauldronsShapes()` |  |
+| `tieredPauldronsShapes(wornScreens)` | Emits the tiered pauldrons over the chassis's torso and arms, whose forearms carry worn screens while 'wornScreens' holds. |
 
 Values: `tieredPauldrons`, `grpChestShield`.
 
@@ -575,6 +710,21 @@ Values: `sweptWingSet`, `bellSet`.
 ## equipment/slots.puck
 
 Values: `equipmentSlots`.
+
+## fighting/moves.puck
+
+| Declaration | What it does |
+|---|---|
+| `lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.25, reachFrom = [0.15, 1.25, -0.3], reachTo = [0.05, 1.25, -1.1], tell = "fightWindup")` | The light strike: a jab from the right hand, 0.3 m to 1.1 m ahead at chest height. |
+| `heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35, reach = [0.9, 1.05, -0.35], turnDegrees = 110, tell = "fightWindup")` | The heavy strike: a swing from the right side through the front to the left, a little above the waist, eased in and out, with a long windup that reads from across the arena. |
+| `evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery = 0.2)` | The evade: a quick step back, 'distance' metres over 'seconds', whose first 'invulnerable' seconds a strike passes through (fighting.puck's grading reads 'fightEvading'). |
+| `grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, reach = [0, 1.1, -0.75], throwRecovery = 0.3, tell = "fightWindup")` | The grab: a short reach that picks up the fighter it meets (fighting.puck's 'fighting-grab'), and, on the 'throw' channel the standard binds to the same button, the throw that asks fighting.puck's 'fighting-throw' to release and launch what it holds. |
+| `guardMove()` | The guard: held, the fighter guards; let go, it stops. |
+| `fightingActions(tell = "fightWindup")` | Every move, each with its default tuning. |
+| `fightingCarry(offset = [0, 0.7, -0.95], reach = 1.6)` | The carry point a fighter holds a grabbed fighter at, in its own frame, and how far it reaches to take one. |
+| `fighterForm(form, actions = fightingActions(), carry = fightingCarry())` | A player form as a fighter: its own actions, then the fighting moves, and the carry point. |
+
+Values: `fightingRegisters`, `fightingFree`.
 
 ## flashlight.puck
 
@@ -724,7 +874,7 @@ Values: `freeCameraBodies`.
 | `gameStationPlaceRing(station, place, rect, color, stroke, round, lift)` |  |
 | `gameStationPlaceText(station, place, rect, template, ink, em, lift, align = "center", block = false)` |  |
 | `gameStationPlaceLine(station, place, template, ink, em = 0.024)` |  |
-| `gameStationLineInk(index, place)` | The ink that shows a place's line only while a player sits at the place (gameStationLineInkOf), for a game whose own creation is worn only while it is shown. |
+| `gameStationLineInk(index, place)` | The cell that lights a place's line, for a game whose own creation is worn only while it is shown: the place's chair ('gameStationChairOf', 1 while held), which numbers the line's ink in 'gameStationLineInks', so a paint lettered 'with { inks: gameStationLineInks }' shows only to a player sitting there. |
 | `gameStationLineSpan(line, z)` | The skin a game's own creation carries such a line on: the line's rectangle stretched to the board's edge at 'z', one sheet with the board's skins, since a thin strip standing apart from them can be lost from the creation's bake. |
 | `gameStationSlotWell(slot)` |  |
 | `gameStationConsoleFrame(station, place, look, lift)` |  |
@@ -738,58 +888,203 @@ Values: `freeCameraBodies`.
 | `gameStationChevron(station, place, rect, pointing, ink, lift)` | A chevron on a button 'rect' of a place's frame, read from the place: ‹ where 'pointing' is 1 and › where it is -1. |
 | `gameStationChevronArm(station, place, rect, pointing, arm, ink, lift)` | One arm of a chevron: the upper where 'arm' is 1 and the lower where it is -1. |
 | `gameStationChevronSize(rect)` | A chevron's size on the button 'rect': 0.75 of the button's half depth. |
-| `gameStationChooserBoard(station, index, count, look, lift)` | The chooser's board area: the projector's ring and its glowing core, and a pip for each game in its ink (the browsed game's lit). |
+| `gameStationChooserBoard(station, index, count, look, lift)` | The chooser's board area: the projector's ring and its glowing core, and a pip for each game, lit while the station browses its game: every pip reads the browsed row, its inks dim but at its own place. |
 | `gameStationPrototype(station, index, catalog, boardPanels = [], look = gameStationLook, holo = gameStationHoloLook)` | The station's prototypes: '<id>-table', the table with its glass; '<id>-chooser', what the board area shows while the station is choosing; and for each place '<id>-console-<place>-choose' and '<id>-console-<place>-play', the console a seated player has while the station is choosing and while it shows a game. |
 | `gameStationChooser(station, index, count, look, holo)` | What the board area shows while the station is choosing, '<id>-chooser', in the station's frame: a skin over the board area carrying the projector's paints, and the beam rising from the projector's ring to the hologram. |
 | `gameStationPromptTurn(place)` |  |
 | `gameStationConsole(station, index, place, look, holo)` | A place's two consoles, '<id>-console-<place>-choose' and '<id>-console-<place>-play', each a skin over the place's band carrying its paints; while choosing, a second skin over the glass inboard of the band carries the browsed game's description, and the prompt hangs over the hologram facing the place's chair. |
 | `gameStationPrototypes()` | What every world standing stations expands once in its prototypes: the creation a chooser or a hologram wears while it shows nothing. |
 | `gameStationPlacement(station, index, catalog)` | The station's placements: the table, solid, carrying its pick grid (its member of 'gameStationCells', at its place in the list, 'index') as a board a chair at each place sits at; the chooser over its glass, worn while the station is choosing; the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is choosing ('gameStationHolo'); and each place's console, worn while a player sits there ('gameStationConsoleOf'). |
-| `gameStationState(stations, catalog, start = -1, look = gameStationLook)` | The stations' state, inside the world's 'state.world' block: what their paints, the console and their rules read, every row a cell a station or a family a member a station, each at the station's place in 'stations'. |
+| `gameStationState(stations, catalog, start = -1)` | The stations' state, inside the world's 'state.world' block: what their paints, the console and their rules read, every row a cell a station or a family a member a station, each at the station's place in 'stations'. |
 | `gameStationWord(cells, side)` | The buttons the holder of the chair on side 'side' of the board 'cells' holds past half way this tick, one bit each; none while the chair stands empty. |
 | `gameStationRules(stations, catalog)` | The stations' rules, one set for every station at the world's top level, in the order a tick runs them: whether each chair is held; each chair's buttons and pointer, whose pick button posts the press it makes; each station's touches, which post a finger's or a pen's press to the chair of the player who made it; each chair's press, which acts on what it went down and lifted on; the keys that browse; the mailboxes; and what follows the station's game and browsing. |
 | `gameStationTokenBlank(id)` | A creation that shows nothing: a millimetre box under its origin, inside the table's cap, for a placement a game needs (a board's anchor) but draws none. |
 | `gameStationCommands(stations, catalog)` | 'station.game <station> <game>' plays a game on a station, as PLAY does, and 'station.games <station>' goes back to choosing, as GAMES does: the station is its place in the world's list, 0 for the first, as every station command names it. |
 
-Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationReach`, `gameStationBand`, `gameStationInner`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationColumns`, `gameStationRows`, `gameStationCell`, `displayReading`, `displayReadingFar`, `gameStationPlaces`, `gameStationDuel`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationLineRect`, `gameStationNearLine`, `gameStationFarLine`, `gameStationConsoleRect`, `gameStationBracket`, `gameStationRule`, `gameStationConsoleHeader`, `gameStationConsoleMain`, `gameStationDescriptionRect`, `gameStationChevronReach`, `gameStationChevronStroke`, `gameStationSkin`, `gameStationSkinLift`, `gameStationConsoleLift`, `gameStationPromptOut`, `gameStationPromptLift`, `gameStationPromptHalf`, `gameStationPromptDepth`, `gameStationEyeOut`, `gameStationEyeHeight`, `gameStationPromptLean`.
+Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationReach`, `gameStationBand`, `gameStationInner`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationColumns`, `gameStationRows`, `gameStationCell`, `displayReading`, `displayReadingFar`, `gameStationPlaces`, `gameStationDuel`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationLineRect`, `gameStationLineInks`, `gameStationNearLine`, `gameStationFarLine`, `gameStationConsoleRect`, `gameStationBracket`, `gameStationRule`, `gameStationConsoleHeader`, `gameStationConsoleMain`, `gameStationDescriptionRect`, `gameStationChevronReach`, `gameStationChevronStroke`, `gameStationSkin`, `gameStationSkinLift`, `gameStationConsoleLift`, `gameStationPromptOut`, `gameStationPromptLift`, `gameStationPromptHalf`, `gameStationPromptDepth`, `gameStationEyeOut`, `gameStationEyeHeight`, `gameStationPromptLean`.
+
+## games/backgammon/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `backgammonStack(place, n)` | Where each checker stands, for a presentation that shows them one by one: a checker's spot is its place times 16 plus its slot in the stack there, its place a point (0 to 23), White's bar (24) or borne-off tray (25), or Black's (26, 27). |
+| `backgammonState(count, computers = 0, pace = 30, stepPace = 10, playing = 1)` | Backgammon's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field, its score and its board; each table's dice, a draw site of its own; the computer's sides at each table ('computers', 1 White, 2 Black, 3 both) and the ticks it waits before it rolls and between its steps ('pace', 'stepPace'); the threats the computer weighs; and the lookups every table shares. |
+| `backgammonSign(side)` | A side's sign on the board, its checkers on a point by the point's signed count, and the other side's. |
+| `backgammonMine(side, v)` |  |
+| `backgammonTheirs(side, v)` |  |
+| `backgammonPointAt(side, d)` | The point side 'side' numbers 'd' (1 to 24): d - 1 for White and 24 - d for Black, one line in both; and back, the distance of point 'i' for side 'side'. |
+| `backgammonDistance(side, i)` |  |
+| `backgammonAt(side, d)` | At the table under '$member': the signed count of the point side 'side' numbers 'd', its own checkers there and the other side's, and whether it may land there (on the board, and not held by two or more of the other side's). |
+| `backgammonOwn(side, d)` |  |
+| `backgammonFoe(side, d)` |  |
+| `backgammonOpen(side, d)` |  |
+| `backgammonBarOf(side)` |  |
+| `backgammonOffOf(side)` |  |
+| `backgammonPlaying()` | Whether the table under '$member' is in play. |
+| `backgammonLeft(which)` | The die the side to move has left: the survey's figures by die ('which' 1 or 2). |
+| `backgammonDieOf(which)` |  |
+| `backgammonHere(side, p)` | A step is judged from the survey's figures and the two cells it touches, read once by the rule judging it: 'here', side 'side''s own checkers at the distance 'p' it leaves (25 its bar), and 'there', the signed count of the point it lands on by die 'x' (0 when it bears off). |
+| `backgammonThere(side, p, x)` |  |
+| `backgammonLegal(side, p, x, here, there)` | Whether the step may be taken, the dice and the use-both rule aside: from its bar while it has a checker there, else from a point it holds, onto a point it may land on, or off the board once every checker is home, by the exact die or a higher one from its farthest point. |
+| `backgammonKeeps(side, p, x, y, here, there, sources)` | Whether die 'y' can still be played after the step, read from the survey's figures and the points the step changes rather than from the whole board again: the points a checker could move from by 'y' ('sources', the survey's count for 'y') lose the one the step empties and gain the one it first takes, and bearing off opens once the step brings the last checker home. |
+| `backgammonKeptHigh(p, x, here)` | The side's farthest checker's distance after the step. |
+| `backgammonJudgeWith(side, p, x, here, there)` | Why the step is refused at the table under '$member', or none: the door's, the computer's and a presentation's one judgement, with the survey current. |
+| `backgammonJudge(side, p, x)` | The same judgement for a rule that reads the step's two cells only here. |
+| `backgammonFirstOfTwo()` | Whether the side to move is about to take the first step of a roll of two different dice, the one step the use-both and the higher-die rules judge. |
+| `backgammonOther(x)` |  |
+| `backgammonHigherPlayable()` |  |
+| `backgammonCanPlay()` | Whether the side to move can still play one of the dice it has left. |
+| `backgammonGame(count)` | The game's rules, once in the world for 'count' tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `backgammonBitOf(code)` | A point's bit in a turn's trail ('from' or 'onto': 0 to 23, 24 the bar, 25 off). |
+| `backgammonExposure(side, d)` | How exposed a lone checker of side 'side' would stand at distance 'd' at the table under '$member': the other side's checkers that could hit it, each a direct shot (one to six points behind it, its bar counting as at distance 0) worth three and an indirect one (seven to twelve behind) worth one. |
+| `backgammonWorth(side, p, x, here, there)` | What side 'side''s step from distance 'p' by die 'x' is worth to the computer, from what it changes on the two cells it touches ('here' and 'there', as the judgement reads them): a hit (worth the pips it costs the other side), a point made or a checker borne off, a lone checker left behind or landed where it can be hit (by how exposed it stands), a lone checker brought to safety, and how far back the checker started, so the rearmost goes first on a tie. |
+| `backgammonWouldDouble(side)` | Whether side 'side''s computer would double: in a race once it leads by 8 percent of its own pip count, and with contact once it leads by 20 percent and has no checker on its bar. |
+| `backgammonWouldTake(side)` | Whether side 'side''s computer takes a double: in a race unless the side doubling leads by more than 12 percent of its pip count, and with contact unless it leads by more than 25 percent. |
+| `backgammonPips(side)` |  |
+| `backgammonComputer()` | The computer's play at the sides 'backgammonComputers' names (1 White, 2 Black, 3 both), expanded at the world's top level after the game's rules. |
+
+Values: `backgammonBar`, `backgammonOff`, `backgammonStart`, `backgammonActions`, `backgammonStartSpots`, `backgammonRefusals`, `backgammonFields`.
+
+## games/backgammon/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `backgammonStationColumnX(column)` |  |
+| `backgammonStationColumn(i)` | The column of point i: White's home board (0 to 5) at the near player's right and its outer board (6 to 11) at the left, Black's outer board (12 to 17) at the far left and its home board (18 to 23) at the far right. |
+| `backgammonStationNearHalf(i)` |  |
+| `backgammonStationHome(station)` | A body's home: the station's middle just under its glass, turned with it, the frame the shared spots are laid in (a pose reads them in the posed body's own placement's frame); and a point of the glass in that frame, 'y' over it. |
+| `backgammonStationLocal(x, y, z)` |  |
+| `backgammonStationLayer(slot)` | How far from the middle slot 'slot' of a stack stands when its first lies 'start' from it, and how high: six on the glass, five on them half a slot further in, and the last four on those. |
+| `backgammonStationOut(start, slot)` |  |
+| `backgammonStationOutward(start, slot)` |  |
+| `backgammonStationSpotAt(place, slot)` | Spot 'place * 16 + slot' in a body's home frame (rules.puck's spots): a point's stack from its edge inward, each bar's from the middle outward (White's toward the near edge), and each tray's checkers on edge from its board edge inward. |
+| `backgammonStationRingInks(look)` | An outline's ink by its code. |
+| `backgammonStationTriangle(i, color, stroke = 0)` | A point's triangle on the glass, from its edge toward the middle, filled or (with a stroke) outlined. |
+| `backgammonStationQuarterRect(points)` |  |
+| `backgammonStationQuarterPaints(index, points, look)` | A quarter's paints on station 'index''s board: each point's triangle in its ink, then its outline. |
+| `backgammonStationColumnRect(column, z0, z1)` | A column's rectangle, and its half nearer or farther. |
+| `backgammonStationBarPaints(index, look)` | The bar's paints: its strip, and each side's half outlined in the ink of its bar (24 White's, 26 Black's). |
+| `backgammonStationTrayPaints(index, look)` | The trays' paints: each side's tray, outlined in its ink (25 White's, 27 Black's), and its pip count beside it. |
+| `backgammonStationScore(index)` | Station 'index''s score line: each side's points and the cube's stake. |
+| `backgammonStationPrototype(station, index, look = backgammonStationLook)` | Station 'index''s board, '<id>-backgammon', in the station's own frame: its frame, a panel a quarter, the bar, the trays and a score strip on each player's side, all a millimetre over the glass. |
+| `backgammonStationCheckerPrototype(side)` | A side's checker, 'backgammonStationChecker<side>': a turned disc with a rim and an inlay in its chair's colour. |
+| `backgammonStationPips(n)` | The pips of a die's face showing 'n', [across, up] on the face from -1 to 1. |
+| `backgammonStationSides(top)` | The four faces round a die's sides when 'top' shows, in order: each but 'top' and the face opposite it. |
+| `backgammonStationDiePrototype(value)` | A die showing 'value', 'backgammonStationDie<value>': an ivory cube with dark pips on its top and its four sides, opposite faces summing to seven. |
+| `backgammonStationCubePrototype(face)` | The doubling cube showing 'face', 'backgammonStationCube<face>': a dark cube with its stake lettered on top. |
+| `backgammonStationPrototypes()` | What every world standing backgammon expands once in its prototypes: each side's checker, each face's die and cube, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `backgammonStationEmblem()` | The hologram the station's chooser turns for backgammon ('backgammonEmblem', game-station.puck's): a board's two rows of points as bars toward the middle, a checker on two of them and a die between, lying back as a flat emblem does. |
+| `backgammonStationSet()` | The bodies' looks and kit, once a world at its top level: each checker, die and cube at full size, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `backgammonStationBodies(station)` | Station 'station''s 48 bodies: its 30 checkers ('<id>-backgammon-checker<c>', the rules' checker c), each die's six faces ('<id>-backgammon-die<d>-<v>') and the cube's six ('<id>-backgammon-cube<face>'), all placed at the station's middle just under its glass. |
+| `backgammonStationBodyNumbers(station)` | A body's number among its station's: 0 to 29 the checkers, 30 to 41 the dice's faces (die d's face v at 30 + 6d + v - 1) and 42 to 47 the cube's faces. |
+| `backgammonStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (backgammon's place in the station's catalog); and its bodies, a holodeck pool keyed by its place in the list. |
+| `backgammonStationSpots()` | The spots every station's bodies are posed on, once inside the world's 'state' block: one graph in a body's home frame (rules.puck's spots, then the dice's and the cube's), shared by every station since a pose reads it in the posed body's own placement's frame. |
+| `backgammonStationState(stations)` | What the world holds for the stations' backgammon, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by station); the points each station lights for a selected checker (the landing by each die and the selection it was read for); each station's status line's last code; each point's outline code, which numbers the outline's ink in 'backgammonStationRingInks'; each body's number, keyed by its placement; the pool's rows; and the status lines. |
+| `backgammonStationColumnAt(x)` | The board column a point of the glass 'x' across from the middle lies in, for a point on the board. |
+| `backgammonStationAimed(x, z)` | The place a point of the glass 'x' across and 'z' away from the board's middle lies on, in the rules' codes: a point (0 to 23), the bar (24), the trays (25), the cube in the bar's middle (30), or -1 off the board. |
+| `backgammonStationRingOf(code, side)` | A code of side 'side''s (0 to 23 a point, 24 its bar, 25 its tray) as an outline's place (24 and 25 White's bar and tray, 26 and 27 Black's). |
+| `backgammonStationStep(at, way)` | The point after 'at' a cursor steps to, going 'way' (1 or -1) along the board: round the points, then the bar and the trays. |
+| `backgammonStationAsk(side, action, from = -1, die = 0)` | A request through a station's mailbox: side 'side' acts ('action'), stepping from 'from' by die 'die'. |
+| `backgammonStationRules(game, count)` | The stations' backgammon, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the hints, the outlines, the holodeck, which stands each checker in its spot and each die and the cube on their faces, and the status line. |
+| `backgammonCommands(stations)` | The console's commands over every station: 'backgammon.roll', 'backgammon.move', 'backgammon.double', 'backgammon.take', 'backgammon.drop' and 'backgammon.new'. |
+
+Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStationTrayColumn`, `backgammonStationSkin`, `backgammonStationLift`, `backgammonStationTop`, `backgammonStationEdge`, `backgammonStationRim`, `backgammonStationRadius`, `backgammonStationThick`, `backgammonStationTrayStep`, `backgammonStationDie`, `backgammonStationCube`, `backgammonStationDiceCell`, `backgammonStationCubeCell`, `backgammonStationExtras`, `backgammonStationSeats`, `backgammonStationLook`, `backgammonStationCheckerLooks`, `backgammonStationRings`, `backgammonStationLineTexts`, `backgammonStationQuarters`, `backgammonStationCubeFaces`, `backgammonHoloRows`.
+
+## games/cards/card-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `cardStationPool(station, faces = cardFaces, name = "card")` | One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands: card k wears the face 'faces[k]' names (the deck's 52 by default; a game over two decks passes its own) and is the body '<station>-<name><k>'. |
+| `cardStationHome(station)` | Where every card body of a station is placed: at the station's centre, just under its glass, turned with it. |
+| `cardStationLocal(x, z)` | A point of the glass in a card body's home frame: 'x' across and 'z' away on the glass. |
+| `cardStationMark(index, code, since = holodeckSince)` | The mark a game's pose of the card under '$each' at station 'index' leaves in 'holodeckAt': the game's own code (under 65536) with the catalog row the station shows folded in, which a catalog of at most 16 games keeps apart. |
+| `cardStationDeck()` | The deck, once a world: its faces, its back and the two outlines as prototypes and looks, and the kit every card body wears. |
+| `cardStationOutline(name, color)` | A card's outline, four flat bars round a card lying on the glass. |
+| `cardStationCards(station, index)` | One station's cards, a holodeck pool keyed by the station's place in the list, 'index'. |
+| `cardRackSpread(n)` | The places a hand of 'n' cards stands at: 'cardRackSpread(n)' places apart, so a hand of up to 13 stands four places apart and one of 52 at every place, centred on the rack's 52; card 'p' of the hand (0 at the seat's left) stands at 'cardRackPlace(p, n)'. |
+| `cardRackStart(n)` |  |
+| `cardRackPlace(p, n)` | Rules read the layout from two tables indexed by the hand's count ('cardRackStartFor', 'cardRackSpreadFor', in cardStationState), one lookup each. |
+| `cardRackKey(p, n)` | The slot card 'p' of a hand of 'n' lies at: its own layer, at its place. |
+| `cardRackOrigin(rack, out = cardRackOut)` | A rack's first place in the station's frame, for a rack whose middle lies 'out' from the glass's middle toward seat s: its middle less half its length along the rack's own +X, which runs from the seat's left; the raised rack's lies over it and toward the seat. |
+| `cardRackLiftOrigin(rack, out = cardRackOut)` |  |
+| `cardRackAlong(side, x, z)` | Where a pick cell lies for the player at a place: 'along' its places from the left end of a rack, and how far toward the place from the glass's middle. |
+| `cardRackToward(side, x, z)` |  |
+| `cardRackDeal(station, id, rack, origin, row, faces)` | One rack of a station: a deal of the slots in 'row', each card the face 'faces' names at its slot (cardFaceVariants), or a back for a reader 'faces' withholds from; 'origin' its first place in the station's frame. |
+| `cardStationState(stations)` | The deck's and the racks' state, once a world inside its 'state.world' block: the cards (cardDeckState) every card game's piles hold, each station's member of the family keying its card bodies by placement with their card numbers, the holodeck pool rows (a pool a station keyed by its place in the list); the racks' slots (their piles' domain), the layout's tables by a hand's count, and each station's card places in a hand (the family a rack is laid by, card 'p' keyed 'p'). |
+| `cardStationRules(games)` | The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one of 'games' (rows of its catalog), one write a station, and are released while it shows anything else. |
+| `cardRackState(game, rack, count, seats, hidden = true, lifted = false)` | A card game's names ('game'): 'rows', the prefix of its rows ('crazyEights'), and 'rules', the prefix of its rules and bodies ('crazy-eights'). |
+| `cardRackPlacements(game, rack, station, index, seats, out = cardRackOut, lifted = false)` | Rack 'rack' of every seat at station 'index', and its raised rack when 'lifted', inside a 'placements' block, for racks whose middles lie 'out' from the glass's middle. |
+| `cardRackCount(game, rack, m, s)` | Seat s's count in rack 'rack' at station m, and whether its card place 'p' is raised, so the rack leaves it out. |
+| `cardRackRaised(game, rack, m, s, p)` |  |
+| `cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, facing = (m, s) => 1, lifted = false)` | The rules of rack 'rack', one set for every station after the game's own (and after the rules that write its raised places), each sweeping the stations or a family a member a station ('$member' the station's place):  - every seat's count, mirrored from 'shown(s)' (a pile of the cards the table shows, which every reader counts) once a station for the racks' bindings to read; - card 'p' of the hand lying at its slot (cardRackKey) while 'laid(m, s, p)' and not raised, one binding a card's place, which reads only what every reader sees, and moves the card from the slot it last laid it at; - for a rack with a raised card ('lifted'), the raised card at its slot in the raised rack; - each card's face at its slot while 'facing(m, s)', from 'faces(s)' (a pile holding the same cards in the order they stand, read by the seat's player alone for a hidden rack); - and no face at a slot that holds no card, so a card that left the hand unseen (gathered back into the stock) is never read at its slot by whoever holds the hand next. |
+| `cardStationTable(game, row, limit = null, count = 0)` | ---- A seated card game at a station ----------------------------------------------------------------------------- The table follows the station: game 'game' plays at a station while it shows catalog row 'row', and pauses, its cards kept, while it shows another; its first deal starts by itself. |
+| `cardStationChairs(game, seats, computers = true)` | Each chair's holder plays the seat at its side: the seat's audience names the holder's principal, or no one, so the hand is read by whoever sits there; the rule rests until someone sits down or stands up. |
+| `cardStationHandsState(game, count, seats, fields = [], lifted = true)` | What each seated place does at 'count' stations, one row a station keyed by the place's name and the field ('<game>PlacesOf'): the card of its seat's hand its cursor stands on ('<place>Cursor'), the place in the middle of the glass it stands on instead ('<place>Middle', 0 for none, from 1 the game's own places), and the pick cell its pointer last followed ('<place>Pointer'), with the game's own fields ('fields', each '{ name, value }', keyed '<place><name>'); and the hand rack's state with its raised card (cardRackState, rack cardHandRack), which a game whose cursor never stands on its cards leaves out ('lifted' false). |
+| `cardStationPlace(game, m, place, field)` | A seated place's field ('Cursor', 'Middle', 'Pointer' or the game's own) at station m. |
+| `cardStationHandsPlacements(game, station, index, seats, lifted = true)` | Each seat's hand rack and its raised rack at station 'index', inside a 'placements' block. |
+| `cardStationHands(game, seats, racked = (m, s) => 1, lifting = (m, s) => 1, lifted = true)` | The hands at a station, after the game's own rules: each seat's hand ('<game>Hand<s>Of', its private cards '<game>Held<s>Of') standing in its rack while 'racked(m, s)' (the hand is in play), but for the card the seat's cursor raises: the card at the cursor's place in its seat's hand, while the place's chair is held, 'lifting(m, s)' (the seat may act on its hand) and the cursor stands on the hand; -1 for none. |
+| `cardStationPlay(game, seats, between, middles = (m, s) => 0, steering = (m, s) => 0, picked = null, chose = null, pointed = null)` | Playing at the glass, one set of rules for every station after the game's own: each seated place moves its cursor along its seat's hand and to the game's places in the middle of the glass, and picks. |
+| `cardStationNewMatch(game)` | The station menu's NEW GAME starts a new match of the game its station shows. |
+| `cardStationStatusState(game, count, lines, limited = false)` | ---- The status line and the score lines ---------------------------------------------------------------------------- The status line's state for 'count' stations: the code a station's line shows while it shows the game (-1 otherwise), the code it last wrote, and the lines, one a code. |
+| `cardStationStatus(game, code)` | The status line: 'code(t)' while the station shows the game, and the line written once each time the code changes. |
+| `cardStationScorePaints(game, station, index, line)` | The score lines on station 'index''s glass, one along each place's edge between its rack and the glass's edge, read from that place: 'line' is the template every place shows, lit while the station shows the game and a player sits at the place. |
+| `cardStationScoreLine(seats, score)` | A line naming every seat's score, 'score(s)' the template of seat s's. |
+| `cardStationScoreState(game, count)` | Whether each place's score line is lit at 'count' stations, each off until it is lit; the cell numbers the line's ink in 'gameStationLineInks'. |
+| `cardStationScoreLines(game)` | Each place's score line is lit while the station shows the game and a player sits there. |
+
+Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardStationLayer`, `cardStationSurface`, `cardStationFaceUp`, `cardStationFaceDown`, `cardStationSeatNames`, `cardStationSuitNames`, `cardRackOut`, `cardRacks`, `cardRackScale`, `cardRackHalfTall`, `cardRackHalfWide`, `cardRackRise`, `cardRackLayer`, `cardRackPlaces`, `cardRackStep`, `cardRackHalf`, `cardRackLiftRise`, `cardRackLiftToward`, `cardRackKeys`, `cardRackReach`, `cardHandRack`.
+
+## games/cards/crazy-eights-phone.puck
+
+| Declaration | What it does |
+|---|---|
+| `crazyEightsPhoneCard(id, width)` | A card 'width' across at the deck's proportion, face up where the reader may read its card and a back otherwise: a back under the face (the surface list 'faces' by the card's key), so a card the reader is shown only as a back draws the back. |
+| `crazyEightsPhoneText(id, template, em, ink)` | A line of text at 'em' in 'ink'. |
+| `crazyEightsPhoneButton(id, seat, key, value, label, ink, look)` | A button that fills its row's share, writing 'key' with 'value' into the seat's inbox, lettered 'label'. |
+| `crazyEightsPhoneSpring(id)` | A room-filling spring: equal springs above and below the play area centre it in what the rest leaves. |
+| `crazyEightsPhone(seat = 1, look = gameStationLook)` | The phone surface for the seat 'seat' (1 SOUTH to 4 EAST) at table 0, in 'look' (the station's). |
+
+Values: `crazyEightsPhoneWidth`, `crazyEightsPhoneBack`, `crazyEightsPhoneSeatNames`, `crazyEightsPhoneSuitNames`.
 
 ## games/cards/crazy-eights-station.puck
 
 | Declaration | What it does |
 |---|---|
-| `eightsSpread(n)` | The places a hand of 'n' cards stands at: 'eightsSpread(n)' places apart, so a hand of up to 13 stands four places apart and one of 52 at every place, centred on the rack's 52; card 'p' of the hand (0 at the seat's left) stands at 'eightsPlace(p, n)'. |
-| `eightsStart(n)` |  |
-| `eightsPlace(p, n)` | Rules read the layout from two tables indexed by the hand's count ('eightsStartFor', 'eightsSpreadFor', in crazyEightsStationState), one lookup each. |
-| `eightsKey(p, n)` | The slot card 'p' of a hand of 'n' lies at: its own layer, at its place. |
-| `eightsRackOrigin(rack)` | A rack's first place in the station's frame: its middle less half its length along the rack's own +X, which runs from the seat's left; the raised rack's lies over it and toward the seat. |
-| `eightsLiftOrigin(rack)` |  |
-| `eightsMarkers(station)` |  |
-| `eightsRackDeal(station, id, rack, origin, row, faces)` | One rack of a station: a deal of the slots in 'row', each card the face 'faces' names at its slot (cardFaceVariants), or a back for a reader 'faces' withholds from; 'origin' its first place in the station's frame. |
+| `crazyEightsMarkers(station)` |  |
+| `crazyEightsOnStock(x, z)` | Whether a cell's point lies on the stock. |
 | `crazyEightsStationEmblem()` | The hologram the station's chooser turns for Crazy Eights ('crazyEightsEmblem', game-station.puck's): a hand of three cards fanned from a point under them, the middle one in front carrying an amber 8. |
-| `crazyEightsStationSet(stations)` | What the world holds for every station, at its top level where its body order wants the markers: the emblem its chooser turns, each station's racks (a hidden one and a shown one a seat, and a raised one for each chair's seat) and its markers' pool. |
+| `crazyEightsStationSet(stations)` | What the world holds for every station, at its top level where its body order wants the markers: the emblem its chooser turns, each station's racks (each seat's hand rack, raised rack and shown rack) and its markers' pool. |
 | `crazyEightsSlotsGraph()` | Every slot a body lies at in the middle of a station's glass, in the frame of the placement that put it down (a card's or a marker's, at cardStationHome), inside the world's 'state' block. |
-| `crazyEightsStationState(stations, look = gameStationLook)` | The stations' state, inside the world's 'state.world' block beside the station's deck's and the card deck's: the game at one table a station, none playing until its station shows it, the computer at WEST and EAST; the racks' slots (their piles' domain) and each station's card places in a hand (the family the racks are laid by, card 'p' keyed 'p'); each seat's racks, faces and the slot each card was last laid at, in the hidden rack, the shown one, and (read by the hand's holder alone) the faces; each chair's cursor (a place in its seat's hand), whether it stands on the stock, the pointer cell it last followed and the suit it offers while its seat names one, and the slot its raised card was last laid at; the status line's code and the code it last showed; the score lines' ink; and the markers' pool. |
-| `crazyEightsStationPaints(station, index)` | The score lines on station 'index''s glass, one along each chair's edge between its rack and the glass's edge, read from that chair, lit while the station shows Crazy Eights. |
-| `eightsScoreLine(index)` |  |
-| `crazyEightsStationCommands(stations)` | The console's commands over every station's game: a seat's play, suit, draw and pass, the next hand and a new match. |
+| `crazyEightsStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the station's deck's and the card deck's: the game at one table a station, none playing until its station shows it; each seat's racks and each place's cursor, with the suit each place offers while its seat names one and whether it is offering (cardStationHandsState); the shown racks; the status lines and the score lines' inks; and the markers' pool. |
+| `crazyEightsStationPaints(station, index)` | The score lines on station 'index''s glass, one along each place's edge, each seat's match score. |
+| `crazyEightsCommands(stations)` | The console's commands over every station's game: a seat's play, suit, draw and pass, the next hand and a new match. |
+| `crazyEightsBetween(m)` | Whether station m's table stands between hands, where a pick deals the next. |
+| `crazyEightsShown(m, s)` | Whether seat s's hand at station m has been counted and shown, so it stands in the shown rack. |
+| `crazyEightsPickCard(m, s, place, card)` | A pick on a card of the hand plays it, on the seat's turn. |
+| `crazyEightsPickStock(m, s, place, k)` | A pick on the stock, on the seat's turn: a draw, or a pass once there is nothing left to draw or the turn's draws are used up. |
+| `crazyEightsPointStock(m, s, place, x, z)` | The pointer over the stock puts the cursor there. |
 | `crazyEightsStationRules(game)` | The stations' own Crazy Eights rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
+| `crazyEightsStatusCode(t)` | The status line's code at station t: dealing, the seat to play and the suit to follow, a seat naming a suit (the one its place offers), the discard pile being shuffled, the hands shown, the hand's winner, or the match's. |
 
-Values: `eightsSeatNames`, `eightsSuitNames`, `eightsChairs`, `eightsRackOut`, `eightsRacks`, `eightsRackScale`, `eightsRackHalfTall`, `eightsRackRise`, `eightsLayer`, `eightsPlaces`, `eightsPlaceStep`, `eightsRackHalf`, `eightsLiftRise`, `eightsLiftToward`, `eightsKeys`, `eightsReach`, `eightsDiscardAt`, `eightsStockAt`, `eightsStockSlot`, `eightsMarkSlot`, `eightsAwaySlot`, `eightsLineTexts`, `eightsHoloRows`.
+Values: `crazyEightsShownRack`, `crazyEightsDiscardAt`, `crazyEightsStockAt`, `crazyEightsStockSlot`, `crazyEightsMarkSlot`, `crazyEightsAwaySlot`, `crazyEightsLineTexts`, `crazyEightsMarkerRows`.
 
 ## games/cards/crazy-eights.puck
 
 | Declaration | What it does |
 |---|---|
 | `crazyEightsValueOf(rank)` | What a card counts in a hand left at a hand's end: an eight 50, a king, queen or jack 10, an ace 1, the rest their face value. |
-| `ceSeatToken(seats, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'seats', or no one past its end. |
 | `crazyEightsMayPlay(s, card, t)` | Whether seat s may play 'card' at table t now: its turn, a card it holds, and an eight or a card of the suit or rank to match. |
 | `crazyEightsSpent(t)` | Whether table t has nothing left to draw: the stock spent, and the discard pile down to its top card. |
-| `crazyEightsState(count, players = 4, seats = [], computers = [], handSize = 0, drawLimit = 0, target = 100, pace = 30, auto = 0, playing = 1)` | Crazy Eights' state for 'count' tables of 'players' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each seat's player, rows, piles and inbox; and each table's deck. |
-| `crazyEightsGame(players = 4)` | The game's rules for tables of 'players' seats, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `crazyEightsState(count, seats = 4, players = [], computers = [], handSize = 0, drawLimit = 0, target = 100, pace = 30, auto = 0, playing = 1)` | Crazy Eights' state for 'count' tables of 'seats' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the card tables' rows with the game's own, each card's count and the discard pile. |
+| `crazyEightsDealReset(t, seats)` | What a new deal resets: no stock being made again and no suit being named. |
+| `crazyEightsShuffleReset(t, seats)` | What a shuffle resets for the hand it opens: the deal passes to the left, nothing to match, nothing drawn or passed, no winner, nothing counted, no stock remade, and every seat's count and shown hand back to nothing. |
+| `crazyEightsGame(seats = 4)` | The game's rules for tables of 'seats' seats, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
 | `crazyEightsComputerActs(s, t)` | Whether the computer is to act for seat s at table t: its turn in play, once the table's pace has passed, with no request of the seat's waiting and the stock not being made again. |
-| `crazyEightsComputer(players = 4)` | The computer's play at the seats 'crazyEightsComputer<s>' names, for tables of 'players' seats, expanded at the world's top level after the game's rules. |
+| `crazyEightsWorth(s, card, t)` | How much the computer wants to play 'card': the costliest card that is not an eight, and an eight only when nothing else plays. |
+| `crazyEightsComputerAsk(s, t)` | The computer's request: the suit it holds most of for an eight it has to name, else the card it chose with that suit, else a draw while the stock and the turn's draws allow, else a pass. |
+| `crazyEightsComputer(seats = 4)` | The computer's play at the seats 'crazyEightsComputer<s>' names, for tables of 'seats' seats, expanded at the world's top level after the game's rules: the card tables' computer (cardSeatComputer), which plays the card crazyEightsWorth weighs highest, keeps its eights for when nothing else plays, naming the suit it holds most of (as it does for an eight a player left unnamed when the computer took the seat over), draws when nothing plays and passes when it cannot draw. |
 
-Values: `ceFields`, `ceSeatFields`, `ceEight`.
+Values: `crazyEightsNames`, `crazyEightsFields`, `crazyEightsSeatFields`, `crazyEightsEight`.
 
 ## games/cards/deck.puck
 
@@ -797,7 +1092,7 @@ Values: `ceFields`, `ceSeatFields`, `ceEight`.
 |---|---|
 | `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
 | `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), each card's rank and suit keyed by the card, and one filter a suit ('cardOfSuit0' to 'cardOfSuit3', 1 at that suit's cards), so a game counts a pile's cards of one suit as 'count(hand, where: cardOfSuit1)'. |
-| `cardTableDecks(name, count)` | One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as 'cardDeck''s. |
+| `cardTableDecks(name, count)` | One physical deck a table: a family whose member t holds table t's 52 cards under 'cardDeck''s own keys. |
 | `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
 
 ## games/cards/faces.puck
@@ -840,92 +1135,256 @@ Values: `ceFields`, `ceSeatFields`, `ceEight`.
 | `makeBack(id, pal, backMat)` |  |
 | `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
 
-Values: `cardFaceSuits`, `cardFaceRanks`, `cardFaces`, `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
+Values: `cardFaceSuits`, `cardFaceRanks`, `cardFaces`, `cardFaceSuitNames`, `cardFaceRankNames`, `cardNames`, `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
+
+## games/cards/freecell-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `freecellStationEmblem()` | The hologram the station's chooser turns for FreeCell ('freecellEmblem', game-station.puck's): its four free cells in a row over a card showing a pip. |
+| `freecellStationSet(stations)` | What the world holds for every station, at its top level where its body order wants the markers: the emblem its chooser turns, each station's outlines and its markers' pool. |
+| `freecellSlotsGraph()` | Every slot a card can lie in at a station, inside the world's 'state' block. |
+| `freecellStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the card stations': the game at one table a station, none playing until its station shows it, and the glass's rows. |
+| `freecellStationRules(row)` | The stations' own FreeCell rules, one set for every station at the world's top level after the game's. |
+| `freecellCommands(stations)` | The console's commands over every station's game: a deal and a move. |
+
+Values: `freecellLayout`.
 
 ## games/cards/freecell.puck
 
 | Declaration | What it does |
 |---|---|
-| `fcZonesOf(keep)` |  |
-| `freecellIdle()` | Whether table '$each' is playing, holds a request its door has not answered, and stands between deals and moves: the gate every request's first rule opens on. |
-| `freecellAsked(kind)` | Whether table '$each' is idle, its game is on, and its request asks for the action 'kind' (1 deal, 2 move). |
-| `freecellState(count, playing = 1)` | FreeCell's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's deck and sixteen piles as pile families. |
-| `freecellGame()` | The game's rules, once in the world whatever the number of tables. |
+| `freecellZonesOf(keep)` |  |
+| `freecellBetween(t)` | Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won. |
+| `freecellMoving()` | Whether table '$each' is playing a deal and its seat's inbox holds a move: a card, the pile it leaves and the pile it goes to. |
+| `freecellState(count, players = [], playing = 1)` | FreeCell's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the card tables' rows for one seat with the game's own, and each table's sixteen piles as pile families over the shared 'cardDeck'. |
+| `freecellDealReset(t, seats)` | What a new deal resets: the moves made. |
+| `freecellGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
 
-Values: `fcPowers`, `fcZones`, `fcFields`.
+Values: `freecellNames`, `freecellPlaying`, `freecellWon`, `freecellPowers`, `freecellZones`, `freecellFields`.
+
+## games/cards/hearts-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `heartsRightOf(rack)` | Seat s's right-hand side on the glass: the way toward its seat turned a quarter toward its right. |
+| `heartsWinnersLine(winners)` |  |
+| `heartsStationEmblem()` | The hologram the station's chooser turns for Hearts ('heartsEmblem', game-station.puck's): two cards fanned behind a heart, two rings over a pip turned to its point. |
+| `heartsStationSet(stations)` | What the world holds for every station: the emblem its chooser turns and each station's racks (each seat's hand rack and pass rack, each with its raised rack). |
+| `heartsSlotsGraph()` | Every slot a card body lies at in the middle of a station's glass, in the frame of the placement that put it down (cardStationHome), inside the world's 'state' block: the trick's card from each seat, each seat's stack of tricks taken, and inside the cap. |
+| `heartsStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the station's deck's and the card deck's: the game at one table a station, none playing until its station shows it; each seat's racks and each place's cursor (cardStationHandsState), the pass racks and their raised racks; the status lines and the score lines' inks. |
+| `heartsStationPaints(station, index)` | The score lines on station 'index''s glass, one along each place's edge: each seat's match score, with this hand's points beside it. |
+| `heartsCommands(stations)` | The console's commands over every station's game: a seat's pick to pass and its play, the next hand and a new match. |
+| `heartsBetween(m)` | Whether station m's table stands between hands, where a pick deals the next. |
+| `heartsMiddles(m, s)` | The places in the middle of the glass seat s's cursor can stand on: the cards it has picked to pass, while passing. |
+| `heartsPickCard(m, s, place, card)` | A pick on a card of the hand: passes it while passing, plays it on the seat's turn while playing. |
+| `heartsPointPass(m, s, place, x, z)` | The pointer over the seat's pass rack puts the cursor on the picked card under it. |
+| `heartsOnPass(m, s, x, z)` | Whether a cell's point lies on seat s's pass rack while it holds a card, and the picked card under it (from 1). |
+| `heartsPassPointed(m, s, x, z)` |  |
+| `heartsStationRules(game)` | The stations' own Hearts rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
+| `heartsStatusCode(t)` | The status line's code at station t: dealing; the pass, while any seat has picks to make; the seat to lead an empty trick, or to play and the suit led; the seat taking a full trick; the hand over, or its moon; the match's winners. |
+
+Values: `heartsPassRack`, `heartsPassOut`, `heartsTrickOut`, `heartsWonOut`, `heartsWonSlot`, `heartsAwaySlot`, `heartsPassWays`, `heartsLineTexts`.
 
 ## games/cards/hearts.puck
 
 | Declaration | What it does |
 |---|---|
-| `hrNext(s, by)` | The seat 'by' places on from seat s; hand n's pass goes 1 (left), 3 (right), 2 (across) or 0 (kept) seats on. |
-| `hrPassBy(hand)` |  |
-| `hrHigh(card)` | A card's rank with the ace high (2 to 14), and the points it costs its taker. |
-| `hrPoints(card)` |  |
-| `hrSeatToken(seats, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'seats', or no one past its end. |
+| `heartsSeatAfter(s, by)` | The seat 'by' places on from seat s; hand n's pass goes 1 (left), 3 (right), 2 (across) or 0 (kept) seats on. |
+| `heartsPassFor(hand)` |  |
+| `heartsHigh(card)` | A card's rank with the ace high (2 to 14), and the points it costs its taker. |
+| `heartsPoints(card)` |  |
 | `heartsOnlyPoints(s, t, queen)` | Whether seat s's hand at table t holds no card but hearts (and the queen of spades, with 'queen' 1); and how many cards of the suit led it holds. |
 | `heartsHoldsLed(s, t)` |  |
 | `heartsMayPlay(s, card, t)` | Whether seat s may play 'card' at table t now: its turn in a trick still open, a card it holds, the two of clubs to open the hand, the suit led when it holds one, hearts led only once broken, and no points on the first trick, each unless its hand holds nothing else. |
-| `heartsState(count, seats = [], computers = [], target = 100, pace = 30, auto = 0, playing = 1)` | Hearts' state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each seat's player, rows, piles and inbox; and the deck every table deals from. |
+| `heartsState(count, players = [], computers = [], target = 100, pace = 30, auto = 0, playing = 1)` | Hearts' state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the card tables' rows with the game's own, each seat's pass and its tray, its tricks taken, and the trick on the table. |
+| `heartsDealReset(t, seats)` | What a new deal resets at a shuffle: no pass picked, no trick taken, nothing broken, every seat's hand points, tricks and picks back to 0. |
 | `heartsGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
 | `heartsComputerActs(s, t)` | Whether the computer is to act for seat s at table t: a pick while the seat has picks to make, or a play on its turn once the table's pace has passed, with no request of the seat's waiting. |
-| `heartsComputer()` | The computer's play at the seats 'heartsComputer<s>' names, expanded at the world's top level after the game's rules. |
+| `heartsWorth(s, card, t)` | How much the computer wants to pass or play 'card' from seat s's hand at table t: a pick sheds the most dangerous card (points, high spades, high cards in short suits); a lead is the lowest card it may lead; a seat that cannot follow throws its most dangerous card; one that can ducks under the trick's best card with its highest card that does, takes a pointless last trick with its highest, and otherwise plays its least dangerous card. |
+| `heartsComputerAsk(s, t)` | The computer's request: the card it chose, as a pick while passing and as a play otherwise. |
+| `heartsComputer()` | The computer's play at the seats 'heartsComputer<s>' names, expanded at the world's top level after the game's rules: the card tables' computer (cardSeatComputer), each choice one sweep of the seat's hand by heartsWorth. |
 
-Values: `hrFields`, `hrSeatFields`, `hrSeats`, `hrHearts`, `hrQueen`, `hrTwoOfClubs`.
+Values: `heartsNames`, `heartsFields`, `heartsSeatFields`, `heartsSeatRange`, `heartsHeartSuit`, `heartsQueenOfSpades`, `heartsTwoOfClubs`.
+
+## games/cards/klondike-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `klondikeStationEmblem()` | The hologram the station's chooser turns for Klondike ('klondikeEmblem', game-station.puck's): a tableau column of three cards stepping down toward the viewer, the front one showing a pip. |
+| `klondikeStationSet(stations)` | What the world holds for every station, at its top level where its body order wants the markers: the emblem its chooser turns, each station's outlines and its markers' pool. |
+| `klondikeSlotsGraph()` | Every slot a card can lie in at a station, inside the world's 'state' block. |
+| `klondikeStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the card stations': the game at one table a station, none playing until its station shows it, and the glass's rows. |
+| `klondikeStationRules(row)` | The stations' own Klondike rules, one set for every station at the world's top level after the game's. |
+| `klondikeCommands(stations)` | The console's commands over every station's game: a deal at a draw count, a draw, and a move. |
+
+Values: `klondikeLayout`.
 
 ## games/cards/klondike.puck
 
 | Declaration | What it does |
 |---|---|
-| `kdZonesOf(keep)` | The zone table of the piles in 'keep' alone: a transfer or a match between piles a table picks live is priced by the dearest pile the table holds, so each rule names only the piles it can choose. |
-| `klondikeIdle()` | Whether table '$each' is playing, holds a request its door has not answered, and stands between deals and moves: the gate every request's first rule opens on. |
-| `klondikeAsked(kind)` | Whether table '$each' is idle, its game is on, and its request asks for the action 'kind' (1 deal, 2 move, 3 draw). |
-| `klondikeState(count, playing = 1)` | Klondike's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's piles as pile families. |
+| `klondikeZonesOf(keep)` | The zone table of the piles in 'keep' alone: a transfer or a match between piles a table picks live is priced by the dearest pile the table holds, so each rule names only the piles it can choose. |
+| `klondikeBetween(t)` | Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won. |
+| `klondikeMoving()` | Whether table '$each' is playing a deal and its seat's inbox holds a move: a card, the pile it leaves and the pile it goes to. |
+| `klondikeDrawing()` | Whether table '$each' is playing a deal and its seat's inbox holds a draw. |
+| `klondikeState(count, players = [], playing = 1)` | Klondike's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the card tables' rows for one seat with the game's own, and each table's piles as pile families over the shared 'cardDeck'. |
+| `klondikeDealReset(t, seats)` | What a new deal resets: the draw count in play, the moves and passes made, and the score. |
 | `klondikeReveal(z)` | A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over. |
-| `klondikeGame()` | The game's rules, once in the world whatever the number of tables. |
+| `klondikeGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
 
-Values: `kdFields`, `kdColumns`, `kdFoundations`, `kdDown`, `kdDealTo`, `kdZones`, `kdGather`, `kdGatherLast`, `kdDowns`.
+Values: `klondikeNames`, `klondikePlaying`, `klondikeWon`, `klondikeFields`, `klondikeColumns`, `klondikeFoundations`, `klondikeDealOrder`, `klondikeZones`, `klondikeGathered`.
 
-## games/cards/solitaire.puck
-
-| Declaration | What it does |
-|---|---|
-| `solitaireState(count)` | The collection's state for 'count' tables: the deck's rows once, the game each table shows, and each game's own state, its tables off until shown. |
-| `solitaireGame()` | The deck's patterns and every game's rules, once in the world, each game switched on at the tables that show it ahead of its rules, so a table's game plays the tick it is shown. |
-| `patienceCommands(stations)` | The console's lines into the tables' games, the same requests a seat makes through each game's mailbox. |
-
-## games/cards/station-deck.puck
+## games/cards/poker-station.puck
 
 | Declaration | What it does |
 |---|---|
-| `cardStationPool(station)` | One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands. |
-| `cardStationHome(station)` | Where every card body of a station is placed: at the station's centre, just under its glass, turned with it. |
-| `cardStationLocal(x, z)` | A point of the glass in a card body's home frame: 'x' across and 'z' away on the glass. |
-| `cardStationMark(index, code)` | The mark a game's pose of the card under '$each' at station 'index' leaves in 'holodeckAt': the game's own code (under 65536) with the catalog row the station shows folded in, which a catalog of at most 16 games keeps apart. |
-| `cardStationDeck()` | The deck, once a world: its faces, its back and the two outlines as prototypes and looks, and the kit every card body wears. |
-| `cardStationOutline(name, color)` | A card's outline, four flat bars round a card lying on the glass. |
-| `cardStationCards(station, index)` | One station's cards, a holodeck pool keyed by the station's place in the list, 'index'. |
-| `cardStationState(stations)` | The cards' state, inside the world's 'state.world' block: each station's member of the family keying its card bodies by placement with their card numbers, and the holodeck pool rows, a pool a station keyed by its place in the list. |
-| `cardStationRules(games)` | The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one of 'games' (rows of its catalog), one write a station, and are released while it shows anything else. |
+| `pokerButtonSlot(n)` | The button the cursor's spot k (1 to 6) is, the slot of the six a lettering stands in, and whether it is the call's (spot 2). |
+| `pokerMiddles(m, s)` | The seat's six spots the cursor steps among on its turn. |
+| `pokerStationBetween(m)` | Whether station m's table stands between hands, where a pick deals the next: a match over deals a new one. |
+| `pokerWinnersNames(winners)` |  |
+| `pokerWinnerCount(winners)` | How many seats the winners' bits name, and the verb that follows them. |
+| `pokerWinsText(winners)` |  |
+| `pokerStationEmblem()` | The hologram the station's chooser turns for poker ('pokerEmblem', game-station.puck's): two cards fanned behind a stack of three chips, the pair of rings on its top. |
+| `pokerStationSet(stations)` | What the world holds for every station: the emblem its chooser turns and each station's racks (each seat's hole cards' rack and the rack a showdown shows them in). |
+| `pokerSlotsGraph()` | Every slot a card body lies at in the middle of a station's glass, in the frame of the placement that put it down (cardStationHome), inside the world's 'state' block: the community cards' five places, and inside the cap. |
+| `pokerStationState(stations)` | The stations' state, inside the world's 'state.world' block beside the station's deck's and the card deck's: the game at one table a station, none playing until its station shows it; each seat's racks and each place's cursor (cardStationHandsState, with no raised card), the showdown's racks; the status lines, the score lines' inks and the buttons' inks. |
+| `pokerStationPaints(station, index)` | The score lines and the buttons on station 'index''s glass: along each place's edge every seat's chips and the pot, and inboard of its hand the seat's six buttons, each lettered in the ink its code numbers (pokerButtonShowOf), the call's two lettering one in the other's place. |
+| `pokerCommands(stations)` | The console's commands over every station's game: a seat's fold, check or call, raise and all in, the next hand and a new match. |
+| `pokerChose(m, s, place, k)` | A pick on a button: the seat's turn acts. |
+| `pokerOnButtons(s, x, z)` | The pointer over a button puts the cursor on it, on the seat's turn: the button its point along the seat's edge falls in, from the player's left. |
+| `pokerPointedButton(s, x, z)` |  |
+| `pokerPoint(m, s, place, x, z)` |  |
+| `pokerStationRules(game)` | The stations' own poker rules, one set for every station at the world's top level after the game's: each sweeps the stations ('forEach: gameStationOf' or the game's tables, '$member' or '$each' a station's place in the list) or a family a member a station. |
+| `pokerStatusCode(t)` | The status line's code at station t: dealing; the seat to act, the street and the seat on the button; the showdown or the pot awarded; the hand's winners and the best hand shown; the match's winners. |
 
-Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardStationLayer`, `cardStationSurface`, `cardStationFaceUp`, `cardStationFaceDown`.
+Values: `pokerShownRack`, `pokerBoardStep`, `pokerAwaySlot`, `pokerButtonStep`, `pokerButtonFirst`, `pokerButtonOut`, `pokerButtonHalfTall`, `pokerButtonNames`, `pokerButtonInks`, `pokerStreets`, `pokerHands`, `pokerLineTexts`.
 
-## games/cards/station.puck
+## games/cards/poker.puck
 
 | Declaration | What it does |
 |---|---|
-| `patienceStationMarkers(station)` | One station's outlines, the cursor's and the held run's: inhabitants at a fixed count that stand always, at the station's centre under its glass like its cards (cardStationHome), lying inside its table's cap while no patience game is shown there, so a world expands this where its body order wants them. |
-| `patienceSpot(name, depth)` | A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not. |
-| `patienceStationPrototypes()` |  |
-| `patienceStationEmblems()` | The holograms the station's chooser turns for the patience games (game-station.puck's emblems): Klondike's a tableau column of three cards stepping down toward the viewer, the front one showing a pip; FreeCell's its four free cells in a row over a card showing a pip. |
-| `patienceStationSpots(station, index)` | Each pile's outline on the glass of station 'index' (its place in the world's list): Klondike's thirteen and FreeCell's sixteen, each shown while its game is. |
-| `patienceSlotsGraph()` | Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's 'state' block: one graph serves every station, since a pose reads it in the posed body's own placement's frame (poseCell's 'frame: 'placement:$each''). |
-| `patienceDisplayState(stations)` | The layout's state, once a world inside its 'state.world' block: the tables every station's rules read (each pile's first slot, Klondike's and FreeCell's; the deepest slot a Klondike pile's cursor reaches, its last or for the stock the 24th layer the glass draws; the top row's piles by column; the status lines), each station's fields, and each station's member of the families: its outlines' bodies keyed by placement (the poses sweep them and name each body by its key), the slot each card lies in as the glass last read it and the card each slot holds. |
-| `patienceRead(game, turn, base, pile, under)` | Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile 'under' it in the same column (a Klondike column's face-down part, "" for none). |
-| `patienceSetRules()` | The layout's rules, one set for every station at the world's top level, after the patience games' (solitaireGame): a rule about a station sweeps the stations' tables ('forEach: solitaireTable', '$each' the station's place in the list) and a rule about a station's cards sweeps a family ('$member' the station's place, '$each' the card), so a change at one station wakes and costs that station's bindings alone. |
-| `patienceStationRules(klondike, freecell)` | The stations' own patience rules, one set for every station at the world's top level, each sweeping the stations' tables ('forEach: solitaireTable', '$each' a station's place in the list): what reads a station's chairs (the standard's gameStationRules) and writes its menu's status line. |
+| `pokerAfter(mask, f, n)` | The seat after seat 'f' (0 to n - 1, or -1 for none) among the seats whose bit is set in 'mask', going round the table's 'n' seats, 0 to n - 1: the seat itself when it is alone in 'mask'. |
+| `pokerBits(seats, test)` | The bits of the seats of table 't' among the 'seats' for which 'row(s)' holds, bit s - 1 for seat s. |
+| `pokerTopBit(x)` | The highest set bit of x as a bit, 0 for none, and x's highest n set bits. |
+| `pokerTop(x, n)` |  |
+| `pokerRuns(x)` | The starts of the five-rank runs of the ranks in x (bit 13 an ace, which also stands below the two). |
+| `pokerStrengthOf(m)` | The strength of the best five cards among the cards of 'm', one bit each: bit 16 suit + rank (suit 0 to 3, rank 2 at bit 1 to ace at bit 13), one lane a suit. |
+| `pokerBitOf(k)` | The bit card 'k' (deck.puck's key) stands at in a hand's bits: its suit's lane of 16 bits, and in it bit rank - 1 for a deuce to a king and bit 13 for an ace. |
+| `pokerHeldBits(pile)` | The bits of the cards 'pile' holds. |
+| `pokerCanBits(seats, t)` | The seats of table 't' that can still act (standing 1) and that are in the hand (1 able to act or 3 all in), as bits. |
+| `pokerAliveBits(seats, t)` |  |
+| `pokerChipBits(seats, t)` |  |
+| `pokerDealTo(t, dealt)` | The seat the deal's card number 'dealt' goes to at table t, 0 to 3: the cards go round the seats with chips in seat order. |
+| `pokerBlind(s, sb, bb, small, chips)` | What a seat posts as a blind: its small blind or big blind, or what chips it has. |
+| `pokerBetween(t)` | Whether table t stands between hands (and so takes the next deal asked for): before the first, or a hand over. |
+| `pokerAsking(s)` | Whether table '$each' is playing and its seat s's inbox holds a request. |
+| `pokerState(count, seats = 4, stack = 1000, blind = 10, players = [], computers = [], pace = 30, auto = 0, playing = 1)` | Poker's state for 'count' tables of 'seats' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the card tables' rows with the game's own, the cards' bits, and each table's community cards. |
+| `pokerMatchReset(t, seats)` | What a new match resets: every seat's chips back to the stack and the button to no seat. |
+| `pokerDealReset(t, seats)` | What a new deal resets: the pot, the street, the bets and what the last hand awarded. |
+| `pokerShuffled(t, seats)` | What a shuffle starts the hand with: the seats with chips in it, the button passed to the next of them. |
+| `pokerGame(seats = 4)` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `pokerComputer(seats = 4)` | The computer's play at the seats 'poker<Computer><s>' names, expanded at the world's top level after the game's rules. |
 
-Values: `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceLineTexts`, `patienceFields`.
+Values: `pokerNames`, `pokerBetting`, `pokerAwarding`, `pokerHandOver`, `pokerMatchOver`, `pokerSettling`, `pokerNextStreet`, `pokerOpening`, `pokerLayering`, `pokerLayered`, `pokerFields`, `pokerSeatFields`.
+
+## games/cards/solitaire-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `solitairePile(zone, pile, cap, under = "", read = true, over = -1, wrap = 0)` | A pile of a layout: zone 'zone', the pile family 'pile' (a deal's cards in it), the pile family 'under' holding the face-down part of the same column ("" for none), at most 'cap' cards, read by the glass unless 'read' is false, and standing at the place of zone 'over' when that is not -1. |
+| `solitaireCards(layout)` | A layout's cards: how many, the table row their keys are and the bodies that stand for them, a game over the station's shared 52 cards leaving them out. |
+| `solitaireDeck(layout)` |  |
+| `solitaireBodies(layout)` |  |
+| `solitaireZones(layout)` | The layout's piles by zone: the zones there are (one more than the highest), the pile of a zone (a record with an empty pile and no cards for a zone no pile takes), the cards a zone's slots number and where they start. |
+| `solitairePileAt(layout, z)` |  |
+| `solitaireCaps(layout)` |  |
+| `solitaireBases(layout)` |  |
+| `solitaireSlots(layout)` | The slots of the layout: one slot per card each pile holds at most, then the away slot inside the cap. |
+| `solitaireHome(layout, z)` | Where a zone stands: the zone whose column it takes, whether that is in the top row, the column's place across (0 at the player's left) and the way across to its centre. |
+| `solitaireOnTop(layout, z)` |  |
+| `solitaireColumnOf(layout, z)` |  |
+| `solitaireColumnX(layout, z)` |  |
+| `solitaireKnee(layout)` | The glass's z of the card 'j' places into a zone: along the top row's line, or fanned down the tableau, 'solitaireFan' a card until the layout's knee and its tail a card after it. |
+| `solitaireTail(layout)` |  |
+| `solitaireFanned(layout, j)` |  |
+| `solitaireRowZ(layout, z, j)` |  |
+| `solitaireWrap(layout, z)` | The card 'j' places into a zone lies at the place 'solitairePlaceOf' runs along from the zone's own, at the layer 'solitaireLayerOf' over the glass there. |
+| `solitairePlaceOf(layout, z, j)` |  |
+| `solitaireLayerOf(layout, z, j)` |  |
+| `solitaireSlotX(layout, z, j)` |  |
+| `solitairePlaces(layout, z)` | The places a zone's outline stands at: one, or one a run of 'wrap' cards. |
+| `solitaireFannedAt(layout, d)` | How many cards down a column's fan a point 'd' below its first card reaches: the inverse of 'solitaireFanned'. |
+| `solitaireReads(layout)` | The piles the glass reads, a pile a tick: each read pile with the face-down part under it read first, as a pile of its own, and the face-up part read after it, its cards standing past the face-down ones. |
+| `solitaireWindow(layout)` | The ticks the glass keeps reading after the last change: a pass over the piles and three more. |
+| `solitaireMarkerRows(layout)` | The names of a game's station's markers (the cursor's and the lifted run's outlines) in the holodeck's rows. |
+| `solitaireMarkers(layout, station)` |  |
+| `solitaireSpot(name, depth)` | A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not. |
+| `solitaireStationPrototypes()` | The outlines every solitaire game's piles share, inside a 'prototypes' block. |
+| `solitaireStationSet(layout, stations)` | What the world holds for a game's station at each of 'stations', at its top level where its body order wants the markers: the outline of every pile (shown while the game is), the markers' pool, which stands while the game is shown, and for a game over cards of its own ('layout.bodies') their pool. |
+| `solitaireSlotsGraph(layout)` | Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's 'state' block: one graph a game, since a pose reads it in the posed body's own placement's frame (poseCell's 'frame: 'placement:$each''). |
+| `solitaireStationFields(layout)` | Each station's glass and near chair, one row a field keyed by the station's place in the list, with the value a station starts at ('start' the zone the cursor starts at, in the column 'startCol' of the band 'startBand': 0 the top row, 1 the tableau). |
+| `solitaireStationState(layout, stations)` | The layout's state, once a world inside its 'state.world' block: the tables every station's rules read (each zone's first slot, the deepest slot its cursor reaches, whether it has a face-down part and what a pick on it does: 0 nothing, 1 lift a run, 2 draw; the zone each column of the top row and the tableau holds), the status lines, each station's fields, and each station's member of the families: its markers' bodies (the poses sweep them and name each body by its key), the slot each card lies in as the glass last read it (twice the slot, and one more when the card lies face down) and the card each slot holds. |
+| `solitaireRead(game, turn, base, pile, under, down, deck = "cardDeck")` | Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile 'under' it in the same column (a face-down part, "" for none). |
+| `solitaireStationRules(layout, row, count = 0)` | The glass of a game's station and the near chair's play, one set of rules for every station at the world's top level, after the game's own ('row' the game's row in the stations' catalog): a rule about a station sweeps the game's tables ('forEach: <rows>Table', '$each' the station's place in the list) and a rule about a station's cards or markers sweeps a family ('$member' the station's place, '$each' the card or marker), so a change at one station wakes and costs that station's bindings alone. |
+
+Values: `solitaireFan`, `solitaireCentreX`, `solitaireTopRowZ`, `solitaireTableauZ`, `solitaireCursorRise`, `solitaireHeldRise`, `solitaireSharedBodies`.
+
+## games/cards/spider-station.puck
+
+| Declaration | What it does |
+|---|---|
+| `spiderFaces(suits)` | The faces of the 104 cards of a game played in 'suits' suits, in card order: card k is rank k % 13 + 1 of suit floor(k / 13) % suits, whose face is the deck's card of that suit and rank. |
+| `spiderLayout(suits = 4, tables = null)` | Spider's layout (solitaire-station.puck): the stock, the ten columns with their face-down parts, and the foundation of the eight runs gathered, zone numbers as spider.puck's requests name them. |
+| `spiderStationEmblem()` | The hologram the station's chooser turns for Spider ('spiderEmblem', game-station.puck's): two tableau columns of three cards stepping down toward the viewer, the front one of each showing a pip. |
+| `spiderStationSet(stations, suits = 4)` | What the world holds for every station, at its top level where its body order wants the markers: the emblem its chooser turns, each station's outlines, markers and cards. |
+| `spiderSlotsGraph()` | Every slot a card can lie in at a station, inside the world's 'state' block. |
+| `spiderStationState(stations, suits = 4)` | The stations' state, inside the world's 'state.world' block beside the card stations': the game at one table a station, none playing until its station shows it, the glass's rows and the score lines' inks. |
+| `spiderStationRules(row, count, tables)` | The stations' own Spider rules, one set for every station at the world's top level after the game's, and the score lines'. |
+| `spiderStationPaints(station, index)` | The score line on station 'index''s glass, one along each place's edge: the score, the moves made and the runs gathered. |
+| `spiderCommands(stations)` | The console's commands over every station's game: a deal, a draw, and a move. |
+
+Values: `spiderBodyRows`.
+
+## games/cards/spider.puck
+
+| Declaration | What it does |
+|---|---|
+| `spiderZonesOf(keep)` |  |
+| `spiderBetween(t)` | Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won. |
+| `spiderMoving()` | Whether table '$each' is playing a deal and its seat's inbox holds a move: a card, the column it leaves and the column it goes to. |
+| `spiderDrawing()` | Whether table '$each' is playing a deal and its seat's inbox holds a draw. |
+| `spiderDeckState(suits = 4)` | The deck's rows, inside the world's 'state.world' block: the 104 cards ('spiderCards', which every pile holds), each card's rank and its suit among the 'suits' the game is played with (1, 2 or 4). |
+| `spiderState(count, suits = 4, players = [], playing = 1)` | Spider's state for 'count' tables, inside the world's 'state.world' block: the deck's rows, the card tables' rows for one seat with the game's own, and each table's piles as pile families over 'spiderCards'. |
+| `spiderPatterns()` | The patterns the rules match a pile against, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), whether its cards from one on run down a rank at a time in one suit, and whether the pile ends in a king's run down to an ace in one suit (the letter 3 a king, 2 a card that follows on the card before it, 1 any other). |
+| `spiderDealReset(t, seats)` | What a new deal resets: the moves made, the runs completed, and the score. |
+| `spiderReveal(z)` | A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over. |
+| `spiderCollect(z)` | A column ending in a king's run down to an ace in one suit leaves the tableau: its last thirteen cards go to the foundation. |
+| `spiderGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+
+Values: `spiderNames`, `spiderPlaying`, `spiderWon`, `spiderColumns`, `spiderFoundation`, `spiderRuns`, `spiderColumnCap`, `spiderDownCap`, `spiderFields`, `spiderDealOrder`, `spiderZones`.
+
+## games/cards/table.puck
+
+| Declaration | What it does |
+|---|---|
+| `cardTableCards(game)` | How many cards a game's tables hold, and the row whose keys a public pile of them holds. |
+| `cardTableDeck(game)` |  |
+| `cardSeatPlayer(players, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'players', or no one past its end. |
+| `cardTableGrants(game, players, t = 0, budget = 1024)` | The grants the players of table t need to act at it, for a world whose players act through the console's cell writes (a table standing as a world of its own, ../table-world.puck): each principal in 'players' (the table's principals by seat, "" for a seat no one holds) writes cells in its own seat's inbox and the deal and match requests, and nothing else. |
+| `cardTableUnchanged(t, seats)` | A hook that adds nothing, the default of every hook. |
+| `cardTableState(game, count, seats = 1, fields = [], seatFields = [], inbox = [], stock = "public", hand = 52, players = [], computer = true, computers = [], playing = 1, pace = 30, auto = 0, target = 100, score = 0)` | A game's state for 'count' tables of 'seats' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; the shared fields and the game's own ('fields', each '{ name, value }'); the pace ('pace', the ticks a computer or a finished trick waits), whether each hand deals itself ('auto'), the score that ends a match ('target') and the one each seat's score starts a match at ('score'); each table's deck and stock ('stock': "public", "sealed" or "counted"); and each seat's player ('players', each table's principals, "" for none), rows ('seatFields' beside the shared ones), computer ('computers', the seats it plays at every table, and the rows it works in, none when 'computer' is false), hand of up to 'hand' cards (none when 0, which leaves out the rows that sort one) and inbox ('inbox', its fields beside 'result', none when empty). |
+| `cardTablePlaying(game, t)` | Whether table t is playing. |
+| `cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUnchanged, onDeal = cardTableUnchanged)` | A new deal and a new match. |
+| `cardTableGather(game, sources, stock = "public", perTick = 4)` | Gathering: while the table gathers (stage 1), 'perTick' cards a tick from each pile of 'sources' back into the stock, hidden again where the stock is sealed. |
+| `cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = true)` | Every card gathered: the stock is shuffled with the table's seeded stream and the deal opens (stage 2), the next hand's number counted, nothing dealt yet, no seat's turn and, for a game with hands ('hands'), every hand unsorted; 'onShuffle' adds the game's own. |
+| `cardTableDeal(game, destinations, total, to, stock = "public")` | The deal: while the table deals (stage 2), the top card of the stock goes to the destination 'to(t, dealt)' names until 'total(t)' cards are dealt, the dealt count rising with each. |
+| `cardTableClock(game)` | The table's clock, counting the ticks since the game last reset it, up to its pace. |
+| `cardSeatSort(game, seats, sorting)` | Each seat's hand kept in suit and rank order, as a player holds one, while 'sorting(t)': its private pile, which only its holder reads, sorted whenever its count changes, which every reader sees, so whether it is sorted says nothing of the cards. |
+| `cardSeatStale(game, seats, fields, open = t => 0)` | A request the table does not take now is answered and refused rather than left waiting: any field of 'fields' in a seat's inbox still set (0 or more) while 'open(t)' is not, after the game's own rules have taken what they take. |
+| `cardSeatComputer(game, seats, acts, score, may, ask)` | The computer's play at the seats '<game>Computer<s>' names, expanded at the world's top level after the game's rules. |
+
+Values: `cardTableFields`, `cardSeatFields`, `cardHandFields`.
 
 ## games/checkers/rules.puck
 
@@ -945,6 +1404,7 @@ Values: `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, 
 | `checkersExposed(table, at, to, side)` | What a move is worth to the computer, for a piece of side 'side' (a king or not) on table 'table' moving from the square 'at' to the square 'to': a capture most of all (captures are compulsory, so they are weighed only against one another), then crowning, then a step forward, a step less a heavy penalty where its landing square can be jumped at once, the square it leaves counting as empty. |
 | `checkersRises(to, side, king)` |  |
 | `checkersJumpWorth(to, side, king)` |  |
+| `checkersComputerWorth(table, p, d, side)` | What piece 'p' of side 'side' at table 'table' is worth moving along direction 'd': its jump's worth while it can jump, else while its side has no jump its step's, each packed with the direction and whether it jumps (worth * 8 + d * 2 + jump); -1 for no move, a captured piece, or a piece other than the one jumping again while a jump goes on. |
 | `checkersStepWorth(table, at, to, side, king)` |  |
 | `checkersThinks(table, side)` | Whether side 'side' may be choosing a move at the table under '$each' (or '$member', as 'table'): a computer playing it thinks while this holds. |
 | `checkersComputer()` | The computer's play at the sides 'checkersComputer1' and 'checkersComputer2' name, expanded at the world's top level after the game's rules. |
@@ -956,6 +1416,7 @@ Values: `checkersDirections`, `checkersDarkSquares`, `checkersStartSquares`, `ch
 | Declaration | What it does |
 |---|---|
 | `checkersStationSquareAt(cell)` |  |
+| `checkersStationRingInks(look)` |  |
 | `checkersStationRowPaints(index, row, look)` | A row's paints on station 'index''s board: each square's fill, and each dark square's ring. |
 | `checkersStationScore(index)` |  |
 | `checkersStationPrototype(station, index, look = checkersStationLook)` | Station 'index''s board, '<id>-checkers', in the station's own frame: a panel a row of squares and one a score strip, all a millimetre over the glass. |
@@ -965,7 +1426,7 @@ Values: `checkersDirections`, `checkersDarkSquares`, `checkersStartSquares`, `ch
 | `checkersStationSet()` | The men's looks and kit, once a world at its top level: each side's man and crown at full size, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
 | `checkersStationBodies(station)` | Station 'station''s 48 bodies: each piece's man, '<id>-checker<p>', and its crown, '<id>-crown<p>', spawning at the board's middle just under the glass in the board placement's frame. |
 | `checkersStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (checkers' place in the station's catalog), anchoring the station's square grid; and its men, a holodeck pool keyed by its place in the list. |
-| `checkersStationState(stations, look = checkersStationLook)` | What the world holds for the stations' checkers, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board placement; each station's chair cursors and selections (keyed 'near' and 'far') and status line's last code; each dark square's ring code and ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; the pool's rows; and the inks and lines every station's rules copy from. |
+| `checkersStationState(stations)` | What the world holds for the stations' checkers, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board placement; each station's chair cursors and selections (keyed 'near' and 'far') and status line's last code; each dark square's ring code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; the pool's rows; and the lines every station's rules copy from. |
 | `checkersStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the man on 'from' to 'to'. |
 | `checkersStationRules(game)` | The stations' checkers, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its king, and the glass. |
 | `checkersCommands(stations)` | The console's commands over every station: 'checkers.move' moves a man for a side, 'checkers.new' starts a game. |
@@ -1007,24 +1468,144 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 | Declaration | What it does |
 |---|---|
 | `chessStationSquareAt(cell)` | A square's centre in the station's frame, [x, z], and whether it is light (row + column even: column 0 of rank 1 is h1, so a1 is dark at the near chair's left). |
+| `chessStationRingInks(look)` |  |
 | `chessStationPrototypeOf(code)` | The creation a piece code wears: White's codes positive, Black's negative, 0 none. |
 | `chessStationKeys(station)` | A station's piece keys, in piece order: the names of its piece placements, which key its cells in rules.puck's rows. |
 | `chessStationBodies(station)` | The holodeck's bodies for one station: piece 'n' is '<station>-piece<n>', spawning over its starting square in the board's frame. |
 | `chessStationSet(stations)` | What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's pawns', which 'holodeckLook' names) and the kit every piece body moves under. |
 | `chessStationPawnLooks(stations)` |  |
-| `chessStationSquarePaints(station, index, cell)` | A square's two paints on station 'index''s glass: its fill in the station's board ink and its ring in its own. |
-| `chessStationPaints(station, index)` | The board's paints on station 'index''s glass, and the bands of the board area its panels split at (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's 16 paints and leaves room for another game's. |
+| `chessStationSquarePaints(station, index, cell, look = gameStationLook)` | A square's two paints on station 'index''s glass: its fill, its square's colour while the station shows chess and the bare glass's otherwise, and its ring in the ink its code numbers ('chessStationRingInks'). |
+| `chessStationPaints(station, index, look = gameStationLook)` | The board's paints on station 'index''s glass, and the bands of the board area its panels split at (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's 16 paints and leaves room for another game's. |
 | `chessStationPrototypes()` |  |
 | `chessStationEmblem()` | The hologram the station's chooser turns for chess ('chessEmblem', game-station.puck's): a rook of the hologram's glass, which reads as chess from above and from every side it turns through: a glowing foot, a tapering tower, a bright collar and its battlements. |
-| `chessStationDisplayState(stations, look = gameStationLook)` | What the world holds for the stations' boards: each station's square rings' inks (a member a station keyed by cell) and its two square inks, the inks and status lines every station's rules copy from, the creation each piece code wears (keyed by the code), and the pawns' looks. |
+| `chessStationDisplayState(stations)` | What the world holds for the stations' boards: the status lines every station's rules copy from, the creation each piece code wears (keyed by the code), and the pawns' looks. |
 | `chessStationBoard(station, index)` | Station 'index''s board: a placement at the station that anchors its chess board's grid (rules.puck's 'chessBoard<index>', which a settled piece's square is read against and a pose stands a body on), and the holodeck's 32 piece bodies, its pool keyed by the station's place. |
 | `chessStationGrids(count)` | Every station's board grid, inside the world's 'state' block: 15 cm squares on the glass, in the frame of the board placement that anchors it, so a pose and a settled read both land in it with no 'frame:' of their own. |
 | `chessStationState(stations, autoplay = null)` | The stations' chess state, inside the world's 'state.world' block, a member a station of each family: each chair's cursor, lifted square (-1 for none) and last pointed pick cell, whether the board was last drawn shown and the status line's last code; each square's ring code, keyed by cell ('chessStationCellNo' reads a key's cell); the code each piece's body was last materialized wearing; the turn and start the last legal arrangement was saved at and a fresh game's request to stand every body again; a station that plays itself its opening, the turn it last counted and the tick its game stalls at ('autoplay': each station's '{ start, stall, opening }', or null when none plays itself); the turns played ('chessStationPlies', counted across fresh games) and games set up afresh ('chessStationGames'); and the pieces' holodeck rows. |
 | `chessStationPlay(game, settleTicks, autoplay = false)` | The chairs' play and the game's upkeep, one set for every station after the judge and the doors and ahead of rules.puck's put-down templates. |
 | `chessStationHolodeck(game)` | The holodeck, one set for every station after every writer of a piece's cell (the judge, the doors, the put-down's revert and the fresh game) and ahead of rules.puck's 'chessPutSettled'. |
 | `chessStationGlass(game)` | The glass, one set for every station after the holodeck: the board's fills, the squares' rings and the status line. |
+| `chessCommands(stations)` | The console's commands over every station: 'chess.move' requests a move through the game's move door, which the game's apply and judge take as they take a seated player's: the station's number (0 for the world's first), then the cells from and to, counting 8 * rank + 7 - file from a1. |
 
 Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationBands`.
+
+## games/go/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `goGrids(count, size = 19, cellSize = 1, origin = [0, 0, 0])` | Every table's board grid, expanded inside the world's 'state' block: table t's 'goBoard<t>', 'size' lines a side, four neighbours a point (a diagonal is no neighbour in Go), 'cellSize' the distance between lines in metres, 'origin' the grid's corner in the frame of the placement that anchors it; and the families of every table's board and of the area its last count gave each side. |
+| `goState(count, size = 19, computers = [], pace = 30, playing = 1)` | Go's state for 'count' tables of 'size' lines, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each table's board and the area its last count gave each side (1 Black's, 2 White's, 0 neutral or uncounted); the count's scratch boards, which every table's count shares since a count reads and writes them within its one firing; a span of every table's points for the computer's sweep ('goWeighSpan'); and whether the computer plays Black or White at a table ('computers', the sides it plays everywhere) and the ticks it waits before it moves ('pace'). |
+| `goAt(point, edge)` | The value on point 'point' of the table under '$member', an off-board point (-1) reading as 'edge'. |
+| `goNorth(point)` | The point beside 'point' toward each of the four directions on the table under '$member', -1 off the board. |
+| `goEast(point)` |  |
+| `goSouth(point)` |  |
+| `goWest(point)` |  |
+| `goTaken(point, foe, visits)` | The stones of side 'foe' a stone of the other side on the empty point 'point' would capture (-1 when the point holds a stone), and the liberties a stone of side 'side' there would have before any capture (-1 likewise), each query settling at most 'visits' points (-2 past them). |
+| `goBreath(point, side, visits)` |  |
+| `goLiberties(point, side, visits)` | The liberties of the group holding the stone on 'point', and its stones, of side 'side'. |
+| `goGroup(point, side, visits)` |  |
+| `goLone(next, value, foe)` | Whether the neighbour 'next' (its value 'value') of an empty point holds a lone stone of side 'foe' with that point its only liberty: the stone a move there captures alone, the stone a ko turns on. |
+| `goOpenSides(north, east, south, west, side)` | How many of a point's four neighbours (their values) are on the board and not side 'side''s: none means a stone there touches only 'side'. |
+| `goKoOf(n, e, s, w, vn, ve, vs, vw, foe, taken)` | The point a move would make a ko of, from its neighbours 'n', 'e', 's', 'w' and their values 'vn', 've', 'vs', 'vw': when it captures one stone alone and touches nothing but the other side, the captured stone's point is the one the other side may not retake at once; -1 otherwise. |
+| `goLive()` | Whether the table under '$member' is in play, the door open to the side to move. |
+| `goGame(count, size = 19, komi = 7.5)` | The game's rules for 'count' tables on boards of 'size' lines with 'komi' points to White, once in the world, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `goCount(t, komiHalves)` | Table 't''s count once two passes end its game, in the one tick, 'komiHalves' the half points White receives: its board is copied onto the count's scratch board, each side's stones flood through its empty points ('reach'), a side's area is what its flood takes and the other side's does not, its stones with it, written onto the table's area board, and the larger area with komi wins. |
+| `goLine(point, size)` | What a point is worth to the computer playing side 'side' against 'foe' on the table under '$member': -1 where a stone may not go (a stone there, no liberty and no capture, the ko). |
+| `goRescues(next, value, side, visits)` |  |
+| `goNear(point, last, size)` |  |
+| `goLineWorth(line)` | A quiet stone's worth by the line it stands on, counted in from the edge: the third and fourth lines best. |
+| `goWorthOf(point, size, last, moves, open, taken, breath, rescue, eye)` | The worth from what the weighing read of the point: whether a stone may go there ('open'), the stones it would capture and the liberties it would have (-2 past the computer's visits: a capture too large to judge, which it leaves, and a group too large to be in danger), whether it rescues a group of its own in atari, and whether it fills its own eye. |
+| `goThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `goComputer(size = 19)` | The computer's play at the sides 'goComputer1' and 'goComputer2' name on boards of 'size' lines, expanded at the world's top level after the game's rules. |
+| `goComputerSide(side, foe, size)` | The computer's rules for side 'side' against 'foe', both literal, since a board query reads its colours as numbers. |
+
+Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goRescueVisits`.
+
+## games/go/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `goStationAt(point)` |  |
+| `goStationBlockEdge(low, high, last)` | A block's rectangle in the station's frame: a line's half-spacing either side of its first and last line, out to the board's edge on an outer block. |
+| `goStationBlockRect(block)` |  |
+| `goStationInkList(look)` |  |
+| `goStationBlockPaints(index, block, look)` | A block's paints on station 'index''s board: its wood, the lines crossing it (each a strip from the first line to the last, drawn only on this block's panel), its star point and its stones. |
+| `goStationScore(index)` |  |
+| `goStationPrototype(station, index, look = goStationLook)` | Station 'index''s board, '<id>-go', in the station's own frame: a panel a block of the board and one a score strip, all a millimetre over the glass. |
+| `goStationPrototypes()` |  |
+| `goStationEmblem()` | The hologram the station's chooser turns for Go ('goEmblem', game-station.puck's): a corner of the board's lines, three bright bars each way, with an amber stone and a pale one ringed on two of its points. |
+| `goStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (Go's place in the station's catalog). |
+| `goStationGrids(count)` | Every station's board grid, inside the world's 'state' block: the rules' topology alone, never anchored, since the station reads a pick off its own pick grid. |
+| `goStationState(stations)` | What the world holds for the stations' Go, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each chair's cursor (a row a chair keyed by station, at the middle point) and each station's status line's last code; its member of the family whose codes the board's stones read, each code naming its ink in 'goStationInkList'; and the status lines every station's rules copy from. |
+| `goStationAsk(mark, point)` | A move through a station's mailbox (rules.puck's door): 'mark' plays 'point', -1 a pass. |
+| `goStationStep(point)` | The step grid of contexts/tabletop.puck counts a point from the near chair's right, the board from its left: the two are each other's mirror across the middle column. |
+| `goStationRules(game, count)` | The stations' Go, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the glass, which follows what the game wrote. |
+| `goStationMove(kind, bit, was, point)` | A mark of one kind ('kind', its bit 'bit') moved from the point 'was' to the point 'point' (-1 for none): a station's binding alone, writing the two points it moves between. |
+| `goCommands(stations)` | The console's commands over every station: 'go.move' plays a point for a side, 'go.pass' passes, 'go.resign' resigns and 'go.new' starts a game. |
+
+Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`.
+
+## games/sternhalma/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `sternhalmaInStar(q, r)` | Whether (q, r) is a hole of the star: at least two of its three cube coordinates lie within 4 of the middle. |
+| `sternhalmaHoleAt(q, r)` | The hole at (q, r), or -1 off the star. |
+| `sternhalmaPointOfCoordinates(q, r)` | The point a hole lies in, or -1 for the middle hexagon. |
+| `sternhalmaApart(a, b)` | The steps between two holes the compiler knows. |
+| `sternhalmaSideBit(side)` | A side's bit in a table's 'sides', and the sides two and four players take: the near and far points, and the left and right ones with them. |
+| `sternhalmaHoles(count, spacing = 1, origin = [0, 0, 0])` | Every table's star, expanded inside the world's 'state' block: table t's 'sternhalmaBoard<t>', a graph of the 121 holes joined along the six directions, 'spacing' the distance between neighbouring holes in metres and 'origin' the star's middle in the frame of the placement that anchors it; and the families of every table's board, of the hops each table's door and computer read off it, and of the holes a presentation lights for a selected marble (its own hops, apart from the door's and the computer's). |
+| `sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace = 30, playing = 1)` | Sternhalma's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0, the sides 'sides' names (two by default); each table's state as one row a field; each table's marbles (where each stands, and the number each holds on the board), its board and its hops; the computer's sides at each table ('computers', a bit a side as 'sides') and the ticks it waits before it moves ('pace'); and the lookups every table shares. |
+| `sternhalmaPlays(side)` | Whether side 'side' plays at the table under '$member'. |
+| `sternhalmaNext(turn)` | The side after 'turn' that plays at the table under '$member', counterclockwise round the star. |
+| `sternhalmaFirst()` | The first side playing at the table under '$member', nearest first. |
+| `sternhalmaAdjacent(from, to)` | Whether the hole 'to' is a neighbour of the hole 'from' on the table under '$member''s star. |
+| `sternhalmaPlaying()` | Whether the table under '$member' is in play, the door open to the side to move. |
+| `sternhalmaGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `sternhalmaStepsApart(x, y)` | The steps between two holes the rule reads at run time, from the rows of their coordinates. |
+| `sternhalmaAimKey(side, h)` | The hole of side 'side''s target point its marbles outside the point head for this turn at the table under '$member': the deepest (nearest the tip) that none of its own marbles fills, an empty one before one another side's marble still stands in. |
+| `sternhalmaGain(side, from, to, gap)` | How much a move brings a marble of side 'side' home, from the hole 'from' (its distance 'gap' from the turn's aim) to the hole 'to': a marble outside its target point the steps it closes on the aim, or entering the point that whole distance and a step more; a marble inside it the steps it goes deeper toward the tip, freeing the holes behind it for the rest; and a marble may not leave it. |
+| `sternhalmaWorth(side, from, to, moves, gain)` | What a move is worth to the computer: what it brings a marble home, most of all, then how far behind the marble stood (so a straggler goes before a leader on a tie), and a small spread from the holes and the move number, which breaks the remaining ties without favouring a side of the board. |
+| `sternhalmaThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `sternhalmaComputer()` | The computer's play at the sides 'sternhalmaComputers' names (a bit a side), expanded at the world's top level after the game's rules. |
+
+Values: `sternhalmaCoordinates`, `sternhalmaHoleCount`, `sternhalmaHoleQ`, `sternhalmaHoleR`, `sternhalmaRowFirst`, `sternhalmaRowLength`, `sternhalmaRowStart`, `sternhalmaDirections`, `sternhalmaPointOf`, `sternhalmaPointHoles`, `sternhalmaTips`, `sternhalmaTwoSides`, `sternhalmaFourSides`, `sternhalmaMoveLimit`, `sternhalmaFields`, `sternhalmaRefusals`, `sternhalmaWeighSpan`, `sternhalmaWeighSteps`.
+
+## games/sternhalma/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `sternhalmaStationHoleAt(hole)` |  |
+| `sternhalmaStationBandHoles(band)` | The holes of a band, its rows from band[0] to band[1]: holes are numbered row by row, so a band's are one run. |
+| `sternhalmaStationBandRectOf(band)` | A band's rectangle in the station's frame: its rows' half-step either side, out to its widest row's holes and a ring beyond; each band's worked out once. |
+| `sternhalmaStationPointInk(point, otherwise)` | The colour of the side playing from point 'point': its place's, or 'otherwise' for the two points no place plays. |
+| `sternhalmaStationMarbleLook(side)` | A marble's look, by its point: a glass sphere in its place's colour. |
+| `sternhalmaStationRingInks(look)` | A ring's ink by its code, which the ring's paint takes by the code its hole holds; a point's colour lies in its sockets, painted once. |
+| `sternhalmaStationBandPaints(index, band, look)` | A band's paints on station 'index''s board: each hole's socket and its ring. |
+| `sternhalmaStationScore(index)` | Station 'index''s score line: each place's wins. |
+| `sternhalmaStationPrototype(station, index, look = sternhalmaStationLook)` | Station 'index''s board, '<id>-sternhalma', in the station's own frame: a panel a band of rows and one a score strip, all a millimetre over the glass. |
+| `sternhalmaStationMarblePrototype(side)` | A marble of side 'side', 'sternhalmaStationMarble<side>': a glass sphere in its place's colour with a brighter fleck, sitting on the glass. |
+| `sternhalmaStationPrototypes()` | What every world standing Sternhalma expands once in its prototypes: each side's marble, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `sternhalmaStationEmblem()` | The hologram the station's chooser turns for Sternhalma ('sternhalmaEmblem', game-station.puck's): the small star's holes as pips, its near and far points filled with marbles in the accent, lying back as a flat emblem does. |
+| `sternhalmaStationSet()` | The marbles' looks and kit, once a world at its top level: each side's marble at full size, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `sternhalmaStationBodies(station)` | Station 'station''s 40 bodies, '<id>-marble<m>' for the rules' marble m, spawning at the board's middle just under the glass in the board placement's frame. |
+| `sternhalmaStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (Sternhalma's place in the station's catalog), anchoring the station's star; and its marbles, a holodeck pool keyed by its place in the list. |
+| `sternhalmaStationHoles(count)` | Every station's star, inside the world's 'state' block: the rules' graph of holes at the station's spacing, laid round the board area's middle on the glass, which each station's board placement anchors. |
+| `sternhalmaStationState(stations)` | What the world holds for the stations' Sternhalma, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by station) and each station's status line's last code; the holes each station lights for a selected marble's reach (a family member a station, over its star); each hole's marks and ring code, which numbers its ring's ink in 'sternhalmaStationRingInks'; each body's marble, keyed by its placement; the pool's rows; and the lookups every station's rules read. |
+| `sternhalmaStationRound(v)` | The whole number nearest 'v', halves rounding up, for any 'v' above -100. |
+| `sternhalmaStationNearest(x, z)` | The hole nearest a point 'x' across and 'z' away from the board area's middle in the station's frame, or -1 off the star: the row is read from z, and the hole along the row from x. |
+| `sternhalmaStationX(hole)` | A hole's place across and away from the middle, at run time. |
+| `sternhalmaStationZ(hole)` |  |
+| `sternhalmaStationAheadX(side)` | A chair's frame on the glass: the way it faces ('ahead') and its right, a unit step each across and away, for the place on side 'side' (0 near, 1 the +X edge, 2 far, 3 the -X edge). |
+| `sternhalmaStationAheadZ(side)` |  |
+| `sternhalmaStationRightX(side)` |  |
+| `sternhalmaStationRightZ(side)` |  |
+| `sternhalmaStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the marble on 'from' to 'to' ('from' -1 to pass). |
+| `sternhalmaStationMove(kind, bit, was, point)` | A mark of one kind ('kind', its bit 'bit') moved from the hole 'was' to the hole 'point' (-1 for none): a station's binding alone, writing the two holes it moves between. |
+| `sternhalmaStationRules(game)` | The stations' Sternhalma, one set for every station after 'gameStationRules': the station's table follows what it shows, its sides follow who sits down before the first move, and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each marble in its hole, and the glass. |
+| `sternhalmaCommands(stations)` | The console's commands over every station: 'sternhalma.move' moves a marble for a side, 'sternhalma.pass' passes and 'sternhalma.new' starts a game. |
+
+Values: `sternhalmaStationSpacing`, `sternhalmaStationRowStep`, `sternhalmaStationHoleCentres`, `sternhalmaStationSkin`, `sternhalmaStationLift`, `sternhalmaStationTop`, `sternhalmaStationSocket`, `sternhalmaStationRing`, `sternhalmaStationMarble`, `sternhalmaStationBands`, `sternhalmaStationBandRects`, `sternhalmaStationNearScore`, `sternhalmaStationFarScore`, `sternhalmaStationNearEdge`, `sternhalmaStationFarEdge`, `sternhalmaStationSeats`, `sternhalmaStationLook`, `sternhalmaStationRings`, `sternhalmaStationMarks`, `sternhalmaStationLineTexts`, `sternhalmaEmblemHoles`, `sternhalmaHoloRows`, `sternhalmaStationMarbles`.
 
 ## games/sudoku/puzzles.puck
 
@@ -1050,6 +1631,9 @@ Values: `sudokuActions`, `sudokuStatuses`, `sudokuFields`, `sudokuGrids`, `sudok
 |---|---|
 | `sudokuStationCellAt(k)` | A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them. |
 | `sudokuStationButtonRect(button)` |  |
+| `sudokuStationFillInkList(look)` |  |
+| `sudokuStationDigitInkList(look)` |  |
+| `sudokuStationButtonInkList(look)` |  |
 | `sudokuStationAltBox(k)` | Whether a cell's box is a dark one: the boxes alternate as a chequer, the corners and the centre light. |
 | `sudokuStationRestFill(k)` |  |
 | `sudokuStationButtonRest(code)` |  |
@@ -1062,47 +1646,53 @@ Values: `sudokuActions`, `sudokuStatuses`, `sudokuFields`, `sudokuGrids`, `sudok
 | `sudokuStationPrototypes()` |  |
 | `sudokuStationEmblem()` | The hologram the station's chooser turns for Sudoku ('sudokuEmblem', game-station.puck's): a box of nine tiles in a bright frame, its givens standing proud of both faces in amber. |
 | `sudokuStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (Sudoku's place in the station's catalog). |
-| `sudokuStationState(stations, look = sudokuStationLook)` | What the world holds for the stations' Sudoku, inside its 'state.world' block: the game's tables, one a station (rules.puck), and for the glass each station's cursors (keyed 'near' and 'far', at the board's centre), pencil mode and status line's last code, and its members of the families the board's paints read (each cell's fill and digit inks, digit and pencil marks; each button's ink) with the codes they were last written for; and the lookups every station's rules copy from. |
+| `sudokuStationState(stations)` | What the world holds for the stations' Sudoku, inside its 'state.world' block: the game's tables, one a station (rules.puck), and for the glass each station's cursors (keyed 'near' and 'far', at the board's centre), pencil mode and status line's last code, and its members of the families the board's paints read (each cell's fill and digit codes, which number their inks, and its digit and pencil marks; each button's code); and the lookups every station's rules copy from. |
 | `sudokuStationAsk(action, cell = 0, digit = 0)` | A request through a station's mailbox (rules.puck's door): 'action', on 'cell' with 'digit' where it names them. |
 | `sudokuStationRules(game, refusesClashes = false, answers = false)` | The stations' Sudoku, one set for every station after 'gameStationRules': the chairs' presses, then the game's own rules (rules.puck's 'sudokuGame', 'refusesClashes' and 'answers' its), then the glass, which follows what the game wrote. |
 | `sudokuCommands(stations)` | The console's commands over every station: 'sudoku.deal' deals a level's puzzle, 'sudoku.move' writes a digit (0 clears), 'sudoku.mark' toggles a pencil mark, each through the station's mailbox as a chair's pick does. |
 
 Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`.
 
-## games/tictactoe/rules.puck
+## games/table-world.puck
 
 | Declaration | What it does |
 |---|---|
-| `tictactoeAt(cell, size)` | A cell's coordinates in a box 'size' a side, and whether coordinates lie in a box 'layers' deep. |
-| `tictactoeInBox(p, size, layers)` |  |
-| `tictactoeCellOf(p, size)` |  |
-| `tictactoeLines(size, layers)` | Every line of the box, each a list of its 'size' cells from the end a direction starts at: a line starts at a cell whose step back leaves the box and whose 'size - 1' steps on stay in it. |
-| `tictactoeThrough(lines, cell)` | The lines through each cell, padded with -1 to the most any cell lies on. |
-| `tictactoeMostThrough(lines, cells)` |  |
-| `tictactoeState(count, size = 3, layers = 1, computers = [], pace = 30, playing = 1)` | Tic-tac-toe's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each table's board and line counts; the lines' cells and the lines through each cell, which every table shares; and whether the computer plays X or O at a table ('computers', the marks it plays everywhere) and the ticks it waits before it moves ('pace'). |
-| `tictactoeGame(size = 3, layers = 1)` | The game's rules for boxes of 'size' and 'layers', once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
-| `tictactoeWorth(own, other, size)` | What a line is worth to the computer playing 'mark' on a cell of it: a line both marks hold is worth nothing; a line only 'mark' holds is worth more the more it holds, most of all one cell from won; a line only the other mark holds is worth blocking, most of all one cell from lost, a little less than winning. |
-| `tictactoeComputer(size = 3, layers = 1)` | The computer's play at the marks 'tictactoeComputerX' and 'tictactoeComputerO' name, expanded at the world's top level after the game's rules. |
+| `crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4], phoneSeat = 1)` | One Crazy Eights table of four seats as a world: 'players' names the principal at each seat ("" for none), each granted its own inbox and the table's requests (cards/table.puck's 'cardTableGrants'), and 'computers' the seats the computer plays. |
 
-Values: `tictactoeDirections`, `tictactoeFields`.
-
-## games/tictactoe/station.puck
+## games/tic-tac-toe/rules.puck
 
 | Declaration | What it does |
 |---|---|
-| `tictactoeStationCellAt(k)` | A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them. |
-| `tictactoeStationCellPaints(index, k)` | A cell's two paints on station 'index''s board: its fill and its mark. |
-| `tictactoeStationScore(index)` |  |
-| `tictactoeStationPrototype(station, index, look = tictactoeStationLook)` | Station 'index''s board, '<id>-tictactoe', in the station's own frame: a panel a row of cells and one a score strip, all a millimetre over the glass, and the grid standing over them. |
-| `tictactoeStationPrototypes()` |  |
-| `tictactoeStationEmblem()` | The hologram the station's chooser turns for tic-tac-toe ('tictactoeEmblem', game-station.puck's): the grid's four bright bars, an amber X in two corners and an O between them. |
-| `tictactoeStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (tic-tac-toe's place in the station's catalog). |
-| `tictactoeStationState(stations, look = tictactoeStationLook)` | What the world holds for the stations' tic-tac-toe, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's cursors (keyed 'near' and 'far', at the centre) and status line's last code; its members of the families the board's paints read (each cell's fill and mark inks and its mark's glyph) with the codes they were last written for; and the lookups every station's rules copy from. |
-| `tictactoeStationAsk(mark, cell)` | A move through a station's mailbox (rules.puck's door): 'mark' claims 'cell'. |
-| `tictactoeStationRules(game)` | The stations' tic-tac-toe, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the marks whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the glass, which follows what the game wrote. |
-| `tictactoeCommands(stations)` | The console's commands over every station: 'tictactoe.move' claims a cell for a mark, 'tictactoe.new' starts a game. |
+| `ticTacToeAt(cell, size)` | A cell's coordinates in a box 'size' a side, and whether coordinates lie in a box 'layers' deep. |
+| `ticTacToeInBox(p, size, layers)` |  |
+| `ticTacToeCellOf(p, size)` |  |
+| `ticTacToeLines(size, layers)` | Every line of the box, each a list of its 'size' cells from the end a direction starts at: a line starts at a cell whose step back leaves the box and whose 'size - 1' steps on stay in it. |
+| `ticTacToeThrough(lines, cell)` | The lines through each cell, padded with -1 to the most any cell lies on. |
+| `ticTacToeMostThrough(lines, cells)` |  |
+| `ticTacToeState(count, size = 3, layers = 1, computers = [], pace = 30, playing = 1)` | Tic-tac-toe's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each table's board and line counts; the lines' cells and the lines through each cell, which every table shares; and whether the computer plays X or O at a table ('computers', the marks it plays everywhere) and the ticks it waits before it moves ('pace'). |
+| `ticTacToeGame(size = 3, layers = 1)` | The game's rules for boxes of 'size' and 'layers', once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `ticTacToeWorth(own, other, size)` | What a line is worth to the computer playing 'mark' on a cell of it: a line both marks hold is worth nothing; a line only 'mark' holds is worth more the more it holds, most of all one cell from won; a line only the other mark holds is worth blocking, most of all one cell from lost, a little less than winning. |
+| `ticTacToeComputer(size = 3, layers = 1)` | The computer's play at the marks 'ticTacToeComputerX' and 'ticTacToeComputerO' name, expanded at the world's top level after the game's rules. |
 
-Values: `tictactoeStationCell`, `tictactoeStationBoard`, `tictactoeStationSkin`, `tictactoeStationLift`, `tictactoeStationTop`, `tictactoeStationNearScore`, `tictactoeStationFarScore`, `tictactoeStationLook`, `tictactoeStationFills`, `tictactoeStationGlyphTexts`, `tictactoeStationLineTexts`.
+Values: `ticTacToeDirections`, `ticTacToeFields`.
+
+## games/tic-tac-toe/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `ticTacToeStationCellAt(k)` | A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them. |
+| `ticTacToeStationCellPaints(index, k, look)` | A cell's two paints on station 'index''s board: its fill in the ink its fill code numbers, and its mark in its mark's. |
+| `ticTacToeStationScore(index)` |  |
+| `ticTacToeStationPrototype(station, index, look = ticTacToeStationLook)` | Station 'index''s board, '<id>-ticTacToe', in the station's own frame: a panel a row of cells and one a score strip, all a millimetre over the glass, and the grid standing over them. |
+| `ticTacToeStationPrototypes()` |  |
+| `ticTacToeStationEmblem()` | The hologram the station's chooser turns for tic-tac-toe ('ticTacToeEmblem', game-station.puck's): the grid's four bright bars, an amber X in two corners and an O between them. |
+| `ticTacToeStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (tic-tac-toe's place in the station's catalog). |
+| `ticTacToeStationState(stations)` | What the world holds for the stations' tic-tac-toe, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's cursors (keyed 'near' and 'far', at the centre) and status line's last code; its members of the families the board's paints read (each cell's fill code and mark, which number their inks, and its mark's glyph); and the lookups every station's rules copy from. |
+| `ticTacToeStationAsk(mark, cell)` | A move through a station's mailbox (rules.puck's door): 'mark' claims 'cell'. |
+| `ticTacToeStationRules(game)` | The stations' tic-tac-toe, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the marks whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the glass, which follows what the game wrote. |
+| `ticTacToeCommands(stations)` | The console's commands over every station: 'tic-tac-toe.move' claims a cell for a mark, 'tic-tac-toe.new' starts a game. |
+
+Values: `ticTacToeStationCell`, `ticTacToeStationBoard`, `ticTacToeStationSkin`, `ticTacToeStationLift`, `ticTacToeStationTop`, `ticTacToeStationNearScore`, `ticTacToeStationFarScore`, `ticTacToeStationLook`, `ticTacToeStationFills`, `ticTacToeStationGlyphTexts`, `ticTacToeStationLineTexts`.
 
 ## gravity.puck
 
@@ -1520,12 +2110,16 @@ Values: `weylRatios`.
 | `timerRegister(name)` | A timer and a 0/1 counter register, as every action declares them. |
 | `flagRegister(name, initial = 0)` |  |
 | `sprintAction(multiplier = 2, channel = "run")` | Sprint: the 'channel' held multiplies the kit's pace by 'multiplier'. |
-| `jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = [])` | Jump: a press on the ground launches at 'speed' metres a second, and while 'airJumps' more remain, a press in the air launches again. |
+| `jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = [], buffer = 0, coyote = 0, wall = null, drop = null)` | Jump: a press on the ground launches at 'speed' metres a second, and while 'airJumps' more remain, a press in the air launches again. |
+| `dropThrough(channel = "down", seconds = 0.2)` | A drop through a platform, for 'jumpAction''s 'drop': a jump press on the ground while 'channel' is held raises the body's 'dropping' register for 'seconds', and a platform whose solid row names it ('solid { passes ["dropping"] }') lets the body through while it is raised. |
+| `wallJump(speed, push = 9, seconds = 0.15)` | A jump off a wall, for 'jumpAction''s 'wall': a press while the body holds a face it cannot stand on (a wall slide's or a climb's) launches it at 'speed' metres a second and pushes it away from the face at 'push' for 'seconds', which its 'wallJumping' timer runs for. |
+| `wallSlideAction(speed = 3, fall = 30, rise = standardGravity.rise, cone = [80, 100], reach = 0.5, alignment = 0.6, when = [])` | Wall slide: in the air, a body driven into a holdable wall (the world's 'collision.defaultHold', a placement's 'grip { holdable }') holds it, facing it, and slides down it no faster than 'speed' metres a second, falling at 'fall' metres a second squared until it does. |
+| `glideAction(speed = 2.5, fall = 12, rise = standardGravity.rise, when = [])` | Glide: a press of the 'glide' channel in the air opens the glide, and while it stays held and the body is falling the body sinks no faster than 'speed' metres a second, falling at 'fall' metres a second squared until it does. |
 | `dashAction(speed = 14, duration = 0.2, cooldown = 0.8)` | Dash: a timed burst of 'speed' metres a second for 'duration' along the direction the body is moving (or faces), allowed again after 'cooldown'. |
 | `turnAroundAction(beyond = 1.75, above = 2.5, skid = 0.1, spin = 0.1)` | Turn-around: pushed on the ground more than 'beyond' radians from its heading (100 degrees by default, where Super Mario 64 turns Mario round) while it moves at 'above' metres a second or faster, a body plants and skids for 'skid' seconds holding its heading while it brakes, then spins onto the push over 'spin' seconds, so a reversal reads as a plant and a spin rather than a long swing round. |
 | `contactTravel(query, seconds, curve)` | Move to a destination proven by the body's contact field. |
 | `supportTravel(direction, height, depth, reach, carry, seconds, curve)` |  |
-| `mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = [])` | Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. |
+| `mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = [], ground = [held(channel: "run")])` | Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. |
 | `staminaRestore(rate = 3)` | What a row a climber rests under restores: 'rate' of stamina a second, while the body stands on ground. |
 | `climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, driveAlignment = 0.5, driveSeconds = 0.2, airGrabSeconds = 0.2, staminaMax = 10, moveSpend = 1, restSpend = 0, jumpCost = 2, jumpSpeed = 9, jumpSeconds = 0.2, regrabSeconds = 0.4, mantleHeight = 2.3, mantleDepth = 0.8, mantleSeconds = 0.5, cornerDepth = 0.45, cornerSeconds = 0.4, edgeReach = 0.35)` | Climb: the body takes a holdable wall by walking or falling into it, climbs it the way the stick points, hangs for free, leaps on it for a chunk of stamina, lets go on a press of the context button ('interact', which engages and leaves a terminal), and pulls itself up over the top. |
 | `jetpackAction(speed = 10, spendRate = 0.001, capacity = 1000)` | Jetpack: thrust, hover and boost. |
@@ -1543,7 +2137,7 @@ Values: `noAction`, `notFlying`.
 |---|---|
 | `bodyCamera(height)` | The chase camera's offsets on a body 'height' metres tall, in its own frame: the look's pivot, the targets it migrates to as geometry shortens the boom (fading the body, or cutting away above it), and the first-person eye. |
 | `wornScreenMount(mount, screens, side = "wornScreenSide")` | A suit's worn screen slot (../worn-screen.puck): 'mount' is where the screen sits, in the suit look's left-side frame ('part' the forearm it rides, 'at' the middle of its face, 'shoulder' and 'elbow' the pivots its raise turns about), mirrored for the right; 'screens' the palette slots of the left and right glass; 'side' the body register that says which side wears it (the menu's 'wornScreenSide'). |
-| `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null)` | One form, as the contract above describes it. |
+| `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null, gravity = standardGravity, sink = standardSink, motion = {})` | One form, as the contract above describes it. |
 | `playerAvatar(name, body, suits = [], worn = null, companion = null)` | One avatar, as the contract above describes it. |
 | `wornForm(avatar)` | The form an avatar's body is born in. |
 | `formsGranting(avatar, action)` | The worn-suit register's values of the forms granting an action (actions.puck's names: "jetpack", "dash", …), so a rule asks whether a body's form grants it rather than listing the suits that do:  when any(formsGranting(avatar, "jetpack"), v => bodyState(each, suit) == v) |
@@ -1552,9 +2146,10 @@ Values: `noAction`, `notFlying`.
 | `formRestore(form)` | What a form's kit holds, rests under and moves at, read from its actions. |
 | `formSpeed(form)` |  |
 | `restoring(hold, restore)` |  |
-| `formFacing(form)` | The walk's facing, with the turn-around a form's actions grant. |
-| `playerKit(form, bodyContact = "Solid")` | The kit a form wears: its capsule standing 'height' tall from the ground on spheres of 'radius', the standard walk with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them), every action's shaping ahead of the walk's own, and every action's programs. |
-| `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid")` | The player: everything the module authors from one avatar's contract (see the head of this file). |
+| `formFacing(form)` | The form's facing, with the turn-around its actions grant. |
+| `formFall(form, hold)` | A row of the form's kit that falls, under the form's own arc and sink speed. |
+| `playerKit(form, bodyContact = "Solid")` | The kit a form wears: its capsule standing 'height' tall from the ground on spheres of 'radius', the form's walk with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them), every action's shaping ahead of the walk's own, and every action's programs. |
+| `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid", chase = true, companions = null, granted = [])` | The player: everything the module authors from one avatar's contract (see the head of this file). |
 | `playerCompanion(avatar, owner, attention = 4, lead = 3, roster = false)` | The player's companion: the standard companion (../companion.puck) for the seat 'owner', arriving at the avatar's companion offset; its body is its placement's inhabitant, wherever the world's census seats it. |
 
 Values: `playerSplits`.
@@ -1686,7 +2281,7 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `sampledCurve(name, from, to, count, f, slope, bend)` | A world 'curves' row sampling the function 'f' at 'count' evenly spaced X from 'from' to 'to': each knot carries the function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots follows the function closely. |
 | `sampledKnot(x, f, slope, bend)` |  |
 | `travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1)` | The four directions a walker's stride blends between, as curves of a 'travelDirection' driver read at cadence 1: its phase is the travel's angle from the body's facing, positive to the body's left. |
-| `strideCurve(name, base, growth)` |  |
+| `strideCurve(name, base, growth, paces = stridePaces)` |  |
 | `rampCurve(name, from, to, low, high)` | A world 'curves' row easing from 'low' at X 'from' to 'high' at X 'to' along the smoothstep cubic, flat at both ends and held beyond them: a weight that fades a motion in over a range of pace. |
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
@@ -1801,6 +2396,15 @@ Values: `rainbowFilm`.
 | `shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn = 1.4, maxPitch = 1.5, seat = [ 0, 0.7, 0.2 ], exit = [3, 0.4, 0], camera = "ship-space-camera")` | A ship in space: the space kit a world selects by the 'space' register ('shipCraft'). |
 | `shipCamera(rig = "ship-camera", distance = 12, pitch = 0.2, pivot = [0, 1.6, 0], target = [0, 3.4, 0], fieldOfView = 1.05, minimumBoom = 5.5, maxRise = 0.5, eyePoint = [ 0, 2.0, -0.9 ], frequency = 2.6, spaceRig = "ship-space-camera", spaceDistance = 20, spacePitch = 0.15, spaceFieldOfView = 1.2)` | The pilot's cameras: chase rigs sized to the hull, which a seat takes while it rides the ship (the kit's 'mount.camera'): 'rig' in the air and 'spaceRig' in space (the space kit's). |
 | `shipLook(name = "ship", hull = "#E8DCC4", trim = "#C5533A", metal = "#4A4650", glass = "#9FD8E8", glow = "#FFB45A")` | The skiff: a rounded hull on two skids under a glass canopy, a tail fin, two short wings and a lit engine bell. |
+
+## side-on.puck
+
+| Declaration | What it does |
+|---|---|
+| `sideOnPlane(plane = 0)` | The lane's plane as a form's motion plane: every point whose depth is 'plane', the world Z the lane stands at (the camera's 'plane'). |
+| `sideOnInputs()` | The channels a side-on seat adds to the standard's (../inputs.puck): 'up' and 'down', held, which a world's rules and actions read beside 'jump' and 'interact' (a look up, a drop through a platform, a door). |
+| `sideOnCamera(rig = "side-on-camera", distance = 14, height = 1.6, fieldOfView = 0.8, lead = 2.4, leadSpeed = 6, bounds = null, plane = 0, frequency = 5, damping = 1, rise = 2.6, riseDamping = 1, rateHz = 60)` | The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a focus the rules keep for each player. |
+| `sideOnControls(actions = [])` | The side-on seat's controls, a binding overlay row: the resting page of the default group. |
 
 ## size-field.puck
 

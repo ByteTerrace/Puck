@@ -9,15 +9,16 @@ using Puck.World.Transpiler;
 
 namespace Puck.Cli.Official;
 
-// Resolves sources[] (the authoring workspace: every package the published package's entry reads — the package itself
-// and each one its composition imports, bases on or references a file of — with every .puck source in each,
+// Resolves sources[] (the authoring workspace: every package the published package's worlds read — the package itself
+// and each one their compositions import, base on or reference a file of — with every .puck source in each,
 // recursively, the embedding and asset locks a compile reads beside one, and every .world.json document with no .puck
 // source emitting its name, each published byte for byte and keyed relative to the worlds tree that holds the
 // packages), documents[] (every document that workspace authors, named by its document name
 // (WorldDocumentName) and described by its own JSON — never a full WorldDefinition parse, which most fragments refuse
-// standalone by design — each naming the sources[] file that authors it), and composed[] (the root document, the
-// package manifest's entry, resolved through its whole imports graph, parsed,
-// migrated, validated, and re-serialized — the one document this tree proves boots). A .puck source authors exactly the names it emits (WorldCompilation.DocumentNames):
+// standalone by design — each naming the sources[] file that authors it), and composed[] (every world document the
+// published package itself authors, its manifest's entry first and named as the manifest's entry, each resolved through
+// its whole imports graph, parsed, migrated, validated, and re-serialized — the documents this tree proves boot). A
+// .puck source authors exactly the names it emits (WorldCompilation.DocumentNames):
 // its stem, or one per world a composition source declares, or none for a module library, so a .world.json file named
 // like a library, or like a composition that declares no world of its stem, is that name's carrier; a .world.json file
 // beside the source of its name emitting that name is never read. Every authored document name is unique ignoring
@@ -175,6 +176,32 @@ public static class OfficialWorldDocumentScanner {
 
         return true;
     }
+    // A document's role (OfficialDocumentRoles): a shard by its folder, the standard by its name, a world by declaring
+    // a document id, and a fragment otherwise.
+    private static string RoleOf(string name, string? documentId) => (name.Contains(
+        comparisonType: StringComparison.Ordinal,
+        value: "/shards/"
+    )
+        ? OfficialDocumentRoles.Shard
+        : (string.Equals(
+            a: name,
+            b: StandardDocumentName,
+            comparisonType: StringComparison.Ordinal
+        )
+            ? OfficialDocumentRoles.Standard
+            : ((documentId is { Length: > 0 })
+                ? OfficialDocumentRoles.World
+                : OfficialDocumentRoles.Fragment
+    )));
+    // The document id a document's JSON declares, or null for one that declares none or does not parse (which its
+    // description refuses by name).
+    private static string? DocumentIdOf(byte[] bytes) {
+        try {
+            return ((JsonNode.Parse(utf8Json: bytes) as JsonObject)?["documentId"] as JsonValue)?.GetValue<string>();
+        } catch (Exception exception) when ((exception is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)) {
+            return null;
+        }
+    }
     private static bool TryDescribeDocument(AuthoredDocument document, OfficialObjectWriter writer, out OfficialDocumentEntry? entry, out string reason) {
         entry = null;
 
@@ -196,21 +223,10 @@ public static class OfficialWorldDocumentScanner {
 
         var documentId = (root["documentId"] as JsonValue)?.GetValue<string>();
         var hasImports = root.ContainsKey(propertyName: ImportsMemberName);
-        var role = (document.Name.Contains(
-            comparisonType: StringComparison.Ordinal,
-            value: "/shards/"
-        )
-            ? OfficialDocumentRoles.Shard
-            : (string.Equals(
-                a: document.Name,
-                b: StandardDocumentName,
-                comparisonType: StringComparison.Ordinal
-            )
-                ? OfficialDocumentRoles.Standard
-                : ((documentId is { Length: > 0 })
-                    ? OfficialDocumentRoles.World
-                    : OfficialDocumentRoles.Fragment
-        )));
+        var role = RoleOf(
+            documentId: documentId,
+            name: document.Name
+        );
         var imports = new List<OfficialImportRef>();
 
         if ((root[ImportsMemberName] as JsonArray) is { } importsArray) {
@@ -271,14 +287,16 @@ public static class OfficialWorldDocumentScanner {
         out IReadOnlyList<OfficialSourceEntry> sources,
         out IReadOnlyList<OfficialDocumentEntry> documents,
         out IReadOnlyList<OfficialComposedEntry> composed,
-        out WorldDefinition? composedDefinition,
+        out IReadOnlyList<WorldDefinition> composedDefinitions,
+        out string entry,
         out string workspaceRoot,
         out string reason
     ) {
         sources = [];
         documents = [];
         composed = [];
-        composedDefinition = null;
+        composedDefinitions = [];
+        entry = string.Empty;
         workspaceRoot = string.Empty;
 
         var package = Path.GetFullPath(path: worldsDirectory);
@@ -304,51 +322,59 @@ public static class OfficialWorldDocumentScanner {
             return false;
         }
 
-        // The root is the package's entry, a document like any other: it resolves by name to its source when it has one.
+        // The package's worlds are every world document it authors, its entry first: the entry is the world it boots, and
+        // each other world (a website's table) is one a player opens on its own. Each resolves by name to its source
+        // when it has one.
         var rootName = $"{Puck.Abstractions.PuckPaths.Relative(relativeTo: tree, path: package)}/{manifest.Entry}";
-        var rootIndex = authored.FindIndex(match: document => string.Equals(
+        var root = authored.Find(match: document => string.Equals(
             a: document.Name,
             b: rootName,
             comparisonType: StringComparison.Ordinal
         ));
 
-        if (rootIndex < 0) {
+        if (root.Name is null) {
             reason = $"no document named '{rootName}' ({WorldDocumentName.SourceFile(name: manifest.Entry)} or {WorldDocumentName.DocumentFile(name: manifest.Entry)}, the entry of package '{manifest.Id}') is authored under {package}.";
 
             return false;
         }
 
-        var root = authored[rootIndex];
-        var rootPath = Path.Combine(
-            path1: tree,
-            path2: root.Source
-        );
-        WorldDefinition definition;
+        var worlds = authored
+            .Where(predicate: document => !string.Equals(a: document.Name, b: rootName, comparisonType: StringComparison.Ordinal) &&
+                string.Equals(a: RoleOf(documentId: DocumentIdOf(bytes: document.Bytes), name: document.Name), b: OfficialDocumentRoles.World, comparisonType: StringComparison.Ordinal))
+            .OrderBy(keySelector: static document => document.Name, comparer: StringComparer.Ordinal)
+            .Prepend(element: root)
+            .ToList();
+        var definitions = new List<WorldDefinition>(capacity: worlds.Count);
 
-        // The engine's composer validates the root as publishable and records every file it read, and the packages
-        // those files lie in are the rest of the workspace: the standard, the gallery and whatever else the entry
+        // The engine's composer validates each world as publishable and records every file it read, and the packages
+        // those files lie in are the rest of the workspace: the standard, the gallery and whatever else a world
         // imports, bases on or references (WorldShipment, the rule a player build ships by).
-        try {
-            var composition = WorldPrepareCommand.Compose(primary: rootPath);
+        foreach (var world in worlds) {
+            try {
+                var composition = WorldPrepareCommand.Compose(primary: Path.Combine(
+                    path1: tree,
+                    path2: world.Source
+                ));
 
-            definition = composition.Worlds[0].Definition;
+                definitions.Add(item: composition.Worlds[0].Definition);
 
-            foreach (var read in WorldShipment.Of(composed: composition, tree: tree).Packages) {
-                if (!TryAddPackage(
-                    authored: authored,
-                    package: read,
-                    published: published,
-                    reason: out reason,
-                    tree: tree,
-                    writer: writer
-                )) {
-                    return false;
+                foreach (var read in WorldShipment.Of(composed: composition, tree: tree).Packages) {
+                    if (!TryAddPackage(
+                        authored: authored,
+                        package: read,
+                        published: published,
+                        reason: out reason,
+                        tree: tree,
+                        writer: writer
+                    )) {
+                        return false;
+                    }
                 }
-            }
-        } catch (InvalidDataException exception) {
-            reason = $"composing '{rootName}' ({root.Source}): {exception.Message}";
+            } catch (InvalidDataException exception) {
+                reason = $"composing '{world.Name}' ({world.Source}): {exception.Message}";
 
-            return false;
+                return false;
+            }
         }
 
         var entries = new List<OfficialDocumentEntry>();
@@ -356,45 +382,51 @@ public static class OfficialWorldDocumentScanner {
         foreach (var document in authored) {
             if (!TryDescribeDocument(
                 document: document,
-                entry: out var entry,
+                entry: out var described,
                 reason: out reason,
                 writer: writer
             )) {
                 return false;
             }
 
-            entries.Add(item: entry!);
+            entries.Add(item: described!);
         }
 
+        sources = [.. published.Values.OrderBy(keySelector: static source => source.Name, comparer: StringComparer.Ordinal)];
+        documents = entries;
+        workspaceRoot = tree;
+        composed = [.. worlds.Select(selector: (world, index) => Composed(
+            definition: definitions[index],
+            name: world.Name,
+            writer: writer
+        ))];
+        composedDefinitions = definitions;
+        entry = rootName;
+        reason = string.Empty;
+
+        return true;
+    }
+    // Stores one composed world's canonical bytes and describes them under its document name.
+    private static OfficialComposedEntry Composed(WorldDefinition definition, string name, OfficialObjectWriter writer) {
         var canonicalBytes = WorldDefinitionSerialization.Serialize(definition: definition);
         var pin = WorldDefinitionFileSource.ComputeContentHash(content: canonicalBytes);
-
         var (objectPath, hash, size) = writer.Put(bytes: canonicalBytes);
         var identity = (string.IsNullOrWhiteSpace(value: definition.DocumentId)
             ? null
             : $"puck:world/{Uri.EscapeDataString(stringToEscape: definition.DocumentId)}?schema={definition.Schema}&hash={pin}"
         );
 
-        sources = [.. published.Values.OrderBy(keySelector: static source => source.Name, comparer: StringComparer.Ordinal)];
-        documents = entries;
-        workspaceRoot = tree;
-        composed = [
-            new OfficialComposedEntry(
-                ContentType: "application/json",
-                DocumentId: (definition.DocumentId ?? string.Empty),
-                Hash: hash,
-                Identity: ((identity is null)
-            ? null
-            : JsonValue.Create(value: identity)),
-                Name: rootName,
-                Path: objectPath,
-                Pin: pin,
-                Size: size
-            ),
-        ];
-        composedDefinition = definition;
-        reason = string.Empty;
-
-        return true;
+        return new OfficialComposedEntry(
+            ContentType: "application/json",
+            DocumentId: (definition.DocumentId ?? string.Empty),
+            Hash: hash,
+            Identity: ((identity is null)
+                ? null
+                : JsonValue.Create(value: identity)),
+            Name: name,
+            Path: objectPath,
+            Pin: pin,
+            Size: size
+        );
     }
 }

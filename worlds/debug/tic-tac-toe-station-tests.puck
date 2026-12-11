@@ -1,0 +1,94 @@
+// Tic-tac-toe on a game station (../standard/games/tic-tac-toe/station.puck), on a station of its own (game-stations.puck's
+// gameStationRoom, booted on tic-tac-toe): `puck test worlds/debug/tic-tac-toe-station-tests.puck --reproduce`. The board's
+// cells are 0.3 m across round the board area's middle (0, 0.04), cell k at x = 0.3 - 0.3 (k % 3), z = 0.34 - 0.3 (k / 3),
+// the glass at y = 0.95; the near chair plays X and the far chair O, and the computer plays a mark whose chair stands
+// empty.
+
+schema: "puck.world.definition.v1"
+documentId: "tic-tac-toe-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["tic-tac-toe"]))
+
+// With both chairs empty the computer plays both marks, and the game runs to its end.
+test "the computer plays both empty chairs to the end" {
+  when {
+    ticks 600
+  }
+  expect {
+    ticTacToeTable[0] == 1
+    ticTacToeWinner[0] > 0
+    gameStationStatus[0] != "X TO MOVE"
+  }
+}
+
+// Seated at the near chair, a pick on a cell claims it for X, and the computer answers as O.
+test "a seated player plays X and the computer answers" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.3 3 0.34
+    ticks 3
+    seat1: body.press confirm
+    ticks 60
+  }
+  expect {
+    ticTacToeBoardOf0[0] == 1
+    ticTacToeMoves[0] == 2
+    ticTacToeTurn[0] == 1
+    ticTacToeGlyphOf0[0] == "X"
+    gameStationStatus[0] == "X TO MOVE"
+  }
+}
+
+// A won line lights in the winner's ink, the score counts it, and the status line says who won.
+test "a won game lights its line" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[1] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeBoardOf0[8] = 2
+    ticTacToeMoves[0] = 4
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 1 down -0.3 3 0.34 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.3 3 0.34 0 -1 0
+    ticks 3
+  }
+  expect {
+    ticTacToeWinner[0] == 1
+    ticTacToeXWins[0] == 1
+    ticTacToeFillCodeOf0[2] == 3
+    ticTacToeFillCodeOf0[4] == 0
+    gameStationStatus[0] == "X WINS  -  PICK FOR A NEW GAME"
+  }
+}
+
+// Once a game is decided, a pick anywhere on the board starts the next, the mark that did not start the last moving first.
+test "a pick on a decided game starts the next" {
+  given {
+    ticTacToeBoardOf0[0] = 1
+    ticTacToeBoardOf0[4] = 2
+    ticTacToeMoves[0] = 2
+    ticTacToeWinner[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.contact 2 down 0 3 0.04 0 -1 0
+    ticks 2
+    seat1: source.contact 2 up 0 3 0.04 0 -1 0
+    ticks 3
+  }
+  expect {
+    ticTacToeWinner[0] == 0
+    ticTacToeTurn[0] == 2
+    sum(ticTacToeBoardOf0) == 0
+  }
+}

@@ -87,6 +87,8 @@ public enum WorldDocumentInput : byte {
     Hud,
     /// <summary>The <c>icons</c> member.</summary>
     Icons,
+    /// <summary>The <c>interface</c> member.</summary>
+    Interface,
     /// <summary>The world rows of the <c>state</c> member.</summary>
     StateWorld,
     /// <summary>The body slots of the <c>state</c> member.</summary>
@@ -581,6 +583,7 @@ internal static class WorldDocumentInputTable {
         (WorldDocumentInput.Grants, static d => d.GrantsRaw),
         (WorldDocumentInput.Hud, static d => d.HudRaw),
         (WorldDocumentInput.Icons, static d => d.IconsRaw),
+        (WorldDocumentInput.Interface, static d => d.InterfaceRaw),
         (WorldDocumentInput.StateWorld, static d => d.StatePart(input: WorldDocumentInput.StateWorld)),
         (WorldDocumentInput.StateBody, static d => d.StatePart(input: WorldDocumentInput.StateBody)),
         (WorldDocumentInput.StateIdentity, static d => d.StatePart(input: WorldDocumentInput.StateIdentity)),
@@ -692,6 +695,7 @@ internal static class WorldDocumentInputTable {
         WorldDocumentInput.Grants => new WorldDefinition { GrantsRaw = d.GrantsRaw },
         WorldDocumentInput.Hud => new WorldDefinition { HudRaw = d.HudRaw },
         WorldDocumentInput.Icons => new WorldDefinition { IconsRaw = d.IconsRaw },
+        WorldDocumentInput.Interface => new WorldDefinition { InterfaceRaw = d.InterfaceRaw },
         WorldDocumentInput.StateWorld => new WorldDefinition { StateRaw = new WorldStateSection(World: d.StateRaw?.World) },
         WorldDocumentInput.StateBody => new WorldDefinition { StateRaw = new WorldStateSection(Body: d.StateRaw?.Body) },
         WorldDocumentInput.StateIdentity => new WorldDefinition { StateRaw = new WorldStateSection(Identity: d.StateRaw?.Identity) },

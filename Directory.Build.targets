@@ -141,6 +141,28 @@
         </ItemGroup>
     </Target>
 
+    <!-- An executable that reports the world schema it was built with (a project setting PuckWorldSchemaIdentity, the
+         browser engine) carries the checked-in schema's content identity, which `puck schema` writes beside the schema
+         (WorldSchema.IdentityFileName) and its check holds to it, as the AppContext value
+         Puck.WorldSchemaIdentity (WorldSchema.BuiltIdentityKey), the same way and for the same reason as the source stamp
+         above: a schema edit rewrites the runtime configuration and compiles nothing. A consumer compares it with the
+         identity a schema bundle carries (x-puck.identity), so two commits whose schemas agree interoperate and two whose
+         schemas differ never do. -->
+    <Target Name="PuckStampWorldSchemaIdentity" Condition="'$(PuckWorldSchemaIdentity)' == 'true' AND '$(DesignTimeBuild)' != 'true'"
+            BeforeTargets="GenerateBuildRuntimeConfigurationFiles;GeneratePublishRuntimeConfigurationFile">
+        <PropertyGroup>
+            <_PuckWorldSchemaIdentityFile>$(MSBuildThisFileDirectory)src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity</_PuckWorldSchemaIdentityFile>
+        </PropertyGroup>
+        <ReadLinesFromFile File="$(_PuckWorldSchemaIdentityFile)">
+            <Output TaskParameter="Lines" PropertyName="_PuckWorldSchemaIdentity" />
+        </ReadLinesFromFile>
+        <Error Condition="'$(_PuckWorldSchemaIdentity)' == ''" Text="The world schema identity '$(_PuckWorldSchemaIdentityFile)' is missing or empty; run `puck schema` to write it." />
+        <ItemGroup>
+            <RuntimeHostConfigurationOption Include="Puck.WorldSchemaIdentity" Value="$(_PuckWorldSchemaIdentity)" />
+            <GenerateRuntimeConfigurationFilesInputs Include="$(_PuckWorldSchemaIdentityFile)" />
+        </ItemGroup>
+    </Target>
+
     <!-- The artifact producer records evaluated test outputs, including any future test projects or TFMs.
          Consumers run these assemblies directly and do not need to evaluate the solution or install workloads. -->
     <Target Name="PuckRecordTestAssembly" AfterTargets="Build"

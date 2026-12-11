@@ -26,7 +26,7 @@ public sealed class PlanarImpulseUnitDirectionLawTests {
             Composition: true
         );
         var dashAction = new ActionSpec(
-            OnPress: new ActionTrigger(
+            OnPress: [new ActionTrigger(
                 Gate: null,
                 LatchSeconds: 0f,
                 Effects: [new WorldEffect.PlanarImpulse(
@@ -34,7 +34,7 @@ public sealed class PlanarImpulseUnitDirectionLawTests {
                         Speed: 10m,
                         DurationSeconds: 0.2m
                     )]
-            ),
+            )],
             OnRelease: null
         );
 

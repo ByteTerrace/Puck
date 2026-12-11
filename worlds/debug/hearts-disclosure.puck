@@ -20,14 +20,14 @@ bodies {
 state {
   world {
     cardDeckState()
-    heartsState(count: 1, seats: [["seat1", "seat2", "seat3", "seat4"]], pace: 0)
+    heartsState(count: 1, players: [["seat1", "seat2", "seat3", "seat4"]], pace: 0)
   }
 }
 heartsGame()
 
 // The editor session may also write the table's restricted rows.
 admission: disclosureSessions(
-  ["heartsSealedOf0", "heartsHeld1Of0", "heartsHand1Of0", "heartsHeld3Of0", "heartsAct1Of0", "cardSuit"]
+  ["heartsStockOf0", "heartsHeld1Of0", "heartsHand1Of0", "heartsHeld3Of0", "heartsAct1Of0", "cardSuit"]
 )
 
 schedule {
@@ -37,7 +37,7 @@ schedule {
     { tick: 45, principal: "seat2", command: "world.state heartsHand1Of0" }
     { tick: 45, principal: "seat2", command: "world.state heartsHeld1Of0" }
     { tick: 45, principal: "seat2", command: "world.state heartsHand3Of0" }
-    { tick: 45, principal: "seat2", command: "world.state heartsSealedOf0" }
+    { tick: 45, principal: "seat2", command: "world.state heartsStockOf0" }
     { tick: 45, principal: "seat2", command: "world.state cardSuit" }
     { tick: 45, principal: "seat2", command: "world.hud.template h={state.heartsHand1Of0.0}" }
     { tick: 90, principal: "seat2", command: "world.state heartsHand1Of0" }

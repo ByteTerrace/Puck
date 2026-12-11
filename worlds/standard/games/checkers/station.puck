@@ -68,8 +68,9 @@ let checkersStationLook = {
   ]
   crown: "#FFC46A"
 }
-// The ring codes the rules write, which key `checkersStationRingInks`.
+// The ring codes the rules write, each the place of its ink in `checkersStationRingInks`.
 let checkersStationRings = { rest: 0, cursor: 1, rival: 2, picked: 3, last: 4 }
+function checkersStationRingInks(look) = [look.rest, look.cursor, look.rival, look.picked, look.last]
 let checkersStationLineTexts = [
   "CREAM TO MOVE"
   "RED TO MOVE"
@@ -95,10 +96,10 @@ function checkersStationRowPaints(index, row, look) = concat(
     cell => displayRing(
       [checkersStationSquareAt(cell)[0], (checkersStationTop + 0.0004), checkersStationSquareAt(cell)[1]],
       [((checkersStationSquare / 2) - 0.006), ((checkersStationSquare / 2) - 0.006)],
-      $"state.checkersStationRingInkOf{index}.{cell}",
+      $"state.checkersStationRingCodeOf{index}.{cell}",
       0.008,
       0.15
-    )
+    ) with { inks: checkersStationRingInks(look) }
   )
 )
 function checkersStationScore(index) = $"CREAM  {{state.checkersWins1.{index}}}        DRAWS  {{state.checkersDraws.{index}}}        RED  {{state.checkersWins2.{index}}}"
@@ -126,7 +127,7 @@ template checkersStationPrototype(station, index, look = checkersStationLook) {
                 checkersStationScore(index),
                 gameStationLineInk(index, gameStationPlaces[0]),
                 0.026
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
           (look.glass with {
@@ -143,7 +144,7 @@ template checkersStationPrototype(station, index, look = checkersStationLook) {
                 0.026,
                 "center",
                 displayReadingFar
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
         ]
@@ -331,9 +332,9 @@ template checkersStationBoard(station, index, game) {
 // What the world holds for the stations' checkers, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board
 // placement; each station's chair cursors and selections (keyed `near` and `far`) and status line's last code; each dark
-// square's ring code and ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; the pool's
-// rows; and the inks and lines every station's rules copy from.
-template checkersStationState(stations, look = checkersStationLook) {
+// square's ring code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its
+// placement; the pool's rows; and the lines every station's rules copy from.
+template checkersStationState(stations) {
   let count = length(stations)
 
   checkersState(count: count, pace: 30, playing: 0)
@@ -356,11 +357,6 @@ template checkersStationState(stations, look = checkersStationLook) {
       $"{cell}" = checkersStationRings.rest
     }
   }
-  table checkersStationRingInkOf[count]: Text capacity(32) {
-    for cell in checkersDarkSquares {
-      $"{cell}" = look.rest
-    }
-  }
   table checkersStationBodyOf[count] as s capacity(48) {
     for p in range(0, 24) {
       $"{stations[s].id}-checker{p}" = p
@@ -379,7 +375,6 @@ template checkersStationState(stations, look = checkersStationLook) {
       $"{cell}" = cell
     }
   }
-  table checkersStationRingInks: Text capacity(5) = [look.rest, look.cursor, look.rival, look.picked, look.last]
   table checkersStationLines: Text capacity(length(checkersStationLineTexts)) = checkersStationLineTexts
 }
 
@@ -580,12 +575,6 @@ template checkersStationRules(game) {
     mode: Level
     forEach: checkersStationRingCodeOf
     checkersStationRingCodeOf[$member][$each] = code
-    setState(
-      state: checkersStationRingInkOf[$member],
-      key: $each,
-      fromState: checkersStationRingInks,
-      fromKey: checkersStationRingCodeOf[$member][$each]
-    )
   }
 
   // The status line while checkers is shown: the side to move, one that must jump again, or the game's end.

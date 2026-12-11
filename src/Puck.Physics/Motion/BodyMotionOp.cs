@@ -54,5 +54,8 @@ public enum BodyMotionOp : byte {
     Designate,
     Generate,
     TimedMove,
+    /// <summary>Starts the strike <see cref="CompiledBodyInstruction.Strike"/> indexes in its action's strike table,
+    /// replacing the one the body holds (<see cref="FixedStrike"/>).</summary>
+    Strike,
 
 }

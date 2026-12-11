@@ -782,19 +782,40 @@ installer from (a player build's `launcher`). Signing and upload belong to
 ## `puck official`—the local official tree producer
 
 ```sh
-puck official build --tree <dir> --channel <name> --engine <AppBundle dir> --worlds <package> [--allow-dirty]
+puck official engine [--wait <seconds>]
+puck official build --tree <dir> --channel <name> [--engine <AppBundle dir>] --worlds <package> [--allow-dirty] [--wait <seconds>]
 puck official verify --tree <dir> --channel <name> [--expect-commit <hex>]
 puck official serve --tree <dir> [--port 61102]
 ```
 
+`engine` publishes the browser engine's AppBundle ahead of time to
+`src/Puck.World.Browser/bin/Release/net11.0/publish/wwwroot`. It runs the two
+commands CI's `browser.yml` runs (`dotnet restore src/Puck.World.Browser
+--locked-mode`, then `dotnet publish src/Puck.World.Browser -c Release
+--no-restore`), so a local payload and CI's come from one project definition.
+The publish is the heaviest build on a machine: Mono's ahead-of-time compiler
+and Emscripten link every assembly into one module, and `wasm-opt` then holds
+that whole module at once (15.4 GB of commit in one sampled publish). It is
+admitted under the heavy lease as an `EnginePublish` start, priced at what this
+machine's recent publishes reached, or before any at 17 GB, which unlike other
+kinds' first figures is not scaled down on a smaller machine, since the module
+`wasm-opt` holds is the same size everywhere ([leases](#puck-leaseshared-machine-work)). Its whole process tree runs in
+a job of its own on Windows, and the job's peak commit is recorded for the next
+admission and printed. `--wait` bounds the wait for the lease and headroom; a
+refusal exits 2 and a failed restore or publish exits 1. Another command
+admitted the same way takes `puck lease heavy --kind EnginePublish`.
+
 Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped browser-wasm
-engine (a `dotnet publish src/Puck.World.Browser -c Release`
-AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
+engine (the AppBundle `--engine` names, or without it the one `build` publishes
+from its own checkout first, as `engine` does), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
 `puck schema --bundle` uses), the authoring workspace (every package the
-`--worlds` package's entry reads, named relative to the worlds tree that holds
-the packages), the world documents it authors, the one fully-composed root
-world (the package manifest's entry, resolved through its whole
-imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
+`--worlds` package's worlds read, named relative to the worlds tree that holds
+the packages), the world documents it authors, every world the `--worlds`
+package itself authors fully composed (each resolved through its whole imports
+graph, parsed, migrated, validated, and re-serialized, the package manifest's
+entry first and named as the manifest's `entry`, every other world one a visitor
+opens on its own, such as the website's tables), every text font those worlds declare (published as a `font` asset
+pinned by the sha256 of its bytes, so a page letters a table in the world's own font), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
@@ -802,8 +823,21 @@ hash-checked, so `verify` and a client both catch a mismatch
 by name. `build --channel` requires one portable directory name, refusing roots,
 separators, traversal and device names before writing the tree.
 `build` refuses unless `puck schema --check` and `puck registry --check`
-both pass, and unless the worlds tree is clean (or `--allow-dirty` is given);
-a refusal exits 2.
+both pass, unless the engine was built with the schema the bundle describes,
+and unless the worlds tree is clean (or `--allow-dirty` is given); a refusal
+exits 2.
+
+The engine and the schema bundle each carry the world schema's content
+identity ([`puck schema`](#puck-schemaworlddef-json-schema)): the engine's build
+reads the checked-in
+`src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity` into its
+runtime configuration (`Puck.WorldSchemaIdentity`), and the generator computes
+the same identity into the bundle's `x-puck.identity`. The engine reports it as `Version`'s
+`schemaIdentity`, and World Studio boots an engine only when that value equals
+the bundle's. `build` reads the engine's from the boot configuration in its
+`_framework/dotnet.js` and refuses, naming both, when they differ or the engine
+names none. Two commits whose schemas agree interoperate, a documentation commit
+between them included; two whose schemas differ never do.
 
 The manifest's `build.commit` and `build.dirty` name the worlds tree the build
 read, not the build of the CLI that ran it:
@@ -823,10 +857,11 @@ read, not the build of the CLI that ran it:
 
 A dirty tree is refused unless `--allow-dirty` is given. The immutable copy is
 written to `<tree>/builds/<commit>/manifest.json`, so `builds/none/` holds the
-latest build of a tree outside git. The world schema bundle keeps its own
-`x-puck.commit`, the commit the generator was built at. World Studio checks the
-booted engine's commit against that value, not against `build.commit`, and
-shows `build.commit` in its build line (`worlds tree outside git` for `none`).
+latest build of a tree outside git. The world schema bundle also carries
+`x-puck.commit`, the commit the generator was built at, and the engine reports
+the commit it was built at; both are provenance, named in a refusal and never
+compared. World Studio shows `build.commit` in its build line (`worlds tree
+outside git` for `none`).
 
 The manifest's `sources` list is the authoring workspace, published byte for
 byte so a client can mount it and compile it exactly as on disk. It holds every
@@ -867,7 +902,8 @@ and `fragment` otherwise. The root is the world production hosts, `debug`
 (`worlds/debug/debug.puck`, the same world `world prepare`
 packages for the silo). It resolves by name like every other document, so it can
 be authored as `.puck` or as `.world.json`, and the build refuses when it is
-missing. `composed[].name` is the root's document name, `debug`.
+missing. `composed[].name` is each composed world's document name, and `entry`
+names the root among them, `debug`.
 
 `verify` holds a manifest it did not build to the same rules. It refuses two
 `documents` whose names differ only in letter case or repeat exactly, with the
@@ -875,12 +911,14 @@ message the build uses, and two `sources` whose paths do. `composed[].name` and
 each document's `source` still resolve by their exact spelling. It also refuses
 a duplicate name in any other list, a document name spelled as a file, a
 `source` that names no `sources` file or cannot author the document, a
-`composed` name that names no document, and a source object that does not
+`composed` name that names no document, an `entry` that names no composed world,
+and a source object that does not
 hash to its entry. A document authored by its own `.world.json` file must be
 that file's object byte for byte, and a `.puck` source authors documents only
 in its own directory. `--expect-commit` refuses a `build.commit` other than the
 one given, compared without regard to case. `build.commit` names the worlds
-tree, so `verify` does not compare it with the schema bundle's `x-puck.commit`.
+tree, so `verify` does not compare it with the schema bundle's `x-puck.commit`,
+which is provenance.
 
 No subcommand here uploads, signs, or drives a GitHub workflow—publishing a
 signed release to a real channel is a separate, later concern.
@@ -1596,8 +1634,8 @@ cancelled after cleanup.
 
 While the debug world is the one live world, the canary fixtures are quarantined under
 `experimental/` apart from `tests/Puck.World.Canaries/self-update`, and the verb is
-not run until the owner calls for qualification
-([quarantined gates](../plans/open-items.md#quarantined-gates)).
+not run ([quarantined gates](../plans/open-items.md#quarantined-gates) judges
+each gate on its merits).
 
 `puck canary` is deliberately narrow: it runs deterministic stdin-driven
 behavioral proofs that fit a strict transcript vocabulary. Every manifest owns
@@ -1859,8 +1897,12 @@ scope hashes, loops, cancels on approach/engagement, and detects a deliberately
 changed scope while another table's rigid body moves independently. A scope
 verdict includes its row and body writers' edge latches and group progress; invalid
 starting inventories and incomplete persisted hash tapes are refused by name.
-The other board-room files are `go-tests.puck` and
-`reversi-tests.puck` beside it; run each file with the same flags. Live scope
+Go's rules (`go-tests.puck`) and its game station (`go-station-tests.puck`),
+Sternhalma's (`sternhalma-tests.puck`, `sternhalma-station-tests.puck`) and
+backgammon's (`backgammon-tests.puck`, `backgammon-station-tests.puck`),
+Spider's (`spider-tests.puck`, `spider-station-tests.puck`, `spider-tables-tests.puck`),
+poker's (`poker-tests.puck`, `poker-computer-tests.puck`, `poker-station-tests.puck`),
+beside it run with the same flags. Live scope
 control is [`replay.scope`](state/worlds.md#hashes-checkpoints-and-replay).
 
 A test world carries its own test. Its `schedule` section says what command to
@@ -1985,6 +2027,8 @@ travels and any boot can be asked to load one:
 ```text
 puck test <path>                       a .puck source, a *.world.json document, or a
                                        directory of either
+puck test <path> <path> ...            every path's worlds as one set: one build, one
+                                       compile session and one pool of workers
 puck test <path> --world-artifact <p>  boot this already-built Puck.World.dll instead of
                                        the stored build of the checkout's sources
 puck test <path> --keep <dir>          run in <dir> and keep it: every generated test world
@@ -2190,8 +2234,7 @@ drives the same non-operator principals with the same inputs in each, and
 compares what each principal received, byte for byte.
 
 The fixture is `<stem>.disclosure.json` beside the world
-(`puck.disclosure.fixture.v1`; its contract is in
-[the disclosure plan](../plans/disclosure.md)). The
+(`puck.disclosure.fixture.v1`, its contract [below](#the-disclosure-fixture)). The
 verb compiles and stages the world as `puck test` does, then runs one worker
 process holding the heavy lease, booting one headless world per variant plus the
 first variant again as the control, each through the real `Puck.World`
@@ -2217,7 +2260,13 @@ or missing, differs. Each leak names the principal, where its streams first
 part (both events, the byte offset and the JSON path inside a delivered
 document), and, as a reporting aid, every door whose own answers differ. A
 server's activation id is the one run-local nonce, named by the order it first
-appeared.
+appeared. The edit echo's connection and correlation ids are left out, not
+normalized: the in-process transport mints them before the world sees the
+submission, from one counter the observed seat shares with the variant's
+operator steps, so they count the run's inputs and carry nothing of its state.
+Operation ids are seeded per principal (`WorldOperationIds`, through the
+console's `LoopbackTransport` and the sessions' envelopes alike), so the paired
+worlds receive identical envelopes on every ingress.
 
 Exit codes are 0 when no principal can tell any variant from the first, 1 for
 a leak, and 2 for usage, a fixture or world that does not load, a world that did
@@ -2239,6 +2288,78 @@ its own thirty minutes once it starts ([waiting and
 building](#where-the-world-artifact-is-built)), so a long build queue is no
 reason to build privately; `--world-artifact` is for booting a build made
 some other way.
+
+### The disclosure fixture
+
+A fixture is a world plus a `<stem>.disclosure.json` beside it
+(`puck.disclosure.fixture.v1`, read by `WorldDisclosureFixture`);
+`worlds/debug/disclosure-probe.disclosure.json` is the worked example. A game
+fixture authors:
+
+- **A `schedule` in the world.** Its export tick ends every run of the pair; its
+  rows are the authored script for any seat (in the schedule's admitted verbs).
+  The observed seat's rows are compared; another seat's rows are inputs only,
+  identical in every world.
+- **`admission` rows for the sessions it observes.** One row per tier, its
+  `domain` the authority's name, `mode: FederatedAuthority` and an `Observe
+  all` grant; the probe names them `replica` and `presentation`. A session meant
+  to reach the write path also holds Mutate over the state section and Edit
+  over the rows under test (the probe's `writer`: `Observe all`, `Mutate
+  section:State` with an explicit `kindMask`, which an untrusted principal's
+  Mutate row requires, `Edit state:hand` and `Edit state:pile`), or its
+  writes stop at a capability denial before the policy under review. A session
+  the world does not admit leaves the run INVALID: a fixture that names it
+  claims its doors.
+- **`observer`**: the seat (`seat1`..`seat4`) whose console session is compared.
+- **`variants`**, at least two: each a `name` and operator `steps`
+  (`{ "at": <tick>, "run": "<console line>" }`, run as the operator after the
+  completed tick, as `world.at` runs a line) that author that world's hidden
+  state: another value, a hidden cell present or absent, zero, one or two hidden
+  members, or a hidden-only change later in the run. The first variant is the
+  base the others are compared with, and the verb boots it twice: the second
+  boot is the control, which must compare equal, or the run is refused as noise.
+  Variants run the same number of installs when the fixture means to isolate
+  content; a variant with one extra hidden-only install (the probe's `late`)
+  puts the install's own timing (versions, delivery count) under test. A
+  variant's setup must succeed and settle, or the run is INVALID rather than
+  judged: every step and script line is pinned before the schedule's export
+  tick; every step answers without a refusal or fault, and no operator act is
+  refused on the edit echo; and a step armed before the fuzz window's `from`
+  settles before `from`, so the probes that depend on it see the world the
+  fixture describes. A step inside the window (the probe's `late`) need only
+  settle before the export.
+- **`script`**: the observer's own lines (`{at, run}`, any verb, operator-only
+  verbs included so their refusal is compared too).
+- **`sessions`**: the authorities in-process sessions are admitted from.
+- **`fuzz`**: `seed`; `lines`, console lines the observer submits, drawn over
+  every verb the registry lets anyone run less the fixture's `exclude` and the
+  wall-time and resource verbs outside the guarantee
+  (`WorldDisclosureFixture.OutsideTheGuarantee`), each in one of the argument
+  forms its `help` text spells (`CommandRegistry.Usage`); `actions`, per
+  session, drawn over `query.state [<row>]`, `query.where <index>`,
+  `query.properties`, `set|add <row> <key> <value>`, `remove <row> <key>`,
+  `generate <row> [<key>]`, `transform <transform-json>`,
+  `act <phase-row> <sequence> <transform-json>`, `guarded <row> <key> <value>
+  <row> <key> <value>` (a write guarded by a cell expectation) and
+  `spatial <row> <key> <value> <x> <z> <x> <z>` (a write guarded by a spatial
+  read); the window `from`..`until`; `slots`, each placeholder's vocabulary by
+  the name the usage gives it (`row`, `key`, `value`, `transform-json`,
+  `phase-row`, `sequence`, `index`, `x`, `z`, `text`, `principal`, `placement`,
+  …), aimed at hidden, absent, public and other players' targets, with
+  structured payloads (transform JSON) written whole; and `words`, the loose
+  words and the vocabulary of any placeholder `slots` does not name. One draw in
+  eight of a verb with forms takes loose words instead, which reaches its parse
+  refusals. The vocabulary is the fixture's own, never read from either world.
+  `slots` is optional: a fixture without it draws every placeholder from
+  `words`.
+
+A game's pair script is its schedule plus `script`: a sealed bid placed, a card
+dealt and discarded, a whisper sent, a unit moved under fog. What a game cannot
+spell as a console line or a session action is a door the harness does not yet
+drive: a socket peer, a mounted addon, a federated traveller and an Observe
+revoked and regranted mid-run ([the disclosure plan's step 0b](../plans/disclosure.md#the-build-order)).
+Each is added as a principal of the same transcript, so a fixture written now
+gains those doors without changing.
 
 ---
 
@@ -2594,7 +2715,11 @@ the camera, where the eye and the point are and the placement nearest the
 obstruction (`scenario 'against-the-wall' tick 612 (t+0): camera 'motion-turn' is
 blocked: the line from the eye (…) to the aim point (…) meets geometry …, nearest
 placement 'avatar-studio' …`), exits 1 and writes no contact sheet for that
-scenario; its stills stay in `raw/` as evidence. The check is built before the
+scenario; its stills stay in `raw/` as evidence. A camera whose program anchors
+on something other than its reference (a placement it rides, an entity, a
+point) stands where that subject is, which body 0's pose does not say: it is
+judged only at the eye the still's `world.view.camera` read names for it, and
+fails only an eye inside geometry. The check is built before the
 World boots, so a world it cannot read refuses the run. The shipped scenarios keep
 the eye offsets of the `motion` layout (profile 5.2 m to her left, front 5.2 m
 ahead, feet 2.2 m to the left, turn 3.8 m west and south of her in world axes) in
@@ -3217,8 +3342,9 @@ every content search in this repo through the checkout's own `puck search` build
 
 ## `puck benchmark`—the route benchmark
 
-`puck benchmark` plays routes through Worlds in real time and reports what the host did: the instrument of
-[the benchmark plan](../plans/benchmark.md#the-instrument), which says what the lead and the RTX 2060 run. A route
+`puck benchmark` plays routes through Worlds in real time and reports what the host did: the instrument
+[frame verdicts](../development/contributing.md#frame-verdicts) come from, which says what the lead and the RTX 2060
+run; [the benchmark plan](../plans/benchmark.md) holds its open stages. A route
 (`--route`, optionally the chapters whose names start with `--chapter`) is either the name of a `routes` row of the
 world's document, each chapter a list of places to go to and how that the route's seat program plays through the seat's
 own controls, or a `.puck` source whose `test` blocks are the chapters, each block's `when` lines a controller program
@@ -3296,7 +3422,8 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   `WorldBenchmarkCommandModule.OpeningRetrySeconds` for at most `OpeningHoldSeconds`, and only then leaves the route unrun,
   naming what stood and how long it waited (a test-block route, every line of which is pinned from its first tick, does not
   wait); the device's own state alone (owed work past its bound) lets the route play, its report and every reading stamped
-  partial with that state, no verdict. The close is read by the same
+  partial with that state, no verdict. The run's closing stamp is the last chapter's `settledAtEnd`, one
+  reading at the closing mark. The close is read by the same
   rule: owed work within its bound while the lighting or the camera moves is the route's steady state and stamps
   nothing; owed work past its bound leaves the run PARTIAL (`machine.partial`), its numbers kept. DISTURBED is kept for
   interference (foreign load, another World, no quiet reservation, a held clock). On a paused boot the route is
@@ -4561,8 +4688,13 @@ carries `x-puck: {schemaVersion, generator}` (the silo root carries
 its own) and `properties.schema.const` pins the exact tag a well-formed
 document's own `schema` field must equal. A checked-in file names no commit,
 since the commit a file was generated at can never equal the commit that first
-introduces it; only the `--bundle` output, which nothing checks in, adds
-`x-puck.commit`, the commit the generator was built at.
+introduces it. The schema's content identity, the persisted identity
+(`IdentityKeyBuilder`) of the root and section files in the order the
+generator writes them, is written beside the root as
+`puck.world.definition.v1.identity` and checked like every other generated
+file. Only the `--bundle` output, which nothing checks in, adds
+`x-puck.identity`, that identity, and `x-puck.commit`, the commit the
+generator was built at, as provenance.
 
 The output is SPLIT, not one file: a small root plus one file per top-level
 document section (`kits.schema.json`, `screens.schema.json`, …), plus
@@ -5694,7 +5826,8 @@ Admission rotates between lanes and is first come, first served within a lane. A
 Heavy suites in `gate` and `affected` use this same lease through admission
 and execution, and so does every verb that bakes, audits or traces in its own
 process rather than in a World it starts (`mesh audit`, `mesh preview`,
-`mesh scene`): each takes it through `WorldAdmission.HoldHeavy`
+`mesh scene`), and the browser engine's publish (`official engine`, and
+`official build` without `--engine`): each takes it through `WorldAdmission.HoldHeavy`
 (`HeavyLease.Hold`) before its work, so a heavy verb admits itself and is never
 wrapped in `puck lease heavy` by hand. A run that reads every group (`mesh
 scene`, or `mesh audit` with no `--group` or `--prototype`) takes the lease

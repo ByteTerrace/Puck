@@ -101,7 +101,6 @@ with — optionally adding rows a sibling district would have supplied
 | World | Document | Composition | Ticks | Moves state |
 |---|---|---|---|---|
 | arena | `games/arena.puck` | fixture `minimal-arena-host.puck` | 224 | yes |
-| backgammon | `games/backgammon.puck` | document | 630 | yes |
 | billiards | `games/billiards.puck` | fixture `minimal-billiards-host.puck` | 510 | yes |
 | bowling | `games/bowling.puck` | spliced | 600 | no |
 | dominoes | `games/dominoes.puck` | spliced | 600 | no |
@@ -114,10 +113,8 @@ with — optionally adding rows a sibling district would have supplied
 | moth-courtyard | `moth-courtyard.puck` | document | 600 | yes |
 | paddleball | `games/paddleball.puck` | fixture `minimal-paddleball-host.puck` | 2941 | yes |
 | pipeline | `pipeline.puck` | document | 600 | no |
-| poker | `games/poker.puck` | spliced | 610 | yes |
 | snake | `games/snake.puck` | fixture `minimal-snake-host.puck` | 635 | yes |
 | solitaire | `games/solitaire.puck` | spliced | 600 | no |
-| spider | `games/spider.puck` | spliced | 810 | yes |
 | tetromino | `games/tetromino.puck` | document | 130 | yes |
 | tictactoe | `games/tictactoe.puck` | fixture `twin-tictactoe-host.puck` | 600 | yes |
 | wordspy | `games/wordspy.puck` | fixture `minimal-wordspy-host.puck` | 162 | yes |

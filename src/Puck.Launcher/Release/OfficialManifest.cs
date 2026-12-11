@@ -167,7 +167,8 @@ public sealed record OfficialAssetEntry(
 /// <summary>
 /// The <c>puck.official.manifest.v1</c> document: a local official tree's mutable channel pointer — the shipped browser-wasm
 /// engine, the world schema bundle, the authoring workspace under the worlds directory, the world documents it
-/// authors, the one fully-composed root world, and every off-disk asset those documents reference — all
+/// authors, every world the published package carries fully composed (its entry named), and every off-disk asset those
+/// documents reference — all
 /// content-addressed and hash-checked, so a client verifies what it fetches without trusting the transport. Unsigned
 /// in this package: publishing (signing, upload, a GitHub workflow) is a separate, later concern — <see cref="Signature"/> is always <see langword="null"/> here.
 /// </summary>
@@ -180,7 +181,8 @@ public sealed record OfficialAssetEntry(
 /// <param name="Engine">The shipped browser-wasm engine.</param>
 /// <param name="Sources">Every authoring-workspace file under the worlds directory, recursively.</param>
 /// <param name="Documents">Every world document the authoring workspace authors, recursively.</param>
-/// <param name="Composed">Every fully-composed world this tree ships.</param>
+/// <param name="Composed">Every fully-composed world this tree ships: each world the published package authors.</param>
+/// <param name="Entry">The name of the composed world the published package boots, its manifest's entry.</param>
 /// <param name="Assets">Every off-disk asset the shipped documents reference by row.</param>
 /// <param name="Signature">Always <see langword="null"/> in this package — an unsigned draft.</param>
 public sealed record OfficialManifest(
@@ -192,6 +194,7 @@ public sealed record OfficialManifest(
     IReadOnlyList<OfficialSourceEntry> Sources,
     IReadOnlyList<OfficialDocumentEntry> Documents,
     IReadOnlyList<OfficialComposedEntry> Composed,
+    string Entry,
     IReadOnlyList<OfficialAssetEntry> Assets,
     JsonNode? Signature
 ) {

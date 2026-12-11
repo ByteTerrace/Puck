@@ -17,8 +17,8 @@ gameStationRoom(stations: [rootStation], activation: [Eager, Eager, Eager, Eager
 
 // The editor session may also write the game's and the station's restricted rows.
 admission: disclosureSessions(
-  ["crazyEightsSealedOf0", "crazyEightsHeld1Of0", "crazyEightsHand1Of0", "crazyEightsStockOf0", "crazyEightsAct1Of0",
-    "eightsFace1Of0", "eightsFaced1Of0"
+  ["crazyEightsStockOf0", "crazyEightsHeld1Of0", "crazyEightsHand1Of0", "crazyEightsStockShownOf0", "crazyEightsAct1Of0",
+    "crazyEightsRackFace1Of0"
   ]
 )
 
@@ -38,12 +38,12 @@ schedule {
     { tick: 34, principal: "seat1", command: "source.pointer.origin 0 3 0.3" }
     { tick: 120, principal: "seat2", command: "world.state crazyEightsHand1Of0" }
     { tick: 120, principal: "seat2", command: "world.state crazyEightsHeld1Of0" }
-    { tick: 120, principal: "seat2", command: "world.state eightsFace1Of0" }
-    { tick: 120, principal: "seat2", command: "world.state eightsRack1Of0" }
-    { tick: 120, principal: "seat2", command: "world.state eightsFace3Of0" }
-    { tick: 120, principal: "seat2", command: "world.state crazyEightsSealedOf0" }
+    { tick: 120, principal: "seat2", command: "world.state crazyEightsRackFace1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state crazyEightsRack1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state crazyEightsRackFace3Of0" }
     { tick: 120, principal: "seat2", command: "world.state crazyEightsStockOf0" }
-    { tick: 120, principal: "seat2", command: "world.hud.template h={state.eightsFace1Of0.17}" }
+    { tick: 120, principal: "seat2", command: "world.state crazyEightsStockShownOf0" }
+    { tick: 120, principal: "seat2", command: "world.hud.template h={state.crazyEightsRackFace1Of0.17}" }
     { tick: 150, principal: "seat2", command: "world.state crazyEightsHand1Of0" }
   ]
 }

@@ -51,7 +51,8 @@ public sealed class WorldDocumentCarrierLawTests {
 
         Assert.False(condition: OfficialWorldDocumentScanner.TryScan(
             composed: out _,
-            composedDefinition: out _,
+            composedDefinitions: out _,
+            entry: out _,
             documents: out _,
             reason: out var reason,
             sources: out _,
@@ -74,7 +75,8 @@ public sealed class WorldDocumentCarrierLawTests {
 
         Assert.False(condition: OfficialWorldDocumentScanner.TryScan(
             composed: out _,
-            composedDefinition: out _,
+            composedDefinitions: out _,
+            entry: out _,
             documents: out _,
             reason: out var reason,
             sources: out _,
@@ -158,7 +160,8 @@ public sealed class WorldDocumentCarrierLawTests {
 
         Assert.False(condition: OfficialWorldDocumentScanner.TryScan(
             composed: out _,
-            composedDefinition: out _,
+            composedDefinitions: out _,
+            entry: out _,
             documents: out _,
             reason: out var reason,
             sources: out _,
@@ -223,7 +226,8 @@ public sealed class WorldDocumentCarrierLawTests {
 
         Assert.False(condition: OfficialWorldDocumentScanner.TryScan(
             composed: out _,
-            composedDefinition: out _,
+            composedDefinitions: out _,
+            entry: out _,
             documents: out _,
             reason: out var reason,
             sources: out _,
@@ -251,7 +255,8 @@ public sealed class WorldDocumentCarrierLawTests {
 
         Assert.False(condition: OfficialWorldDocumentScanner.TryScan(
             composed: out _,
-            composedDefinition: out _,
+            composedDefinitions: out _,
+            entry: out _,
             documents: out _,
             reason: out var reason,
             sources: out _,
