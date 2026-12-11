@@ -1,6 +1,6 @@
-// The reflection pass's prefiltered history colour (SdfWorldPackage.ReflectionColorWritten), which the pass's first
-// dispatch writes from the preceding frame's history colour and its second reads a mirror ray's hit from
-// (passes/sdf-world-views-reflections.comp.hlsl): levels one to SDF_REFLECTION_COLOR_LEVELS of the history's extent (the
+// The reflection pass's prefiltered history colour (SdfWorldPackage.ReflectionColorWritten), which the pass's prefilter
+// writes from the preceding frame's history colour (sdfReflectPrefilter, passes/sdf-world-views-reflections.comp.hlsl) and its
+// later steps read a mirror ray's hit from (passes/sdf-world-views-reflections.comp.hlsl): levels one to SDF_REFLECTION_COLOR_LEVELS of the history's extent (the
 // output extent, passGroup.viewsRate.zw), each texel of level k the mean of the history pixels of its 2^k block that lie
 // inside the extent, premultiplied by coverage as the history is. A texel is two words, its red and green as halves,
 // then its blue and coverage. Levels lie one after another from level one, each row-major over its extent, the extent

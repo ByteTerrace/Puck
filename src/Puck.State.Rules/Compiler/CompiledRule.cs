@@ -225,7 +225,12 @@ public record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, l
 internal readonly record struct CompiledLetSlot(CellKind Kind, CompiledProgram Initializer);
 
 internal sealed record CompiledLet(CompiledProgram Scope, long Work, CompiledLetSlot[] Slots)
-    : CompiledSubprogram(string.Empty, 0, Scope, Work);
+    : CompiledSubprogram(string.Empty, 0, Scope, Work) {
+    internal CompiledCallBinding[]? Parameters { get; init; }
+    internal bool ConsumesAbsence { get; init; }
+}
+
+internal readonly record struct CompiledCallBinding(int Index, int Count, bool HasInt);
 /// <summary>One compiled <see cref="RuleLocal"/>: its ordinal is its slot in the evaluation's bound-value scratch,
 /// and its expression may read only locals with a smaller ordinal.</summary>
 /// <param name="Name">The authored name.</param>

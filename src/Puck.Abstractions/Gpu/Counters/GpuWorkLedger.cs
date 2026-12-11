@@ -409,15 +409,6 @@ public sealed partial class GpuWorkLedger : IGpuWorkSource, IWorkCounterSource {
         }
     }
 
-    /// <summary>Counts the CPU projection that decides whether the environment pass renders.</summary>
-    /// <param name="texels">The number of projected texels.</param>
-    /// <param name="skipped">Whether the changed candidate stayed below a display code.</param>
-    public void CountEnvironmentProjection(int texels, bool skipped) {
-        Count(amount: 1, column: GpuWork.EnvironmentProjectionsColumn);
-        Count(amount: texels, column: GpuWork.EnvironmentProjectionTexelsColumn);
-        if (skipped) { Count(amount: 1, column: GpuWork.EnvironmentSkippedColumn); }
-    }
-
     internal void Count(int column, long amount) {
         var record = OpenRecord();
         var pass = (ReferenceEquals(objA: LaneLedger, objB: this) ? LanePass : m_currentPass);

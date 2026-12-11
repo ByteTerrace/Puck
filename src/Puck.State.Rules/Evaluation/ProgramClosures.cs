@@ -225,8 +225,8 @@ internal static class ProgramClosures {
                     case ExpressionStep.Let: {
                             var let = (CompiledLet)token.Call!;
                             var body = Body(let.Body, kind);
-                            Add(stack, new LetNode(token.Constant, body, token.PreservesAbsence,
-                                let.Slots.Length, let.Slots.Any(static slot => slot.Kind == CellKind.Int)), body: body);
+                            Add(stack, new LexicalScopeNode(body, token.PreservesAbsence, let.Slots.Length,
+                                new((int)token.Constant, let.Slots.Length, let.Slots.Any(static slot => slot.Kind == CellKind.Int))), body: body);
                         }
                         return;
                     case ExpressionStep.LetRead: {
@@ -303,7 +303,11 @@ internal static class ProgramClosures {
                             } else {
                                 var body = Body(body: call.Body, kind: kind);
 
-                                Add(body: body, node: new CallNode(arguments: arguments, body: body), operands: arguments, stack: stack);
+                                var node = call is CompiledLet { Parameters: { } parameters } let
+                                    ? (ProgramNode)new LexicalScopeNode(body, token.PreservesAbsence, let.Slots.Length, parameters: parameters,
+                                        consumesAbsence: let.ConsumesAbsence)
+                                    : new CallNode(arguments: arguments, body: body);
+                                Add(body: body, node: node, operands: arguments, stack: stack);
                             }
 
                             return;
@@ -544,28 +548,45 @@ internal struct LetAnswer {
 
 internal unsafe struct LetActivation {
     public LetActivation* Outer;
+    public LetActivation* DeclaringScope;
     public long Index;
-    public ProgramContext DeclaringContext;
+    public ProgramContext* DeclaringContext;
     public LetAnswer* Answers;
     public bool HasInt;
 }
 
-internal sealed class LetNode(long index, ProgramNode body, bool preservesAbsence, int count, bool hasInt) : ProgramNode {
+internal sealed class LexicalScopeNode(ProgramNode body, bool preservesAbsence, int count,
+    CompiledCallBinding binding = default, CompiledCallBinding[]? parameters = null, bool consumesAbsence = false) : ProgramNode {
+    private readonly CompiledCallBinding m_binding = binding;
+
     internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
-        Span<LetAnswer> answers = stackalloc LetAnswer[count];
-        answers.Clear();
-        fixed (LetAnswer* slots = answers) {
-            var scope = new LetActivation {
-                Outer = frame.LetScope, Index = index, DeclaringContext = context, Answers = slots, HasInt = hasInt,
+        if (count == 0) {
+            var value = body.Run(ref frame, ref context);
+            if (consumesAbsence) { return context.Halt == Halt.Marked ? Stop(ref context, Halt.Absent) : value; }
+            context.ApplyAbsencePolicy(preservesAbsence);
+            return value;
+        }
+        var outer = frame.LetScope;
+        var declaring = context;
+        var slots = parameters is null ? new ReadOnlySpan<CompiledCallBinding>(in m_binding) : parameters;
+        var activations = stackalloc LetActivation[slots.Length];
+        var answers = stackalloc LetAnswer[count];
+        new Span<LetAnswer>(answers, count).Clear();
+        for (var index = 0; index < slots.Length; index++) {
+            var parameter = slots[index];
+            activations[index] = new LetActivation {
+                Outer = frame.LetScope, DeclaringScope = outer, Index = parameter.Index,
+                DeclaringContext = &declaring, Answers = answers, HasInt = parameter.HasInt,
             };
-            frame.LetScope = &scope;
-            try {
-                var value = body.Run(ref frame, ref context);
-                context.ApplyAbsencePolicy(preservesAbsence);
-                return value;
-            } finally {
-                frame.LetScope = scope.Outer;
-            }
+            frame.LetScope = &activations[index];
+            answers += parameter.Count;
+        }
+        try {
+            var value = body.Run(ref frame, ref context);
+            context.ApplyAbsencePolicy(preservesAbsence);
+            return value;
+        } finally {
+            frame.LetScope = outer;
         }
     }
 }
@@ -579,9 +600,9 @@ internal sealed class LetReadNode(long index, CellKind kind, ProgramNode initial
 
         ref var answer = ref scope->Answers[kind == CellKind.Fixed && scope->HasInt ? 1 : 0];
         if (!answer.Ready) {
-            var declaring = scope->DeclaringContext;
+            var declaring = *scope->DeclaringContext;
             declaring.Halt = Halt.None;
-            frame.LetScope = scope->Outer;
+            frame.LetScope = scope->DeclaringScope;
             try {
                 answer.Value = initializer.Run(ref frame, ref declaring);
                 answer.Halt = declaring.Halt;

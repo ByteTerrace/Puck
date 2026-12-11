@@ -162,7 +162,6 @@ public sealed partial class SdfWorldTables {
             CompletePreviousTables(commandBuffer: commandBuffer);
         }
         m_work.LeavePass();
-        RecordSkyEnvironmentDecision();
         StampUpload(commandBuffer: commandBuffer, mark: CopiesMark, slot: slot);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // After the region copies and the previous tables' copies and seeds, which the still words compare.

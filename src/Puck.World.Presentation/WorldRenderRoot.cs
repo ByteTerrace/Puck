@@ -391,6 +391,8 @@ public static class WorldRenderRoot {
             probe: probe,
             timing: timing
         );
+        // The whole frame's GPU time is the background budget's reading: one measure answers what the frame costs.
+        frameSource.FrameGpuSeconds = () => SdfResidencySelector.Of(device: device).Work.FrameSeconds;
         frameSource.FrameLoadForView = name => new WorldFrameLoadSource(
             presentTiming: () => (sp.GetService<ISurfacePresenter>() as IPresentTimingFeedback),
             probe: probe,

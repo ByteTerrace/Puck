@@ -7,9 +7,8 @@
 import "../standard/stars"
 import "../moon/frame" { sunStar, skySeamAltitude, spaceColor, spaceLuminance, spaceStarLuminance, spaceStarDensity, spaceStarBrightness, spaceStarSeed }
 
-// The gallery's day: a turn every `galleryDaySeconds`, from `galleryDayStart` o'clock, with the noon sun
-// `galleryNoonElevation` degrees up toward `gallerySunHeading`.
-let galleryDaySeconds = 1440
+// The gallery's day: a turn of the standard's length (`driftingDaySeconds`, skies.puck), from `galleryDayStart` o'clock,
+// with the noon sun `galleryNoonElevation` degrees up toward `gallerySunHeading`.
 let galleryDayStart = 10
 let galleryNoonElevation = 46
 let gallerySunHeading = 37

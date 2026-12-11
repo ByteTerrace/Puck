@@ -233,6 +233,32 @@ the full text):
   the agents' job, never the owner's (the owner's ruling). Its 16 GB is tight
   for a benchmark beside an agent session: Claude Code's memory reaper killed
   a `gallery` leg mid-route, so its benchmark runs with nothing else open.
+  - **Its performance campaign** is in the `merge:` commits on
+    `pair-desktop-2060` (look entries, copy seats, the bake's band and its cost
+    fix, probe placement by trace, field runs, the GPU's sky decision), each
+    message carrying its readings; the open work is the `perf` rows of
+    [the wave](wave.md#items), ranked by an engine-wide survey.
+  - **Owed readings:** a quiet cold waystation bake of the current head
+    against the build before the band, with `SdfMeshBakeReport.cs` copied from
+    the head into the base (outside the bake's identity), comparing
+    `[sdf.mesh-bake] done`'s `seconds`, `process-cpu` and `stages=`; the highland
+    walk of the current head against the build before the copy seats for
+    frame-thread produce p99; the waystation's
+    field bytes per tick, `sdf.residency.sky.*` and boot-to-lit; and the probe
+    lighting's look at walls and floors against a build before placement by
+    trace.
+  - **How to read them on this machine:** a World started with `measure` and
+    `paused`, resumed once `world.device-profile auto` ran, then
+    `world.benchmark run <route> settled required`, which waits 300 s at the
+    first pose for lighting and bakes and refuses after; re-arm it rather than
+    read an unsettled walk. A change to the bake's code moves the mesh
+    identity, so the build's first boot bakes cold: about 11-18 minutes for the
+    waystation and about 55 minutes for highland here, so time a cold bake
+    once per identity and judge walks on a warm cache. Compare bake stages only
+    between builds carrying the same `SdfMeshBakeReport` (nested stages count
+    once since the band's cost fix). A `[sdf.pack] long` line is written past
+    10 ms, so a count of them moves with cost as well as rate; read a counter
+    or a thread-time sample to tell which.
 - **Steam Machine:** client/server play, whose state is
   [a hosted world on a client](remote-content.md#beside-the-steps)'s loopback
   join. It also builds dedicated worlds of its own, each in `.puck` alone
@@ -288,6 +314,70 @@ tile); views walks the lights per pixel after a flat per-tile cull; resolve's
 and unread since. The [frame budget](frame-budget.md) holds the design and its
 steps. A fused views and filter pass is
 [rejected](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate).
+
+**The Steam Machine's gallery frame.** Its preset runs dynamic resolution
+beneath a 0.87 ceiling, so the `gallery-quick` route's median is the period in
+every chapter and what remains is the grid it pays (62.5% at the board-game
+stations and facing the level-3 mirror) and a few frames in a hundred past the
+period. [The frame budget](frame-budget.md#open-steps)'s steps 9 to 16 hold
+every lead with its check; the next session can act from them. In order of
+size:
+
+- Shading at full rate while the camera moves: views and its filter are 5 to
+  7 ms in every world measured, and the quarter rate opens only for a still
+  tile (step 14 has the still case).
+- The level-3 mirror's view (step 13): a second render of the atrium, not an
+  over-render; two cuts at it measured nothing.
+- The shadows (step 15): 0.3 to 1.2 ms a frame, spread over each drawing's
+  fixed steps. Two branches hold work that is not landed, with the reasons in
+  that step: `worktree-agent-abf830a3571b08d83` (static layers that scroll) and
+  `worktree-agent-abf830a3571b08d83-tiers` (shadow-only mesh levels, which leak
+  light under the entrance canopy and add a third to the cold bake).
+- The highland's first walk (step 16): pack steps of hundreds of milliseconds
+  as its terrain streams.
+
+Choices open with the owner. Put each to the owner before building it; none
+is decided:
+
+1. **The next effort: shading while the camera moves, or the view atlas.**
+   The owner was asked and has not answered.
+   - *Shading while the camera moves.* Views and its filter cost 5 to 7 ms
+     in the gallery, the waystation and the highland, and the quarter rate
+     opens only for a tile that holds still, so every walking frame shades
+     at full rate. Opening it under motion means reusing the preceding
+     frame's shading through the reprojection the resolve already has. It
+     is the largest cost left in every world measured; its risk is the
+     look in motion. Recommended.
+   - *The view atlas* ([frame budget](frame-budget.md#the-frames-architecture-what-is-left),
+     item 6). Each pass kind dispatches once over every view of a
+     residency. It takes the per-view recording and dispatch cost off a
+     hub of portals (the frame thread records 3 to 5 ms a frame at the
+     level-3 portals) and leaves a large view's own pixels and geometry
+     as they are, so it does not shrink the mirror.
+2. **A redraw rate for the companion light's shadow layer.** The far layer
+   redraws moving casters at an authored rate and the companion's redraws
+   every frame; a rate for it is a new authored field through the schema,
+   about twenty files, for about 0.3 ms a frame while walking. The owner
+   passed over it once for the nested view; it stays open.
+3. **The turn law's tall casters** (step 15's defect). Fixing it redraws
+   the near and companion layers more often, or needs the caster-to-receiver
+   gap measured on the GPU. Not asked yet.
+4. **The dynamic-resolution floor.** The owner allowed dynamic resolution
+   on the Steam Machine's preset on condition that it does not drastically
+   degrade the picture. It runs at the high tier's floor (a quarter of the
+   pixels); the lowest grid seen is 62.5%. Whether that floor should rise
+   waits on the in-motion check in the
+   [verification debts](#verification-debts).
+5. **The day's length in worlds that name their own.** The gallery and the
+   standard's default are 25,607 seconds by the owner's ruling. Ambertide
+   (an hour), Hearthlight and the labs' pinned skies keep the lengths they
+   declare; whether any should take the standard's was not asked.
+
+A verdict on that machine is taken at the fixed grid
+(`--setting "world.render-scale auto off"`) with the route armed at one tick
+(`--at 4800`), since a warm store arms it seconds after boot and the first
+forty seconds of a checkout World cost three to four times the CPU (step 12).
+Hearthlight and Ambertide have no route and are unmeasured.
 
 **The suit swap.** A body keeps only its own avatar's forms resident
 (`WorldCreationInstances.Forms.cs` filters switching choices by the worn look's
@@ -437,6 +527,20 @@ packet; these are the ones owed now, most valuable first. Every reading names
 its window and whether the world was settled.
 
 On the labs and the gallery root:
+
+- **The Steam Machine's renderer changes on Direct3D 12.** The 2060 booted
+  the gallery clean after the surface stage and the resolve were rewritten.
+  Unrun there since: the reflection pass's tile survey and answer kernel, the
+  shadows' step marks in the upload's timestamp pool
+  (`SdfWorldTables.StampShadowStep`, which resolves a count that varies by
+  upload) and the probe lookup's gathers. Boot the gallery windowed on
+  Direct3D 12, read `world.residency`'s shadows line for `gpu-steps`, and look
+  at a glossy floor.
+- **Dynamic resolution on the Steam Machine preset, by eye in motion.** It
+  was judged from stills and single presented frames: a settled still at a
+  62.5% grid is clean, a presented frame softer in the distance. Walk the
+  gallery route on a clean player install and judge the grid's moves, and the
+  mirror's image at the level-3 portals, in motion.
 
 - **The menu rules in the live gallery.** Growing a row now moves only that
   row (`StateArena.PlaceRow`), and its price (`ArenaReservation.Price`) is what
@@ -1113,18 +1217,16 @@ high · Next: the crowd of bot peers, whose counts set the
 [replication](replication.md) bar. Each item is a place or tool built on the
 engine's systems, loading them as real use does.
 
-- [high] **A room of game stations shares one token pool a station.** A station
-  is instanced, not stamped
-  ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)):
-  the gallery compiles to 28.6 MB of document for 40.1M of the 64M compile work
-  limit, printing 58.1M characters of source, with its station placements one
-  station's 830 rows. What the owner's second half asks is still open: each game
-  stands its own holodeck pool, so a station holds every game's tokens (about
-  530 bodies, hidden ranks' 160 face rows among them) where it shows one game at
-  a time and needs its largest game's. One pool a station shared by its games
-  needs a body's kit chosen when it is admitted (`WorldPlacementInhabit.Kit` read
-  from a Text cell the game writes, as a look's creation already is through
-  `holodeckLooks`), each game's rows keyed by the pool's tokens
+- [high] **A room of game stations shares one token pool a station.** The
+  gallery's 830 station placement rows describe one station
+  ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
+  Each game still stands its own holodeck pool, so a station holds every game's
+  tokens (about 530 bodies, hidden ranks' 160 face rows among them) where it
+  shows one game at a time and needs its largest game's. One pool a station
+  shared by its games needs a body's kit chosen when it is admitted
+  (`WorldPlacementInhabit.Kit` read from a Text cell the game writes, as
+  `holodeckLooks` already reads the look's creation), each game's rows keyed by
+  the pool's tokens
   (`station<i>-token<k>`) and its doors writing one shared `live` and `shown`
   row, and an attachment that shows only for its game (hidden ranks' faces).
   Next: the kit read at admission, then the card games (one deck already), then
@@ -1135,11 +1237,7 @@ engine's systems, loading them as real use does.
   every tick at every station (389,244 work units, 8.7 ms on the RTX 2060
   against the spans' 3.5 ms), refusing the gallery's tick; it waits on the
   fold's per-firing price (the six walk cells written and the board's stamp each
-  firing) falling below the spans'. The other fix the owner chose with it, **large functions
-  lowered as shared subprograms** instead of inlined (the rules compiler already
-  steps `ExpressionOp.Call`; no front end emits it), is its own lane's; the
-  rules are 8.1 MB of the gallery's document, the bulk a few rules functions
-  inline into (`hidden-ranks-stalled` 0.64 MB). The tree shades (9.4 MB, one
+  firing) falling below the spans'. The tree shades (9.4 MB, one
   shade a tree) and cel materials (6.9M of compile work) stay with the art and
   rendering work.
 - [high] **Crowds of players.** Nothing connects many peers to one authority.
@@ -1907,8 +2005,8 @@ The air's in-scatter:
   render sample a share: split its air at the camera sample's reach into a near
   part lit by `airLight` and a far part lit by the open sky the probe gather
   resolved (`sdfViewsSkyShareAt`), folded into the sky-reading weights before
-  packing (`sdfPackSampleAir`, `sdfSampleTransport`); the composite and
-  `sdf-world-views-reflections.comp.hlsl` stop multiplying by `airLight`.
+  packing (`sdfPackSampleAir`, `sdfSampleTransport`); the composite and the
+  reflection kernels (`sdfReflectInScatter`) stop multiplying by `airLight`.
   Waits for the screen-space reflection lane; forcing case: the valley seen
   from the nave at noon.
 

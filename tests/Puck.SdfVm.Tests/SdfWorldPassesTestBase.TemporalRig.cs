@@ -29,6 +29,7 @@ public abstract partial class SdfWorldPassesTestBase {
         private readonly FrameContext m_context;
         private readonly TaintingFeed? m_feed;
         private readonly SdfSkyEnvironmentPasses? m_environment;
+        private readonly SdfSkyCandidateModel m_candidates = new();
 
         private SdfFrame m_sourceFrame;
         private long m_index;
@@ -164,6 +165,12 @@ public abstract partial class SdfWorldPassesTestBase {
 
             var context = m_context with { TargetHeight = OutputExtent, TargetWidth = OutputExtent };
 
+            // The model device runs no sky kernel, so the candidate coefficients its environment producer copies back hold
+            // what the device's reduction of the source frame's sky would (SdfSkyCandidateModel), written before the frame
+            // whose copy reads them.
+            if ((m_environment is not null) && (Selected.Tables is { } tables)) {
+                m_candidates.Of(frame: m_sourceFrame).CopyTo(destination: m_gpu.Memory(bufferHandle: tables.SkyEnvironmentCandidateCoefficients.BufferHandle));
+            }
             _ = Runtime.ProduceFrame(context: in context, frame: in scheduled);
         }
         // Produces frames until the irradiance volume's lighting has settled, which a lighting change relights over the

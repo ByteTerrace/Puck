@@ -521,11 +521,11 @@ public sealed partial class SdfWorldTables {
         foreach (var member in members) { hash.Add(values: block.Slice(length: member.Length, start: member.Offset)); }
     }
 
-    // The sky environment projection a view of this frame samples, as a signature term: a projection the frame owes moves
-    // it in the frame that records the projection, which the views of that frame record after (EnvironmentPublication),
-    // and the publication that follows leaves it where it was. A change below the map's refresh threshold owes no
-    // projection and moves nothing.
-    private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0)));
+    // The sky environment publication a view of this frame samples, as a signature term: a publication the frame owes moves
+    // it in the frame that records the publication, which the views of that frame record after (EnvironmentPublication),
+    // and the submission that follows leaves it where it was. A candidate, and a change its decision finds below the
+    // map's refresh threshold, publish nothing and move nothing.
+    private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (SkyEnvironmentPublishes ? 1 : 0)));
 
     /// <summary>Returns the 64-bit signature of what one view renders from in the frame the tables hold: the
     /// tables' signature (<see cref="UpdateTablesSignature"/>) folded with the view's pass block

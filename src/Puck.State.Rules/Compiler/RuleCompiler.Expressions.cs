@@ -7,9 +7,16 @@ public static partial class RuleCompiler {
         do {
             foreach (var instruction in instructions) {
                 if (instruction?.Operation is ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Not) { return true; }
-                if (instruction?.Payload is not InstructionPayload.Let let) { continue; }
-                Add(let.Value);
-                Add(let.Body);
+                switch (instruction?.Payload) {
+                    case InstructionPayload.Let let:
+                        Add(let.Value);
+                        Add(let.Body);
+                        break;
+                    case InstructionPayload.Call { Bindings: { } arguments } call:
+                        Add(call.Subprogram);
+                        foreach (var argument in arguments) { Add(argument.Initializer); }
+                        break;
+                }
             }
         } while (pending?.TryPop(out instructions!) == true);
         return false;
@@ -32,36 +39,46 @@ public static partial class RuleCompiler {
     internal sealed class LexicalBinding {
         private readonly int m_index;
         private readonly LexicalBinding? m_parent;
+        private readonly LexicalBinding? m_declaringScope;
         private readonly Func<int, LexicalBinding?, bool, LexicalVariant> m_compile;
         private readonly InstructionPayload.Let m_declaration;
         private LexicalVariant? m_natural;
         private LexicalVariant? m_fixed;
         private LexicalVariant? m_body;
         private LexicalVariant? m_fixedBody;
+        internal InstructionPayload.Constant? Literal { get; init; }
+        internal StateChannelRef? Key { get; init; }
+        internal bool Inline { get; init; }
+        internal LexicalBinding? Alias { get; init; }
+        internal bool IsParameter { get; init; }
 
-        private LexicalBinding(InstructionPayload.Let declaration, LexicalBinding? parent,
+        internal LexicalBinding(InstructionPayload.Let declaration, LexicalBinding? parent, LexicalBinding? declaringScope,
             Func<int, LexicalBinding?, bool, LexicalVariant> compile) {
             m_index = declaration.Index;
             m_declaration = declaration;
             m_parent = parent;
+            m_declaringScope = declaringScope;
             m_compile = compile;
         }
 
         public LexicalBinding? Find(int wanted) {
             for (var scope = this; scope is not null; scope = scope.m_parent) {
-                if (wanted == scope.m_index) { return scope; }
+                if (wanted == scope.m_index) { return scope.Alias ?? scope; }
             }
             return null;
         }
+
+        internal int Index => m_index;
+        internal bool InCallScope => IsParameter || m_parent?.InCallScope == true;
 
         internal IEnumerable<int> Enclosing() {
             for (var scope = this; scope is not null; scope = scope.m_parent) { yield return scope.m_index; }
         }
 
         internal LexicalVariant In(bool readFixed) {
-            var natural = m_natural ??= m_compile(m_declaration.Value, m_parent, false);
+            var natural = m_natural ??= m_compile(m_declaration.Value, m_declaringScope, false);
             return readFixed && natural.Shape.Kind != CellKind.Fixed
-                ? m_fixed ??= m_compile(m_declaration.Value, m_parent, true) : natural;
+                ? m_fixed ??= m_compile(m_declaration.Value, m_declaringScope, true) : natural;
         }
 
         internal LexicalVariant Body(bool readFixed) => readFixed
@@ -78,6 +95,8 @@ public static partial class RuleCompiler {
             private readonly Dictionary<(IReadOnlyList<Instruction> Body, int At, LexicalBinding? Outer, CellKind Carrier,
                 CellKind? Member, CellKind? FoldMember, UInt128 Arguments, bool Infer), LexicalBinding> m_bindings = [];
             private readonly Dictionary<CompiledProgram, Dictionary<int, HashSet<CompiledLetSlot>>> m_reads = [];
+            private readonly Dictionary<IReadOnlyList<Instruction>, Dictionary<int, int>> m_argumentUses = new(ReferenceEqualityComparer.Instance);
+            private readonly Dictionary<(CompiledProgram Body, int Index), int> m_readsPerEvaluation = [];
 
             internal LexicalBinding Bind(IReadOnlyList<Instruction> body, int at, LexicalBinding? outer, CellKind carrier,
                 CellKind? member, CellKind? foldMember, IReadOnlyList<CellKind> arguments, bool infer,
@@ -86,13 +105,108 @@ public static partial class RuleCompiler {
                 foreach (var argument in arguments) { signature = (signature << 4) | (uint)argument; }
                 var key = (body, at, outer, carrier, member, foldMember, signature, infer);
                 if (!m_bindings.TryGetValue(key, out var binding)) {
-                    m_bindings.Add(key, binding = new LexicalBinding(declaration, outer, compile));
+                    m_bindings.Add(key, binding = new LexicalBinding(declaration, outer, outer, compile));
                 }
                 return binding;
             }
 
             internal CompiledLetSlot[] UsedInitializers(CompiledProgram body, int index) =>
                 Read(body).TryGetValue(index, out var slots) ? [.. slots] : [];
+
+            // A typed body may drop a branch once a function parameter supplies its condition. The original
+            // source walk counted both arms, so check the surviving program before keeping a memo slot.
+            internal int ReadsPerEvaluation(CompiledProgram program, int index) {
+                var key = (program, index);
+                if (!m_readsPerEvaluation.TryGetValue(key, out var reads)) {
+                    m_readsPerEvaluation.Add(key, reads = CountReads(program, index));
+                }
+                return reads;
+            }
+
+            private int CountReads(CompiledProgram program, int index) {
+                var reads = 0;
+                foreach (var token in program.Tokens) {
+                    if (token.Operation == ExpressionOp.LetRead) {
+                        if (token.Constant == index) { reads++; }
+                    } else if (token.Call is { } call) {
+                        var body = ReadsPerEvaluation(call.Body, index);
+                        reads += call.Alternative is { } other ? Math.Max(body, ReadsPerEvaluation(other, index)) : body;
+                        if (call is CompiledLet let) {
+                            foreach (var slot in let.Slots) { reads += ReadsPerEvaluation(slot.Initializer, index); }
+                        }
+                    }
+                    if (token.Fold is { } fold && ReadsPerEvaluation(fold.Body, index) != 0 ||
+                        token.Operand is IWordFoldOperand { WordProgram: { } word } && ReadsPerEvaluation(word, index) != 0) {
+                        return 2;
+                    }
+                    if (reads >= 2) { return 2; }
+                }
+                return reads;
+            }
+
+            // One read runs in place. A row fold can read it on every member, so a read under a fold keeps its slot.
+            internal IReadOnlyDictionary<int, int>? ArgumentUses(ExpressionProgram expression, IReadOnlyList<Instruction> instructions, int depth = 0) {
+                if (depth == ExpressionSpelling.MaxNesting) { return null; }
+                if (m_argumentUses.TryGetValue(instructions, out var uses)) { return uses; }
+                m_argumentUses.Add(instructions, uses = []);
+                var bounded = true;
+                foreach (var instruction in instructions) {
+                    switch (instruction?.Payload) {
+                        case InstructionPayload.LetRead read:
+                            uses[read.Index] = Math.Min(2, uses.GetValueOrDefault(read.Index) + 1);
+                            break;
+                        case InstructionPayload.Let let:
+                            Visit(let.Value);
+                            Visit(let.Body);
+                            break;
+                        case InstructionPayload.Call call:
+                            Visit(call.Subprogram);
+                            if (call.Bindings is { } arguments) {
+                                foreach (var argument in arguments) { Visit(argument.Initializer); }
+                            }
+                            break;
+                        case InstructionPayload.Fold fold:
+                            Visit(fold.Subprogram, repeated: true);
+                            break;
+                        case InstructionPayload.State state:
+                            VisitChannel(state.Name);
+                            VisitChannel(state.Key);
+                            break;
+                    }
+                }
+                if (bounded) { return uses; }
+                m_argumentUses.Remove(instructions);
+                return null;
+
+                void Visit(int index, bool repeated = false) {
+                    if ((uint)index < (uint)expression.Subprograms.Count) {
+                        Add(ArgumentUses(expression, expression.Subprograms[index].Instructions, depth + 1), repeated);
+                    }
+                }
+
+                void VisitChannel(StateChannelRef? channel) {
+                    if (channel?.Call is not { } call) { return; }
+                    foreach (var argument in call.Arguments) {
+                        var program = argument switch {
+                            ChannelArgument.Expression operand => operand.Program,
+                            ChannelArgument.Zone zone => zone.Program,
+                            _ => null,
+                        };
+                        if (program is not null) { Add(ArgumentUses(program, program.Instructions, depth + 1), repeated: false); }
+                    }
+                }
+
+                void Add(IReadOnlyDictionary<int, int>? reads, bool repeated) {
+                    if (reads is null) {
+                        bounded = false;
+                        return;
+                    }
+                    if (ReferenceEquals(reads, uses)) { return; }
+                    foreach (var (index, count) in reads) {
+                        uses[index] = repeated ? 2 : Math.Min(2, uses.GetValueOrDefault(index) + count);
+                    }
+                }
+            }
 
             private Dictionary<int, HashSet<CompiledLetSlot>> Read(CompiledProgram program) {
                 if (m_reads.TryGetValue(program, out var reads)) { return reads; }
@@ -106,7 +220,7 @@ public static partial class RuleCompiler {
                         continue;
                     }
                     if (call is CompiledLet let) {
-                        Add(let.Body, (int)token.Constant);
+                        Add(let.Body, let.Parameters is null ? (int)token.Constant : -1, let.Parameters);
                         foreach (var slot in let.Slots) { Add(slot.Initializer); }
                     } else {
                         Add(call.Body);
@@ -116,9 +230,9 @@ public static partial class RuleCompiler {
                 m_reads.Add(program, reads);
                 return reads;
 
-                void Add(CompiledProgram child, int declared = -1) {
+                void Add(CompiledProgram child, int declared = -1, CompiledCallBinding[]? parameters = null) {
                     foreach (var (index, slots) in Read(child)) {
-                        if (index == declared) { continue; }
+                        if (index == declared || parameters?.Any(parameter => parameter.Index == index) == true) { continue; }
                         foreach (var slot in slots) { AddSlot(index, slot); }
                     }
                 }
@@ -137,6 +251,7 @@ public static partial class RuleCompiler {
     private static CompiledExpressionToken[] ShortCircuit(CompiledExpressionToken[] tokens, RuleCompileContext context, CellKind kind) {
         if (!tokens.Any(predicate: static token => (Deferred(operation: token.Operation) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))))) { return tokens; }
         var stack = new Stack<List<CompiledExpressionToken>>();
+        var foldBodies = context.LexicalBinding?.InCallScope == true;
 
         foreach (var token in tokens) {
             var arity = (token.Call?.Arity ?? ExpressionOperators.Arity(operation: token.Operation));
@@ -146,18 +261,17 @@ public static partial class RuleCompiler {
             var result = ((arity == 0) ? [] : operands[0]);
 
             if (Deferred(operation: token.Operation)) {
-                var graph = context.Programs;
                 var firstBody = ((token.Operation == ExpressionOp.Not) ? 0 : 1);
                 var bodyKind = token.CarrierKind ?? kind;
                 var call = CallBody(name: token.Operation.ToString(), arity: firstBody,
-                    body: graph.Intern(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(operands[firstBody]), kind, bodyKind),
-                    alternative: arity == 3 ? graph.Intern(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(operands[2]), kind, bodyKind) : null);
+                    body: InternBody(operands[firstBody], bodyKind),
+                    alternative: arity == 3 ? InternBody(operands[2], bodyKind) : null);
 
                 if (firstBody == 0) {
                     result = [];
                 } else if (token.Operation is ExpressionOp.And or ExpressionOp.Or) {
                     result = [new CompiledExpressionToken(ExpressionOp.Not,
-                        Call: CallBody(name: "truth", arity: 0, body: graph.Intern(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(result), kind, CellKind.Int))),
+                        Call: CallBody(name: "truth", arity: 0, body: InternBody(result, CellKind.Int))),
                         new CompiledExpressionToken(ExpressionOp.Not)];
                 }
                 result.Add(item: token with { Call = call });
@@ -169,6 +283,9 @@ public static partial class RuleCompiler {
             stack.Push(item: result);
         }
         return stack.Pop().ToArray();
+
+        CompiledProgram InternBody(List<CompiledExpressionToken> body, CellKind result) => context.Programs.Intern(
+            foldBodies ? FoldConstants(body.ToArray(), kind) : System.Runtime.InteropServices.CollectionsMarshal.AsSpan(body), kind, result);
 
         static CompiledSubprogram CallBody(string name, int arity, CompiledProgram body, CompiledProgram? alternative = null) => new(
             Name: name, Arity: arity, Body: body, Steps: Math.Max(RuleWorkBudget.Steps(tokens: body), RuleWorkBudget.Steps(tokens: alternative)), Alternative: alternative);
@@ -350,10 +467,20 @@ public static partial class RuleCompiler {
 
         void Mark(IReadOnlyList<Instruction> instructions) {
             foreach (var instruction in instructions) {
-                if (instruction?.Payload is not InstructionPayload.Let let) { continue; }
-                if ((uint)let.Value < (uint)expression.Subprograms.Count) { lexical.Add(let.Value); }
-                if ((uint)let.Body < (uint)expression.Subprograms.Count) { lexical.Add(let.Body); }
+                switch (instruction?.Payload) {
+                    case InstructionPayload.Let let:
+                        Add(let.Value);
+                        Add(let.Body);
+                        break;
+                    case InstructionPayload.Call { Bindings: { } arguments }:
+                        foreach (var argument in arguments) { Add(argument.Initializer); }
+                        break;
+                }
             }
+        }
+
+        void Add(int index) {
+            if ((uint)index < (uint)expression.Subprograms.Count) { lexical.Add(index); }
         }
     }
     // Validation precedes folding: every authored operand, kind, and token still has to be legal. Only a
@@ -376,9 +503,9 @@ public static partial class RuleCompiler {
             // neither does a fold over a family. A conditional operation carries the operands it may skip as bodies
             // (ShortCircuit), constant when nothing in either reads; a body is a computation to fold even where the
             // token consumes nothing from the stack.
-            var deferred = token.Call is not null && (Deferred(token.Operation) || token.Operation == ExpressionOp.Let);
+            var deferred = token.Call is CompiledLet || token.Call is not null && Deferred(token.Operation);
             var constant = ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member or ExpressionOp.Argument or ExpressionOp.LetRead)) &&
-                (!deferred || ReaderFree(token, argumentsBound: false, bindings: null)));
+                (!deferred || token.Call!.Steps <= RuleWorkBudget.MaxFoldSteps && ReaderFree(token, argumentsBound: false, bindings: null)));
             var computes = ((arity != 0) || deferred);
 
             for (var argument = (depth - arity); (argument < depth); argument++) {
@@ -386,6 +513,31 @@ public static partial class RuleCompiler {
             }
 
             depth -= arity;
+            if (arity == 1 && constants[depth] && token.Call is { } choice) {
+                var holds = output[start].Constant != 0;
+                if (token.Operation == ExpressionOp.Select && choice.Alternative is { } alternative) {
+                    var selected = holds ? choice.Body : alternative;
+                    count = start;
+                    var body = selected.Tokens;
+                    constants[depth] = body is [{ Operation: ExpressionOp.Constant }];
+                    var direct = constants[depth] || body is [{ Operand: LocalOperand }];
+                    output[count++] = direct ? body[0] : new CompiledExpressionToken(ExpressionOp.Call,
+                        CarrierKind: token.CarrierKind, Call: new CompiledLet(selected, RuleWorkBudget.Steps(selected), []) {
+                            Parameters = [], ConsumesAbsence = true,
+                        });
+                    starts[depth++] = start;
+                    folded = true;
+                    continue;
+                }
+                if ((!holds && token.Operation == ExpressionOp.And) || (holds && token.Operation == ExpressionOp.Or)) {
+                    count = start;
+                    output[count++] = new CompiledExpressionToken(ExpressionOp.Constant, Constant: holds ? 1 : 0, CarrierKind: CellKind.Int);
+                    constants[depth] = true;
+                    starts[depth++] = start;
+                    folded = true;
+                    continue;
+                }
+            }
             // An operation by its identity (`x + 0`, `x * 1`, `x / 1`, `x << 0`, `0 | x`) is its live operand: the
             // operation never faults or rounds, so dropping it changes no value and keeps every fault the operand has.
             if (!constant && (arity == 2) && (IdentityOperand(
@@ -432,7 +584,7 @@ public static partial class RuleCompiler {
                     count = start;
                     output[count++] = new CompiledExpressionToken(
                         Constant: value,
-                        CarrierKind: ((token.Operation is ExpressionOp.Select or ExpressionOp.Coalesce or ExpressionOp.Let) ? token.CarrierKind : null),
+                        CarrierKind: ((token.Operation is ExpressionOp.Select or ExpressionOp.Coalesce or ExpressionOp.Let or ExpressionOp.Call) ? token.CarrierKind : null),
                         Operation: ExpressionOp.Constant
                     );
                     folded = true;
@@ -463,6 +615,9 @@ public static partial class RuleCompiler {
                 if (!Body(slot.Initializer, argumentsBound, bindings)) { return false; }
             }
             bindings ??= [];
+            if (lexical.Parameters is { } parameters) {
+                return Body(lexical.Body, argumentsBound, [.. bindings, .. parameters.Select(static parameter => (long)parameter.Index)]);
+            }
             if (!bindings.Add(token.Constant)) { return false; }
             var free = Body(lexical.Body, argumentsBound, bindings);
             bindings.Remove(token.Constant);
@@ -570,7 +725,8 @@ public static partial class RuleCompiler {
 
                 // Only a constant instruction leaves a literal on the stack; every other instruction's result slot is
                 // not one.
-                if (instruction.Payload is not InstructionPayload.Constant) {
+                if (tokens[index].Operation != ExpressionOp.Constant ||
+                    instruction.Payload is not (InstructionPayload.Constant or InstructionPayload.LetRead)) {
                     literalAt[(depth - 1)] = -1;
                 }
             }
@@ -649,7 +805,7 @@ public static partial class RuleCompiler {
         // A scope whose reads were substituted has no activation to create. An Int/Fixed body
         // that can propagate an unheld cell still needs the scope's absence boundary.
         static bool EmptyScope(CompiledExpressionToken token) =>
-            token is { Operation: ExpressionOp.Let, PreservesAbsence: true, Call: CompiledLet { Slots.Length: 0 } };
+            token is { PreservesAbsence: true, Call: CompiledLet { Name.Length: 0, Slots.Length: 0, ConsumesAbsence: false } };
 
         CompiledExpressionToken[] WithPromotions() {
             var count = promotions.Count(static promotion => promotion.HasValue) + (lexicalConversions?.Count ?? 0);
@@ -855,10 +1011,15 @@ public static partial class RuleCompiler {
                 !LexicalBody(let.Value) || !LexicalBody(let.Body) || let.Value >= let.Body) {
                 throw Malformed(detail: "declares an invalid lexical binding");
             }
-            var declaringMember = context.FoldMember;
-            var binding = shared.Bind(authored, current, outer, kind, memberKind, declaringMember, argumentKinds,
-                inferLiterals, let, CompileLexical);
-            var (body, bodyShape, fixedArguments, locals) = binding.Body(fixedAt[current]);
+            var compile = LexicalCompiler();
+            var binding = shared.Bind(authored, current, outer, kind, memberKind, context.FoldMember, argumentKinds,
+                inferLiterals, let, compile);
+            var variant = binding.Body(fixedAt[current]);
+            if (outer?.InCallScope == true && shared.ReadsPerEvaluation(variant.Program, let.Index) == 1) {
+                binding = new LexicalBinding(let, outer, outer, compile) { Inline = true };
+                variant = binding.Body(fixedAt[current]);
+            }
+            var (body, bodyShape, fixedArguments, locals) = variant;
             context.LocalReads?.UnionWith(locals);
             (lexicalReads ??= [])[current] = bodyShape;
 
@@ -869,8 +1030,17 @@ public static partial class RuleCompiler {
                 if (binding.Initializer(slot.Kind) is { } initializer) { CarryArguments(initializer.FixedArguments); }
                 work = Puck.Maths.BinaryIntegerFunctions.AddSaturating(work, RuleWorkBudget.Steps(slot.Initializer));
             }
-            return Push(new CompiledExpressionToken(ExpressionOp.Let, Constant: let.Index,
-                Call: new CompiledLet(body, work, initializers)), bodyShape.Kind);
+            var scope = new CompiledLet(body, work, initializers);
+            if (outer?.InCallScope == true && initializers.Length == 0) {
+                // Placement left only the body and its absence policy. There is no binding to activate.
+                return Push(new CompiledExpressionToken(ExpressionOp.Call, Call: scope with { Parameters = [] }), bodyShape.Kind);
+            }
+            return Push(new CompiledExpressionToken(ExpressionOp.Let, Constant: let.Index, Call: scope), bodyShape.Kind);
+        }
+
+        Func<int, LexicalBinding?, bool, LexicalVariant> LexicalCompiler() {
+            var declaringMember = context.FoldMember;
+            return CompileLexical;
 
             LexicalVariant CompileLexical(int subprogram, LexicalBinding? scope, bool fixedRead) {
                 var previous = context.LexicalBinding;
@@ -898,10 +1068,16 @@ public static partial class RuleCompiler {
         CompiledExpressionToken ResolveLetRead(InstructionPayload.LetRead read) {
             var binding = context.LexicalBinding?.Find(read.Index) ??
                 throw Malformed(detail: $"reads lexical binding {read.Index} outside its scope");
-            var (initializer, shape, _, locals) = binding.In(readFixed: fixedAt[current]);
+            if (binding.Literal is { } literal) { return PushConstant(literal, current); }
+            var (initializer, shape, fixedArguments, locals) = binding.In(readFixed: fixedAt[current]);
             context.LocalReads?.UnionWith(locals);
             (lexicalReads ??= [])[current] = shape;
-            return Push(new CompiledExpressionToken(ExpressionOp.LetRead, Constant: read.Index,
+            if (binding.Inline) {
+                CarryArguments(fixedArguments);
+                return Push(new CompiledExpressionToken(ExpressionOp.Call,
+                    Call: new CompiledLet(initializer, RuleWorkBudget.Steps(initializer), []) { Parameters = [] }), shape.Kind);
+            }
+            return Push(new CompiledExpressionToken(ExpressionOp.LetRead, Constant: binding.Index,
                 Call: new CompiledSubprogram(string.Empty, 0, initializer, 0L)), shape.Kind);
         }
         bool LexicalBody(int index) => (uint)index < (uint)expression.Subprograms.Count &&
@@ -965,6 +1141,9 @@ public static partial class RuleCompiler {
 
             var declared = expression.Subprograms[call.Subprogram];
 
+            if (call.Bindings is { } bindings) {
+                return ResolveLexicalCall(call.Subprogram, declared, bindings);
+            }
             if (declared.Arity > RuleExpressions.MaxArguments) {
                 throw Malformed(detail: $"calls a function of {declared.Arity} arguments; a function takes at most {RuleExpressions.MaxArguments}");
             }
@@ -1016,6 +1195,60 @@ public static partial class RuleCompiler {
                 ),
                 returned
             );
+        }
+
+        CompiledExpressionToken ResolveLexicalCall(int subprogram, Subprogram declared, IReadOnlyList<CallBinding> arguments) {
+            if (declared.Arity != 0 || arguments.Count > RuleExpressions.MaxArguments) {
+                throw Malformed(detail: $"calls '{declared.Name}' with an invalid lexical signature");
+            }
+            var compile = LexicalCompiler();
+            var outer = context.LexicalBinding;
+            var scope = outer;
+            var indices = new Dictionary<int, LexicalBinding>();
+            var uses = shared.ArgumentUses(expression, declared.Instructions);
+            foreach (var argument in arguments) {
+                if (argument.Index < 0 || !LexicalBody(argument.Initializer) || argument.Initializer == subprogram) {
+                    throw Malformed(detail: $"calls '{declared.Name}' with an invalid argument binding");
+                }
+                var initializer = expression.Subprograms[argument.Initializer].Instructions;
+                var forwarded = initializer is [{ Payload: InstructionPayload.LetRead read }] ? outer?.Find(read.Index) : null;
+                scope = new LexicalBinding(new InstructionPayload.Let(argument.Index, argument.Initializer, subprogram), scope, outer, compile) {
+                    Literal = initializer is [{ Payload: InstructionPayload.Constant constant }] ? constant : forwarded?.Literal,
+                    Key = initializer switch {
+                        [{ Payload: InstructionPayload.Constant { Value: >= 0 } literal }] =>
+                            StateChannelRef.OfName(literal.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                        [{ Payload: InstructionPayload.State { Key: null } state }] when
+                            RuleBindingTokens.OfKeyToken(state.Name.Spelling) != BoundKey.None || state.Name.Call?.Channel == "local" => state.Name,
+                        _ => forwarded?.Key,
+                    },
+                    Inline = uses?.GetValueOrDefault(argument.Index) == 1 ||
+                        initializer is [{ Payload: InstructionPayload.State { Name.Call.Channel: "local", Key: null } }],
+                    IsParameter = true,
+                    // Passing a binding that already has a slot forwards its cached answer to the callee.
+                    Alias = forwarded is { Inline: false } ? forwarded : null,
+                };
+                if (!indices.TryAdd(argument.Index, scope)) { throw Malformed(detail: $"calls '{declared.Name}' with a duplicate argument binding"); }
+            }
+            var (body, shape, fixedArguments, locals) = compile(subprogram, scope, fixedAt[current]);
+            context.LocalReads?.UnionWith(locals);
+            (lexicalReads ??= [])[current] = shape;
+            CarryArguments(fixedArguments);
+
+            var work = RuleWorkBudget.Steps(body);
+            var initializers = new List<CompiledLetSlot>();
+            var parameters = new List<CompiledCallBinding>();
+            foreach (var (index, binding) in indices) {
+                var slots = shared.UsedInitializers(body, index);
+                if (slots.Length == 0) { continue; }
+                parameters.Add(new(index, slots.Length, slots.Any(static slot => slot.Kind == CellKind.Int)));
+                foreach (var slot in slots) {
+                    if (binding.Initializer(slot.Kind) is { } initializer) { CarryArguments(initializer.FixedArguments); }
+                    work = Puck.Maths.BinaryIntegerFunctions.AddSaturating(work, RuleWorkBudget.Steps(slot.Initializer));
+                    initializers.Add(slot);
+                }
+            }
+            return Push(new CompiledExpressionToken(ExpressionOp.Call,
+                Call: new CompiledLet(body, work, [.. initializers]) { Parameters = [.. parameters], Name = declared.Name }), shape.Kind);
         }
         CompiledExpressionToken ResolveFold(ExpressionOp operation, InstructionPayload.Fold fold) {
             if (memberKind is not null) {
@@ -1179,12 +1412,20 @@ public static partial class RuleCompiler {
                 Verb: verb
             );
             ResolvedOperand resolved;
+            var cell = state.Key?.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression key] }
+                ? BoundKeyOf(key.Program) ?? state.Key : state.Key;
+            var name = state.Name;
+            if (name.Call is { Channel: "family", Arguments: [ChannelArgument.Word family, ChannelArgument.Expression selector] } &&
+                BoundKeyOf(selector.Program) is { } familyKey &&
+                (familyKey.Name is not null || RuleBindingTokens.OfKeyToken(familyKey.Spelling) != BoundKey.None)) {
+                name = StateChannelRef.OfName($"{family.Text}[{familyKey.Spelling}]");
+            }
 
             try {
                 resolved = ResolveRead(
                     context: context,
-                    cell: state.Key,
-                    operand: state.Name,
+                    cell: cell,
+                    operand: name,
                     site: in site
                 );
             } catch (RuleException refused) when (refused.Refusal is RuleRefusal.StateCellUndeclared) {
@@ -1192,8 +1433,8 @@ public static partial class RuleCompiler {
                 // a write mints its cell, and the refusal stands unless that consumer answers the absence.
                 resolved = ResolveRead(
                     context: context,
-                    cell: state.Key,
-                    operand: state.Name,
+                    cell: cell,
+                    operand: name,
                     site: (site with { AbsenceAnswered = true })
                 );
                 (undeclared ??= [])[current] = refused;
@@ -1220,6 +1461,10 @@ public static partial class RuleCompiler {
                 readKind
             );
         }
+        // A binding token such as $each is an address when used as a key, even when the caller passed it to a function.
+        StateChannelRef? BoundKeyOf(ExpressionProgram program) => program.Instructions is [{ Payload: InstructionPayload.LetRead read }]
+            ? context.LexicalBinding?.Find(read.Index)?.Key : null;
+
         CompiledExpressionToken ResolveVectorCall(ExpressionOp operation, InstructionPayload.Vector call) {
             if (operation is not (ExpressionOp.Dot or ExpressionOp.Similarity or ExpressionOp.Identical)) {
                 throw Malformed(detail: $"instruction '{operation}' is not a supported vector function");

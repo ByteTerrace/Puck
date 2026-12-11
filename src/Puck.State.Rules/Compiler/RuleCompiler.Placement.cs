@@ -260,10 +260,14 @@ public static partial class RuleCompiler {
         RuleCompileContext context, out CompiledExpressionToken replacement, out CompiledExpressionToken? conversion) {
         replacement = default;
         conversion = null;
-        if (refusal is not null || token.Operation is not (ExpressionOp.Let or ExpressionOp.LetRead)) { return false; }
+        if (refusal is not null) { return false; }
 
         var input = token;
-        while (input is { Operation: ExpressionOp.Let or ExpressionOp.LetRead, Call.Body.Tokens: var body }) {
+        var consumesAbsence = false;
+        while (input.Call is { } scope && (input.Operation is ExpressionOp.Let or ExpressionOp.LetRead ||
+            scope is CompiledLet { Parameters.Length: 0 })) {
+            var body = scope.Body.Tokens;
+            consumesAbsence |= scope is CompiledLet { ConsumesAbsence: true };
             if (body is [var read]) {
                 input = read;
             } else if (body is [var convertedRead, { Operation: ExpressionOp.ToFixed } promote] && conversion is null) {
@@ -278,7 +282,7 @@ public static partial class RuleCompiler {
             replacement = input;
             return true;
         }
-        if (!answered && input.Operand is StateCellOperand cell) {
+        if (!answered && !consumesAbsence && token.Operation is ExpressionOp.Let or ExpressionOp.LetRead && input.Operand is StateCellOperand cell) {
             var value = cell.AnsweringAbsence(false);
             if (TryBound(context, value, [], out _)) {
                 replacement = input with { Operand = value };

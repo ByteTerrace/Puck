@@ -927,11 +927,39 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// and counts it when that upload's shadows drew.</summary>
     /// <param name="slot">The completed upload's ring slot.</param>
     /// <param name="milliseconds">The shadow part's GPU time, in milliseconds.</param>
-    internal void Measured(int slot, double milliseconds) {
+    /// <param name="kinds">That time by the kind of step it went to (<see cref="StepSelect"/> and its fellows), and
+    /// last what no step named: <see cref="StepKinds"/> + 1 values, in milliseconds.</param>
+    internal void Measured(int slot, double milliseconds, ReadOnlySpan<double> kinds) {
         if (!m_drew[slot]) { return; }
         m_gpuAll = SampleSummaryMonoid.Combine(left: m_gpuAll, right: SampleSummaryMonoid.Unit(value: milliseconds));
         m_gpuRecent.Push(value: milliseconds);
+        for (var kind = 0; (kind < m_gpuKinds.Length); kind++) { m_gpuKinds[kind] += kinds[kind]; }
         m_drew[slot] = false;
+    }
+    /// <summary>The kinds of step the shadows' GPU time is read by (<see cref="SdfWorldTables.StampShadowStep"/>): a
+    /// drawing's selection of its casters, its depth layer's raster, its exit layer's raster, the reduction of a layer's
+    /// block bounds, and the optical layer's passes.</summary>
+    internal const int StepSelect = 0;
+    /// <summary>The depth layer's raster (<see cref="StepSelect"/>).</summary>
+    internal const int StepDepth = 1;
+    /// <summary>The exit layer's raster (<see cref="StepSelect"/>).</summary>
+    internal const int StepExit = 2;
+    /// <summary>The block bounds' reduction (<see cref="StepSelect"/>).</summary>
+    internal const int StepBlocks = 3;
+    /// <summary>The optical layer's passes (<see cref="StepSelect"/>).</summary>
+    internal const int StepOptical = 4;
+    /// <summary>The count of step kinds.</summary>
+    internal const int StepKinds = 5;
+
+    // The measured uploads' GPU time by step kind, and last what no step named, in milliseconds summed (Measured).
+    private readonly double[] m_gpuKinds = new double[(StepKinds + 1)];
+
+    // The mean GPU time a measured upload spent in each kind of step, for the report.
+    private string DescribeSteps() {
+        var count = Math.Max(val1: 1L, val2: m_gpuAll.Count);
+
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $"select:{(m_gpuKinds[StepSelect] / count):0.000},depth:{(m_gpuKinds[StepDepth] / count):0.000},exit:{(m_gpuKinds[StepExit] / count):0.000},blocks:{(m_gpuKinds[StepBlocks] / count):0.000},optical:{(m_gpuKinds[StepOptical] / count):0.000},rest:{(m_gpuKinds[StepKinds] / count):0.000}");
     }
     /// <summary>Describes the world's shadows for <c>world.residency</c>: the uploads, the measured GPU time of their shadow
     /// work, what moved and what of it the entries judged, the bytes held, the spare pairs and the layers that waited for
@@ -939,7 +967,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// entry's camera, texels, holds, redraw, owed rectangles, measured triangles and whether it waits for memory.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms gpu-steps=[{DescribeSteps()}]ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 
@@ -1927,6 +1955,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle,
                 index: ((firstX | (firstY << 8)) | (flagsOnly ? (1u << SdfKernelInterfaces.MeshShadowBlockFlagsOnlyShift) : 0u)),
                 groupCountX: ((lastX - firstX) + 1u), groupCountY: ((lastY - firstY) + 1u));
+            m_owner.m_tables.StampShadowStep(commandBuffer: commandBuffer, kind: StepBlocks, slot: slot);
             m_blockReductions++;
             m_blocksReduced += (long)(((lastX - firstX) + 1u) * ((lastY - firstY) + 1u));
         }
@@ -2006,12 +2035,14 @@ internal sealed class SdfWorldShadows : IDisposable {
             if (count > 0) {
                 selection.RecordEarly(commandBuffer: commandBuffer, pipeline: m_owner.m_tables.OcclusionPipeline, recorder: recorder, set: m_occlusionSets[OcclusionSetOf(kind: kind, slot: slot, phase: 0)][0]);
             }
+            m_owner.m_tables.StampShadowStep(commandBuffer: commandBuffer, kind: StepSelect, slot: slot);
             recorder.BeginRenderPass(area: area, commandBufferHandle: commandBuffer, framebuffer: (clear ? pair.Depth.Clear : pair.Depth.Load));
             if (count > 0) {
                 Phase(commandBuffer: commandBuffer, phase: 0, pipeline: m_owner.m_tables.ShadowPipeline, selection: selection, set: set);
                 Phase(commandBuffer: commandBuffer, phase: SdfKernelInterfaces.MeshShadowCulledEntryPhase, pipeline: m_owner.m_tables.ShadowEntryPipeline, selection: selection, set: set);
             }
             recorder.EndRenderPass(commandBufferHandle: commandBuffer);
+            m_owner.m_tables.StampShadowStep(commandBuffer: commandBuffer, kind: StepDepth, slot: slot);
             // The exit layer: front-face culled solids, then sheets and clipped draws unculled.
             recorder.BeginRenderPass(area: area, commandBufferHandle: commandBuffer, framebuffer: (clear ? pair.Exit.Clear : pair.Exit.Load));
             if (count > 0) {
@@ -2019,6 +2050,7 @@ internal sealed class SdfWorldShadows : IDisposable {
                 Phase(commandBuffer: commandBuffer, phase: 3, pipeline: m_owner.m_tables.ShadowPipeline, selection: selection, set: set);
             }
             recorder.EndRenderPass(commandBufferHandle: commandBuffer);
+            m_owner.m_tables.StampShadowStep(commandBuffer: commandBuffer, kind: StepExit, slot: slot);
         }
         // The camera an area of the entry's plane draws through, its aspect, and the cull that keeps the casters its box
         // may hold: the entry's own camera for the whole layer.
@@ -2126,6 +2158,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: optical.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.FragmentShader,
                 destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: (GpuStage.FragmentShader | GpuStage.ComputeShader));
+            tables.StampShadowStep(commandBuffer: commandBuffer, kind: StepOptical, slot: slot);
         }
         private void Phase(nint commandBuffer, int phase, IGpuPipeline pipeline, SdfMeshOcclusion selection, nint set) {
             var recorder = m_owner.m_gpu.Recorder;

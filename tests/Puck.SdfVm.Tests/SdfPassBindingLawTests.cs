@@ -26,16 +26,17 @@ public sealed class SdfPassBindingLawTests {
     // lights for the shade bins (sdfViewsTileLights). The views' and the glass's screen-space reflections read the sky
     // block and its environment for the air's in-scatter the composite added where a ray lands, which the history colour
     // does not hold. The resolve reads no sky: the composite applies the air.
-    private static readonly SdfKernel[] ReflectionKernels = [SdfKernel.ViewsReflections, SdfKernel.GlassReflections];
+    private static readonly SdfKernel[] ReflectionKernels = [SdfKernel.ViewsReflections, SdfKernel.ViewsReflectionsAnswer, SdfKernel.GlassReflections];
     private static readonly (string Table, SdfKernel[] Readers)[] Readers = [
         // The particle pass lights each particle by the scene's lights, the air's directional lights in the sky block and
         // the environment map overhead (sdfParticleIncident), and takes the air's transmittance from the sky block on the
         // way to the eye (sdf-particles.comp.hlsl).
-        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. GlassKernels, .. ViewsKernels]),
+        // The probe lookup's gathers resolve each miss's slot, which walks the lights as the lookup's own resolve does.
+        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsProbeGathers, SdfKernel.GlassProbeGathers, SdfKernel.ViewsFilter, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.SkyEnvironmentPublish, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
     ];
 
     private static ShaderInterfaceGroupLayout Group(ShaderInterfaceLayout layout, ShaderInterfaceGroup group) =>

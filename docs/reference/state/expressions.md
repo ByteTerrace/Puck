@@ -459,14 +459,17 @@ slot where that costs less, so the two spellings cost the same.
 
 ## Subprograms and calls
 
-A program carries at most 64 subprograms (`RuleCapacity.MaxSubprograms`).
-A `Call` instruction invokes a subprogram
-with its arguments, which the body reads through `Argument`; a function takes at
-most 16 arguments (`RuleExpressions.MaxArguments`).
+A rule operand can carry a large scalar function as a subprogram shared by its
+call sites. Small functions and calls that specialize document data expand at
+the call site. The document carries the body once, and each `Call` carries
+initializers for its parameters. A parameter reads its initializer through the
+same lexical binding as `let`, in the caller's scope, on its first read in each
+numeric kind. A parameter the body skips adds no evaluation work.
 
-The compiler compiles each subprogram once, and every call site shares that
-body. It refuses a call cycle, and the refusal names the subprogram. With no
-cycles, 64 subprograms also bound how deeply calls can nest at evaluation.
+A program can carry 64 callable subprograms (`RuleCapacity.MaxSubprograms`).
+Lexical scopes and argument initializers have their own nesting bound. A call
+can bind up to 16 arguments (`RuleExpressions.MaxArguments`). The rule compiler
+refuses a call cycle and names the subprogram that closes it.
 Sharing keeps a deep call chain small in the document, but its run time still
 grows: a function that calls the level below twice doubles its work at each
 level. To account for that, each body records how many tokens one call
@@ -474,10 +477,9 @@ evaluates. The compiler folds a constant subtree only when that count is small,
 and the work sheet prices a chain at what it runs. Admission refuses
 the rule when that count overflows.
 
-The infix grammar doesn't spell a call. A fold's body is the subprogram form
-`.puck` produces; a `Call` instruction exists only in an IR built directly, in
-JSON or in C#. A `.puck` `derive` declaration is a compile-time substitution:
-the document carries its expansion at each use.
+Decompilation writes the function as a local lambda and prints each invocation
+as a call. A `.puck` `derive` declaration is a compile-time substitution that
+the document expands at each use.
 
 ## Answer an absent read
 
