@@ -60,7 +60,12 @@ public static class SdfRowChecks {
     public static WorkKind DeviceMismatch { get; } = Declare(name: "device.mismatched");
     /// <summary>Counts rows staged absent for refused geometry.</summary>
     public static WorkKind RefusedAbsent { get; } = Declare(name: "refused.absent");
-    /// <summary>Counts rows returning live from absence with a new seed.</summary>
+    /// <summary>Counts meshes a committed mesh exchange reclaimed whose rows a later staging checked for.</summary>
+    public static WorkKind Exchanged { get; } = Declare(name: "exchange.compared");
+    /// <summary>Counts meshes a committed exchange reclaimed that a row still drew, absent, at the first staging of rows
+    /// published after it.</summary>
+    public static WorkKind ExchangeMismatch { get; } = Declare(name: "exchange.mismatched");
+    /// <summary>Counts look entries returning from absence to show their mesh, each with a new generation.</summary>
     public static WorkKind ReturnedLive { get; } = Declare(name: "absent.returned-live");
     /// <summary>Counts memory trims serviced by tables.</summary>
     public static WorkKind Trims { get; } = Declare(name: "trims");
@@ -73,6 +78,12 @@ public static class SdfRowChecks {
     public static WorkKind Clips { get; } = Declare(name: "region.clips");
     /// <summary>Counts the mesh region plans whose limit a refused growth held to the bytes the region holds.</summary>
     public static WorkKind RefusalHolds { get; } = Declare(name: "region.refusal-holds");
+    /// <summary>Counts look entries compared with an independent rebuild: a dress's entries against the look the bake
+    /// shows for their group, and a staging's entry words against a pure packing of the entry's look.</summary>
+    public static WorkKind Entries { get; } = Declare(name: "entries.compared");
+    /// <summary>Counts entries that differ from their rebuild, in their look, their words, their state (empty against
+    /// absent) or their generation's transitions.</summary>
+    public static WorkKind EntryMismatch { get; } = Declare(name: "entries.mismatched");
     /// <summary>Counts whole-table cursor answers, including a new table's first answer.</summary>
     public static WorkKind TablesWhole { get; } = Declare(name: "cursor.tables.whole");
     /// <summary>Counts deliberately uncommitted table-consumer windows.</summary>

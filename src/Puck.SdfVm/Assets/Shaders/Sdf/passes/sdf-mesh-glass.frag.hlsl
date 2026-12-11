@@ -20,9 +20,9 @@
 // the box's rounding, so every crossing of its closed surface lies past every ray's start and the draw accumulates from the
 // opaque hit (frame/sdf-glass.hlsli). False for a draw no box bounds.
 bool sdfGlassBeyondNear(uint record, ViewportData view) {
-    uint4 a = sdfSelectionRow(record, 0u);
+    uint flags = sdfSelectionFlags(record);
 
-    if ((a.w & 1u) != 0u) {
+    if ((flags & SDF_MESH_UNBOXED_FLAG) != 0u) {
         return false;
     }
 
@@ -30,8 +30,9 @@ bool sdfGlassBeyondNear(uint record, ViewportData view) {
     float3 x;
     float3 y;
     float3 z;
+    float stretch;
 
-    sdfSelectionBox(record, a, sdfSelectionRow(record, 1u), sdfSelectionRow(record, 2u), sdfSelectionRow(record, 3u), center, x, y, z);
+    sdfSelectionBox(record, flags, center, x, y, z, stretch);
 
     float3 forward = view.forward.xyz;
     float nearest = (dot((center - view.position.xyz), forward) - sdfSelectionRadius(forward, x, y, z));

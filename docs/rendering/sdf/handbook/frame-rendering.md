@@ -1665,7 +1665,7 @@ stages after its points and each lattice's fourth row names. No sample reads the
 the lattice dispatches in, so a body that moves while it bakes bakes whole, and
 one geometry bakes one mesh on every boot of a device. Its mesh stays in
 that frame and draws at the slot's live transform, and its draw names that slot
-(`SdfMeshDraw.FrameSlot`, the draw record's word 31), which the surface pass
+(`SdfMeshDraw.FrameSlot`, the draw record's `SdfMeshRecord.FrameSlotWord`), which the surface pass
 writes into the visibility record so views places material layers in the body's
 frame and reads its lanes; a static group's mesh is in world space.
 
@@ -1674,7 +1674,7 @@ blend group, each shape on its own slot) follows them as they move apart: once
 its mesh is built, one more points round asks which slot wins at each vertex,
 and the mesh keeps each such slot as a member, its offset from the group's slot
 and the pose it was baked at, with each vertex's member (`SdfMesh.Members`,
-`SdfMesh.VertexMembers`; the draw record's word 32 names them). Every read of a
+`SdfMesh.VertexMembers`; the look entry's `SdfMeshRecord.EntrySkinWord` names them). Every read of a
 mesh vertex carries a member's vertex through the inverse of that baked pose and
 out through the slot's transform in the frame, the previous frame's for motion,
 so a hinged part blended into a group swings with its slot. A cut or
@@ -2278,8 +2278,8 @@ shadow-distant off` redraws every entry whole on every upload, the comparison
 for the cache's worth.
 
 Between whole redraws the near, far and secondary entries follow what moves.
-Every draw record a staging changes reports the box it held and the box it holds
-(`SdfWorldTables.NoteMotion`); a change that stays within the finest standing
+Every draw record a staging changes, and every row naming a look entry it changes, reports the box it held and the
+box it holds (`SdfWorldTables.NoteMotion`); a change that stays within the finest standing
 entry's texel of where the entries last judged it stops there, and each entry
 judges the rest against where it last drew the caster, in its own texels, and
 once it has moved a texel across the plane
@@ -2416,11 +2416,15 @@ the thread pool carries the words it differs in from the one held before it
 (`SdfFrame.ProgramDelta`), which its build measured, so tables holding that
 program copy only those words (`GpuRegion.WriteRuns`) and compare nothing on the
 frame thread; any other upload compares the program with the live one. Mesh draws
-(`SdfFrame.MeshRows`, with the host's inputs still in `SdfFrame.MeshDraws`) occupy the mesh region (`SdfMeshRegion`): one
-`SdfMeshRecord.DrawWords`-word record per draw, then each distinct mesh's geometry
-once. `SdfMeshDresser` retains one allocator run per owner, indexes binding
-dependencies by source slot or occurrence, and publishes
-changed draw rows through the rows' own journal (`SdfMeshRows.Changes`, `SdfMeshRows.Serial`), which the dressed frame reaches by reference; the frame's `MeshDrawChanges` stays the host's input.
+(`SdfFrame.MeshRows`, with the host's inputs still in `SdfFrame.MeshDraws`) occupy the residency's draw records,
+one `SdfMeshRecord.DrawWords`-word record per draw, each naming a look entry of
+`SdfMeshRecord.EntryWords` words in the residency's entry region, whose words
+address each distinct mesh's geometry once in the presentation's mesh region
+(`SdfMeshRegion`, [the decision](../../../decisions/rendering.md#a-draw-record-names-a-look-entry)).
+`SdfMeshDresser` retains its owners' runs (a bake group's look entries and the pages its placements lie in, a copy's own
+mesh's run), indexes binding dependencies by source slot or occurrence, and publishes
+changed draw rows and changed entries through the rows' own journals (`SdfMeshRows.Changes`,
+`SdfMeshRows.EntryChanges`), which the dressed frame reaches by reference; the frame's `MeshDrawChanges` stays the host's input.
 The shared `GpuChangedRows` journal also backs `SdfMovedTransforms`. Frames publish only its
 read-only `GpuRowChanges`; every consumer uses `GpuRowCursor` to collect its own skipped-frame
 union at a captured endpoint. Reader, roster, revision or history refusal returns one
@@ -2457,20 +2461,22 @@ bytes do not suppress a cut. The mesh consumer collects only reseats through its
 own captured endpoint; ordinary movement adds no cut-driven roster walk. Missing
 history conservatively cuts dependent draws. Staged indices always equal producer indices.
 
-`SdfWorldTables.StageMeshDraw` is the one record-writing door. A standing mesh is observed
-and packed at its arena placement with its table identity and occupancy. A free row or an owed or refused mesh retires that row's history and
-packs an absent record with zero placement and generation words. Selection resets and emits
-empty commands for its absent bit, and the hit resolver rejects its zero index range.
-`GpuRowIndex` indexes each mesh's rows, so a landing revisits only those rows and each seeds
-when it returns from absence. The door also maintains the live glass row set.
+`SdfWorldTables.StageMeshDraw` is the one record-writing door and `StageChangedEntries` the one
+entry-writing door. A live row's record is observed and packed with its table identity and
+occupancy and names its entry; a free row packs a record of zeros, which names no entry. An entry
+whose mesh stands is packed at its arena placement with its generation; an owed or refused one is
+packed absent, all zeros, which selection, the hit resolver and every other reader reject.
+`GpuRowIndex` indexes each mesh's entries, so a landing revisits only those entries, and each
+takes a new generation when it returns from absence. The doors also maintain the live glass row set.
 Landing copies require the background recording's actual queue to be the device's frame queue;
 row reuse relies on that queue's order.
 
-The operator's `world.rows check on` compares every producer row against pure packing,
-an independent occupancy/identity/absence generation ledger and pending history seeds. It also
-compares the live dress as a multiset against the canonical rebuild. A background readback
-compares device records to a host snapshot only when the region owes no copies or carry and
-no landing is in flight. `world.counters sdf.rows.check` reports comparisons, mismatches and
+The operator's `world.rows check on` compares every producer row against pure packing and every
+entry against pure packing of its look, with independent generation ledgers for records
+(occupancy, identity, slot, carry and clip) and entries (mesh, absence and occupancy), and pending
+history seeds. It also compares the live dress as a multiset against the canonical rebuild, its
+entries against the bake's looks. Background readbacks compare device records and entries to host
+snapshots only when the region owes no copies or carry and no landing is in flight. `world.counters sdf.rows.check` reports comparisons, mismatches and
 forcing counts; `world.rows status` names the first differing row and identity.
 `world.rows force limit <bytes|auto>`, `force skip <tables|host|scene>`,
 `force pack` and `force dress-fault [<dresses>]` exercise admission, expired history,

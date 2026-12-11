@@ -275,7 +275,8 @@ public sealed class SdfFrameBlockLawTests {
                 DebugMode: 4,
                 InstanceMaskWordCount: 2u,
                 MeshDraws: 5u,
-                ScreenCount: 3u
+                ScreenCount: 3u,
+                MeshEntries: 6u
             ) {
                 DebugOptions = new DebugViewOptions(Tolerance: 0.25f, Bodies: true, Band: 0.5f),
                 Field = new SdfFieldValues(Plane: new Vector4(x: 1f, y: 2f, z: 3f, w: 4f), Style: new Vector4(x: 5f, y: 6f, z: 7f, w: 8f), Scope: new Vector4(x: 9f, y: 0.25f, z: 0.75f, w: 1f)),

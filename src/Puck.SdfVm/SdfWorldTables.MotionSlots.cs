@@ -87,8 +87,9 @@ public sealed partial class SdfWorldTables {
         m_dirtyMotionSlots.Add(slot);
     }
 
-    // Only a draw-record change rebuilds a slot's union. Each carry is kept outside its local union since it is
-    // applied after the slot's pose. A world-space record keeps its world box even when its material slot moves.
+    // Only a change of a draw's record or of its look entry rebuilds a slot's union (NoteStagedRow, NoteRowLook). Each
+    // carry is kept outside its local union since it is applied after the slot's pose. A world-space record keeps its
+    // world box even when its material slot moves.
     private void RebuildMotionSlot(int slot, SlotMotion motion) {
         motion.Carried.Clear();
         motion.Fixed = default;
@@ -97,10 +98,11 @@ public sealed partial class SdfWorldTables {
         var carries = motion.Carried;
 
         for (var row = m_rowsByFrameSlot.First(slot); row >= 0; row = m_rowsByFrameSlot.Next(row)) {
-            var record = m_meshDrawWords.AsSpan(row * SdfMeshRecord.DrawWords, SdfMeshRecord.DrawWords);
+            var record = RecordWordsOf(row: row);
+            var entry = EntryWordsOf(entry: SdfMeshRegion.EntryOf(record: record));
 
             motion.Caster |= SdfMeshRegion.CastsShadow(record: record);
-            if (SdfMeshRegion.TryReadSlotBox(record, out var local)) {
+            if (SdfMeshRegion.TryReadSlotBox(record, entry, out var local)) {
                 var bound = new CarriedBound(local.Carry, in local);
                 var index = 0;
 
@@ -112,8 +114,8 @@ public sealed partial class SdfWorldTables {
                     joined.Include(in bound);
                     carries[index] = joined;
                 }
-                motion.Glass |= (record[SdfMeshRecord.SelectionWord + 3] & 2u) != 0u;
-            } else if (SdfMeshRegion.ReadSelection(record, m_motionTransforms, out var box, out var glass)) {
+                motion.Glass |= (record[SdfMeshRecord.SelectionFlagsWord] & SdfMeshRecord.GlassFlag) != 0u;
+            } else if (SdfMeshRegion.ReadBox(record, entry, m_motionTransforms, out var box, out var glass)) {
                 motion.Fixed.Include(in box, glass);
             }
         }

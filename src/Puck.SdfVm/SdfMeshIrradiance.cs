@@ -750,8 +750,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     // The static-draw key as StaticKey last folded it, and what it read: the list and its journal, the journal serial and
     // list revision, and per draw whether it was static and its own digest. A frame whose journal names only rows that
-    // are and were not static, or that digest as they did, keeps the key without reading the rest of the list.
+    // are and were not static, or that digest as they did, keeps the key without reading the rest of the list. A row's
+    // element reads its look (its trace, mesh and piece), so the key follows the entry journal too (CollectResolved): a
+    // change of look re-keys the rows naming its entries, and a tier swap under one trace keeps each row's element.
     private readonly Puck.Abstractions.Gpu.GpuRowCursor m_keyCursor = new();
+    private readonly Puck.Abstractions.Gpu.GpuRowCursor m_keyEntryCursor = new();
+    private readonly Puck.Abstractions.Gpu.GpuUploadRuns m_keyEntryRuns = new(capacity: Puck.Abstractions.Gpu.GpuRegion.MaxCopyRuns);
 
     private MultisetDigest m_keyValue;
     private int m_keyStatic;
@@ -2421,8 +2425,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) {
         var draws = frame.DrawRows;
         var region = m_writeTables?.MeshStore;
-        var whole = m_keyCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
-            draws.Revision, m_keyRuns);
+        var whole = draws.CollectResolved(entries: m_keyEntryRuns, entryCursor: m_keyEntryCursor, rowCursor: m_keyCursor, rows: m_keyRuns);
 
         if (whole) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.SceneWhole);
@@ -2453,7 +2456,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (draws.Serial <= m_skipKeyThrough) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.SceneSkipped);
             // Leave this consumer's cursor at its previous endpoint until its history expires.
-        } else { m_keyCursor.Commit(); }
+        } else { m_keyCursor.Commit(); m_keyEntryCursor.Commit(); }
         return (m_keyValue, m_keyStatic);
     }
     // A static row's element of the scene key: what the scene holds for it (TraceDraws), so a row whose drawn mesh moves

@@ -504,19 +504,20 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         Assert.Contains(collection: vertexMembers, filter: static member => (member == 0));
         Assert.Contains(collection: vertexMembers, filter: static member => (member == SdfMesh.NoMember));
 
-        // The region's record flags the members and names their words: the count, the member and the words of a vertex's
-        // influence, the first of which is its member (the root sentinel for a vertex that rides the draw). The only draw's
-        // record stands at word zero, its words where SdfMeshRecord places them, the one home the kernels' offsets are
-        // generated from (SdfIsaHlsl).
+        // The draw's look entry flags the members and names their words: the count, the member and the words of a
+        // vertex's influence, the first of which is its member (the root sentinel for a vertex that rides the draw). The
+        // only draw's entry stands at word zero of the entries, its words where SdfMeshRecord places them, the one home the
+        // kernels' offsets are generated from (SdfIsaHlsl).
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>(comparer: ReferenceEqualityComparer.Instance);
         var layout = SdfMeshRegion.Plan(draws: [draw], meshes: placements);
         var words = new uint[layout.Words];
+        var entries = new uint[SdfMeshRecord.EntryWords];
 
-        SdfMeshRegion.Write(destination: words, draws: [draw], generations: [1u], layout: layout, meshes: placements);
+        SdfMeshRegion.Write(destination: words, entries: entries, draws: [draw], generations: [1u], layout: layout, meshes: placements);
 
-        var skin = ((int)words[SdfMeshRecord.SkinWord]);
+        var skin = ((int)entries[SdfMeshRecord.EntrySkinWord]);
 
-        Assert.Equal(expected: SdfMeshRecord.SkinFlag, actual: words[SdfMeshRecord.FlagsWord] & SdfMeshRecord.SkinFlag);
+        Assert.Equal(expected: SdfMeshRecord.SkinFlag, actual: entries[SdfMeshRecord.EntryFlagsWord] & SdfMeshRecord.SkinFlag);
         Assert.Equal(expected: 1u, actual: words[skin]);
         Assert.Equal(expected: 1u, actual: words[(skin + 1)]);
         Assert.Equal(expected: BitConverter.SingleToUInt32Bits(value: member.Orientation.W), actual: words[(skin + 8)]);
