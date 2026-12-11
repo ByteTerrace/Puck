@@ -1973,8 +1973,8 @@ public sealed partial class SdfMeshPathBake {
             var at = 0;
 
             for (var z = request.Slab; (z < (request.Slab + dz)); z++) {
-                for (var y = 0; (y < dy); y++) {
-                    for (var x = 0; (x < dx); x++, at++) { stored.Write(material: words[count + at], value: BitConverter.Int32BitsToSingle(value: words[at]), x: x, y: y, z: z); }
+                for (var y = 0; (y < dy); y++, at += dx) {
+                    stored.WriteRow(materials: words.Slice(length: dx, start: (count + at)), values: MemoryMarshal.Cast<int, float>(words.Slice(length: dx, start: at)), x: 0, y: y, z: z);
                 }
             }
         }
