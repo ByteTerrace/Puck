@@ -78,10 +78,9 @@ public sealed class FieldLattice {
 
     private readonly FixedQ4816 m_bodyCouplingCeiling;
     private readonly FixedQ4816 m_cellSize;
-    // Each field's cells written since the last take, one bit a cell, and how many are set: a take reads them in
-    // ascending cell order a word at a time, so its cost follows the changed cells and the field's words, never a sort.
-    private readonly ulong[][] m_changed;
-    private readonly int[] m_changedCounts;
+    // Each field's cells written since the last take: a take reads them in ascending cell order a word at a time, so its
+    // cost follows the changed cells and the field's words, never a sort.
+    private readonly FieldCellMarks m_changed;
     private readonly int m_depth;
     private readonly Int128[] m_flowDelta;
     private (Int128[] X, Int128[] Z)? m_flowFlux;
@@ -145,8 +144,7 @@ public sealed class FieldLattice {
         m_isMedium = new bool[fields.Count];
         m_values = new FixedQ4816[fields.Count][];
         m_valueRevisions = new ulong[fields.Count];
-        m_changed = new ulong[fields.Count][];
-        m_changedCounts = new int[fields.Count];
+        m_changed = new FieldCellMarks(depth: m_depth, fields: fields.Count, layers: m_layers, width: m_width);
         m_scratch = new FixedQ4816[CellCount];
         m_flowDelta = new Int128[CellCount];
         m_flowHeights = new FixedQ4816[CellCount];
@@ -173,7 +171,6 @@ public sealed class FieldLattice {
             m_heightScale[field] = row.HeightScale;
             m_isMedium[field] = (row.IsMedium && !row.SimulationOnly);
             m_values[field] = new FixedQ4816[CellCount];
-            m_changed[field] = new ulong[BitWords.WordsFor(members: CellCount)];
 
             // DERIVED, never authored: the tallest surface any height-bearing field can raise. A body standing ON
             // that surface still sits above the top voxel row, so the Emit/Expose body coupling must reach it —
@@ -554,22 +551,9 @@ public sealed class FieldLattice {
     );
     private static FixedQ4816 ClampRate(FixedQ4816 rate) =>
         FixedQ4816.Clamp(value: rate, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One);
-    private void ClearDeltas() {
-        for (var field = 0; (field < m_changed.Length); field++) {
-            if (m_changedCounts[field] == 0) { continue; }
-            Array.Clear(array: m_changed[field]);
-            m_changedCounts[field] = 0;
-        }
-    }
+    private void ClearDeltas() => m_changed.Clear();
     // Notes one written cell for the next take.
-    private void NoteChanged(int field, int cell) {
-        ref var word = ref m_changed[field][cell >> 6];
-        var bit = (1UL << (cell & 63));
-
-        if ((word & bit) != 0UL) { return; }
-        word |= bit;
-        m_changedCounts[field]++;
-    }
+    private void NoteChanged(int field, int cell) => m_changed.Mark(cell: cell, field: field);
     private static ReactionSets CompileFlowSets(FieldReactionInput.Flow flow) {
         var stateInputs = new List<FieldScalarInput> { flow.Rate };
 
@@ -1974,7 +1958,7 @@ public sealed class FieldLattice {
     /// <summary>Returns how many cells of a field were written since the last take.</summary>
     /// <param name="field">The field ordinal.</param>
     /// <returns>The written cell count, each cell counted once however often it was written.</returns>
-    public int ChangedCellCount(int field) => m_changedCounts[field];
+    public int ChangedCellCount(int field) => m_changed.Count(field: field);
     /// <summary>Copies the cells of one field written since the last take, in ascending cell order, with their current
     /// raw values. Reads a word of cells at a time, so the cost is the field's words plus its written cells.</summary>
     /// <param name="field">The field ordinal.</param>
@@ -1986,7 +1970,7 @@ public sealed class FieldLattice {
         var values = m_values[field];
         var count = 0;
 
-        foreach (var cell in BitWords.Members(words: m_changed[field])) {
+        foreach (var cell in m_changed.Members(field: field)) {
             cells[count] = cell;
             raw[count++] = values[cell].Value;
         }

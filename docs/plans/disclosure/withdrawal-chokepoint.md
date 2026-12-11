@@ -104,10 +104,11 @@ inputs and input answers are filtered for the recipient:
             var answers = WorldOwnedRecords.ForOwner(snapshot.InputAnswers, m_observation.Session, ref m_answerDisclosure);
 ```
 
-`src/Puck.World.Server/WorldSessionSink.cs:570-571`
+`src/Puck.World.Server/WorldSessionSink.cs:576-578`
 
 ```csharp
-                FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica),
+                DocumentCells = m_rows.Advance(m_view, m_cursor, cells, replica),
+                Fields = m_rows.AdvanceFields(m_view, redacted.Fields),
                 SolidScales = m_scales.Filter(m_view, redacted.SolidScales),
 ```
 
