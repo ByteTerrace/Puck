@@ -137,7 +137,7 @@ public enum WorldRuleRefusal : byte {
     BodyFactMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$bodyState:' channel does not spell '$bodyState:<bodyRef>:<slot>' with a slot the document's state.body or state.identity declares", kind: RefusalKind.Verdict)]
     BodyStateMalformed,
-    [Refusal(door: "world.rule.compile", condition: "a 'setBodyState' effect names a register state.body does not declare as a Counter", kind: RefusalKind.Verdict)]
+    [Refusal(door: "world.rule.compile", condition: "a 'setBodyState' effect names a register state.body does not declare", kind: RefusalKind.Verdict)]
     BodyStateUnwritable,
     [Refusal(door: "world.rule.compile", condition: "a '$bodyPosition:' channel does not spell '$bodyPosition:<bodyRef>:<axis>' with an axis of x, y or z", kind: RefusalKind.Verdict)]
     BodyPositionMalformed,

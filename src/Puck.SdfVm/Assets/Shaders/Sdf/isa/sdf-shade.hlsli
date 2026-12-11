@@ -2,7 +2,7 @@
 #ifndef SDF_SHADE_HLSLI
 #define SDF_SHADE_HLSLI
 // Op semantics and helper content: 621094fc5cd34cfc4a8d7d2a005c70f2
-#define SDF_SHADE_MAX_REGISTERS 16u
+#define SDF_SHADE_MAX_REGISTERS 32u
 #define SDF_SHADE_MAX_OPS 4096u
 #define SDF_SHADE_MAX_PHASE_WORK 33554432u
 #define SDF_SHADE_ARMS 0u

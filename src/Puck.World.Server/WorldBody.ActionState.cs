@@ -365,14 +365,21 @@ public sealed partial class WorldBody {
     private ref readonly BodyDurableInputSection DurableInput => ref m_durableInput.Read;
 
     /// <summary>Writes one register a world rule's <c>setBodyState</c> addresses, settled through the register's
-    /// envelope as a kit action's write is. The lane write joins the firing's journal scope, so a rewound firing
-    /// rewinds it.</summary>
+    /// envelope as a kit action's write is. A counter takes the value; a timer takes it as seconds and holds the engine
+    /// ticks they last, rounded up (<see cref="FixedTickConversion.DurationEngineTicks(FixedQ4816)"/>), so it counts
+    /// down from them as a kit action's <c>startTimer</c> does, and a value of zero or less stops it. The lane write
+    /// joins the firing's journal scope, so a rewound firing rewinds it.</summary>
     /// <param name="slot">The register's slot in the world's register file.</param>
-    /// <param name="requested">The requested value, in raw counter bits.</param>
+    /// <param name="requested">The requested value, in raw fixed-point bits: a counter's value, or a timer's
+    /// seconds.</param>
     /// <param name="rule">The firing effect's authored spelling, for the read-back.</param>
     internal void ApplyRuleState(int slot, long requested, string rule) => ApplyRawState(
         reason: rule,
-        requested: requested,
+        requested: ((m_actionStateDefinitions[slot].Kind == ActionStateKind.Timer)
+            ? ((requested > 0L)
+                ? unchecked((long)Math.Min(val1: FixedTickConversion.DurationEngineTicks(seconds: FixedQ4816.FromRawBits(value: requested)), val2: (ulong)long.MaxValue))
+                : 0L)
+            : requested),
         slot: slot,
         writer: "rule"
     );

@@ -13000,7 +13000,7 @@
       "title": "WorldEffectReleaseIdentityRecord"
     },
     "WorldEffectSetBodyState": {
-      "description": "Writes one state.body counter of a world-addressed body: the register a kit\u0027s own setState writes, in the arena\u0027s participant lane, settled through the register\u0027s envelope. The register is the body\u0027s, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.",
+      "description": "Writes one state.body register of a world-addressed body: the register a kit\u0027s own setState or startTimer writes, in the arena\u0027s participant lane, settled through the register\u0027s envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops it. The register is the body\u0027s, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.",
       "properties": {
         "$type": {
           "const": "setBodyState"
@@ -13010,7 +13010,7 @@
           "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
         },
         "state": {
-          "description": "The state.body counter.",
+          "description": "The state.body register, a counter or a timer.",
           "type": "string"
         },
         "value": {

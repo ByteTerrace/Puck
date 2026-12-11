@@ -289,7 +289,7 @@ public sealed partial class WorldCreationInstances {
                         slot: slot,
                         boundOffset: ((placed.Domain is { Count: > 0 }) ? Vector3.Zero : placed.Position.Value),
                         boundRadius: ShapeBoundRadius(document: document, index: index),
-                        detail: WorldShapeDetail.Of(scale: 1f, shape: placed)
+                        detail: WorldShapeDetail.Of(finest: document.FinestSpacing(), scale: 1f, shape: placed)
                     );
                 }
 

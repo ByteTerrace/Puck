@@ -353,13 +353,16 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Generation = null
     ) : ActionEffect;
-    /// <summary>Writes one <c>state.body</c> counter of a world-addressed body: the register a kit's own
-    /// <c>setState</c> writes, in the arena's participant lane, settled through the register's envelope. The register
-    /// is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds
-    /// one like any body. Exactly one of <paramref name="Value"/> and <paramref name="Expression"/> is authored. A kit
-    /// writes its own registers with <c>setState</c>, so this arm refuses in a kit.</summary>
+    /// <summary>Writes one <c>state.body</c> register of a world-addressed body: the register a kit's own
+    /// <c>setState</c> or <c>startTimer</c> writes, in the arena's participant lane, settled through the register's
+    /// envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole
+    /// engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops
+    /// it. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an
+    /// anonymous seat holds one like any body. Exactly one of <paramref name="Value"/> and
+    /// <paramref name="Expression"/> is authored. A kit writes its own registers with <c>setState</c>, so this arm
+    /// refuses in a kit.</summary>
     /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
-    /// <param name="State">The <c>state.body</c> counter.</param>
+    /// <param name="State">The <c>state.body</c> register, a counter or a timer.</param>
     /// <param name="Value">The literal value.</param>
     /// <param name="Expression">A bounded fixed-point expression evaluated at fire time.</param>
     public sealed record SetBodyState(
