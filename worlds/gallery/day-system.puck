@@ -9,7 +9,14 @@ import "../moon/frame" { sunStar, skySeamAltitude, spaceColor, spaceLuminance, s
 
 // The gallery's day: a turn every `galleryDaySeconds`, from `galleryDayStart` o'clock, with the noon sun
 // `galleryNoonElevation` degrees up toward `gallerySunHeading`.
-let galleryDaySeconds = 1440
+//
+// The day is 7 hours, 6 minutes and 47 seconds long: a real week (604800 s) holds 23.618 of them, so the game's clock
+// stands 0.618 of a day further on each week at the same real hour, the golden share, which puts every week's time
+// in the widest gap the weeks before left. A player who comes every week at one hour therefore meets every part of the
+// day, and one who comes daily meets eight times three game-hours apart, sliding a few minutes every eight days. A
+// length that divides the real day or week (7 hours is a twenty-fourth of a week) would pin those players to one time.
+// A real day holds 3.37 game days.
+let galleryDaySeconds = 25607
 let galleryDayStart = 10
 let galleryNoonElevation = 46
 let gallerySunHeading = 37

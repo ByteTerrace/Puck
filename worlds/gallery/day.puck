@@ -1,7 +1,8 @@
 // The gallery's time of day: the standard's day cycle (skies.puck) under the moon package's sun (day-system.puck's
-// `sunStar`), a 24-minute day that starts at ten in the morning, with the noon sun 46 degrees up toward +x and -z.
-// This document owns the gallery's sun: the hall and every other place here are lit by it. A 24-minute day turns the sun a
-// quarter of a degree a second, slow enough to watch the shadows creep and fast enough that a session sees a sunset.
+// `sunStar`), a day of a little over seven hours (`galleryDaySeconds`, day-system.puck, which says why that length) that
+// starts at ten in the morning, with the noon sun 46 degrees up toward +x and -z.
+// This document owns the gallery's sun: the hall and every other place here are lit by it. The sun turns about a
+// seventieth of a degree a second: a session of two hours sits in one part of the day and often meets its turn.
 // At night a deep-blue moon of 6 lux, brighter than a real full moon so the valley reads, lights it opposite the sun,
 // under a night sky of 1 nit and its stars; the hall's exposure floor drops with the day to meet it (gallery/gallery.puck).
 // Write `day` to move the time, and its advance to hold the sun.
