@@ -19,7 +19,7 @@ test "a seated player sows a pit through the settled bodies" {
     mancalaBoardOf0[6] == 1
     mancalaMoveOf0.turn == 0
     mancalaMoveOf0.moves == 1
-    mancalaFitOf0["station-mancala-seed8"] == 1
+    mancalaFitOf0["station0-mancala-seed8"] == 1
   }
 }
 

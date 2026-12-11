@@ -352,10 +352,13 @@ public sealed record PalettePaintDocument(
     /// <see cref="SdfPaint.NoText"/> for a paint without one.</param>
     /// <param name="whole">Reads the whole-number cell a paint with <see cref="Inks"/> binds, or <see langword="null"/>
     /// where no state is read, which takes the first ink.</param>
+    /// <param name="color">The paint's colour as its reader reads it (a binding read at a placement's instance), or
+    /// <see langword="null"/> for <see cref="Color"/> as authored.</param>
     /// <returns>The paint.</returns>
     /// <exception cref="ArgumentException">The primitive emits something a paint cannot carry.</exception>
-    public SdfPaint ToPaint(Func<string, Vector3> resolve, float scale = 1f, int slot = SdfPaint.WinningFrame, int text = SdfPaint.NoText, Func<string, long?>? whole = null) => new(
-        Color: resolve(InkOf(value: ((Inks is null) || (whole is null)) ? null : whole(Color))),
+    public SdfPaint ToPaint(Func<string, Vector3> resolve, float scale = 1f, int slot = SdfPaint.WinningFrame, int text = SdfPaint.NoText, Func<string, long?>? whole = null, string? color = null) => new(
+        Color: resolve(((Inks is not { Count: > 0 } inks) ? (color ?? Color) :
+            NumberedItems.At(items: inks, otherwise: inks[0], value: ((whole is null) ? null : whole(color ?? Color)))!)),
         Origin: ((Position?.Value ?? Vector3.Zero) * scale),
         Rotation: (Rotation?.Value ?? Quaternion.Identity),
         Shape: SdfPaintShape.Of(
@@ -373,7 +376,7 @@ public sealed record PalettePaintDocument(
         Stroke: ((Stroke ?? 0f) * scale),
         Text: text,
         Softness: ((Softness ?? 0f) * scale),
-        Repeat: ((Repeat is { } repeat) ? new SdfPaintRepeat(Cell: (repeat.Cell.Value * scale), Seed: repeat.Seed, Tone: ((repeat.Tone is { } tone) ? resolve(tone) : resolve(Color))) : null)
+        Repeat: ((Repeat is { } repeat) ? new SdfPaintRepeat(Cell: (repeat.Cell.Value * scale), Seed: repeat.Seed, Tone: ((repeat.Tone is { } tone) ? resolve(tone) : resolve(color ?? Color))) : null)
     );
 }
 /// <summary>The lattice a paint repeats on (<see cref="PalettePaintDocument.Repeat"/>): its primitive is drawn once a cell

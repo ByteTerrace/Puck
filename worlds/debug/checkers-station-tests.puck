@@ -20,10 +20,10 @@ test "the men stand on their squares" {
   expect {
     checkersTable[0] == 1
     checkersShown["0"] == 1
-    checkersLive["station-checker0"] == 1
-    checkersLive["station-checker23"] == 1
-    checkersLive["station-crown0"] == 0
-    checkersAt["station-checker8"] >= 0
+    checkersLive["station0-checker0"] == 1
+    checkersLive["station0-checker23"] == 1
+    checkersLive["station0-crown0"] == 0
+    checkersAt["station0-checker8"] >= 0
     gameStationStatus[0] == "CREAM TO MOVE"
   }
 }
@@ -104,8 +104,8 @@ test "a crowned man stands its crown" {
   }
   expect {
     checkersKingOf0[8] == 1
-    checkersLive["station-crown8"] == 1
-    checkersLive["station-checker17"] == 0
+    checkersLive["station0-crown8"] == 1
+    checkersLive["station0-checker17"] == 0
   }
 }
 

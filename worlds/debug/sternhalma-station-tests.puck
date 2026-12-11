@@ -27,8 +27,8 @@ test "the computer plays both empty chairs" {
     sternhalmaTable[0] == 1
     sternhalmaShown[0] == 1
     sternhalmaMoves[0] >= 2
-    sternhalmaLive["station-marble0"] == 1
-    sternhalmaLive["station-marble10"] == 0
+    sternhalmaLive["station0-marble0"] == 1
+    sternhalmaLive["station0-marble10"] == 0
   }
 }
 
@@ -46,8 +46,8 @@ test "a player at the left place makes the game four sides" {
     gameStationChairOf0.left == 1
     sternhalmaSidesOf[0] == 27
     sternhalmaMarbleOf0[10] >= 0
-    sternhalmaLive["station-marble10"] == 1
-    sternhalmaLive["station-marble40"] == 1
+    sternhalmaLive["station0-marble10"] == 1
+    sternhalmaLive["station0-marble40"] == 1
     sternhalmaComputers[0] == 25
   }
 }

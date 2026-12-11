@@ -169,16 +169,17 @@ function sudokuStationPadPaints(index, look) = flatMap(
   ]
 )
 
-// Station `index`'s board, `<id>-sudoku`, in the station's own frame: a panel a row of cells, each carrying its 27
-// paints, and the pad's panel, all a millimetre over the glass, and the box lines standing over them.
+// The board every station wears, `sudokuStationBoard`, in the station's own frame: a panel a row of cells, each carrying
+// its 27 paints, and the pad's panel, all a millimetre over the glass, and the box lines standing over them; its paints
+// read the rows of station `index` (`gameStationInstance`, the station wearing it).
 template sudokuStationPrototype(station, index, look = sudokuStationLook) {
   let wide = ((sudokuStationBoard.x1 - sudokuStationBoard.x0) / 2)
   let midX = ((sudokuStationBoard.x0 + sudokuStationBoard.x1) / 2)
   let midZ = ((sudokuStationBoard.z0 + sudokuStationBoard.z1) / 2)
-  prototype $"{station.id}-sudoku" {
+  prototype "sudokuStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-sudoku"
+      name: "sudokuStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(
@@ -263,7 +264,7 @@ template sudokuStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-sudoku"
+        prototypeId: "sudokuStationBoard"
       }
     ]
   }
@@ -533,14 +534,10 @@ function sudokuCommands(stations) = [
 // prototypes, each station's game, and the station's rules after the stations'.
 template sudokuStationWorld(stations, row, game, options) {
   placements {
-    for (station, index) in stations {
-      sudokuStationBoard(station: station, index: index, game: row)
-    }
+    sudokuStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      sudokuStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    sudokuStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     sudokuStationPrototypes()
   }
   state {

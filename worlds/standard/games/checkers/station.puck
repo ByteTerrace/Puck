@@ -101,10 +101,10 @@ function checkersStationScore(index) = $"CREAM  {{state.checkersWins1.{index}}} 
 // Station `index`'s board, `<id>-checkers`, in the station's own frame: a panel a row of squares and one a score strip,
 // all a millimetre over the glass.
 template checkersStationPrototype(station, index, look = checkersStationLook) {
-  prototype $"{station.id}-checkers" {
+  prototype "checkersStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-checkers"
+      name: "checkersStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(range(0, 8), row => (look.glass with { paints: checkersStationRowPaints(index, row, look) })),
@@ -310,7 +310,7 @@ template checkersStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-checkers"
+        prototypeId: "checkersStationBoard"
       }
     ]
   }
@@ -556,14 +556,10 @@ function checkersCommands(stations) = [
 template checkersStationWorld(stations, row, game, options) {
   checkersStationSet()
   placements {
-    for (station, index) in stations {
-      checkersStationBoard(station: station, index: index, game: row)
-    }
+    checkersStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      checkersStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    checkersStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     checkersStationPrototypes()
   }
   state {

@@ -210,50 +210,48 @@ function solitaireStationBodies(layout, station) = concat(
 // What the world holds for a game's station at each of `stations`, at its top level where its body order wants the
 // markers: the outline of every pile (shown while the game is), the markers' pool, which stands while the game is shown,
 // and for a game over cards of its own (`layout.bodies`) their pool.
+// Written once against the station template (game-station.puck): every station stands it.
 template solitaireStationSet(layout, stations) {
   let markerRows = solitaireMarkerRows(layout)
   let tableRow = $"{layout.game.rows}Table"
   let bodies = solitaireBodies(layout)
+  let station = gameStationTemplate
+  let index = gameStationInstance
   placements {
-    for (station, index) in stations {
+    holodeckPool(
+      bodies: solitaireMarkers(layout, station),
+      kit: "cardSlab",
+      pool: $"{index}",
+      parent: station.parent,
+      rows: markerRows
+    )
+    if bodies.own {
       holodeckPool(
-        bodies: solitaireMarkers(layout, station),
+        bodies: cardStationPool(station, bodies.faces, bodies.name),
         kit: "cardSlab",
         pool: $"{index}",
-        parent: (station.parent ?? null),
-        rows: markerRows
+        parent: station.parent,
+        rows: bodies.rows
       )
-      if bodies.own {
-        holodeckPool(
-          bodies: cardStationPool(station, bodies.faces, bodies.name),
-          kit: "cardSlab",
-          pool: $"{index}",
-          parent: (station.parent ?? null),
-          rows: bodies.rows
+    }
+    for (pile, spot) in flatMap(
+      filter(layout.piles, p => p.over < 0 and p.zone >= 0),
+      p => map(range(0, solitairePlaces(layout, p.zone)), k => { zone: p.zone, place: k })
+    ) {
+      placement $"{station.id}-{layout.game.rules}-spot-{pile.zone}-{pile.place}" {
+        prototype: "solitaireSpotHidden"
+        parent: station.parent
+        position: gameStationWorld(
+          station,
+          solitaireColumnX(layout, pile.zone) - pile.place * layout.pitch,
+          solitaireOnTop(layout, pile.zone) ? solitaireTopRowZ : solitaireTableauZ
         )
-      }
-      for (pile, spot) in flatMap(
-        filter(layout.piles, p => p.over < 0 and p.zone >= 0),
-        p => map(range(0, solitairePlaces(layout, p.zone)), k => { zone: p.zone, place: k })
-      ) {
-        placement $"{station.id}-{layout.game.rules}-spot-{pile.zone}-{pile.place}" {
-          prototype: "solitaireSpotHidden"
-          if not isAbsent(station.parent) {
-            parent: station.parent
+        respond [
+          {
+            when: state(state: tableRow, key: $"{index}", comparison: Equal, value: 1)
+            prototypeId: "solitaireSpot"
           }
-          position: gameStationWorld(
-            station,
-            solitaireColumnX(layout, pile.zone) - pile.place * layout.pitch,
-            solitaireOnTop(layout, pile.zone) ? solitaireTopRowZ : solitaireTableauZ
-          )
-          yawDegrees: gameStationYaw(station)
-          respond [
-            {
-              when: state(state: tableRow, key: $"{index}", comparison: Equal, value: 1)
-              prototypeId: "solitaireSpot"
-            }
-          ]
-        }
+        ]
       }
     }
   }

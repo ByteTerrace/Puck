@@ -1113,36 +1113,35 @@ high · Next: the crowd of bot peers, whose counts set the
 [replication](replication.md) bar. Each item is a place or tool built on the
 engine's systems, loading them as real use does.
 
-- [high] **A room of game stations expands per station.** With twelve stations
-  of eighteen games, `worlds/gallery/gallery.puck` compiles to 42 MB of
-  document (a 45 MB `.puckb`) for 83.9M of the 128M compile work limit
-  (`DocumentEvaluationBudget.WorkLimit`, raised from 64M for this batch), and
-  its printed source passes the 64-million-character source limit, so
-  `ProjectionLawTests.AShippedSourceProjects` refuses the gallery, the debug
-  world and the official world (`PUCK047`). Measured from the emitted document:
-  - placements 8.4 MB, 7.9 MB of it station-owned: 11,102 rows, a body row for
-    every token of every game at every station whether shown or not (hidden
-    ranks' 1,920 face rows each carry 12 responses);
-  - prototypes 10.6 MB, 7.0 MB station-owned: each game's board creation once
-    a station, the copies differing only in which station's rows their paints
-    read (`goStoneCodeOf0` against `goStoneCodeOf1`), since a paint keys state by
-    the body wearing it (`state.<row>.$body`) but by no placement;
-  - shades 9.4 MB, nearly all the gallery's tree bark, one shade a tree;
-  - rules 8.2 MB, 0.75 MB per station, the bulk a few rules functions inline
-    into (`hidden-ranks-stalled` 0.64 MB);
-  - compile work: per-station board paints and panels about 17M, the gallery's
-    cel materials 6.9M.
-
-  The owner chose two fixes to build together (the owner's words: "1 and 2
-  together"): **a station is instanced, not stamped** (its board creations and
-  token placements one definition instanced per station, a paint selecting its
-  row by the placement wearing it beside `$body`, and one token pool a station
-  shared by the games it shows one at a time), and **large functions lowered as
-  shared subprograms** instead of inlined (the rules compiler already steps
-  `ExpressionOp.Call`; no front end emits it). The target is the gallery back
-  under the original 64M work limit with `WorkLimit` returned to it, and its
-  printed source under `PUCK047`'s limit. The tree shades and cel materials stay
-  with the art and rendering work.
+- [high] **A room of game stations shares one token pool a station.** A station
+  is instanced, not stamped
+  ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)):
+  the gallery compiles to 28.6 MB of document for 40.1M of the 64M compile work
+  limit, printing 58.1M characters of source, with its station placements one
+  station's 830 rows. What the owner's second half asks is still open: each game
+  stands its own holodeck pool, so a station holds every game's tokens (about
+  530 bodies, hidden ranks' 160 face rows among them) where it shows one game at
+  a time and needs its largest game's. One pool a station shared by its games
+  needs a body's kit chosen when it is admitted (`WorldPlacementInhabit.Kit` read
+  from a Text cell the game writes, as a look's creation already is through
+  `holodeckLooks`), each game's rows keyed by the pool's tokens
+  (`station<i>-token<k>`) and its doors writing one shared `live` and `shown`
+  row, and an attachment that shows only for its game (hidden ranks' faces).
+  Next: the kit read at admission, then the card games (one deck already), then
+  each board game. Go's computer as a paced fold
+  (`argmax(goPointNo, p -> goWorthAt(p, size), perTick: goWeighSpan)` into a
+  paced `goChoice`, deleting `goPhase`, `goBest` and the spans) passes
+  `go-tests` and `go-station-tests`, but the price sheet charges its firing
+  every tick at every station (389,244 work units, 8.7 ms on the RTX 2060
+  against the spans' 3.5 ms), refusing the gallery's tick; it waits on the
+  fold's per-firing price (the six walk cells written and the board's stamp each
+  firing) falling below the spans'. The other fix the owner chose with it, **large functions
+  lowered as shared subprograms** instead of inlined (the rules compiler already
+  steps `ExpressionOp.Call`; no front end emits it), is its own lane's; the
+  rules are 8.1 MB of the gallery's document, the bulk a few rules functions
+  inline into (`hidden-ranks-stalled` 0.64 MB). The tree shades (9.4 MB, one
+  shade a tree) and cel materials (6.9M of compile work) stay with the art and
+  rendering work.
 - [high] **Crowds of players.** Nothing connects many peers to one authority.
   Build a `puck` verb connecting N headless bot peers with scripted movement
   to an authority, the hosted one included, reusing the federation link and

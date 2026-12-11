@@ -93,51 +93,51 @@ template reversiStationPrototypes(stations, game) {
       }
     }
   }
-  for (station, s) in stations {
-    prototype $"{station.id}-reversi-board" {
-      localMaterials: true
-      document {
-        name: $"{station.id}-reversi-board"
-        schema: "puck.creation.v2"
-        palette: concat(
-          [{ color: look.rim, roughness: 0.42 }],
-          concat(
-            map(
-              range(0, 16),
-              band => {
-                color: band % 2 == 0 ? look.light : look.dark
-                roughness: 0.6
-                paints: map(range(0, 4), k => reversiRingPaint(s, band, k, look))
-              }
-            ),
-            map(
-              gameStationDuel,
-              chair => {
-                color: look.dark
-                paints [reversiScoreLine(s, chair, look)]
-              }
-            )
+  // The board every station wears, its rings and score lines reading the station wearing it (`gameStationInstance`).
+  let s = gameStationInstance
+  prototype "reversiStationBoard" {
+    localMaterials: true
+    document {
+      name: "reversiStationBoard"
+      schema: "puck.creation.v2"
+      palette: concat(
+        [{ color: look.rim, roughness: 0.42 }],
+        concat(
+          map(
+            range(0, 16),
+            band => {
+              color: band % 2 == 0 ? look.light : look.dark
+              roughness: 0.6
+              paints: map(range(0, 4), k => reversiRingPaint(s, band, k, look))
+            }
+          ),
+          map(
+            gameStationDuel,
+            chair => {
+              color: look.dark
+              paints [reversiScoreLine(s, chair, look)]
+            }
           )
         )
-        shape Box "frame" {
-          material: 0
-          position [0, (gameStationSurface - 0.004), 0]
-          scale [0.79, 0.005, 0.588]
+      )
+      shape Box "frame" {
+        material: 0
+        position [0, (gameStationSurface - 0.004), 0]
+        scale [0.79, 0.005, 0.588]
+      }
+      for p in reversiCells {
+        let r = floor(p / 8)
+        shape Box $"square{p}" {
+          material: 1 + 2 * r + (p + r) % 2
+          position [reversiSquareX(p), (gameStationSurface + 0.002), reversiSquareZ(p)]
+          scale [0.070, 0.003, 0.070]
         }
-        for p in reversiCells {
-          let r = floor(p / 8)
-          shape Box $"square{p}" {
-            material: 1 + 2 * r + (p + r) % 2
-            position [reversiSquareX(p), (gameStationSurface + 0.002), reversiSquareZ(p)]
-            scale [0.070, 0.003, 0.070]
-          }
-        }
-        for (chair, side) in gameStationDuel {
-          shape Box $"score-{chair.name}" {
-            material: 17 + side
-            position: gameStationPlacePoint(chair, 0, gameStationInner - 0.030, gameStationSurface)
-            scale [0.60, 0.003, 0.016]
-          }
+      }
+      for (chair, side) in gameStationDuel {
+        shape Box $"score-{chair.name}" {
+          material: 17 + side
+          position: gameStationPlacePoint(chair, 0, gameStationInner - 0.030, gameStationSurface)
+          scale [0.60, 0.003, 0.016]
         }
       }
     }
@@ -172,33 +172,29 @@ template reversiStationWorld(stations, row, game, options) {
   prototypes {
     reversiStationPrototypes(stations: stations, game: game)
   }
+  // One board and pool every station stands, written against the station template (game-station.puck).
   placements {
-    for (station, s) in stations {
-      placement $"{station.id}-reversi" {
-        prototype: "reversi-blank"
-        position: station.at
-        yawDegrees: gameStationYaw(station)
-        if not isAbsent(station.parent) {
-          parent: station.parent
-        }
-        board {
-          occupancy: $"reversiBoard{s}"
-          topology: $"reversiBoard{s}"
-        }
-        respond [{
-            when: state(state: gameStationGame, key: $"{s}", comparison: Equal, value: row)
-            prototypeId: $"{station.id}-reversi-board"
-          }
-        ]
+    placement $"{gameStationTemplate.id}-reversi" {
+      prototype: "reversi-blank"
+      position: gameStationTemplate.at
+      parent: gameStationTemplate.parent
+      board {
+        occupancy: $"reversiBoard{gameStationInstance}"
+        topology: $"reversiBoard{gameStationInstance}"
       }
-      holodeckPool(
-        bodies: rosters[s],
-        kit: "reversiDisc",
-        pool: $"{s}",
-        parent: $"{station.id}-reversi",
-        rows: reversiHolo
-      )
+      respond [{
+          when: state(state: gameStationGame, key: $"{gameStationInstance}", comparison: Equal, value: row)
+          prototypeId: "reversiStationBoard"
+        }
+      ]
     }
+    holodeckPool(
+      bodies: reversiBodies(gameStationTemplate),
+      kit: "reversiDisc",
+      pool: $"{gameStationInstance}",
+      parent: $"{gameStationTemplate.id}-reversi",
+      rows: reversiHolo
+    )
   }
   state {
     reversiGrids(

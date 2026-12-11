@@ -1622,6 +1622,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `kits.rows[].actions{*}.onPress[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `kits.rows[].actions{*}.onPress[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `kits.rows[].actions{*}.onPress[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
@@ -2410,6 +2412,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `kits.rows[].actions{*}.onRelease.effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
@@ -3198,6 +3202,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `kits.rows[].actions{*}.onFact[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
@@ -3804,6 +3810,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `placements.rows[].scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `placements.rows[].scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `placements.rows[].instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `placements.rows[].instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `speakers[].feed.source[machine].instance` | Machine | Names | Read | `WorldSpeakerSource.Machine.Instance` |
 | `speakers[].feed.gain` | State | Binding | Binding | `WorldSpeakerFeed.Gain` |
 | `speakers[].feed.gain.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -4750,6 +4758,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `rules[].effects[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `rules[].effects[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `rules[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `rules[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `rules[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
@@ -5556,6 +5566,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `rules[].decision.options[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `rules[].decision.options[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `rules[].decision.options[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
@@ -6385,6 +6397,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `rules[].decision.onNoChoice[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `rules[].decision.onNoChoice[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `rules[].decision.onNoChoice[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
@@ -7157,6 +7171,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.instances[].position` | State | Binding | Binding | `WorldPlacementInstance.Position` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.instances[].parent` | Placement | Names | Read | `WorldPlacementInstance.Parent` |
 | `interactions.interactions[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
 | `interactions.interactions[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
 | `interactions.interactions[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |

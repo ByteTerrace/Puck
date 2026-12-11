@@ -145,11 +145,16 @@ template pokerStationSet(stations) {
   prototypes {
     pokerStationEmblem()
   }
+  // Written once against the station template (game-station.puck): every station stands them.
   placements {
-    for (station, index) in stations {
-      cardStationHandsPlacements(game: pokerNames, station: station, index: index, seats: 4, lifted: false)
-      cardRackPlacements(game: pokerNames, rack: pokerShownRack, station: station, index: index, seats: 4)
-    }
+    cardStationHandsPlacements(
+      game: pokerNames,
+      station: gameStationTemplate,
+      index: gameStationInstance,
+      seats: 4,
+      lifted: false
+    )
+    cardRackPlacements(game: pokerNames, rack: pokerShownRack, station: gameStationTemplate, index: gameStationInstance, seats: 4)
   }
 }
 

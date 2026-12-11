@@ -44,6 +44,8 @@ public sealed class WorldBakedColors {
     private int[] m_nextEntry = [];
     private readonly List<int> m_changes = [];
     private readonly HashSet<(string Token, WorldStateConversion Conversion)> m_remembered = [];
+    // Each instance's reading of a token spelling the instance token, spelled once (AtInstance).
+    private readonly Dictionary<(string Token, int Instance), string> m_instanceTokens = [];
 
     /// <summary>Initializes a new instance of the <see cref="WorldBakedColors"/> class over a state mirror.</summary>
     /// <param name="mirror">The mirror every bound color reads through; its installed document's manifest registers the
@@ -161,17 +163,38 @@ public sealed class WorldBakedColors {
             _ => null,
         }));
     }
-    /// <summary>Returns the surface text slot a text paint's glyphs are supplied under: its position among the
-    /// document's text paints (<see cref="WorldPresentationManifest.SurfaceTextSlot"/>), read from the manifest of the
-    /// document the mirror holds, so the program a build emits and the glyphs supplied each frame name one slot.</summary>
+    /// <summary>Returns the surface text slot a text paint's glyphs are supplied under at an instance: its position among
+    /// the document's surface texts (<see cref="WorldPresentationManifest.SurfaceTextSlot"/>), read from the manifest of
+    /// the document the mirror holds, so the program a build emits and the glyphs supplied each frame name one slot.</summary>
     /// <param name="paint">The paint.</param>
+    /// <param name="instance">The instance the placement drawing the paint stands for, or -1 for none.</param>
     /// <returns>The slot, or <see cref="Puck.SignedDistance.SdfPaint.NoText"/> for a paint that authors no text or
-    /// that the document does not hold.</returns>
+    /// that the document does not hold at that instance.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="paint"/> is <see langword="null"/>.</exception>
-    public int SurfaceTextSlot(Puck.World.Authoring.PalettePaintDocument paint) {
+    public int SurfaceTextSlot(Puck.World.Authoring.PalettePaintDocument paint, int instance = -1) {
         ArgumentNullException.ThrowIfNull(argument: paint);
 
-        return ((paint.Text is null) ? Puck.SignedDistance.SdfPaint.NoText : Mirror().Manifest.SurfaceTextSlot(paint: paint));
+        return ((paint.Text is null) ? Puck.SignedDistance.SdfPaint.NoText : Mirror().Manifest.SurfaceTextSlot(instance: instance, paint: paint));
+    }
+    /// <summary>Returns a binding token as instance <paramref name="instance"/> reads it
+    /// (<see cref="WorldPlacementInstances.Resolve(string, int)"/>), each reading spelled once for the life of these
+    /// colors, so a rebuild resolving the same paints allocates nothing.</summary>
+    /// <param name="token">The token.</param>
+    /// <param name="instance">The instance, or -1 for none.</param>
+    /// <returns>The token the instance reads.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> is <see langword="null"/>.</exception>
+    public string AtInstance(string token, int instance) {
+        ArgumentNullException.ThrowIfNull(argument: token);
+
+        if ((instance < 0) || !WorldPlacementInstances.Spells(text: token)) {
+            return token;
+        }
+        if (!m_instanceTokens.TryGetValue(key: (token, instance), value: out var resolved)) {
+            resolved = WorldPlacementInstances.Resolve(instance: instance, text: token);
+            m_instanceTokens.Add(key: (token, instance), value: resolved);
+        }
+
+        return resolved;
     }
     /// <summary>Resolves one authored text screen line for the build under way, replacing any
     /// <c>{state.&lt;row&gt;[.&lt;key&gt;]}</c> placeholders (<see cref="HudTemplate"/>) from the state mirror and
