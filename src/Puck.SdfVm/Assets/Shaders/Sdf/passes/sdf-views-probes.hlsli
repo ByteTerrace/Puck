@@ -212,19 +212,6 @@ SdfViewsProbeSlot sdfViewsProbePoolSlot(uint entry) {
 }
 
 #if defined(SDF_VIEWS_PROBES_PASS)
-uint sdfViewsListedIdAt(uint4 ids0, uint4 ids1, uint4 ids2, uint rank) {
-    return ((rank < 4u) ? puckComponent(ids0, rank) : ((rank < 8u) ? puckComponent(ids1, (rank - 4u)) : puckComponent(ids2, (rank - 8u))));
-}
-float sdfViewsListedOccAt(float4 occ0, float4 occ1, float4 occ2, uint rank) {
-    return ((rank < 4u) ? puckComponent(occ0, rank) : ((rank < 8u) ? puckComponent(occ1, (rank - 4u)) : puckComponent(occ2, (rank - 8u))));
-}
-void sdfViewsListedAdd(inout uint4 ids0, inout uint4 ids1, inout uint4 ids2, inout float4 occ0, inout float4 occ1, inout float4 occ2, uint targetRank, uint id, float addWeight) {
-    [unroll] for (uint r = 0u; (r < 4u); r++) {
-        if (targetRank == r) { ids0[r] = id; occ0[r] += addWeight; }
-        if (targetRank == (4u + r)) { ids1[r] = id; occ1[r] += addWeight; }
-        if (targetRank == (8u + r)) { ids2[r] = id; occ2[r] += addWeight; }
-    }
-}
 // One stage's occluded-light masks as the store walks them in light-index order: its level's table and mask width, each
 // of its eight corners' mask (SdfMeshLightNoMask for a corner it does not read), the mask word the walk stands at and
 // the bits of the corners' union there it has not taken, with each corner's word there held so a light's take reads no
@@ -314,32 +301,33 @@ bool sdfProbeGroupAdmits(uint lightIndex) {
 void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint state, float3 low, float3 high) {
     SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + (SdfViewsProbeStateWord * slot.stride)), SdfGlassSiteProbeSlotWrite) = (sdfViewsProbesFlags(probes) | state);
 
-    float sky[6];
-    float3 radiance[6];
-    float3 skyLight[6];
+    SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
+    // The sky shares' two words, faces 0 to 2 and 3 to 5, filled an axis at a time.
+    uint2 skyWords = uint2(0u, 0u);
 
-    sdfMeshProbeCube(probes, sky, radiance, skyLight);
-    [unroll] for (uint face = 0u; (face < 6u); face++) {
-        SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeReceivedWord + face) * slot.stride)), SdfGlassSiteProbeSlotWrite) = puckPackSharedExponent(skyLight[face] + radiance[face]);
-        SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeRadianceWord + face) * slot.stride)), SdfGlassSiteProbeSlotWrite) = puckPackSharedExponent(radiance[face]);
+    // An axis at a time, so the slot's resolve holds two faces' sums rather than six (sdfMeshProbeCubeAxis).
+    [loop] for (uint axis = 0u; (axis < 3u); axis++) {
+        float2 sky;
+        float3 radiance[2];
+        float3 skyLight[2];
+
+        sdfMeshProbeCubeAxis(probes, stages, axis, sky, radiance, skyLight);
+        [unroll] for (uint side = 0u; (side < 2u); side++) {
+            uint face = ((2u * axis) + side);
+            uint share = (uint)round(saturate(sky[side]) * 1023.0);
+
+            SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeReceivedWord + face) * slot.stride)), SdfGlassSiteProbeSlotWrite) = puckPackSharedExponent(skyLight[side] + radiance[side]);
+            SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeRadianceWord + face) * slot.stride)), SdfGlassSiteProbeSlotWrite) = puckPackSharedExponent(radiance[side]);
+            skyWords |= (uint2((face < 3u), (face >= 3u)) * (share << (10u * (face % 3u))));
+        }
     }
-    [unroll] for (uint side = 0u; (side < 2u); side++) {
-        uint3 shares = (uint3)round(saturate(float3(sky[3u * side], sky[(3u * side) + 1u], sky[(3u * side) + 2u])) * 1023.0);
+    SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + (SdfViewsProbeSkyWord * slot.stride)), SdfGlassSiteProbeSlotWrite) = skyWords.x;
+    SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeSkyWord + 1u) * slot.stride)), SdfGlassSiteProbeSlotWrite) = skyWords.y;
 
-        SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeSkyWord + side) * slot.stride)), SdfGlassSiteProbeSlotWrite) = (shares.x | (shares.y << 10u) | (shares.z << 20u));
-    }
-
-    uint4 ids0 = uint4(0u, 0u, 0u, 0u);
-    uint4 ids1 = uint4(0u, 0u, 0u, 0u);
-    uint4 ids2 = uint4(0u, 0u, 0u, 0u);
-    float4 occ0 = float4(0.0, 0.0, 0.0, 0.0);
-    float4 occ1 = float4(0.0, 0.0, 0.0, 0.0);
-    float4 occ2 = float4(0.0, 0.0, 0.0, 0.0);
     uint count = 0u;
     uint rounded = 0u;
     float allWeight = 0.0;
     uint lightLimit = worldLightCount();
-    SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
 
     [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
         uint address;
@@ -386,8 +374,12 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
         if (!reaches) {
             continue;
         }
+        // A light's every occluding corner is taken in the iteration that lists it, so its word is final here.
         if (count < SdfViewsProbeListedLights) {
-            sdfViewsListedAdd(ids0, ids1, ids2, occ0, occ1, occ2, count, (lightIndex + 1u), occluded);
+            float visibleShare = max((allWeight - occluded), 0.0);
+
+            SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeListedWord + count) * slot.stride)), SdfGlassSiteProbeSlotWrite) =
+                (((lightIndex + 1u) & 0xFFFFu) | ((uint)round(saturate(visibleShare) * 65535.0) << 16u));
             count++;
         } else {
             rounded++;
@@ -398,16 +390,8 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
         puckCountDetail(SdfViewsProbeRoundedDetail, rounded, 0u, 0u, 0u, 0u);
     }
     SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + (SdfViewsProbeLightsWeightWord * slot.stride)), SdfGlassSiteProbeSlotWrite) = asuint(allWeight);
-    [unroll] for (uint rank = 0u; (rank < SdfViewsProbeListedLights); rank++) {
-        uint wordValue = 0u;
-
-        if (rank < count) {
-            uint id = sdfViewsListedIdAt(ids0, ids1, ids2, rank);
-            float visibleShare = max((allWeight - sdfViewsListedOccAt(occ0, occ1, occ2, rank)), 0.0);
-
-            wordValue = ((id & 0xFFFFu) | ((uint)round(saturate(visibleShare) * 65535.0) << 16u));
-        }
-        SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeListedWord + rank) * slot.stride)), SdfGlassSiteProbeSlotWrite) = wordValue;
+    [loop] for (uint rank = count; (rank < SdfViewsProbeListedLights); rank++) {
+        SDF_CHECKED(sdfViewsProbeRecordBuffer, (slot.first + ((SdfViewsProbeListedWord + rank) * slot.stride)), SdfGlassSiteProbeSlotWrite) = 0u;
     }
 }
 // Writes the state of a cell with no representative: no pixel of it wants the lookup, and its slot's other words stay

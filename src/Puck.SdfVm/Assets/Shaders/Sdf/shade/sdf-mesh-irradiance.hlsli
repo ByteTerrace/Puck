@@ -717,20 +717,20 @@ void sdfMeshIrradianceAt(SdfMeshProbes probes, float3 direction, out float skyVi
     radiance = (reflected / total);
     skyLight = (open / total);
 }
-// The gathered probes' six-axis cubes blended into one by their weights, face by face (+X, -X, +Y, -Y, +Z, -Z), each over
-// the total weight, zero where no corner answers. A cube's value about a direction is linear in its faces, so this cube
-// read along any direction (sdfMeshCubeRead) is sdfMeshIrradianceAt's answer along it, up to the order of the sums.
-void sdfMeshProbeCube(SdfMeshProbes probes, out float sky[6], out float3 radiance[6], out float3 skyLight[6]) {
+// One axis of the gathered probes' six-axis cubes blended into one by their weights: its two faces (+ then -), each over
+// the total weight, zero where no corner answers. A cube's value about a direction is linear in its faces, so the cube
+// these faces make, read along any direction (sdfMeshCubeRead), is sdfMeshIrradianceAt's answer along it, up to the order
+// of the sums. An axis's faces fill whole words of a probe's slot (the sky word, and three words each of radiance and sky
+// light), so a reader blending the cube an axis at a time reads each word once, as one blending all six faces together
+// does, while holding a third of the sums.
+void sdfMeshProbeCubeAxis(SdfMeshProbes probes, SdfMeshProbeStages stages, uint axis, out float2 sky, out float3 radiance[2], out float3 skyLight[2]) {
     float total = 0.0;
 
-    [unroll] for (uint cleared = 0u; (cleared < 6u); cleared++) {
-        sky[cleared] = 0.0;
-        radiance[cleared] = 0.0;
-        skyLight[cleared] = 0.0;
-    }
-
-    SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
-
+    sky = 0.0;
+    radiance[0] = 0.0;
+    radiance[1] = 0.0;
+    skyLight[0] = 0.0;
+    skyLight[1] = 0.0;
     [loop] for (uint corner = 0u; (corner < 16u); corner++) {
         uint address;
         if (!sdfMeshProbeAt(probes, stages, corner, address)) {
@@ -738,25 +738,26 @@ void sdfMeshProbeCube(SdfMeshProbes probes, out float sky[6], out float3 radianc
         }
 
         float weight = sdfMeshProbeWeight(probes, corner);
+        uint skyWord = sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_SKY_WORD + axis];
 
-        [unroll] for (uint face = 0u; (face < 6u); face++) {
-            sky[face] += (weight * sdfMeshIrradianceHalf(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_SKY_WORD + (face >> 1)], (face & 1u)));
-            [unroll] for (uint channel = 0u; (channel < 3u); channel++) {
-                uint entry = ((3u * face) + channel);
-                radiance[face][channel] += (weight * sdfMeshIrradianceHalf(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_RADIANCE_WORD + (entry >> 1)], (entry & 1u)));
-                skyLight[face][channel] += (weight * sdfMeshIrradianceHalf(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_SKY_LIGHT_WORD + (entry >> 1)], (entry & 1u)));
-            }
+        sky += (weight * float2(sdfMeshIrradianceHalf(skyWord, 0u), sdfMeshIrradianceHalf(skyWord, 1u)));
+        // Faces 2 * axis and 2 * axis + 1 hold entries 6 * axis to 6 * axis + 5, the three words from 3 * axis.
+        [unroll] for (uint entry = 0u; (entry < 6u); entry++) {
+            uint word = ((3u * axis) + (entry >> 1));
+
+            radiance[entry / 3u][entry % 3u] += (weight * sdfMeshIrradianceHalf(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_RADIANCE_WORD + word], (entry & 1u)));
+            skyLight[entry / 3u][entry % 3u] += (weight * sdfMeshIrradianceHalf(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_SKY_LIGHT_WORD + word], (entry & 1u)));
         }
         total += weight;
     }
 
     float scale = ((total > 0.0) ? (1.0 / total) : 0.0);
 
-    [unroll] for (uint scaled = 0u; (scaled < 6u); scaled++) {
-        sky[scaled] *= scale;
-        radiance[scaled] *= scale;
-        skyLight[scaled] *= scale;
-    }
+    sky *= scale;
+    radiance[0] *= scale;
+    radiance[1] *= scale;
+    skyLight[0] *= scale;
+    skyLight[1] *= scale;
 }
 // The mesh path's indirect light at a surface point, in the views pass's units (the cosine-weighted mean radiance about
 // the normal): the sky light the probes' open rays carry and the surfaces' reflected radiance, whose sources and gains
