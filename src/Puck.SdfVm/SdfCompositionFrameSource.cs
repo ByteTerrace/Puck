@@ -123,8 +123,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // The copies and template slots every frame publishes, rewritten in place, and the journal of the copies each pack
     // changed (another copy at an index, the copy at an index on another root slot or at another revision), which the dresser and the bake
     // read through their own cursors instead of comparing the whole list. Each copy keeps its index (its seat) for as long
-    // as its emitter's roster holds it (SeatCopies), whatever joins or leaves any roster and however an emitter orders its
+    // as any emitter's roster holds it (SeatCopies), whatever joins or leaves any roster and however an emitter orders its
     // own list, so a change of rosters costs its consumers the copies that joined, left or were moved into a vacated seat.
+    // A copy two rosters hold, or one holds twice, is one copy here.
     // The journal keeps its rows stable across a change of the copy count: it names every seat that took another copy
     // (a seat the roster grows into among them), so a seat the journal does not name holds the copy it held, and a
     // consumer drops the seats past a smaller count by extent.
@@ -789,7 +790,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_moved.Grow(tableRows: m_transforms.Length);
         }
         m_tableRoots = copyCount;
-        m_copyChanges.Begin(everything: slotsMoved, rows: copyCount);
 
         // Every copy is read where the table was parked or laid again or the slots moved; otherwise an emitter whose
         // roster stands, and which names the copies its pack rewrote, has those alone read, and any other has its roster
@@ -800,8 +800,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_copyRevisions = new long[m_emitters.Count];
             m_copyWalked = new bool[m_emitters.Count];
             m_seatedCounts = new int[m_emitters.Count];
-            m_emitterSeats = new int[m_emitters.Count][];
-            Array.Fill(array: m_emitterSeats, value: []);
+            m_rosterCopies = new SdfMeshInstance[m_emitters.Count][];
+            Array.Fill(array: m_rosterCopies, value: []);
         }
         for (var owner = 0; (owner < m_emitters.Count); owner++) {
             var emitter = m_emitters[owner];
@@ -811,35 +811,37 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_copyWalked[owner] = (global || (m_copyRevisions[owner] != revision) || (count != m_seatedCounts[owner]) || ((count > 0) && (emitter.MeshInstanceChanges is null)));
             m_copyRevisions[owner] = revision;
         }
-        SeatCopies(copyCount: copyCount);
+        SeatCopies();
+        // A copy two rosters hold, or one roster holds twice, is one copy at one seat, so the journal's extent and the
+        // roots parked below are the seats; the rosters' summed count bounds them, and sizes the root seats.
+        var seated = m_meshInstances.Count;
 
+        m_copyChanges.Begin(everything: slotsMoved, rows: seated);
         for (var owner = 0; (owner < m_emitters.Count); owner++) {
             var copies = m_emitters[owner].MeshInstances;
-            var seats = m_emitterSeats[owner];
 
             if (m_copyWalked[owner]) {
-                for (int at = 0, roster = copies.Count; (at < roster); at++) { ReadCopy(copy: copies[at], position: seats[at]); }
+                for (int at = 0, roster = copies.Count; (at < roster); at++) { ReadCopy(copy: copies[at], position: copies[at].Seat); }
             } else if (m_emitters[owner].MeshInstanceChanges is { } changes) {
                 // An emitter's change list names the rows its pack rewrote on this frame: every emitter packs every frame.
-                for (var at = 0; (at < changes.Count); at++) { ReadCopy(copy: copies[changes[at]], position: seats[changes[at]]); }
+                for (var at = 0; (at < changes.Count); at++) { ReadCopy(copy: copies[changes[at]], position: copies[changes[at]].Seat); }
             }
         }
-        // A copy moved into a vacated seat is read there, whichever emitter holds it.
-        foreach (var seat in m_movedSeats) {
-            if (!m_copyWalked[m_seatOwners[seat]]) { ReadCopy(copy: m_meshInstances[seat], position: seat); }
-        }
+        // A copy moved into a vacated seat is read where it ended, whichever rosters hold it; one a walked roster holds
+        // was read there already, and reads again as standing.
+        foreach (var seat in m_movedSeats) { ReadCopy(copy: m_meshInstances[seat], position: seat); }
         // The root rows of copies the last pack seated that are gone park again, then the root seats the roster no longer
         // reaches are given back: a root row holds a standing copy's pose or reads parked, whatever came before.
         var parked = new DynamicTransform(Position: ParkPosition, Orientation: Quaternion.Identity);
 
-        for (var gone = copyCount; (!everything && !repack && (gone < m_packedRoots)); gone++) {
+        for (var gone = seated; (!everything && !repack && (gone < m_packedRoots)); gone++) {
             var root = RootOf(position: gone);
 
             if (m_transforms[root] == parked) { continue; }
             m_transforms[root] = parked;
             m_moved.Owe(count: 1, start: root);
         }
-        m_packedRoots = copyCount;
+        m_packedRoots = seated;
         UnseatRoots(copies: copyCount);
         NoteSeatMoves();
         if (repack) {
@@ -917,108 +919,141 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // copy that joined takes the seat of one that left, the lowest first, then the seat past the last, and a seat left
     // with no joiner to take it takes the last seat's copy, from the highest, so the seats stay dense.
     //
-    // The invariant: after this, every copy of every roster sits at exactly one seat p < copyCount with
-    // m_meshInstances[p] that copy, m_seatOwners[p] and m_seatIndices[p] its emitter and index there, and
-    // m_emitterSeats[owner][index] == p; a seat holds another copy than the last pack's only where a copy joined there or
-    // was moved there (m_movedSeats), and its revision then reads NoRevision, so ReadCopy owes it. Enforced here, the one
-    // writer of the seats, and by an emitter's revision contract (ISdfSceneEmitter.MeshInstancesRevision), which is what
-    // lets an emitter that is not walked keep every seat it held. A copy finds its seat through SdfMeshInstance.Seat,
-    // trusted only where m_meshInstances still holds it there and no other entry claimed it this pack.
-    private void SeatCopies(int copyCount) {
+    // A seat is one distinct copy: a copy two rosters hold, or one roster holds twice, keeps one seat (m_seatHolds counts
+    // its memberships) until its last membership goes.
+    //
+    // The invariant: after this, every distinct copy of every roster sits at exactly one seat p < m_meshInstances.Count,
+    // with m_meshInstances[p] that copy, copy.Seat == p and m_seatHolds[p] the number of roster entries naming it, and
+    // every seat holds a copy some roster names; a seat holds another copy than the last pack's only where a copy joined
+    // there or was moved there (m_movedSeats, each the seat its copy ended at, below the count), and its revision then
+    // reads NoRevision, so ReadCopy owes it. Enforced here, the one writer of the seats and their holds, which changes a
+    // seat's holds only by a walked roster's entries (the last pack's, kept in m_rosterCopies, out; this pack's in), and by
+    // an emitter's revision contract (ISdfSceneEmitter.MeshInstancesRevision): a roster not walked names the copies it
+    // named, whose holds stand. A copy finds its seat through SdfMeshInstance.Seat, which a copy keeps for one
+    // composition: this one trusts it only where m_meshInstances still holds the copy there.
+    private void SeatCopies() {
         var held = m_meshInstances.Count;
 
-        m_seatPass++;
-        Puck.Abstractions.Memory.ArrayCapacity.EnsureLength(array: ref m_seatPasses, required: held);
         m_copyJoiners.Clear();
+        m_joinerHolds.Clear();
         m_copyLeavers.Clear();
         m_movedSeats.Clear();
+        // The walked rosters' entries as the last pack read them let go of their holds, then their entries now take them,
+        // a copy no seat holds joining once however many entries name it.
         for (var owner = 0; (owner < m_emitters.Count); owner++) {
-            var copies = m_emitters[owner].MeshInstances;
-
-            if (m_emitterSeats[owner].Length < copies.Count) { m_emitterSeats[owner] = new int[Puck.Abstractions.Memory.ArrayCapacity.Grown(m_emitterSeats[owner].Length, copies.Count)]; }
             if (!m_copyWalked[owner]) { continue; }
-            var seats = m_emitterSeats[owner];
+            var before = m_rosterCopies[owner];
 
-            for (int at = 0, roster = copies.Count; (at < roster); at++) {
-                var copy = copies[at];
-                var seat = copy.Seat;
-
-                if ((((uint)seat) < ((uint)held)) && ReferenceEquals(objA: m_meshInstances[seat], objB: copy) && (m_seatPasses[seat] != m_seatPass)) {
-                    m_seatPasses[seat] = m_seatPass;
-                    m_seatOwners[seat] = owner;
-                    m_seatIndices[seat] = at;
-                    seats[at] = seat;
-                } else {
-                    m_copyJoiners.Add(item: (owner, at));
-                }
+            for (var at = 0; (at < m_seatedCounts[owner]); at++) {
+                if (SeatOf(copy: before[at], held: held) is var seat and >= 0) { m_seatHolds[seat]--; }
             }
         }
+        for (var owner = 0; (owner < m_emitters.Count); owner++) {
+            var copies = m_emitters[owner].MeshInstances;
+            var count = copies.Count;
+
+            if (!m_copyWalked[owner]) { continue; }
+            if (m_rosterCopies[owner].Length < count) { m_rosterCopies[owner] = new SdfMeshInstance[Puck.Abstractions.Memory.ArrayCapacity.Grown(m_rosterCopies[owner].Length, count)]; }
+            var now = m_rosterCopies[owner];
+
+            for (var at = 0; (at < count); at++) {
+                var copy = copies[at];
+
+                now[at] = copy;
+                if (SeatOf(copy: copy, held: held) is var seat and >= 0) {
+                    m_seatHolds[seat]++;
+                } else if (JoinerOf(copy: copy) is var joiner and >= 0) {
+                    m_joinerHolds[joiner]++;
+                } else {
+                    copy.Seat = (JoiningSeat - m_copyJoiners.Count);
+                    m_copyJoiners.Add(item: copy);
+                    m_joinerHolds.Add(item: 1);
+                }
+            }
+            Array.Clear(array: now, index: count, length: (now.Length - count));
+            m_seatedCounts[owner] = count;
+        }
         for (var seat = 0; (seat < held); seat++) {
-            if (m_copyWalked[m_seatOwners[seat]] && (m_seatPasses[seat] != m_seatPass)) { m_copyLeavers.Add(item: seat); }
+            System.Diagnostics.Debug.Assert(condition: (m_seatHolds[seat] >= 0), message: "A seat let go of more holds than it took.");
+            if (m_seatHolds[seat] <= 0) { m_copyLeavers.Add(item: seat); }
         }
         var paired = Math.Min(val1: m_copyJoiners.Count, val2: m_copyLeavers.Count);
-        var count = held;
+        var seated = held;
 
         for (var joiner = 0; (joiner < m_copyJoiners.Count); joiner++) {
-            var (owner, at) = m_copyJoiners[joiner];
+            var seat = ((joiner < paired) ? m_copyLeavers[joiner] : seated++);
 
-            Place(owner: owner, at: at, seat: ((joiner < paired) ? m_copyLeavers[joiner] : count++));
+            if (seat < held) { m_meshInstances[seat].Seat = -1; }
+            Place(copy: m_copyJoiners[joiner], holds: m_joinerHolds[joiner], seat: seat);
         }
         for (var leaver = (m_copyLeavers.Count - 1); (leaver >= paired); leaver--) {
             var seat = m_copyLeavers[leaver];
-            var last = (count - 1);
+            var last = (seated - 1);
 
+            m_meshInstances[seat].Seat = -1;
             // The seats above this one that no joiner took have gone already, so the last seat holds a standing copy.
             if (seat != last) {
-                Place(owner: m_seatOwners[last], at: m_seatIndices[last], seat: seat);
+                Place(copy: m_meshInstances[last], holds: m_seatHolds[last], seat: seat);
                 m_movedSeats.Add(item: seat);
             }
-            count--;
+            seated--;
         }
-        if (count < m_meshInstances.Count) {
-            m_meshInstances.RemoveRange(index: count, count: (m_meshInstances.Count - count));
-            m_meshInstanceRevisions.RemoveRange(index: count, count: (m_meshInstanceRevisions.Count - count));
-            m_seatOwners.RemoveRange(index: count, count: (m_seatOwners.Count - count));
-            m_seatIndices.RemoveRange(index: count, count: (m_seatIndices.Count - count));
-            while ((m_clippedCopies.Count > 0) && (m_clippedCopies.Max >= count)) { _ = m_clippedCopies.Remove(item: m_clippedCopies.Max); }
+        if (seated < m_meshInstances.Count) {
+            m_meshInstances.RemoveRange(index: seated, count: (m_meshInstances.Count - seated));
+            m_meshInstanceRevisions.RemoveRange(index: seated, count: (m_meshInstanceRevisions.Count - seated));
+            m_seatHolds.RemoveRange(index: seated, count: (m_seatHolds.Count - seated));
+            while ((m_clippedCopies.Count > 0) && (m_clippedCopies.Max >= seated)) { _ = m_clippedCopies.Remove(item: m_clippedCopies.Max); }
         }
-        System.Diagnostics.Debug.Assert(condition: (count == copyCount), message: "An emitter changed its copies without moving its revision or count.");
-        for (var owner = 0; (owner < m_emitters.Count); owner++) { m_seatedCounts[owner] = m_emitters[owner].MeshInstances.Count; }
+        // A copy that moved again, from a seat it had moved into, left that seat past the count: only where it ended is read.
+        var kept = 0;
 
-        void Place(int owner, int at, int seat) {
-            var copy = m_emitters[owner].MeshInstances[at];
+        for (var at = 0; (at < m_movedSeats.Count); at++) { if (m_movedSeats[at] < seated) { m_movedSeats[kept++] = m_movedSeats[at]; } }
+        m_movedSeats.RemoveRange(index: kept, count: (m_movedSeats.Count - kept));
 
+        void Place(SdfMeshInstance copy, int holds, int seat) {
             if (seat == m_meshInstances.Count) {
                 m_meshInstances.Add(item: copy);
                 m_meshInstanceRevisions.Add(item: NoRevision);
-                m_seatOwners.Add(item: owner);
-                m_seatIndices.Add(item: at);
+                m_seatHolds.Add(item: holds);
             } else {
                 m_meshInstances[seat] = copy;
                 m_meshInstanceRevisions[seat] = NoRevision;
-                m_seatOwners[seat] = owner;
-                m_seatIndices[seat] = at;
+                m_seatHolds[seat] = holds;
             }
             copy.Seat = seat;
-            m_emitterSeats[owner][at] = seat;
         }
     }
+    // The seat a copy holds among the first `held`, or -1.
+    private int SeatOf(SdfMeshInstance copy, int held) {
+        var seat = copy.Seat;
+
+        return (((((uint)seat) < ((uint)held)) && ReferenceEquals(objA: m_meshInstances[seat], objB: copy)) ? seat : -1);
+    }
+    // The joiner a copy is this pack, or -1: a joiner's seat reads JoiningSeat less its place among the joiners until it
+    // is placed.
+    private int JoinerOf(SdfMeshInstance copy) {
+        var joiner = (JoiningSeat - copy.Seat);
+
+        return (((((uint)joiner) < ((uint)m_copyJoiners.Count)) && ReferenceEquals(objA: m_copyJoiners[joiner], objB: copy)) ? joiner : -1);
+    }
+    // The seat the first joiner reads while SeatCopies places the joiners, the next one less, and so on: below -1, the
+    // seat of a copy no composition seated.
+    private const int JoiningSeat = -2;
     // The revision a seat holds once another copy takes it, which no copy carries (SdfMeshInstance.Revision counts up from
     // zero), so the copy's next read owes it.
     private const long NoRevision = -1L;
-    // Each seat's emitter and the copy's index in that emitter's roster, beside m_meshInstances.
-    private readonly List<int> m_seatOwners = [];
-    private readonly List<int> m_seatIndices = [];
-    // Each emitter's copies' seats, by index in its roster, as the last pack seated them.
-    private int[][] m_emitterSeats = [];
+    // Each seat's holds: the roster entries naming its copy, beside m_meshInstances.
+    private readonly List<int> m_seatHolds = [];
+    // Each roster's copies as the last pack that walked it read them, m_seatedCounts[owner] of them, which a walk lets go
+    // of before it takes the roster's copies now.
+    private SdfMeshInstance[][] m_rosterCopies = [];
     // Whether this pack walks each emitter's roster (PackTransforms), and each roster's count as the last pack seated it.
     private bool[] m_copyWalked = [];
     private int[] m_seatedCounts = [];
-    // The pack each seat was last found standing in, which tells the seats a walked roster left from those it holds.
-    private int[] m_seatPasses = [];
-    private int m_seatPass;
-    // A pack's copies that joined (by emitter and index), seats that lost their copy, and seats a copy moved into.
-    private readonly List<(int Owner, int At)> m_copyJoiners = [];
+    // A pack's distinct copies that joined and the entries naming each, the seats that lost their last hold, and the seats
+    // a copy ended at after moving into a vacated one.
+    private readonly List<SdfMeshInstance> m_copyJoiners = [];
+    private readonly List<int> m_joinerHolds = [];
     private readonly List<int> m_copyLeavers = [];
     private readonly List<int> m_movedSeats = [];
 

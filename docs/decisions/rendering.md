@@ -1209,7 +1209,9 @@ journal. A copy's row in that journal is its index in the frame's copies, which
 it keeps for as long as any emitter's roster holds it, whatever joins or leaves
 a roster and however an emitter orders its own list
 (`SdfCompositionFrameSource.SeatCopies`): a copy that joins takes the index of
-one that left, and an index no joiner takes takes the last copy, so a change of
+one that left, an index no joiner takes takes the last copy, and a copy two
+rosters hold, or one roster holds twice, is one copy at one index until its last
+roster lets it go. So a change of
 rosters costs every consumer of the copies (the bake's copy index, the dresser,
 the transform table's root rows) the copies that joined, left or moved, never
 the copies laid after them.
