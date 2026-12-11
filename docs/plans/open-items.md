@@ -600,9 +600,7 @@ work; until Puck leaves greenfield the lead deploys from `pair-integration`
 whenever that helps, without asking ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
 and hosts the official world, `worlds/official` (the deployment's `worldName`
 and `CliPaths.OfficialWorld`), which composes the gallery package's
-modules. The
-hosted store's world identity changed with it, so the first deploy of this
-change starts the official world on a fresh store. A deploy recovers from
+modules. A deploy recovers from
 whatever its predecessor left
 ([CI](../development/ci.md#world-maintenance-and-recovery)).
 
@@ -628,8 +626,8 @@ To run a release:
    `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`,
    `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace,
    over the [gallery benchmark route](benchmark.md#what-the-lead-runs).
-5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
-   worker afterwards.
+5. [Runtime and delivery](runtime-and-delivery.md#deployment-launcher-and-ci)
+   holds what to check on the deployed worker afterwards.
 
 ### Failing tests to route
 
@@ -1686,47 +1684,8 @@ work off the frame thread; the cuts in
 
 Owner: delivery with rendering · high, M1 · Next: the cache sets for the next
 release ([the release](#the-release), step 1), then the RTX 2060's boots of
-that release. [The plan](runtime-and-delivery.md#the-player-build-and-its-channel)
-owns the programme; this packet holds what it does not.
-
-- [high] Both backends' fills and all four target checks
-  (`rtx2060@1920x1080`, `rtx4070@2560x1440`) have run complete on the 4070.
-  Owed before the 2060's reading: that set written to the deployment's storage
-  (`puck world caches produce <folder> --host azure`, the lead's, once the
-  producing account can write there). Check: `rungs-missed` less
-  `rungs-missed-live` is zero; an unsettled check names what holds each bake
-  in `player.json`'s `unsettled` (`SdfMeshPathBake.DescribeUnsettled`), a
-  missing one each tier in `missed`.
-- [medium] One cache set for both backends would halve the fill and the
-  shipped bytes: `SdfMeshBakeIdentity` hashes each backend's bytecode, so DXIL
-  and SPIR-V name two sets of the same meshes. Name a set by the kernels'
-  source and compiler if the backends' bakes agree within the still
-  tolerance; measure that on one world first.
-- [medium] The fill cannot run on a CPU-only runner: WARP's identity matches,
-  but the fill boots a window and bakes at a software pace. Needs a
-  device-holding boot without a window and a bake fast enough for a CI job.
-- [medium · unconfirmed] A D3D12 fill and a 2060 check lost the device with
-  `DXGI_ERROR_INVALID_CALL` (first at `SdfMeshOcclusion.EnsureBuffers`'
-  `CreatePlacedResource`) while another World held nearly all GPU memory; two
-  `--debug-layers basic` boots reported nothing. Check: a D3D12 player build
-  beside a World holding most of the GPU's memory, under `--debug-layers basic`.
-- [medium] The launcher's install and update of a build carrying a whole set
-  has not run under the stored policy.
-- [medium] Under the ladder policy `world.wait ready` times out
-  (`SdfWorldResidency.MeshesPending`), for the reason the plan gives for the
-  tick-locked fill.
-- [high] The rim slope by the glacier draws as large flat facets up close on
-  every build. The north-west sector is one static union group whose final
-  lattice is capped (`SdfMeshPathBake.UnionFinal`): its mesh reads a 3.68 m
-  cell (`puck mesh audit --prototype valley-north-west`), so no demanded tier
-  refines near the eye. The terrain tiles lift it
-  ([the terrain pass](terrain-pass.md), step 2, on the streaming plan's step
-  10). Still to read: whether the glacier's own ice edges are the same limit
-  (`--prototype glacier`).
-- [medium] At scale a hub of a dozen worlds cannot ship every set in one
-  download: fetch a set by content pin when a door to its world opens (the
-  shared product naming of [the cold bake](iteration.md)'s step 4), and bound
-  a ladder's finest tier.
+that release. Every item, the upload, the bake identity and the install's
+size included, lives in [the plan's cache sets](runtime-and-delivery.md#the-cache-sets).
 
 ### A hosted world on a client
 
@@ -1734,93 +1693,18 @@ Owner: federation and presentation (Steam Machine partner on client/server
 play) · high, M1 · Next: windowed verification of the client capture set
 (step 7's remainder), cross-world window relays once portals route across
 worlds, the lease (step 8) and machines shown as pictures (step 9) of
-[the design](remote-content.md#the-design).
-
-- [high, M1] **What a visitor to the official world cannot yet work.**
-  Visitors have Control over the toybox decks, the shape displays' consoles
-  and the game stations' tables (`galleryVisitorControls` in
-  `worlds/gallery/building/root.puck`) and every rental handheld's screen; the
-  portals' panels join once the library is wired (`panelControls`).
-- [high] **Cross-machine `gallery-quick` prediction and authority clock
-  lag.** A Steam Machine seat against a 4070 authority serving
-  `worlds/gallery/gallery.puck` (`puck benchmark serve`, `--pair-bundle`):
-  every correction lands in the carriers, every restore is inexact, and the
-  authority's clock falls behind the seat's. Fix prediction and clock sync
-  until the counters hold on the route with `--remote`.
-- [high, M1] **A player's seat in the hosted world, seen on the deployment.**
-  A closed rewind group admits a signed-in party as a guest
-  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests));
-  `WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`
-  shows it in one process. Check: the RTX 2060's player install joins the
-  hosted authority (play.puck.byteterrace.com, port 7825) and its body
-  arrives. That deploy resets the hosted store.
-- [medium] What the guest design leaves unbuilt:
-  - a client whose issuer replaces its root mid-run must restart
-    (`IssuedKeySigningOracle`); the boot authority needs to take a new
-    namespace in place. Check: a client survives a root replacement;
-  - what a hosted world's rules write on a guest's identity copy ends with its
-    body; progress outliving a visit needs a record the group owns and
-    restores;
-  - a restore taken after a guest walked on rests on each row ending what it
-    holds by the traveller's origin, which no law runs. Check: hop the guest
-    before the capture, and both restored rows hold no guest and no
-    forwarding route;
-  - a world in another process that retires a traveller's body tells upstream
-    worlds only when one next asks (`WorldFederationRefusal.TravelerUnknown`,
-    `WorldInstanceHost.RetireUnheldRoutes`). Check: a route to a traveller
-    retired two hops away is gone without a client asking twice;
-  - a presence or retire word for a route whose next hop is unbound is dropped
-    (`WorldDeferredForwardedAuthority.SetPresence`). Check: it reaches the
-    next hop when it binds;
-  - an open world answers a retired traveller `RouteUnknown`, and only a
-    closed group answers `SessionEnded`, which brings a seat home
-    (`WorldInstanceHost.ReturnSeatHome`). Decide whether an open world ends
-    the route the same way, and show the seat comes home;
-  - a refusal queued after the seat came home and joined again is closed by
-    reading only (`WorldInstanceHost.ReturnEndedSeats`). Check: a law holds a
-    route's refusal until the seat follows a new traveller;
-  - crash recovery redoes arrivals from the crossing log and no retirement
-    between them, so two arrivals with a retirement between redo as two
-    bodies. Check: read `WorldInstanceHost.RecoverCrossings` against such a
-    tail, and log the retirement if the redo cannot infer it.
-- [medium] A remote seat's push moved its body about nine ticks' worth per
-  ten on a headless pair; a seat now sends at once when its devices moved
-  (`WorldSeatInput.HoldsUnpublished`). Re-read the push lengths with a counter
-  of the ticks between a stick movement and its applying tick, then correct
-  the plan's step 2.
-- [medium] A benchmark route's `pose` step is a teleport a visitor's Drive
-  grant allows (`WorldCommand.SnapPose` passes the Drive check). Decide
-  whether a visitor row can withhold it: the grant vocabulary cannot say
-  "drive, but never pose".
+[the design](remote-content.md#the-design). Every item of this work, the
+guest design's remainder and the visitor's controls included, lives in
+[the plan](remote-content.md).
 
 ### A multi-seat client
 
 Owner: the `client` campaign builds; another family reviews the memo · high,
 M2 · Next: [the design](multi-seat-client.md)'s step 2, the member's proof,
 then one stream per world (step 3). The memo's cross-family review runs beside
-the build, since its decision 2 is a trust boundary.
-
-- [high] No route reads the frame bar with four views: the 4070's own bar,
-  60 FPS at 2560 by 1440 with four panes on the quality table's nested rows
-  (split screen is a mode of that device, the lead's decision).
-  [The benchmark](#the-benchmark) needs a four-seat route against a remote
-  authority.
-- [high] One image per screen index cannot show different destinations to
-  split-screen viewers ([worlds](../architecture/worlds.md#observation-and-display)):
-  each viewport needs its own screen destination, with the memo's decision 3
-  seat mask as input. This is the work's home until the panes packet takes it.
-- [high] The authority's own process presents its full state to every local
-  seat: the deal's per-reader disclosure (`WorldPlacementDeal`, through
-  `WorldStateDisclosure.Disclose`) reaches the wire and a seat's console but no
-  local view, so at the game station every Crazy Eights hand, the computers'
-  and a remote player's alike, draws face up on the hosting machine
-  (`worlds/standard/games/cards/crazy-eights-station.puck`'s hidden racks). Each
-  local view needs the disclosure its seat reads, as a remote seat already gets;
-  the same view-scoped reading would let a holographic prompt show only to the
-  player it serves (the game station's SELECT A GAME plates, which the other
-  seated players now see edge-on). The draw-audience tags
-  (`SdfMeshAudience`) already separate what one residency shows each view.
-- The fixed CPU cost per view is [the CPU frame](#the-cpu-frame)'s.
+the build, since its decision 2 is a trust boundary. Every item of this work,
+the four-view frame bar, per-viewport destinations and the local seats'
+disclosure included, lives in [the plan](multi-seat-client.md).
 
 ### The debug world at MMO scale
 
@@ -3604,48 +3488,14 @@ Owner: a specialist a step, the design reviewed · ordinary, ahead of
 [a multi-seat client](#a-multi-seat-client)'s seat in another world and
 [the moon on another authority](#the-debug-world-at-mmo-scale), which both
 cross doors · Next: [the plan](portals-in-play.md)'s step 1, live door
-frames. Nothing of the plan is built.
+frames. Nothing of the plan is built. Every portal item, the static portals'
+panels, routes and way home included, lives in [the plan](portals-in-play.md).
 
 - [low] Draw the carried wonder key again: the owner removed it because it got
   in the way of shots and wants it back later, on a cord at the chest, lit
   (`rental-key-lit`) while on and dull (`rental-key`) while off, a
   body-attached placement per seat in `galleryRentals`
   (`worlds/gallery/building/rentals.puck`); git history holds the rows.
-- [medium] Next architecture pass: route level 3's portals to the labs through
-  their panels (`galleryPortalLibrary` in `worlds/gallery/portal-library.puck`,
-  one `portalEntry` a lab), give the labs their way back, restore the portal
-  lab's library of labs (`labs/portals.puck`), and bring back the endless fall
-  and the linked portal pair
-  ([what was taken out](../../worlds/gallery/README.md#what-was-taken-out)).
-  The gallery stays isolated meanwhile, its twelve portals mirrors.
-- [medium] A door on a row whose position reads a state cell fires where the
-  row first stood (`WorldFaceCatalog` caches its frame). Step 1 fixes it; its
-  lane first writes the failing scenario.
-- [medium] The rest of the way home
-  ([decision](../decisions/play.md#portals-and-their-panels)): a
-  `portal.return [all]` verb over the same record, a way back to an origin on
-  another machine (the record names the authority, not a reference that
-  reaches it), and the labs' way-back frames as origin routes once the gallery
-  routes its portals to the labs. Check: a crossing from the world-link lab to
-  the moon and back lands before the lab's door; one from the debug world's
-  lawn lands on the lawn.
-- [medium] A federated portal group as a library entry
-  ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
-  membership row members join and follow, expanding in a library's list.
-  Missing: routes whose entries come from a row (`WorldFaceRoutes.Entries`)
-  and destinations minted at runtime for a member's remote world. Check: a
-  joining world appears in every member portal's panel at the tick its follow
-  adopts the row, and a portal pointed at a leaving member shows the mirror.
-- [medium] A mirror's crossing turns the traveller about the face's centre
-  line (`WorldFrameIsometry.MapVector`) while the glass shows a reflection: a
-  reflected crossing needs a mirrored arrival in `WorldBody.CrossInPlace` and
-  its replay tap.
-- [medium] A routed door draws no straddle clip (`WorldPortalStraddle` skips a
-  face with routes): derive the clip per recorded route when one is authored.
-- [low] A per-viewer route (a player's worn screen pointing a portal for that
-  player alone; [decision](../decisions/play.md#portals-and-their-panels)): a
-  viewer-keyed cell read by the presentation for its own viewer's session,
-  which needs a per-viewport session.
 
 ### Transfers, federation and server
 
@@ -3852,10 +3702,13 @@ Federation and transfers:
     asynchronous crossing admits each traveller once;
   - a row retiring with an arrival in flight can latch and fail its
     deactivation.
-- [medium] Nothing counts what one observer is sent: entity count and bytes
-  per observer in `WorldInterestFrame`, which the bot crowd reads; a validator
-  should refuse at author time a population whose bodies times register slots
-  cannot fit one frame.
+- [medium] Nothing counts what one observer is sent: `world.tick.interest-bodies`
+  and `world.tick.interest-bytes` (`WorldTickWork`, added in
+  `WorldBodyHistory`) total the body records serialized before they are shared
+  across streams. Count entities and bytes per observer in
+  `WorldInterestFrame`, which the bot crowd reads; a validator should refuse
+  at author time a population whose bodies times register slots cannot fit one
+  frame.
 - [high, before any remote table check] A network peer cannot enter a spawned
   place: a socket connection addresses only the boot instance
   (`WorldInstanceCommandModule`: composing the peer-admission door with
@@ -3865,13 +3718,16 @@ Federation and transfers:
   peer's session into a spawned instance through `WorldPeerHost` and give the
   world an attested-identity admission row.
 - [high] Tape fixed neighbour inputs at their local admission tick:
-  `WorldAdjacencyFields.Handle.Pin` discards `sourceTick`,
+  `WorldAdjacencyFields`' handle pins a neighbour's image with no source tick
+  (`Handle.Read`), the tape records only which adjacency row delivered
+  (`WorldReplaySnapshot`'s neighbour refresh),
   `WorldAdjacencyContactField.ResolveCore` quantizes floats after delivery,
   and `WorldReplayTickInput` carries no neighbour image. Build a fixed-point
   neighbour record (authority and generation, source tick, document and
   geometry revision, entity addresses, poses, colliders, contact modes) the
   local tick owner admits once and tapes, with stale, missing and late cases
-  recorded; shadow and live replay install it through one source. Check:
+  recorded; shadow and live replay install it through one source, so re-driving
+  a cross-seam contact tick (the moon's seam included) is self-contained. Check:
   reordered, delayed and missing deliveries, mixed rates, a mid-session
   recording and a document change replay to identical state and clamp counts.
 - [medium] The layer mechanism and its gate: one scope key resolves every
@@ -3880,10 +3736,12 @@ Federation and transfers:
   aborts a transfer the leave rule refuses. Build layer ordinals under one
   destination, a deferral queue in the transfer door, the authored
   unobservability predicate, and the hop cooldown per identity.
-- [medium] Every instance steps whether or not anything shows it
-  (`WorldInstanceHost.StepInstances`) and each session is delivered to: how
-  often an unobserved world delivers is asked through the observation door's
-  projection request, not by the renderer.
+- [medium] A wave row nobody attends lapses rather than steps
+  (`WorldInstanceHost.Attention.cs`, [cross-world](cross-world.md#simulation-follows-attention)),
+  and a stepped row (`WorldInstanceHost.TryStepInstances`) delivers to each
+  session: how often an unobserved world
+  delivers is asked through the observation door's projection request, not by
+  the renderer.
 - [medium] A contested seam's residual rule: a neighbour correction carries a
   still body toward the plane with no decay rule
   ([decision](../decisions/worlds-and-federation.md#contested-places-and-fights-between-player-hosts)).
@@ -3911,24 +3769,10 @@ Federation and transfers:
 - [medium] Sound does not carry across a crossing: `WorldAudioDirector`
   re-enters an emitter from silence when its identity changes; no plan owns
   continuity ([audio reference](../reference/audio.md)).
-- [medium] A remote seat's own-body prediction
-  ([the register](../decisions/worlds-and-federation.md#a-remote-seat-predicts-its-own-body)):
-  the predictor builds from the client's own copy of a document
-  (`WorldPackageDocuments`); an unreferenced world or a differing copy needs the
-  document resolved from the client's package by pin (`WorldProjectionContent`).
-  The continuation's digest-first form
-  ([replication's decision 7](replication.md#decision-7-the-seats-own-body))
-  cuts `WorldOwnBodyStream` to eight bytes while the digest matches. Other
-  bodies and a moving solid's motion past the continuation's tick are not
-  predicted, so a seat on a moving car is corrected by its travel.
-  [Play](play.md)'s readable-interaction step 5 builds on it.
-- [medium] A route's party is decided, not built
-  ([decision 10](multi-seat-client.md#decision-10-a-route-authors-its-party)):
-  the route authors a spacing and each seat follows the leader in file.
-  Building it deletes `WorldSeatDriver`'s party heuristics
-  (`ResolvePartyHoldSpot`, `SpotClaimed`, `TryYieldAtPoint`) and the
-  benchmark's staggered lead-in. Check: `puck benchmark --route gallery-quick
-  --remote local --seats 4 --headless` arrives on every chapter.
+- A remote seat's own-body prediction
+  ([the register](../decisions/worlds-and-federation.md#a-remote-seat-predicts-its-own-body))
+  and a route's party are [the multi-seat plan](multi-seat-client.md#open-steps)'s
+  steps 6 and 7.
 - Signed remote write-back ([state and language](state-and-language.md)'s
   remote home adoption) needs the hub plan's write door and award commit and
   [settlement](#settlement-trust-roles-and-revocation)'s identity abstraction.
@@ -3941,50 +3785,25 @@ Federation and transfers:
 
 Scale at MMO size:
 
-- [high] A shape change sends the whole document to every sink
-  (`WorldDocument.DeliverPending`, `WorldOutputHub.DeliverDefinition`; each
-  `WorldDeliveryCursor` walks every row and serializes and hashes per sink):
-  sessions times document size per change. Send row-level deltas through the
-  image machinery, serialize once per audience, send audio as content pins.
-  [Replication](replication.md)'s step 4 sends rows as generated records.
-- [medium] Interest has no priority under a byte budget
-  (`WorldInterestFrame.Project` is a grid query and distance test, and
-  [disclosure](disclosure.md)'s I1 owes hysteresis and distance-tiered
-  cadence): a starvation-weighted priority accumulator under a per-packet byte
-  budget, the priority an authored `.puck` program and only accumulation, sort
-  and spend in the engine. Check: at a fixed budget a body oscillating at the
-  radius does not flap, and a far body's update age is bounded. Replication's
-  decision 6 and step 5 hold the design.
-- [medium] Entities are written whole and uncompressed
-  (`WorldFederationCodec.WriteEntity`): per-field changed masks, bounded
-  quantisation, smallest-three quaternions and quantised deltas against the
-  acknowledged baseline, Q48.16 quantised exactly so a delta hashes against
-  `WorldBodyHistory`. Check: bytes per entity per tick before and after on a
-  crowd, reconstructed state hashes equal. Replication's steps 1 and 3; step 3
-  also measures the lagging-acknowledgement full-table case before removing
-  the ring.
+- The wire's share of scale is [replication](replication.md#the-build-order)'s:
+  a shape change sends the whole document to every sink (its step 4), interest
+  has no priority under a byte budget (step 5), entities are written whole and
+  uncompressed (`WorldFederationCodec.WriteEntity`, step 3), and a checkpoint
+  stalls every row of a silo at once (step 9).
 - [medium] A world's tick rate could follow its load: a world over its rule
   budget (`WorldRuleTimePricing`) steps slower in wall time, keeping one fixed
   history. Weigh it in [the MMO foundations register](../decisions/mmo-foundations/synthesis.md#4-puck-native-combinations)
   against splitting the place at runtime. Check: an overloaded world's replay
   hash equals its unloaded run's, and a second world in the silo keeps its
   cadence.
-- [medium] One thread steps a whole silo (`WorldSiloSimulation.Step`,
-  `WorldInstanceHost.StepInstances`, each row under `WorldServerStepShell.Step`)
-  though rows never observe one another; operator and grant paths
+- [medium] Rows already step in waves (`WorldInstanceHost.TryStepInstances`),
+  and a wave of several fresh ticks runs them in parallel on the host's job
+  pool, one partition each (`WorldStepThread`); a host with no pool or a
+  serial one runs them on the step thread, so confirm the silo's host
+  (`WorldSiloSimulation`) is given one. Operator and grant paths
   (`WorldOperatorAuthority`, `WorldServer.Grants`) still take the gate
-  synchronously. Step each row as its own job on the
-  [engine job system](#engine-job-system), every authority operation
-  marshalled into the row's mailbox.
-- [medium] A checkpoint stalls every row at once
-  (`WorldSiloHost.CaptureRowsArmedByCadence`; capture and encode under the
-  gate in `TryQueueCheckpoint`, `TryCaptureRow`,
-  `WorldAuthorityCheckpointCodec.Encode`). Stagger rows, encode off the step
-  thread from a copy-on-write image, and make checkpoints incremental: each
-  population segment a content-addressed blob, a checkpoint the list of their
-  hashes, zstd on the blobs (replication's decision 9 and step 9). Check: a
-  cadence checkpoint of a mostly unchanged silo writes a small fraction and
-  restores to the same hash.
+  synchronously: marshal every authority operation into the row's mailbox
+  ([engine job system](#engine-job-system)).
 - [medium] Hard caps with no admission story:
   `WorldPeerHost.MaximumFederationConnections` (256), and one unbounded mailbox
   per server (`WorldServer.RunOnTickThreadAsync`) with no per-connection
@@ -3997,7 +3816,9 @@ Scale at MMO size:
     compares unmoved cadence-deferred bodies: route every write of
     `WorldBody`'s position, orientation and previous position through a setter
     that adds the slot to a population-owned moved set; `puck test
-    --reproduce` checks it;
+    --reproduce` checks it. [The body-state door](body-state-door.md#steps)'s
+    step D9 (fact derivation driven by slot notes) is the same outcome, and
+    whichever lands first closes both;
   - `WorldPerceptionImage.Freeze` copies every active body twice a tick, and
     each query width rebuilds `FixedSpatialNeighborhood` over every point: the
     copy follows the moved set, and the rebuild wants an incremental
@@ -4010,25 +3831,11 @@ Scale at MMO size:
   copy only changed slots, once the mirror's body journal notes colour, kit,
   look, rig, heading and placement changes too.
 
-Companions, beside the protocol's steps:
+Companions and stopping rows, beside
+[the custody protocol's steps](companion-redesign.md#9-build-plan), which hold
+the silo's deactivation sweep, the retry give-up, the custody correlation law
+and the role drivers:
 
-- [medium] `WorldSiloHost.DeactivateCoreAsync` retires without sending
-  visiting companions home and freezes without the final custody check
-  (`WorldServer.TryFreezeForRetirement`): route it through
-  `WorldInstanceHost.Stop` with the silo store as `DurableImages`, with a
-  completion that waits for a durable image.
-- [medium] Build the rest of the [companion decision](../decisions/companions.md):
-  the destination honouring its role declaration (the visitor's pinned driver
-  under `accept`, a substituted driver, or refusing), so the standard
-  companion is driven where it arrives; the player's HUD notice on a refusal;
-  the companion's lasting state in registers. Step 9 is built from this description.
-- [medium] No law shows the federation correlation of custody steps
-  (`WorldRemoteAuthority`'s `HopQuery`, `HopRequest`, `CustodyQuery`,
-  `HopSettled`): two concurrent questions about different keys must not share
-  an answer.
-- [medium] A source gives a reservation up after `TransferRetryCeiling`
-  transient refusals where the model only re-sends: step 8 bounds retries by
-  the lease deadline; the model needs the give-up move.
 - [low] An explicit stop of a World-process row disposes ordinary travellers
   with the row; only companions are swept home.
 - [low] A frozen row answers a remote reservation or commit by throwing in the
@@ -4055,10 +3862,10 @@ Guests seen in the look-tuning lab with a joined guest World:
 - [medium] The validator admits an admission grant the grant door refuses on
   every arrival: a `budget` on a Mutate over `state:<row>` passes
   `puck compile --validate` and is refused at admission
-  (`WorldGrants.cs:392`, "budget is refused on mutate state:…"). The payload
-  shape rules live only in `WorldGrants`; one predicate in Schema, read by the
-  grant door and by `WorldDefinitionValidator.Admission` (`:370`), refuses the
-  row where it is authored.
+  (`src/Puck.World.Server/WorldGrants.cs:402`, "budget is refused on mutate
+  state:…"). The payload shape rules live only in `WorldGrants`; one predicate
+  in Schema, read by the grant door and by `WorldDefinitionValidator.Admission`,
+  refuses the row where it is authored.
 - [low] A guest's refused edit shows only on the authority
   (`world.rule.failures`, `MutationRejected … cannot edit state:puddles`); the
   guest's bar shows the value unchanged with no reason. An edge rule whose
@@ -4536,106 +4343,8 @@ checkpoints.
 Owner: delivery lane · high, M1 · Next: [the release](#the-release), the
 checks on the deployed worker below, then the RTX 2060's hosted leg; then the
 silo's cold activation, CI's steady state, the shader cache and the GC-hole
-retirement.
-
-- [high] **A player without the Azure CLI signing in is unproven.** The
-  channel ships `Puck.World.Azure` and `EntraSignIn` falls back to a
-  system-browser credential with a persisted token cache
-  (`EntraSignIn.InteractiveTokenAcquisitionTimeout`). Check: a clean install
-  with no Azure CLI signs in through the browser and is admitted, and a second
-  start renews without a prompt; if it prompts, persist the credential's
-  `AuthenticationRecord` beside the cache.
-- [medium] `Puck.Launcher.Setup.exe` carries no Authenticode signature; the
-  channel's own signature covers the release, and an OS-level signature is the
-  distributor's choice with a certificate the owner provides.
-- [high] **The D3D12 mesh bake identity differs between machines**: CI and the
-  lead machine computed different D3D12 identities for one commit while Vulkan
-  agreed, because the identity hashes the emitted DXIL. Pin and verify the DXC
-  both use, or hash the shader source and the compiler's identity.
-- [high] **A first player install downloads several gigabytes of baked
-  meshes**, both backends' sets of the whole ladder
-  ([decision](../decisions/runtime-and-delivery.md#the-player-channel)). Next:
-  a set sized to what each target asks, and an install taking only its own
-  backend's set, weighed against a mesh being a cache a player could derive.
-- [high] **The first cache-set upload is unproven.** `puck world caches
-  produce --host azure` signs in as the owner's Azure CLI account. That
-  account holds Storage Blob Data Contributor on the official-content
-  container, limited to `public/puck/official/releases`, granted by hand
-  outside the Bicep so the owner can remove it
-  ([CI](../development/ci.md#the-player-channel)). The deployment is in the
-  `byteterrace-mpn` subscription, not the CLI's default. The first `produce`
-  from the commit pushed to `main` proves the upload. A GPU runner in CI would
-  write under the publishing identity instead.
-- [high, M1] **The next release from `main`**: no release has passed its
-  public probe, and no player build has reached the 2060 through the hosted
-  channel ([the release](#the-release);
-  [decision](../decisions/runtime-and-delivery.md#releases)). It runs for the
-  first time the reconcile's skip of unchanged inputs, the one-Run-Command
-  worker probe, the side-by-side qualification pairs and the `azure.monitor`
-  sink, whose records must reach Application Insights' `traces` from a worker
-  then deleted. Afterwards check that a Spot eviction recovers (`az vm
-  simulate-eviction`) and that a worker rebooted in place comes back guarded
-  (the `puck-world.service` unit runs no release guard on a reboot).
-- [medium] **Release time**: the reconcile skip, worker probe and
-  qualification pairs ([CI](../development/ci.md#azure-production-deployment))
-  are unmeasured; weigh whether a bootstrap needs both qualification pairs, and
-  whether reusing the worker VM beats a fresh one each deploy.
-- [medium] A host refusing a release's admission gives no reason
-  (`WorldSiloHost.PublishManagedReleaseAdmissionAsync`): carry it to the
-  release's report.
-- [medium] The host release installs `Puck.Mcp` twice (an assembly the CLI
-  carries and `--extension src/Puck.Mcp`), which can split a type across load
-  contexts: install it once. CI's host smoke (`puck azure test-world-host`)
-  does not boot the Azure blob store production runs.
-- [low] An idle row keeps its retention failure count (`WorldSiloHost`'s
-  `RetentionFailures`), so health can report an ended failure.
-- [low] The CI publishing identity can read the stored TLS state under the
-  owner's container: exclude that prefix from its role in the Template Spec.
-- [low] Whether Caddy's MCP TLS front logs the load balancer's TCP probe of
-  8443 as handshake noise is unverified.
-- [low] Workers sharing one MCP hostname keep their own Caddy TLS state
-  (`WorldHostTlsKeeper` reconciles every ten minutes), so both may renew. If
-  many workers share a hostname, weigh a Caddy storage module making the store
-  Caddy's live storage (`lnr0626/certmagic-azureblob`, MIT, young, needs a
-  custom `xcaddy` build).
-- [medium] Composite ReadyToRun puts framework and Puck in one image of a few
-  hundred megabytes (`Puck.World.r2r.dll`), re-downloaded whole on every engine
-  change: read whether the framework's composite can compile apart while
-  keeping precompiled generic instantiations; otherwise weigh the download
-  against the saving.
-- [medium] A world whose checkpoint saved a running machine's image cannot
-  activate when the host cannot prepare that machine
-  (`CheckpointRestore.Validate`): bring the world up with that machine refused
-  and keep its saved row in the next checkpoint.
-- [medium] Cold silo activation spends most of its time in storage and
-  definition admission before checkpoint decode (`WorldSiloHost`'s timers,
-  `WorldAuthorityBlobStore`): profile cold against warm on a quiet machine. The
-  host release is plain IL (`puck world host build` publishes the CLI without
-  ReadyToRun).
-- [low] A silo on Windows registers no precision waiter (`WorldSiloApplication`
-  adds only Linux's), falling back to `HostWaits.Until`'s sleep loop: register
-  it as `WorldBootComposition` does.
-- [medium] A checkpoint carries the whole world document, twice once base and
-  live differ (`WorldServerCheckpoint.DefinitionJson`, `BaseDefinitionJson`),
-  re-uploaded every cadence: store documents by content hash beside it.
-- [low] The official tree (`puck official build --worlds worlds/debug`) ships
-  only the package's own sources; carry the packages it imports, as
-  `compile --tree worlds` does.
-- [low] Outside the launcher's confinement: `ContentAddressedUpdateStager`
-  deletes a corrupt cached object by path and `ContentAddressedStore` writes by
-  path, both under `update.lock`.
-- CI's steady state: one serial producer, then four shards; packing and
-  publishing could overlap, and a shard could restore only its own assemblies'
-  outputs ([CI](../development/ci.md#build-and-validate)).
-- Finish the shared shader cache ([freshness](../reference/shaders.md#freshness)):
-  no run has shown the restored Windows build, host release build and a
-  repeated `shader-bytecode` job compiling nothing; a local cache evicts only on
-  `puck shaders cache prune`; toolchain identity misses native-loader
-  overrides.
-- Retire the JIT GC-hole workaround: `DirectXCommandListRecorder.RecordBackBuffer`
-  is compiled with `NoOptimization` until the SDK carries a fixed JIT
-  ([toolchain cautions](../development/contributing.md#hardware-and-toolchain-cautions));
-  on each SDK bump scan a running World's jitted methods first.
+retirement. Every item, the deployed worker's checks, sign-in, the silo and
+CI included, lives in [the plan](runtime-and-delivery.md#deployment-launcher-and-ci).
 
 ### Provider independence
 

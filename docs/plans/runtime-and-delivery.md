@@ -15,14 +15,157 @@ End-to-end delivery from authored `worlds/<id>/` asset packages through derived 
 ## The player build and its channel
 
 `puck world player`, `puck world caches produce/fetch`, composite ReadyToRun publish, and the Azure `player` release job exist. Remaining steps:
-1. **Consumer mesh-set reading and fill cost.** Run the next player release on the RTX 2060 across both backends at rest and over the benchmark route (`world.counters sdf.mesh-cache`, target zero `rungs-missed`, `groups-baked` limited to rule-generated dynamic geometry; *check:* the 2060's route reads zero `rungs-missed`, and its `groups-baked` are all geometry a rule made). Address three fill issues: (a) residencies unseen from authored spawn points need a spawn or fill door; (b) `SdfMeshCachePolicy.Ladder` fill runs slow under frame-budget pacing because tick-locked fill stalls on `SdfWorldResidency.MeshesPending`; (c) bound ladder finest tiers by reachable camera distance so full sets stop tripling demand-set bytes.
+1. **Consumer mesh-set reading and fill cost.** Run the next player release on the RTX 2060 across both backends at rest and over the benchmark route (`world.counters sdf.mesh-cache`, target zero `rungs-missed`, `groups-baked` limited to rule-generated dynamic geometry; *check:* the 2060's route reads zero `rungs-missed`, and its `groups-baked` are all geometry a rule made). Address three fill issues: (a) residencies unseen from authored spawn points need a spawn or fill door; (b) `SdfMeshCachePolicy.Ladder` fill runs slow under frame-budget pacing because tick-locked fill stalls on `SdfWorldResidency.MeshesPending`, and under the ladder policy `world.wait ready` times out for the same reason; (c) bound ladder finest tiers by reachable camera distance so full sets stop tripling demand-set bytes.
 2. **First boot after update.** Measure cold first-boot time (`world.iteration` `first`/`shaded`) and driver pipeline compilation count on the RTX 2060; if slow, pre-compile device pipelines once during installer update apply. *Check:* the reading names the first boot's wait and its pipeline count, and the second boot of the same release builds no pipeline.
-3. **Update download size.** Measure bytes fetched per release; weigh splitting framework and Puck composite ReadyToRun images (today one ~291 MB image rewritten on every Puck change) against JIT count. *Check:* the update's fetched bytes and the JIT count at `world.status`, both reported per release.
+3. **Update download size.** Measure bytes fetched per release. Composite ReadyToRun puts framework and Puck in one image of a few hundred megabytes (`Puck.World.r2r.dll`), re-downloaded whole on every engine change: read whether the framework's composite can compile apart while keeping precompiled generic instantiations, and otherwise weigh the download against the JIT count it saves. *Check:* the update's fetched bytes and the JIT count at `world.status`, both reported per release.
 4. **Remaining JIT methods.** Capture a JIT event trace on the installed build's boot to attribute the ~4,100 remaining JIT methods by assembly and check whether any compile on the frame thread after frame 1. *Check:* the trace's methods are grouped by assembly and by whether the frame thread compiled them.
 5. **Attributable consumer readings.** Include release version, cache-set identities (`PlayerBuildLayout.RecordName`, `update.status`), backend, size and device table in consumer readings, and confirm `gc-verbose` attaches to the self-contained installed process. *Check:* one reading from the 2060 carries each of those, and its trace opens.
 6. **Linux player release.** Publish a `linux-x64` player release with a Vulkan cache set from a Linux runner for Steam Deck testing once the RTX 4070 meets its bars. *Check:* the channel lists a `linux-x64` release whose Vulkan set matches its build's identity.
 
 *Check for the channel as a whole:* the release a push to `main` produces installs on the RTX 2060 machine through the player channel, updates in place when the next one lands, and boots on both backends with no source build, no cartridge compile and zero groups baked.
+
+### The cache sets
+
+The next release needs its cache sets (open items'
+[the release](open-items.md#the-release), step 1) before the RTX 2060 boots it.
+
+- [high] **The first cache-set upload is unproven.** Both backends' fills and
+  all four target checks (`rtx2060@1920x1080`, `rtx4070@2560x1440`) have run
+  complete on the 4070; owed before the 2060's reading is that set written to
+  the deployment's storage (`puck world caches produce <folder> --host azure`,
+  the lead's). `produce --host azure` signs in as the owner's Azure CLI
+  account, which holds Storage Blob Data Contributor on the official-content
+  container, limited to `public/puck/official/releases`, granted by hand
+  outside the Bicep so the owner can remove it
+  ([CI](../development/ci.md#the-player-channel)). The deployment is in the
+  `byteterrace-mpn` subscription, not the CLI's default. The first `produce`
+  from the commit pushed to `main` proves the upload; a GPU runner in CI would
+  write under the publishing identity instead. Check: `rungs-missed` less
+  `rungs-missed-live` is zero; an unsettled check names what holds each bake
+  in `player.json`'s `unsettled` (`SdfMeshPathBake.DescribeUnsettled`), a
+  missing one each tier in `missed`.
+- [high] **The bake identity follows the emitted bytecode.**
+  `SdfMeshBakeIdentity` hashes each backend's bytecode, so CI and the lead
+  machine computed different D3D12 identities for one commit while Vulkan
+  agreed, and DXIL and SPIR-V name two sets of the same meshes. Pin and verify
+  the DXC both use, or hash the shader source and the compiler's identity.
+  Naming a set by the kernels' source and compiler would also let one set
+  serve both backends, halving the fill and the shipped bytes, if the
+  backends' bakes agree within the still tolerance; measure that on one world
+  first.
+- [high] **A first player install downloads several gigabytes of baked
+  meshes**, both backends' sets of the whole ladder
+  ([decision](../decisions/runtime-and-delivery.md#the-player-channel)). Next:
+  a set sized to what each target asks (step 1's bound on the finest tier),
+  and an install taking only its own backend's set, weighed against a mesh
+  being a cache a player could derive. At scale a hub of a dozen worlds cannot
+  ship every set in one download: fetch a set by content pin when a door to
+  its world opens (the shared product naming of [the cold bake](iteration.md)'s
+  step 4).
+- [medium] The fill cannot run on a CPU-only runner: WARP's identity matches,
+  but the fill boots a window and bakes at a software pace. Needs a
+  device-holding boot without a window and a bake fast enough for a CI job.
+- [medium · unconfirmed] A D3D12 fill and a 2060 check lost the device with
+  `DXGI_ERROR_INVALID_CALL` (first at `SdfMeshOcclusion.EnsureBuffers`'
+  `CreatePlacedResource`) while another World held nearly all GPU memory; two
+  `--debug-layers basic` boots reported nothing. Check: a D3D12 player build
+  beside a World holding most of the GPU's memory, under `--debug-layers basic`.
+- [medium] The launcher's install and update of a build carrying a whole set
+  has not run under the stored policy.
+- [high] The rim slope by the glacier draws as large flat facets up close on
+  every build. The north-west sector is one static union group whose final
+  lattice is capped (`SdfMeshPathBake.UnionFinal`): its mesh reads a 3.68 m
+  cell (`puck mesh audit --prototype valley-north-west`), so no demanded tier
+  refines near the eye. The terrain tiles lift it
+  ([the terrain pass](terrain-pass.md), step 2, on the streaming plan's step
+  10). Still to read: whether the glacier's own ice edges are the same limit
+  (`--prototype glacier`).
+
+## Deployment, launcher and CI
+
+The order: [the release](open-items.md#the-release), the checks on the
+deployed worker below, then the RTX 2060's hosted leg; then the silo's cold
+activation, CI's steady state, the shader cache and the GC-hole retirement.
+
+- [high, M1] **The next release from `main`**: no release has passed its
+  public probe, and no player build has reached the 2060 through the hosted
+  channel ([decision](../decisions/runtime-and-delivery.md#releases)). It runs
+  for the first time the reconcile's skip of unchanged inputs, the
+  one-Run-Command worker probe, the side-by-side qualification pairs and the
+  `azure.monitor` sink, whose records must reach Application Insights'
+  `traces` from a worker then deleted. Afterwards check that a Spot eviction
+  recovers (`az vm simulate-eviction`) and that a worker rebooted in place
+  comes back guarded (the `puck-world.service` unit runs no release guard on a
+  reboot).
+- [high] **A player without the Azure CLI signing in is unproven.** The
+  channel ships `Puck.World.Azure` and `EntraSignIn` falls back to a
+  system-browser credential with a persisted token cache
+  (`EntraSignIn.InteractiveTokenAcquisitionTimeout`). Check: a clean install
+  with no Azure CLI signs in through the browser and is admitted, and a second
+  start renews without a prompt; if it prompts, persist the credential's
+  `AuthenticationRecord` beside the cache.
+- [medium] `Puck.Launcher.Setup.exe` carries no Authenticode signature; the
+  channel's own signature covers the release, and an OS-level signature is the
+  distributor's choice with a certificate the owner provides.
+- [medium] **Release time**: the reconcile skip, worker probe and
+  qualification pairs ([CI](../development/ci.md#azure-production-deployment))
+  are unmeasured; weigh whether a bootstrap needs both qualification pairs, and
+  whether reusing the worker VM beats a fresh one each deploy.
+- [medium] A host refusing a release's admission gives no reason
+  (`WorldSiloHost.PublishManagedReleaseAdmissionAsync`): carry it to the
+  release's report.
+- [medium] The host release installs `Puck.Mcp` twice (an assembly the CLI
+  carries and `--extension src/Puck.Mcp` in `.github/workflows/azure.yml`),
+  which can split a type across load contexts: install it once. CI's host
+  smoke (`puck azure test-world-host`) does not boot the Azure blob store
+  production runs.
+- [low] An idle row keeps its retention failure count (`WorldSiloHost`'s
+  `RetentionFailures`), so health can report an ended failure.
+- [low] The CI publishing identity can read the stored TLS state under the
+  owner's container: exclude that prefix from its role in the Template Spec.
+- [low] Whether Caddy's MCP TLS front logs the load balancer's TCP probe of
+  8443 as handshake noise is unverified.
+- [low] Workers sharing one MCP hostname keep their own Caddy TLS state
+  (`WorldHostTlsKeeper` reconciles every ten minutes), so both may renew. If
+  many workers share a hostname, weigh a Caddy storage module making the store
+  Caddy's live storage (`lnr0626/certmagic-azureblob`, MIT, young, needs a
+  custom `xcaddy` build).
+- [medium] A world whose checkpoint saved a running machine's image cannot
+  activate when the host cannot prepare that machine (`WorldMachineHost`'s
+  `CheckpointRestore.Validate`): bring the world up
+  with that machine refused and keep its saved row in the next checkpoint.
+- [medium] Cold silo activation spends most of its time in storage and
+  definition admission before checkpoint decode (`WorldSiloHost`'s timers,
+  `WorldAuthorityBlobStore`): profile cold against warm on a quiet machine. The
+  host release is plain IL (`puck world host build` publishes the CLI without
+  ReadyToRun).
+- [low] A silo on Windows registers no precision waiter (`WorldSiloApplication`
+  adds only Linux's), falling back to `HostWaits.Until`'s sleep loop: register
+  it as `WorldBootComposition` does.
+- [medium] A checkpoint carries the whole world document, twice once base and
+  live differ (`WorldServerCheckpoint.DefinitionJson`, `BaseDefinitionJson`),
+  and a silo re-uploads it every cadence. The hub plan's step H7e takes the
+  documents out of the checkpoint codec, each consumer supplying its
+  definition ([durable images](hub-and-saves.md#steps)); the silo's supply is
+  documents stored by content hash beside the checkpoint.
+- [low] The official tree (`puck official build --worlds worlds/debug`) ships
+  only the package's own sources; carry the packages it imports, as
+  `compile --tree worlds` does.
+- [low] Outside the launcher's confinement: `ContentAddressedUpdateStager`
+  deletes a corrupt cached object by path and `ContentAddressedStore` writes by
+  path, both under `update.lock`.
+- CI's steady state: one serial producer, then four shards; packing and
+  publishing could overlap, and a shard could restore only its own assemblies'
+  outputs ([CI](../development/ci.md#build-and-validate)).
+- Finish the shared shader cache ([freshness](../reference/shaders.md#freshness)):
+  no run has shown the restored Windows build, host release build and a
+  repeated `shader-bytecode` job compiling nothing; a local cache evicts only on
+  `puck shaders cache prune`; toolchain identity misses native-loader
+  overrides.
+- Retire the JIT GC-hole workaround: `DirectXCommandListRecorder.RecordBackBuffer`
+  is compiled with `NoOptimization` until the SDK carries a fixed JIT
+  ([toolchain cautions](../development/contributing.md#hardware-and-toolchain-cautions));
+  on each SDK bump scan a running World's jitted methods first.
 
 ## The ROM and firmware ledger
 
@@ -55,7 +198,7 @@ Presentation state values (`WorldDocumentStateView`, `WorldStateMirror`, `IWorld
 Maintenance and recovery sequence landed. Remaining work once a release ships:
 - Group-scoped restore refusing unreconcilable external transfers/durable effects; preservation rules for non-metadata definition deltas (`WorldReleaseCoordinator.FindDefinitionResetAsync` resets scratch state today).
 - `puck world release qualify` over packaged images and Azure acceptance, including boot-anchored qualification for uncheckpointed machine state (applied screen operations, live coupled links, enabled rewind history).
-- Fix `AzureCommand.DeployWorldReleaseAsync` exit codes so `world release deploy` and `rollback` return 1 on failed check and 2 on refusal (matching `qualify`).
+- Fix the exit codes of `world release deploy` and `rollback` so they return 1 on a failed check and 2 on a refusal (matching `qualify`): their actions in `WorldReleaseCommand` map every unsuccessful `WorldReleaseRunResult` to `CliExit.Failed`.
 
 *Check:* A-to-B deployment, play under B, B-to-A rollback, and continuation under A preserve inventory, identity, population, clocks, random state, supported machine state, live edits, and completed transfers, compared before the next tick; unsupported state, a conflicting authored row, a missing predecessor image, an unresolved external transfer, or a stale fence produces a named refusal and no partial installation; failure at each durable phase, a delayed old writer, and a retry after runner loss preserve exclusive ownership; a post-commit failure never auto-recovers to an older save. The operator exercise (prepare B, deploy B, inspect status, play, roll back, reconnect, verify progress) completes through the supported CLI with no manual blob edits, and repeats with an interrupted deployment and an interrupted rollback.
 
@@ -69,4 +212,4 @@ Audit duplicated metadata across `CartridgeStateLayout` and `CartridgeEffects`, 
 
 ---
 
-[Plans](README.md) · [Decisions](../decisions/runtime-and-delivery.md) · [Open items](open-items.md#delivery-launcher-and-ci)
+[Plans](README.md) · [Decisions](../decisions/runtime-and-delivery.md) · [Provider independence](open-items.md#provider-independence)
