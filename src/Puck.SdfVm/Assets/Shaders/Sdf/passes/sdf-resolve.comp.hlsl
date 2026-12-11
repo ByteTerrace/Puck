@@ -666,8 +666,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         all(currentRows[1] == passGroup.previousView[1]) && all(currentRows[2] == passGroup.previousView[2]) &&
         all(currentRows[3].xyz == passGroup.previousView[3].xyz) &&
         all(currentRows[4].xy == passGroup.previousView[4].xy) && all(currentRows[5].xyz == passGroup.previousView[5].xyz));
-    uint identities[9];
-    float distances[9];
+    // The taps are read twice from the tile, their surfaces before the history is reached and their colors after it, so
+    // neither the taps' receivers nor the colors' sums are held across the history's reads.
+    uint firstIdentity = sdfResolveIdentityAt(nearest - 1);
+    bool oneReceiver = true;
     // A tap's weight is the Gaussian of its squared distance from the center, the product of each axis's, so each axis's
     // three are evaluated once; and the tap nearest the center is the one nearest along each axis, the first in tap order
     // on a tie. A tap's position is its clamped sample's.
@@ -686,37 +688,22 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         closest = int2(((square.x < closestSquare.x) ? d : closest.x), ((square.y < closestSquare.y) ? d : closest.y));
         closestSquare = min(closestSquare, square);
     }
-    [unroll] for (int dy = -1; dy <= 1; dy++) {
-        [unroll] for (int dx = -1; dx <= 1; dx++) {
-            int2 position = (nearest + int2(dx, dy));
-            uint tap = ((uint)((dy + 1) * 3) + (uint)(dx + 1));
-            SdfResolveSample sample = sdfResolveSampleAt(position);
-            float4 color = sample.color;
-            float weight = (((dx < 0) ? weightsX.x : ((dx == 0) ? weightsX.y : weightsX.z)) * ((dy < 0) ? weightsY.x : ((dy == 0) ? weightsY.y : weightsY.z)));
-            float3 ycocg = sdfToYCoCg(color.rgb);
+    [unroll] for (int sy = -1; sy <= 1; sy++) {
+        [unroll] for (int sx = -1; sx <= 1; sx++) {
+            int2 position = (nearest + int2(sx, sy));
+            uint entry = sdfResolveCoreEntry(position);
+            uint2 surface = sdfResolveCoreSurface[entry];
+            float tapReactive = f16tof32(sdfResolveCoreNormal[entry].y >> 16u);
+            float t = asfloat(surface.y);
 
-            footprintStill = (footprintStill && (sample.reactive <= 0.0));
-            identities[tap] = sample.identity;
-            distances[tap] = (sample.hit ? sdfResolveReceiverDistance(sample, airDirection) : 0.0);
-            if (sample.hit && (!hit || (sample.t < hitT))) {
+            footprintStill = (footprintStill && (tapReactive <= 0.0));
+            oneReceiver = (oneReceiver && (surface.x == firstIdentity));
+            if ((surface.x != 0u) && (!hit || (t < hitT))) {
                 hit = true;
-                hitT = sample.t;
-                hitIdentity = sample.identity;
+                hitT = t;
+                hitIdentity = surface.x;
                 hitAt = position;
             }
-            sum += (weight * color);
-            weightSum += weight;
-            // The moving blend's sums, each tap also weighed by its brightness on the display (sdfResolveBrightnessWeight).
-            float toned = (weight * sdfResolveBrightnessWeight(ycocg.x));
-
-            tonedSum += (toned * color);
-            tonedWeightSum += toned;
-            boxMin = min(boxMin, ycocg);
-            boxMax = max(boxMax, ycocg);
-            momentOne += ycocg;
-            momentTwo += (ycocg * ycocg);
-            coverageMin = min(coverageMin, color.a);
-            coverageMax = max(coverageMax, color.a);
         }
     }
 
@@ -819,14 +806,19 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 historyTrailed = sdfHistoryTrailOf(historyReceiver);
                 historyTrailShare = sdfHistoryTrailShareOf(historyReceiver);
                 [branch] if (historyAlive) {
-                    [unroll] for (uint tap = 0u; tap < 9u; tap++) {
-                        bool matches = ((identities[tap] == 0u)
+                    // Each tap's identity (0 on a miss) and tangent-plane distance along the output ray. Validating against
+                    // every tap keeps an edge's history whichever side of it the jitter puts the nearest-depth tap on; the
+                    // clip below still bounds what the history contributes.
+                    [loop] for (uint tap = 0u; tap < 9u; tap++) {
+                        SdfResolveSample sample = sdfResolveSampleAt(nearest + int2(((int)(tap % 3u) - 1), ((int)(tap / 3u) - 1)));
+                        float distance = (sample.hit ? sdfResolveReceiverDistance(sample, airDirection) : 0.0);
+                        bool matches = ((sample.identity == 0u)
                             ? (historyIdentity == 0u)
-                            : sdfHistoryReceiverMatches(identities[tap], historyIdentity, (distances[tap] + shift), historyT));
+                            : sdfHistoryReceiverMatches(sample.identity, historyIdentity, (distance + shift), historyT));
 
-                        if (matches && (!result.accepted || (abs((distances[tap] + shift) - historyT) < abs((receiverT + shift) - historyT)))) {
-                            receiverIdentity = identities[tap];
-                            receiverT = distances[tap];
+                        if (matches && (!result.accepted || (abs((distance + shift) - historyT) < abs((receiverT + shift) - historyT)))) {
+                            receiverIdentity = sample.identity;
+                            receiverT = distance;
                         }
                         result.accepted = (result.accepted || matches);
                     }
@@ -834,13 +826,31 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             }
         }
     }
-    float smoothTolerance = sdfResolveSmoothTolerance(boxMin, boxMax, historyRate);
-    // Whether every tap shows one receiver, decided here so the taps' identities need not be carried to the smooth marks.
-    bool oneReceiver = true;
 
-    [unroll] for (uint same = 1u; same < 9u; same++) {
-        oneReceiver = (oneReceiver && (identities[same] == identities[0]));
+    // The taps' colors: their weighted mean, the same weighted by each tap's brightness, and their YCoCg box, moments and
+    // coverage range.
+    [unroll] for (int dy = -1; dy <= 1; dy++) {
+        [unroll] for (int dx = -1; dx <= 1; dx++) {
+            float4 color = sdfResolveTileColorAt(nearest + int2(dx, dy));
+            float weight = (((dx < 0) ? weightsX.x : ((dx == 0) ? weightsX.y : weightsX.z)) * ((dy < 0) ? weightsY.x : ((dy == 0) ? weightsY.y : weightsY.z)));
+            float3 ycocg = sdfToYCoCg(color.rgb);
+
+            sum += (weight * color);
+            weightSum += weight;
+            // The moving blend's sums, each tap also weighed by its brightness on the display (sdfResolveBrightnessWeight).
+            float toned = (weight * sdfResolveBrightnessWeight(ycocg.x));
+
+            tonedSum += (toned * color);
+            tonedWeightSum += toned;
+            boxMin = min(boxMin, ycocg);
+            boxMax = max(boxMax, ycocg);
+            momentOne += ycocg;
+            momentTwo += (ycocg * ycocg);
+            coverageMin = min(coverageMin, color.a);
+            coverageMax = max(coverageMax, color.a);
+        }
     }
+    float smoothTolerance = sdfResolveSmoothTolerance(boxMin, boxMax, historyRate);
 
     // The trail (passGroup.historyTrail, SdfViewTrail), in a view that keeps one: a pixel whose history the receiver check
     // rejects (a surface the view's clip or a moved body uncovered) keeps x of the colour that stood there rather than
@@ -1069,7 +1079,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // weight; a stationary one must have completed its jitter window.
     result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
         (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0))) &&
-        oneReceiver && (identities[0] == centerIdentity) && (smoothTolerance >= 0.0));
+        oneReceiver && (firstIdentity == centerIdentity) && (smoothTolerance >= 0.0));
     result.smoothTolerance = smoothTolerance;
     result.smoothNearest = nearest;
     return result;
