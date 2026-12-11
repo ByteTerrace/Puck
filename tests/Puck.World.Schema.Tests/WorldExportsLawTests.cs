@@ -389,7 +389,7 @@ public sealed class WorldExportsLawTests {
         );
         Assert.Equal(
             expected: WorldExportFacet.Action,
-            actual: Assert.Single(facets["kits.rows[].actions{*}.onPress.effects[][setState].state"])
+            actual: Assert.Single(facets["kits.rows[].actions{*}.onPress[].effects[][setState].state"])
         );
         Assert.Equal(
             expected: WorldExportFacet.Action,
