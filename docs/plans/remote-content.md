@@ -172,7 +172,7 @@ Order: step 8 needs step 7, and step 9 needs step 6.
 - Pick the picture stream codec from existing recording codecs by measured cabinet bytes (step 9).
 - Decide in [disclosure](disclosure.md) whether a disclosed replica carries rules whose reads are withheld.
 - Confirm whether `observe all` on a visitor admission row is refused at validation or governed by `kinds`.
-- Run the windowed capture set (press, cabinet, chess screen, gallery painting) and remote frame-bar leg ([benchmark](benchmark.md#what-the-lead-runs)).
+- Run the windowed capture set (press, cabinet, chess screen, gallery painting) and remote frame-bar leg ([benchmark](../development/contributing.md#frame-verdicts)).
 
 ---
 

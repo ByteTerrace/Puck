@@ -3267,8 +3267,9 @@ every content search in this repo through the checkout's own `puck search` build
 
 ## `puck benchmark`—the route benchmark
 
-`puck benchmark` plays routes through Worlds in real time and reports what the host did: the instrument of
-[the benchmark plan](../plans/benchmark.md#the-instrument), which says what the lead and the RTX 2060 run. A route
+`puck benchmark` plays routes through Worlds in real time and reports what the host did: the instrument
+[frame verdicts](../development/contributing.md#frame-verdicts) come from, which says what the lead and the RTX 2060
+run; [the benchmark plan](../plans/benchmark.md) holds its open stages. A route
 (`--route`, optionally the chapters whose names start with `--chapter`) is either the name of a `routes` row of the
 world's document, each chapter a list of places to go to and how that the route's seat program plays through the seat's
 own controls, or a `.puck` source whose `test` blocks are the chapters, each block's `when` lines a controller program
@@ -3346,7 +3347,8 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   `WorldBenchmarkCommandModule.OpeningRetrySeconds` for at most `OpeningHoldSeconds`, and only then leaves the route unrun,
   naming what stood and how long it waited (a test-block route, every line of which is pinned from its first tick, does not
   wait); the device's own state alone (owed work past its bound) lets the route play, its report and every reading stamped
-  partial with that state, no verdict. The close is read by the same
+  partial with that state, no verdict. The run's closing stamp is the last chapter's `settledAtEnd`, one
+  reading at the closing mark. The close is read by the same
   rule: owed work within its bound while the lighting or the camera moves is the route's steady state and stamps
   nothing; owed work past its bound leaves the run PARTIAL (`machine.partial`), its numbers kept. DISTURBED is kept for
   interference (foreign load, another World, no quiet reservation, a held clock). On a paused boot the route is
