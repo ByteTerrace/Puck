@@ -23,9 +23,10 @@ change. What is still wrong:
 
 - **The composition unit is a root member.** A changed member merges its
   whole list again across the layers that write it.
-- **Validation is whole.** Every install but a state-value one validates the
-  whole candidate, and so does every `world.row.set` that changes more than
-  state values.
+- **A full install's validation is whole.** A value install, a presentation
+  install and a `world.row.set` validate only the partitions their change
+  reaches (`WorldDefinitionValidator.TryValidateChange`); every other reload
+  admits the whole candidate (`WorldDefinitionValidator.TryAdmit`).
 - **A file reload still requires an operator.** A published world's granted
   author needs section-scoped admission. The tape still records the source
   path and pin.
@@ -67,7 +68,7 @@ saved files drive the running World first; World Studio stays a browser
 sandbox and utility.
 
 **Open build order** ([below](#build-order)): step 3's row-level remainder,
-step 10's template-statement remainder, and steps 5 to 9 and 11.
+step 10's root-prepass and module-instance remainder, and steps 5 to 9 and 11.
 
 ## What was measured
 
@@ -348,7 +349,7 @@ Its limits are these:
   module wrote is refused by name. The debug world writes nearly everything
   that way, as [ergonomic is optimal](../../decisions/state-and-language.md#ergonomic-is-optimal)
   encourages, and `world.save` refuses on the debug world outright
-  ([open items](../open-items.md#edit-to-running-hot-reload-and-boot)).
+  ([iteration](../iteration.md#1-live-edit--authoring-loop), step 8).
 - **A whole-row rewrite prints what the compiler refuses.** When a changed
   node has no value span of its own, the row is printed by `WorldDecompiler`,
   which has no case for a shading program and writes its table key as a
@@ -712,7 +713,7 @@ construct at a time.
 - The World can serve the language server from its own session over an
   attachment, the channel the MCP adapter already uses. An editor attached to
   a running World then shares its compiles, sees live values on hover, and is
-  the editor program [in-world editing](../open-items.md#in-world-editing)
+  the editor program [in-world editing](../editor.md#editing-on-an-in-world-screen)
   asks for with nothing new behind it. `puck lsp` attaches when a World is
   running the package and stands alone otherwise.
 - The TextMate grammar is generated from the vocabulary, or deleted in favour
@@ -738,7 +739,7 @@ world with its own authority, and many authors work at once.
   all.
 - **A session with edits replays from its tape alone**, because the tape
   holds each delta. A replay or a restore across a code revision refuses with
-  the reason, as [in-world editing](../open-items.md#in-world-editing)
+  the reason, as [in-world editing](../editor.md#editing-on-an-in-world-screen)
   already asks.
 - **An agent is a principal.** Each attachment acts under an identity of its
   own, so an agent's edits beside a person are attributed and undo as a set.
@@ -881,15 +882,21 @@ the cartridge vocabulary's own stage order is in
     lab is the clean one, byte for byte and work unit for work unit, over a
     library number, a library function's body and a function that hides a
     builtin). `world.boot.kept-served` and `world.boot.kept-work` count what was
-    served. Left: a template's statements. A template body writes into the
-    object it expands in and into compile-wide state (state families and types
-    it indexes, generated names, the shades table, module aliases, and source
-    map entries spanning its own text), each through its own sink, so keeping
-    an expansion needs one door those writes pass, which the emitter does not
-    have yet; until then a template expands again and every value it computes
-    through a function or a `let` is served. *Check:* a value tuned through a
-    shared `let` and the same value as a literal reach the frame with the same
-    counted lowering work.
+    served. A template's statements are kept too: statement-position calls
+    that reach `WorldDocumentEmitter.ExpandTemplateInvocation` use the same
+    store. The compiler proves lexical reads in the declaration scope and
+    argument reads in the invocation, including the reads that choose
+    declaration names, rebuilds the overlay from the kept bytes and lands it
+    through the ordinary merge. The proof checks source spans, records reads of
+    the specific world rows the body asks about, and applies compile-wide writes
+    in order through their one door (`DocumentCatalog`); a failed proof rewinds
+    those writes before lowering begins, and cached binding heights count
+    against the same depth budget as evaluated reads (`KeptExpansionLawTests`).
+    Left: the root declaration prepass still expands calls to discover names
+    for forward references, and module instances do not take the overlay path
+    ([the iteration plan](../iteration.md#keeping-a-template-expansion-step-10)).
+    *Check:* a value tuned through a shared `let` and the same value as a
+    literal reach the frame with the same counted lowering work.
 
 **Step 11. The editor on the World's session.** The language server over an
     attachment, fragments diagnosed in their world, the grammar generated.
@@ -929,9 +936,7 @@ the cartridge vocabulary's own stage order is in
 
 ## Defects found on the way
 
-The first and second are recorded in
-[open items](../open-items.md#edit-to-running-hot-reload-and-boot); the rest
-are removed by the step named or carried by a verification request.
+Each is removed by the step named or carried by a verification request.
 
 - `puck decompile` writes a source the compiler refuses when the document
   holds a shading program. Step 8 fixes it.

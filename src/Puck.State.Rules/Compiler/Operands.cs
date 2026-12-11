@@ -379,6 +379,13 @@ public sealed class ReductionOperand : RuleOperand {
                 RowOrdinal: FilterOrdinal
             ));
         }
+        // An arrangement rank reads its domain row too.
+        if (DomainOrdinal >= 0) {
+            into.Add(item: new CellAccess(
+                Key: default,
+                RowOrdinal: DomainOrdinal
+            ));
+        }
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => (((long)((RowFrom is { } live)
@@ -689,6 +696,7 @@ public sealed class MemberOperand : RuleOperand, ICompositeFact {
 
         var each = new List<CellAccess>[m_members.Length];
         List<CellAccess>? shared = null;
+        var present = 0;
 
         for (var index = 0; (index < m_members.Length); index++) {
             if (m_members[index] is not { } member) {
@@ -697,14 +705,22 @@ public sealed class MemberOperand : RuleOperand, ICompositeFact {
 
             member.CollectReads(into: (each[index] = []));
             shared = ((shared is null) ? [.. each[index]] : shared.FindAll(match: each[index].Contains));
+            present++;
+        }
+        // A read every member's operand makes is every binding's; with one member there is no such read, since a binding
+        // of another index reads absent and nothing.
+        if (present < 2) {
+            shared = [];
         }
         foreach (var access in (shared ?? [])) {
             into.Add(item: access);
         }
+        // A read one member's operand makes is made by that member's bindings alone, at whatever cell it names: any cell
+        // of the row for those bindings covers it, a keyed read's included.
         for (var index = 0; (index < each.Length); index++) {
             foreach (var access in (each[index] ?? [])) {
                 if (!shared!.Contains(item: access)) {
-                    into.Add(item: (access.Key.IsValid ? access : (access with { Member = index, Reach = CellReach.Member })));
+                    into.Add(item: (access with { Key = default, Member = index, Reach = CellReach.Member }));
                 }
             }
         }
@@ -743,26 +759,67 @@ public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {
     /// <param name="targetFrom">The live destination indirection a <c>pathCost</c> or <c>jumpDistance</c> query
     /// reads every evaluation. A jump destination is an in-range integer ordinal; <see langword="null"/> selects a
     /// compile-time target.</param>
-    public BoardOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, BoardQuery board, CompiledCellRef? targetFrom = null) : base(valueKind: CellKind.Int) {
+    /// <param name="boundsFrom">The value bounds of a flood or mask the rule computes while it runs, each read as an
+    /// integer every evaluation; a bound it leaves out is the query's compiled one.</param>
+    public BoardOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, BoardQuery board, CompiledCellRef? targetFrom = null, BoardBoundsFrom boundsFrom = default) : base(valueKind: CellKind.Int) {
         ArgumentNullException.ThrowIfNull(argument: board);
 
         Board = board;
+        BoundsFrom = boundsFrom;
         Key = key;
         KeyFrom = keyFrom;
         RowOrdinal = rowOrdinal;
         TargetFrom = targetFrom;
-        m_addresses = OperandAddress.List(
-            first: keyFrom,
-            use: AddressUse.Key
-        );
+
+        var addresses = new List<OperandAddress>(capacity: 5);
+
+        if (keyFrom is { } source) {
+            addresses.Add(item: new OperandAddress(reference: source, use: AddressUse.Key));
+        }
+
+        m_lowerSlot = Slot(addresses: addresses, reference: boundsFrom.Lower);
+        m_upperSlot = Slot(addresses: addresses, reference: boundsFrom.Upper);
+        m_boundaryLowerSlot = Slot(addresses: addresses, reference: boundsFrom.BoundaryLower);
+        m_boundaryUpperSlot = Slot(addresses: addresses, reference: boundsFrom.BoundaryUpper);
+        m_addresses = [.. addresses];
     }
 
     private readonly OperandAddress[] m_addresses;
+    private readonly int m_boundaryLowerSlot;
+    private readonly int m_boundaryUpperSlot;
+    private readonly int m_lowerSlot;
+    private readonly int m_upperSlot;
+
+    // A live bound's place among the resolved addresses, or -1 for a bound the query keeps.
+    private static int Slot(List<OperandAddress> addresses, CompiledCellRef? reference) {
+        if (reference is not { } live) {
+            return -1;
+        }
+
+        addresses.Add(item: new OperandAddress(reference: live, use: AddressUse.Index));
+
+        return (addresses.Count - 1);
+    }
+    // A bound read from its resolved address, or the compiled one; false when the address resolved to nothing.
+    private static bool TryBound(scoped ReadOnlySpan<ResolvedKey> keys, int slot, ref long bound) {
+        if (slot < 0) {
+            return true;
+        }
+        if (!keys[slot].Named) {
+            return false;
+        }
+
+        bound = keys[slot].Index;
+
+        return true;
+    }
 
     /// <inheritdoc/>
     public override ReadOnlySpan<OperandAddress> Addresses => m_addresses;
     /// <summary>Gets the compiled query.</summary>
     public BoardQuery Board { get; }
+    /// <summary>Gets the value bounds the rule computes while it runs.</summary>
+    public BoardBoundsFrom BoundsFrom { get; }
     /// <summary>Gets the live destination indirection a <c>pathCost</c> or <c>jumpDistance</c> query reads. A jump
     /// destination must be an in-range integer ordinal, or this is <see langword="null"/> for a compile-time target.</summary>
     public CompiledCellRef? TargetFrom { get; }
@@ -789,6 +846,10 @@ public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {
             into: into,
             reference: TargetFrom
         );
+        CompiledCellRef.CollectReference(into: into, reference: BoundsFrom.Lower);
+        CompiledCellRef.CollectReference(into: into, reference: BoundsFrom.Upper);
+        CompiledCellRef.CollectReference(into: into, reference: BoundsFrom.BoundaryLower);
+        CompiledCellRef.CollectReference(into: into, reference: BoundsFrom.BoundaryUpper);
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) =>
@@ -856,6 +917,32 @@ public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {
             }
         }
 
+        BoardRanges? ranges = null;
+
+        if (BoundsFrom.IsLive) {
+            var live = Board switch {
+                BoardComponentQuery component => component.Ranges,
+                BoardMaskQuery mask => mask.Ranges,
+                _ => default,
+            };
+            var lower = live.Lower;
+            var upper = live.Upper;
+            var boundaryLower = live.BoundaryLower;
+            var boundaryUpper = live.BoundaryUpper;
+
+            // A bound that reads nothing names no colour to flood: the query answers nothing.
+            if (
+                !TryBound(bound: ref lower, keys: keys, slot: m_lowerSlot) ||
+                !TryBound(bound: ref upper, keys: keys, slot: m_upperSlot) ||
+                !TryBound(bound: ref boundaryLower, keys: keys, slot: m_boundaryLowerSlot) ||
+                !TryBound(bound: ref boundaryUpper, keys: keys, slot: m_boundaryUpperSlot)
+            ) {
+                return Fact.Absent(kind: CellKind.Int);
+            }
+
+            ranges = new BoardRanges(BoundaryLower: boundaryLower, BoundaryUpper: boundaryUpper, Lower: lower, Upper: upper);
+        }
+
         using var values = reader.Scratch.Rent<long>(length: Board.ReadsWholeBoard ? Board.Topology.CellCount : 0);
 
         return Fact.Finite(
@@ -864,6 +951,7 @@ public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {
                 arena: arena,
                 dynamicTarget: dynamicTarget,
                 query: Board,
+                ranges: ranges,
                 reason: out _,
                 result: out var result,
                 rowOrdinal: RowOrdinal,
@@ -874,6 +962,16 @@ public sealed class BoardOperand : RuleOperand, IStateAddressedOperand {
             : -1L)
         );
     }
+}
+/// <summary>The value bounds of a board flood or mask that its rule computes while it runs, each an address the
+/// operand reads as an integer every evaluation; a bound left out is the one the query was compiled with.</summary>
+/// <param name="Lower">The member range's live lower bound, or <see langword="null"/>.</param>
+/// <param name="Upper">The member range's live upper bound, or <see langword="null"/>.</param>
+/// <param name="BoundaryLower">The boundary range's live lower bound, or <see langword="null"/>.</param>
+/// <param name="BoundaryUpper">The boundary range's live upper bound, or <see langword="null"/>.</param>
+public readonly record struct BoardBoundsFrom(CompiledCellRef? Lower, CompiledCellRef? Upper, CompiledCellRef? BoundaryLower, CompiledCellRef? BoundaryUpper) {
+    /// <summary>Gets a value indicating whether any bound is computed while the rule runs.</summary>
+    public bool IsLive => ((Lower is not null) || (Upper is not null) || (BoundaryLower is not null) || (BoundaryUpper is not null));
 }
 /// <summary>A <see cref="RuleFacts.SymmetryPrefix"/> read: a cell's node through one symmetry-lattice map. The
 /// source cell's whole part is the node; a cell holding no node reads the neutral value — <c>-1</c> for the

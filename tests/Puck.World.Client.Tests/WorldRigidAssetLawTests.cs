@@ -64,8 +64,8 @@ public sealed class WorldRigidAssetLawTests {
         Assert.Equal(1, source.ProgramBuilds);
         Assert.Equal(materials, crowd.Program.MaterialCount);
         // One local template slot and one root a copy, in a table the frame source sizes with room past its rows.
-        Assert.Equal(1, emitter.DynamicSlotCount);
-        Assert.InRange(actual: crowd.DynamicTransforms.Count, low: 601, high: (4 * 601));
+        Assert.Equal(1, emitter.SlotsUsed);
+        Assert.InRange(actual: crowd.DynamicTransforms.Count, low: 601, high: (4 * source.Seats.End));
         Assert.Equal(600, crowd.MeshInstances.Count);
 
         // Supply the one completed local bake. The frame path must expand it into every host identity.
@@ -88,8 +88,24 @@ public sealed class WorldRigidAssetLawTests {
                 var picked = drawn.PickMap!.Resolve(identity: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Mesh, source: ((uint)index)));
 
                 Assert.Equal(index, Assert.IsType<WorldPickTarget>(@object: picked).BodyIndex);
-                Assert.Equal((index + 1), draws[index].FrameSlot);
                 Assert.Equal(index, draws[index].PlacementIn(transforms: drawn.DynamicTransforms).M41);
+            }
+            // Each copy roots on a row of its own, none the template's.
+            var roots = draws.Select(selector: static draw => (draw.FrameSlot ?? -1)).ToArray();
+
+            Assert.DoesNotContain(expected: -1, collection: roots);
+            Assert.Equal(600, roots.Distinct().Count());
+            Assert.DoesNotContain(expected: emitter.MeshAssetSlots[0], collection: roots);
+
+            // Another owner taking rows of the table, and the table growing past them, moves no copy's root row.
+            _ = source.Seats.Take(count: 4096, tag: "other");
+            var grown = source.CaptureOfflineFrame(deltaSeconds: (1f / 60f), height: 720, interpolationAlpha: 0, width: 1280)!;
+
+            Assert.Same(first.Program, grown.Program);
+            Assert.True(condition: (grown.DynamicTransforms.Count >= source.Seats.End), userMessage: $"the table holds {grown.DynamicTransforms.Count} rows for {source.Seats.End}");
+            Assert.Equal(expected: roots, actual: grown.MeshInstances.Select(selector: static copy => copy.FrameSlot).ToArray());
+            for (var index = 0; (index < roots.Length); index++) {
+                Assert.Equal(expected: (float)index, actual: grown.DynamicTransforms[roots[index]].Position.X);
             }
 
             emitter.Count = 1;
@@ -131,16 +147,17 @@ public sealed class WorldRigidAssetLawTests {
             Enumerable.Range(0, Count).Select(selector: index => new WorldCreationInstances.BodyStamp(index, m_creation, 1, WorldLook.Implicit)).ToArray(),
             [WorldLook.Implicit with { Source = new WorldLookSource.Creation(PrototypeId: m_creation.Id) }], []);
 
-        public int DynamicSlotCount => m_assets.SlotCount;
+        public SdfSlotSeats Seats => m_assets.Seats;
+        public int SlotsUsed => m_assets.SlotsUsed;
         public IReadOnlyList<int> MeshAssetSlots => m_assets.Slots;
         public IReadOnlyList<SdfMeshTemplateRange> MeshTemplateRanges => m_assets.TemplateRanges;
         public IReadOnlyList<SdfMeshInstance> MeshInstances => m_assets.Copies;
         public ISdfPickMap? PickMap => m_picks.Snapshot(pool: []);
 
         public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) => m_assets.Emit(builder,
-            WorldBakedColors.Of(definition: m_source.Definition), context.SlotBase, null, m_picks);
+            WorldBakedColors.Of(definition: m_source.Definition), null, m_picks);
         public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) =>
-            m_assets.Pack(slots, m_source, context.SlotBase);
+            m_assets.Pack(slots, m_source, moved, context.ParkPosition);
     }
     private sealed class Dresser : ISdfFrameDresser {
         public SdfFrame Dress(SdfProgram program, DynamicTransform[] transforms, SdfMovedTransforms moved,

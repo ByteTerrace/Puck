@@ -141,6 +141,17 @@ public static partial class WorldDefinitionValidator {
             )
         ),
         new(
+            name: "interface",
+            granularity: WorldValidationGranularity.Section,
+            owns: WorldDocumentInputs.Of(WorldDocumentInput.Interface),
+            reads: StateInputs,
+            validate: static (run, _) => ValidateInterface(
+                errors: run.Errors,
+                section: run.Definition.Interface,
+                stateRows: DeclaredStateRows(definition: run.Definition)
+            )
+        ),
+        new(
             name: "metadata",
             granularity: WorldValidationGranularity.Section,
             owns: WorldDocumentInputs.Of(WorldDocumentInput.Metadata),

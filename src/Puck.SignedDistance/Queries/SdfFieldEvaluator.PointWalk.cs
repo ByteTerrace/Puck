@@ -38,6 +38,26 @@ public sealed partial class SdfFieldEvaluator {
     /// <param name="instructionsWalked">The instructions the walk visited; zero on failure.</param>
     /// <returns><see langword="false"/> when the program declares no shape or the point leaves the frame.</returns>
     public bool TryDistance(FixedPosition position, out FixedQ4816 distance, out int material, out int instructionsWalked) {
+        var cursor = default(RegionCursor);
+
+        return ReadPoint(cursor: ref cursor, distance: out distance, instructionsWalked: out instructionsWalked, material: out material, position: position);
+    }
+
+    /// <summary>Reads the field at a point, as <see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/> does, to
+    /// the bit, through a cursor that keeps the region the latest read stood in: a march that reads its points through one
+    /// cursor looks a region up only when a point leaves the one it holds (<see cref="RegionCursor"/>). An evaluator that
+    /// indexes no regions reads as without one.</summary>
+    /// <param name="position">The world-space point to evaluate.</param>
+    /// <param name="cursor">The cursor of the march the read belongs to, held for this evaluator alone; the read moves it
+    /// to the region the point stands in.</param>
+    /// <param name="distance">The signed distance on success; zero on failure.</param>
+    /// <param name="material">The winning material on success; zero on failure.</param>
+    /// <returns><see langword="false"/> when the program declares no shape or the point leaves the frame.</returns>
+    public bool TryDistance(FixedPosition position, ref RegionCursor cursor, out FixedQ4816 distance, out int material) =>
+        ReadPoint(cursor: ref cursor, distance: out distance, instructionsWalked: out _, material: out material, position: position);
+    // The one point read: the tape of the point's region where the evaluator indexes regions and the point's root region
+    // has been read before, else the whole stream with the cull's reaches.
+    private bool ReadPoint(FixedPosition position, ref RegionCursor cursor, out FixedQ4816 distance, out int material, out int instructionsWalked) {
         distance = FixedQ4816.Zero;
         material = 0;
         instructionsWalked = 0;
@@ -46,7 +66,7 @@ public sealed partial class SdfFieldEvaluator {
             return false;
         }
 
-        if ((m_regions is not null) && TryRegionTape(point: worldPosition, tape: out var tape)) {
+        if ((m_regions is not null) && TryRegionTape(cursor: ref cursor, point: worldPosition, tape: out var tape)) {
             (distance, material, instructionsWalked) = WalkPoint(candidate: -1, reaches: [], tape: tape, worldPosition: worldPosition);
 
             return true;

@@ -77,7 +77,7 @@ float3 sdfMeshSkinPose(SdfMeshSkinSlots slots, float3 p, inout float3 n, float s
 // pose's (sdfMeshPoseScale), which a member's offset from the root is divided by as the rest of the mesh takes it from
 // the pose.
 float3 sdfMeshSkinCurrent(uint record, uint vertex, float3 p, inout float3 normal, float scale) {
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) == 0u) { return p; }
+    if (!sdfMeshSkinned(record)) { return p; }
     SdfMeshSkinSlots slots = sdfMeshSkinSlotsOf(record, vertex);
     return sdfMeshSkinPose(slots, p, normal, scale,
         sdfDynamicTransforms[3u * slots.root].xyz, sdfDynamicTransforms[3u * slots.root + 1u],

@@ -82,7 +82,7 @@ public sealed class WorldSessionFollowLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One), new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 2, Field: 1, Raw: (One / 2L)) }
+            Fields: WorldFieldChanges.Of(writes: [(new WorldFieldAddress(Region: "world", Field: "bump"), 5, One), (new WorldFieldAddress(Region: "world", Field: "bump"), 2, (One / 2L))])
         ), stream: default);
         using (cells.EnterRead()) { Assert.Equal(expected: [0f, 0f, 0.5f, 0f, 0f, 1f, 0f, 0f], actual: cells.Values.ToArray()); }
     }
@@ -143,7 +143,7 @@ public sealed class WorldSessionFollowLawTests {
         );
 
         var builder = new SdfProgramBuilder();
-        var context = new SdfEmitContext(false, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(false, Vector3.Zero, Vector3.Zero);
 
         // The live build bakes the orb's bound color, as the presenter composes a session view.
         if (emitter.OwnsMaterialScope) {

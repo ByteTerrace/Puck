@@ -13,9 +13,12 @@ public sealed partial class WorldCreationInstances {
     /// <summary>Initializes a new instance of the <see cref="WorldCreationInstances"/> class.</summary>
     /// <param name="jobs">The pool each <see cref="PackTransforms"/> forks its registrations' full poses across, or
     /// <see langword="null"/> to pose them on the calling thread.</param>
-    public WorldCreationInstances(JobPool? jobs = null) {
+    /// <param name="seats">The seat space the pool takes its slots from (<see cref="Seats"/>): the one its composition's
+    /// other emitters take theirs from, or <see langword="null"/> for a space of the pool's own.</param>
+    public WorldCreationInstances(JobPool? jobs = null, SdfSlotSeats? seats = null) {
         Jobs = jobs;
-        Rigid.PixelsPerMetre = BodyPixelsPerMetre;
+        Seats = (seats ?? new SdfSlotSeats());
+        Rigid = new WorldRigidAssets(seats: Seats) { PixelsPerMetre = BodyPixelsPerMetre };
         m_posePartitions = new PosePartitions(owner: this);
     }
 
@@ -167,39 +170,42 @@ public sealed partial class WorldCreationInstances {
     /// (<see cref="CreationRigReadKind.Body"/>) is decided and posed in that last pass, so it reads every body it may read
     /// as this frame posed it.
     /// </para></summary>
-    /// <param name="transforms">The unified dynamic-transform table (the pool writes its own slot range).</param>
+    /// <param name="transforms">The unified dynamic-transform table, at least <see cref="SdfSlotSeats.End"/> rows of
+    /// <see cref="Seats"/> long (the pool writes the rows of its own seats).</param>
     /// <param name="client">The client whose interpolated body poses root the body-rooted and attached stamps.</param>
     /// <param name="moved">The frame's moved set, which every repacked or vacated registration reports to.</param>
-    /// <param name="slotBase">The pool's first dynamic-transform slot in <paramref name="transforms"/>, supplied by the
-    /// emitter that owns the pool (see <see cref="Emit"/>).</param>
     /// <param name="parkPosition">Where an unused slot — or an attached row whose target body is not live this
     /// frame — parks, hidden below the floor (<see cref="SdfEmitContext.ParkPosition"/>).</param>
     /// <exception cref="ArgumentNullException"><paramref name="transforms"/>, <paramref name="client"/> or
     /// <paramref name="moved"/> is <see langword="null"/>.</exception>
-    public void PackTransforms(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition) {
+    public void PackTransforms(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, Vector3 parkPosition) {
         ArgumentNullException.ThrowIfNull(argument: transforms);
         ArgumentNullException.ThrowIfNull(argument: client);
         ArgumentNullException.ThrowIfNull(argument: moved);
 
-        // Every entry's slots, source or reads may have moved under it; any other pack visits only what woke.
-        var everything = (moved.Everything || m_wakeAll || (slotBase != m_packedSlotBase) || !ReferenceEquals(objA: client, objB: m_packedSource));
+        // Every entry's reads may have moved under it on a first pack or another source; any other pack visits only what
+        // woke.
+        var first = !m_packed;
+        var everything = (moved.Everything || m_wakeAll || first || !ReferenceEquals(objA: client, objB: m_packedSource));
 
-        m_packedSlotBase = slotBase;
+        m_packed = true;
         m_packedSource = client;
         m_wakeAll = false;
-        var volumesNeedRebuild = (m_volumesDirty || (slotBase != m_volumesSlotBase));
+        var volumesNeedRebuild = m_volumesDirty;
         if (m_hasAnyVolumes && (m_volumeActive.Length < m_poolCount)) {
-            m_volumeActive = new bool[m_poolCount];
-            m_volumeScale = new float[m_poolCount];
-            m_volumeHidden = new bool[]?[m_poolCount];
+            // The entries past the old length are new to the pool, so every one of them is awake and holds no volumes yet.
+            Array.Resize(array: ref m_volumeActive, newSize: m_pool.Length);
+            Array.Resize(array: ref m_volumeScale, newSize: m_pool.Length);
+            Array.Resize(array: ref m_volumeHidden, newSize: m_pool.Length);
             volumesNeedRebuild = true;
-            // The new arrays hold no registration's volumes until it is visited.
-            everything = true;
         }
         m_packVolumesChanged = false;
         m_packPoseMoved = false;
         m_packCount++;
-        BeginRateCodes(slotBase: slotBase);
+        // Rows no seat holds park before any registration writes its own seat: under a composition, its pack parked them
+        // already, and this finds none.
+        m_packPoseMoved |= Seats.ParkUnheld(moved: moved, parkPosition: parkPosition, table: transforms, whole: first);
+        BeginRateCodes();
 
         var doors = WorldPortalStraddle.Doors(definition: client.Definition);
 
@@ -227,21 +233,17 @@ public sealed partial class WorldCreationInstances {
                 continue;
             }
 
-            BeginStep(client: client, deltaSeconds: deltaSeconds, index: index, moved: moved, parkPosition: parkPosition, slotBase: slotBase, transforms: transforms);
+            BeginStep(client: client, deltaSeconds: deltaSeconds, index: index, moved: moved, parkPosition: parkPosition, transforms: transforms);
             if (m_steps[index].Stage == PackStage.Posed) {
                 m_poseOrder[poses++] = index;
             }
         }
 
-        // A partition poses a run of registrations, a few runs for each thread the pool has: one registration a partition
-        // put every thread's claim of its next registration on the fork's one counter, thousands of times a frame.
-        var chunk = ((Jobs is { Serial: false } pool) ? Math.Clamp(value: (poses / (PoseRunsPerThread * pool.Workers.Count)), min: 1, max: MaxPosesPerPartition) : poses);
-
-        m_posePartitions.Begin(client: client, deltaSeconds: deltaSeconds, parkPosition: parkPosition, transforms: transforms, poses: poses, chunk: Math.Max(val1: chunk, val2: 1));
+        m_posePartitions.Begin(client: client, deltaSeconds: deltaSeconds, parkPosition: parkPosition, transforms: transforms);
         try {
-            var partitions = PartitionRuns.Count(count: poses, run: m_posePartitions.Chunk);
+            var partitions = CutPoses(poses: poses);
 
-            if (Jobs is { } jobs) {
+            if ((partitions > 1) && (Jobs is { } jobs)) {
                 jobs.Fork(body: m_posePartitions, jobClass: JobClass.Frame, partitions: partitions);
             } else {
                 for (var partition = 0; (partition < partitions); partition++) {
@@ -255,7 +257,7 @@ public sealed partial class WorldCreationInstances {
 
         foreach (var index in visits) {
             if (m_steps[index].Stage == PackStage.Deferred) {
-                BeginStep(client: client, deltaSeconds: deltaSeconds, index: index, moved: moved, parkPosition: parkPosition, slotBase: slotBase, transforms: transforms);
+                BeginStep(client: client, deltaSeconds: deltaSeconds, index: index, moved: moved, parkPosition: parkPosition, transforms: transforms);
                 if (m_steps[index].Stage == PackStage.Posed) {
                     Pose(client: client, deltaSeconds: deltaSeconds, index: index, parkPosition: parkPosition, transforms: transforms);
                 }
@@ -276,7 +278,7 @@ public sealed partial class WorldCreationInstances {
                             continue;
                         }
 
-                        var rootSlot = (slotBase + RootSlotOffset(index: index));
+                        var rootSlot = live.SeatStart;
 
                         AppendVolumes(
                             document: live.Creation.EngineDocument,
@@ -289,21 +291,20 @@ public sealed partial class WorldCreationInstances {
                 }
                 VolumesRevision++;
             }
-            m_volumesSlotBase = slotBase;
             m_volumesDirty = false;
         }
 
         var rigidPoseBefore = Rigid.PoseRevision;
 
-        Rigid.Pack(deltaSeconds: deltaSeconds, everything: moved.Everything, slotBase: (slotBase + ArticulatedSlotCount), source: client, transforms: transforms);
+        Rigid.Pack(deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, source: client, transforms: transforms);
         if (m_packPoseMoved || (Rigid.PoseRevision != rigidPoseBefore)) {
             PoseRevision++;
         }
-        PackGuess(client: client, deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, slotBase: slotBase, transforms: transforms);
+        PackGuess(client: client, deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, transforms: transforms);
         WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.Packs);
-        PublishRates(client: client, slotBase: slotBase);
-        StepFormTransitions(client: client, deltaSeconds: deltaSeconds, moved: moved, slotBase: slotBase, transforms: transforms);
-        PublishForms(slotBase: slotBase);
+        PublishRates(client: client);
+        StepFormTransitions(client: client, deltaSeconds: deltaSeconds, moved: moved, transforms: transforms);
+        PublishForms();
 
         // The runs are composed again, in pool order, only in a pack that changed a registration's clip. Keep unchanged
         // runs by value; the row writer compares them in order and visits only changed slots.
@@ -420,45 +421,63 @@ public sealed partial class WorldCreationInstances {
     private bool m_packPoseMoved;
 
     private PackStep[] m_steps = [];
-    // The pool entries the first pass found posing in full, in pool order: partition i poses m_poseOrder[i].
+    // The pool entries the first pass found posing in full, in pool order; partition p poses m_poseOrder[m_poseEnds[p - 1]]
+    // to m_poseOrder[m_poseEnds[p] - 1] (CutPoses).
     private int[] m_poseOrder = [];
+    private long[] m_poseWeights = [];
+    private int[] m_poseEnds = [];
 
-    // How many runs of registrations the pose fork cuts for each pool thread, so a run holding an expensive rig leaves the
-    // other threads work to take, and the most registrations one run holds.
+    // How many runs of registrations the pose fork cuts at most for each pool thread, so a run holding an expensive rig
+    // leaves the other threads work to take.
     private const int PoseRunsPerThread = 4;
-    private const int MaxPosesPerPartition = 32;
 
-    // The pose fork's partitions: a run of registrations' full poses each, in pose order. Every partition writes only its
-    // registrations (their fields, their effectors' held answers, their pack steps) and those registrations' slot ranges of
-    // the table, and reads the client, the definition and the state mirror, which nothing writes during the fork but a
-    // lease's first acquisition of a slot, which the mirror serializes (WorldStateMirror.Acquire). A rig that reads
+    // Cuts the pack's full poses into contiguous runs by each registration's latest pose time (PoseTicks), every run worth
+    // at least a fork's paying share (PartitionRuns.PayingTicks): a pack whose poses together cost less than that poses on
+    // the packing thread, with no worker woken. A registration never posed weighs a paying share, so a pack of new ones
+    // spreads at once. Returns the partition count.
+    private int CutPoses(int poses) {
+        if (poses == 0) { return 0; }
+        Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_poseWeights, required: poses);
+        Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_poseEnds, required: poses);
+
+        var weights = m_poseWeights.AsSpan(start: 0, length: poses);
+
+        for (var at = 0; (at < poses); at++) {
+            var ticks = m_pool[m_poseOrder[at]]!.PoseTicks;
+
+            weights[at] = ((ticks > 0L) ? ticks : PartitionRuns.PayingTicks);
+        }
+
+        var limit = ((Jobs is { Serial: false } pool) ? (PoseRunsPerThread * pool.Workers.Count) : 1);
+
+        return PartitionRuns.CutByWeight(ends: m_poseEnds, limit: limit, target: PartitionRuns.PayingTicks, weights: weights);
+    }
+
+    // The pose fork's partitions: a run of registrations' full poses each, in pose order (CutPoses). Every partition writes
+    // only its registrations (their fields, their effectors' held answers, their pack steps) and those registrations' slot
+    // ranges of the table, and reads the client, the definition and the state mirror, which nothing writes during the fork
+    // but a lease's first acquisition of a slot, which the mirror serializes (WorldStateMirror.Acquire). A rig that reads
     // another body is never in the fork, so no partition reads another registration's pose.
     private sealed class PosePartitions(WorldCreationInstances owner) : Puck.Abstractions.Jobs.IJobPartitions {
         private IWorldStampSource? m_client;
         private DynamicTransform[] m_transforms = [];
         private float m_deltaSeconds;
         private Vector3 m_parkPosition;
-        private int m_poses;
 
-        // The registrations a partition poses.
-        public int Chunk { get; private set; } = 1;
-
-        public void Begin(IWorldStampSource client, float deltaSeconds, Vector3 parkPosition, DynamicTransform[] transforms, int poses, int chunk) {
+        public void Begin(IWorldStampSource client, float deltaSeconds, Vector3 parkPosition, DynamicTransform[] transforms) {
             m_client = client;
             m_deltaSeconds = deltaSeconds;
             m_parkPosition = parkPosition;
             m_transforms = transforms;
-            m_poses = poses;
-            Chunk = chunk;
         }
         public void End() {
             m_client = null;
             m_transforms = [];
         }
         public void Run(int partition) {
-            var (start, end) = PartitionRuns.Of(count: m_poses, partition: partition, run: Chunk);
+            var end = owner.m_poseEnds[partition];
 
-            for (var at = start; (at < end); at++) {
+            for (var at = ((partition == 0) ? 0 : owner.m_poseEnds[(partition - 1)]); (at < end); at++) {
                 owner.Pose(client: m_client!, deltaSeconds: m_deltaSeconds, index: owner.m_poseOrder[at], parkPosition: m_parkPosition, transforms: m_transforms);
             }
         }
@@ -469,11 +488,12 @@ public sealed partial class WorldCreationInstances {
     // The first pass for one pool entry: vacates an empty entry, and for a live registration reads its root, parks the
     // slots a swapped registration leaves, wakes it, and decides whether it retains, holds (carrying its slots with its
     // root) or poses in full.
-    private void BeginStep(IWorldStampSource client, float deltaSeconds, int index, SdfMovedTransforms moved, Vector3 parkPosition, int slotBase, Span<DynamicTransform> transforms) {
+    private void BeginStep(IWorldStampSource client, float deltaSeconds, int index, SdfMovedTransforms moved, Vector3 parkPosition, Span<DynamicTransform> transforms) {
         ref var step = ref m_steps[index];
-        var rootSlot = (slotBase + RootSlotOffset(index: index));
-        var slots = SlotsAt(index: index);
+        var rootSlot = SeatOf(index: index);
         var live = m_pool[index];
+        // A free entry holds no seat: the slots its last registration left were parked as it left (SdfSlotSeats.ParkUnheld).
+        var slots = (live?.SeatLength ?? 0);
 
         step = new PackStep { RootSlot = rootSlot, Slots = slots };
 
@@ -549,7 +569,7 @@ public sealed partial class WorldCreationInstances {
         // A form its body neither wears nor is drawn in rests on the root (WorldCreationInstances.Forms); one that stops
         // resting poses in full at once, as a registration new to its entry does, cut from the pose it rested in.
         if (Rests(live: live)) {
-            RestStep(index: index, live: live, moved: moved, parkPosition: parkPosition, step: ref step, transforms: transforms);
+            RestStep(index: index, live: live, moved: moved, step: ref step, transforms: transforms);
 
             return;
         }
@@ -557,22 +577,6 @@ public sealed partial class WorldCreationInstances {
             live.Rested = false;
             live.RootEpoch = -1;
             m_packedRegistrations[index] = null;
-        }
-
-        if (
-            !moved.Everything &&
-            !ReferenceEquals(
-            objA: m_packedRegistrations[index],
-            objB: live
-        )
-        ) {
-            WorldTransformOwners.Park(
-                count: (slots - packedSlots),
-                moved: moved,
-                parkPosition: parkPosition,
-                start: (rootSlot + packedSlots),
-                table: transforms
-            );
         }
 
         var packedBefore = ReferenceEquals(objA: m_packedRegistrations[index], objB: live);
@@ -662,7 +666,7 @@ public sealed partial class WorldCreationInstances {
         var live = m_pool[index]!;
         var poseFrameBefore = live.PoseFrame;
         var outside = (live.RatePack == m_packCount && live.RatePixelsPerMetre == 0f) ? m_rateCounts : null;
-        var started = outside is null ? 0L : Stopwatch.GetTimestamp();
+        var started = Stopwatch.GetTimestamp();
 
         step.SlotsMoved = PackRegistration(
             client: client,
@@ -678,7 +682,8 @@ public sealed partial class WorldCreationInstances {
             transforms: transforms
         );
         step.PoseFrameChanged = (live.PoseFrame != poseFrameBefore);
-        step.OutsidePoseNanoseconds = outside is null ? 0L : (long)Stopwatch.GetElapsedTime(started).TotalNanoseconds;
+        live.PoseTicks = (Stopwatch.GetTimestamp() - started);
+        step.OutsidePoseNanoseconds = outside is null ? 0L : (long)Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: live.PoseTicks).TotalNanoseconds;
         if (step.SlotsMoved) {
             live.PoseSerial++;
         }

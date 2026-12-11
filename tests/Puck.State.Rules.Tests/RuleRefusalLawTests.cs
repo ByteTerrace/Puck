@@ -265,6 +265,19 @@ public sealed class RuleRefusalLawTests {
             RuleCompiler.RequireEnclosedAudience(reads: [Ordinal(name: "bank")], writes: [Ordinal(name: "ranks")], ruleName: "search", context: context,
                 code: RuleRefusal.SearchWidensAudience);
         },
+        // A rule deciding for the readers 'seats' lists reads a row only seat1 may read.
+        [RuleRefusal.ReadsPastAudience] = static () => Compile(
+            context: VectorFixture.Context(hidden: "score"),
+            rule: RulesFixture.Rule(
+                gate: new ActionPredicate.CompareState(
+                    Comparison: ExpressionOp.Equal,
+                    State: "score",
+                    Value: 0m
+                ),
+                name: "peeks"
+            ) with { Audience = "seats" }
+        ),
+        [RuleRefusal.AudienceUnknown] = static () => Compile(rule: RulesFixture.Rule(name: "nobody") with { Audience = "ghost" }),
         [RuleRefusal.VectorEffectNotAdmitted] = static () => Compile(
             context: VectorFixture.Context(),
             rule: RulesFixture.Rule(

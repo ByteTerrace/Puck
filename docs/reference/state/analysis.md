@@ -202,8 +202,14 @@ same judgement the due list's schedule is built from and charges the line
   mirrored form, `cell != source` with `cell = source`, holds when both sides
   are the same read of nothing the firing writes: one plain cell, or one local
   of the rule (`local target = …`, `when cell != target`, `cell = target`).
-  A closure over a mirrored value that itself moves with time is priced as
-  firing again.
+  A firing that only reorders a row (a sort or a shuffle) keeps its members,
+  so it does not move a local that reads that row only as its count: `local
+  held = count(hand)`, `when sorted != held`, `sort hand`, `sorted = held`
+  closes (`RuleResponse.CountedOnly`). A closure over a mirrored value that
+  itself moves with time is priced as firing again. A firing that removes its
+  own binding's key from the row it sweeps (`remove row[$each]`, or
+  `row[$member][$each]` over a family) ends the binding, so it closes whatever
+  its gate reads (`RuleResponse.RemovesOwnBinding`).
 - **The tested cell may be a host fact** an effect sets exactly
   (`IFactSettingEffect`). In Puck.World that is a body's counter register read
   and written for the body bound to `$each`
@@ -221,7 +227,15 @@ same judgement the due list's schedule is built from and charges the line
   a deadline read from a shared cell), one move reaches every binding: every
   check, and every firing. A deadline each binding reads under its own key
   (`$tick >= due[$each]`) reaches only the bindings it is due for, since a
-  keyed sweep's due list wakes those bindings alone.
+  keyed sweep's due list wakes those bindings alone. A row play cannot change
+  is no change at all, so its read opens nothing
+  (`RuleCompileContext.RowChangesInPlay`): in Puck.World a `ruleOwned` row,
+  whose outside writes the composition refuses, that no rule writes, no search
+  answers into and nothing follows. Mark a lookup table `ruleOwned` (a card's
+  rank, a board's neighbour table): read at a computed key it is otherwise
+  shared, and one move of it would open every binding of every member, every
+  game station's at once. A line whose one change opens every binding names
+  the read that shares it in its account (`(shared: row …)`).
 - **A gate that never holds** on the host fires nothing there
   (`RuleResponse.NeverHolds`): a host whose search ply is fixed answers the live
   ply, zero, so a gate that `search(ply) > 0` closes is a search judge's line,
@@ -353,7 +367,10 @@ options weighed are in [costing](../../decisions/state-and-language.md#costing).
   runs its body once per cell its row can hold, so it is priced at the row's
   room whatever cells the row holds, and it reads that one row for scheduling.
   A shared subprogram is priced once per numeric kind and reused at every call
-  site.
+  site. A paced fold (`perTick: n`) is priced per firing at `n` bodies, the stamp
+  of its inputs (a unit a cell, a whole-row input at its room) and its six cell
+  writes, never at its row's room in bodies
+  ([Weigh an arg fold over ticks](expressions.md#weigh-an-arg-fold-over-ticks)).
 - A cell read costs one unit for the value and one for each table lookup it
   makes first (`StateCellOperand.AddressLookups`), derived from its compiled
   address path (`CompiledCellRef.Lookups`): a literal key of a fixed row reads a
@@ -601,8 +618,15 @@ the ticks a due list left it alone (`elided=`), the evaluations, the skips and
 the firings the evaluator counted since the latches began, and the work those
 cost at the sheet's own prices: setup per sweep that snapshotted its keys,
 check per evaluation that ran, fire per firing. Every count is deterministic, so two runs of one document and
-input print the same sheet. `settled=` counts the skips that stood for a Level
-firing proven to change nothing, and `armed=` the firings that queued an arm
+input print the same sheet. `full=` counts a keyed sweep's visits that walked every binding rather than the ones a
+move named, with why the last one did (`RuleFullCause`: a move of a row the rule reads whole, named; a family
+sweep's snapshot of its members' keys that no longer stood; a deadline; a keyed move it could not place; a host fact
+read for a literal body), which
+says why a sweep wakes every member where it should wake one. `settled=` counts the skips that stood for a Level
+firing proven to change nothing, `guarded=` the evaluations a sweep's guard
+closed (the gate's leading conjuncts that read nothing but the member, read
+once for it), which run neither the gate nor the locals it reads and are
+charged no check, and `armed=` the firings that queued an arm
 that leaves the arena (each makes the host derive its fact versions again). The
 costliest line comes first, with its schedule and, for a Level rule, the
 schedule a firing stands on, so a rule that spends because its firing changes a
@@ -673,11 +697,13 @@ schedule names:
   resynchronised gates, input owners or body cells;
 - for a sweep, the set it sweeps: the keyed row it iterates, or the live-body
   roster;
-- a **deadline**: a gate conjunct `$tick >= X`, `$tick > X` or `$tick == X` (or
-  the same with the tick on the right) whose falsehood alone closes the gate,
-  and where X reads no tick (`RuleDeadline`). Its tick read is not a
-  dependency: a closed verdict carries the first tick the comparison holds, and
-  is judged again then. An equality is how a rule names the tick an event
+- a **deadline**: every gate comparison of an affine tick expression with a
+  side that reads no tick (`$tick >= X`, `$tick < since + pace`,
+  `$tick != X`, either way round, anywhere in the gate's `and`, `or` and `not`
+  shape; `RuleDeadline`). Their tick reads are not dependencies: while none
+  of the comparisons changes its truth and nothing else the gate reads moves,
+  the gate answers as it did, so a verdict carries the first tick at which any
+  of them flips, and is judged again then. An equality is how a rule names the tick an event
   landed (`inputTick(seat, channel, Press, 0) == $tick`): closed, it wakes at
   X if X is ahead and never once X has passed; held open by an `Edge`, it wakes
   the next tick, when the equality stops holding. A keyed sweep keeps each
@@ -692,7 +718,8 @@ names no dependency.
 A schedule is **volatile** when it can't name a dependency, and a volatile rule
 is judged every tick. It is volatile when the judgement:
 
-- reads `$tick` anywhere but a deadline, or `$search:ply` on a host whose ply
+- reads `$tick` anywhere but a deadline comparison (in a local, an expression
+  that is not affine in it, or a comparison whose other side reads it too), or `$search:ply` on a host whose ply
   moves (`IStateReader.SearchPlyIsFixed`);
 - reads a host fact the host advertises no version for, or a host-owned row;
 - reads an ordinal the arena's layout doesn't carry.
@@ -929,7 +956,7 @@ See [Keep the latch with the state it describes](rules.md#keep-the-latch-with-th
 
 Every ceiling in the state engine bounds one whole document: the work sheet's
 time budget (`WorldRuleTimePricing`), the arena's byte ceiling, and declaration
-counts such as `StateCapacity.MaxRows` (1,024). A world that imports several
+counts such as `StateCapacity.MaxRows` (8,192). A world that imports several
 districts or games merges them into one document, so content that fits
 comfortably on its own can cross a ceiling once it's merged. When the work
 sheet is the ceiling hit, first read the costliest lines' derivations

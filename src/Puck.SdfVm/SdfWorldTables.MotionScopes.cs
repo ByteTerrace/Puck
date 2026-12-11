@@ -12,13 +12,15 @@ namespace Puck.SdfVm;
 // revision, so the tables judge every change against every scope they hold, here and nowhere else.
 //
 // What a view's passes read of a draw, and where a change to each is judged:
-//   - its record (pose, mesh, material, clip, carry) : NoteStagedRow judges standalone draws and marks changed slots.
+//   - its record (pose, material, clip, carry) : NoteStagedRow judges standalone draws and marks changed slots.
+//   - its look entry (mesh, band, material) : a changed entry's rows each pass NoteRowLook, which judges them as
+//                          NoteStagedRow does, from the box the entry stood at to the box it stands at.
 //   - its frame slot's row (the pose of a draw riding the slot, its material frame and its lanes) : DecideMotionSlot
 //                          judges the union of the old and new rosters under the respective poses.
 //   - its members' slots (a skinned mesh) : no record changes as a member moves, so NoteSkinnedRows judges each
 //                          skinned row a changed slot may pose by a host bound (SdfMeshBox.TryOfSkin, under the shared
 //                          rows and each view's pose overlay), kept beside the row from one staging to the next and
-//                          written into the record's selection words, so every pass selects the draw by it.
+//                          written into the record's bound words, so every pass selects the draw by it.
 // What shading reads of a slot besides a draw (CollectReaders), each judged by the box it reaches under the pose the
 // slot held before the staging wrote it and the pose it holds after (NoteMovedReaders): a positional light's range, a
 // bounded medium's box and a paint's box. A cascade holds depths alone and reads none of them. A view's pose overlay
@@ -157,7 +159,7 @@ public sealed partial class SdfWorldTables {
 
     // A row for the report: its frame slot, and the box it is judged by, a skinned row's held bound or the record's.
     private string DescribeRow(int row) {
-        ref readonly var draw = ref m_stagedDraws[row];
+        var draw = StagedDraw(row: row);
         SdfMeshBox? box = null;
 
         if (m_skinRows.TryGetValue(key: row, value: out var skin)) {
@@ -185,8 +187,8 @@ public sealed partial class SdfWorldTables {
     // Takes a staged row's change into the bent casters: a row that bends adds its box, and the count follows the rows
     // that bend, the box going once none does.
     private void NoteBentRow(in SdfMeshDraw was, in SdfMeshDraw now) {
-        var bent = ((now.Bend.Distance > 0f) && !now.CastsNoShadow);
-        var wasBent = ((was.Bend.Distance > 0f) && !was.CastsNoShadow);
+        var bent = BentCaster(draw: in now);
+        var wasBent = BentCaster(draw: in was);
 
         m_bentRows += ((bent ? 1 : 0) - (wasBent ? 1 : 0));
         if (m_bentRows <= 0) {
@@ -200,6 +202,9 @@ public sealed partial class SdfWorldTables {
             m_bentCasters = ((m_bentCasters is { } held) ? SdfMeshBox.Enclosing(first: in held, second: in box) : box);
         }
     }
+    // Whether a draw casts a bent shadow: it bends, casts, and shows a mesh. A row naming an empty slot of its group's
+    // stride resolves to no mesh and has nothing to bend.
+    private static bool BentCaster(in SdfMeshDraw draw) => ((draw.Mesh is not null) && (draw.Bend.Distance > 0f) && !draw.CastsNoShadow);
     // The bent casters' flow moved since they were staged: their surfaces move inside the box that holds them, which the
     // world's shadows owe and every scope whose cull keeps it meets; one that rides its slot has no such box, and the
     // change reaches every entry and scope. Called once a staging, after its other changes.
@@ -435,27 +440,34 @@ public sealed partial class SdfWorldTables {
         }
     }
 
-    // A slot supplies its own previous bound. Only a standalone row needs a pre-write selection.
+    // A slot supplies its own previous bound. Only a standalone row needs a pre-write selection: the box its record and
+    // the entry it names stood at.
     private bool ReadStagedSelection(int row, ReadOnlySpan<uint> record, out SdfMeshBox? box, out bool glass) {
         box = null;
         glass = false;
 
-        return (row < m_stagedCount) && (MotionSlotOf(in m_stagedDraws[row]) < 0) &&
-            SdfMeshRegion.ReadSelection(record, m_motionTransforms, out box, out glass);
+        return (row < m_stagedCount) && (MotionSlotOf(StagedDraw(row: row)) < 0) &&
+            SdfMeshRegion.ReadBox(record, EntryWordsOf(entry: SdfMeshRegion.EntryOf(record: record)), m_motionTransforms, out box, out glass);
     }
 
-    private bool RowSelection(int row, out SdfMeshBox? box, out bool glass) =>
-        SdfMeshRegion.ReadSelection(m_meshDrawWords.AsSpan(row * SdfMeshRecord.DrawWords, SdfMeshRecord.DrawWords),
-            m_motionTransforms, out box, out glass);
+    // A staged row's box, from its record and its entry as staged (SdfMeshRegion.ReadBox).
+    private bool RowSelection(int row, out SdfMeshBox? box, out bool glass) {
+        var record = RecordWordsOf(row: row);
 
-    private void NoteStagedRow(int row, bool wasLive, in SdfMeshBox? before, bool wasGlass, bool wasCaster, in SdfMeshDraw draw, ReadOnlySpan<uint> record) {
+        return SdfMeshRegion.ReadBox(record, EntryWordsOf(entry: SdfMeshRegion.EntryOf(record: record)), m_motionTransforms, out box, out glass);
+    }
+
+    // Judges a staged row's change of record or of look: `previous` and `draw` are the row resolved before and after,
+    // `after` the entry it names as staged now.
+    private void NoteStagedRow(int row, bool wasLive, in SdfMeshBox? before, bool wasGlass, bool wasCaster, in SdfMeshDraw draw, in SdfMeshDraw previous, ReadOnlySpan<uint> record, ReadOnlySpan<uint> after) {
         var wasSkinned = m_skinRows.ContainsKey(row);
         var isSkinned = (draw.Mesh is { Members.IsEmpty: false });
         var slot = MotionSlotOf(in draw);
-        var oldSlot = MotionSlotOf(in m_stagedDraws[row]);
+        var oldSlot = MotionSlotOf(in previous);
+        var shows = SdfMeshRegion.Shows(entry: after);
 
         if (oldSlot >= 0) { DirtyMotionSlot(oldSlot); }
-        if ((slot >= 0) && ((record[SdfMeshRecord.SelectionWord + 3] & SdfMeshRecord.AbsentFlag) == 0u)) {
+        if ((slot >= 0) && shows) {
             m_rowsByFrameSlot.Set(row, slot);
             DirtyMotionSlot(slot);
         } else {
@@ -475,19 +487,19 @@ public sealed partial class SdfWorldTables {
             (skin.FirstSlot, skin.SlotCount) = SkinSlotsOf(draw: in draw);
         }
 
-        SdfMeshBox? after = null;
+        SdfMeshBox? box = null;
         var isGlass = false;
-        var isLive = (slot < 0) && !isSkinned && SdfMeshRegion.ReadSelection(record, m_motionTransforms, out after, out isGlass);
+        var isLive = (slot < 0) && !isSkinned && SdfMeshRegion.ReadBox(record, after, m_motionTransforms, out box, out isGlass);
         // A row that draws another mesh or clip in about the same box (a bake group's tier swap) moved its surface where
         // its box stands, so the shadows owe its rectangle whatever the box did.
-        var reshaped = (row < m_stagedCount) && draw.Reshapes(other: in m_stagedDraws[row]);
+        var reshaped = (row < m_stagedCount) && draw.Reshapes(other: in previous);
 
         NoteMotion(cause: SdfMotionCause.Draw, row: row, wasLive: wasLive && !wasSkinned, before: in before, wasGlass: wasGlass,
-            isLive: isLive, after: in after, isGlass: isGlass, wasCaster: wasCaster, isCaster: !draw.CastsNoShadow, conceals: reshaped);
+            isLive: isLive, after: in box, isGlass: isGlass, wasCaster: wasCaster, isCaster: !draw.CastsNoShadow, conceals: reshaped);
     }
 
     private void NoteUnnamedRow(int row) {
-        var slot = MotionSlotOf(in m_stagedDraws[row]);
+        var slot = MotionSlotOf(StagedDraw(row: row));
 
         if (slot >= 0) {
             m_rowsByFrameSlot.Remove(row);
@@ -498,7 +510,7 @@ public sealed partial class SdfWorldTables {
             var wasLive = RowSelection(row, out var before, out var glass);
 
             NoteMotion(cause: SdfMotionCause.Draw, row: row, wasLive: wasLive, before: in before, wasGlass: glass, isLive: false, after: null, isGlass: false,
-                wasCaster: SdfMeshRegion.CastsShadow(record: m_meshDrawWords.AsSpan(row * SdfMeshRecord.DrawWords, SdfMeshRecord.DrawWords)));
+                wasCaster: SdfMeshRegion.CastsShadow(record: RecordWordsOf(row: row)));
         }
     }
     // The slots a skinned draw may read: its root's and its members', as one range. A draw with no root slot reads
@@ -539,9 +551,11 @@ public sealed partial class SdfWorldTables {
                 continue;
             }
 
-            ref readonly var draw = ref m_stagedDraws[row];
-            var live = !m_absentRows.Contains(item: row);
+            var draw = StagedDraw(row: row);
+            var live = RowShows(row: row);
             var box = SkinBoxOf(count: skin.SlotCount, draw: in draw, first: skin.FirstSlot);
+
+            SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.SkinBoundsComputed);
 
             NoteMotion(cause: SdfMotionCause.Skin, row: row, wasLive: skin.Live, before: in skin.Box, wasGlass: skin.Glass, isLive: live, after: in box, isGlass: draw.Glass,
                 wasCaster: skin.Caster, isCaster: !draw.CastsNoShadow);
@@ -577,18 +591,17 @@ public sealed partial class SdfWorldTables {
 
         return box;
     }
-    // Writes a skinned row's bound into its record's selection words (SdfMeshRegion.WriteSelectionBox), owing the region
-    // only the words it changes.
+    // Writes a skinned row's bound into its record's bound words (SdfMeshRegion.WriteSkinBound), owing the region only the
+    // words it changes.
     private void WriteSkinSelection(int row, in SdfMeshBox? box) {
-        var start = ((row * SdfMeshRecord.DrawWords) + SdfMeshRecord.SelectionWord);
-        var selection = m_meshDrawWords.AsSpan(length: SdfMeshRegion.SelectionWords, start: start);
-        Span<uint> words = stackalloc uint[SdfMeshRegion.SelectionWords];
+        var record = RecordWordsOf(row: row);
+        Span<uint> words = stackalloc uint[SdfMeshRecord.DrawWords];
 
-        selection.CopyTo(destination: words);
-        SdfMeshRegion.WriteSelectionBox(box: in box, selection: words);
-        if (words.SequenceEqual(other: selection)) { return; }
-        words.CopyTo(destination: selection);
-        _ = m_meshRegion.Write(bytes: MemoryMarshal.AsBytes(span: selection), offset: (((long)start) * sizeof(uint)));
+        record.CopyTo(destination: words);
+        SdfMeshRegion.WriteSkinBound(box: in box, record: words);
+        if (words.SequenceEqual(other: record)) { return; }
+        words.CopyTo(destination: record);
+        _ = m_meshRegion.Write(bytes: MemoryMarshal.AsBytes(span: record), offset: (((long)row) * SdfMeshRegion.DrawBytes));
     }
     // A transform table whose slots one view's pose overlay replaces with the rows it reads from.
     private sealed class OverlaidTransforms : IReadOnlyList<DynamicTransform> {

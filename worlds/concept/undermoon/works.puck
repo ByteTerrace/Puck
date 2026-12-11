@@ -1,0 +1,681 @@
+// The works: the instrument an earlier people built at the canyon's foot to follow the two moons. A library: it hands
+// its importers lets, functions and one template, `worksPieces`, and emits no document.
+//
+//   import "works"
+//   prototypes { worksPieces() }
+//
+// Everything they built is one old bronze gone deep teal (`worksBronze`), so a made thing reads at once against the
+// banded stone. Bright metal shows only where the bronze is worn, on its convex edges, and a paler verdigris settles
+// on what faces up. Scales and marks are inlaid in a pale stone (`worksInlay`), lamps and the dial's lens are warm
+// glass (`worksGlass`) and every socket and recess is near black (`worksDark`). The prototypes share these rows in the
+// slots `wBronze`, `wInlay`, `wGlass`, `wDark` and `wLens`.
+//
+// A piece faces the viewer along +Z, since the side-on camera stands on +Z looking down -Z, and it is built to be seen
+// from there: the preview's "back" view is the picture. Its origin is where its own comment says. Each is static
+// scenery baked to a mesh. A shape's `group` keeps thin members (rods, marks, rivets) in a bake group of their own, so
+// the large masses beside them bake at the spacing their size gives them.
+//
+//   works-ring      armillary of three nested rings on a stepped base, for the hall's middle distance
+//   works-arc       quadrant scale on a pier, right behind the lane
+//   works-gnomon    tall stair-edged wedge, a great diagonal behind the lane
+//   works-rib       curved structural rib growing out of the wall and arching over the lane
+//   works-dial      the moon dial and save point, flat on the lane's floor, with its lens and beam
+//   works-lamp      standing lamp for the lane's edge
+//   works-bracket   strut and wall plate under a slat deck
+//   works-cradle    the jet pack's cradle in the roost
+//   works-pack      the pilot's jet pack resting on the cradle, its own prototype so it can be taken away
+
+import "rock"
+import "../../standard/equipment/power-suit/chassis"
+import "../../standard/equipment/power-suit/colourways" { suitColours, suitColourRefs }
+import "pilot/outfit"
+
+// The palette slots the pieces share, in `worksPalette`'s order.
+let wBronze = 0
+let wInlay = 1
+let wGlass = 2
+let wDark = 3
+let wLens = 4
+
+// The render lane the dial's lens and beam read: the first world render lane (lanes 4 to 7 read the world's
+// `render.lanes`). A world that stands the dial names its first lane for the dial's light; at zero the lens is dull
+// glass and the beam is not there.
+let dialLane = 4
+
+// Old bronze gone teal, light enough that a made thing reads at once against the stone's shade: rough, with worn brass and then bright metal on convex edges and a paler verdigris on what
+// faces up. `floor: 1` keeps the masks live on scenery, which has no render lane to drive them.
+let worksBronze = celPaint(
+  {
+    color: "#3A938D"
+    roughness: 0.66
+    specular: 0.08
+    metal: 0.3
+    weathering {
+      edge: 1
+      reach: 0.14
+      floor: 1
+      seed: 71
+      settle: 0.55
+      deposit { color: "#8FD0BE", roughness: 0.9, metal: 0 }
+      under [
+        { threshold: 0.3, surface { color: "#8B6A36", roughness: 0.5, metal: 0.7 } }
+        { threshold: 0.65, surface { color: "#D2AC62", roughness: 0.3, metal: 1 } }
+      ]
+    }
+  },
+  rockStyle
+)
+// The pale bone-cream stone the marks and scales are inlaid in.
+let worksInlay = celPaint({ color: "#DCCDAA", roughness: 0.85, specular: 0.03 }, rockStyle)
+// Lamp and lens glass: warm ochre and emissive. A black `bleed` sends none of the glow into the indirect light, since
+// the lamp's point light carries it once.
+let worksGlass = { color: "#F0A646", roughness: 0.4, emissive: 2400, bleed: "#000000" }
+// The lens: the same glass, lit only while the dial's lane is up and a dull ochre glass beside it at rest.
+let worksLens = worksGlass with { emissiveLane: dialLane, emissive: 9000 }
+// The near-black of recesses and sockets.
+let worksDark = celPaint({ color: "#0E1418", roughness: 0.9, specular: 0.02 }, rockStyle)
+
+let worksPalette = [worksBronze, worksInlay, worksGlass, worksDark, worksLens]
+
+// ---- Shape rows ----
+// Each returns one shape of a creation's `shapes` list. `at` is its centre, `turn` its rotation, `group` its bake
+// group (0 for none).
+
+function wBox(label, slot, at, half, round = 0.04, turn = [0, 0, 0, 1], group = 0) = {
+  type: "Box"
+  name: label
+  material: slot
+  position: at
+  rotation: turn
+  scale: half
+  rounding: round
+  group: group
+}
+// A cylinder along local Y.
+function wCylinder(label, slot, at, radius, half, turn = [0, 0, 0, 1], round = 0.03, group = 0) = {
+  type: "Cylinder"
+  name: label
+  material: slot
+  position: at
+  rotation: turn
+  scale [radius, half, radius]
+  rounding: round
+  group: group
+}
+function wSphere(label, slot, at, radius, group = 0) = {
+  type: "Sphere"
+  name: label
+  material: slot
+  position: at
+  scale [radius, radius, radius]
+  group: group
+}
+// A square-sectioned ring about local Y: `radius` to its centreline, `width` wide radially and `height` tall along its
+// axis (both full), corners worn round. Turn it a right angle about X to stand it in an XY plane facing the viewer.
+function wRing(label, slot, at, radius, width, height, turn = [0, 0, 0, 1], group = 0) = {
+  type: "Prism"
+  name: label
+  material: slot
+  position: at
+  rotation: turn
+  lift: "Revolve"
+  profile { kind: "RoundedRectangle", cornerRadius: 0.25 }
+  scale [width / 2, height / 2, radius]
+  group: group
+}
+// A swept round beam along a quadratic curve through control points `a`, `b` and `c`.
+function wSweep(label, slot, a, b, c, startRadius, endRadius, group = 0) = {
+  type: "Sweep"
+  name: label
+  material: slot
+  position [0, 0, 0]
+  group: group
+  curve {
+    a: a
+    b: b
+    c: c
+    radiusStart: startRadius
+    radiusEnd: endRadius
+  }
+}
+
+// The turn that carries local +Y onto the direction `d`.
+function wAlong(d) = (hypot(d[0], d[2]) < 0.0001) ? ((d[1] >= 0) ? [0, 0, 0, 1] : rotate([1, 0, 0], 180)) : rotate(
+  [d[2], 0, 0 - d[0]],
+  atan2(hypot(d[0], d[2]), d[1]) * 1rad
+)
+function wLength(d) = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+// A square bar from `from` to `to`, `half` wide and deep, ends worn round.
+function wBar(label, slot, from, to, half, round = 0.03, group = 0) = wBox(
+  label,
+  slot,
+  (from + to) / 2,
+  [half, wLength(to - from) / 2, half],
+  round,
+  wAlong(to - from),
+  group
+)
+// A round bar from `from` to `to`.
+function wRod(label, slot, from, to, radius, round = 0.02, group = 0) = wCylinder(
+  label,
+  slot,
+  (from + to) / 2,
+  radius,
+  wLength(to - from) / 2,
+  wAlong(to - from),
+  round,
+  group
+)
+// A mark repeated round an axis along Z through `centre`: `count` copies, the first at the top (+Y) of a circle of
+// `radius`, `half` wide across and long along the radius, standing `z` out of the plane.
+function wTicks(label, slot, centre, radius, count, half, z, group = 0) = {
+  type: "Box"
+  name: label
+  material: slot
+  position [centre[0], centre[1] + radius, z]
+  scale [half[0], half[1], half[2]]
+  domain [polar(count: count, axis: Z, origin: centre)]
+  group: group
+}
+
+// ---- The armillary ----
+// The centre of its rings, 6.4 m up, and the rings' turns. The outer ring faces the viewer. The middle ring hangs on it
+// at the ends of an axis that leans 23.5 degrees across the picture and turns 62 degrees about that axis out of the
+// picture's plane. The inner ring hangs on the middle one at the ends of the middle ring's horizontal diameter and
+// turns a further 70 degrees about it.
+let ringCentre = [0, 6.4, 0]
+let ringAxisTurn = rotate([0, 0, 1], -23.5)
+let ringMiddleFrame = compose(ringAxisTurn, rotate([0, 1, 0], 62))
+let ringInnerFrame = compose(ringMiddleFrame, rotate([1, 0, 0], 70))
+let ringFlat = rotate([1, 0, 0], 90)
+let ringAxis = rotatePoint(ringAxisTurn, [0, 1, 0])
+let ringHinge = rotatePoint(ringMiddleFrame, [1, 0, 0])
+let ringHingeTurn = compose(ringMiddleFrame, rotate([0, 0, 1], -90))
+
+// A pivot where one ring hangs on another: a stud through both along `direction` from `centre`, a bronze collar on the
+// outer face at `reach` and a dark socket in it, in bake group `group`.
+function ringPivot(label, direction, turn, reach, group) = [
+  wCylinder($"{label}-stud", wBronze, ringCentre + direction * (reach - 0.4), 0.3, 0.5, turn, 0.03, group)
+  wCylinder($"{label}-collar", wBronze, ringCentre + direction * (reach + 0.1), 0.4, 0.08, turn, 0.03, group)
+  wCylinder($"{label}-socket", wDark, ringCentre + direction * (reach + 0.14), 0.2, 0.06, turn, 0.01, group)
+]
+
+// ---- The quadrant ----
+// Its centre, the pivot of the sighting bar, 3.4 m up on the pier at the origin; the quarter circle rises to the right
+// and up from it.
+let arcCentre = [0, 3.4, 0]
+function arcAt(radius, degrees, z = 0) = [
+  arcCentre[0] + polarPoint(radius, degrees)[0],
+  arcCentre[1] + polarPoint(radius, degrees)[2],
+  z
+]
+
+// ---- The rib ----
+// A tapered beam of half length `ribLength`, drawn through its middle with the half below the floor cut off, so its
+// foot stands upright, and bent by the shape's `bend` of `ribBend` radians per unit of height. The bend turns the
+// space about Z by an angle proportional to the height, so the beam's middle line leans out by `height * tan(angle)`
+// where angle = `ribBend * height`, and a cross-section stays square to the line, turned by that angle. The beam is
+// then turned `ribHeading` degrees about Y so its arch leans to the right and out toward the viewer. The functions
+// below place a shape on the beam at a given height `h` above the floor.
+let ribLength = 10
+let ribBend = 0.05
+let ribHeading = 125
+let ribDirection = polarPoint(1, ribHeading)
+// The beam's half width at the middle of the uncut shape's bottom and at its top, as a share of it, and its half depth.
+let ribWide = 1.48
+let ribTaper = 0.216
+let ribDepth = 0.5
+function ribDegrees(h) = ribBend * h * 180 / pi
+function ribLean(h) = h * polarPoint(1, ribDegrees(h))[2] / polarPoint(1, ribDegrees(h))[0]
+function ribPoint(h) = [0 - ribLean(h) * ribDirection[0], h, ribLean(h) * ribDirection[2]]
+function ribTurn(h) = compose(rotate([0, 1, 0], ribHeading), rotate([0, 0, 1], ribDegrees(h)))
+function ribHalfWidth(h) = ribWide *
+  (1 - (1 - ribTaper) * (h / polarPoint(1, ribDegrees(h))[0] + ribLength) / (2 * ribLength))
+// A band round the beam at height `h`, `thick` along the beam and `extra` proud of it.
+function ribBand(label, slot, h, thick = 0.1, extra = 0.1) = wBox(
+  label,
+  slot,
+  ribPoint(h),
+  [ribHalfWidth(h) + extra, thick, ribDepth + extra],
+  0.04,
+  ribTurn(h),
+  3
+)
+// A rivet on the beam's face toward the viewer at height `h`.
+function ribRivet(h) = wSphere(
+  $"rivet-{round(h * 10)}",
+  wBronze,
+  ribPoint(h) + [0 - (ribDepth + 0.03) * ribDirection[2], 0, 0 - (ribDepth + 0.03) * ribDirection[0]],
+  0.075,
+  4
+)
+
+// ---- The dial ----
+// The lens: 2.6 m above the dial's middle, held by an arm that rises from the side away from the viewer.
+let dialLens = [0, 2.6, 0]
+// The lens faces down and a little toward the viewer, so it reads as a lens from the front.
+let dialLensTurn = rotate([1, 0, 0], -30)
+
+// ---- The cradle and the pack ----
+// The pack rests on its cradle as she then wears it: the pilot's back item (pilot/outfit.puck's `undermoonPack`), its
+// shapes standing in the suit's frame where a suit's back carries them, hung from a harness yoke of the suit's charcoal
+// in place of her torso. Its pods' upper ends hang from the yoke at `packYoke`, and the rocket bells under them, either
+// side at `packBells` (the right one's x, and their depth), come down to `packFoot`; the cradle's cups take the bells
+// from under them and its arm reaches the yoke from behind.
+let packYoke = [0, 1.46, 0.165]
+let packBells = { x: 0.152, z: 0.21 }
+let packFoot = 0.91
+
+// The pack's palette, slot for slot the power suit's (the chassis's `mat` slots), in the pilot's colourway: its plates
+// as pale as she wears them, its fittings the suit's charcoal, gunmetal and steel, and its thrusters lit low, so the
+// pack is the roost's one warm light until it is taken. Every slot the pack does not wear is the works' near-black.
+let packPaints = mergeSuitPaints([undermoonPack.paints(suitColourRefs)])
+function packPlate(paints) = celPaint(
+  { color: suitColourRefs.primary, roughness: 0.5, specular: 0.025, sheen: 0.08, paints: paints },
+  suitCelStyle
+)
+let packSlots = [
+  { slot: matPodLeft, surface: packPlate(packPaints.podLeft) }
+  { slot: matPodRight, surface: packPlate(packPaints.podRight) }
+  { slot: matCharcoal, surface: celPaint(suitCharcoalSurface, suitCelStyle) }
+  { slot: matGunmetal, surface: suitGunmetalSurface }
+  { slot: matSteel, surface: suitSteelSurface }
+  { slot: matThrusterCore, surface { color: suitColourRefs.lightCore, roughness: 0.2, emissive: 900 } }
+  { slot: matThrusterLens, surface { color: suitColourRefs.light, roughness: 0.25, emissive: 500 } }
+]
+let packPalette = map(range(0, 32), i => first(packSlots, s => (s.slot == i), s => s.surface, worksDark))
+
+template worksPieces() {
+  let packShapes = undermoonPack.shapes
+
+  // The armillary for the hall's middle distance: three nested square-section rings, the outer 9 m across, on a stepped
+  // base 2 m high, an axis rod through the rings' poles and a core where they cross, inlaid ticks round the outer
+  // ring's face. Its origin is the middle of the base's foot on the floor; it stands 11 m tall and 9 m wide.
+  prototype "works-ring" {
+    document {
+      name: "works-ring"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes: concat(
+        [
+          wBox("foot", wBronze, [0, 0.3, 0], [3.4, 0.3, 3.4], 0.1)
+          wBox("step", wBronze, [0, 0.85, 0], [2.6, 0.25, 2.6], 0.08)
+          wBox("plinth", wBronze, [0, 1.4, 0], [1.9, 0.3, 1.9], 0.08)
+          wBox("cradle", wBronze, [0, 1.8, 0], [1.2, 0.2, 0.55], 0.06)
+          wBox("seat", wDark, [0, 2, 0], [0.7, 0.03, 0.3], 0.01)
+          wBox("step-line", wInlay, [0, 0.85, 2.62], [2.2, 0.05, 0.03], 0.01)
+          wBox("plinth-line", wInlay, [0, 1.4, 1.92], [1.5, 0.05, 0.03], 0.01)
+          wRing("outer", wBronze, ringCentre, 4.25, 0.5, 0.5, ringFlat, 2)
+          wRing("middle", wBronze, ringCentre, 3.8, 0.5, 0.5, compose(ringMiddleFrame, ringFlat), 3)
+          wRing("inner", wBronze, ringCentre, 3.3, 0.5, 0.5, compose(ringInnerFrame, ringFlat), 4)
+          wTicks("outer-ticks", wInlay, ringCentre, 4.25, 72, [0.045, 0.17, 0.03], 0.25, 6)
+          wTicks("outer-marks", wInlay, ringCentre, 4.25, 12, [0.08, 0.24, 0.03], 0.25, 6)
+          wRod("rod", wBronze, ringCentre - ringAxis * 4.95, ringCentre + ringAxis * 4.95, 0.13, 0.02, 5)
+          wSphere("rod-head", wBronze, ringCentre + ringAxis * 4.95, 0.3, 5)
+          wSphere("rod-foot", wBronze, ringCentre - ringAxis * 4.95, 0.3, 5)
+          wSphere("core", wBronze, ringCentre, 0.7, 5)
+        ],
+        ringPivot("axis-top", ringAxis, ringAxisTurn, 4.25, 5),
+        ringPivot("axis-bottom", -ringAxis, compose(ringAxisTurn, rotate([0, 0, 1], 180)), 4.25, 5),
+        ringPivot("hinge-right", ringHinge, ringHingeTurn, 3.8, 5),
+        ringPivot("hinge-left", -ringHinge, compose(ringHingeTurn, rotate([0, 0, 1], 180)), 3.8, 5)
+      )
+    }
+  }
+
+  // The quadrant scale right behind the lane: a quarter circle 7 m in radius whose thick beam steps down twice toward
+  // its centre, inlaid with ticks every 5 degrees, closed by two straight arms, held up at its centre and at its foot
+  // by piers, with a sighting bar pivoting on the centre. Its origin is the foot of the centre pier on the floor; it
+  // stands 10.4 m tall, 7 m wide and 1 m deep.
+  prototype "works-arc" {
+    document {
+      name: "works-arc"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes [
+        wBox("pier-foot", wBronze, [0, 0.3, 0], [1.4, 0.3, 1.1], 0.08)
+        wBox("pier-shaft", wBronze, [0, 1.8, 0], [0.8, 1.2, 0.75], 0.06)
+        wBox("pier-cap", wBronze, [0, 3.25, 0], [1.1, 0.2, 0.9], 0.06)
+        wBox("pier-slot", wDark, [0, 1.8, 0.76], [0.28, 0.8, 0.02], 0.01)
+        wBox("foot-foot", wBronze, [6.5, 0.3, 0], [1.4, 0.3, 1.1], 0.08)
+        wBox("foot-shaft", wBronze, [6.5, 1.8, 0], [0.8, 1.2, 0.75], 0.06)
+        wBox("foot-cap", wBronze, [6.5, 3.25, 0], [1.1, 0.2, 0.9], 0.06)
+        wBox("foot-slot", wDark, [6.5, 1.8, 0.76], [0.28, 0.8, 0.02], 0.01)
+        wBox("arm-low", wBronze, [3.1, 3.68, 0], [3.1, 0.28, 0.3], 0.05)
+        wBox("arm-high", wBronze, [0.28, 6.5, 0], [0.28, 3.1, 0.3], 0.05)
+        wRing("beam", wBronze, arcCentre, 6.5, 1, 1, ringFlat, 2)
+        wRing("ledge-a", wBronze, arcCentre, 5.85, 0.5, 0.56, ringFlat, 2)
+        wRing("ledge-b", wBronze, arcCentre, 5.4, 0.5, 0.3, ringFlat, 2)
+        wTicks("ticks", wInlay, arcCentre, 6.5, 72, [0.05, 0.3, 0.03], 0.5, 2)
+        wTicks("marks", wInlay, arcCentre, 6.5, 24, [0.09, 0.42, 0.03], 0.5, 2)
+        {
+          type: "Box"
+          name: "quadrant"
+          material: wBronze
+          blend: "Intersection"
+          position [3.6, 7, 0]
+          scale [3.6, 3.6, 2]
+          group: 2
+        }
+        wBar("sight", wBronze, arcAt(0.4, 38, 0.6), arcAt(6.45, 38, 0.6), 0.1, 0.02, 3)
+        wCylinder("pivot", wDark, [0, 3.4, 0.62], 0.46, 0.12, ringFlat, 0.02, 3)
+        wCylinder("pivot-cap", wBronze, [0, 3.4, 0.74], 0.3, 0.06, ringFlat, 0.02, 3)
+        wBox("vane", wBronze, arcAt(6.45, 38, 0.6), [0.07, 0.4, 0.1], 0.02, rotate([0, 0, 1], 38), 3)
+      ]
+    }
+  }
+
+  // The gnomon: a great right-angled wedge 8 m long and 10 m high, 1.2 m thick, its sloping edge cut as a stair of
+  // twenty treads, with two narrow slot windows through it and an inlaid stripe and a line of rivets down each face,
+  // on a long plinth. Its origin is the low end of the plinth's top edge on the floor; the tall end stands at +8 m.
+  prototype "works-gnomon" {
+    document {
+      name: "works-gnomon"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes [
+        wBox("plinth", wBronze, [4, 0.3, 0], [4.4, 0.3, 1], 0.08)
+        {
+          type: "Prism"
+          name: "wedge"
+          material: wBronze
+          position [4, 5.3, 0]
+          scale [4, 5, 0.6]
+          group: 2
+          profile {
+            kind: "Path"
+            cornerRadius: 0
+            path {
+              tolerance: 0.002
+              contours [
+                {
+                  start [-1, -1]
+                  segments: concat(
+                    [{ end [1, -1] }, { end [1, 0.9] }],
+                    flatMap(
+                      range(0, 18),
+                      i => [{ end [0.9 - 0.1 * i, 0.9 - 0.1 * i] }, { end [0.9 - 0.1 * i, 0.8 - 0.1 * i] }]
+                    ),
+                    [{ end [-0.9, -0.9] }]
+                  )
+                }
+              ]
+            }
+          }
+        }
+        {
+          type: "Box"
+          name: "slot-high"
+          material: wDark
+          blend: "Subtraction"
+          position [5.6, 4.3, 0]
+          scale [0.28, 1.9, 1]
+          rounding: 0.15
+          group: 2
+        }
+        {
+          type: "Box"
+          name: "slot-low"
+          material: wDark
+          blend: "Subtraction"
+          position [3.2, 2.2, 0]
+          scale [0.24, 0.9, 1]
+          rounding: 0.12
+          group: 2
+        }
+        wBox("cap", wBronze, [7.6, 9.95, 0], [0.5, 0.18, 0.8], 0.08)
+        {
+          type: "Box"
+          name: "stripe"
+          material: wInlay
+          position [6.9, 4.7, 0.6]
+          scale [0.14, 4, 0.03]
+          domain [symmetry(normal: [0, 0, 1])]
+          group: 3
+        }
+        {
+          type: "Sphere"
+          name: "rivets"
+          material: wBronze
+          position [7.65, 0.9, 0.62]
+          scale [0.08, 0.08, 0.08]
+          domain [symmetry(normal: [0, 0, 1]), repeat(spacing: [1, 0.6, 1], start: [0, 0, 0], stop: [0, 14, 0])]
+          group: 4
+        }
+      ]
+    }
+  }
+
+  // The rib: a curved bronze beam of square section that rises from the floor, tapering from 3 m wide at the foot to
+  // 0.9 m at the tip, bends over and arches out toward the viewer, leaning to the right. A thick socketed joint with a
+  // dark collar either side stands a third of the way up, three bands ring it above and a line of rivets runs up the
+  // face toward the viewer. It stands on a stepped footing. About 9 m tall, 2.6 m across and 4 m deep. Its origin is
+  // the middle of the beam's foot on the floor.
+  prototype "works-rib" {
+    document {
+      name: "works-rib"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes: concat(
+        [
+          wBox("footing", wBronze, [0, 0.3, 0], [2.1, 0.3, 1.5], 0.1, rotate([0, 1, 0], ribHeading))
+          wBox("footing-step", wBronze, [0, 0.8, 0], [1.75, 0.2, 1.1], 0.08, rotate([0, 1, 0], ribHeading))
+          {
+            type: "Prism"
+            name: "beam"
+            material: wBronze
+            position [0, 0, 0]
+            rotation: rotate([0, 1, 0], ribHeading)
+            scale [ribWide, ribLength, ribDepth]
+            taper: ribTaper
+            bend: ribBend
+            group: 2
+          }
+          {
+            type: "Box"
+            name: "floor-cut"
+            material: wBronze
+            blend: "Intersection"
+            position [0, 6, 0]
+            scale [8, 6, 8]
+            group: 2
+          }
+          ribBand("joint", wBronze, 3.1, 0.3, 0.14)
+          ribBand("socket-low", wDark, 2.7, 0.05, 0.2)
+          ribBand("socket-high", wDark, 3.5, 0.05, 0.2)
+          ribBand("band-a", wBronze, 5.2)
+          ribBand("band-b", wBronze, 6.6)
+          ribBand("band-c", wBronze, 8)
+        ],
+        map(range(0, 8), i => ribRivet(1.6 + 0.8 * i))
+      )
+    }
+  }
+
+  // The moon dial, the save point: a low disc 3.2 m across and 0.05 m proud of the floor, inlaid with three rings and
+  // twelve marks, a short pin at its middle, and an arm that rises from the side away from the viewer, curves over and
+  // holds a lens 0.5 m across 2.6 m above the middle. The lens is on emissive lane 4 (the first world render lane)
+  // and so is the beam of pale light that stands from the lens to the disc, so both are there only while the world
+  // lights the lane; the lens is a dull glass at rest. Its origin is the floor at the disc's middle.
+  prototype "works-dial" {
+    document {
+      name: "works-dial"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes [
+        wCylinder("disc", wBronze, [0, 0.025, 0], 1.6, 0.025, [0, 0, 0, 1], 0.01, 1)
+        wRing("ring-outer", wInlay, [0, 0.05, 0], 1.42, 0.08, 0.016, [0, 0, 0, 1], 2)
+        wRing("ring-middle", wInlay, [0, 0.05, 0], 0.95, 0.06, 0.016, [0, 0, 0, 1], 2)
+        wRing("ring-inner", wInlay, [0, 0.05, 0], 0.5, 0.05, 0.016, [0, 0, 0, 1], 2)
+        {
+          type: "Box"
+          name: "marks"
+          material: wInlay
+          position [0, 0.05, 1.19]
+          scale [0.05, 0.008, 0.21]
+          domain [polar(count: 12, axis: Y)]
+          group: 3
+        }
+        wCylinder("pin-socket", wDark, [0, 0.05, 0], 0.16, 0.012, [0, 0, 0, 1], 0.005, 4)
+        wCylinder("pin", wBronze, [0, 0.11, 0], 0.07, 0.09, [0, 0, 0, 1], 0.02, 4)
+        wBox("arm-foot", wBronze, [0, 0.3, -1.75], [0.55, 0.3, 0.4], 0.08, [0, 0, 0, 1], 5)
+        wSweep("arm", wBronze, [0, 0.4, -1.75], [0, 3.5, -1.75], [0, 2.5, -0.28], 0.2, 0.1, 5)
+        wRing("lens-ring", wBronze, dialLens, 0.29, 0.08, 0.1, dialLensTurn, 6)
+        {
+          type: "Sphere"
+          name: "lens"
+          material: wLens
+          position: dialLens
+          rotation: dialLensTurn
+          scale [0.26, 0.08, 0.26]
+          group: 7
+        }
+      ]
+      volumes [
+        {
+          kind: "flow"
+          position [0, 1.275, 0]
+          rotation [0, 0, 0, 1]
+          halfExtent [0.5, 1.225, 0.5]
+          width: 0.18
+          spread: 2.5
+          fade: 0.4
+          noiseScale: 0.3
+          noiseDepth: 0.35
+          speed: 0.4
+          seed: 5
+          steps: 16
+          intensity: 90
+          extinction: 0.5
+          scatter: 0
+          intensityLane: dialLane
+          ramp [
+            { density: 0, color: "#7C98D8" }
+            { density: 1, color: "#E4F0FF" }
+          ]
+        }
+      ]
+    }
+  }
+
+  // The standing lamp for the lane's edge and the back wall: a round foot, a slender post, a cage of four ribs between
+  // two plates holding the glass, and a small cap. 1.73 m tall. Its glass is always lit, and one point light of
+  // 450 lumens, warm, sits in the gap between the glass and the cap; at the night's exposure that pools light a few
+  // metres round the foot. Its origin is the floor at the foot's middle.
+  prototype "works-lamp" {
+    document {
+      name: "works-lamp"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes [
+        wCylinder("foot", wBronze, [0, 0.05, 0], 0.22, 0.05, [0, 0, 0, 1], 0.02)
+        wCylinder("foot-step", wBronze, [0, 0.14, 0], 0.13, 0.04, [0, 0, 0, 1], 0.015)
+        wCylinder("post", wBronze, [0, 0.62, 0], 0.05, 0.44, [0, 0, 0, 1], 0.015)
+        wCylinder("collar", wBronze, [0, 1.07, 0], 0.095, 0.03, [0, 0, 0, 1], 0.012)
+        wCylinder("plate-low", wBronze, [0, 1.12, 0], 0.2, 0.03, [0, 0, 0, 1], 0.012)
+        wCylinder("glass", wGlass, [0, 1.32, 0], 0.1, 0.15, [0, 0, 0, 1], 0.03)
+        {
+          type: "Box"
+          name: "ribs"
+          material: wBronze
+          position [0.1167, 1.32, 0.1167]
+          scale [0.016, 0.2, 0.016]
+          domain [polar(count: 4, axis: Y)]
+          group: 2
+        }
+        wCylinder("plate-high", wBronze, [0, 1.56, 0], 0.2, 0.03, [0, 0, 0, 1], 0.012)
+        {
+          type: "Cone"
+          name: "cap"
+          material: wBronze
+          position [0, 1.64, 0]
+          scale [0.22, 0.065, 0.22]
+        }
+        wSphere("finial", wBronze, [0, 1.7, 0], 0.035)
+      ]
+    }
+    lights [
+      point(name: "flame", position: [0, 1.5, 0], color: "#FFB45A", power: 450)
+    ]
+  }
+
+  // What holds a slat deck to the wall behind it: a wall plate bolted along the deck's back edge, two angled struts
+  // from the plate's foot up to the deck's front edge, a tie under the front edge and a ledger under the back. Sized
+  // under a deck 4 m long and 4.4 m deep. Its origin is the middle of the deck's top surface, so the deck's top is at
+  // y 0 and the wall plate stands at z -2.2 behind it.
+  prototype "works-bracket" {
+    document {
+      name: "works-bracket"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes [
+        wBox("plate", wBronze, [0, -1.4, -2.32], [1.9, 1.25, 0.12], 0.04)
+        wBar("strut-left", wBronze, [-1.3, -2.3, -2.3], [-1.3, -0.2, 1.7], 0.15)
+        wBar("strut-right", wBronze, [1.3, -2.3, -2.3], [1.3, -0.2, 1.7], 0.15)
+        wBox("tie", wBronze, [0, -0.32, 1.75], [1.9, 0.14, 0.14], 0.04)
+        wBox("ledger", wBronze, [0, -0.32, -2], [1.9, 0.14, 0.14], 0.04)
+        wBox("tie-socket", wDark, [0, -0.32, 1.9], [1.5, 0.05, 0.02], 0.01)
+        {
+          type: "Sphere"
+          name: "bolts"
+          material: wBronze
+          position [0, -0.7, -2.2]
+          scale [0.07, 0.07, 0.07]
+          domain [repeat(spacing: [0.8, 1.4, 10], start: [-2, -1, 0], stop: [2, 0, 0], origin: [0, -0.7, 0])]
+          group: 2
+        }
+      ]
+    }
+  }
+
+  // The pack's cradle in the roost: a round foot, a post standing behind where the pack rests, an arm from its head
+  // forward to the pack's yoke, and a rest across under the pack with a cup under each rocket bell. Plain made bronze,
+  // so what it holds is the thing to look at. 1.6 m tall. Its origin is the floor at the foot's middle.
+  prototype "works-cradle" {
+    document {
+      name: "works-cradle"
+      schema: "puck.creation.v2"
+      palette: worksPalette
+      shapes [
+        wCylinder("foot", wBronze, [0, 0.06, -0.05], 0.36, 0.06, [0, 0, 0, 1], 0.025)
+        wCylinder("foot-step", wBronze, [0, 0.16, -0.05], 0.2, 0.04, [0, 0, 0, 1], 0.015)
+        wCylinder("post", wBronze, [0, 0.84, -0.08], 0.06, 0.66, [0, 0, 0, 1], 0.015)
+        wSphere("finial", wBronze, [0, 1.53, -0.08], 0.075)
+        wBar("arm", wBronze, [0, packYoke[1], -0.08], [0, packYoke[1], packYoke[2] - 0.02], 0.028, 0.01)
+        wBar("rest-arm", wBronze, [0, packFoot - 0.04, -0.08], [0, packFoot - 0.04, packBells.z], 0.035, 0.012)
+        wBar("rest", wBronze, [-0.22, packFoot - 0.04, packBells.z], [0.22, packFoot - 0.04, packBells.z], 0.03, 0.012)
+        wCylinder("cup-left", wBronze, [0 - packBells.x, packFoot, packBells.z], 0.07, 0.012, [0, 0, 0, 1], 0.008)
+        wCylinder("cup-right", wBronze, [packBells.x, packFoot, packBells.z], 0.07, 0.012, [0, 0, 0, 1], 0.008)
+      ]
+    }
+  }
+
+  // The jet pack resting on the cradle: the pilot's own back item, hung from its harness yoke, its outer face toward the
+  // viewer as her back would show it and its thrusters lit low. A prototype of its own so the world can take it away
+  // once it is earned. Its origin is the cradle's, the floor at the foot's middle, so the two stand at one position.
+  prototype "works-pack" {
+    document {
+      name: "works-pack"
+      schema: "puck.creation.v2"
+      colors: suitColours(undermoonColourway)
+      palette: packPalette
+      shape Box "pack-yoke" {
+        position: packYoke
+        scale [0.1, 0.03, 0.02]
+        rounding: 0.01
+        material: matCharcoal
+      }
+      packShapes(mount: "pack-yoke")
+      // The pods open and bank on the suit's `wings` and `bank` drivers. Resting on the cradle the pack stands still, so
+      // both read its speed, which holds them shut.
+      drivers [
+        { name: "wings", cadence: 1, signal: "speed", when ["always"] }
+        { name: "bank", cadence: 1, signal: "speed", when ["always"] }
+      ]
+    }
+    // The pack is the roost's one warm light: a glow from under its thrusters on the stone about it, until it is taken.
+    lights [
+      point(name: "glow", position: [0, packFoot - 0.1, 0.5], color: "#FFB060", power: 150)
+    ]
+  }
+}

@@ -296,6 +296,7 @@ public sealed record WorldStateRow(
         RuleOwned: ruleOwned
     ) {
         this.Generated = row.Generated;
+        Paced = row.Paced;
         ReservedCapacity = row.ReservedCapacity;
         CellSlots = row.CellSlots;
     }

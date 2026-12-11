@@ -10,20 +10,40 @@ state. Any overshoot from manual stepping remains part of that accounting.
 ## Clock edges and the CPU
 
 The reference scheduler advances one master tick at a time
-(`HgdMachine.StepMasterTick`). `RunCycles` skips, as one run, the ticks that
-end no dot and carry no M2 edge or read point (`HgdClock.SkipQuietTicks`):
-such a tick changes only the clock's counters, so the skip leaves the state
-stepping each tick would. Each CPU cycle
+(`HgdMachine.StepMasterTick`). `RunCycles` leaves every component where that
+reference would, but does far less work per cycle. It steps tick by tick only
+up to the next falling edge and after the last whole CPU cycle of the budget,
+skipping as one run the ticks that end no dot and carry no M2 edge or read point
+(`HgdClock.SkipQuietTicks`). Between those it runs whole CPU cycles and lets the
+PPU fall behind the CPU, catching it up (`HgdPpu.CatchUp`) only before something
+that can observe or change it:
+
+- a PPU register access, or a board access that reaches what the PPU drives
+  (`HgdBoard.PpuReadFloor` and `PpuWriteFloor`), caught up through the
+  transaction's own tick (`HgdSystemBus.Now`);
+- the dots that set and clear the vertical-blank flag, the only dots that move
+  the NMI output without a register access;
+- the board's IRQ line, which stays steady for `HgdBoard.IrqSteadyCycles`
+  falling edges unless a CPU write reaches the board;
+- the end of the budget.
+
+A caught-up PPU steps a line's tiles, sprite slots and prefetched tiles eight
+dots at a time and skips the idle lines after the picture as runs. A board
+receives M2's edges as closed forms of their counts and order
+(`HgdBoard.CatchUpM2`) when it observes an address or a write, rather than one
+call per edge, and the APU only counts the cycles on which no audible timer
+expires and the frame counter does not step, applying them when the next one
+does (`HgdApu.StepCpuCycle`). Each CPU cycle
 has equal internal φ1 and φ2 halves. The cartridge's M2 signal differs: on
 RP2A03G it rises 4½ master ticks into the cycle and falls at tick twelve,
 remaining high for 15/24 of the cycle, as described by
 [NESdev's CPU pinout](https://www.nesdev.org/wiki/CPU_pinout).
-The rising edge notifies the cartridge. The cycle's transaction (the CPU's or
+The rising edge reaches the cartridge. The cycle's transaction (the CPU's or
 the DMA unit's) runs at the read point, eight master ticks in, the middle of
 M2's high phase: a read takes its data there, after the dot that ends on that
 tick, and a write waits on the bus until M2 falls. The falling edge lands that
 write, samples the CPU's IRQ and NMI inputs (on DMA cycles too), clocks the
-APU, and then notifies the cartridge. Edge timestamps count integer half master
+APU, and then reaches the cartridge. Edge timestamps count integer half master
 ticks, so no rounding is needed. The PPU takes four master ticks per dot, so
 three dots pass in every CPU cycle. The NMI line follows the PPU after every
 dot and after the cycle's write, so a $2000 write that enables NMI during
@@ -119,7 +139,7 @@ The legacy zero PRG-RAM-size convention produces a diagnostic explaining its
 
 A board sees the PPU's whole window below $3F00 with the console's nametable
 RAM, and routes nametable accesses to a page of it or to its own memory. A board
-that times on bus edges (`IHgdMapper.TimesOnEdges`: MMC1 and MMC3) also observes
+that times on bus edges (`HgdBoard.TimesOnEdges`: MMC1 and MMC3) also observes
 every PPU address and M2 edge and drives an IRQ line, and the machine calls
 those members for no other board. A board exposes the battery-backed RAM a save
 file keeps and maps its ROM banks into windows (four 8 KiB PRG, eight 1 KiB

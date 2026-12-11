@@ -291,10 +291,12 @@ Puck.World extends the rule compiler the way any host does (see
   `recently`, and `timerElapsed` belong to body programs; a rule that uses one
   is refused with `RuleRefusal.PredicateKindInadmissible`. `pose` and
   `poseCell` teleport: the client snaps the body and its contact state is
-  dropped. A `poseCell` teleport stands the body at `rollDegrees` and
+  dropped. A `poseCell` teleport stands the body at `rollDegrees`,
   `pitchDegrees` (a creation authored on its edge, a playing card, lies flat at
-  90 or -90); a body keeps a pitch only under a motion program that runs
-  `ResolveDriveFrame`, within its kit's `turn.maxPitch`. `poseCell(…, glide: true)` instead moves the body as continuous
+  90 or -90) and optional `yawDegrees` (relative to the pose's `frame` or the
+  anchored topology's yaw; omitted keeps the body's own yaw); a body keeps a
+  pitch only under a motion program that runs `ResolveDriveFrame`, within its
+  kit's `turn.maxPitch`, or as a rigid body. `poseCell(…, glide: true)` instead moves the body as continuous
   motion, keeping its attitude, velocity and contact state, so a client
   interpolates it; a rule that steps a body along a topology every tick (the
   debug world's lift car) glides it.
@@ -668,8 +670,10 @@ absent. `world.match` walks the caller's disclosed rows and dependencies through
 the same pattern evaluator; its answer cannot reveal omitted membership. The evaluation
 diagnostics (`world.rule.trace`, `world.rule.failures`, `world.search`,
 `world.decisions`, `world.responses`, `world.rules`, `world.verdicts`) print values
-the rules computed, so they answer the console alone. The local HUD is not filtered:
-it draws the one shared screen, and the world's author chooses what it shows. The
+the rules computed, so they answer the console alone. The local HUD is not filtered
+yet: it draws the operator's view of the local screen. The owner ruled that a local
+screen draws as its seats see the world, with the operator keeping the full view
+([decision](../../decisions/state-and-language.md#a-recipient-is-anyone-the-authority-is-not)). The
 [World guide](../../../src/Puck.World/README.md) covers running a world and
 scripting it through stdin.
 

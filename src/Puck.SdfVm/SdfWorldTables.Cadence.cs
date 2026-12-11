@@ -80,7 +80,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeGloss, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         SdfWorldPackage.StyleMode, SdfWorldPackage.DisplayPixels, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ScreenStandby, SdfWorldPackage.AmbientObscurance,
-        SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
+        SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.DirectionalLightMask, SdfWorldPackage.RangedLightMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
         SdfWorldPackage.IndirectSourceGains, SdfWorldPackage.IndirectApply, SdfWorldPackage.IndirectContact,
         SdfWorldPackage.ViewsRate, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
         SdfWorldPackage.GridWorldPitch, SdfWorldPackage.GridWorldOrigin, SdfWorldPackage.GridWorldFrame,
@@ -133,7 +133,7 @@ public sealed partial class SdfWorldTables {
 
         public int SelectedLightCount;
         public int SelectedFrameLightCount;
-        public UInt128 OccluderMask;
+        public SdfViewLights Lights;
 
         // The occluders region's revision and the mask the kept records' signature was taken at (OccluderRecordsSignatureOf).
         public long OccluderRevision = -1;
@@ -181,22 +181,24 @@ public sealed partial class SdfWorldTables {
 
         return (glass ? inputs.SelectedFrameLightCount : inputs.SelectedLightCount);
     }
-    /// <summary>Returns the mask of the analytic occluders a view shades (<see cref="SdfLightSelection.SelectOccluders"/>),
-    /// computed with its selected lights once a frame for each view and shared by every pass block and signature that reads
-    /// it; the mask sits in the lighting signature's members, and the records it keeps in the view's lighting
-    /// inputs.</summary>
+    /// <summary>Returns what a view shades of the lights and occluders tables (<see cref="SdfLightSelection.SelectView"/>),
+    /// selected once a frame for each view and exposure and shared by every pass block, signature and walk price that reads
+    /// it (<see cref="SelectedLightCountOf"/>): the masks sit in the lighting signature's members, and the occluder records
+    /// they keep in the view's lighting inputs.</summary>
     /// <param name="frame">The frame the tables hold.</param>
     /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>, clamped to the frame's views.</param>
-    /// <returns>The view's occluder mask; every occluder of a frame with no view.</returns>
+    /// <returns>The view's selection; every light and occluder of a frame with no view.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public UInt128 OccluderMaskOf(SdfFrame frame, int view) {
+    public SdfViewLights ViewLightsOf(SdfFrame frame, int view) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
-        return ((frame.Views.Count == 0) ? Every(count: frame.Occluders.Count) : MasksOf(frame: frame, view: view).OccluderMask);
+        return ((frame.Views.Count == 0) ? SdfViewLights.Every(lights: m_shadedLights, occluderCount: frame.Occluders.Count) : MasksOf(frame: frame, view: view).Lights);
     }
 
-    // A view's selected lights and occluder mask, selected together once for each frame, epoch and exposure: the exposure
-    // is the one the view's pass block carries (SdfFrameBlock.Write), which the selection holds point lights to.
+    // A view's selected lights and occluders, selected together once for each frame, epoch and exposure: the exposure is the
+    // one the view's pass block carries (SdfFrameBlock.Write), which the selection holds point lights to. It reads
+    // m_shadedLights, the table the kernels read, which Pack writes (PackFaceLights) after moving the epoch at its start, so a
+    // selection kept for the current epoch addresses the records the frame uploads.
     private ViewInputs MasksOf(SdfFrame frame, int view) {
         var index = frame.ViewIndex(view: view);
         var inputs = ViewInputsOf(index: index);
@@ -208,7 +210,8 @@ public sealed partial class SdfWorldTables {
             var snapshot = frame.Views[index];
             var camera = snapshot.Camera;
             var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
-            var count = SdfLightSelection.Select(camera: in camera, destination: ref inputs.SelectedLights, exposure: exposure, far: far, lights: m_shadedLights);
+            inputs.Lights = SdfLightSelection.SelectView(camera: in camera, count: out var count, exposure: exposure, far: far, lights: m_shadedLights, occluders: frame.Occluders, selected: ref inputs.SelectedLights);
+
             var frameCount = 0;
 
             while ((frameCount < count) && (inputs.SelectedLights[frameCount] < m_faceLightBase)) {
@@ -217,9 +220,6 @@ public sealed partial class SdfWorldTables {
 
             inputs.SelectedLightCount = count;
             inputs.SelectedFrameLightCount = frameCount;
-            inputs.OccluderMask = ((frame.Occluders.Count > 0)
-                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: far, selectedLights: inputs.SelectedLights.AsSpan(length: count, start: 0), lights: m_shadedLights, occluders: frame.Occluders)
-                : UInt128.Zero);
             inputs.MaskFrame = frame;
             inputs.MaskEpoch = m_viewInputsEpoch;
             inputs.MaskExposure = exposure;
@@ -227,8 +227,6 @@ public sealed partial class SdfWorldTables {
 
         return inputs;
     }
-    // The mask of every record of a table holding `count`, which a frame with no view shades.
-    private static UInt128 Every(int count) => ((count <= 0) ? UInt128.Zero : ((count >= BitWords.MaskBits) ? ~UInt128.Zero : ((UInt128.One << count) - UInt128.One)));
     // The records of the occluders a view's mask keeps, which its shading reads: a view stands while every occluder it
     // shades stands, whatever the occluders it does not shade do.
     // The kept records are hashed again only when the occluders region's content revision (which moves when a write changes
@@ -305,9 +303,10 @@ public sealed partial class SdfWorldTables {
         block.Clear();
         // The draw count stands in a signature only as none or some: each row added or removed is judged by every scope
         // (NoteStagedRow, NoteUnnamedRow), so a list that grows where a pass draws nothing leaves the pass standing.
-        var occluderMask = OccluderMaskOf(frame: frame, view: clamped);
+        var selection = ViewLightsOf(frame: frame, view: clamped);
+        var occluderMask = selection.Occluders;
 
-        SdfFrameBlock.Write(block: block, frame: frame, height: 0u, occluderMask: occluderMask, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u) }), view: clamped, width: 0u);
+        SdfFrameBlock.Write(block: block, frame: frame, height: 0u, selection: selection, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u), MeshEntries = Math.Min(val1: values.MeshEntries, val2: 1u) }), view: clamped, width: 0u);
         SdfFrameBlock.WriteMeshShadows(block: block, cascades: in cascades);
         NoteBlockMoves(block: block, inputs: inputs);
         inputs.Whole = ProbeHash.Compute(values: block);
@@ -522,11 +521,11 @@ public sealed partial class SdfWorldTables {
         foreach (var member in members) { hash.Add(values: block.Slice(length: member.Length, start: member.Offset)); }
     }
 
-    // The sky environment projection a view of this frame samples, as a signature term: a projection the frame owes moves
-    // it in the frame that records the projection, which the views of that frame record after (EnvironmentPublication),
-    // and the publication that follows leaves it where it was. A change below the map's refresh threshold owes no
-    // projection and moves nothing.
-    private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0)));
+    // The sky environment publication a view of this frame samples, as a signature term: a publication the frame owes moves
+    // it in the frame that records the publication, which the views of that frame record after (EnvironmentPublication),
+    // and the submission that follows leaves it where it was. A candidate, and a change its decision finds below the
+    // map's refresh threshold, publish nothing and move nothing.
+    private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (SkyEnvironmentPublishes ? 1 : 0)));
 
     /// <summary>Returns the 64-bit signature of what one view renders from in the frame the tables hold: the
     /// tables' signature (<see cref="UpdateTablesSignature"/>) folded with the view's pass block

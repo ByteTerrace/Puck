@@ -1,0 +1,159 @@
+// A room of game stations over any list of games: a module library over the station shell (game-station.puck) that a
+// game joins by its station module handing over one record (chess's `chessStationGame`, Klondike's
+// `klondikeStationGame` and the rest), so a world stands stations by listing the games their catalog holds, and a new
+// game is its own module and its record, with nothing here or in any world's set to change.
+//
+// A game's record is `gameStationGameOf({ ... })`, which fills each part it leaves out with one that adds nothing:
+//
+//   id, title, description, emblem   the chooser's: the game's id in the catalog and the console, its title and the
+//                                    description each seated player reads (a line feed where its two lines break), and
+//                                    the prototype of the hologram that stands for it
+//   bodies(station)                  the bodies it stands at station `station` while it is shown (its holodeck's tokens),
+//                                    which size a world's population: a station shows one game at a time, so it needs
+//                                    room for its largest game's
+//   bodyCount                        overrides the count when a rule variant changes the number of tokens
+//   limit                            null, or the most stations that stand its bodies at once (a game with very many,
+//                                    Spider's 104 cards), whose bodies are reserved beside the rest for that many
+//   kits                             the shared parts it stands on (card-station.puck's `cardStationKit`), each expanded
+//                                    once a world however many of its games list it
+//   paints(station, index)           its paints on the board panels of the stations' table (squares, score lines),
+//                                    asked once with `gameStationTemplate` and `gameStationInstance`, so they read the
+//                                    rows of whichever station wears the table
+//   world(stations, row, game, options)  what the world holds for it: its placements and prototypes, written once against
+//                                    `gameStationTemplate` and `gameStationInstance` for every station to stand
+//                                    (game-station.puck), and its state and searches over `stations`
+//   rules(stations, row, game, options)  its rules that run before the stations' own (its rules of play)
+//   play(stations, row, game, options)   its rules that run after the stations' own, which read the chairs' presses
+//   commands(stations)               its console commands over every station
+//
+// `row` is the game's place in the catalog, the value `gameStationGame` holds while a station shows it, `game` its own
+// record (so a world's override of a field reaches its templates), and `options` what the world asks of every game
+// (`{ autoplay }`: each chess station's self-play, chess/station.puck's). A kit is a record
+// `{ id, world(stations, games), rules(stations, games) }`, its rules running before every game's.
+//
+// Every station plays one set of rules: each rule sweeps the stations (`forEach: gameStationOf`, `$member` a station's
+// place in the list) or a family a member a station, so a change at one station wakes and costs that station's bindings
+// alone, a game no station shows costs nothing, and a world of twelve stations costs at most twelve times its costliest
+// game's change.
+//
+//   import "../standard/game-station-set"
+//   import "../standard/games/chess/station"
+//   let catalog = [chessStationGame]
+//   gameStationSetOf(stations: stations, games: catalog)
+import "game-station"
+
+// A game's part that adds nothing: its world part, rules or play when it has none.
+template gameStationNothing(stations, row, game, options) {}
+// A kit's part that adds nothing.
+template gameStationNoKit(stations, games) {}
+// A game that stands no bodies at a station.
+function gameStationNoBodies(station) = []
+// A game that paints nothing on the station's board panels.
+function gameStationNoPaints(station, index) = []
+// A game with no console commands of its own.
+function gameStationNoCommands(stations) = []
+
+// The parts a game's record leaves out: none of them adds anything.
+let gameStationGameParts = {
+  bodies: gameStationNoBodies
+  limit: null
+  kits []
+  paints: gameStationNoPaints
+  world: gameStationNothing
+  rules: gameStationNothing
+  play: gameStationNothing
+  commands: gameStationNoCommands
+}
+// A game's record from the parts it names.
+function gameStationGameOf(game) = gameStationGameParts with game
+
+// The games of `games` whose ids `ids` names, in the list's order; a game's place in the list, its row, is where a
+// world's console and paints find it.
+function gameStationGamesOf(games, ids) = filter(games, game => contains(ids, game.id))
+// The row of the game `id` names in `games`, -1 when the list has none.
+function gameStationGameRow(games, id) = indexOf(games, game => game.id == id)
+// Whether `games` holds the game `id` names.
+function gameStationHas(games, id) = gameStationGameRow(games, id) >= 0
+
+// The kits `games` stand on, each once, in the order the games first list them.
+function gameStationKits(games) = map(
+  groupBy(flatMap(games, game => game.kits), kit => kit.id),
+  group => group.items[0]
+)
+
+// The station a game's bodies are counted at: every station stands the same games, so one station's count serves.
+let gameStationCountedAt = { id: "station", at [0, 0, 0] }
+// A variant can name its population directly when bodies depend on the record's authored rules.
+function gameStationBodyCount(game) = game.bodyCount ?? length(game.bodies(gameStationCountedAt))
+// The most bodies a station stands for any one of `games` with no limit: a station shows one game at a time.
+function gameStationBaseBodies(games) = maximum(
+  concat([0], map(filter(games, game => game.limit == null), game => gameStationBodyCount(game)))
+)
+// The bodies `count` stations of `games` may stand at once: a station's largest game's at every station, and for a game
+// with a limit what its bodies pass that by, at as many stations as it may stand at once.
+function gameStationBodiesOf(count, games) = (count * gameStationBaseBodies(games)) + sum(
+  concat(
+    [0],
+    map(
+      filter(games, game => game.limit != null),
+      game => maximum(0, gameStationBodyCount(game) - gameStationBaseBodies(games)) * minimum(count, game.limit)
+    )
+  )
+)
+
+// The console's commands over every station: `station.game` and `station.games`, and each game's own.
+function gameStationCommandsOf(stations, games) = concat(
+  gameStationCommands(stations, games),
+  flatMap(games, game => game.commands(stations))
+)
+
+// The world's part of every station it stands, in one call at the world's top level: the commands, each kit's and each
+// game's world part, the stations' table (its placements and its prototype carrying every game's paints on its board
+// panels, each one definition every station stands, game-station.puck) and their state, then the rules in the order a
+// tick runs them: the kits', every game's rules of play, the stations' own (the chairs, the presses and the chooser),
+// and every game's play at the glass. Each station boots choosing a game, on the game `start` names (a row), or on its
+// own of `starts` (one row a station). Every part of a game sees the stations named after their places in the list
+// (`gameStationsNamed`), as their placements are. A world sizes its population for
+// `gameStationBodiesOf(length(stations), games)`.
+template gameStationSetOf(stations, games, start = -1, starts = null, options = {}) {
+  let kits = gameStationKits(games)
+  let named = gameStationsNamed(stations)
+  commands: gameStationCommandsOf(named, games)
+
+  for kit in kits {
+    kit.world(stations: named, games: games)
+  }
+  for (game, row) in games {
+    game.world(stations: named, row: row, game: game, options: options)
+  }
+
+  placements {
+    gameStationPlacements(stations: named, catalog: games)
+  }
+  prototypes {
+    gameStationPrototype(
+      catalog: games,
+      boardPanels: gameStationBoardPanels(
+        gameStationBands,
+        flatMap(games, game => game.paints(gameStationTemplate, gameStationInstance))
+      )
+    )
+    gameStationPrototypes()
+  }
+  state {
+    world {
+      gameStationState(stations: named, catalog: games, start: start, starts: starts)
+    }
+  }
+
+  for kit in kits {
+    kit.rules(stations: named, games: games)
+  }
+  for (game, row) in games {
+    game.rules(stations: named, row: row, game: game, options: options)
+  }
+  gameStationRules(stations: named, catalog: games)
+  for (game, row) in games {
+    game.play(stations: named, row: row, game: game, options: options)
+  }
+}

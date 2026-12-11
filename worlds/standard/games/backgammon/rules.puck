@@ -1,0 +1,758 @@
+// Backgammon, as rules: two sides of fifteen checkers race in opposite directions round 24 points and bear them off;
+// the dice say how far a checker moves, a checker landing alone on a point the other side holds sends it to the bar, and
+// a side with a checker on the bar enters it into the other side's home board before anything else. A side must use as
+// many of its dice as it can, and the higher die when it can use only one. The doubling cube raises the stake: before
+// rolling, a side that may double offers to, and the other side takes (the stake doubles and the cube is theirs to offer
+// next) or drops (losing the stake as it stood). The first side to bear off all fifteen wins the stake, twice it (a
+// gammon) when the other side has borne off none, and three times (a backgammon) when the other side also has a checker
+// on the bar or in the winner's home board. A module library needing nothing else: a world plays it as cells alone, or
+// on a game station's glass (station.puck).
+//
+//   import "../standard/games/backgammon/rules"
+//   state { world { backgammonState(count: n) } }
+//   backgammonGame(count: n)
+//   backgammonComputer()                      // the computer at the sides it plays; optional
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: backgammonGameOf`, `$member` a
+// table) or every table's points, each table's board its member of the `backgammonPointOf` family, so a move at one table
+// wakes and costs that table alone. Each table rolls its own dice, a draw site of its own (`backgammonRoll<t>`), so a
+// table's rolls never depend on another's.
+//
+// Side 1 (White) and side 2 (Black) move in opposite directions. The points are numbered 0 to 23 along White's way home:
+// White's checker on point i is i + 1 points from bearing off, and Black's is 24 - i; a side's own numbering of a point
+// (its distance, 1 to 24, 25 the bar) is how far its checker there has to go. A table's board holds each point's checkers
+// as a signed count, White's positive and Black's negative, and its bar and borne-off checkers as counts of each side's.
+// White's home board is points 0 to 5 and Black's 18 to 23.
+//
+// A table is played through its mailbox: a request names the side (`mark`) and its `action` and bumps `request`; the
+// door answers `applied`, `result` (1 done, -1 refused) and, for a refusal, `refusal`. The actions: roll the dice
+// (`roll`), move a checker (`step`) from point `from` (24 its bar) by die `die`, offer to double (`double`), and take or
+// drop a double offered (`take`, `drop`). A step moves one checker by one die; a turn's steps follow one another until
+// its dice are used or none can be, when the turn passes by itself. Bumping `ask` starts a new game, which opens with
+// each side rolling one die: the higher moves first with the two. `backgammonWinner` is 0 while the game goes on and the
+// side that won once it is over; `backgammonPoints` is what the game was worth, and each table keeps each side's score.
+// The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
+
+// The game's names, as the board door and a station name it.
+let backgammonNames = { rows: "backgammon", rules: "backgammon" }
+
+// The point codes a request names besides a point: a side's bar, and borne off.
+let backgammonBar = 24
+let backgammonOff = 25
+// White's checkers at the start by point (Black's mirror them): two on point 23, five on 12, three on 7 and five on 5.
+let backgammonStart = [-2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2]
+let backgammonActions = { roll: 1, step: 2, double: 3, take: 4, drop: 5 }
+// Where each checker stands, for a presentation that shows them one by one: a checker's spot is its place times 16 plus
+// its slot in the stack there, its place a point (0 to 23), White's bar (24) or borne-off tray (25), or Black's (26, 27).
+// Checkers 0 to 14 are White's and 15 to 29 Black's; at the start each side's fill its points in turn from slot 0.
+function backgammonStack(place, n) = map(range(0, n), slot => place * 16 + slot)
+let backgammonStartSpots = concat(
+  concat(concat(backgammonStack(23, 2), backgammonStack(12, 5)), concat(backgammonStack(7, 3), backgammonStack(5, 5))),
+  concat(concat(backgammonStack(0, 2), backgammonStack(11, 5)), concat(backgammonStack(16, 3), backgammonStack(18, 5)))
+)
+// Why the door refused the last request: the game is not in play or it is not the side's move (or it must roll, or
+// answer a double, first), the die is not one the side has left, the point holds no checker of the side's or the side
+// must enter from its bar first, the point landed on is held by two or more of the other side's, the checker may not
+// bear off (not all fifteen are home, or a higher die than it needs while a checker stands further back), the step would
+// forfeit the other die when both can be used, the step uses the lower die when only one can be used and the higher can,
+// or the cube may not be turned now.
+let backgammonRefusals = { none: 0, turn: 1, die: 2, own: 3, blocked: 4, bearing: 5, both: 6, higher: 7, cube: 8 }
+
+// Each table's request, game, survey and computer, one row a field keyed by table, with the value a table starts at: a
+// table asks for its first game from the start, which it opens once it plays. The survey (`S…`) reads the board for the
+// side to move whenever it changes: its checkers on the bar (`SBar`), its checkers still outside its home board (`SOut`,
+// the bar's included), its farthest point's distance and the next farthest (`SHigh`, `SSecond`), the points a checker
+// could move from by each die (`SN1`, `SN2`), whether each die can be
+// played (`SP1`, `SP2`), whether some step leaves both dice playable (`SBoth`), both sides' pip counts, and whether the
+// sides' checkers still have to pass one another (`SContact`).
+let backgammonFields = [
+  { name: "Mark", value: 0 }
+  { name: "Action", value: 0 }
+  { name: "From", value: -1 }
+  { name: "Die", value: 0 }
+  { name: "Refusal", value: 0 }
+  { name: "Ask", value: 1 }
+  { name: "Answered", value: 0 }
+  { name: "Clearing", value: 0 }
+  { name: "Turn", value: 0 }
+  { name: "Rolled", value: 0 }
+  { name: "Rolling", value: 0 }
+  { name: "Opening", value: 0 }
+  { name: "Die1", value: 0 }
+  { name: "Die2", value: 0 }
+  { name: "Left1", value: 0 }
+  { name: "Left2", value: 0 }
+  { name: "Bar1", value: 0 }
+  { name: "Bar2", value: 0 }
+  { name: "Off1", value: 0 }
+  { name: "Off2", value: 0 }
+  { name: "Cube", value: 1 }
+  { name: "Owner", value: 0 }
+  { name: "Offer", value: 0 }
+  { name: "Winner", value: 0 }
+  { name: "Points", value: 0 }
+  { name: "Score1", value: 0 }
+  { name: "Score2", value: 0 }
+  { name: "Games", value: 0 }
+  { name: "Steps", value: 0 }
+  { name: "Trail", value: 0 }
+  { name: "LastFrom", value: -1 }
+  { name: "LastTo", value: -1 }
+  { name: "LastHit", value: 0 }
+  { name: "Carried", value: 0 }
+  { name: "Version", value: 0 }
+  { name: "Surveyed", value: -1 }
+  { name: "SBar", value: 0 }
+  { name: "SOut", value: 0 }
+  { name: "SHigh", value: 0 }
+  { name: "SSecond", value: 0 }
+  { name: "SN1", value: 0 }
+  { name: "SN2", value: 0 }
+  { name: "SP1", value: 0 }
+  { name: "SP2", value: 0 }
+  { name: "SBoth", value: 0 }
+  { name: "SPips1", value: 167 }
+  { name: "SPips2", value: 167 }
+  { name: "SContact", value: 1 }
+  { name: "Threatened", value: -1 }
+  { name: "PaceFrom", value: 0 }
+  { name: "Phase", value: -1 }
+  { name: "Best", value: 0 }
+  { name: "ChoiceFrom", value: -1 }
+  { name: "ChoiceDie", value: 0 }
+]
+
+// Backgammon's state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
+// unless `playing` is 0; each table's board door, its state as one row a field, its score and its board; each table's
+// dice, a draw site of its own; the computer's sides at each table (`computers`, 1 White, 2 Black, 3 both) and the ticks
+// it waits before it rolls and between its steps (`pace`, `stepPace`); the threats the computer weighs; and the lookups
+// every table shares.
+template backgammonState(count, computers = 0, pace = 30, stepPace = 10, playing = 1) {
+  table backgammonGameOf[count] as g capacity(1) {
+    at = g
+  }
+  table backgammonTable capacity(count) = map(range(0, count), t => playing)
+  table backgammonComputers capacity(count) = map(range(0, count), t => computers)
+  table backgammonPace capacity(count) = map(range(0, count), t => pace)
+  table backgammonStepPace capacity(count) = map(range(0, count), t => stepPace)
+  boardDoorState(game: backgammonNames, count: count)
+  for field in backgammonFields {
+    table $"backgammon{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  // Every table's points, White's checkers positive and Black's negative, and the distances 0 to 25 the survey, the
+  // computer and the hints sweep.
+  table backgammonPointOf[count] capacity(24) bounds(-15..15) = backgammonStart
+  table backgammonSpotOf[count] capacity(30) bounds(0..447) = backgammonStartSpots
+  table backgammonReachOf[count] capacity(26) = range(0, 26)
+  table backgammonThreatOf[count] capacity(26) = map(range(0, 26), d => 0)
+  for t in range(0, count) {
+    slot $"backgammonRoll{t}": Int draw(generator: { source: UniformRange, rangeMin: 0, rangeMax: 35 }, timing: Event)
+  }
+
+  // Each point's, distance's and checker's number by its key, and the start's checkers by point and spot, which every
+  // table shares.
+  table backgammonPointNo capacity(24) = range(0, 24)
+  table backgammonReachNo capacity(26) = range(0, 26)
+  table backgammonCheckerNo capacity(30) = range(0, 30)
+  table backgammonStartOf capacity(24) = backgammonStart
+  table backgammonStartSpotOf capacity(30) = backgammonStartSpots
+}
+
+// A side's sign on the board, its checkers on a point by the point's signed count, and the other side's.
+function backgammonSign(side) = (side == 1) ? 1 : -1
+function backgammonMine(side, v) = (side == 1) ? maximum(v, 0) : maximum(0 - v, 0)
+function backgammonTheirs(side, v) = (side == 1) ? maximum(0 - v, 0) : maximum(v, 0)
+// The point side `side` numbers `d` (1 to 24): d - 1 for White and 24 - d for Black, one line in both; and back, the
+// distance of point `i` for side `side`.
+function backgammonPointAt(side, d) = 25 * side - 26 + (3 - 2 * side) * d
+function backgammonDistance(side, i) = (side == 1) ? (i + 1) : (24 - i)
+// At the table under `$member`: the signed count of the point side `side` numbers `d`, its own checkers there and the
+// other side's, and whether it may land there (on the board, and not held by two or more of the other side's).
+function backgammonAt(side, d) = (backgammonPointOf[$member][25 * side - 26 + (3 - 2 * side) * d] ?? 0)
+function backgammonOwn(side, d) = ((d >= 1 and d <= 24) ? backgammonMine(side, backgammonAt(side, d)) : 0)
+function backgammonFoe(side, d) = ((d >= 1 and d <= 24) ? backgammonTheirs(side, backgammonAt(side, d)) : 0)
+function backgammonOpen(side, d) = (d >= 1 and d <= 24 and backgammonTheirs(side, backgammonAt(side, d)) < 2)
+function backgammonBarOf(side) = (side == 1) ? backgammonBar1[$member] : backgammonBar2[$member]
+function backgammonOffOf(side) = (side == 1) ? backgammonOff1[$member] : backgammonOff2[$member]
+// Whether the table under `$member` is in play.
+function backgammonPlaying() = (backgammonTable[$member] == 1 and
+  backgammonWinner[$member] == 0 and
+  backgammonClearing[$member] == 0)
+// The die the side to move has left: the survey's figures by die (`which` 1 or 2).
+function backgammonLeft(which) = (which == 1) ? backgammonLeft1[$member] : backgammonLeft2[$member]
+function backgammonDieOf(which) = (which == 1) ? backgammonDie1[$member] : backgammonDie2[$member]
+// A step is judged from the survey's figures and the two cells it touches, read once by the rule judging it: `here`, side
+// `side`'s own checkers at the distance `p` it leaves (25 its bar), and `there`, the signed count of the point it lands
+// on by die `x` (0 when it bears off).
+function backgammonHere(side, p) = (p == 25) ? backgammonBarOf(side) : backgammonOwn(side, p)
+function backgammonThere(side, p, x) = (p - x >= 1) ? backgammonAt(side, p - x) : 0
+// Whether the step may be taken, the dice and the use-both rule aside: from its bar while it has a checker there, else
+// from a point it holds, onto a point it may land on, or off the board once every checker is home, by the exact die or a
+// higher one from its farthest point.
+function backgammonLegal(side, p, x, here, there) = (backgammonSBar[$member] > 0) ? (p == 25 and
+  backgammonTheirs(side, there) < 2) : (p >= 1 and
+  p <= 24 and
+  here > 0 and
+  ((p - x >= 1) ? (backgammonTheirs(side, there) < 2) : (backgammonSOut[$member] == 0 and
+    (p - x == 0 or p == backgammonSHigh[$member]))))
+// Whether die `y` can still be played after the step, read from the survey's figures and the points the step changes
+// rather than from the whole board again: the points a checker could move from by `y` (`sources`, the survey's count for
+// `y`) lose the one the step empties and gain the one it first takes, and bearing off opens once the step brings the last
+// checker home.
+function backgammonKeeps(side, p, x, y, here, there, sources) = ((backgammonSBar[$member] - ((p == 25) ? 1 : 0)) > 0) ? backgammonOpen(
+    side,
+    25 - y
+  ) :
+  (((sources -
+    ((p <= 24 and here == 1 and p - y >= 1 and backgammonOpen(side, p - y)) ? 1 : 0) +
+    ((p - x >= 1 and backgammonMine(side, there) == 0 and p - x - y >= 1 and backgammonOpen(side, p - x - y)) ? 1 : 0)) >
+    0) or
+    ((backgammonSOut[$member] - ((p >= 7 and p - x <= 6) ? 1 : 0)) == 0 and
+      ((backgammonOwn(side, y) - ((p == y) ? 1 : 0) + ((p - x == y) ? 1 : 0)) > 0 or
+        (backgammonKeptHigh(p, x, here) >= 1 and backgammonKeptHigh(p, x, here) < y))))
+// The side's farthest checker's distance after the step.
+function backgammonKeptHigh(p, x, here) = (p == 25) ? maximum(backgammonSHigh[$member], p - x) : ((p ==
+  backgammonSHigh[$member] and
+  here == 1) ? maximum(backgammonSSecond[$member], maximum(p - x, 0)) : backgammonSHigh[$member])
+// Why the step is refused at the table under `$member`, or none: the door's, the computer's and a presentation's one
+// judgement, with the survey current.
+function backgammonJudgeWith(side, p, x, here, there) = ((not ((backgammonLeft1[$member] > 0 and
+  x == backgammonDie1[$member]) or
+  (backgammonLeft2[$member] > 0 and x == backgammonDie2[$member]))) ? backgammonRefusals.die : (((backgammonSBar[$member] >
+  0) ? (p != 25) :
+  (p < 1 or p > 24 or here == 0)) ? backgammonRefusals.own :
+  ((p - x >= 1 and backgammonTheirs(side, there) >= 2) ? backgammonRefusals.blocked : ((not backgammonLegal(
+    side,
+    p,
+    x,
+    here,
+    there
+  )) ? backgammonRefusals.bearing : (backgammonFirstOfTwo() ? ((backgammonSBoth[$member] == 1) ? ((not backgammonKeeps(
+    side,
+    p,
+    x,
+    backgammonOther(x),
+    here,
+    there,
+    (x == backgammonDie1[$member]) ? backgammonSN2[$member] : backgammonSN1[$member]
+  )) ? backgammonRefusals.both : backgammonRefusals.none) : ((backgammonHigherPlayable() and
+    x != maximum(backgammonDie1[$member], backgammonDie2[$member])) ? backgammonRefusals.higher :
+    backgammonRefusals.none)) : backgammonRefusals.none)))))
+// The same judgement for a rule that reads the step's two cells only here.
+function backgammonJudge(side, p, x) = backgammonJudgeWith(
+  side,
+  p,
+  x,
+  backgammonHere(side, p),
+  backgammonThere(side, p, x)
+)
+// Whether the side to move is about to take the first step of a roll of two different dice, the one step the use-both
+// and the higher-die rules judge.
+function backgammonFirstOfTwo() = (backgammonDie1[$member] != backgammonDie2[$member] and
+  backgammonLeft1[$member] == 1 and
+  backgammonLeft2[$member] == 1)
+function backgammonOther(x) = (x == backgammonDie1[$member]) ? backgammonDie2[$member] : backgammonDie1[$member]
+function backgammonHigherPlayable() = (backgammonDie1[$member] > backgammonDie2[$member]) ? (backgammonSP1[$member] ==
+  1) : (backgammonSP2[$member] == 1)
+// Whether the side to move can still play one of the dice it has left.
+function backgammonCanPlay() = ((backgammonLeft1[$member] > 0 and backgammonSP1[$member] == 1) or
+  (backgammonLeft2[$member] > 0 and backgammonSP2[$member] == 1))
+
+// The game's rules, once in the world for `count` tables, in the order a tick runs them: a rule reads what the rules
+// before it wrote this tick.
+template backgammonGame(count) {
+  // A new game asked for: the checkers go back to the start in the same tick, the cube to the middle, and each side
+  // rolls a die for who moves first.
+  rule "backgammon-new" {
+    forEach: backgammonGameOf
+    when backgammonTable[$member] == 1 and backgammonAsk[$member] != backgammonAnswered[$member]
+    backgammonAnswered[$member] = backgammonAsk[$member]
+    backgammonClearing[$member] = 1
+  }
+  rule "backgammon-set-points" {
+    forEach: backgammonPointOf
+    when backgammonClearing[$member] == 1 and backgammonPointOf[$member][$each] != backgammonStartOf[$each]
+    backgammonPointOf[$member][$each] = backgammonStartOf[$each]
+  }
+  rule "backgammon-set-spots" {
+    forEach: backgammonSpotOf
+    when backgammonClearing[$member] == 1 and backgammonSpotOf[$member][$each] != backgammonStartSpotOf[$each]
+    backgammonSpotOf[$member][$each] = backgammonStartSpotOf[$each]
+  }
+  rule "backgammon-set" {
+    forEach: backgammonGameOf
+    when backgammonClearing[$member] == 1
+    backgammonClearing[$member] = 0
+    for field in ["Bar1", "Bar2", "Off1", "Off2", "Owner", "Offer", "Winner", "Points", "Steps", "Carried", "LastHit", "Trail",
+      "Turn", "Rolled", "Die1", "Die2", "Left1", "Left2"
+    ] {
+      $"backgammon{field}"[$member] = 0
+    }
+    backgammonPaceFrom[$member] = $tick
+    backgammonCube[$member] = 1
+    backgammonLastFrom[$member] = -1
+    backgammonLastTo[$member] = -1
+    backgammonPhase[$member] = -1
+    backgammonOpening[$member] = 1
+    backgammonRolling[$member] = 1
+    backgammonVersion[$member] += 1
+    backgammonGames[$member] += 1
+  }
+
+  // The dice: each table draws a roll from its own site, one of 36, and reads it the tick after. The opening roll is one
+  // die each, rolled again on a tie, and the side with the higher moves first with both.
+  for t in range(0, count) {
+    rule $"backgammon-roll-{t}" {
+      when backgammonTable[t] == 1 and backgammonRolling[t] == 1
+      generate(row: $"backgammonRoll{t}")
+      backgammonRolling[t] = 2
+    }
+    rule $"backgammon-dice-{t}" {
+      local roll = $"backgammonRoll{t}"
+      local first = floor(roll / 6) + 1
+      local second = (roll % 6) + 1
+      local tie = backgammonOpening[t] == 1 and first == second
+      when backgammonRolling[t] == 2
+      backgammonDie1[t] = first
+      backgammonDie2[t] = second
+      backgammonRolling[t] = tie ? 1 : 0
+      if not tie {
+        backgammonLeft1[t] = (first == second) ? 4 : 1
+        backgammonLeft2[t] = (first == second) ? 0 : 1
+        backgammonRolled[t] = 1
+        backgammonTrail[t] = 0
+        backgammonPaceFrom[t] = $tick
+        backgammonVersion[t] += 1
+      }
+      if backgammonOpening[t] == 1 and not tie {
+        backgammonOpening[t] = 0
+        backgammonTurn[t] = (first > second) ? 1 : 2
+      }
+    }
+  }
+
+  // The survey: the board read for the side to move whenever it changes, the figures the door, the turn's end, the
+  // computer and a presentation's hints read rather than reading the board again.
+  rule "backgammon-survey" {
+    forEach: backgammonGameOf
+    local side = backgammonTurn[$member]
+    local bar = backgammonBarOf(side)
+    local high = maximum(range(1, 25), d =>((backgammonOwn(side, d) > 0) ? d : 0))
+    local first = backgammonDie1[$member]
+    local second = backgammonDie2[$member]
+    local sources1 = sum(
+      range(1, 25),
+      d =>((backgammonOwn(side, d) > 0 and d - first >= 1 and backgammonOpen(side, d - first)) ? 1 : 0)
+    )
+    local sources2 = sum(
+      range(1, 25),
+      d =>((backgammonOwn(side, d) > 0 and d - second >= 1 and backgammonOpen(side, d - second)) ? 1 : 0)
+    )
+    local outside = bar + sum(range(7, 25), d =>backgammonOwn(side, d))
+    local whiteBack = (
+      (backgammonBar1[$member] > 0) ? 24 :
+      maximum(range(0, 24), i =>(((backgammonPointOf[$member][i] ?? 0) > 0) ? i : -1))
+    )
+    local blackBack = (
+      (backgammonBar2[$member] > 0) ? -1 :
+      minimum(range(0, 24), i =>(((backgammonPointOf[$member][i] ?? 0) < 0) ? i : 24))
+    )
+    when (backgammonTable[$member] == 1 and
+      side > 0 and
+      backgammonRolling[$member] == 0 and
+      backgammonSurveyed[$member] != backgammonVersion[$member])
+    backgammonSurveyed[$member] = backgammonVersion[$member]
+    backgammonSBar[$member] = bar
+    backgammonSOut[$member] = outside
+    backgammonSHigh[$member] = (bar > 0) ? 25 : high
+    backgammonSSecond[$member] = maximum(range(1, 25), d =>((backgammonOwn(side, d) > 0 and d < high) ? d : 0))
+    backgammonSN1[$member] = sources1
+    backgammonSN2[$member] = sources2
+    backgammonSP1[$member] = (
+      (
+        (bar > 0) ? backgammonOpen(side, 25 - first) :
+        (sources1 > 0 or (outside == 0 and (backgammonOwn(side, first) > 0 or (high >= 1 and high < first))))
+      ) ? 1 :
+      0
+    )
+    backgammonSP2[$member] = (
+      (
+        (bar > 0) ? backgammonOpen(side, 25 - second) :
+        (sources2 > 0 or (outside == 0 and (backgammonOwn(side, second) > 0 or (high >= 1 and high < second))))
+      ) ? 1 :
+      0
+    )
+    backgammonSBoth[$member] = 0
+    backgammonSPips1[$member] = (
+      (25 * backgammonBar1[$member]) +
+      sum(range(0, 24), i =>((i + 1) * maximum((backgammonPointOf[$member][i] ?? 0), 0)))
+    )
+    backgammonSPips2[$member] = (
+      (25 * backgammonBar2[$member]) +
+      sum(range(0, 24), i =>((24 - i) * maximum(0 - (backgammonPointOf[$member][i] ?? 0), 0)))
+    )
+    backgammonSContact[$member] = (whiteBack > blackBack) ? 1 : 0
+  }
+  // Whether some first step of two different dice leaves the other playable: each distance a checker could move from is
+  // tried with each die, a rule a die, and one that keeps both marks the survey.
+  for which in [1, 2] {
+    rule $"backgammon-survey-both-{which}" {
+      forEach: backgammonReachOf
+      local side = backgammonTurn[$member]
+      local p = backgammonReachNo[$each]
+      local x = (which == 1) ? backgammonDie1[$member] : backgammonDie2[$member]
+      local y = (which == 1) ? backgammonDie2[$member] : backgammonDie1[$member]
+      local here = backgammonHere(side, p)
+      local there = backgammonThere(side, p, x)
+      when (backgammonSurveyed[$member] == backgammonVersion[$member] and
+        backgammonRolled[$member] == 1 and
+        backgammonFirstOfTwo() and
+        backgammonSBoth[$member] == 0 and
+        p >= 1 and
+        backgammonLegal(side, p, x, here, there) and
+        backgammonKeeps(side, p, x, y, here, there, (which == 1) ? backgammonSN2[$member] : backgammonSN1[$member]))
+      backgammonSBoth[$member] = 1
+    }
+  }
+
+  // The door. A roll asks for the dice; a step moves one checker by one die, hitting a lone checker of the other side's
+  // to its bar or bearing off; a double offers the cube, and the other side takes it or drops the game.
+  rule "backgammon-door" {
+    forEach: backgammonGameOf
+    local mark = backgammonMark[$member]
+    local action = backgammonAction[$member]
+    local from = backgammonFrom[$member]
+    local die = backgammonDie[$member]
+    local p = (from == backgammonBar) ? 25 : ((from >= 0 and from < 24) ? backgammonDistance(mark, from) : 0)
+    local landing = p - die
+    local onto = (landing >= 1) ? backgammonPointAt(mark, landing) : backgammonOff
+    local moving = backgammonPlaying() and backgammonOffer[$member] == 0 and mark == backgammonTurn[$member]
+    local surveyed = backgammonSurveyed[$member] == backgammonVersion[$member]
+    local refusal = (
+      (action == backgammonActions.roll) ?
+        (
+          (moving and backgammonRolled[$member] == 0 and backgammonRolling[$member] == 0) ? backgammonRefusals.none :
+          backgammonRefusals.turn
+        ) :
+      (
+        (action == backgammonActions.step) ?
+          ((moving and backgammonRolled[$member] == 1) ? backgammonJudge(mark, p, die) : backgammonRefusals.turn) :
+        (
+          (action == backgammonActions.double) ?
+            (
+              (
+                not (moving and backgammonRolled[$member] == 0 and backgammonRolling[$member] == 0)
+              ) ? backgammonRefusals.turn :
+              (
+                (
+                  backgammonCube[$member] < 64 and (backgammonOwner[$member] == 0 or backgammonOwner[$member] == mark)
+                ) ? backgammonRefusals.none :
+                backgammonRefusals.cube
+              )
+            ) :
+          (
+            (
+              backgammonPlaying() and backgammonOffer[$member] != 0 and mark == 3 - backgammonOffer[$member]
+            ) ? backgammonRefusals.none :
+            backgammonRefusals.turn
+          )
+        )
+      )
+    )
+    local legal = refusal == backgammonRefusals.none
+    local hit = (
+      legal and
+      action == backgammonActions.step and
+      landing >= 1 and
+      backgammonTheirs(mark, (backgammonPointOf[$member][onto] ?? 0)) == 1
+    )
+    when (backgammonTable[$member] == 1 and
+      boardDoorAsked(backgammonNames, $member) and
+      (action != backgammonActions.step or surveyed))
+    if legal and action == backgammonActions.roll {
+      backgammonRolling[$member] = 1
+    }
+    if legal and action == backgammonActions.step {
+      if from == backgammonBar {
+        if mark == 1 {
+          backgammonBar1[$member] -= 1
+        } else {
+          backgammonBar2[$member] -= 1
+        }
+      } else {
+        backgammonPointOf[$member][from] -= backgammonSign(mark)
+      }
+      if landing >= 1 {
+        backgammonPointOf[$member][onto] = (
+          hit ? backgammonSign(mark) : ((backgammonPointOf[$member][onto] ?? 0) + backgammonSign(mark))
+        )
+      } else if mark == 1 {
+        backgammonOff1[$member] += 1
+      } else {
+        backgammonOff2[$member] += 1
+      }
+      if hit {
+        if mark == 1 {
+          backgammonBar2[$member] += 1
+        } else {
+          backgammonBar1[$member] += 1
+        }
+      }
+      if die == backgammonDie1[$member] and backgammonLeft1[$member] > 0 {
+        backgammonLeft1[$member] -= 1
+      } else {
+        backgammonLeft2[$member] -= 1
+      }
+      backgammonTrail[$member] = backgammonTrail[$member] | backgammonBitOf(from) | backgammonBitOf(onto)
+      backgammonLastFrom[$member] = from
+      backgammonLastTo[$member] = onto
+      backgammonLastHit[$member] = hit ? 1 : 0
+      backgammonSteps[$member] += 1
+      backgammonPaceFrom[$member] = $tick
+      backgammonVersion[$member] += 1
+    }
+    if legal and action == backgammonActions.double {
+      backgammonOffer[$member] = mark
+      backgammonPaceFrom[$member] = $tick
+    }
+    if legal and action == backgammonActions.take {
+      backgammonCube[$member] = backgammonCube[$member] * 2
+      backgammonOwner[$member] = mark
+      backgammonOffer[$member] = 0
+      backgammonPaceFrom[$member] = $tick
+    }
+    if legal and action == backgammonActions.drop {
+      backgammonWinner[$member] = 3 - mark
+      backgammonPoints[$member] = backgammonCube[$member]
+      backgammonOffer[$member] = 0
+      if mark == 1 {
+        backgammonScore2[$member] += backgammonCube[$member]
+      } else {
+        backgammonScore1[$member] += backgammonCube[$member]
+      }
+    }
+    boardDoorAnswer(game: backgammonNames, t: $member, result: legal ? 1 : -1)
+    backgammonRefusal[$member] = refusal
+  }
+
+  // Each step carries one checker: the top of the stack it left to the top of the stack it reached, and a checker it hit
+  // from that point to the top of its side's bar.
+  rule "backgammon-carry" {
+    forEach: backgammonSpotOf
+    local checker = backgammonCheckerNo[$each]
+    local side = (checker < 15) ? 1 : 2
+    local mark = backgammonMark[$member]
+    local from = backgammonLastFrom[$member]
+    local onto = backgammonLastTo[$member]
+    local left = (from == backgammonBar) ? ((mark == 1) ? 24 : 26) : from
+    local reached = (onto == backgammonOff) ? ((mark == 1) ? 25 : 27) : onto
+    local leftHolds = (
+      (from == backgammonBar) ? backgammonBarOf(mark) : backgammonMine(mark, (backgammonPointOf[$member][from] ?? 0))
+    )
+    local reachedHolds = (
+      (onto == backgammonOff) ? backgammonOffOf(mark) : backgammonMine(mark, (backgammonPointOf[$member][onto] ?? 0))
+    )
+    local spot = backgammonSpotOf[$member][$each]
+    local moved = side == mark and spot == left * 16 + leftHolds
+    local struck = side == 3 - mark and backgammonLastHit[$member] == 1 and spot == reached * 16
+    when backgammonCarried[$member] != backgammonSteps[$member] and from >= 0 and (moved or struck)
+    backgammonSpotOf[$member][$each] = (
+      moved ? (reached * 16 + reachedHolds - 1) : (((mark == 1) ? 26 : 24) * 16 + backgammonBarOf(3 - mark) - 1)
+    )
+  }
+  rule "backgammon-carried" {
+    forEach: backgammonGameOf
+    when backgammonCarried[$member] != backgammonSteps[$member]
+    backgammonCarried[$member] = backgammonSteps[$member]
+  }
+
+  // A side that bears off its fifteenth checker wins the stake, doubled for a gammon (the other side has borne off none)
+  // and tripled for a backgammon (it also has a checker on its bar or in the winner's home board).
+  rule "backgammon-won" {
+    forEach: backgammonGameOf
+    local winner = (backgammonOff1[$member] == 15) ? 1 : ((backgammonOff2[$member] == 15) ? 2 : 0)
+    local loser = 3 - winner
+    local back = backgammonBarOf(loser) > 0 or sum(range(19, 25), d =>backgammonOwn(loser, d)) > 0
+    local times = (backgammonOffOf(loser) > 0) ? 1 : (back ? 3 : 2)
+    when backgammonPlaying() and winner > 0
+    backgammonWinner[$member] = winner
+    backgammonPoints[$member] = backgammonCube[$member] * times
+    if winner == 1 {
+      backgammonScore1[$member] += backgammonCube[$member] * times
+    } else {
+      backgammonScore2[$member] += backgammonCube[$member] * times
+    }
+  }
+
+  // A turn ends once its dice are used or none it has left can be played; the other side then rolls or doubles.
+  rule "backgammon-pass" {
+    forEach: backgammonGameOf
+    when (backgammonPlaying() and
+      backgammonRolled[$member] == 1 and
+      backgammonSurveyed[$member] == backgammonVersion[$member] and
+      not backgammonCanPlay())
+    backgammonTurn[$member] = 3 - backgammonTurn[$member]
+    backgammonRolled[$member] = 0
+    backgammonLeft1[$member] = 0
+    backgammonLeft2[$member] = 0
+    backgammonPaceFrom[$member] = $tick
+    backgammonPhase[$member] = -1
+    backgammonVersion[$member] += 1
+  }
+}
+
+// A point's bit in a turn's trail (`from` or `onto`: 0 to 23, 24 the bar, 25 off).
+function backgammonBitOf(code) = (code >= 0) ? (1 << code) : 0
+
+// How exposed a lone checker of side `side` would stand at distance `d` at the table under `$member`: the other side's
+// checkers that could hit it, each a direct shot (one to six points behind it, its bar counting as at distance 0) worth
+// three and an indirect one (seven to twelve behind) worth one.
+function backgammonExposure(side, d) = sum(
+  range(1, 13),
+  k => ((k <= 6) ? 3 : 1) * ((d - k >= 1) ? backgammonFoe(side, d - k) : ((d - k == 0) ? backgammonBarOf(3 - side) : 0))
+)
+// What side `side`'s step from distance `p` by die `x` is worth to the computer, from what it changes on the two cells it
+// touches (`here` and `there`, as the judgement reads them): a hit (worth the pips it costs the other side), a point made
+// or a checker borne off, a lone checker left behind or landed where it can be hit (by how exposed it stands), a lone
+// checker brought to safety, and how far back the checker started, so the rearmost goes first on a tie. With no contact
+// left it races: bearing off, then bringing checkers home, then moving the farthest.
+function backgammonWorth(side, p, x, here, there) = (backgammonSContact[$member] == 0) ? (((p - x <= 0) ? 1000 : 0) +
+  ((p > 6 and p - x <= 6) ? 300 : 0) +
+  (p * 4)) : (((p - x >= 1 and backgammonTheirs(side, there) == 1) ? (120 + (8 * (p - x))) : 0) +
+  ((p - x >= 1 and backgammonMine(side, there) == 1) ? ((p - x <= 7) ? 140 : 90) : 0) +
+  ((p - x <= 0) ? 200 : 0) -
+  ((p <= 24 and here == 2) ? (12 * backgammonThreatOf[$member][p]) : 0) -
+  ((p - x >= 1 and backgammonMine(side, there) == 0) ? (12 * backgammonThreatOf[$member][p - x]) : 0) +
+  ((p <= 24 and here == 1 and (p - x <= 0 or backgammonMine(side, there) >= 1)) ? (10 * backgammonThreatOf[$member][p]) :
+    0) +
+  (p * 2))
+// Whether side `side`'s computer would double: in a race once it leads by 8 percent of its own pip count, and with
+// contact once it leads by 20 percent and has no checker on its bar.
+function backgammonWouldDouble(side) = (backgammonSContact[$member] == 0) ? ((backgammonPips(3 - side) -
+  backgammonPips(side)) *
+  100 >=
+  8 * backgammonPips(side)) : ((backgammonPips(3 - side) - backgammonPips(side)) * 100 >= 20 * backgammonPips(side) and
+  backgammonBarOf(side) == 0)
+// Whether side `side`'s computer takes a double: in a race unless the side doubling leads by more than 12 percent of
+// its pip count, and with contact unless it leads by more than 25 percent.
+function backgammonWouldTake(side) = ((backgammonPips(side) - backgammonPips(3 - side)) * 100 <=
+  ((backgammonSContact[$member] == 0) ? 12 : 25) * backgammonPips(3 - side))
+function backgammonPips(side) = (side == 1) ? backgammonSPips1[$member] : backgammonSPips2[$member]
+
+// The computer's play at the sides `backgammonComputers` names (1 White, 2 Black, 3 both), expanded at the world's top
+// level after the game's rules. Before rolling it doubles or rolls; facing a double it takes or drops; and for each step
+// it weighs every checker it could move by each die it has left, one die a tick (`backgammonPhase` 1 and 2), and plays
+// the step worth most through the table's mailbox as a player does, `backgammonStepPace` ticks after the last.
+template backgammonComputer() {
+  // The threats a lone checker of the side to move would face at each distance, read when the board changes.
+  rule "backgammon-computer-threats" {
+    forEach: backgammonReachOf
+    local side = backgammonTurn[$member]
+    local d = backgammonReachNo[$each]
+    local threat = (d >= 1 and d <= 24) ? backgammonExposure(side, d) : 0
+    when (backgammonSurveyed[$member] == backgammonVersion[$member] and
+      backgammonThreatened[$member] != backgammonVersion[$member] and
+      (backgammonComputers[$member] & side) != 0 and
+      backgammonThreatOf[$member][$each] != threat)
+    backgammonThreatOf[$member][$each] = threat
+  }
+  rule "backgammon-computer-threatened" {
+    forEach: backgammonGameOf
+    when (backgammonSurveyed[$member] == backgammonVersion[$member] and
+      backgammonThreatened[$member] != backgammonVersion[$member])
+    backgammonThreatened[$member] = backgammonVersion[$member]
+  }
+
+  for side in [1, 2] {
+    rule $"backgammon-computer-open-{side}" {
+      forEach: backgammonGameOf
+      local double = (
+        backgammonWouldDouble(side) and
+        backgammonCube[$member] < 64 and
+        (backgammonOwner[$member] == 0 or backgammonOwner[$member] == side)
+      )
+      when ((backgammonComputers[$member] & side) != 0 and
+        backgammonPlaying() and
+        backgammonTurn[$member] == side and
+        backgammonRolled[$member] == 0 and
+        backgammonRolling[$member] == 0 and
+        backgammonOffer[$member] == 0 and
+        backgammonSurveyed[$member] == backgammonVersion[$member] and
+        $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
+        boardDoorClear(backgammonNames, $member))
+      backgammonMark[$member] = side
+      backgammonAction[$member] = double ? backgammonActions.double : backgammonActions.roll
+      boardDoorSend(game: backgammonNames, t: $member)
+    }
+    rule $"backgammon-computer-answer-{side}" {
+      forEach: backgammonGameOf
+      when ((backgammonComputers[$member] & side) != 0 and
+        backgammonPlaying() and
+        backgammonOffer[$member] == (3 - side) and
+        $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
+        boardDoorClear(backgammonNames, $member))
+      backgammonMark[$member] = side
+      backgammonAction[$member] = backgammonWouldTake(side) ? backgammonActions.take : backgammonActions.drop
+      boardDoorSend(game: backgammonNames, t: $member)
+    }
+
+    rule $"backgammon-computer-reset-{side}" {
+      forEach: backgammonGameOf
+      when ((backgammonComputers[$member] & side) != 0 and
+        backgammonPlaying() and
+        backgammonTurn[$member] == side and
+        backgammonRolled[$member] == 1 and
+        backgammonPhase[$member] < 0 and
+        backgammonSurveyed[$member] == backgammonVersion[$member] and
+        backgammonThreatened[$member] == backgammonVersion[$member] and
+        backgammonCanPlay() and
+        $tick >= (backgammonPaceFrom[$member] + backgammonStepPace[$member]) and
+        boardDoorClear(backgammonNames, $member))
+      backgammonPhase[$member] = 1
+      backgammonBest[$member] = -100000
+      backgammonChoiceFrom[$member] = -1
+      backgammonChoiceDie[$member] = 0
+    }
+    rule $"backgammon-computer-weigh-{side}" {
+      forEach: backgammonReachOf
+      local p = backgammonReachNo[$each]
+      local which = backgammonPhase[$member]
+      local x = backgammonDieOf(which)
+      local here = backgammonHere(side, p)
+      local there = backgammonThere(side, p, x)
+      local weighed = (
+        p >= 1 and backgammonLeft(which) > 0 and backgammonJudgeWith(side, p, x, here, there) == backgammonRefusals.none
+      )
+      local worth = weighed ? backgammonWorth(side, p, x, here, there) : -100000
+      when ((backgammonComputers[$member] & side) != 0 and
+        backgammonTurn[$member] == side and
+        (backgammonPhase[$member] == 1 or backgammonPhase[$member] == 2) and
+        weighed and
+        worth > backgammonBest[$member])
+      backgammonBest[$member] = worth
+      backgammonChoiceFrom[$member] = (p == 25) ? backgammonBar : backgammonPointAt(side, p)
+      backgammonChoiceDie[$member] = x
+    }
+    rule $"backgammon-computer-turn-{side}" {
+      forEach: backgammonGameOf
+      when ((backgammonComputers[$member] & side) != 0 and
+        backgammonTurn[$member] == side and
+        (backgammonPhase[$member] == 1 or backgammonPhase[$member] == 2))
+      backgammonPhase[$member] += 1
+    }
+    rule $"backgammon-computer-move-{side}" {
+      forEach: backgammonGameOf
+      when ((backgammonComputers[$member] & side) != 0 and
+        backgammonTurn[$member] == side and
+        backgammonPhase[$member] == 3 and
+        boardDoorClear(backgammonNames, $member))
+      backgammonMark[$member] = side
+      backgammonAction[$member] = backgammonActions.step
+      backgammonFrom[$member] = backgammonChoiceFrom[$member]
+      backgammonDie[$member] = backgammonChoiceDie[$member]
+      boardDoorSend(game: backgammonNames, t: $member)
+      backgammonPhase[$member] = -1
+    }
+  }
+}

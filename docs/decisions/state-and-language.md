@@ -109,8 +109,10 @@ can reuse a completed expression across the two sides of one comparison.
 `RuleEvaluator.ReadSources` can reuse a completed source while gathering the
 inputs to one effect. A fresh set of source reads follows every effect, since
 proposals can change arena values before the firing commits.
-A rule `local` is a slot the evaluator fills before the gate, or when the
-firing opens, and lowering always emits it as written. A `let` read more than
+A rule `local` is a slot the evaluator fills when a Level gate first reads it
+(before an Edge gate), or when the firing opens, and lowering always emits it as
+written: `local x = e` read by a gate's later condition costs what `e` written
+there does, since a gate that closes earlier never computes it. A `let` read more than
 once, or inside a fold, keeps its binding too. The rule compiler alone places a
 *bound read* across authored locals, lexical bindings, and direct uses
 (`RuleCompiler.CompilePlaced`), because
@@ -276,7 +278,7 @@ three nested 64-word leases. A single small lease is about twice the cost, and
 leases of thousands of elements cost the same either way, because clearing
 them dominates.
 
-The [engine job-system memo](../plans/open-items.md#engine-job-system) extends
+The [engine job-system plan](../plans/engine-job-system.md#per-job-and-per-partition-scratch) extends
 K2's single-owner scratch contract: fixed partitions independent of worker
 count, declared read epochs, partition-owned scratch and explicit borrowing
 and handoff, stable commit, allocation, key-minting and draw order, and snapshots
@@ -383,9 +385,10 @@ evaluated at compile time. Declare it with `local name = expression` and read it
 by its bare name. The compiler assigns its scratch slot in declaration order.
 
 **Go ships at 19×19.** A 9×9 answer would rest on the 256-cell set the pattern
-algebra lowered to; C2 widened that carrier for reasons of its own. The debug
-world had the [full physical table](../../experimental/debug-world/go.md), with all 361
-stones, and Go does not wait on engine work.
+algebra lowered to; C2 widened that carrier for reasons of its own. The game
+station plays the full board ([the rules](../../worlds/standard/games/go/rules.puck)
+and [the station](../../worlds/standard/games/go/station.puck)), and Go does not
+wait on engine work.
 
 ## The language
 
@@ -566,6 +569,16 @@ host binds only what the outer document explicitly names in its own `exports`
   `export` inside templates removes the intra-document boilerplate without
   weakening the cross-import boundary.
 
+**One export rule for `use` and imports (owner).** The owner's ruling:
+"Enforce for both: one rule for `use` and imports. A module that writes no
+`exports` becomes private. Instances that read unexported names must add them
+to the kit's `exports`, and the refusal names which ones." A `use … as`
+instance's host reads only what the module exports, exactly as a document
+import's host does, and a module without `exports` exposes nothing to either.
+Today the `use` expansion (`WorldDocumentEmitter`) validates a module's exports
+against its declarations and strips them without enforcing them on the host;
+the build is open in [module ownership and contracts](../plans/open-items.md#module-ownership-and-contracts).
+
 Author-facing work belongs to the existing language packages. Their remaining
 cross-host and scenario gaps live in [the state and language plan](../plans/state-and-language.md).
 
@@ -636,8 +649,38 @@ Confidence comes from three instruments:
 - a log of where authors (the games, the debug world, agents authoring from
   prompts) hit walls or reach for clumsy forms.
 
-[The state and language plan](../plans/state-and-language.md)
-holds the open designs chosen under it.
+**The designs the owner chose from the debug world's audit.** An audit of the
+debug world's sources listed the gaps (G1 to G17), and the owner chose the
+recommendation in every case. Each lowers to the existing canonical form and
+is proved by a spelling-equivalence pair
+(`tests/Puck.World.Transpiler.Tests/SpellingEquivalence/`):
+
+- **G1, G2:** `base with { ... }`, shallow, from a library `let`.
+- **G3, G8:** `function name(p) = expression`, inlined into values and gates.
+- **G7:** a total such as a world's body capacity is derived by the engine,
+  and the hand-summed totals go.
+- **G13:** canonical form first: a zero member that means none is omitted.
+- **G14:** constants fold; a template's body splices into a rule body.
+- **G15:** a `let`'s object refuses a quoted enum word (PUCK110).
+- **G16 (the owner's ruling, confirmed):** a creation's mirrored halves are
+  written once, each limb a template over `side`, with nothing new in the
+  language. The owner kept side templates as one general mechanism already in
+  use everywhere, and declined a `mirror` construct over a set of shape rows,
+  which would have emitted the reflected copies at compile time, though three
+  lanes had hand-mirrored three creatures. The Moth's body (`pilotArm` and
+  `pilotLeg` in `worlds/gallery/avatars/moth/body.puck`) and the power suit
+  (`suitArm` and `suitLeg` in
+  `worlds/standard/equipment/power-suit/chassis-shapes.puck`) are written this
+  way, and so is every later creature. The [modeling authoring
+  plan](../plans/modeling-authoring.md#the-decisions) records the decision
+  beside its other designs.
+- **G17:** one lowering for a write whatever names its row, key or value: an
+  interpolated name is a write target wherever a literal is, a local or a
+  `for` variable resolves in every argument of a call form as it does in the
+  sugar, a compile-time string on a right side is text, and the export list
+  takes the backquoted name.
+
+G7 is the one still open, in [the state and language plan](../plans/state-and-language.md#s9--the-authoring-consensus).
 
 ### One arithmetic
 
@@ -1157,8 +1200,13 @@ dropped at any time without moving a hash.
   version moves at its one writer (`WorldPopulation.RebuildPlacementOrdinalTable`).
 - A replaced arena, or a latch whose scheduler caches were forgotten
   (`RuleLatch.SchedulerEpoch`), marks every rule due.
-- A deadline is a gate conjunct whose falsehood alone closes the gate
-  (`RuleDeadline.Find`). The affine proof bounds every varying intermediate's
+- A deadline is every gate comparison of an affine tick expression with a side
+  that reads no tick, wherever it sits in the gate (`RuleDeadline.Find`): a
+  gate is a Boolean function of its comparisons, so while none of them flips
+  and no read moves its answer stands, and the wake is the earliest flip. A
+  pace written `$tick >= since + pace` inside an `or` costs nothing until it
+  comes, where a counter a rule bumps every tick wakes every reader every
+  tick. The affine proof bounds every varying intermediate's
   carrier and keeps an absent input closed until a dependency moves or a
   carrier runs out. An unproven wake gives tick 0, which no skip trusts. An
   affine tick equality can fire for a single tick, so the firing allowance
@@ -1535,6 +1583,1045 @@ if exhausted; it never falls back to a biased result. Scripted range values
 compile to accepted raw preimages, so their authored prefix costs one word
 per value. Corrected outputs and persisted raw cursor values may change; no
 path preserves the previous biased mapping.
+
+## Disclosure
+
+What a recipient may learn of a world, and the structures that hold it. The
+open steps (the acquisition wall, writable scopes, the last duplicate read
+adapters, the red team and the presentation side) are in
+[the disclosure plan](../plans/disclosure.md).
+
+### What is guaranteed, and to whom
+
+**The guarantee.** To a recipient the policy excludes from a cell, the world is
+indistinguishable from the same world without that cell, in everything the
+engine answers at tick granularity: content, structure (slots, offsets, order,
+reservations), counts, identity (ids, keys), and the timing of change, including
+every document version, revision and sequence the recipient is shown, the size
+and number of deliveries it receives per tick, and the lifetime of its streams.
+The three hidden policies set what an admitted reader of a row learns about the
+cells it may not read (`HiddenCells.Omit`, `Count`, `Placeholder`, in
+`StateVisibility`); the guarantee is stated against what the policy permits, so
+under `Count` the count is disclosed by the author's choice, and nothing else
+is.
+
+**Outside the guarantee, best effort.** Wall-clock and machine-resource
+channels: how long a tick, a delivery or a composition takes, garbage
+collection, CPU and memory, and the arena's shared byte ceiling
+(`ArenaCapacity.MaxBytes`), which a growth refusal reads truthfully whether
+hidden rows or public ones filled it, and the in-session history's memory
+ceiling, which evicts early only when the window does not fit it. The engine
+does not promise these carry nothing; it keeps the diagnostics that read them
+for the operator (`host.frames`, `host.memory`, `world.counters`,
+`world.gpu-timing`, `world.collision.probe`, `world.rate`, all
+`CommandAudience.Operator`), since they carry nothing a player needs, and it
+keeps hidden-dependent work proportional to change so the channel stays narrow
+([a delta is a difference of views](#a-delta-is-a-difference-of-views-owned-by-the-stream)).
+
+**Who is trusted.** The engine's own C# is trusted code: the authority's
+program, its sinks and codecs, the composition roots. The structural guards
+make it impossible for trusted code to reach the authority by omission (a verb,
+a module or a sink that never knew it owed a check cannot compile), and they
+make the compliant path the shortest one to write. They do not defend against
+trusted code that deliberately captures a definition in a lambda or reads a
+property by reflection; that is review, and the guards are shaped so such code
+has nowhere ordinary to stand
+([the compiler holds the line](../plans/disclosure.md#6-the-compiler-holds-the-line)).
+Rules are the authority's program: a rule that copies a hidden value into a
+public cell is an authored disclosure, like a screen the author binds to a
+hidden row. Search cannot widen its inputs' audiences; a reveal is an explicit
+rule write.
+
+**A field grid is disclosed whole or not at all.** A recipient's document
+carries a field only when it reads the field's row whole
+(`WorldStateDisclosure.FieldProjection`), its stream hands on that field's
+lattice runs untouched and nothing of any field it does not read whole
+(`WorldFieldStream`), and admitting or dropping a field changes the disclosed
+document, which owes the stream a primer carrying every field it now reads
+(`WorldDeliveryCursor.Completion`). Per-cell field disclosure is not offered:
+the validator refuses a cell policy on a field row or on an ordered zone over
+one. Any later need for it is designed then, with recipient-side images, so
+that what a stream hands on never depends on cells its recipient cannot read.
+
+### One capability: the recipient's view
+
+The invariant: every recipient read derives from its live
+`WorldRecipientView` at the server-minted ceiling; reading never advances a
+`WorldDeliveryCursor`. `WorldStateReadView` remains a console adapter, with its
+definition and value reads delegated to that capability, until
+[the plan's step 6](../plans/disclosure.md#the-build-order) deletes it.
+Session capabilities retain their admission tier and recheck live Observe.
+Host resource/work measurements in `world.budget` remain Host reads; recipient
+budgets count only the disclosed document. Search output audiences must be
+enclosed by every dependency of candidate generation, judging and scoring,
+checked before execution and before landing against live policy.
+`SymmetryOperand.CollectReads` includes both the primary row and the other-node
+cell, so search and transform control checks cover either input. Replica field
+declarations pass through `WorldStateDisclosure.FieldProjection` in `Disclose`,
+which the definition image cache also uses. Presentation observations carry an
+explicit slot/keyed storage domain and authored capacity, independent of which
+cells are disclosed. The compiler wall against new authority-reading callers
+belongs to the plan's D0b1.
+
+Authority diagnostics (`world.budget.rules`, `world.inspect`, `world.cost`,
+`world.contacts`, `world.collision.status`, `world.rigid`, `world.explain`,
+`world.interactions`, `world.fields`, `world.rule.hazards`, `world.patterns`,
+`world.tables`, `world.topology`, `world.flock`, `world.navigation`,
+`world.debug-view report` and `goto`, and diagnostic finding picks) are
+operator reads. Their counts, work and revisions cannot be reconstructed from
+a recipient's view. A `world.debug-view` mode stays bindable for anyone: it
+selects what the local screen draws, and a seat's `colliders` or `contacts`
+selection answers the mode without the report's summary (the debug world's
+`gallery.view` and `range.tiers` commands call it). Standard seat controls do
+not bind the operator inspector or the debug view. The journal and the save
+snapshot are the authority's edit history and its whole document: `world.save`
+is an operator verb (it writes the authority document, withheld cells
+included, to a host path and answers its byte count), and a recipient's
+`world.status` omits `session-drift` and `dirty`, whose journal length moves
+with an operator's hidden-only edit. `WorldGrants.IsOperator` is the live
+operator predicate.
+
+**The design.** `WorldRecipientView` is the one object every per-recipient
+answer is derived from: reads, write admission and refusal, placements and
+their layout, projections, deltas and diagnostics. It lives in
+`Puck.World.Schema` beside `WorldProjection`, is constructed over a definition,
+an arena, a principal and a **ceiling** (the recipient's admission tier and
+whether it observes right now), and is minted for the live world only by the
+server, from an ingress-stamped carrier (a `CommandContext`, a
+`SubmissionEnvelope`, an attached session or addon), never from a bare
+`Principal`. The view is stateless: it reads the live store at every call and
+holds no delivery state (that is the stream's,
+[below](#a-delta-is-a-difference-of-views-owned-by-the-stream)). Step 6 of the
+plan deletes `WorldStateReadView` and `WorldStateDisclosure`, whose members
+become the view's. It offers:
+
+- `Definition`: what the recipient may hold of the document at its ceiling:
+  at `Replica`, the document with every withheld cell removed, storage metadata
+  stripped whether or not anything is withheld now, and every dealt and
+  responsive placement re-read from the disclosed rows
+  ([the physical layout](#the-physical-layout-follows-the-hidden-policy)); at
+  `Presentation`, the hydrated projection and nothing more; at `Frames`, or
+  while the recipient's Observe grant is revoked, `WorldProjection.Undisclosed`.
+  That is what a delivery stream holds; a session's read door refuses before it
+  mints a view whenever its query door would (`WorldServer.ReadView`), so a read
+  never answers a session the query door refuses. The ceiling is the view's; no
+  member takes a tier, so a caller can lower nothing and raise nothing.
+- `ReadsWhole(row)` and `Discloses(row, key)`: the policy questions. A read of
+  a withheld cell and of an absent cell answer identically, as absent.
+- `Observations(presented)`, `Placements`, `FieldRegions` and `Project`, with
+  no `recipient`, `unrestricted` or `tier` argument because the view is the
+  recipient at its ceiling.
+- `Image(row)`: the recipient's complete observable image of one row (its
+  readable cells, and under `Count` the hidden count, under `Placeholder` the
+  backs in order), the unit deltas are computed over.
+- `Admits` and `Refusal`: the write-door decision
+  ([below](#a-writer-that-cannot-read-a-row-whole-cannot-write-it)) and the one
+  refusal text, worded alike for withheld and absent.
+- `Fingerprint`: the batch guards' basis, computed over the view's rows and
+  placements, so a guard can only ever name what its proposer may read.
+
+The operator's view (`Principal.Console`) and the world's own (`Principal.World`)
+are the authority: `Definition` is the live export, `ReadsWhole` is always true.
+A measurement that sizes for every possible recipient asks for the widest view;
+both are minted only through the operator door.
+
+**The rule the view makes structural:** `Principal? recipient`, `unrestricted`
+and `tier` disappear from every composer's and codec's signature, which step 6
+completes. A method that takes a `WorldDefinition` and a `StateArena` is the
+authority's own and composes for nobody; a method that composes for someone
+takes a `WorldRecipientView`, and the only way to name a recipient is to hold
+its view.
+
+**Why:** the reviews' doors had one shape: a path reaches `server.Definition`
+or `server.Arena`, composes something for a recipient, and omits or
+re-implements the policy question. `WorldStateReadView` proved the shape of the
+fix for console verbs (`ConsoleDisclosureLawTests` sweeps every console module
+verb as a non-reader), and the doors it did not cover were the doors that
+leaked. One object that every per-recipient answer derives from is the only
+arrangement where a new door inherits the check instead of owing it. It is
+also the one-implementation ruling applied: the row and cell read predicates,
+the writer-withholding checks, the timeline's predicate and the two batch
+guards were seven readings of one question, which the view answers once; step
+6 removes the last duplicate readers. The ceiling is in the view because the
+session's tier and its live Observe grant are restrictions on the recipient,
+not on the row, and a view that did not carry them would hand a Presentation
+session the definition.
+
+### A recipient is anyone the authority is not
+
+Every principal but `Console` and `World` is a recipient: a local seat, a peer,
+a session, an addon, an agent participant, a federated traveller. A seat's
+console session, its writes and its refusals go through its view exactly as a
+peer's do.
+
+**A local screen draws as its seats (owner).** The owner's ruling: "Draw as its
+seats: with one seat, the screen shows that seat's disclosed view, so hidden
+hands stay hidden on the couch as they do remotely. The operator keeps the full
+view." A player alone at a local game station is then dealt backs for every
+hand but their own, the computers' included, as a player joined from another
+machine is, and the operator's view stays the whole document. The boot client
+draws the operator's view today; drawing a local screen as the recipient its
+seats are is open in
+[the disclosure plan](../plans/disclosure.md#a-local-screen-draws-as-its-seats).
+
+**Why:** a principal that is a recipient for reads and the authority for writes
+is a contradiction a reviewer finds every time. Local trust is not a property
+of the seat principal: the same seat principal arrives over MCP, a schedule row
+or a session, and those are not the room. Which principals are the authority is
+decided by kind here; the plan's
+[decision 3a](../plans/disclosure.md#3a-a-declaration-is-judged-inside-a-scope-its-declarer-reads-whole)
+designs it as a grant the world gives, so a couch player's own world or a
+hosted world's remote owner can be its operator.
+
+### A writer that cannot read a row whole cannot write it
+
+The invariant: a recipient's mutation or guard cannot inspect or change a row
+its declared policy does not disclose whole. `WorldRecipientView.Admits`
+decides before grants and composition at
+`WorldDocument.TryAdmitCompleteMutation`; detached composition rechecks the
+same capability against each preceding batch member. Addon binds and typed
+writes use that same row policy. Whole-document rebuild is authority-only at
+its apply door, as well as an operator-only console verb.
+
+The whole-document write doors are closed the same way. `world.load`,
+`world.reload` and `world.reset` are operator verbs, and
+`WorldDocument.ApplyRebuild` refuses a recipient before inspecting the source.
+Undo is the acting principal's own (`WorldPersistence.ApplyUndo`): it toggles
+only entries that principal authored, and each mutation among them passes
+`WorldDocument.TryAdmitCompleteMutation` again, the door that admitted it, so a
+recipient undoes only a write whose whole footprint it still reads. Undoing a
+source edit keeps the operator and every-section Mutate gate. What a recipient
+is told names no other principal's edit: a conflict names the row its own edit
+wrote, and an empty history and a failed replay read the same whatever else the
+journal holds. One bit remains: a step refused for a conflict or a failed
+replay tells its author that some later edit stands on a row it wrote, a row it
+reads whole.
+
+A sealed bid is a write into a row the writer may not read. An earlier draft
+admitted such writes blind (a pure `Set`, one `accepted` receipt, the
+resolution private). No receipt discipline survives the write's public
+effects: in a row at capacity, a blind `Set` evicts position zero (the arena's
+member eviction) or refuses at capacity, and whether the writer's own readable
+cell survives tells it whether a hidden cell was there; the typed completion
+carries the real decision and version to forwarded links and peers; an atomic
+batch mixing the blind write with a public marker reveals the private failure
+through its rollback; and the addon's bound write resolves an existing key
+before writing (`WorldAddonRuntime`'s cell writes), so an absent key and a
+hidden one answer apart or the bid is silently lost.
+
+**The design.** For a recipient and a row `ReadsWhole` denies it, every
+mutation whose declared write footprint holds the row is refused by policy,
+before anything else is looked at and with one text whatever the key: `'<row>'
+is not disclosed to <principal>`. That covers `UpsertStateCell` (Set and Add),
+`RemoveStateCell`, `UpsertStateRow`, `TransformState` and `Generate` naming the
+row, a write into a row keyed over it as a token domain, a write into the
+domain a row keyed over it reads, an incoming declaration naming it as its
+domain, audience, board source or phase protocol, a transform resolving to it
+by a live key, a zone's domain or a pool field, a placement whose own inputs,
+parent chain or dealt-child ids depend on it, a batch holding any of them or an
+`ExpectedCells` guard that reads it or an `ExpectedSpatialReads` guard while any
+placement a spatial read could observe depends on it, whatever the region (the
+whole batch refuses, as one member's refusal refuses a batch), and an addon's
+bind or write of a cell in it, which answers one verdict, `NotDisclosed`, for a
+hidden key and an absent one. The refusal is the actual outcome, so the typed
+completion (`Refused`, code `world.mutation.undisclosed`, the one text), the
+replay tape's recorded outcome and the echo all say the same thing and nothing
+else, and the recipient is shown its own stream's version
+([below](#a-delta-is-a-difference-of-views-owned-by-the-stream)), never the
+authority's.
+
+**The write door neither depends on observing nor names a row the writer did
+not.** Policy is the writer's declared readership, while a delivery ceiling and
+a live Observe grant restrict what its stream carries; so the door
+(`WorldServer.WriteView`) mints every principal's capability at the policy's own
+tier, and the view's write questions read policy alone (`WritesWhole`, the read
+question without the ceiling). A session admitted at `Frames` writes a public
+row the operator grants it Edit over, and nothing it is refused reads its
+observation. A name no row holds is refused exactly as a withheld row is (the
+key table's rule, below, applied to row names), so a recipient replaces a row it
+reads whole and adds none; and the refusal names only what the submission
+spelled: a placement, machine or kit by its own name, a transform by its first
+subject, a spatial guard as `placements`, never a row the footprint derived. A
+guard over the whole document is refused by its shape, as `state`, since
+whether any declaration withholds from its proposer would otherwise decide it.
+Enforcement: `WorldRecipientMutations.Admits` alone assigns the refusal name,
+and the view's derived-footprint checks (`AdmitsPlacement`, `AdmitsSpatial`,
+`AdmitsInstalled`, `AdmitsTransform`) return no name to assign. Where it stops:
+the footprint relation is declared structure, so a write into a public row is
+still refused while some row keyed over it is withheld, which tells a recipient
+below `Replica` that such a declaration exists, never its name
+([open in the security review](../plans/open-items.md#security-review)).
+`SessionWriteDoorLawTests` and the harness law
+`AWriteIntoAWithheldRowIsEchoedAsAWriteIntoAnAbsentOne` hold it.
+
+The view's `Admits(mutation)` is the one predicate, used by
+`TryAdmitCompleteMutation` ahead of grants, by the compose arms, by
+`WorldServer.WriteStateCell` and the addon runtime's bind, and by the forwarded
+submission door.
+
+One store is neither a row's members nor a declaration: the arena's key table
+(`StateArena.Keys`), which every row shares and which grows whenever any row,
+hidden ones included, mints a name. A door that answers one way for a name the
+table resolves and another for a name it does not is an oracle over every row's
+history. Both arms of the remove door answer the arena's text
+(`StateArena.MissingCellReason`). The rule for a door: a name the table does not
+resolve is answered exactly as a resolved key the row does not hold, so a read
+answers absent, a write refuses as absent, and nothing mints a key on a
+recipient's behalf.
+
+**A replacement admits what it replaces.** An upsert of an existing row and a
+removal both carry the installed row's footprint beside the incoming one's,
+through one admission path: composition keeps what the installed row's state
+decides (a deal template's dealt children, present or absent) and validation
+judges it against the replacement, so a footprint over the incoming
+declaration alone would let that verdict read the hidden deal. A placement
+write admits the installed placement's inputs (its deal and variants rows), its
+parent chain and the template every id on that chain spells
+(`WorldRecipientView.AdmitsPlacement`); a machine write admits the rows every
+memory binding of the incoming and the installed machine reads or writes
+(`WorldRecipientView.AdmitsInstalled`), since a binding copies a cell into
+hardware a screen may show; a kit write admits the rows its actions name, the
+same way.
+
+**Authoring the program is the authority's.** Rules and interactions are the
+world's program: they compile against the whole document, read any row through
+expressions and fire as `Principal.World`, which the grant table admits
+structurally. A recipient who may author one can copy a hidden cell into a
+public row outright, and even a refused authoring was answered by the hidden
+state: the rule compiler refuses a literal key the row neither holds nor
+declares (`StateCellUndeclared`), so a seat's rule reading `vault[x]` asked
+whether the hidden row held `x`; and a rule that ate work allowance made the
+search re-pricing print a minimum that counts a hidden score row's cells. A
+footprint cannot be declared for a program short of compiling it, which is the
+step that leaks. So `WorldRecipientMutations.Admits` refuses every recipient
+mutation of a program section (`WorldSectionFacts.IsProgram`) by its kind,
+before anything compiles, with the one refusal text naming the section; the
+operator and the authority keep it. The same predicate refuses an untrusted
+Mutate grant over a program section, and the seeded seat grants leave program
+sections out. Search jobs have no mutation kind: they change only through a
+whole-document rebuild, an operator verb. A section whose content touches state
+through rows it names (machine bindings, a kit's redraws) stays open to
+recipients and admits those rows as its footprint. Pricing reads declarations
+only: every price reads a row's room through `RuleCompileContext.RowCapacity`,
+which answers an uncapped row's ceiling (its token domain's, or the engine's),
+never its cells, so no door that moves a hidden row's members moves the work
+sheet or a search's allowance ([costing](#costing)). An arena growth's work and
+memory admission still read reservations
+([open](../plans/disclosure.md#open-items)).
+
+**What the footprint costs.** Nothing per recipient per tick: `DependentRows`
+is computed once per catalog beside `ContainingZones`, and an admission reads a
+handful of flags. A legitimate write pays one new refusal: a recipient may not
+write a public domain while some row keyed over it is withheld from it, because
+the arena's commit check would otherwise read that row's members to decide the
+write. The games' seat writes (per-seat inboxes, request slots) sit in
+footprints of their own. `cellVisibility: true` is a restriction a recipient's
+writes meet, never a way to publish a row: the debug world's granaries feed
+rows are plain public rows for that reason.
+
+**Sealed bids are authored.** The writer writes a row it reads whole and
+nobody else does (a per-writer row with `visibility { readers [<writer>] }`),
+and a rule moves the value into the authority-only row and clears the inbox.
+The writer's receipt is an ordinary receipt on its own row; the moment of the
+move, the count of bids and their values are the authority's. The standard
+package carries the pattern as a template (`sealedInbox`, one row per seat
+with `collectSealed` and `receiveSealed` rule templates, in
+`worlds/standard/sealed.puck`), so an author imports it rather than rebuilding
+it. The auction supplies its deadline and purse rule; the standard templates
+move the offer, clear it and advance the private receipt in one firing. Row
+policy and cell-policy storage are distinct: a row's `visibility` admits its
+readers whole unless a seeded cell declares a policy or `cellVisibility: true`
+reserves those policies even while empty.
+
+**Why:** the owner's ruling to prefer the fix at the cause and the lead's
+direction to prefer the simpler sound design. A write a writer cannot read the
+result of is a read-modify-write whose public effect depends on the secret; no
+receipt wording changes the effect. Refusing by policy has one outcome, which
+is why it survives every consumer of outcomes (echo, typed completion, addon
+reply, replay) without a split between what the recipient is told and what
+happened. The authored inbox gives the game what blind writes promised, on rows
+the engine can reason about.
+
+### The write door's footprint is derived
+
+The invariant: for a recipient, every name a submission spells, at any
+position, is admitted through `WorldRecipientView.Admits(string)`, which
+refuses a name no row or set holds exactly as it refuses a withheld one; and a
+name it spells is admitted only while every state name in the declared
+relations around it reads whole. The one enforcing place is
+`WorldRecipientMutations.Admits`, which every recipient door calls (complete
+admission, live state commands, detached composition and its batch members,
+the console's row verbs before they submit). What makes it structural is where
+the names come from:
+
+- `WorldMutationNames` walks a mutation's members by reflection. A document
+  model member (a placement, a row declaration, a transform, a HUD element) is
+  read through the name registry's grammar (`WorldSpelledNames.Collect`, over
+  `WorldModuleNamespace.Respell`, the same reader the import rewrite uses), and
+  the vocabulary's own string members are entries of its `Fields` or
+  `Exclusions`. `WorldMutationNames.Uncovered` names any member that is neither
+  and could hold a name: text, and any value the walk cannot read member by
+  member (a struct holding text, a dictionary, raw JSON). A machine's
+  configuration is read through the host's catalog
+  (`WorldModuleNamespace.RespellMachineReferences`, the provider's
+  `MachineFieldRole` reference fields), which the server hands every write
+  capability it mints (`WorldRecipientView.MachineCatalog`). `puck registry
+  --check` reports each unclassified text position. The schema generator reads
+  each property's declared namespace and spelling or its literal or local
+  meaning. Both runtime doors read that classification from the generated
+  model shape.
+- A row's declared relations are `WorldRowDeclarationNames`: every state name
+  each row's declaration spells, its cells' own audience policies included
+  (values and keys removed), and the reverse. It extends
+  `StateCatalog.DependentRows` from token domains to every registered position:
+  a live audience, a derived board's token and code rows, a knowledge row's
+  source, mask and positions, a phase protocol, a witness.
+  `WorldRecipientView.Admits` closes it transitively over the rows that depend
+  on the written one (a row spelling or keyed over a dependent is reached as the
+  dependent is), and a declared set is reached as a row is.
+- A replacement or removal admits every state name the installed value spells
+  (`WorldRecipientView.AdmitsInstalled`). A keyed section's installed row is
+  found under the key composition matches it by, read from the same table
+  composition keys every upsert and removal through (`WorldRowKeys`), so the two
+  cannot drift; a row whose key is bound to a state cell is a footprint of every
+  write to its section, since the door never reads the cell. A section a write
+  replaces whole (`Set*`) is its footprint too. Every other kind names where its
+  footprint is judged (`WorldRecipientMutations.JudgedElsewhere`): a placement
+  adds its parent chain and dealt template, and a transform that does not
+  resolve is refused, since resolution may already have read the row it stopped
+  at.
+- A refusal over a derived footprint, at the door or in a state transaction's
+  binding validation, names the submission's own subject
+  (`WorldRecipientMutations.RefusalSubject`), and a typed cell write or an
+  addon's answers it as not disclosed, so every door answers it as it answers a
+  write into a withheld row.
+- A guard over the document (an expected definition, an empty state-row
+  selection included, named inputs, a spatial read) is answered only for a
+  recipient whose read door hands it a replica document; a session below
+  `Replica` is refused by the guard's shape.
+
+`WriteDoorFootprintLawTests` holds it from the code: for every model value a
+mutation outside a program section submits, it enumerates every state name
+position the registry reaches in that type (`WorldNameRegistry.SitesUnder`),
+builds a value spelling the probe there alone, and requires the same refusal
+naming the probe from a world where the probe row is withheld, one where it
+holds other cells and one where it is absent, with the row public as the
+control. It also requires every kind to be classified (resolved or judged
+elsewhere), and every kind that resolves an installed value to be refused alike
+when that value binds the probe: a keyed row behind a decoy at the first list
+position, so a lookup by position fails it, and a section replaced whole.
+`WriteDoorNoninterferenceLawTests` runs a small world's values and every
+vocabulary entry end to end through a live server, and refuses an uncovered
+mutation member. What the footprint still reads past is open in
+[the plan](../plans/disclosure.md#write-door-footprint-checkpoint).
+
+### A recipient's state write is validated only as far as its rows reach
+
+The invariant: the verdict on a recipient's state transaction reads the rows it
+wrote, the declarations, and the units whose bound values read a written row
+(each admitted whole first), and nothing else, so a unit the write does not
+name cannot refuse it (an identity-bound row aside, in
+[the plan](../plans/disclosure.md#bound-write-validation-checkpoint)). The
+enforcing place is `WorldServer.ValidateStateTransaction`, which every state
+write passes (the prepared mutation, the console's cell door, an addon's cell
+writes, a rule firing): every writer runs `TryValidateWrittenBindings`, a
+recipient through the transaction's `StateReadAccess`. Each written row a
+document value binds is acquired through that access (a row the recipient
+cannot read whole faults it, and `WorldPreparedMutation` publishes the neutral
+refusal); `WorldStateDocumentValues.TryCheckBound` checks every value bound to
+that row reads the cell the write left, reading no other row; and every unit
+whose values bind it is validated whole, with every check its partition makes
+of it: every row its values bind is acquired through the access first, which
+admits it from declarations alone and faults otherwise, then the unit is
+resolved to literals at `DeliveryTime`, the one clock every read of the
+validation takes, and judged. `WorldDefinitionValidator.TryValidateBoundUnits`
+runs the same partition validators whole-document admission uses. It judges
+placements with their parent chains, and creations, screens, curves, probes
+and looks by row. The sky stack and look assignment each have a section unit.
+A dealt child is judged by its template, since children exist only for
+members, and `WorldStateDocumentValues.TryCheckBound` reads only the written
+row's holders: it never enters the state section or a dealt child, and a
+malformed reference on another unit, which cannot name the row, is not its
+business. The refusal names only the written row, never a document path, whose
+indices can count hidden placements; a fault answers as the door does for a
+withheld row, through a mutation, a typed cell write and an addon's cell write
+alike
+(`BoundWriteValidationNoninterferenceLawTests.AWriteReachingAUnitThatReadsAWithheldRowIsRefusedAsAWithheldRowIs`).
+The holders and units a row reaches are indexed once per document, so a
+write costs the units it reaches and walks nothing else. The authority (a rule
+firing, the operator, an addon's batch) is judged the same way without the
+access; a value bound outside every registered unit is judged for it by its
+holders alone, as a clock moves one each tick unjudged, so no ordinary
+authority write compiles and prices the whole document on the tick.
+
+A hidden unit an authority path leaves unable to read its row (a clock that
+skips binding validation, or a direct arena write) therefore answers nothing to
+a recipient's write into another bound row.
+`BoundWriteValidationNoninterferenceLawTests` holds it: it finds each hidden
+bound unit by the walk the server uses, leaves its row valid in one world and
+unreadable in the other, and requires the recipient's write into the public
+bound row to be applied alike in both, with the hidden row's own holders
+refusing it in the second as the control that the hidden state is real.
+`WriteDoorNoninterferenceLawTests.ARemovalFromADomainAHiddenRowIsKeyedOverAnswersAlikeWhateverThatRowHolds`
+answers a cell removal, a cell set and a row removal alike for an empty hidden
+row, one holding the removed key and one holding another, with a public keyed
+row as the admitted control.
+`ARecipientWriteRunsEveryCheckOfTheUnitItBindsNotItsGeometryAlone` holds the
+other side: a zero mirror normal written through a bound row is refused by the
+placement's own mirror check, which judges the authority's write the same way.
+
+### Document validation is partitioned by the unit each check reads
+
+The invariant: a document change is judged by the units it reaches and nothing
+else, and a unit is reached exactly when the change moves a part its partition
+owns or a part it reads. The enforcing places are one table and one runner.
+`WorldDefinitionValidator.Partitions` lists every partition with the parts it
+owns and the parts it reads (`WorldDocumentInput`, the parts the document-read
+recording already names); its own check at first use refuses a part with no
+owner or two. `WorldDefinitionValidator.TryValidateChange` derives the units an
+edit reaches from `WorldDocumentInputs.Changed` and the table, never from a list
+a caller keeps, and whole-document validation is the same runner over every
+unit, so the two cannot drift. Each partition run is recorded through
+`WorldDocumentReads`, and a read past the partition's declared parts refuses
+the document by the partition's name, so a validator that starts reading
+something new fails the first validation that exercises it.
+
+The table includes row partitions for creations, placements, screens, curves,
+probes and looks. Placement validation follows parent and surface-target
+dependencies, and a creation edit reaches placements that use it. The
+`document` partition owns cross-row declarations and reservations. A creation
+row whose change differs in what shading reads alone
+(`WorldPrototype.DiffersInShadingAlone`) is private to its row: no other
+partition reads a palette's colours, so a palette edit validates one unit. A
+full install whose mutation leaves state alone keeps the installed state
+section and live arena when their catalog still matches
+(`WorldDocument.NameStateEdit`). `StateArena.ToRow` reuses unchanged exported
+rows, and a second validation after arena settlement compares against the
+already validated proposal.
+
+Every document mutation (`WorldDocument.TryValidateMutationCandidate`, which
+`TryStageDocument` and `world.row.set` use) and the presentation and fallback
+reload paths validate through the runner, for recipients and the authority
+alike: when the live document was admitted, the units an edit does not reach
+read nothing it moved, so the verdict equals the whole-document one. A full
+mutation passes its admission for the selected catalog to machine preparation
+(`WorldDefinitionValidator.TryAdmitChange`). `ValidationPartitionLawTests`
+holds the table's coverage, the required bound-write validators, and the
+isolation of palette edits and placement moves beside invalid neighbours.
+`world.boot.validations` counts units; a whole validation counts every unit of
+the document (`WorldDefinitionValidator.UnitsIn`). Where the partitioning stops
+is open in [the plan](../plans/disclosure.md#validation-partition-checkpoint).
+
+### The physical layout follows the hidden policy
+
+Source-row membership owns the presence of dealt children. A placement-only
+removal or undo is reconciled on that tick's deal sweep, independently of any
+later hidden-only edit: `WorldTick.SweepPlacementDeals` includes the installed
+placement projection in its skip decision and retains only the projection its
+own install leaves, so every template rechecks child-only edits through the
+`Deal` allocator and `WorldPlacementDeal.Reconcile`, including public
+membership with a restricted variant row.
+
+A dealt child stands on its slot, and the authority's slot is history (the
+lowest slot free when the cell arrived). A reader shown a visible card at slot 1
+would learn a hidden card holds slot 0, and a card lifted out of its slot stands
+wherever that slot puts it.
+
+- **A child stores its displacement; one resolver composes its slot.** A dealt
+  child's `position` is its displacement from its slot (zero as the deal stamps
+  it, a lift or a turn once a mover writes one), and its local frame is the
+  slot's offset, computed in fixed point from the authored distribution and the
+  world seed, plus that displacement
+  (`WorldPlacementFrameCompilation.LocalFrame`). The frame table, the spatial
+  index and canonical surface frames all resolve a parent chain through that one
+  composition. The row's C# `position` carrier is `WorldPlacementTranslation`,
+  an opaque value with no vector getter or outward conversion: reading its
+  components or using it as a position does not compile. Audio emission anchors,
+  slice framing, animated roots and editor nudges read resolved frames too;
+  an animated registration requires the delivery's frame table. The slot's
+  offset never passes through a float and no reader recovers a displacement by
+  subtracting one. A mover writes displacement: reflow's candidates go through
+  the inverse (`StoredPosition`) directly into exact Q48.16 storage, whose JSON
+  numbers round trip without binary32 narrowing; world-space editor edits use
+  `WithWorldPosition`, which undoes the parent and slot through the same
+  inverse. A position upsert writes the row's `position` member, which is the
+  displacement.
+- **Re-dealing in the view, transforms included.** For a template whose dealt
+  row the view does not read whole, the kept cells are dealt in the disclosed
+  row's cell order into slots `0..n-1`, and each kept child changes only its
+  slot (`WorldStateDisclosure.DisclosedPlacements`): it keeps its displacement,
+  yaw and scale, which are its own, and its frame is the re-dealt slot's exact
+  offset plus that displacement. Nothing of the authority's slot reaches it, not
+  even the rounding a float would give that slot's offset (a step of
+  `128 + 2^-16` metres rounds at slot 3 and not at slot 0). Zero, one and many
+  hidden cells give one layout, and a lifted card is shown lifted from the slot
+  the reader is dealt. A placement authored under a child the view is not shown
+  is absent with it. The view's placements are the ones `world.placements`, the
+  wire projection, `world.reflow.preview` and every spatial fingerprint read for
+  that recipient.
+- **A hidden face is masked whichever row hides it.** A template whose variant
+  row the view does not read whole is in the reading even when its dealt row is
+  read whole: its children keep their slots (a row the view reads whole shaped
+  them) and each child whose variant cell the view may not read shows the
+  template's own prototype. Both the dealt and the variant row are recorded as
+  rows the placements read, by declaration.
+- **A restricted template's subtree carries only what the re-deal discloses.**
+  A template whose dealt or variant row can withhold from any principal (a
+  non-public row policy, a cell policy its storage admits, or a containing
+  ordered zone's), its dealt children and every placement authored under them
+  carry only the members the re-deal already discloses: the identity, parent
+  and slot, the prototype the disclosed face selects, the transform the deal
+  stamps, and presentation composed over it (`distribution`, `mirror`,
+  `surface`). Every other member is refused by name
+  (`WorldPlacementDeal.UndisclosingMembers`, an allowlist read from the
+  generated model shape, applied by `WorldDefinitionValidator` in
+  whole-document validation over each placement's parent chain and in the
+  sweep's `TryValidateDealtChildren`). Its children's transforms are their
+  displacements, so `preserve.transform` is admitted on it. A hidden child then
+  has no collider, no clearance, no region, no body and no light, so no body,
+  reflow, probe or spatial guard can meet it, and a visible child's physical
+  absence tells nothing because no placement in the subtree is physical. The
+  table, the felt and the public piles stay solid as ordinary placements; the
+  cards are posed.
+- **`Placeholder` is a look, not a thing.** Under `hidden: Placeholder` the
+  view deals an anonymous child for each hidden cell at its place in the
+  re-deal (the row's order, which the policy discloses, never the authority's
+  slot, which hidden arrivals shape), with the template's own prototype and no
+  variant: positions and count are what the policy discloses, and a reader the
+  row's own policy excludes is shown no backs, as its observation shows none.
+  Its id is `<template>/$back$<slot>` (`WorldPlacementDeal.PlaceholderId`,
+  minted through `GeneratedName`, with no key in it; a placement id may not
+  carry `:`), stable while the hidden cell holds that place. It is not a
+  target: a pick on it answers the template's id (`WorldPickTarget` holds
+  `WorldPlacementDeal.PickedId`), and a submission naming it is refused by name
+  as a placeholder before policy (`WorldRecipientMutations.NamesPlaceholder`,
+  code `world.mutation.placeholder`), because the authority has no such row.
+  Under `Count` placements are as under `Omit`; the count travels in the
+  observation row's `HiddenCount`.
+
+**Why:** renumbering on the authority is rejected for the reason
+`WorldPlacementDeal` records: it would shuffle every later instance when a cell
+leaves. Renumbering in the view costs nothing on the authority and is a pure
+function of the disclosed row because a child stores only what is its own: a
+position that held `offsets[slot]` plus a displacement in one float would keep
+the leak, and so would reconstructing the displacement by subtracting the
+slot's offset from it, since the float's rounding depends on the slot. Storing
+the displacement and composing the slot's fixed-point offset in the one frame
+resolver costs one offset lookup per dealt child per frame compilation (the
+region's literal offsets are derived once per distribution and seed, while
+state-bound lattice steps bypass that cache and the caches retaining their
+frames, `WorldPlacementDeal.Offsets`), and it is the same composition every
+other parent-chain reader uses, so the view, the spatial index and the renderer
+cannot disagree about where a card stands. A separate displacement member
+beside `position` remains rejected: `WorldPlacementTranslation` replaces the
+carrier of that one member, preserving state references and exact runtime
+writes while making raw-vector reads unavailable. A spatial guard includes the
+world seed, which positions both Noise/Scatter distributions and dealt slots
+even when its census ids stay equal (`WorldDefinitionFingerprint.ComputeSpatial`).
+A member that acts or shows at the authority's slot is an oracle no view can
+close (a collider the authority solves against exists for every body in the
+room), so nothing under the template may author one; that is a validator
+refusal rather than a per-recipient collider, because the authority has one
+collider set. The refusal is an allowlist rather than a list of physical facets
+because every earlier gap was a member the list did not name (an inhabit on a
+preserved child, a solid on a placement authored under a child): a member the
+placement model gains is refused until someone decides it discloses nothing.
+An interactive back would need recipient-scoped ids with generations and a
+reverse translation into authority targets; a back the policy only shows is a
+look, and a visible card's own id already works, so the physical form is
+dropped rather than building that translation.
+
+### A delta is a difference of views, owned by the stream
+
+The invariant: `WorldDeliveryCursor` alone owns the hashes and sequence of a
+stream's delivered images. `WorldRecipientView` reads live sources at its fixed
+ceiling; neither a read nor the world-owned `WorldDisclosureImages` table
+changes a cursor. Images copy vector bytes. Committed value and clock writes
+carry interned key bits; membership, order and audience changes conservatively
+invalidate a whole row. The shared table indexes `readersFrom` and
+containing-zone dependencies at installation and after structural changes.
+Resource measurements are visible only in the operator's `world.budget` answer.
+
+The image invariant: **an audience is handed a row image only if the image was
+built from the store under that audience's own disclosure mask.** Five things
+enforce it.
+
+- **The mask is the only thing an image knows about its audience.** A mask is
+  everything an audience answers about one row: whether the row reaches its
+  ceiling, whether it reads the row whole, and otherwise whether the row's own
+  policy admits it and whether it may read each held cell. The mask type is
+  private to `WorldDisclosureImages`, so no other code can make one, and
+  `WorldDisclosureImages.Pass`, which writes a row's bytes and builds its
+  image, takes the store, the row and a mask, and no view, observer or
+  principal. The compiler keeps anything else about the audience out of an
+  image and out of its digest.
+- **One walk decides what a reader is shown.** `WorldStateDisclosure.VisitRow`
+  is the only walk of a row's cells for disclosure. The bytes, the image's
+  cells and its observation are collected by that one walk in one pass, and a
+  one-off observation (`WorldStateDisclosure.Compose`) takes the same walk
+  with a live observer. An image carries the digest of the bytes written
+  beside it, and `WorldDisclosureImages.Image` refuses one whose digest is not
+  the composition's.
+- **A row is read through a key tied to its view.**
+  `WorldDisclosureImages.Audience` is the only maker of an
+  `WorldDisclosureImages.AudienceKey`, which names the view it was taken for,
+  so a caller cannot read a row for one view under another's audience. A key
+  taken before the store moved is taken again where it is used, which also
+  brings the table current to a replaced arena or policy index. The policy
+  index is keyed by `StateArena.PolicyGeneration`, which every write that can
+  change a policy moves, scoped, committed or rewound, so it is walked only when
+  a policy can have changed and never describes policies the store no longer
+  holds.
+  `WorldDisclosureImages.Reading` is the one place a kept mask is asked for,
+  and it shares a row's composition between two audiences only when their mask
+  bytes are equal; a hash of the mask only narrows the search.
+- **No image crosses a write on the strength of a digest.** A composition
+  holds the canonical bytes' SHA-256 digest and, once a delivery asked for it,
+  the image. Every write of the composition drops the image
+  (`WorldDisclosureImages.Written`), whether or not the digest moved, so the
+  image an audience is handed was built from the store as it stands. A digest
+  decides only whether a stream is sent a row again: a stream whose digest
+  stands keeps the image it already holds.
+- **An open journal scope reads the store and keeps nothing.** Row versions
+  and the policy revision settle when the outermost scope commits, so inside
+  one nothing the table keeps can be told current. Every reading then
+  (`WorldDisclosureImages.Unsettled` for a row, and the definition, scene,
+  placement and key-list readings behind `WorldDisclosureImages.Settled`) asks
+  the observer now, reads the store as it stands and writes no kept state, so
+  a rewind leaves the table as the scope found it. `StateArena.ComputeHash`
+  treats an open scope the same way.
+
+The guarantee stops at two places, both held by review. An audience's mask for
+a row is kept while the row's version and its dependencies' versions stand,
+which is right only while every answer in the mask has one of them as its
+witness (`WorldDisclosureImages.Reading` lists them). And the key proof below
+extends a kept mask across a write that named no key the audience reads. A
+digest that left a field out could only leave a stream holding a stale value
+it was entitled to read, never hand it another audience's:
+`DisclosureImageLawTests` checks that two readings share a digest exactly when
+the recipient is handed the same cells and observation, over every kind of
+write a row takes.
+
+Implementation choices:
+
+- Audience classes are the current policy-admission bit vector, tier and
+  authority bypass. An authority reads storage metadata that a recipient with
+  the same current admission bits cannot read on a declaration that can
+  withhold cells, so their definition caches must remain separate;
+  policy dependencies include containing ordered zones and their `readersFrom`
+  rows. Structural and audience writes rebuild that index. The world owns it;
+  a cursor holds only hashes, sequence and any pending observation headers.
+- Replica definitions carry readable cells. Their immediate snapshot primers
+  carry every restricted row's observation header in `DocumentCellDelta.Observation`,
+  including a zero hidden count under `Omit`, `Count` or `Placeholder`. Every
+  replica stream, a session's and a federation peer's alike, completes a later
+  document by one decision (`WorldDeliveryCursor.Completion`). A whole-document
+  delivery (a shape change, a jump, a cut or a resumed span) takes the same
+  non-consuming primer. A state delivery whose frame moved (a deal, a zone
+  move) replaces the reader's arena but keeps its bodies and field cells, so it
+  owes only the headers the definition cannot carry: the cursor keeps them owed
+  (`WorldDeliveryCursor.OwesRows`) until a snapshot's rows advance through it,
+  which is the tick's own snapshot when it follows the delivery
+  (`WorldServer.SnapshotFollows`; a peer samples that tick whatever its cadence)
+  and otherwise a primer of the body table alone
+  (`WorldDocument.BuildPrimerSnapshot` without cells), sent at once so no quiet
+  tick shows a row without its header. A replacement that changes the reader's
+  fields (`WorldFieldsSection.KeepsCells`) takes the whole primer. A grant or
+  revocation leaves the document as it was, so it is delivered as a state
+  delivery, never a whole document: each stream re-discloses only when its
+  recipient's operator authority or Observe hold moved. A Resume already inside
+  a snapshot uses that snapshot rather than rebuilding its borrowed carrier.
+  Later count, order and deletion changes compare the complete image.
+- A key-skip proof covers only its current change window. A cached image still
+  current at a window boundary may use the next window's keys; an image whose
+  version already differs must recompose. Before any change carrier is bound,
+  no key skip is available. Presentation physical fields use the same admitted
+  rows as their field projection, and an unchanged disclosed definition still
+  checks the feed's carried state-clock anchors.
+- Typed receipts use the actor's sole attached delivery cursor. With no stream,
+  or several streams at different ceilings and no stream identity on the
+  submission, the sequence is zero. They never borrow an authority counter or
+  choose a higher-fidelity stream. The activation identity remains the world's.
+- A traveller compares against the projection its sink last delivered, with
+  the feed's held clock anchors and sequence. The raw definition reference is
+  only an invalidation hint for when to compare content. Route, live principal,
+  admission tier and Observe grant checks still apply on every delivery.
+- Presentation feeds retain shared typed observation rows, removing state from
+  their retained JSON diff tree. A read may warm the shared image cache but
+  changes neither a cursor nor a feed. A changed typed reference is only an
+  invalidation hint: the transient state diff must contain a semantic change
+  before the cursor advances, even after an obsolete image is reclaimed.
+  The earlier composer overloads remain for existing callers until the read
+  and retirement steps migrate them.
+- The shared table's work/byte counters are visible only in the operator's
+  budget and `world.counters world.disclosure`; a recipient receives a fixed
+  message in their place. Snapshot cadence alone does not advance a document
+  sequence; delivered document, state-image and anchor changes do.
+- A stream's document identity is a digest of the audience's frame (the
+  disclosed document less its state rows) and every row's image and cell-free
+  skeleton, all functions of the recipient's view. Between two moves of
+  `StateArena.DisclosureRevision` a row changes only by a keyed cell write
+  (`StateArena.MarkVersion` names the keyed columns; every other write moves the
+  revision), so a cell-only tick refreshes the image digests of the rows it
+  wrote, and a row whose structure moved (`StateArena.RowStructureVersion`)
+  also refreshes its skeleton. A row's image digest is taken from the store
+  without building the image, and the identity is a value
+  (`Sha256Digest`), so a tick that only identifies a stream's document
+  allocates nothing; `WorldDisclosureImages.Definition` builds the document's
+  cells when a delivery carries it. For a holding-only source
+  change, `WorldDisclosureImages` can patch a directly projected placement
+  when its live response reads are whole and the frame's other disclosure
+  inputs still agree. The placement section reuses the canonical digests of
+  unchanged rows. Other source changes, a changed policy index, or a changed
+  withheld row the placements read trigger a fresh composition.
+
+`DeliveryReviewLawTests` checks physical deltas at both tiers, administrative
+and missed-window readable writes, clock corrections without source
+observations, whole-row storage metadata, policy-shaped replica primers, and a
+deal's frame move completed by the tick's snapshot alone into the mirror a fresh
+primer gives, for a session and for a federation peer whose cadence skips that
+tick, beside a grant that re-delivers no document. Its restore cases check a
+document replacement outside the tick, where no ordinary snapshot follows to
+repair missing observation headers.
+
+**The design.** Two objects. The view
+([above](#one-capability-the-recipients-view)) composes; a
+`WorldDeliveryCursor`, owned by each delivery stream (a session sink, a
+federation projection sink, each traveller stream of one principal), remembers
+what that stream delivered. The cursor holds, per row the recipient does not
+read whole, the row's last delivered `Image`; images are immutable and shared
+by disclosure mask in one table, so two streams or two recipients disclosed
+the same cells of a row hold one copy. For a row the recipient reads whole the
+cursor holds only the keys the row had (`WorldDisclosureImages.Members`, one
+list for every stream), which is all a later loss is decided from, so a value
+write to such a row costs the cursor nothing. The cursor also holds the
+recipient-scoped **sequence**: the version the recipient is shown.
+
+A tick's delivery for a stream:
+
+- For a row the recipient reads whole, the snapshot's own replacement passes
+  through.
+- For a restricted row the tick touched, the view composes the recipient's
+  `Image` of the row (readable cells with their values; under `Count` the
+  hidden count; under `Placeholder` the backs in order), hashes it, and sends a
+  replacement only when the hash differs from the cursor's; a removed readable
+  key, a changed count and a moved back all differ, and a hidden-only change
+  under `Omit` does not. The image is the whole observable row, so no changed
+  key needs classifying after it is gone.
+- A policy move (a `readersFrom` row written, an ordered zone moved) marks the
+  rows that depend on it through an index built at each install, not a scan of
+  every row per tick.
+- A delivery is the only thing that advances a cursor: a definition delivery
+  stores the hashes of every image it carried; a snapshot delivery stores the
+  hashes it replaced. Composing a view for a read, a query, a prototype
+  authorization or a diagnostic touches no cursor. A `Resume` after a withheld
+  span is a definition delivery of the view's `Definition` through the cursor,
+  like any other.
+- **Metadata is the recipient's.** The version a recipient is shown, on
+  deliveries, on typed mutation outcomes and in projection provenance, is its
+  cursor's sequence, which advances only when the stream delivers; the
+  authority's install sequence and `Population.Revision` never cross to a
+  recipient. A definition install whose projection for a recipient is equal
+  to what its cursor last delivered delivers nothing and invalidates nothing;
+  a traveller stream's validity compares the recipient's projection identity,
+  its admission and its route, never the authority definition by reference.
+  Delivery count and size per tick are then functions of the recipient's view
+  alone. `WorldSessionSink` and `WorldPeerHost` still stamp
+  `Population.Revision` on a stream whose view hides bodies; that is open in
+  [the security review](../plans/open-items.md#security-review).
+
+**Cost.** The change carrier holds the set of keys each tick changed, so a
+restricted row is recomposed only when one of its readable keys, its count or
+its placeholder order can have moved, and otherwise skipped without a compare.
+An audience class is the set of policies that admit the recipient, and its
+mask for a row is cached by (row, audience class), so a thousand spectators
+with the same rights take it once. A row's composition is shared by mask, so
+audiences of different classes that are disclosed the same cells of a row
+(every seat but its owner, over a private hand) compose it once between them,
+and a row everyone reads whole has one composition. The retained state per
+stream is an image per restricted row; the shared image table holds one copy
+per distinct mask. The measurement that sizes this: N spectator sessions on a
+restricted row of M readable vectors with one hidden cell written every tick,
+read in `world.budget` as per-tick disclosure work and bytes, with no
+per-recipient arena, no per-recipient JSON tree for state, and the presentation
+feed's whole-projection diff bounded by the same shared images.
+
+**Why:** a comparator-with-forget design cannot be seeded by its callers
+without each caller remembering to, which is the door-by-door pattern again,
+and one image per principal cannot serve two streams of one principal or
+survive a read composing the same view: the cursor is the stream's because the
+delivery is the stream's. Defining the delta over the recipient's complete
+image rather than over readable keys is what keeps `Count` and `Placeholder`
+live and makes deletion a difference like any other. Recipient-scoped sequence
+numbers are the only way a version can be shown to a recipient at all under
+the guarantee; the authority's counter counts hidden installs. The vector
+aliasing finding disappears with the private, shared, immutable images.
+
+### A field a recipient sees whole steps on the recipient
+
+The owner's direction, agreed by the RTX 2060 and Steam Machine sessions: a
+field grid a recipient may see whole is replicated by its inputs, not its
+outputs. Fields are deterministic fixed-point programs (rule 4), so a recipient
+holding the same state and the same inputs steps the same cells; for a diffusing
+field, where every cell changes every tick, sending outputs costs the grid each
+tick while sending inputs costs only what moved it. The rules that make it sound:
+
+- **The inputs are explicit and closed.** A tick's input record names the
+  authority's rule writes as their resulting cell writes (never re-run on the
+  recipient) and the body-coupled reactions (`Emit`, `Expose`) as cells and
+  amounts at the authority's exact tick, never body identities and never the
+  recipient's interpolated or predicted bodies. The recipient steps tick T only
+  once it holds T's whole record, an empty one included, and applies inputs in
+  the authority's order, because saturating fixed-point writes do not commute.
+  Any seeded stream position a step reads belongs to the snapshot and the hash.
+- **It follows disclosure.** A stencil reads neighbours, so stepping a field
+  reveals every cell the step reads. Only a field the recipient's view reads
+  whole goes by inputs; a field with any withheld cell keeps output delivery.
+  The mode is decided by the view, not by an author switch, and the input stream
+  is shared per disclosure class (`WorldImageClasses`), not built per recipient.
+  Inputs carrying cells and amounts reveal no more than the whole field's
+  outputs would.
+- **It is gated on equal step identity.** Rule 4 promises bit-identity at one
+  code version, so the mode needs the field's rule program hash and the engine's
+  step version to match on both sides. A mismatch past that gate is a defect to
+  count and report: the recipient is corrected once, and a field that mismatches
+  repeatedly falls back to output delivery for that recipient rather than
+  looping on corrections.
+- **The check and the correction are block-shaped.** Per-block hashes, combined,
+  on the blocks the quiescent-block stepping uses, so the periodic check costs
+  the changed blocks and a mismatch resends blocks, not the grid. A recipient
+  more than a few ticks behind takes a block snapshot instead of stepping the
+  backlog; a field entering a recipient's interest arrives as a join snapshot.
+- **The recipient never runs ahead.** Prediction keeps reading the last
+  authoritative field state, as it reads delivered cells today.
+- **The cost lands where the work is.** The step moves to every recipient, so it
+  runs on tick jobs, never the frame thread; a recipient steps only the fields of
+  regions it holds resident, which matters because every world a portal shows
+  would otherwise step its fields too; and it lands with quiescent-block
+  stepping, so a settled field costs nothing to step.
+
+Field state that goes by outputs travels as runs keyed by field ordinal and is
+applied once per delivery; both modes share that one apply path.
+
+### A body shows each reader the face its disclosure allows
+
+A token that is a body on a holodeck can carry hidden information on it: a
+hidden-rank game's piece shows its rank to its owner and a blank face to
+everyone else. **The invariant:** the face a reader is drawn depends only on
+cells that reader may read; a reader withheld a piece's rank is never sent it,
+in state or in the placement rows that pick what is drawn.
+
+**The door.** A face is a placement that rides the body (`attach { placement:
+<body's placement> }`) and responds to state: its `respond` entries pick the
+creation it shows by comparing the hidden row's cell (`rank[piece] == r`), and
+its authored prototype is the face every other reader sees. Every recipient's
+placements pass `WorldStateDisclosure.DisclosedPlacements`, which hands a
+responding row to a reader with the holding bit of every entry over a cell the
+reader may not read cleared (`WorldPlacementResponse.Disclosed`); the reader's
+presentation draws `ShownPrototypeId` from that holding, so the face the
+authority chose never reaches a reader who may not read the row it read. A
+revealed rank is a public row the same face, or a second face on the body's
+other side, responds to. A body's own look stays the same for every reader, and
+its collider is its kit's, so nothing a hidden cell picks moves the
+simulation. `WorldPlacementAudiences.Varies` counts a responding row over a
+withholding row as varying. A rigid attached face draws as a riding copy
+(`WorldRigidAssets.Rides`), one copy for each audience a shared residency
+serves, each tagged with its audience at placement and at every frame's pack
+(`WorldRigidAssets.PackRiding`), so a viewer overlaid on another's residency
+draws its own face and never the host's. The setup is the seat's too: a side's
+swaps and, while it arranges, its cursor are rows its seat alone reads, and the
+seat's audience row names the chair's holder only while the station shows the
+game. **Where it
+stops:** the shown face is decided only for the reader's own stream. A local
+screen draws the operator's view until [a local screen draws as its
+seats](../plans/disclosure.md#a-local-screen-draws-as-its-seats), so two seats
+on one machine see both armies' ranks, as they see both Crazy Eights hands; a
+rule that writes a hidden cell into a public row declassifies it, as every rule
+write may.
+
+### A rule that plays for a reader reads as that reader
+
+A computer playing an empty chair in a hidden-information game must decide from
+what that chair's seat may know, never from the other side's hidden rows.
+Rules are the authority's program and read any row, so "the computer's rules
+remember not to read it" is a convention, not a guarantee.
+
+**The invariant.** A rule that declares `audience:` decides, at every binding,
+from nothing withheld from any reader of that binding's audience. The audience
+is the readers a Text row lists, as a row declaring `readersFrom` that row
+admits them; a family names one such row per family index, and in a sweep over
+a row family the binding of index `m` decides for member `m`. Everything that
+can change what a binding decides (whether it fires, when, and what it writes)
+counts:
+
+- the rule's own reads: its gate, locals and every branch of its effects, a
+  world rule's decision, a transform's kernel rows, the key set its sweep binds
+  and what chooses a bounded source's keys (an input sweep's owner);
+- every ordered zone containing a read row's tokens, which decides who may see
+  where a token lies;
+- every other binding's reads, when the bindings are coupled: under a firing
+  ceiling (`maxFirings`) a later binding fires only if few enough earlier ones
+  did;
+- a rule group's trigger, its locals and every member's reads, since the
+  trigger arms the members, a staged cursor reaches a step only once the steps
+  before it commit, and a fixpoint pass repeats while any member's writes move.
+
+**The door: one scoped read set, one judgement.** `CompiledRule.CollectReads`
+is the one place a compiled rule's reads are produced, and each read carries
+the scope of the bindings that make it: `CellAccess.Member` is the family index
+of the only bindings that make the read, or -1 for any binding
+(`CellAccess.ReachedBy`). The scope is set where the read is compiled, by the
+compiled fact that makes it: a family member the binding's own key selects
+(`LiveRow`), a swept member's key set, and the member a member operand's
+binding selects (`MemberOperand`). Every analysis of the rule derives from this
+set: its schedule and due list (`RuleSchedule`, `RuleResponse`), a search
+judge's member scope (`RuleDataflow.InScope`), transform disclosure
+(`SettleDisclosure`), the world's outcome disclosure (`WorldRuleDisclosure`)
+and the audience. `RuleAudience.Resolve` resolves the audience once, kept on
+`CompiledRule.Audience`, into binding classes: one for a row audience, one per
+family index the sweep binds for a family (`AudienceUnknown` when the family
+lacks one, or the rule sweeps no family). `RuleAudience.Require` is the one
+judgement: each read meets the binding classes its scope reaches (all of them
+when its scope is any, or when the bindings are coupled; the one of its index
+otherwise; none when no binding has its index, since such a read is never
+made), and its row and every ordered zone containing its tokens must have a
+declared policy enclosing that class's readers (`StateVisibility.Encloses`),
+or the compiler refuses `ReadsPastAudience`. The rule compiler calls it over
+the rule's own reads once any extension has added its branches, coupled under
+a firing ceiling; the group compiler (`RuleCompiler.CompileGroups`) calls it
+for each member that declares an audience over the trigger, its locals and
+every member's reads, coupled.
+
+**Why it cannot be bypassed.** The evaluator reads state only through compiled
+facts, and each fact names its reads in `CollectReads`, the set the schedule
+rests on: a read left out of it would also leave the rule asleep when that row
+moves. Nothing outside the set reinterprets a read's scope, so a literal or
+computed index into the swept family carries none and meets every binding. A
+resolved transform carries no placeholder for a live end (`ArenaTransform`
+holds -1 there, and the firing's binding supplies the row), so no walk of it,
+the arena's disclosure check, a fixed-read analysis or a price included, counts
+one member as read or written by every binding.
+
+**Where it stops.** Cell policies are values a command changes without
+recompiling, so a row or containing zone whose cells may carry their own
+visibility is refused: no declaration shows the audience may read it. A check
+at the firing cannot back this one as `StateArena.ReadAudienceEncloses` backs a
+transform's or a search's result, since a decision refused there would itself
+tell the audience a withheld cell is there; the rule has to read the row as its
+audience reads it ([the open item](../plans/disclosure.md#open-items)). A paced
+fold's walk rows (`StatePace`) are authority-only so no stream carries them,
+and are judged as the paced row they serve: the walk is consulted only while
+its stamp names the inputs the firing reads now, and those are judged. Reads
+through a world fact beyond rows (bodies, fields, placements, hosted screens)
+are not judged, since what they disclose depends on what each recipient's view
+holds (`WorldRuleDisclosure`); the same open item covers them. A sweep carried
+to the next tick when the tick's rule allowance runs out is the shared work
+budget, a resource channel like the arena's byte ceiling. A computer's scratch
+rows take the seat's audience (an authority-only row does not enclose a
+seat's), and what the rule writes is not judged: its move is public, as a
+player's is. The hidden-rank game's computer
+(`worlds/standard/games/hidden-ranks/rules.puck`) declares it on every rule
+that weighs or arranges for a side.
 
 ---
 

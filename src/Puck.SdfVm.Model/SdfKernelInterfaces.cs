@@ -73,7 +73,7 @@ public sealed class SdfKernelInterfaces {
     public const string ProbeDestinations = "sdfProbeDestinations";
     /// <summary>The bit the level of detail starts at in the index a <see cref="Mesh"/> draw call pushes, and in a counted
     /// indirect draw's identity; the bits below it name the draw. A draw of level <c>L</c> above zero draws the triangles
-    /// from the one its record names (<see cref="SdfMeshRecord.LevelTableWord"/>). The occlusion kernel's pushed index
+    /// from the one its look entry names (<see cref="SdfMeshRecord.EntryLevelTableWord"/>). The occlusion kernel's pushed index
     /// holds its step from this bit up and the pyramid level it writes below it.</summary>
     public const int MeshLevelShift = 24;
     /// <summary>The selection kernel's threads per group.</summary>
@@ -373,6 +373,8 @@ public sealed class SdfKernelInterfaces {
                 Read(element: ShaderValueType.Float4, name: SdfWorldPackage.PreviousDynamicTransforms),
                 Read(element: ShaderValueType.Uint, name: SdfWorldPackage.PreviousMeshTransforms),
                 Written(element: ShaderValueType.Uint, name: SdfWorldPackage.MeshDrawStillWritten),
+                // The residency's look entries the records name.
+                Read(element: ShaderValueType.Uint, name: SdfWorldPackage.MeshEntries),
             ],
             name: "sdf-mesh",
             pushesIndex: true
@@ -401,8 +403,9 @@ public sealed class SdfKernelInterfaces {
     /// its C# type (<see cref="ShaderInterfaceStructure.From{T}"/>), which the residency writes as a region of its
     /// tables, the sky's environment map, which its graph producer renders, the field view's entries, which only the field
     /// pass reads, the analytic occluders, which the views and glass passes read, the light grid, the pose table and
-    /// the posed vertices every reader of a mesh vertex fetches through (<see cref="SdfMeshPosed"/>), and the still words
-    /// every reader of a draw's motion reads (<see cref="SdfMeshStill"/>). A kernel binds one
+    /// the posed vertices every reader of a mesh vertex fetches through (<see cref="SdfMeshPosed"/>), the still words
+    /// every reader of a draw's motion reads (<see cref="SdfMeshStill"/>), and the look entries every reader of a draw's
+    /// mesh words reads through its record (<see cref="SdfMeshRecord.EntryWord"/>). A kernel binds one
     /// only when it reads it. A table added here goes last, so no binding before it moves in the bake's interface, whose
     /// bytecode keys the stored meshes.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> LightAndSkyTables { get; } = [
@@ -418,6 +421,7 @@ public sealed class SdfKernelInterfaces {
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.MeshPoseTable),
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint2, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.MeshPosed),
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.MeshDrawStill),
+        ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.MeshEntries),
     ];
     /// <summary>Gets the shared environment producer's typed interface. The map writes through its UAV; the reduction
     /// reads the same allocation through a read-only descriptor, matching its declared graph input access. The screen

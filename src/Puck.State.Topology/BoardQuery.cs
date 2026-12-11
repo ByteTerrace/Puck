@@ -163,7 +163,9 @@ public sealed class BoardComponentQuery : BoardQuery {
     /// <param name="kind">The query kind.</param>
     /// <param name="planes">The plane window of the board the query reads, as <see cref="BoardMask.TryPlaneWindow"/>
     /// answers it for that row, or <see langword="null"/> when the board keeps no planes and is read cell by cell.</param>
-    public BoardComponentQuery(CompiledTopology topology, long lower, long upper, int maxVisits, long boundaryLower, long boundaryUpper, BoardQueryKind kind, (long Lower, int Width)? planes = null)
+    /// <param name="liveRanges">Whether an evaluation may be handed ranges of its own (<see cref="BoardRanges"/>),
+    /// computed while the rule runs, so the query is priced for the costliest range its planes can read.</param>
+    public BoardComponentQuery(CompiledTopology topology, long lower, long upper, int maxVisits, long boundaryLower, long boundaryUpper, BoardQueryKind kind, (long Lower, int Width)? planes = null, bool liveRanges = false)
         : base(
         kind,
         topology
@@ -174,12 +176,15 @@ public sealed class BoardComponentQuery : BoardQuery {
         BoundaryLower = boundaryLower;
         BoundaryUpper = boundaryUpper;
         Planes = planes;
+        LiveRanges = liveRanges;
     }
 
     /// <summary>Gets the inclusive lower bound of a boundary cell's value.</summary>
     public long BoundaryLower { get; }
     /// <summary>Gets the inclusive upper bound of a boundary cell's value.</summary>
     public long BoundaryUpper { get; }
+    /// <summary>Gets a value indicating whether an evaluation may be handed ranges computed while the rule runs.</summary>
+    public bool LiveRanges { get; }
     /// <summary>Gets the inclusive lower bound of a member's value.</summary>
     public long Lower { get; }
     /// <summary>Gets the most component cells the flood may settle.</summary>
@@ -187,16 +192,28 @@ public sealed class BoardComponentQuery : BoardQuery {
     /// <summary>Gets the plane window the board's planes span, or <see langword="null"/> when it keeps none: the flood
     /// then reads its member and boundary cells from the planes instead of every cell.</summary>
     public (long Lower, int Width)? Planes { get; }
+    /// <summary>Gets the member and boundary ranges the query was compiled with.</summary>
+    public BoardRanges Ranges => new(BoundaryLower: BoundaryLower, BoundaryUpper: BoundaryUpper, Lower: Lower, Upper: Upper);
     /// <inheritdoc/>
     public override bool ReadsWholeBoard => (Planes is null);
     /// <summary>Gets the inclusive upper bound of a member's value.</summary>
     public long Upper { get; }
     /// <inheritdoc/>
     public override long Visits => ((((long)(MaxVisits + 1)) * Topology.DirectionCount) + Topology.CellCount + ((Planes is { } planes)
-        ? (Puck.Maths.BitmapIndex.RangeReads(lanes: Topology.CellCount, lower: Lower, upper: Upper, width: planes.Width, windowLower: planes.Lower)
-            + Puck.Maths.BitmapIndex.RangeReads(lanes: Topology.CellCount, lower: BoundaryLower, upper: BoundaryUpper, width: planes.Width, windowLower: planes.Lower))
+        ? (LiveRanges
+            ? (2L * Puck.Maths.BitmapIndex.MostRangeReads(lanes: Topology.CellCount, width: planes.Width))
+            : (Puck.Maths.BitmapIndex.RangeReads(lanes: Topology.CellCount, lower: Lower, upper: Upper, width: planes.Width, windowLower: planes.Lower)
+                + Puck.Maths.BitmapIndex.RangeReads(lanes: Topology.CellCount, lower: BoundaryLower, upper: BoundaryUpper, width: planes.Width, windowLower: planes.Lower)))
         : (2L * Topology.CellCount)));
 }
+/// <summary>The value ranges a board flood or mask reads: the inclusive member range, and for a flood the inclusive
+/// boundary range. A query carries the ranges it was compiled with; a rule that computes them while it runs hands an
+/// evaluation its own.</summary>
+/// <param name="Lower">The inclusive lower bound of a member's value.</param>
+/// <param name="Upper">The inclusive upper bound of a member's value.</param>
+/// <param name="BoundaryLower">The inclusive lower bound of a boundary cell's value.</param>
+/// <param name="BoundaryUpper">The inclusive upper bound of a boundary cell's value.</param>
+public readonly record struct BoardRanges(long Lower, long Upper, long BoundaryLower, long BoundaryUpper);
 /// <summary>The 64-bit cell-set mask of cells whose value lies in an inclusive range (<see cref="BoardQueryKind.Mask"/>).
 /// Over a board whose declarations give it a plane window (<see cref="BoardMask.TryPlaneWindow"/>) the arena answers
 /// from the board's value planes, reading the planes the range covers instead of every cell.</summary>
@@ -207,32 +224,41 @@ public sealed class BoardMaskQuery : BoardQuery {
     /// <param name="planes">The plane window of the board the query reads, as <see cref="BoardMask.TryPlaneWindow"/>
     /// answers it for that row, or <see langword="null"/> when the board keeps no planes and is read cell by
     /// cell.</param>
-    public BoardMaskQuery(CompiledTopology topology, long lower, long upper, (long Lower, int Width)? planes = null) : base(
+    /// <param name="liveRanges">Whether an evaluation may be handed a range of its own (<see cref="BoardRanges"/>),
+    /// computed while the rule runs, so the query is priced for the costliest range its planes can read.</param>
+    public BoardMaskQuery(CompiledTopology topology, long lower, long upper, (long Lower, int Width)? planes = null, bool liveRanges = false) : base(
         BoardQueryKind.Mask,
         topology
     ) {
         Lower = lower;
         Upper = upper;
         Planes = planes;
+        LiveRanges = liveRanges;
     }
 
+    /// <summary>Gets a value indicating whether an evaluation may be handed a range computed while the rule runs.</summary>
+    public bool LiveRanges { get; }
     /// <summary>Gets the inclusive range lower bound.</summary>
     public long Lower { get; }
     /// <summary>Gets the plane window the board's planes span, or <see langword="null"/> when it keeps none.</summary>
     public (long Lower, int Width)? Planes { get; }
+    /// <summary>Gets the range the query was compiled with, as a member range with an empty boundary.</summary>
+    public BoardRanges Ranges => new(BoundaryLower: 0L, BoundaryUpper: -1L, Lower: Lower, Upper: Upper);
     /// <inheritdoc/>
     public override bool ReadsWholeBoard => (Planes is null);
     /// <summary>Gets the inclusive range upper bound.</summary>
     public long Upper { get; }
     /// <inheritdoc/>
     public override long Visits => ((Planes is { } planes)
-        ? Puck.Maths.BitmapIndex.RangeReads(
-            lanes: Topology.CellCount,
-            lower: Lower,
-            upper: Upper,
-            width: planes.Width,
-            windowLower: planes.Lower
-        )
+        ? (LiveRanges
+            ? Puck.Maths.BitmapIndex.MostRangeReads(lanes: Topology.CellCount, width: planes.Width)
+            : Puck.Maths.BitmapIndex.RangeReads(
+                lanes: Topology.CellCount,
+                lower: Lower,
+                upper: Upper,
+                width: planes.Width,
+                windowLower: planes.Lower
+            ))
         : Topology.CellCount);
 }
 /// <summary>The least 64-bit fingerprint of the board's values over every point-group element (<see cref="BoardQueryKind.Canonical"/>).</summary>

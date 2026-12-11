@@ -56,6 +56,8 @@ public sealed class ArenaSearchBestTargetLawTests {
                 )]
         ) {
             Scored = true,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
 
     // The score is ten times the piece's cell for whoever moved it there. At depth one the mover takes cell 3; at

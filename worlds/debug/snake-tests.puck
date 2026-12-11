@@ -1,0 +1,295 @@
+// Snake played as cells alone from the standard's library (../standard/games/snake/rules.puck), with no station to show
+// it: `puck test worlds/debug/snake-tests.puck --reproduce`. Two independent 16x16 tables: table 0 tests rules,
+// two-turn queueing, uncapped growth past 6 segments, vacating-tail chase, wall vs wrap, speed-up, multiplayer head-on
+// and body collisions, and persistent best score; table 1 stays isolated.
+
+schema: "puck.world.definition.v1"
+documentId: "snake-tests"
+
+import "../standard/games/snake/rules"
+
+state {
+  world {
+    snakeState(count: 2, size: 16, wrap: false, startPeriod: 4, minPeriod: 2, speedStep: 2, playing: 1, seatsMask: 1)
+  }
+}
+snakeGame(count: 2, size: 16)
+
+grants [
+  { budget: 128, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeAsk" }
+  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnReq1" }
+  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnSer1" }
+  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnReq2" }
+  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnSer2" }
+]
+
+// Starting a solo game spawns snake 1 at row 3 cols 10,9,8 heading -X (2), places food from table 0's seeded stream,
+// and leaves table 1 untouched. A long first period keeps the first beat past the reading.
+test "starting solo spawns snake 1, places seeded food and isolates table 1" {
+  given {
+    snakeStartPeriod[0] = 30
+  }
+  when {
+    seat1: world.state.cell.set snakeAsk 0 1
+    ticks 4
+  }
+  expect {
+    snakeStage[0] == 1
+    snakeSolo[0] == 1
+    snakeAlive1[0] == 1
+    snakeAlive2[0] == 0
+    snakeLength1[0] == 3
+    snakeHead1[0] == 56
+    snakeTail1[0] == 58
+    snakeHeading1[0] == 2
+    snakeFoodPlaced[0] == 1
+    snakeFoodCell[0] >= 0
+    snakeCellOf0[snakeFoodCell[0]] == 9
+    snakeStage[1] == 0
+    snakeAlive1[1] == 0
+  }
+}
+
+// Two quick turns queued before a beat (up then east = U-turn) are both kept and executed across two beats, while a
+// direct 180-degree reversal is ignored.
+test "two quick turns between beats execute in order and 180 reversal is refused" {
+  when {
+    seat1: world.state.cell.set snakeAsk 0 1
+    ticks 2
+    // Currently heading 2 (-X): reversal to 0 (+X) must be ignored.
+    seat1: world.state.cell.set snakeTurnReq1 0 0
+    seat1: world.state.cell.set snakeTurnSer1 0 1 add
+    ticks 1
+    // Queue 1 (+Z) then 0 (+X) before the beat fires: both must be kept!
+    seat1: world.state.cell.set snakeTurnReq1 0 1
+    seat1: world.state.cell.set snakeTurnSer1 0 1 add
+    ticks 1
+    seat1: world.state.cell.set snakeTurnReq1 0 0
+    seat1: world.state.cell.set snakeTurnSer1 0 1 add
+    ticks 8
+  }
+  expect {
+    snakeHeading1[0] == 0
+    // Beat 1 moved (8,3)->(8,4)=72, beat 2 moved (8,4)->(9,4)=73.
+    snakeHead1[0] == 73
+    snakeAlive1[0] == 1
+  }
+}
+
+// Uncapped growth: eating 7 meals in a row grows snake 1 from length 3 to length 10 (well past the archived 6-segment
+// cap), updates score to 70, raises persistent best score to 70, and speeds up the beat period.
+test "snake grows past 6 segments with no cap, raises best score and speeds up" {
+  given {
+    snakeStage[0] = 1
+    snakeSolo[0] = 1
+    snakeAlive1[0] = 1
+    snakeHeading1[0] = 0
+    snakeTail1[0] = 32
+    snakeHead1[0] = 34
+    snakeLength1[0] = 3
+    snakeNextBeat[0] = 2
+    snakeFoodPlaced[0] = 1
+    snakeCellOf0[32] = 1
+    snakeCellOf0[33] = 1
+    snakeCellOf0[34] = 5
+    snakeNextOf0[32] = 33
+    snakeNextOf0[33] = 34
+    // Line up 7 meals ahead along row 2 (cols 3..9 = cells 35..41).
+    snakeCellOf0[35] = 9
+    snakeCellOf0[36] = 9
+    snakeCellOf0[37] = 9
+    snakeCellOf0[38] = 9
+    snakeCellOf0[39] = 9
+    snakeCellOf0[40] = 9
+    snakeCellOf0[41] = 9
+  }
+  when {
+    ticks 28
+  }
+  expect {
+    snakeAlive1[0] == 1
+    snakeLength1[0] == 10
+    snakeScore1[0] == 70
+    snakeBest[0] == 70
+    snakeMeals[0] == 7
+    snakeHead1[0] - snakeTail1[0] == 9
+  }
+}
+
+// Chasing your own vacating tail is legal: a 4-cell loop (cells 33->34->50->49) stepping from 49 to 33 survives!
+test "moving into your own vacating tail succeeds" {
+  given {
+    snakeStage[0] = 1
+    snakeSolo[0] = 1
+    snakeAlive1[0] = 1
+    snakeHeading1[0] = 3
+    snakeTail1[0] = 33
+    snakeHead1[0] = 49
+    snakeLength1[0] = 4
+    snakeNextBeat[0] = 2
+    snakeFoodPlaced[0] = 1
+    snakeCellOf0[33] = 1
+    snakeCellOf0[34] = 1
+    snakeCellOf0[50] = 1
+    snakeCellOf0[49] = 5
+    snakeNextOf0[33] = 34
+    snakeNextOf0[34] = 50
+    snakeNextOf0[50] = 49
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    snakeAlive1[0] == 1
+    snakeHead1[0] == 33
+    snakeTail1[0] == 34
+    snakeCellOf0[33] == 5
+  }
+}
+
+// Hitting a wall ends a solo run when wrap is off, keeping best score; restarting preserves best score.
+test "wall ends the run when wrap is off and best score persists across rounds" {
+  given {
+    snakeStage[0] = 1
+    snakeSolo[0] = 1
+    snakeWrap[0] = 0
+    snakeAlive1[0] = 1
+    snakeHeading1[0] = 2
+    snakeTail1[0] = 2
+    snakeHead1[0] = 0
+    snakeLength1[0] = 3
+    snakeScore1[0] = 40
+    snakeBest[0] = 40
+    snakeNextBeat[0] = 2
+    snakeFoodPlaced[0] = 1
+    snakeCellOf0[2] = 1
+    snakeCellOf0[1] = 1
+    snakeCellOf0[0] = 5
+    snakeNextOf0[2] = 1
+    snakeNextOf0[1] = 0
+  }
+  when {
+    ticks 4
+    seat1: world.state.cell.set snakeAsk 0 1
+    ticks 4
+  }
+  expect {
+    snakeStage[0] == 1
+    snakeAlive1[0] == 1
+    snakeScore1[0] == 0
+    snakeBest[0] == 40
+  }
+}
+
+// When wrap is enabled, stepping past column 0 wraps cleanly to column 15.
+test "wrap mode crosses the edge to the opposite side" {
+  given {
+    snakeStage[0] = 1
+    snakeSolo[0] = 1
+    snakeWrap[0] = 1
+    snakeAlive1[0] = 1
+    snakeHeading1[0] = 2
+    snakeTail1[0] = 2
+    snakeHead1[0] = 0
+    snakeLength1[0] = 3
+    snakeNextBeat[0] = 2
+    snakeFoodPlaced[0] = 1
+    snakeCellOf0[2] = 1
+    snakeCellOf0[1] = 1
+    snakeCellOf0[0] = 5
+    snakeNextOf0[2] = 1
+    snakeNextOf0[1] = 0
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    snakeAlive1[0] == 1
+    snakeHead1[0] == 15
+    snakeCellOf0[15] == 5
+  }
+}
+
+// Multiplayer: snake 1 colliding into snake 2's body ends snake 1 and awards the round to snake 2.
+test "running into another snake awards the win to the last snake moving" {
+  given {
+    snakeStage[0] = 1
+    snakeSolo[0] = 0
+    snakeAlive1[0] = 1
+    snakeAlive2[0] = 1
+    snakeHeading1[0] = 0
+    snakeHeading2[0] = 1
+    // Snake 1 heads east (34 -> 35 -> hits snake 2 body at 35).
+    snakeTail1[0] = 32
+    snakeHead1[0] = 34
+    snakeLength1[0] = 3
+    snakeCellOf0[32] = 1
+    snakeCellOf0[33] = 1
+    snakeCellOf0[34] = 5
+    snakeNextOf0[32] = 33
+    snakeNextOf0[33] = 34
+    // Snake 2 runs north along col 3: cells 19 -> 35 -> 51 (head 51 heading +Z to 67).
+    snakeTail2[0] = 19
+    snakeHead2[0] = 51
+    snakeLength2[0] = 3
+    snakeCellOf0[19] = 2
+    snakeCellOf0[35] = 2
+    snakeCellOf0[51] = 6
+    snakeNextOf0[19] = 35
+    snakeNextOf0[35] = 51
+    snakeNextBeat[0] = 2
+    snakeFoodPlaced[0] = 1
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    snakeStage[0] == 2
+    snakeAlive1[0] == 0
+    snakeAlive2[0] == 1
+    snakeWinner[0] == 2
+    snakeWins2[0] == 1
+  }
+}
+
+// Multiplayer head-on collision: both snakes entering the same cell die simultaneously for a draw.
+test "head-on collision between two snakes ends in a draw" {
+  given {
+    snakeStage[0] = 1
+    snakeSolo[0] = 0
+    snakeAlive1[0] = 1
+    snakeAlive2[0] = 1
+    snakeHeading1[0] = 0
+    snakeHeading2[0] = 2
+    // Snake 1 at col 2..4 row 2 heading east -> target col 5 (cell 37).
+    snakeTail1[0] = 34
+    snakeHead1[0] = 36
+    snakeLength1[0] = 3
+    snakeCellOf0[34] = 1
+    snakeCellOf0[35] = 1
+    snakeCellOf0[36] = 5
+    snakeNextOf0[34] = 35
+    snakeNextOf0[35] = 36
+    // Snake 2 at col 8..6 row 2 heading west -> target col 5 (cell 37).
+    snakeTail2[0] = 40
+    snakeHead2[0] = 38
+    snakeLength2[0] = 3
+    snakeCellOf0[40] = 2
+    snakeCellOf0[39] = 2
+    snakeCellOf0[38] = 6
+    snakeNextOf0[40] = 39
+    snakeNextOf0[39] = 38
+    snakeNextBeat[0] = 2
+    snakeFoodPlaced[0] = 1
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    snakeStage[0] == 2
+    snakeAlive1[0] == 0
+    snakeAlive2[0] == 0
+    snakeWinner[0] == 0
+  }
+}

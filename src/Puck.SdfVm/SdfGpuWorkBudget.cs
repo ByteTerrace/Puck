@@ -9,11 +9,16 @@ namespace Puck.SdfVm;
 /// leaves free (<see cref="Share"/>), by each job's measured GPU time, and at most
 /// <see cref="SdfGpuWork.UploadBytesPerSecond"/> of host payload staged, for the residencies together.
 /// <para>
-/// The share follows the frame (<see cref="Observe"/>). The presentation reports, each frame, the display's period and the
-/// GPU time the frame's own submissions took (every view's, nested views among them, read back from their timestamps);
-/// every <see cref="FollowFrames"/> frames the budget sets its share to what the frames' mean leaves of the period, short
-/// of <see cref="HeadroomShare"/> of it, between <see cref="LeastFrameSeconds"/> of each period and
-/// <see cref="SdfGpuWork.GpuShare"/>. A frame that needs more of the period lowers the share at once; a frame that
+/// The share follows the frame (<see cref="Observe"/>). The frame's GPU time is everything the frame itself submits: the
+/// presentation reports, each frame, the display's period and the GPU time the render graph's submissions took (every
+/// view's, nested views among them, read back from their timestamps), and every residency reports its frame upload's
+/// (<see cref="Uploaded"/>: its copies, still and pose kernels and the world's shadow layers), which the next reading adds
+/// to the graph's. Every <see cref="FollowFrames"/> frames the budget sets its share to what the frames' mean leaves of
+/// the period, short of <see cref="HeadroomShare"/> of it, between <see cref="LeastFrameSeconds"/> of each period and
+/// <see cref="SdfGpuWork.GpuShare"/>, so the frame's own work and one frame allowance of background work together fit the
+/// period short of the headroom whenever the frame leaves at least <see cref="LeastFrameSeconds"/>; past that the frame
+/// is over its period (<see cref="FrameOver"/>) and background work keeps only that floor, the one exception, small and
+/// named, that keeps lighting and the bake moving. A frame that needs more of the period lowers the share at once; a frame that
 /// needs less raises it by at most <see cref="RiseShare"/> a step, and not on the step after a fall, so a share that
 /// fell does not climb back into the frame that pushed it down. With no reading (no display period, or no timed
 /// submission: a device without timestamps, or one not read back yet) the share stands at
@@ -35,17 +40,19 @@ namespace Puck.SdfVm;
 /// over a long gap (up to <see cref="MostBankSeconds"/> of the share) queue more than an allowance ahead of a frame. A job
 /// entered before that frame's submissions runs ahead of it, and the next frame waits behind that frame whatever the job
 /// holds, so it no longer counts against the next frame: counting every job in flight would hold the work to one
-/// allowance per round trip through the queue (two or three frames) rather than one a frame. The one exception keeps work
-/// progressing: a job with nothing in flight at all is admitted whatever its price. The first service whose job does not fit what is left holds the budget
-/// (<see cref="Hold"/>): every other budgeted job waits, so the queue drains, and the holder's next take then runs alone.
-/// While the frame is over its period (<see cref="FrameOver"/>) the frame itself is what the job would queue behind, so
-/// the holder's job runs only once the share has paid for it: the credit banks its price at the share's rate. A job past
-/// the allowance is so admitted at most at the share's pace, and never not at all: a unit costlier than what is left (a
-/// bake lattice, which is never split) would otherwise wait for good while another residency's service keeps the queue
-/// busy or the frames stay over their period, and the bake behind it would never settle. The work the frame owes
+/// allowance per round trip through the queue (two or three frames) rather than one a frame. No job is admitted whole
+/// because nothing is in flight: a client cuts its job to the allowance (<see cref="SdfGpuWorkAllowance.UnitsWithin"/>)
+/// or waits. The one exception keeps work progressing, at the share's pace: the first service whose job does not fit
+/// what is left holds the budget (<see cref="Hold"/>), every other budgeted job waits, so the queue drains, the credit
+/// banks the held job's price at the share's rate, and with nothing in flight and the price banked the holder's take is
+/// admitted whatever its price and runs alone. A job past the allowance is so admitted at most at the share's pace, and
+/// never not at all: a unit costlier than the allowance (a bake lattice, which is never split) would otherwise wait for
+/// good, and the bake behind it would never settle. The work the frame owes
 /// (<see cref="OwedAllowance"/>) takes the same hold: an owed job past what is left of the owed allowance holds the
-/// budget, every other service's owed and budgeted job waits, and the holder's job is admitted once nothing is queued,
-/// with no credit to bank since it is the frame's own. The queued length moves only through a charge
+/// budget (<see cref="Hold"/> with <c>owed</c>), every other service's owed and budgeted job waits, and the holder's job
+/// is admitted whole once nothing is queued and the owed credit, which accrues at the owed allowance's rate, has banked
+/// its price: an owed unit that never splits (a bake lattice) costs frames at most at the owed allowance's pace, as an
+/// optional one does at the share's. The queued length moves only through a charge
 /// (<see cref="ChargeGpu"/>, which enters the job), that charge's leaving (<see cref="Leave"/>, once its job completed or
 /// was abandoned) and a frame passing (<see cref="FramePassed"/>, which the presentation calls once a frame after the
 /// frame submitted); the service leaves each charge at the one place a slot gives up its job.
@@ -53,9 +60,11 @@ namespace Puck.SdfVm;
 /// <para>
 /// The claim that background work never costs a frame is counted (<see cref="FramesMissedBehind"/>). The service hands
 /// over each job's span on the queue's timestamp clock (<see cref="Ran"/>) and the presentation each frame's
-/// (<see cref="Observe"/>); a frame is behind background work when background work ran on the queue directly before its
-/// first submission (no idle gap past <see cref="QueueGapSeconds"/>) or between its submissions, and it may have been missed
-/// for it when that work and the frame's own GPU time together exceed the display's period. The count is an upper bound:
+/// (<see cref="Observe"/>), and every residency its upload's (<see cref="Uploaded"/>); a frame is behind background work
+/// when background work ran on the queue directly before its first submission (no idle gap past
+/// <see cref="QueueGapSeconds"/>, the frame's own uploads bridging, never counted) or between its submissions, and it may
+/// have been missed for it when that work and the frame's own GPU time, its uploads included, together exceed the
+/// display's period. The count is an upper bound:
 /// the queue's clock does not show when the frame reached the queue, so the whole run of background work ahead of it is
 /// charged as its wait.
 /// </para>
@@ -90,11 +99,14 @@ namespace Puck.SdfVm;
 /// frame newly judged missed behind background work (<see cref="FramesMissedBehind"/>), halves the allowance at once
 /// (<see cref="OwedFallShare"/>) and holds it for <see cref="FollowFrames"/> readings; any other reading past the hold
 /// raises it by <see cref="OwedRiseShare"/> of the period. It stays between the floor (<see cref="OwedFloorOf"/>:
-/// <see cref="SdfGpuWork.GpuShare"/> of the period, or of the frames' own GPU time while they are over it) and the ceiling
-/// (<see cref="OwedCeilingOf"/>): the period short of <see cref="HeadroomShare"/> less the frames' own GPU time at the
-/// adapter's highest clock (their measured mean scaled by the clock share <see cref="Observe"/> is handed; as measured
-/// without one), never more than one period, and the floor until a window of readings has measured the frames. So
-/// presentation governs it, and the timestamps only bound it. Owed jobs enter the queue ahead of
+/// <see cref="SdfGpuWork.GpuShare"/> of the period) and the ceiling (<see cref="OwedCeilingOf"/>): the period short of
+/// <see cref="HeadroomShare"/> less the frames' own GPU time at the adapter's highest clock (their measured mean scaled by
+/// the clock share <see cref="Observe"/> is handed; as measured without one), never more than one period, and the floor
+/// until a window of readings has measured the frames. While the frames' own work is over the period
+/// (<see cref="FrameOver"/>) both stand at <see cref="LeastFrameSeconds"/>: a frame already at its period has no idle time
+/// to lend, and a quarter period more would push a frame that still makes its refresh past it, so owed work keeps the
+/// floor optional work keeps, and an owed unit past it (a lattice, never split) runs through the hold. So presentation
+/// governs it, and the timestamps only bound it. Owed jobs enter the queue ahead of
 /// the next frame as every charged job does, so the jobs queued ahead of one frame fit the owed allowance and the
 /// ordinary jobs still fit <see cref="FrameAllowanceSeconds"/>; they never draw on the credit, so the ordinary work
 /// (landing, lighting) keeps its share beside them (<see cref="ChargeGpu"/>). The landing of a mesh a staged draw waits for
@@ -125,13 +137,15 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// <summary>The most GPU time, in seconds, the budget owes: half a second. Charges past it are dropped and
     /// counted.</summary>
     public const double MostDebtSeconds = 0.5;
-    /// <summary>The least GPU time, in seconds, each display period grants background work however full the frame is: one
-    /// millisecond, so lighting and the bake never starve while the frame's own passes fill the period. Past that the
-    /// frame keeps its time, and the lighting's age grows.</summary>
+    /// <summary>The least GPU time, in seconds, each display period grants optional background work however full the
+    /// frame is: one millisecond, so the lighting's history fill and the bake never starve while the frame's own passes
+    /// fill the period. Half of it left a view that stands over its period filling its lighting's histories for good,
+    /// since they aged as fast as the fill reached them. Past it the frame keeps its time, and the lighting's age grows;
+    /// a unit costlier than it runs through the hold at the share's pace (<see cref="Hold"/>).</summary>
     public const double LeastFrameSeconds = 0.001;
-    /// <summary>The share of the display period the budget leaves the frame beyond the GPU time its submissions measured:
-    /// a tenth, for the time between them that no timestamp covers (the present, the queue's gaps) and for frame-to-frame
-    /// variation the mean does not show.</summary>
+    /// <summary>The share of the display period the budget leaves the frame beyond the GPU time its submissions measured
+    /// (the render graph's and the uploads'): a tenth, for the queue time no timestamp covers (the present, barriers and
+    /// commands between timed spans, the queue's gaps) and for frame-to-frame variation the mean does not show.</summary>
     public const double HeadroomShare = 0.1;
     /// <summary>The period, in seconds, the allowance is read against while no display period is known: a 60 Hz
     /// frame.</summary>
@@ -146,9 +160,9 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// waited for nothing that ran before it: a tenth of a millisecond, above the queue's own gap between two
     /// submissions.</summary>
     public const double QueueGapSeconds = 1e-4;
-    /// <summary>The background jobs' queue spans the budget keeps to judge frames by: the latest 64, several frames'
-    /// worth of every slot of several services.</summary>
-    public const int KeptSpans = 64;
+    /// <summary>The background jobs' and uploads' queue spans the budget keeps to judge frames by: the latest 128,
+    /// several frames' worth of every slot of several services and of their residencies' uploads.</summary>
+    public const int KeptSpans = 128;
     /// <summary>The frames' readings a frame's judgement waits for after its own: two, so the background jobs that ran
     /// before it on the queue, whose fences signaled before its timestamps were written, have been answered and their spans
     /// handed over.</summary>
@@ -207,6 +221,12 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     private double m_windowSeconds;
     private double m_frameSeconds;
     private bool m_over;
+    // The uploads' GPU time the residencies reported since the latest reading (Uploaded), which the next reading adds to
+    // the graph's; its sum over the window, and the window's mean the last step read, the part of m_frameSeconds that is
+    // the uploads'.
+    private double m_uploadPending;
+    private double m_windowUploadSeconds;
+    private double m_uploadSeconds;
     private bool m_holding;
     // The wall time between the frames' readings: when the latest came, the window's sum, and the mean the last step
     // read; and the owed allowance that step set (OwedFrameSecondsOf), with the owed jobs charged and their measured GPU
@@ -216,6 +236,11 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     private int m_windowIntervals;
     private double m_interval;
     private double m_owedFrame = (SdfGpuWork.GpuShare * ReferencePeriodSeconds);
+    // The owed work's credit, in GPU seconds: it accrues by wall time at the owed allowance's rate (m_owedFrame a period),
+    // every owed charge debits it and its settlement replaces the debit with the measurement, floored at MostDebtSeconds
+    // of debt. Only an owed unit past the owed allowance reads it: with nothing queued, the holder of an owed hold
+    // (m_heldOwed) runs its unit whole once the credit covers the unit's price (OwedAllowance).
+    private double m_owedCredit = (SdfGpuWork.GpuShare * ReferencePeriodSeconds);
     private long m_owedJobs;
     private double m_owedSeconds;
     // The owed allowance's control (StepOwed): its ceiling as last set, the clock share the frames ran at, whether a
@@ -246,14 +271,17 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     // holder last asked, and the holds begun.
     private SdfGpuWorkTurn? m_holder;
     private double m_heldSeconds;
+    // Whether the held job is owed work, whose whole admission the owed credit pays for rather than the GPU credit.
+    private bool m_heldOwed;
     private long m_heldAt;
     private long m_holds;
     // Every service's turn (Join), in the order they joined.
     private readonly List<SdfGpuWorkTurn> m_turns = [];
 
-    // The latest background jobs' spans on the queue's clock (a ring), the frames awaiting judgement with the reading
-    // they were taken at, and what the judgements counted.
-    private readonly (double Start, double End)[] m_spans = new (double Start, double End)[KeptSpans];
+    // The latest background jobs' and uploads' spans on the queue's clock (a ring), an upload's marked Own (the frame's
+    // own work, which bridges the run ahead of a frame but is never its wait), the frames awaiting judgement with the
+    // reading they were taken at, and what the judgements counted.
+    private readonly (double Start, double End, bool Own)[] m_spans = new (double Start, double End, bool Own)[KeptSpans];
     private int m_spanNext;
     private int m_spanCount;
     private readonly Queue<PendingFrame> m_pendingFrames = new();
@@ -303,6 +331,14 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             lock (m_gate) { return m_share; }
         }
     }
+    /// <summary>Gets the frame's own GPU time, in seconds: the render graph's nodes and the residencies' uploads, as the
+    /// mean of the latest <see cref="FollowFrames"/> readings (<see cref="Observe"/>), or zero while no frame is
+    /// measured. Background work is not in it. Safe to read from any thread.</summary>
+    public double FrameSeconds {
+        get {
+            lock (m_gate) { return (m_frameMeasured ? m_frameSeconds : 0.0); }
+        }
+    }
     /// <summary>Gets the GPU time, in seconds, one job of background work may take: the share of one display period. A
     /// job runs whole before the frame submitted after it, so every client cuts its jobs to this at its kind's measured
     /// rate (<see cref="SdfGpuWorkRate.UnitsWithin"/>). Safe to read from any thread.</summary>
@@ -312,12 +348,11 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         }
     }
     /// <summary>Returns what a service's next budgeted job may take before the frame's deadline
-    /// (<see cref="SdfGpuWorkAllowance"/>): the frame allowance less the priced length of the charged jobs in flight while
-    /// any is; the whole allowance, admitting a job whatever its price, with nothing queued and room in the frame. While
-    /// the frame is over its period with nothing queued, the job must fit the allowance, except the holder's
-    /// (<see cref="Hold"/>) once the credit has banked its held job's price, which is admitted whatever its price. While a
-    /// hold stands every other service's job waits (no seconds), so the queue drains for the holder. Safe to call from any
-    /// thread.</summary>
+    /// (<see cref="SdfGpuWorkAllowance"/>): the frame allowance less the priced length of the charged jobs entered ahead of
+    /// the next frame, or the whole allowance with none, and the job must fit it, however little is in flight. The one
+    /// exception is the holder's job (<see cref="Hold"/>): with nothing in flight and the credit banked to its held price,
+    /// it is admitted whatever its price. While a hold stands every other service's job waits (no seconds), so the queue
+    /// drains for the holder. Safe to call from any thread.</summary>
     /// <param name="turn">The asking service's turn (<see cref="Join"/>).</param>
     /// <returns>The allowance.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="turn"/> is <see langword="null"/>.</exception>
@@ -332,25 +367,25 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
             if (HeldFrom(holder: holder, turn: turn)) { return Drained; }
             if (m_aheadJobs > 0) { return new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (allowance - m_ahead))); }
-            // A job still in flight ahead of an earlier frame leaves the next frame's allowance whole, but the job must fit
-            // it: only a job with nothing in flight at all is admitted whatever its price.
-            if (m_queuedJobs > 0) { return new(Queued: true, Seconds: allowance); }
-            if (!m_over || ((holder is not null) && (m_credit >= m_heldSeconds))) { return new(Queued: false, Seconds: allowance); }
+            // A job still in flight ahead of an earlier frame leaves the next frame's allowance whole; with nothing in flight
+            // the holder's job runs whole once the share has paid for it, and every other job fits the allowance.
+            if ((m_queuedJobs == 0) && (holder is not null) && !m_heldOwed && (m_credit >= m_heldSeconds)) { return new(Queued: false, Seconds: allowance); }
             return new(Queued: true, Seconds: allowance);
         }
     }
     /// <summary>Holds the budget for a service whose next job, priced at <paramref name="seconds"/>, does not fit what is
     /// left of the allowance: every other service's budgeted job waits, so the jobs queued ahead drain, and with nothing
-    /// queued the holder's take is admitted whatever its price, at once while the frame has room, and while the frame is
-    /// over its period once the credit, which banks the price at the share's rate, covers it (<see cref="AllowanceOf"/>).
-    /// Without it, a job past what is left waits for good while another service keeps the queue busy, or while the frame
-    /// stays over its period. The hold stands while the holder asks again within <see cref="ActiveSeconds"/>, and ends at
+    /// queued the holder's take is admitted whatever its price once the credit, which banks the price at the share's rate,
+    /// covers it (<see cref="AllowanceOf"/>). Without it, a job past the allowance waits for good, or while another service
+    /// keeps the queue busy. The hold stands while the holder asks again within <see cref="ActiveSeconds"/>, and ends at
     /// the holder's next charge, or when it finds nothing to take (<see cref="Idle"/>) or parts (<see cref="Part"/>). A
-    /// service that asks while another holds holds nothing.</summary>
+    /// service that asks while another holds holds nothing. An owed job's hold (<paramref name="owed"/>) is paid for by
+    /// the owed credit instead, which banks the price at the owed allowance's rate (<see cref="OwedAllowance"/>).</summary>
     /// <param name="turn">The service's turn.</param>
     /// <param name="seconds">The held job's priced GPU time, in seconds.</param>
+    /// <param name="owed">Whether the held job is work the frame owes (<see cref="OwedAllowance"/>).</param>
     /// <exception cref="ArgumentNullException"><paramref name="turn"/> is <see langword="null"/>.</exception>
-    public void Hold(SdfGpuWorkTurn turn, double seconds) {
+    public void Hold(SdfGpuWorkTurn turn, double seconds, bool owed = false) {
         ArgumentNullException.ThrowIfNull(argument: turn);
         if (!double.IsFinite(d: seconds) || !(seconds > 0.0)) { return; }
 
@@ -361,6 +396,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             if (m_holder is null) { m_holds++; }
             m_holder = turn;
             m_heldSeconds = seconds;
+            m_heldOwed = owed;
             m_heldAt = now;
         }
     }
@@ -380,21 +416,23 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     private void LetGo() {
         m_holder = null;
         m_heldSeconds = 0.0;
+        m_heldOwed = false;
     }
-    /// <summary>Gets whether the frames' own GPU time, as the last step of the share read it, fills the display's period
-    /// short of <see cref="HeadroomShare"/> (<see cref="FrameIsOver"/>): the budget then holds even an unqueued job to the
-    /// frame allowance. Safe to read from any thread.</summary>
+    /// <summary>Gets whether the frames' own GPU time (the render graph's and the uploads'), as the last step of the share
+    /// read it, fills the display's period short of <see cref="HeadroomShare"/> (<see cref="FrameIsOver"/>): background
+    /// work, owed or optional, then keeps <see cref="LeastFrameSeconds"/> a period. Safe to read from any thread.</summary>
     public bool FrameOver {
         get {
             lock (m_gate) { return m_over; }
         }
     }
     /// <summary>Gets how long a service whose next job the deadline holds waits before it offers the job again: the priced
-    /// length of the charged jobs in flight, and while the frame is over its period at least one period, since nothing
-    /// queued will complete to wake it. Safe to read from any thread.</summary>
+    /// length of the charged jobs in flight, at most a period; at least one period while the frame is over its period or
+    /// nothing is in flight, since the job then waits for the credit to bank its price and nothing queued will complete to
+    /// wake it. Safe to read from any thread.</summary>
     public double DeadlineRetrySeconds {
         get {
-            lock (m_gate) { return (m_over ? Math.Max(val1: m_queued, val2: m_period) : Math.Min(val1: m_queued, val2: m_period)); }
+            lock (m_gate) { return ((m_over || (m_queuedJobs == 0)) ? Math.Max(val1: m_queued, val2: m_period) : Math.Min(val1: m_queued, val2: m_period)); }
         }
     }
     /// <summary>Returns whether a frame whose own submissions take <paramref name="frameSeconds"/> of GPU time each
@@ -406,12 +444,15 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     public static bool FrameIsOver(double periodSeconds, double frameSeconds) =>
         (double.IsFinite(d: frameSeconds) && (frameSeconds >= ((1.0 - HeadroomShare) * periodSeconds)));
     /// <summary>Returns what a service's next job the frame owes may take before the frame's deadline: the owed frame
-    /// allowance (<see cref="OwedFrameSeconds"/>) less the priced length of every charged job in flight, owed or not, and
-    /// whether any is; no seconds while another service holds the budget (<see cref="Hold"/>), so the queue drains for the
-    /// holder's job, which is then admitted whatever its price. Without that, an owed job priced past what is left (a bake
-    /// lattice's next sample window after its first window measured slow) waits for good while any other owed work keeps
-    /// the queue busy: the hold's progress guarantee covers owed work as it does the rest. Safe to read from any
-    /// thread.</summary>
+    /// allowance (<see cref="OwedFrameSeconds"/>) less the priced length of the charged jobs queued ahead of the next frame,
+    /// which the job must fit however little is in flight; no seconds while another service holds the budget
+    /// (<see cref="Hold"/>), so the queue drains for the holder's job. The one exception is the holder's own owed job: with
+    /// nothing in flight and the owed credit banked to its held price it is admitted whatever its price. Without the hold,
+    /// an owed job priced past what is left (a bake lattice that never splits, or its next sample window after its first
+    /// measured slow) waits for good while any other owed work keeps the queue busy; without the credit, it runs whole at
+    /// every empty queue, and each such unit costs the frames queued behind it its whole length. So an owed unit past the
+    /// owed allowance runs at most at that allowance's pace, a first detail landing later by the unit's price over the owed
+    /// rate. Safe to call from any thread.</summary>
     /// <param name="turn">The asking service's turn (<see cref="Join"/>).</param>
     /// <param name="awaitedShare">The share of the frame's idle GPU time (what its own submissions at the adapter's highest
     /// clock leave of the period short of <see cref="HeadroomShare"/>; the period's, before any frame is measured) the
@@ -426,11 +467,14 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         var now = m_time.GetTimestamp();
 
         lock (m_gate) {
-            if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return Drained; }
+            var holder = HolderAt(now: now);
+
+            if (HeldFrom(holder: holder, turn: turn)) { return Drained; }
 
             var owed = ((awaitedShare > 0.0) ? Math.Max(val1: m_owedFrame, val2: AwaitedSecondsOf(awaitedShare: awaitedShare)) : m_owedFrame);
 
-            return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: owed) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (owed - m_ahead))));
+            if (m_queuedJobs != 0) { return new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (owed - m_ahead))); }
+            return (((holder is not null) && m_heldOwed && (m_owedCredit >= m_heldSeconds)) ? new(Queued: false, Seconds: owed) : new(Queued: true, Seconds: owed));
         }
     }
     /// <summary>Gets the GPU time, in seconds, the jobs the frame owes may queue ahead of one frame, as the latest reading
@@ -454,16 +498,14 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         return (double.IsNaN(d: idle) ? least : Math.Clamp(max: periodSeconds, min: least, value: idle));
     }
     /// <summary>Returns the least GPU time, in seconds, the work the frame owes may queue ahead of one frame:
-    /// <see cref="SdfGpuWork.GpuShare"/> of the display's period, or of the frames' own GPU time where that is longer. A
-    /// frame over its period presents once per its own length, not once per period, so the owed work keeps the same share
-    /// of each presented frame however slow the frames run: an arrival's detail, which ends the coarse floor a view shows,
-    /// is never starved by the frames that floor is drawn in. The frames' own time excludes background work, so the floor
-    /// does not feed on itself.</summary>
+    /// <see cref="SdfGpuWork.GpuShare"/> of the display's period, whether or not the frames' own work leaves room in it.
+    /// What a frame owes (its lighting's fill, an arrival's detail) is part of how the frame looks, so it keeps a rate
+    /// that finishes it: a floor that fell with an over-budget frame left a view that stands over its period owing its
+    /// lighting for good, since the relight adds work faster than a sliver of a millisecond a frame retires it. A frame
+    /// that already misses its refresh misses by more while the work lasts, and no longer once it is done.</summary>
     /// <param name="periodSeconds">The display's period, in seconds; positive.</param>
-    /// <param name="frameSeconds">The frames' own GPU time, in seconds; zero or less for a frame within its period.</param>
     /// <returns>The owed allowance's floor, in seconds.</returns>
-    public static double OwedFloorOf(double periodSeconds, double frameSeconds) =>
-        (SdfGpuWork.GpuShare * Math.Max(val1: periodSeconds, val2: (double.IsFinite(d: frameSeconds) ? frameSeconds : 0.0)));
+    public static double OwedFloorOf(double periodSeconds) => (SdfGpuWork.GpuShare * periodSeconds);
     // What a frame whose own submissions take `frameSeconds` leaves of its period short of HeadroomShare: the one
     // figure the share (ShareOf) and the owed ceiling (OwedCeilingOf) bound; NaN for a NaN input.
     private static double IdleSecondsOf(double periodSeconds, double frameSeconds) => (((1.0 - HeadroomShare) * periodSeconds) - Math.Max(val1: 0.0, val2: frameSeconds));
@@ -473,9 +515,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         (awaitedShare * Math.Max(val1: 0.0, val2: (m_frameMeasured ? IdleSecondsOf(frameSeconds: (m_frameSeconds * m_clockShare), periodSeconds: m_period) : m_period)));
     // One reading's step of the owed allowance's control law (OwedAllowance), under the gate: falls at once on a missed
     // refresh behind owed work or a frame newly judged missed behind background work, holds after a fall, and otherwise
-    // rises, between the floor and the ceiling.
+    // rises, between the floor and the ceiling; while the frames are over their period the ceiling is the floor
+    // (OwedCeilingOf), so the allowance stands there.
     private void StepOwed(double periodSeconds, double intervalSeconds) {
-        var least = OwedFloorOf(frameSeconds: (m_over ? m_frameSeconds : 0.0), periodSeconds: periodSeconds);
+        var least = OwedFloorOf(periodSeconds: periodSeconds);
 
         m_owedCeiling = (m_frameMeasured ? OwedCeilingOf(frameSeconds: (m_frameSeconds * m_clockShare), periodSeconds: periodSeconds) : least);
 
@@ -569,15 +612,16 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
         return (double.IsNaN(d: free) ? least : Math.Clamp(max: SdfGpuWork.GpuShare, min: least, value: free));
     }
-    /// <summary>Takes one presented frame's reading: the display's period and the GPU time the frame's own submissions
-    /// took, read back since the previous frame (zero for a frame that rendered nothing new). Every
-    /// <see cref="FollowFrames"/> readings it moves the share to <see cref="ShareOf"/> their mean: down at once, up by at
-    /// most <see cref="RiseShare"/> and not on the step after a fall. Lockstep and held frames never read the share
+    /// <summary>Takes one presented frame's reading: the display's period and the GPU time the render graph's submissions
+    /// took, read back since the previous frame (zero for a frame that rendered nothing new), to which it adds the
+    /// uploads the residencies reported since the previous reading (<see cref="Uploaded"/>): the frame's own GPU time.
+    /// Every <see cref="FollowFrames"/> readings it moves the share to <see cref="ShareOf"/> their mean: down at once, up
+    /// by at most <see cref="RiseShare"/> and not on the step after a fall. Lockstep and held frames never read the share
     /// (their work is unbudgeted), so a drain's result does not depend on it. A reading that carries the frame's span on
     /// the queue's clock is judged against the background jobs' spans <see cref="JudgeAfter"/> readings later
     /// (<see cref="FramesMissedBehind"/>).</summary>
     /// <param name="periodSeconds">The display's period, in seconds; positive.</param>
-    /// <param name="frameSeconds">The frame's own GPU time read back since the previous reading, in seconds.</param>
+    /// <param name="frameSeconds">The render graph's GPU time read back since the previous reading, in seconds.</param>
     /// <param name="queueStartSeconds">When the frame's first submission read back began, in seconds on the queue's
     /// timestamp clock (the clock <see cref="Ran"/> reads).</param>
     /// <param name="queueEndSeconds">When its last submission read back ended, on the same clock; no later than
@@ -593,7 +637,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 
         lock (m_gate) {
             var interval = 0.0;
+            var upload = m_uploadPending;
 
+            m_uploadPending = 0.0;
+            frameSeconds = ((double.IsFinite(d: frameSeconds) ? Math.Max(val1: 0.0, val2: frameSeconds) : 0.0) + upload);
             if ((m_readingAt != 0) && (now > m_readingAt)) {
                 interval = ((now - m_readingAt) / ((double)m_time.TimestampFrequency));
                 m_windowWall += interval;
@@ -603,7 +650,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             m_readingAt = now;
             if (queueEndSeconds > queueStartSeconds) {
                 if (m_pendingFrames.Count >= MostPendingFrames) { Judge(frame: m_pendingFrames.Dequeue()); }
-                m_pendingFrames.Enqueue(item: new PendingFrame(End: queueEndSeconds, Own: (double.IsFinite(d: frameSeconds) ? Math.Max(val1: 0.0, val2: frameSeconds) : 0.0), Period: periodSeconds, Reading: m_readings, Start: queueStartSeconds));
+                m_pendingFrames.Enqueue(item: new PendingFrame(End: queueEndSeconds, Own: frameSeconds, Period: periodSeconds, Reading: m_readings, Start: queueStartSeconds));
             }
             m_readings++;
             while ((m_pendingFrames.Count > 0) && ((m_readings - m_pendingFrames.Peek().Reading) > JudgeAfter)) { Judge(frame: m_pendingFrames.Dequeue()); }
@@ -613,20 +660,24 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
                 m_follows = "frame";
                 m_windowFrames = 0;
                 m_windowSeconds = 0.0;
+                m_windowUploadSeconds = 0.0;
                 m_windowWall = 0.0;
                 m_windowIntervals = 0;
             }
             m_period = periodSeconds;
             StepOwed(intervalSeconds: interval, periodSeconds: periodSeconds);
             m_windowFrames++;
-            m_windowSeconds += (double.IsFinite(d: frameSeconds) ? Math.Max(val1: 0.0, val2: frameSeconds) : 0.0);
+            m_windowSeconds += frameSeconds;
+            m_windowUploadSeconds += upload;
             if (m_windowFrames < FollowFrames) { return; }
             m_frameSeconds = (m_windowSeconds / m_windowFrames);
+            m_uploadSeconds = (m_windowUploadSeconds / m_windowFrames);
             m_frameMeasured = true;
             m_over = FrameIsOver(periodSeconds: periodSeconds, frameSeconds: m_frameSeconds);
             m_interval = ((m_windowIntervals > 0) ? (m_windowWall / m_windowIntervals) : 0.0);
             m_windowFrames = 0;
             m_windowSeconds = 0.0;
+            m_windowUploadSeconds = 0.0;
             m_windowWall = 0.0;
             m_windowIntervals = 0;
 
@@ -665,6 +716,8 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             m_holding = false;
             m_windowFrames = 0;
             m_windowSeconds = 0.0;
+            m_windowUploadSeconds = 0.0;
+            m_uploadPending = 0.0;
             m_windowWall = 0.0;
             m_windowIntervals = 0;
             m_readingAt = 0;
@@ -680,11 +733,17 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             // frame, and all but the first find no time has passed. A hold banks up to its job's price.
             var cap = (m_wanted ? (MostBankSeconds * m_share) : (m_share * m_period));
 
-            if (m_over && (HolderAt(now: now) is not null)) { cap = Math.Max(val1: cap, val2: m_heldSeconds); }
+            var held = (HolderAt(now: now) is not null);
+
+            if (held && !m_heldOwed) { cap = Math.Max(val1: cap, val2: m_heldSeconds); }
             var before = m_credit;
 
             m_credit = Math.Min(val1: (m_credit + (seconds * m_share)), val2: Math.Max(val1: m_credit, val2: cap));
             m_granted += (m_credit - before);
+            // The owed credit banks one owed allowance, or an owed hold's price.
+            var owedCap = ((held && m_heldOwed) ? Math.Max(val1: m_owedFrame, val2: m_heldSeconds) : m_owedFrame);
+
+            m_owedCredit = Math.Min(val1: (m_owedCredit + (seconds * (m_owedFrame / m_period))), val2: Math.Max(val1: m_owedCredit, val2: owedCap));
             m_uploadCredit = Math.Min(val1: (m_uploadCredit + (seconds * SdfGpuWork.UploadBytesPerSecond)), val2: Math.Max(val1: m_uploadCredit, val2: MostUploadCreditBytes));
             m_at = now;
             if (seconds > 0.0) { m_wanted = false; }
@@ -775,13 +834,14 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     }
     /// <summary>Charges a submitted job's estimated GPU time and enters it among the jobs queued ahead of the next frame
     /// (<see cref="AllowanceOf"/>, <see cref="OwedAllowance"/>) until its charge leaves (<see cref="Leave"/>). A job the
-    /// frame owes enters the queue alone and debits nothing: it is held to the owed allowance, not the credit.</summary>
+    /// frame owes leaves the GPU credit alone: it is held to the owed allowance and debits the owed credit, which pays only
+    /// for an owed unit past that allowance (<see cref="OwedAllowance"/>).</summary>
     /// <param name="seconds">The estimate, in seconds.</param>
     /// <param name="owed">Whether the job is work the frame owes, taken under <see cref="OwedAllowance"/>.</param>
     /// <param name="turn">The submitting service's turn (<see cref="Join"/>), whose virtual time the job moves by its
     /// estimate over the turn's weight, and which counts as having taken work now; <see langword="null"/> for none.</param>
-    /// <returns>The charge: the seconds it debited (the estimate, less what the debt's floor dropped; zero for an owed
-    /// job), which the job's settlement (<see cref="SettleGpu"/>) replaces, and the seconds it entered the queue with,
+    /// <returns>The charge: the seconds it debited from its credit, the GPU credit or the owed credit (the estimate, less
+    /// what the debt's floor dropped), which the job's settlement (<see cref="SettleGpu"/>) replaces, and the seconds it entered the queue with,
     /// which its leaving takes out.</returns>
     public SdfGpuWorkCharge ChargeGpu(double seconds, bool owed = false, SdfGpuWorkTurn? turn = null) {
         var queued = ((double.IsFinite(d: seconds) && (seconds > 0.0)) ? seconds : 0.0);
@@ -807,7 +867,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             if (owed) {
                 m_owedJobs++;
                 m_owedEpochs |= 1;
-                return new SdfGpuWorkCharge(Debited: 0.0, Queued: queued) { Epoch = m_epoch, Owed = true, Turn = turn, Weight = weight };
+                return new SdfGpuWorkCharge(Debited: ChargeOwed(seconds: seconds), Queued: queued) { Epoch = m_epoch, Owed = true, Turn = turn, Weight = weight };
             }
             return new SdfGpuWorkCharge(Debited: Charge(seconds: seconds), Queued: queued) { Epoch = m_epoch, Turn = turn, Weight = weight };
         }
@@ -829,7 +889,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     }
     /// <summary>Replaces what a charged job debited with its measured GPU time, held to what the job could have run
     /// (<see cref="MeasuredWithin"/>), and counts a measurement that was not one. It gives back at most what the charge
-    /// debited. An owed job's time is counted apart and debits nothing.</summary>
+    /// debited. An owed job's time is counted apart and settles the owed credit, never the GPU credit.</summary>
     /// <param name="charge">The job's charge (<see cref="ChargeGpu"/>'s answer), whose debit the measurement
     /// replaces.</param>
     /// <param name="estimate">The seconds the job was estimated to take, which a measurement no job could have made
@@ -851,6 +911,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             }
             if (charge.Owed) {
                 m_owedSeconds += seconds;
+                _ = ChargeOwed(seconds: (seconds - charge.Debited));
             } else {
                 _ = Charge(seconds: (seconds - charge.Debited));
             }
@@ -865,11 +926,26 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// ignored.</param>
     public void Ran(double startSeconds, double endSeconds) {
         if (!(endSeconds > startSeconds) || !double.IsFinite(d: startSeconds) || !double.IsFinite(d: endSeconds)) { return; }
+        lock (m_gate) { Keep(end: endSeconds, own: false, start: startSeconds); }
+    }
+    /// <summary>Takes a residency's frame upload as its timestamps measured it: the frame's own work, whose GPU time the
+    /// next reading adds to the render graph's (<see cref="Observe"/>), and whose span on the queue's clock bridges the
+    /// background work that ran ahead of a frame without counting as its wait (<see cref="FramesMissedBehind"/>).</summary>
+    /// <param name="startSeconds">When the upload began, in seconds on the queue's clock.</param>
+    /// <param name="endSeconds">When it ended, on the same clock; a span that does not end after it begins is
+    /// ignored.</param>
+    public void Uploaded(double startSeconds, double endSeconds) {
+        if (!(endSeconds > startSeconds) || !double.IsFinite(d: startSeconds) || !double.IsFinite(d: endSeconds)) { return; }
         lock (m_gate) {
-            m_spans[m_spanNext] = (startSeconds, endSeconds);
-            m_spanNext = ((m_spanNext + 1) % KeptSpans);
-            m_spanCount = Math.Min(val1: KeptSpans, val2: (m_spanCount + 1));
+            m_uploadPending += (endSeconds - startSeconds);
+            Keep(end: endSeconds, own: true, start: startSeconds);
         }
+    }
+    // Keeps a span in the ring, under the gate.
+    private void Keep(double start, double end, bool own) {
+        m_spans[m_spanNext] = (start, end, own);
+        m_spanNext = ((m_spanNext + 1) % KeptSpans);
+        m_spanCount = Math.Min(val1: KeptSpans, val2: (m_spanCount + 1));
     }
     /// <summary>Charges the host payload bytes a taken job stages.</summary>
     /// <param name="bytes">The bytes.</param>
@@ -880,7 +956,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         }
     }
     /// <summary>Describes the budget: the live share against its cap, one frame's allowance, the period and the frame's own
-    /// GPU time it read (or why it read none), the frames' mean interval, the owed allowance, its ceiling, the clock share
+    /// GPU time it read (or why it read none) with the part of it the uploads took, the frames' mean interval, the owed allowance, its ceiling, the clock share
     /// the ceiling scaled the frames by, its falls and the missed refreshes the readings saw, and the owed jobs
     /// charged with their measured GPU time, the steps that lowered and raised the share, the credit it holds, what it
     /// granted and what its services charged since it was made (their ratio is how much of the allowance the work used),
@@ -903,14 +979,15 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             foreach (var turn in m_turns) {
                 _ = turns.Append(provider: CultureInfo.InvariantCulture, handler: $"{((turns.Length == 0) ? string.Empty : ",")}{turn.Name}:{turn.Weight:0.000}/{(turn.Charged * 1000.0):0}ms/{turn.Holds}");
             }
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" work-turns=[{turns}] work-budget=[gpu-share:{m_share:0.000},share-cap:{SdfGpuWork.GpuShare:0.00},frame-allowance:{(m_share * m_period * 1000.0):0.00}ms,period:{(m_period * 1000.0):0.00}ms,frame-gpu:{(m_frameSeconds * 1000.0):0.00}ms,over-period:{(m_over ? "yes" : "no")},interval:{(m_interval * 1000.0):0.00}ms,owed-allowance:{(m_owedFrame * 1000.0):0.00}ms,owed-ceiling:{(m_owedCeiling * 1000.0):0.00}ms,clock-share:{m_clockShare:0.00},owed-falls:{m_owedFalls},missed-refreshes:{m_missedRefreshes},owed-jobs:{m_owedJobs},owed-gpu:{(m_owedSeconds * 1000.0):0}ms,follows:{m_follows},falls:{m_falls},rises:{m_rises},gpu-credit:{(m_credit * 1000.0):0.00}ms,gpu-granted:{(m_granted * 1000.0):0}ms,gpu-charged:{(m_charged * 1000.0):0}ms,upload-rate:{SdfGpuWork.UploadBytesPerSecond:0}B/s,upload-credit:{m_uploadCredit:0}B,uploaded:{m_uploaded:0}B,wants:{m_wants},clamped:{m_clamped},floored:{m_floored},queued:{m_aheadJobs}/{(m_ahead * 1000.0):0.00}ms,charged-in-flight:{m_queuedJobs}/{(m_queued * 1000.0):0.00}ms,holds:{m_holds},holding:{(holder?.Name ?? "none")}/{(m_heldSeconds * 1000.0):0.00}ms] frames-behind=[judged:{m_framesJudged},behind:{m_framesBehind},missed:{m_framesMissed},behind-gpu:{(m_behindSeconds * 1000.0):0.0}ms,most-behind:{(m_mostBehindSeconds * 1000.0):0.00}ms]");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" work-turns=[{turns}] work-budget=[gpu-share:{m_share:0.000},share-cap:{SdfGpuWork.GpuShare:0.00},frame-allowance:{(m_share * m_period * 1000.0):0.00}ms,period:{(m_period * 1000.0):0.00}ms,frame-gpu:{(m_frameSeconds * 1000.0):0.00}ms,frame-upload:{(m_uploadSeconds * 1000.0):0.00}ms,over-period:{(m_over ? "yes" : "no")},interval:{(m_interval * 1000.0):0.00}ms,owed-allowance:{(m_owedFrame * 1000.0):0.00}ms,owed-ceiling:{(m_owedCeiling * 1000.0):0.00}ms,clock-share:{m_clockShare:0.00},owed-falls:{m_owedFalls},missed-refreshes:{m_missedRefreshes},owed-jobs:{m_owedJobs},owed-gpu:{(m_owedSeconds * 1000.0):0}ms,owed-credit:{(m_owedCredit * 1000.0):0.00}ms,follows:{m_follows},falls:{m_falls},rises:{m_rises},gpu-credit:{(m_credit * 1000.0):0.00}ms,gpu-granted:{(m_granted * 1000.0):0}ms,gpu-charged:{(m_charged * 1000.0):0}ms,upload-rate:{SdfGpuWork.UploadBytesPerSecond:0}B/s,upload-credit:{m_uploadCredit:0}B,uploaded:{m_uploaded:0}B,wants:{m_wants},clamped:{m_clamped},floored:{m_floored},queued:{m_aheadJobs}/{(m_ahead * 1000.0):0.00}ms,charged-in-flight:{m_queuedJobs}/{(m_queued * 1000.0):0.00}ms,holds:{m_holds},holding:{(holder?.Name ?? "none")}/{(m_heldSeconds * 1000.0):0.00}ms] frames-behind=[judged:{m_framesJudged},behind:{m_framesBehind},missed:{m_framesMissed},behind-gpu:{(m_behindSeconds * 1000.0):0.0}ms,most-behind:{(m_mostBehindSeconds * 1000.0):0.00}ms]");
         }
     }
 
     // Judges one frame against the background jobs' spans, under the gate. The background work behind which it ran is
-    // the run of spans ending at its first submission with no idle gap past QueueGapSeconds, and every span between its
-    // first submission's start and its last's end; their union's length is the wait charged to it. The frame is behind
-    // when that wait is positive, and may have been missed for it when the wait and its own GPU time exceed its period.
+    // the run of spans ending at its first submission with no idle gap past QueueGapSeconds (uploads, the frame's own,
+    // extend the run but are never counted), and every background span between its first submission's start and its
+    // last's end; their union's length is the wait charged to it. The frame is behind when that wait is positive, and may
+    // have been missed for it when the wait and its own GPU time exceed its period.
     private void Judge(PendingFrame frame) {
         Span<(double Start, double End)> spans = stackalloc (double Start, double End)[KeptSpans];
         var count = 0;
@@ -920,7 +997,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         for (var extended = true; extended;) {
             extended = false;
             for (var index = 0; (index < m_spanCount); index++) {
-                var (start, end) = m_spans[index];
+                var (start, end, _) = m_spans[index];
 
                 if ((start < from) && (end >= (from - QueueGapSeconds))) {
                     from = start;
@@ -929,7 +1006,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             }
         }
         for (var index = 0; (index < m_spanCount); index++) {
-            var (start, end) = m_spans[index];
+            var (start, end, own) = m_spans[index];
+
+            if (own) { continue; }
+
             var clippedStart = Math.Max(val1: start, val2: from);
             var clippedEnd = Math.Min(val1: end, val2: frame.End);
 
@@ -957,24 +1037,28 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     // The one write that moves the GPU credit by a charge: under the gate. A charge that is not a number changes
     // nothing, and the debt stops at its floor. Answers the seconds the credit actually fell by (negative for a refund).
     private double Charge(double seconds) {
-        if (double.IsNaN(d: seconds)) {
-            m_floored++;
+        var debited = Debit(credit: ref m_credit, floored: out var floored, seconds: seconds);
 
-            return 0.0;
-        }
-
-        var before = m_credit;
-
-        m_credit -= seconds;
-        if (m_credit < -MostDebtSeconds) {
-            m_credit = Math.Min(val1: before, val2: -MostDebtSeconds);
-            m_floored++;
-        }
-
-        var debited = (before - m_credit);
-
+        if (floored) { m_floored++; }
         m_charged += debited;
         return debited;
+    }
+    // The one write that moves the owed credit by a charge, under the gate, as Charge moves the GPU credit.
+    private double ChargeOwed(double seconds) => Debit(credit: ref m_owedCredit, floored: out _, seconds: seconds);
+    // Debits a credit by a charge, under the gate: a charge that is not a number changes nothing, and the debt stops at
+    // MostDebtSeconds (`floored` for either). Answers the seconds the credit actually fell by (negative for a refund).
+    private static double Debit(ref double credit, double seconds, out bool floored) {
+        floored = double.IsNaN(d: seconds);
+        if (floored) { return 0.0; }
+
+        var before = credit;
+
+        credit -= seconds;
+        if (credit < -MostDebtSeconds) {
+            credit = Math.Min(val1: before, val2: -MostDebtSeconds);
+            floored = true;
+        }
+        return (before - credit);
     }
 
     // A frame's reading awaiting judgement: its span on the queue's clock, its own GPU time and period, all in seconds,
@@ -990,7 +1074,8 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
 public readonly record struct SdfGpuWorkCharge(double Debited, double Queued) {
     // Only a charge the budget made has a job in the queue: the default charge (a slot with no charged job) has not.
     internal bool Entered { get; } = true;
-    // Whether the job is work the frame owes, whose time the credit never carries (SdfGpuWorkBudget.ChargeGpu).
+    // Whether the job is work the frame owes, whose time the owed credit carries in the GPU credit's place
+    // (SdfGpuWorkBudget.ChargeGpu).
     internal bool Owed { get; init; }
     // The budget's frame epoch when the job entered (SdfGpuWorkBudget.FramePassed): its leaving takes it out of the work
     // queued ahead of the next frame only while that epoch stands.

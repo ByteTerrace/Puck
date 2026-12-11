@@ -1,0 +1,86 @@
+// Lanternfray's shared values: the court's measures and places, the colours its pieces share and what each strike wounds
+// for. A library: it hands its importers lets and emits no document, since a document import composes its values and none
+// of its names (the court is arena.puck, the cast cast.puck and the game rules.puck, each of which imports this).
+
+import "../../standard/combat/match"
+
+// ---- the court's measures ---------------------------------------------------------------------------------------------
+
+// How far the court's square reaches either way from its middle, and the terrace's deck over the plaza, metres.
+let lanternHalf = 14
+let lanternDeck = 3.6
+// The spawn points, one to a fighter in seat order: a fighter at each corner of the court's diagonal, two on the plaza
+// and two on the terrace. A round begins with each standing on its own.
+let lanternSpawns = [
+  { id: "southWest", position [-11, 0, 11], yawDegrees: 0 }
+  { id: "southEast", position [11, 0, 11], yawDegrees: 0 }
+  { id: "northWest", position [-11, lanternDeck, -11], yawDegrees: 180 }
+  { id: "northEast", position [11, lanternDeck, -11], yawDegrees: 180 }
+]
+// The gems' pads: three on the plaza and three on the terrace.
+let lanternPads = [
+  { id: "gem0", at [-7, 0, 5] }
+  { id: "gem1", at [7, 0, 5] }
+  { id: "gem2", at [0, 0, 0.5] }
+  { id: "gem3", at [-8, lanternDeck, -10] }
+  { id: "gem4", at [8, lanternDeck, -10] }
+  { id: "gem5", at [0, lanternDeck, -10] }
+]
+// Where the weapon spawns and where the throwable lantern globe rests.
+let lanternWeaponAt = [0, 0, 9.5]
+let lanternBallAt = [4, 0.5, 2]
+
+// ---- colours ----------------------------------------------------------------------------------------------------------
+
+// The court: indigo stone with a paler trim, lamp-paper lit from within, bamboo, brass and iron-dark metal, a pale inlay and
+// the paper of the screens.
+let lanternStoneColour = "#2C2D44"
+let lanternTrimColour = "#4B4A6B"
+let lanternPaperColour = "#FFB05A"
+let lanternBambooColour = "#8A6A3A"
+let lanternBrassColour = "#B9873A"
+let lanternDarkColour = "#1D1C26"
+let lanternInlayColour = "#F2B452"
+let lanternLampColour = "#FFD39A"
+let lanternScreenColour = "#EBDDBF"
+// The cast: Tallow's wax and its trim, the soot the fighters' joints and eyes are, Cinder's shell and Gnat's body and wings.
+let lanternWax = "#E7DCC4"
+let lanternWaxTrim = "#8A4B2E"
+let lanternSoot = "#2A2321"
+let lanternShell = "#7C2D1E"
+let lanternShellDark = "#3A2A26"
+let lanternShellBlack = "#1D1514"
+let lanternGnatBody = "#2F8F9B"
+let lanternGnatWing = "#D8F0EA"
+let lanternGnatDark = "#1A2B33"
+// The props: the gem's gold and its stand, and the pole's wood.
+let lanternGemGold = "#FFD27A"
+let lanternGemStand = "#3B2A2A"
+let lanternPoleWood = "#6A4A32"
+// The flame colour every fighter's crest, vents and eyes are lit with, and the motes a form change dissolves into.
+let lanternFlame = "#FFB347"
+let lanternMotes = "#FFD9A0"
+
+// The court's materials.
+let lanternStone = { color: lanternStoneColour, roughness: 0.85, specular: 0.03 }
+let lanternTrim = { color: lanternTrimColour, roughness: 0.7, specular: 0.04 }
+let lanternPaper = { color: lanternPaperColour, roughness: 0.7, specular: 0.02, emissive: 3500 }
+let lanternBamboo = { color: lanternBambooColour, roughness: 0.6, specular: 0.04 }
+let lanternBrass = { color: lanternBrassColour, roughness: 0.4, specular: 0.2, metal: 0.8 }
+let lanternDark = { color: lanternDarkColour, roughness: 0.6, specular: 0.04 }
+let lanternInlay = { color: lanternInlayColour, roughness: 0.5, specular: 0.04, emissive: 900 }
+
+// ---- the fighters ------------------------------------------------------------------------------------------------------
+
+// The damage and shove each strike deals (../../standard/combat/match.puck's `combatHit`), and the hitstop it holds the struck
+// body for.
+let lanternHits = [
+  combatHit(name: "jab", damage: 8, push: 9, stop: 0.1)
+  combatHit(name: "lowSwing", damage: 14, push: 6, stop: 0.12)
+  combatHit(name: "nova", damage: 20, push: 12, stop: 0.16)
+]
+
+// The `suit` register's value each seat's fighter wears at rest, in body order, and the powered form each takes: the two
+// lists a gem economy pairs (../../standard/combat/gems.puck). The Moth is 0 and her powered form 1; the fighters follow.
+let lanternBase = [0, 2, 3, 4]
+let lanternPowered = [1, 5, 6, 7]

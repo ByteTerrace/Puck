@@ -225,6 +225,13 @@
           "ByteTerrace.Puck.Text": "[0.1.0-alpha, )"
         }
       },
+      "puck.world.interface": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Text": "[0.1.0-alpha, )",
+          "Puck.World.Schema": "[1.0.0, )"
+        }
+      },
       "puck.world.machines": {
         "type": "Project",
         "dependencies": {

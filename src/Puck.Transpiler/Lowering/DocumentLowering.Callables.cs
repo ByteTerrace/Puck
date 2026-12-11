@@ -8,7 +8,8 @@ namespace Puck.Transpiler.Lowering;
 
 /// <summary>A function a call can name: a declared <c>function</c>, or a lambda that a name holds (a <c>let</c>, a
 /// function's or template's parameter, or a call of a function whose body is a lambda), with the scope its body reads.
-/// Every callable is inlined where it is called and none recurs (<see cref="DocumentLowering.ExpandFunction"/>).</summary>
+/// Rule operands can share a callable's body. The expansion guard refuses recursion in every destination
+/// (<see cref="DocumentLowering.ExpandFunction"/>).</summary>
 /// <param name="Declaration">The node that declares it, a <see cref="FunctionExpressionNode"/> or a
 /// <see cref="LambdaExpressionNode"/>: its identity, which a call of itself is refused by.</param>
 /// <param name="Parameters">The parameters, a lambda's without defaults.</param>

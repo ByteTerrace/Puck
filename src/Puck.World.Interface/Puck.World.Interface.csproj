@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- The runtime of a world document's interface section: a surface instanced for one reader, bound to the rows that
+         reader may read, laid out for a viewport, and activated as that reader. The browser engine and the desktop
+         presentation both reference it, so a tree is laid out by one implementation wherever it is shown. -->
+    <PropertyGroup>
+        <PuckKind>Production</PuckKind>
+        <PuckLayer>Engine services</PuckLayer>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Puck.Text/Puck.Text.csproj" />
+        <ProjectReference Include="../Puck.World.Schema/Puck.World.Schema.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <Using Include="Puck.State" />
+    </ItemGroup>
+</Project>

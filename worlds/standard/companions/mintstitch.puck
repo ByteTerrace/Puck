@@ -1,0 +1,590 @@
+// Mintstitch: a palm-sized quilted felt flier with one eye in a brass housing, four wings and a scalloped ruff
+// (docs/game/art/companion-concept-pack/build-spec.md, "Mintstitch"). A library: it hands its importers the creation
+// and emits no document.
+//
+// The creation's frame is the engine's (+Y up, -Z its front, +X its right). Every point is written in the build
+// specification's centimetres from the body's rig pivot and placed by `companionPoint` (parts.puck).
+import "../rig"
+import "../companion-expression"
+import "parts"
+
+// ---- Palette slots ----
+let mintFelt = 0 // the body's dark teal felt
+let mintRuff = 1 // the ruff's block
+let mintLobeLight = 2 // the ruff's lobes, alternating with mintLobeDark
+let mintLobeDark = 3
+let mintKnuckle = 4 // the wing roots' dark felt knuckles
+let mintUpperWing = 5
+let mintLowerWing = 6
+let mintQuiltMiddle = 7 // each wing's middle quilt pad
+let mintQuiltSide = 8 // each wing's two side pads
+let mintBrassDark = 9 // antenna stalks and pin barrels
+let mintBrass = 10 // the aperture housing, antenna beads and pin caps
+let mintGasket = 11 // the gasket and the housing collar
+let mintEye = 12 // the globe, with its ocular paints
+let mintLid = 13 // the upper lid
+
+// ---- Bake groups ----
+let mintGroupBody = 1
+let mintGroupEye = 5
+let mintGroupLid = 6
+function mintGroupAntenna(side) = (side > 0) ? 21 : 20
+function mintGroupWing(upper, side) = 10 + upper * 2 + ((side > 0) ? 1 : 0)
+
+// The eye: the globe's centre and radius, and the lid's outer radius, in centimetres.
+let mintEyeAt = [0, 0.65, -1.45]
+let mintEyeRadius = 2
+let mintLidRadius = 2.09
+
+// A wing's rest pose: its centre, its roll about Z in degrees on the creation's right, its half-extents, its quilt
+// pads' half-thickness and its hinge. Local X runs from root to tip on the right; the left wing is the right's mirror.
+let mintWings = [
+  {
+    name: "Upper"
+    upper: 1
+    at [4.58, 3.4, 1.05]
+    roll: 41
+    half [3.72, 2.08, 0.62]
+    pad: 0.6075
+    hinge [1.86, 0.88, 0.58]
+    beat: 11.5
+    lag: 0
+    curve: "mint-upper"
+    kick: "mint-accent-upper"
+    dart: -24
+    hold: -12
+    flare: 25
+  }
+  {
+    name: "Lower"
+    upper: 0
+    at [4.33, -2.66, 0.99]
+    roll: -35
+    half [3.36, 2.04, 0.57]
+    pad: 0.5585
+    hinge [1.74, -0.81, 0.58]
+    beat: 7.5
+    lag: 0.6
+    curve: "mint-lower"
+    kick: "mint-accent-lower"
+    dart: -16
+    hold: -8
+    flare: 17
+  }
+]
+
+// ---- How each mood poses it, a number a mood in the standard's order (companion-expression.puck's `companionMoods`:
+// content, happy, delighted, curious, thinking, worried, scared, angry, sad, tired, sleepy, proud, sheepish, determined,
+// focused). Angles in degrees; the lid as the share of its travel it closes; the hover in centimetres. ----
+let mintLidTravel = (156 * pi) / 180
+let mintMoodLid = [0.32, 0.15, 0.04, 0.13, 0.43, 0.29, 0, 0.42, 0.49, 0.57, 0.96, 0.36, 0.51, 0.37, 0.47]
+let mintMoodElevation = [-2, 5, 12, 8, 13, 3, 10, -3, -15, -10, -10, 14, -8, 0, 0]
+// The eye's turn toward the side it attends to, and the body's bank toward it.
+let mintMoodYaw = [0, 0, 0, 18, -16, -6, 0, -8, -5, 0, 0, 0, -19, 4, 0]
+let mintMoodBank = [0, 3, 0, 14, -7, -9, 5, -13, -11, 8, -2, 0, -15, 4, 0]
+// Nose-down pitch.
+let mintMoodPitch = [0, -4, -8, 4, 2, -4, -13, 17, 11, 13, 3, -10, 9, 16, 1]
+// The wings' sweep at their hinges, positive toward the rear; the upper wing on the near side and on the far side
+// sweep that much further.
+let mintMoodUpper = [-4, 12, 24, -9, -12, -6, -22, -15, -11, -17, -6, 20, -17, -20, -4]
+let mintMoodLower = [0, 8, 16, 3, -5, -4, -15, -10, -8, -13, -5, 11, -13, -12, -6]
+let mintMoodNear = [0, 0, 0, 17, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+let mintMoodFar = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0]
+// The antennae: their lean back from upright and their splay outward, and the wings' kick as a mood arrives.
+let mintMoodAntenna = [0, -8, -14, -10, 4, 6, 22, -4, 16, 20, 24, -10, 12, -6, -4]
+let mintMoodSplay = [0, 4, 10, 0, 0, -4, -8, 0, 8, 10, 12, 6, 4, 0, 0]
+let mintAccentUpper = [0, 4, 10, 3, 0, -3, -8, -5, 0, 0, 0, 5, 0, -4, 0]
+let mintMoodHover = [0.2, 0.8, 1.8, 1, 0.2, 0.3, 2.2, 1.2, -1.8, -2.4, -2, 1.2, -0.6, 0.5, 0]
+
+let mintCurves = [
+  companionMoodCurve("mint-lid", map(mintMoodLid, share => share * mintLidTravel))
+  companionMoodCurve("mint-elevation", companionRadians(mintMoodElevation))
+  companionMoodCurve("mint-yaw", companionRadians(mintMoodYaw))
+  companionMoodCurve("mint-bank", companionRadians(mintMoodBank))
+  companionMoodCurve("mint-pitch", companionRadians(mintMoodPitch))
+  companionMoodCurve("mint-upper", companionRadians(mintMoodUpper))
+  companionMoodCurve("mint-lower", companionRadians(mintMoodLower))
+  companionMoodCurve("mint-near", companionRadians(mintMoodNear))
+  companionMoodCurve("mint-far", companionRadians(mintMoodFar))
+  companionMoodCurve("mint-hover", map(mintMoodHover, lift => lift * companionCm))
+  companionMoodCurve("mint-antenna", companionRadians(mintMoodAntenna))
+  companionMoodCurve("mint-splay", companionRadians(mintMoodSplay))
+  companionMoodCurve("mint-accent-upper", companionRadians(mintAccentUpper))
+  companionMoodCurve("mint-accent-lower", companionRadians(map(mintAccentUpper, kick => kick * 0.7)))
+]
+
+// Its flight: the wings beat about 2.8 times a second as it hovers, quicker in a lively mood and at speed, the lower
+// pair a little behind the upper; it tips nose-down and draws its wings forward as it accelerates, banks into a turn,
+// holds its wings forward in a glide, and flares them back and kicks up when startled.
+let mintDrivers = concat(
+  companionExpressionDrivers,
+  [
+    { name: "glide", signal: "speed", cadence: 1, dynamics: "companion-pace", limit: 4, when ["always"] }
+    companionFlapDriver(0.36, "glide")
+    { name: "surge", signal: "forwardAcceleration", cadence: 1, dynamics: "companion-lean", limit: 10, when ["always"] }
+    { name: "sway", signal: "lateralAcceleration", cadence: 1, dynamics: "companion-lean", limit: 10, when ["always"] }
+    // The antennae trail the same accelerations on a springier follower, so they whip and ring.
+    { name: "nod", signal: "forwardAcceleration", cadence: 1, dynamics: "companion-spring", limit: 10, when ["always"] }
+    {
+      name: "whip"
+      signal: "lateralAcceleration"
+      cadence: 1
+      dynamics: "companion-spring"
+      limit: 10
+      when ["always"]
+    }
+  ]
+)
+// A wing's swings about its hinge: `sweep` is the axis that sweeps it toward the rear, `beat` its hover beat in
+// degrees, `lag` how far behind the upper pair it beats, `curve` its mood curve, `kick` its accent's, and `dart`, `hold` and `flare` its
+// sweep in degrees at full acceleration, in a full glide and at a startle's peak.
+function mintWingSwings(sweep, pivot, beat, lag, curve, kick, dart, hold, flare) = concat(
+  [
+    swing("flap", sweep, (beat * pi) / 180, pivot) with { phase: 0 - lag }
+    swing("surge", sweep, ((dart / 10) * pi) / 180, pivot) with { wave: "linear" }
+    swing("glide", sweep, ((hold / 4) * pi) / 180, pivot) with { wave: "linear" }
+    swing("startle", sweep, (flare * pi) / 180, pivot) with { wave: "constant" }
+    companionAccentSwing(kick, sweep, pivot)
+  ],
+  companionMoodSwings(curve, sweep, pivot)
+)
+
+// The share of the eye's adaptation its light follows, so a mood reads by day and glows by night.
+let mintLightAdaptation = 0.6
+
+// ---- Its light (../companion-expression.puck, "The light's side"): each region's `[span, floor, peak]`
+// a mood, and how the moods share the four wings ----
+// The stitches: three arcs across each wing's front and the band along its root.
+let mintStitches = [
+  [0.42, 72, 148], [0.84, 88, 230], [1, 170, 500], [0.88, 70, 300], [0.43, 45, 180], [0.63, 65, 230], [0.82, 115, 460]
+  [0.85, 145, 390], [0.7, 63, 150], [0.31, 30, 108], [0, 0, 0], [0.92, 130, 325], [0.51, 68, 215], [0.91, 128, 280]
+  [0.34, 180, 180]
+]
+// The wash through each wing's felt.
+let mintWash = [
+  [0.23, 23, 54], [0.55, 38, 115], [1, 140, 380], [0.57, 62, 200], [0.22, 18, 66], [0.49, 50, 143], [0.49, 64, 185]
+  [0.71, 122, 310], [0.77, 52, 164], [0, 0, 0], [0, 0, 0], [0.91, 100, 280], [0.39, 45, 120], [0.48, 55, 135]
+  [0, 0, 0]
+]
+// The ruff's lobes, across the throat.
+let mintRuffLight = [
+  [0.72, 35, 86], [0.47, 36, 84], [1, 72, 190], [0, 0, 0], [0, 0, 0], [0.38, 19, 104], [0.97, 90, 360]
+  [0.72, 68, 225], [0.42, 24, 69], [0, 0, 0], [0.48, 24, 67], [0.43, 50, 100], [0.35, 44, 145], [0, 0, 0]
+  [0, 0, 0]
+]
+// The channel round the eye, between the housing and its gasket.
+let mintEyeLight = [
+  [0.22, 18, 35], [0.55, 30, 110], [1, 110, 235], [0.31, 30, 112], [0.18, 44, 128], [0, 0, 0], [0.78, 72, 310]
+  [0.6, 50, 145], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0.66, 70, 190], [0.26, 30, 88], [0.3, 35, 100]
+  [0.54, 180, 180]
+]
+// Where along a wing each mood's span is anchored, 0 its root and 1 its tip, and how bright each wing shows the mood
+// beside the brightest: `[upper near, upper far, lower near, lower far]`, near the side the companion attends to. Pride
+// is its two upper fans, sadness its two lower lobes, curiosity one upper wing.
+let mintWingAnchors = [0, 0, 0, 0, 0.5, 0, 0, 0, 1, 1, 0, 0, 0.5, 0, 0]
+let mintWingShown = [
+  [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 0.15, 0.3, 0.12], [0.5, 1, 0.5, 0.7], [1, 0.6, 0.25, 0.2]
+  [1, 1, 1, 1], [0.7, 0.7, 1, 1], [0.3, 0.3, 1, 1], [0, 0, 1, 1], [0, 0, 0, 0], [1, 1, 0.35, 0.35]
+  [0.2, 0.2, 0.3, 1], [1, 1, 1, 1], [1, 1, 0, 0]
+]
+let mintWingShares = companionEmittedShares(mintWingShown, mintLightAdaptation)
+
+// How far round the eye's channel each mood's span sits from the bottom, in turns: pride lights the top lip.
+let mintEyeTurns = [0, 0, 0, 0.25, 0.25, 0, 0, 0, 0, 0, 0, 0.5, 0.1, 0, 0.25]
+
+// An arc of embroidery across a wing: the height at `t` along it of the quadratic through `from`, `via` and `to`.
+function mintArc(t, from, via, to) = (1 - t) * (1 - t) * from + 2 * t * (1 - t) * via + t * t * to
+// A wing's surface, on every slot a wing wears: its three cream arcs and dashed ochre hem on both faces, the root
+// seam (a dark welt behind, a light channel in front), and the mood's light in the stitches and through the felt.
+// It finds which wing a point is on from where it stands at rest: above or below the body, and left or right of it.
+// A colour and a share as one value.
+function mintWeave(color, share) = [color.x, color.y, color.z, share]
+// The nits one mood lights a wing's point to: on its stitches and in its felt, `stitch` and `wash` their share of the
+// point, at `along` from root to tip, by the share of the mood the wing takes (`wing` picks it from the four).
+function mintWingNits(mood, age, wing, stitch, wash, along) = let anchor = companionShadePick(mood, mintWingAnchors) in
+dot(companionShadePick(mood, mintWingShares), wing) *
+  (stitch * companionShadeRegion(mood, age, along, mintStitches, anchor, 0.06) +
+    wash * companionShadeRegion(mood, age, along, mintWash, anchor, 0.12))
+
+shade template mintWingShade() {
+  surface {
+    let p = (surface.layerPosition - companionPivot) * 100
+    let upper = (p.y > 0.4) ? 1 : 0
+    let q = [abs(p.x) - ((upper > 0.5) ? 4.58 : 4.33), p.y - ((upper > 0.5) ? 3.4 : -2.66)]
+    let turn = (upper > 0.5) ? [0.75471, 0.656059] : [0.819152, -0.573576]
+    let x = (q.x * turn.x + q.y * turn.y) * ((upper > 0.5) ? 1 : 1.107143)
+    let y = (q.y * turn.x - q.x * turn.y) * ((upper > 0.5) ? 1 : 1.019608)
+    let pixel = surface.footprint * 100
+    let t = saturate((x + 2.63) / 5.29)
+    let arc = shadeRange(x, -2.63, 2.66, pixel) * max(
+      companionShadeLine(abs(y - mintArc(t, -0.35, -1.64, -0.78)), 0.048, pixel),
+      max(
+        companionShadeLine(abs(y - mintArc(t, 0, 0.2, 0.23)), 0.048, pixel),
+        companionShadeLine(abs(y - mintArc(t, 0.35, 2.04, 1.24)), 0.048, pixel)
+      )
+    )
+    let seam = shadeRange(x, -2.8, 0.41, pixel) *
+      companionShadeLine(abs(y - mintArc(saturate((x + 2.8) / 3.21), -0.2, -0.73, -0.56)), 0.105, pixel)
+    let ring = length([x / 3.72, y / 2.08])
+    let hem = shadeRange(ring, 0.906, 0.934, pixel * 0.3) *
+      step(fraction((atan2(y / 2.08, x / 3.72) / (2 * pi)) * 27), 0.45)
+    let front = (p.z < ((upper > 0.5) ? 1.05 : 0.99)) ? 1 : 0
+    // The thread's colour with the stitches' share of the point, and the felt's share of it with how far along the
+    // wing it stands: two values, so nothing above them is held while the two moods are read.
+    let weave = mintWeave(
+      mix(
+        mix(mix(material.albedo, [0.4508, 0.2918, 0.1529], hem * (1 - arc)), [0.7605, 0.6172, 0.3372], arc),
+        [0.0086, 0.063, 0.0612],
+        seam * (1 - arc)
+      ),
+      max(arc, seam) * front
+    )
+    let felt = [front * (1 - smoothstep(0.8, 1, ring)), saturate((x + 3.72) / 7.44)]
+    let wing = (p.y > 0.4) ? (((p.x * (1.5 - companionShadeNear())) > 0) ? [1, 0, 0, 0] : [0, 1, 0, 0]) : (((p.x *
+      (1.5 - companionShadeNear())) >
+      0) ? [0, 0, 1, 0] : [0, 0, 0, 1])
+    let glow = companionShadeGlow(
+      mintWingNits(companionShadeMoodFrom(), companionShadeAged, wing, weave.w, felt.x, felt.y),
+      mintWingNits(companionShadeMood(), companionShadeAge(), wing, weave.w, felt.x, felt.y),
+      companionShadeSpeech() * (1 - smoothstep(0.45, 0.6, felt.y)) * (weave.w * 170 + felt.x * 40)
+    )
+    albedo: companionShadeLit([weave.x, weave.y, weave.z], glow, 90, 0.85)
+    emissive: glow.w
+  }
+}
+
+// The ruff's lobes: the mood's light through their faces, across the throat from the left cheek to the right, and a
+// syllable through the middle of it.
+shade template mintRuffShade() {
+  surface {
+    let p = (surface.layerPosition - companionPivot) * 100
+    let along = saturate((p.x + 2.6) / 5.2)
+    let face = 1 - smoothstep(-1.6, -0.9, p.z)
+    let glow = companionShadeGlow(
+      face * companionShadeRegion(companionShadeMoodFrom(), companionShadeAged, along, mintRuffLight, 0.5, 0.1),
+      face * companionShadeRegion(companionShadeMood(), companionShadeAge(), along, mintRuffLight, 0.5, 0.1),
+      face * companionShadeSpeech() * 125 * shadeRange(along, 0.17, 0.83, 0.1)
+    )
+    albedo: companionShadeLit(material.albedo, glow, 90, 0.7)
+    emissive: glow.w
+  }
+}
+
+template mintstitchShapes() {
+  // ---- The body: every other part rides it ----
+  shape Superellipsoid "body" {
+    position: companionPoint([0, 0, 0])
+    scale: [2.55, 2.68, 2.02] * companionCm
+    material: mintFelt
+    group: mintGroupBody
+    exponent: 2.25
+    swings: concat(
+      [
+        swing("surge", [-1, 0, 0], ((19 / 10) * pi) / 180, companionPivot) with { wave: "linear" }
+        swing("sway", [0, 0, 1], ((19 / 10) * pi) / 180, companionPivot) with { wave: "linear" }
+        swing("glide", [-1, 0, 0], ((7 / 4) * pi) / 180, companionPivot) with { wave: "linear" }
+        swing("flap", [-1, 0, 0], (-1 * pi) / 180, companionPivot)
+        swing("startle", [-1, 0, 0], (-13 * pi) / 180, companionPivot) with { wave: "constant" }
+      ],
+      [companionAccentSwing("companion-accent-pitch", [-1, 0, 0], companionPivot)],
+      companionMoodSwings("mint-pitch", [-1, 0, 0], companionPivot),
+      companionNearSwings("mint-bank", [0, 0, -1], companionPivot)
+    )
+    slides: concat(
+      [
+        { driver: "flap", axis [0, 1, 0], amplitude: 0.275 * companionCm }
+        { driver: "startle", axis [0, 1, 0], amplitude: 0.85 * companionCm, wave: "constant" }
+      ],
+      [companionAccentSlide("companion-accent-lift", [0, 1, 0])],
+      companionMoodSlides("mint-hover", [0, 1, 0])
+    )
+  }
+  shape Superellipsoid "ruff" {
+    position: companionPoint([0, -0.98, -0.58])
+    scale: [2.6, 1.78, 1.6] * companionCm
+    material: mintRuff
+    blend: SmoothUnion
+    smooth: 0.22 * companionCm
+    group: mintGroupBody
+    parent: "body"
+    exponent: 2.2
+  }
+  // Thirteen scalloped lobes round the ruff's lower arc, each rolled to follow it.
+  for i in range(0, 13) {
+    let t = -168 + 13 * i
+    shape Ellipsoid $"ruffLobe{i}" {
+      position: companionPoint([2.36 * degreesCosine(t), 0.05 + 2.12 * degreesSine(t), -1.27])
+      rotation: rotate([0, 0, 1], -20 * degreesCosine(t))
+      scale: [0.51, 0.67, 0.6] * companionCm
+      material: ((i % 2) == 0) ? mintLobeLight : mintLobeDark
+      blend: SmoothUnion
+      smooth: 0.08 * companionCm
+      group: mintGroupBody
+      parent: "body"
+    }
+  }
+  for side in [-1, 1] {
+    let sideName = (side < 0) ? "Left" : "Right"
+    // An antenna: a brass stalk and its bead.
+    shape Sweep $"antenna{sideName}" {
+      position: companionPoint([0, 0, 0])
+      material: mintBrassDark
+      group: mintGroupAntenna(side)
+      parent: "body"
+      curve {
+        a: [side * 0.89, 2.27, -1] * companionCm
+        b: [side * 1.065, 2.865, -1.01] * companionCm
+        c: [side * 1.24, 3.46, -1.02] * companionCm
+        radiusStart: 0.135 * companionCm
+        radiusEnd: 0.135 * companionCm
+      }
+      // It leans and splays by mood about its root, trails the body's acceleration and rings, and jiggles a little
+      // behind the wings' beat.
+      swings: concat(
+        [
+          swing("nod", [1, 0, 0], 0.035, companionPoint([side * 0.89, 2.27, -1])) with { wave: "linear" }
+          swing("whip", [0, 0, 1], -0.035, companionPoint([side * 0.89, 2.27, -1])) with { wave: "linear" }
+          swing("flap", [1, 0, 0], (2.5 * pi) / 180, companionPoint([side * 0.89, 2.27, -1])) with { phase: -1.2 }
+        ],
+        companionMoodSwings("mint-antenna", [1, 0, 0], companionPoint([side * 0.89, 2.27, -1])),
+        companionMoodSwings("mint-splay", [0, 0, 0 - side], companionPoint([side * 0.89, 2.27, -1]))
+      )
+    }
+    shape Sphere $"antennaBead{sideName}" {
+      position: companionPoint([side * 1.24, 3.46, -1.02])
+      scale: [0.49, 0.49, 0.49] * companionCm
+      material: mintBrass
+      group: mintGroupAntenna(side)
+      parent: $"antenna{sideName}"
+    }
+    // The wing roots' knuckles, seated inside the ruff and the body.
+    for wing in mintWings {
+      shape Ellipsoid $"knuckle{wing.name}{sideName}" {
+        position: companionPoint([side * wing.hinge[0], wing.hinge[1], wing.hinge[2]])
+        scale: [0.64, 0.62, 0.65] * companionCm
+        material: mintKnuckle
+        group: mintGroupBody
+        parent: "body"
+      }
+    }
+    // A side pin: a brass barrel through the housing, and its cap.
+    shape Cylinder $"pin{sideName}" {
+      position: companionPoint([side * 2.45, 0.65, -2.31])
+      rotation: rotate([0, 0, 1], 90)
+      scale: [0.63, 0.26, 0.63] * companionCm
+      rounding: 0.1 * companionCm
+      material: mintBrassDark
+      group: mintGroupBody
+      parent: "body"
+    }
+    shape Ellipsoid $"pinCap{sideName}" {
+      position: companionPoint([side * 2.72, 0.65, -2.31])
+      scale: [0.16, 0.43, 0.43] * companionCm
+      material: mintBrass
+      group: mintGroupBody
+      parent: "body"
+    }
+  }
+
+  // ---- The eye's housing: collar, brass aperture and gasket, each a bored cylinder about the eye's axis. They share
+  // the body's bake group, so the whole fixed body is one draw: each bore also hollows the body behind it, where the
+  // globe sits. ----
+  companionAnnulus("collar", companionPoint([0, 0.65, -1.42]), 2.3, 1.86, 0.57, 0.09, mintGasket, mintGroupBody, "body")
+  companionAnnulus(
+    "housing",
+    companionPoint([0, 0.65, -2.25]),
+    2.49,
+    1.98,
+    0.39,
+    0.09,
+    mintBrass,
+    mintGroupBody,
+    "body"
+  )
+  companionAnnulus(
+    "gasket",
+    companionPoint([0, 0.65, -2.56]),
+    2.08,
+    1.92,
+    0.11,
+    0.03,
+    mintGasket,
+    mintGroupBody,
+    "body"
+  )
+
+  // ---- The eye ----
+  companionEyeShapes(
+    at: companionPoint(mintEyeAt),
+    radius: mintEyeRadius * companionCm,
+    lidRadius: mintLidRadius * companionCm,
+    lidOpen: 69,
+    lidTravel: mintLidTravel,
+    lidCurve: "mint-lid",
+    elevCurve: "mint-elevation",
+    yawCurve: "mint-yaw",
+    eyeMaterial: mintEye,
+    lidMaterial: mintLid,
+    eyeGroup: mintGroupEye,
+    lidGroup: mintGroupLid,
+    parentName: "body"
+  )
+
+  // ---- The wings: a quilted ellipsoid each, three pads swelling its faces ----
+  for wing in mintWings {
+    for side in [-1, 1] {
+      let sideName = (side < 0) ? "Left" : "Right"
+      let turn = rotate([0, 0, 1], side * wing.roll)
+      let centre = [side * wing.at[0], wing.at[1], wing.at[2]]
+      shape Ellipsoid $"wing{wing.name}{sideName}" {
+        position: companionPoint(centre)
+        rotation: turn
+        scale: wing.half * companionCm
+        material: (wing.upper == 1) ? mintUpperWing : mintLowerWing
+        group: mintGroupWing(wing.upper, side)
+        parent: "body"
+        swings: concat(
+          mintWingSwings(
+            [0, 0 - side, 0],
+            companionPoint([side * wing.hinge[0], wing.hinge[1], wing.hinge[2]]),
+            wing.beat,
+            wing.lag,
+            wing.curve,
+            wing.kick,
+            wing.dart,
+            wing.hold,
+            wing.flare
+          ),
+          (wing.upper == 1) ? [
+            swing(
+              (side > 0) ? "nearRight" : "nearLeft",
+              [0, 0 - side, 0],
+              1,
+              companionPoint([side * wing.hinge[0], wing.hinge[1], wing.hinge[2]])
+            ) with { wave: "curve:mint-near" }
+            swing(
+              (side > 0) ? "nearLeft" : "nearRight",
+              [0, 0 - side, 0],
+              1,
+              companionPoint([side * wing.hinge[0], wing.hinge[1], wing.hinge[2]])
+            ) with { wave: "curve:mint-far" }
+          ] : []
+        )
+      }
+      for k in [-1, 0, 1] {
+        shape Ellipsoid $"quilt{wing.name}{sideName}{k + 1}" {
+          position: companionPoint(centre + rotatePoint(turn, [side * 0.42, 0.85 * k, 0]))
+          rotation: turn
+          scale: [2.65, 0.94, wing.pad] * companionCm
+          material: (k == 0) ? mintQuiltMiddle : mintQuiltSide
+          blend: SmoothUnion
+          smooth: 0.08 * companionCm
+          group: mintGroupWing(wing.upper, side)
+          parent: $"wing{wing.name}{sideName}"
+        }
+      }
+    }
+  }
+}
+
+template mintstitchCreature() {
+  curves: mintCurves
+
+  prototypes {
+    prototype "companion-mintstitch" {
+      document {
+        name: "Mintstitch"
+        schema: "puck.creation.v2"
+        // A palm-sized creation: its pins, beads and stalks contour at a millimetre.
+        finestDetail: 0.001
+        palette [
+          { color: "#214D51", roughness: 0.87, specular: 0.04, sheen: 0.14 }
+          { color: "#285A58", roughness: 0.87, specular: 0.04, sheen: 0.14 }
+          {
+            color: "#306763"
+            roughness: 0.87
+            specular: 0.04
+            sheen: 0.14
+            emissiveAdaptation: mintLightAdaptation
+            shade: mintRuffShade()
+          }
+          {
+            color: "#2C5D59"
+            roughness: 0.87
+            specular: 0.04
+            sheen: 0.14
+            emissiveAdaptation: mintLightAdaptation
+            shade: mintRuffShade()
+          }
+          { color: "#1D4648", roughness: 0.87, specular: 0.04, sheen: 0.14 }
+          {
+            color: "#286569"
+            roughness: 0.89
+            specular: 0.04
+            sheen: 0.18
+            emissiveAdaptation: mintLightAdaptation
+            shade: mintWingShade()
+          }
+          {
+            color: "#245D63"
+            roughness: 0.89
+            specular: 0.04
+            sheen: 0.18
+            emissiveAdaptation: mintLightAdaptation
+            shade: mintWingShade()
+          }
+          {
+            color: "#397B7B"
+            roughness: 0.89
+            specular: 0.04
+            sheen: 0.18
+            emissiveAdaptation: mintLightAdaptation
+            shade: mintWingShade()
+          }
+          {
+            color: "#326F72"
+            roughness: 0.89
+            specular: 0.04
+            sheen: 0.18
+            emissiveAdaptation: mintLightAdaptation
+            shade: mintWingShade()
+          }
+          { color: "#9A6530", roughness: 0.36, metal: 0.83, specular: 0.08 }
+          {
+            color: "#DDA65D"
+            roughness: 0.36
+            metal: 0.83
+            specular: 0.08
+            emissiveAdaptation: mintLightAdaptation
+            shade: companionRingShade(2.145, 0.06, 0.65, -2.55, 27, mintEyeLight, mintEyeTurns)
+          }
+          { color: "#705230", roughness: 0.59, specular: 0.08 }
+          {
+            color: "#EADDC1"
+            roughness: 0.19
+            specular: 0.05
+            coat: 0.6
+            paints: companionEyePaints(
+              radius: mintEyeRadius * companionCm,
+              limbus: 1.58 * companionCm,
+              iris: 1.46 * companionCm,
+              pupil: 0.74 * companionCm,
+              limbusColor: "#205D51",
+              irisColor: "#43BC96",
+              pupilColor: "#0B161A",
+              catchlightColor: "#FFF7E6"
+            )
+          }
+          {
+            color: "#4D7668"
+            roughness: 0.48
+            specular: 0.05
+            paints: companionLidPaints(lidRadius: mintLidRadius * companionCm, rimColor: "#274F48")
+          }
+        ]
+        mintstitchShapes()
+        drivers: mintDrivers
+      }
+    }
+  }
+}

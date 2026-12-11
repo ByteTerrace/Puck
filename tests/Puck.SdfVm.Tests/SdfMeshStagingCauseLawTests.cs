@@ -14,8 +14,8 @@ public sealed class ProcessWorkCollection {
 }
 // Every record a staging packs is counted under exactly one cause, on either staging path, so the causes' totals sum to
 // the records packed; each topology rebuild under exactly one reason. A dresser and tables staged through a cold
-// landing, a pose and a failed publication's retry show each of those causes, and each reason total sums to the
-// rebuilds.
+// landing (which writes entries, not records), a pose and a failed publication's retry show each of those, and each
+// reason total sums to the rebuilds.
 [Collection(name: ProcessWorkCollection.Name)]
 public sealed class SdfMeshStagingCauseLawTests {
     [Fact]
@@ -31,6 +31,7 @@ public sealed class SdfMeshStagingCauseLawTests {
         var reasonsBefore = ReasonTotals();
         var packedBefore = work.Read(kind: SdfMeshHistory.RecordsPacked);
         var buildsBefore = work.Read(kind: SdfMeshHistory.DressTopologyBuilds);
+        var entriesBefore = work.Read(kind: SdfMeshHistory.EntriesWritten);
 
         work.ClearPeaks();
         using (var rig = new Rig(slots: 1))
@@ -63,7 +64,8 @@ public sealed class SdfMeshStagingCauseLawTests {
 
         Assert.True(condition: (packed > 0));
         Assert.Equal(expected: packed, actual: byCause.Sum());
-        Assert.True(condition: (byCause[((int)SdfMeshStagingCause.Landing)] > 0), userMessage: "landing");
+        // A landing writes the entries that name the landed mesh, and packs no record.
+        Assert.True(condition: (work.Read(kind: SdfMeshHistory.EntriesWritten) > entriesBefore), userMessage: "landing");
         Assert.True(condition: (byCause[((int)SdfMeshStagingCause.Pose)] > 0), userMessage: "pose");
         Assert.True(condition: (byCause[((int)SdfMeshStagingCause.Retry)] > 0), userMessage: "retry");
         Assert.Equal(expected: (work.Read(kind: SdfMeshHistory.DressTopologyBuilds) - buildsBefore), actual: byReason.Sum());
@@ -108,10 +110,12 @@ public sealed class SdfMeshStagingCauseLawTests {
         var input = Frame(program: rig.LiveProgram, time: 0f, transforms: Transforms(slots: 1)) with { MeshDraws = draws };
         var packedBefore = work.Read(kind: SdfMeshHistory.RecordsPacked);
         var causesBefore = causes.Sum(selector: cause => work.Read(kind: SdfMeshHistory.RowsPackedOf(cause: cause)));
-        var landingBefore = work.Read(kind: SdfMeshHistory.FramesOverChunkOf(cause: SdfMeshStagingCause.Landing));
+        long OverChunk() => causes.Sum(selector: cause => work.Read(kind: SdfMeshHistory.FramesOverChunkOf(cause: cause)));
+        var firstBefore = OverChunk();
 
+        // The first staging packs every record, past one chunk, under whichever cause owes the whole list.
         LandRootCut(rig, run.Dresser.Dress(frame: input));
-        Assert.True(condition: (work.Read(kind: SdfMeshHistory.FramesOverChunkOf(cause: SdfMeshStagingCause.Landing)) > landingBefore));
+        Assert.True(condition: (OverChunk() > firstBefore));
 
         work.ClearPeaks();
         var overBefore = work.Read(kind: SdfMeshHistory.FramesOverChunkOf(cause: pose));

@@ -18,12 +18,13 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
   - *Enforce image-encoding joins:* add nits scale and applied exposure to `ImageColorEncoding` and refuse mismatched joins between linear-light windows and working-image consumers by name. Check: a document whose display screen films a `Window`-projection session is refused.
   - *Decode remaining constants:* decode working-image sky `disc`/`panorama` sources and display-referred constants (the preview tint, unbound screen glass and curvature ink in `passes/sdf-light-stage.hlsli`; the editor grid's colours in `shade/sdf-grid.hlsli`).
   - *Verify across all view paths:* 18% grey card reads 118 ±3 codes across single, split, filmed screen, pane, bloomed and window views.
+  - *Exposure across a seam* [unconfirmed]: blend exposure across a doorway or a portal, so a crossing does not snap the eye's adaptation. Which exposures the standard and the worlds then author is theirs. First read whether the camera light's easing across a cut (`SdfViewExposures`, `TransitionAt`) already answers a crossing.
 - **P15 — Temporal reconstruction:** scale jitter period (`SdfWorldPackage.TemporalPeriod`) with squared render-scale ratio (~14 at 0.75) instead of fixed 8 (check: at 0.75 a pan across thin geometry shows no more shimmer than at full scale, and the history weight a pixel saturates at follows the period); emit an ink lock bit from views ([ink](ink.md); check: a moving ink line holds its width without crawl); pair with [temporal packet](open-items.md#temporal-shimmer-and-cadence-flicker).
 - **P18 — Sky and atmosphere:**
-  - *Celestial bodies (`render.sky.bodies`):* discs, crescents and rings bound to named lights and illuminated by other bodies; delete sun-specific fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `worldSunDirection`, `SdfSunDirection`, `DefaultSunDirection`) once migrated. Check: two moving bodies light one another and their named lights cast the expected cascade shadows in the debug world, with stable identities through a reorder.
-  - *Infinity views:* verify `sky-portal` rotation-only projection and angular-rect rendering, enforce the infinity-view admission cap with named refusal and `world.budget` visibility, and verify live external sources against capture fill.
+  - *Celestial bodies (`render.sky.bodies`):* discs, crescents and rings bound to named lights and illuminated by other bodies; delete sun-specific fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`) once migrated. Check: two moving bodies light one another and their named lights cast the expected cascade shadows in the debug world, with stable identities through a reorder.
+  - *Infinity views:* verify the rotation-only projection and angular-rect rendering (`InfinityViewFrame`), and verify live external sources against capture fill.
 - **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams. Done when all seventeen groups accept off-centre prototypes, CPU distance and region-query results agree with explicit neighbouring copies, and bake samples and contours stay correct across cell walls and sector seams, on both backends in the debug gallery.
-- **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
+- **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`).
 - **P21 — A pixel's own gloss before views:** a material's glossiest point is its program's (`SdfShadeGloss`), so the reflection pass traces every pixel of a row that can be wet, the dry ground under the waystation's porch included, and views scales those rays' share to nothing. Tracing only the pixels whose written lobe is glossy needs the surface phase's roughness before the reflection pass runs. Check: in the waystation, `world.counters gpu pass sdf.world$views-reflections` counts no rays under the porch while the pools keep theirs.
 - **P22 — Light in the air:** one function lights a point in the air through its lights' shadows, for particles and every sample of a bounded medium ([the design](#p22-light-arriving-at-a-point-in-the-air)).
 - **P23 — Generated particles:** a full-scale particle light on the high tier, and a diagonal drip line, both to read ([what is left](#p23-generated-particles-what-is-left)).
@@ -125,8 +126,9 @@ contact.
 A stretched sphere or ellipsoid is in the same position. It lowers to the
 exponent-2 superellipsoid gauge, `(|p / r| - 1) * min(r)`, which is a bound
 with the same gain: the gallery's `shape-ellipsoid-xyz` reads
-`distance=bound gain=0.366`. The lake's bowl is one (`terrainBasin`, radii 46,
-17 and 46 m, so a gain of 0.37). The ellipsoid is therefore the first solve
+`distance=bound gain=0.366`. A spheroid (two radii tied, as the lake's bowl's
+46, 17 and 46 m are) already lowers to an exact revolved ellipse
+(`SdfSolidGeometry.IsSpheroid`). The ellipsoid is therefore the first solve
 here, and the capsule and the round cone are built from it.
 
 **The two effects, measured.** Two exhibits end the gallery's stretched row.
@@ -339,7 +341,7 @@ and `b = 1 / (3 * sy^2)`. Outside, the nappe's foot is the answer when the
 point is outside the solid nappe and the foot lies between the planes.
 Otherwise the answer is the nearer of the two ellipsoids' nearest points
 among those that lie on their own caps. Its inside is not designed here:
-step 7 owns it.
+step 6 owns it.
 
 *The torus.* The unit torus has a major radius of one and a tube of ratio
 `r = 0.4`. Each half of the tube, outer and inner, is measured from its own
@@ -485,7 +487,7 @@ names a region, drops a candidate or bounds a piece.
 in both interpreters, a side from its own implicit test and an interval that
 holds the distance to its authored surface. Two things enforce it. That
 method is the one door a scaled primitive is lowered through
-(`ShapeEmission.Emit` is its one caller for creations), and after step 8 no
+(`ShapeEmission.Emit` is its one caller for creations), and after step 7 no
 arm of it reaches a `Scale` with unequal components inside the admitted
 ratios. And the fixed-point solve returns the interval as its only result
 type, so a consumer cannot read a scalar without its error. The guarantee
@@ -495,37 +497,36 @@ gauge, warps, flares and field ops stay bounds, a sweep and a path certify
 no gain); at scales past the admitted ratios; and at a C# caller that writes
 `SdfProgramBuilder.Scale` itself.
 
-1. The record is corrected, and the exhibits and this design exist.
-2. The spheroid's bake cost. A spheroid lowers to the ellipse revolved at
+1. The spheroid's bake cost. A spheroid lowers to the ellipse revolved at
    offset zero (`SdfSolidGeometry`), so the bowl's samples each run a root;
    the lead's window reads the valley sector's bake work before and after
    that lowering.
-3. A device law for the one ellipse root both interpreters share
+2. A device law for the one ellipse root both interpreters share
    (`FixedEllipsoidProjection`, `sdfEllipse2D`): it reads the float kernel
    against the fixed-point interval, at the review's float radii (`2^20` and
    `2^-13` m) among its points.
-4. The triaxial ellipsoid takes the root, and the gauge is left to exponents
+3. The triaxial ellipsoid takes the root, and the gauge is left to exponents
    past 2. Check: `shape-sphere-xyz` and `shape-ellipsoid-xyz` read
    `distance=exact`, and the two interpreters agree over a lattice within
    the law's error.
-5. The capsule, which lowers to the elongated gauge (`contact=admitted`),
-   follows step 4 through its elongation. Check: `shape-capsule-xz` reads
-   `distance=exact` once step 4 lands, and the law reads its interior near each
+4. The capsule, which lowers to the elongated gauge (`contact=admitted`),
+   follows step 3 through its elongation. Check: `shape-capsule-xz` reads
+   `distance=exact` once step 3 lands, and the law reads its interior near each
    end's equator.
-6. The cone, then the torus, each with the same law and the same two reads.
+5. The cone, then the torus, each with the same law and the same two reads.
    The cone's law covers points under the base, at the apex's height and
    on its planes. The torus's covers `sy` above `sx` or `sz`, `p.y` at
    zero and one raw from it, points on its planes, and the review's
    five-foot and touching-foot points.
-7. The round cone. Its first task is the inside: the capsule's claims 5 and
+6. The round cone. Its first task is the inside: the capsule's claims 5 and
    6 with each cap ending at its tangent plane instead of its equator,
    proved and run against brute force and against points on its axis.
    Until then it keeps its bound and `puck creation shape` says so.
-8. `AppendScaledPrimitive` loses its `Scale` arm for unequal components
+7. `AppendScaledPrimitive` loses its `Scale` arm for unequal components
    inside the admitted ratios, and `SdfSolidGeometry.DilationGain` its
    stretched case. Check: `puck creation shape` over the stretched row
    prints `bound` for `shape-superellipsoid-xyz` alone.
-9. The exhibits and the cost. `puck mesh audit --cpu` reads no triangle over
+8. The exhibits and the cost. `puck mesh audit --cpu` reads no triangle over
    the slope deficit's threshold, no fold and no flip on
    `shape-stretch-cut` and `shape-stretch-smooth`, and the smooth cut's
    fillet reaches 40 mm from each rim. Then, in the lead's window: the same

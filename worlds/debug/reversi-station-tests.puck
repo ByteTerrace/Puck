@@ -1,0 +1,52 @@
+schema: "puck.world.definition.v1"
+documentId: "reversi-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["reversi"]))
+
+test "a seated player drops a disc and the opponent replies" {
+  when {
+    seat1: body.press interact
+    ticks 200
+    seat1: body.press confirm
+    ticks 1200
+  }
+  expect {
+    reversiShown[0] == 1
+    reversiPositionOf0.moves >= 2
+    reversiBoard0[19] > 0
+    reversiBoard0[27] > 0
+    reversiFitOf0["station0-reversi-disc27"] == 1
+  }
+}
+
+test "computers play both empty chairs to the disc count" {
+  when {
+    ticks 18000
+  }
+  expect {
+    reversiPositionOf0.winner > 0
+    reversiPositionOf0.moves > 0
+    (reversiPositionOf0.black + reversiPositionOf0.white) == (4 + reversiPositionOf0.moves)
+    reversiShown[0] == 0
+  }
+}
+
+test "an unbracketed drop returns to the tray" {
+  when {
+    seat1: body.press interact
+    ticks 150
+    seat1: source.contact 1 down -0.50 3 -0.50 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.50 3 -0.50 0 -1 0
+    ticks 150
+  }
+  expect {
+    reversiPositionOf0.moves == 0
+    reversiPositionOf0.rejected == 1
+    reversiBoard0[0] == 0
+    reversiTurn0 == 1
+  }
+}

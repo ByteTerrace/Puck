@@ -227,7 +227,7 @@ public sealed class RenderGraphPackageCatalog {
     /// from the instance's camera, run as the fragment <see cref="SdfWorldPackage.NativeFragment"/> declares. The screens it
     /// shows are the instance's reads, not ports.</summary>
     public const string SdfWorld = "sdf.world";
-    /// <summary>The residency's shared sky environment producer. Its SDF host supplies the typed two-pass fragment.</summary>
+    /// <summary>The residency's shared sky environment producer. Its SDF host supplies the typed fragment.</summary>
     public const string SkyEnvironment = "sdf.environment";
     /// <summary>The id of the unified overlay: the console, HUD, toasts and cursor drawn over its input.</summary>
     public const string Overlay = "overlay";

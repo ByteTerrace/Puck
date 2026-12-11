@@ -54,6 +54,7 @@ public readonly record struct WorldPoseAdmission(WorldPoseStep Step, Vector3 Pri
 public sealed class WorldPoseTable {
     private readonly MarkedIndexSet m_live = new();
     private readonly MarkedIndexSet m_seen = new();
+    private readonly MarkedIndexSet m_left = new();
     private Columns m_columns;
     // Each inhabited placement's lowest active entity index, rebuilt by the writer whenever a slot's placement or its
     // activity as an inhabitant moved, and published whole, so a reader on another thread reads one consistent map.
@@ -134,6 +135,11 @@ public sealed class WorldPoseTable {
     /// <summary>Gets whether the last <see cref="Complete"/> changed which slots are active: it admitted a slot the
     /// delivery before had not left live, or it left one inactive.</summary>
     public bool ActiveChanged { get; private set; }
+    /// <summary>Gets the slots the last <see cref="Complete"/> left inactive: those the delivery before had left live that
+    /// it did not admit. With the admitted slots that were not live before, they are every slot whose activity the
+    /// delivery changed, so a consumer names each body that came or went without walking the live set; valid until the
+    /// next <see cref="Complete"/>.</summary>
+    public ReadOnlySpan<int> Left => m_left.Members;
 
     /// <summary>Grows every column to hold at least <paramref name="count"/> entity indices, keeping each entity's
     /// record; a smaller count changes nothing.</summary>
@@ -179,6 +185,7 @@ public sealed class WorldPoseTable {
         var activeChanged = false;
         var columns = m_columns;
 
+        m_left.Clear();
         foreach (var index in m_live.Members) {
             if (!m_seen.Contains(index: index) && (index != preserved)) {
                 Volatile.Write(
@@ -188,6 +195,7 @@ public sealed class WorldPoseTable {
                 m_inhabitantsMoved |= (columns.PlacementId[index] is not null);
                 columns.PlacementId[index] = null;
                 activeChanged = true;
+                _ = m_left.Add(index: index);
             }
         }
         foreach (var index in m_seen.Members) {

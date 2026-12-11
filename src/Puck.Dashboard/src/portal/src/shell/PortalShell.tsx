@@ -30,6 +30,11 @@ export function PortalShell({ context, tokenCredential }: PortalShellProps) {
     navigateToSection(next);
   };
 
+  // A table is played full screen, phone first: no brand bar or navigation takes room from the game.
+  if (section === "play") {
+    return <SectionOutlet context={context} section={section} tokenCredential={tokenCredential} />;
+  }
+
   return (
     <>
       <a className="skip-link" href="#main-content">

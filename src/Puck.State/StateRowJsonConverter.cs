@@ -60,6 +60,7 @@ public abstract partial class StateRowJsonConverter<TRow> : JsonConverter<TRow>,
         ("cellSlots", """ "cellSlots":[…] """),
         ("overflow", """ "overflow":"Refuse"|"Saturate" """),
         ("evicts", """ "evicts":… """),
+        ("paced", """ "paced":true """),
         ("advance", """ "advance":{"perSecondNumerator":…,"perSecondDenominator":…} """),
         ("dynamics", """ "dynamics":{"row":…} """),
         ("cycle", """ "cycle":{"word":[…],"power":…,"output":"Step"|"Turns"|"Cos"|"Sin"|"Node"|"ProjectionX"|"ProjectionY"|"Ring","ticksPerStep":…} """),
@@ -546,6 +547,7 @@ public abstract partial class StateRowJsonConverter<TRow> : JsonConverter<TRow>,
         JsonElement? capacity = null;
         JsonElement? overflow = null;
         JsonElement? evicts = null;
+        JsonElement? paced = null;
         JsonElement? draw = null;
         JsonElement? drawCursor = null;
         JsonElement? drawnMasks = null;
@@ -619,6 +621,9 @@ public abstract partial class StateRowJsonConverter<TRow> : JsonConverter<TRow>,
                     break;
                 case "evicts":
                     evicts = JsonElement.ParseValue(reader: ref reader);
+                    break;
+                case "paced":
+                    paced = JsonElement.ParseValue(reader: ref reader);
                     break;
                 case "draw":
                     draw = JsonElement.ParseValue(reader: ref reader);
@@ -925,7 +930,8 @@ public abstract partial class StateRowJsonConverter<TRow> : JsonConverter<TRow>,
             candidate: symbols,
             name: name
         )
-        ) { ReservedCapacity = members.ReservedCapacity is { } reserved ? RequireInt32(element: reserved, context: "reservedCapacity") : null,
+        ) { Paced = ((paced is { } pacedElement) && RequireBool(context: $"state row '{name}'.paced", element: pacedElement)),
+            ReservedCapacity = members.ReservedCapacity is { } reserved ? RequireInt32(element: reserved, context: "reservedCapacity") : null,
             CellSlots = members.CellSlots is { } slots ? slots.EnumerateArray().Select(element => RequireInt32(element: element, context: "cellSlots")).ToArray() : null };
 
         return Create(
@@ -1008,6 +1014,9 @@ public abstract partial class StateRowJsonConverter<TRow> : JsonConverter<TRow>,
                 propertyName: "evicts",
                 value: true
             );
+        }
+        if (value.Paced) {
+            writer.WriteBoolean(propertyName: "paced", value: true);
         }
 
         // Value sugar carries a slot's value and clock alone. Cell-specific metadata must keep the explicit

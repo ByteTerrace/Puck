@@ -15,7 +15,9 @@ namespace Puck.Shaders;
 /// <c>passes.skipped</c> count what each recorded job's passes did: recorded their work, stood on their latest output
 /// because their signature and inputs held, or skipped a frame they had no work in. They are counts of work, and
 /// over the same frames <c>passes.stood</c> against <c>passes.recorded</c> is how much of the graph a frame left
-/// standing. A frame records its jobs in dependency waves (<c>waves</c>), each forked across the job pool as one partition
+/// standing. <c>ports.resolved</c> and <c>ports.stood</c> count the package ports those recorded passes bound: resolved
+/// again because their storage moved (a host's image or buffer, a history whose cursor turned, a slot's own instance
+/// when the ring turns to it), or left as the last recording resolved them. A frame records its jobs in dependency waves (<c>waves</c>), each forked across the job pool as one partition
 /// per group of jobs that share a recording domain (<c>partitions</c>). A job decides its passes in order and leaves the
 /// passes an emitter records to <c>lanes</c>, each a command list a second fork of the wave emits; <c>passes.emitted</c>
 /// counts the passes the lanes emitted. <c>jobs.worker</c> counts the jobs a worker thread walked rather than the frame
@@ -48,7 +50,9 @@ public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     private static readonly WorkKind PassesEmitted = Kind(name: "render.record.passes.emitted", unit: "count");
     private static readonly WorkKind Joints = Kind(name: "render.record.joints", unit: "count");
     private static readonly WorkKind JointMembers = Kind(name: "render.record.joints.members", unit: "count");
-    private static readonly WorkKind[] Kinds = [Frames, Jobs, Failed, InvalidatedJobs, Prepare, Record, Commit, Longest, PackagePreparation, PassesRecorded, PassesStood, PassesSkipped, Waves, Partitions, WorkerJobs, WorkerPasses, Lists, EmitLanes, PassesEmitted, Joints, JointMembers];
+    private static readonly WorkKind PortsResolved = Kind(name: "render.record.ports.resolved", unit: "count");
+    private static readonly WorkKind PortsStood = Kind(name: "render.record.ports.stood", unit: "count");
+    private static readonly WorkKind[] Kinds = [Frames, Jobs, Failed, InvalidatedJobs, Prepare, Record, Commit, Longest, PackagePreparation, PassesRecorded, PassesStood, PassesSkipped, Waves, Partitions, WorkerJobs, WorkerPasses, Lists, EmitLanes, PassesEmitted, Joints, JointMembers, PortsResolved, PortsStood];
 
     private RenderRecordWork() : base(counters: new(name: "render.record", kinds: Kinds)) { }
 
@@ -77,6 +81,13 @@ public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
         Counters.Add(PassesRecorded, recorded);
         Counters.Add(PassesStood, stood);
         Counters.Add(PassesSkipped, skipped);
+    }
+    /// <summary>Counts the package ports one recorded job's passes bound.</summary>
+    /// <param name="resolved">The ports resolved again because their storage moved.</param>
+    /// <param name="stood">The ports left as the last recording resolved them.</param>
+    internal void Ports(long resolved, long stood) {
+        Counters.Add(PortsResolved, resolved);
+        Counters.Add(PortsStood, stood);
     }
     /// <summary>Counts one wave of record jobs and the partitions its fork ran them in.</summary>
     /// <param name="partitions">The wave's partitions: one per group of jobs sharing a recording domain.</param>

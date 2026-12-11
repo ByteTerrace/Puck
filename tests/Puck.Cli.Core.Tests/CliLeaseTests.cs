@@ -476,10 +476,10 @@ public sealed class CliLeaseTests : IDisposable {
     // the quiet window (which settles on the same readings) take no admission of their own.
     [Fact]
     public async Task HeavyAndGpuLeasesWaitWithoutTheirLeaseAndARefusalStartsNothing() {
-        var asked = new List<(string Step, bool Device, bool Heavy, bool Held, bool Reserve, TimeSpan? Bound, HostStartKind Kind)>();
+        var asked = new List<(string Step, bool Device, bool Heavy, bool Held, bool Grant, TimeSpan? Bound)>();
         var refuse = false;
-        HostAdmit admit = (_, step, device, heavySuite, profile, bound, reserve, _, _, _, _) => {
-            asked.Add(item: (step, device, heavySuite, Directory.Exists(path: Path.Combine(path1: m_root, path2: (device ? "gpu" : "heavy"))), reserve, bound, profile.Kind));
+        HostAdmit admit = (_, step, device, heavySuite, bound, grant, _, _, _) => {
+            asked.Add(item: (step, device, heavySuite, Directory.Exists(path: Path.Combine(path1: m_root, path2: (device ? "gpu" : "heavy"))), grant, bound));
 
             return Task.FromResult(result: !refuse);
         };
@@ -488,28 +488,22 @@ public sealed class CliLeaseTests : IDisposable {
 
         Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--holder", "agents-slim", "--wait", "60", "--", .. args], root: command));
         Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--", .. args], root: command));
-        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--kind", "Step", "--", .. args], root: command));
         Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "build", "--holder", "agents-slim", "--", .. args], root: command));
-        Assert.Equal(expected: 6, actual: asked.Count);
+        Assert.Equal(expected: 4, actual: asked.Count);
         Assert.Equal(expected: ("lease heavy agents-slim", false, true, false), actual: (asked[0].Step, asked[0].Device, asked[0].Heavy, asked[0].Held));
-        Assert.Equal(expected: [HostStartKind.HeavySuite, HostStartKind.HeavySuite, HostStartKind.WindowedWorld, HostStartKind.WindowedWorld, HostStartKind.Step, HostStartKind.Step], actual: asked.Select(selector: item => item.Kind).ToArray());
         Assert.InRange(actual: asked[0].Bound!.Value, low: TimeSpan.FromSeconds(seconds: 50), high: TimeSpan.FromSeconds(seconds: 60));
         Assert.Equal(expected: ("lease gpu agents-slim", true, false, false, TimeSpan.Zero), actual: (asked[2].Step, asked[2].Device, asked[2].Heavy, asked[2].Held, asked[2].Bound!.Value));
         Assert.Equal(expected: (true, false, true), actual: (asked[3].Device, asked[3].Heavy, asked[3].Held));
-        Assert.Equal(expected: [false, true, false, true, false, true], actual: asked.Select(selector: item => item.Reserve).ToArray());
-        Assert.All(asked.Where(predicate: item => item.Reserve), item => Assert.Equal(TimeSpan.Zero, item.Bound));
+        Assert.Equal(expected: [false, true, false, true], actual: asked.Select(selector: item => item.Grant).ToArray());
+        Assert.All(asked.Where(predicate: item => item.Grant), item => Assert.Equal(TimeSpan.Zero, item.Bound));
 
         refuse = true;
         var marker = Path.Combine(path1: m_root, path2: "ran");
         var touch = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "mkdir", marker } : new[] { "/bin/mkdir", marker });
 
-        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--kind", "Step", "--", .. touch], root: command));
+        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--", .. touch], root: command));
         Assert.False(condition: Directory.Exists(path: marker));
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu")));
-        var admissions = asked.Count;
-
-        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--kind", "99", "--", .. touch], root: command));
-        Assert.Equal(expected: admissions, actual: asked.Count);
     }
     [Fact]
     public async Task CancellingTheCommandKillsItsChildBeforeReleasingTheLease() {

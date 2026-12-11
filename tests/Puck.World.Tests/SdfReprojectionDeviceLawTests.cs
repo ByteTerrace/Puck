@@ -114,8 +114,9 @@ public sealed class SdfReprojectionDeviceLawTests {
         var meshes = new Dictionary<SdfMesh, SdfMeshRegionMesh>(comparer: ReferenceEqualityComparer.Instance);
         var meshLayout = SdfMeshRegion.Plan(draws: draws, meshes: meshes);
         var meshWords = new uint[meshLayout.Words];
+        var entries = new uint[(draws.Length * SdfMeshRecord.EntryWords)];
 
-        SdfMeshRegion.Write(generations: [1u, 1u, 1u, 1u], draws: draws, meshes: meshes, layout: meshLayout, destination: meshWords);
+        SdfMeshRegion.Write(generations: [1u, 1u, 1u, 1u], draws: draws, meshes: meshes, layout: meshLayout, destination: meshWords, entries: entries);
         var recordWords = ((int)(SdfWorldPackage.VisibilityRecordByteLength / sizeof(uint)));
         var records = new uint[(cases.Length * recordWords)];
         var probes = new Vector4[(cases.Length * 7)];
@@ -144,7 +145,7 @@ public sealed class SdfReprojectionDeviceLawTests {
         var previousDrawRecords = new uint[(previousDraws.Length * SdfMeshRecord.DrawWords)];
         var previousRecords = new uint[(previousDraws.Length * SdfMeshRecord.PoseWords)];
 
-        SdfMeshRegion.WriteDraws(generations: [1u, 1u, 1u, 1u], destination: previousDrawRecords, draws: previousDraws, meshes: meshes);
+        SdfMeshRegion.WriteDraws(generations: [1u, 1u, 1u, 1u], destination: previousDrawRecords, draws: previousDraws);
         for (var draw = 0; (draw < previousDraws.Length); draw++) {
             previousDrawRecords.AsSpan(start: (draw * SdfMeshRecord.DrawWords), length: SdfMeshRecord.PoseWords)
                 .CopyTo(destination: previousRecords.AsSpan(start: (draw * SdfMeshRecord.PoseWords)));
@@ -206,7 +207,7 @@ public sealed class SdfReprojectionDeviceLawTests {
             frameSampled.Write<uint>(data: [SdfFrameSampled.None]);
             services.Bindings.WriteBuffer(binding: 7, bufferHandle: frameSampled.BufferHandle, bufferSize: frameSampled.SizeBytes,
                 descriptorSetHandle: set, elementStride: 4u, kind: GpuBindingKind.ReadOnlyBuffer);
-            buffers.AddRange(collection: MeshModuleStandIns.Bind(first: 9, regionWords: meshWords.Length, services: services, set: set));
+            buffers.AddRange(collection: MeshModuleStandIns.Bind(entries: entries, first: 9, regionWords: meshWords.Length, services: services, set: set));
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 

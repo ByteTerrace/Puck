@@ -45,7 +45,9 @@ public sealed partial class WorldDocument {
     /// <summary>Records that the live definition's state values, or what a recipient may read of them (an authority
     /// transition), have moved since the last delivery, so the step's <see cref="DeliverPending"/> carries them to every
     /// attached sink; each recipient's stream decides whether it owes its reader the disclosed document again.</summary>
-    /// <remarks>A shape change already pending outranks this: a definition delivery carries the values too.</remarks>
+    /// <remarks>A shape change already pending outranks this: the definition holds declarations, and the values follow
+    /// in the next tick snapshot, which carries every document row whole once the arena's layout moved
+    /// (<see cref="WorldServer.TakeWholeCells"/>).</remarks>
     internal void MarkStateDeliveryPending() => m_pendingStateDelivery = true;
     /// <summary>Attaches a client sink the per-tick snapshot is delivered to, immediately delivering the live
     /// definition followed by a primer snapshot of the current table, so the client renders the current state before

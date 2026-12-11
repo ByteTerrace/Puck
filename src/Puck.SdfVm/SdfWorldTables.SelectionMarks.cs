@@ -95,7 +95,9 @@ public sealed partial class SdfWorldTables {
             for (var draw = (word * DrawsPerMarkWord); ((bits != 0u) && (draw < draws)); draw++, bits >>= SdfKernelInterfaces.MeshMarkBits) {
                 var level = ((int)(bits & MarkMask) - 1);
 
-                if ((level < 0) || (m_stagedDraws[draw].Mesh is not { } mesh)) { continue; }
+                var staged = StagedDraw(row: draw);
+
+                if ((level < 0) || (staged.Mesh is not { } mesh)) { continue; }
                 m_rowSelectedAt[draw] = stamp;
                 selected++;
                 if ((levels is null) || (tiers is null)) { continue; }
@@ -105,7 +107,7 @@ public sealed partial class SdfWorldTables {
                 var triangles = mesh.LevelOf(level: level).TriangleCount;
 
                 if (levelTriangles.IsEmpty) { levels[level] += triangles; }
-                tiers[Math.Clamp(value: (m_stagedDraws[draw].Tier + 1), min: 0, max: (tiers.Length - 1))] += triangles;
+                tiers[Math.Clamp(value: (staged.Tier + 1), min: 0, max: (tiers.Length - 1))] += triangles;
             }
         }
         if ((levels is not null) && !levelTriangles.IsEmpty) {
@@ -132,8 +134,10 @@ public sealed partial class SdfWorldTables {
         foreach (var mesh in claims.Meshes) {
             var used = false;
 
-            for (var row = m_rowsByMesh.First(key: mesh); ((row >= 0) && !used); row = m_rowsByMesh.Next(row: row)) {
-                used = ((row < m_rowSelectedAt.Length) && (m_rowSelectedAt[row] > since));
+            for (var entry = m_entriesByMesh.First(key: mesh); ((entry >= 0) && !used); entry = m_entriesByMesh.Next(row: entry)) {
+                for (var row = m_rowsByEntry.First(key: entry); ((row >= 0) && !used); row = m_rowsByEntry.Next(row: row)) {
+                    used = ((row < m_rowSelectedAt.Length) && (m_rowSelectedAt[row] > since));
+                }
             }
             Mark(mesh, used);
             if (mesh.GeometrySource is { } source) {

@@ -9,9 +9,10 @@ public sealed partial class SdfMeshPathBake {
     // The bake's group list, which is also the one record of whether a group stands in it: a group is listed exactly
     // while it stands at one of the list's indices. Every gated stage asks that before it publishes its group's next step
     // (a group a restart or a promotion took out of the list publishes nothing), and the answer is a flag on the group
-    // rather than a search of the list. Only Set and Clear change the list, and each moves the flags with it; Plan adds
-    // groups unlisted, which Restart then sets into their places. Each group also knows the index it stands at
-    // (Group.Index), which the order of a take breaks ties by. Read and written under the bake's gate.
+    // rather than a search of the list. Only Set, Clear, Stage and RemoveAt change which groups the list holds, and each
+    // moves the flags with it; Plan and Stage leave planned groups unlisted, which Restart then sets into their places.
+    // Each group also knows the index it stands at (Group.Index), which the order of a take breaks ties by and which
+    // RemoveAt moves for the group it moves. Read and written under the bake's gate.
     //
     // The list also keeps each listed group's index under the key its demand box moves by (OwnerKey): a dynamic group's
     // slot, a static group's first instance, so a moved slot or copy finds the groups it moves without a walk; and the
@@ -67,6 +68,38 @@ public sealed partial class SdfMeshPathBake {
             foreach (var group in m_items) { group.Listed = false; }
             m_items.Clear();
             m_byOwner.Clear();
+        }
+        // Takes the group at an index out of the list and leaves a planned group there unlisted, as Clear and Plan leave
+        // a whole plan, until Set puts a group into the place.
+        public void Stage(int index, Group planned) {
+            ThrowIfFrozen();
+            m_items[index].Listed = false;
+            m_byOwner.Remove(row: index);
+            planned.Index = index;
+            planned.Listed = false;
+            m_items[index] = planned;
+        }
+        // Takes the group at an index out of the list and moves the last group into its place; returns the moved group,
+        // or null when the index was the last. The moved group stays listed at its new index.
+        public Group? RemoveAt(int index) {
+            ThrowIfFrozen();
+
+            var last = (m_items.Count - 1);
+
+            m_items[index].Listed = false;
+            m_byOwner.Remove(row: index);
+            if (index == last) {
+                m_items.RemoveAt(index: last);
+                return null;
+            }
+            var moved = m_items[last];
+
+            m_byOwner.Remove(row: last);
+            m_items.RemoveAt(index: last);
+            m_items[index] = moved;
+            moved.Index = index;
+            if (moved.Listed) { m_byOwner.Set(key: OwnerKey(group: moved), row: index); }
+            return moved;
         }
         // Hands over the groups set into a place since the last hand-over, some of which may have left the list since.
         public List<Group> TakeFresh() => m_fresh.Take();

@@ -113,7 +113,7 @@ public static partial class RuleWorkBudget {
             steps = BinaryIntegerFunctions.AddSaturating(
                 left: BinaryIntegerFunctions.AddSaturating(
                     left: steps,
-                    right: 1L
+                    right: token is { Step: ExpressionStep.Call, Call: CompiledLet { Parameters: not null } } ? 0L : 1L
                 ),
                 right: own
             );

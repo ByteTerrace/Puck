@@ -71,7 +71,6 @@ public sealed class CreationEffectorLawTests {
                 y: -1000f,
                 z: 0f
             ),
-            slotBase: 0,
             transforms: transforms
         );
     }
@@ -145,14 +144,13 @@ public sealed class CreationEffectorLawTests {
             dynamics: [],
             placements: []
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         var builder = new SdfProgramBuilder();
 
         pool.Emit(
             builder: builder,
-            colors: WorldBakedColors.Of(definition: Definition(creation: prototype)),
-            slotBase: 0
+            colors: WorldBakedColors.Of(definition: Definition(creation: prototype))
         );
 
         return builder.Build().CopyWords();
@@ -190,7 +188,7 @@ public sealed class CreationEffectorLawTests {
             dynamics: [],
             placements: []
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         for (var frame = 0; (frame < frames); frame++) {
             Advance(
@@ -357,7 +355,7 @@ public sealed class CreationEffectorLawTests {
             dynamics: [],
             placements: []
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         Vector3 Frame(ulong tick, Vector3 target) {
             client.DeliverSnapshot(snapshot: new WorldSnapshot(
@@ -375,7 +373,7 @@ public sealed class CreationEffectorLawTests {
             var moved = new SdfMovedTransforms();
 
             moved.Begin(everything: false, tableRows: transforms.Length);
-            pool.PackTransforms(moved: moved, client: client, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+            pool.PackTransforms(moved: moved, client: client, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
 
             return pool.BodyShapePose(bodyIndex: 0, shapeIndex: 2).Position;
         }
@@ -430,7 +428,7 @@ public sealed class CreationEffectorLawTests {
             dynamics: [],
             placements: []
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         for (var tick = 0UL; (tick < 120UL); tick++) {
             client.DeliverSnapshot(snapshot: new WorldSnapshot(
@@ -448,7 +446,7 @@ public sealed class CreationEffectorLawTests {
             var moved = new SdfMovedTransforms();
 
             moved.Begin(everything: false, tableRows: transforms.Length);
-            pool.PackTransforms(moved: moved, client: client, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+            pool.PackTransforms(moved: moved, client: client, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
         }
 
         Assert.True(condition: pool.TryBodyRig(bodyIndex: 0, state: out var rig));
@@ -642,7 +640,7 @@ public sealed class CreationEffectorLawTests {
             dynamics: [],
             placements: []
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         for (var frame = 0; (frame < 120); frame++) {
             Advance(
@@ -913,7 +911,7 @@ public sealed class CreationEffectorLawTests {
                 dynamics: [],
                 placements: []
             );
-            var transforms = new DynamicTransform[pool.DynamicSlotCount];
+            var transforms = new DynamicTransform[pool.Seats.End];
 
             // Settle the effector weight at rest first, so the walk below measures the latch and not the ease-in.
             for (var frame = 0; (frame < 120); frame++) {
@@ -1242,7 +1240,7 @@ public sealed class CreationEffectorLawTests {
                 dynamics: [],
                 placements: []
             );
-            var transforms = new DynamicTransform[pool.DynamicSlotCount];
+            var transforms = new DynamicTransform[pool.Seats.End];
 
             for (var frame = 0; (frame < 120); frame++) {
                 Advance(

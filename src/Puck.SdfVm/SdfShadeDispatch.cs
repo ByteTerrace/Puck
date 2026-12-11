@@ -7,8 +7,9 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 /// <summary>Sizes and records every views and glass shading dispatch: unsplit jobs of whole groups including padding, or a
-/// binned view's jobs of whole tiles of one bin, read indirectly. A job's predicted work never exceeds the provisional
-/// <see cref="SdfShadeProgram.MaxWork"/>.</summary>
+/// binned view's jobs of whole tiles of one bin, read indirectly. A job's predicted work never exceeds
+/// <see cref="MaxJobWork"/>, so a view whose programs are ordinary shades each bin in one dispatch a kernel, and only a
+/// program priced near its admission bound is split.</summary>
 public sealed class SdfShadeDispatch {
     /// <summary>One admitted rectangle of complete 8 by 8 groups.</summary>
     public readonly record struct Job(uint FirstGroup, uint Groups, ulong Work);
@@ -63,6 +64,13 @@ public sealed class SdfShadeDispatch {
     internal const uint OwnsAllBit = SdfShadeHlsl.OwnsAllBit;
     // The most groups one dispatch names on an axis, on both backends.
     private const ulong MaxGroups = 65535UL;
+    /// <summary>The most priced work one dispatch holds: 128 groups at the admission bound
+    /// (<see cref="SdfShadeProgram.MaxWork"/> a group). A dispatch is the unit a device preempts at, so the bound keeps one
+    /// dispatch of the costliest admitted program a fraction of a second on the slowest supported device; it is not a
+    /// frame-time control. The price is the worst case (every pixel the costliest program under the walk's whole light
+    /// bound), which measured shading runs far under, so a view of ordinary programs shades each bin in one dispatch a
+    /// kernel: a 1920 by 1080 view of programs priced at a hundred thousand units a pixel holds about 2^38 units.</summary>
+    public const ulong MaxJobWork = (SdfShadeProgram.MaxWork << 7);
 
     // The backing arrays, which the recording doors iterate without an enumerator; callers read the read-only views.
     private readonly Job[] m_jobs;
@@ -228,7 +236,7 @@ public sealed class SdfShadeDispatch {
     /// <summary>Plans a binned views extent: bin zero, the tiles no pixel of which has a program, which run only the
     /// engine's fixed stage and are bounded by the group-count limit alone; bin one, every other tile, priced at the
     /// largest admitted program, its jobs at most as many groups as keep a job's work within
-    /// <see cref="SdfShadeProgram.MaxWork"/>; and, for a rated plan, their quarter twins, whose groups shade
+    /// <see cref="MaxJobWork"/>; and, for a rated plan, their quarter twins, whose groups shade
     /// <c>SdfWorldPackage.ShadeQuarterTiles</c> tiles one sample a 2 by 2 cell each. Each bin records enough jobs to shade
     /// every tile of the extent, since a bin's count exists only on the GPU when the frame records; a job past its bin's
     /// count dispatches no group.</summary>
@@ -258,7 +266,7 @@ public sealed class SdfShadeDispatch {
         var groupWork = checked(pixelWork * TilePixels * (glass ? SdfShadeProgram.GlassInterfaces : 1UL));
         if (groupWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade group exceeds MaxWork."); }
         var total = Tiles(width: width, height: height);
-        var capacity = (uint)Math.Min(MaxGroups, ((identities.Length == 0) ? MaxGroups : (SdfShadeProgram.MaxWork / groupWork)));
+        var capacity = (uint)Math.Min(MaxGroups, ((identities.Length == 0) ? MaxGroups : (MaxJobWork / groupWork)));
         var jobCount = ((total == 0u) ? 0u : total.CeilingDivide(divisor: capacity));
         var jobs = ((jobCount == 0u) ? [] : new Job[jobCount]);
 
@@ -421,7 +429,7 @@ public sealed class SdfShadeDispatch {
         var groupWork = checked(pixelWork * TilePixels);
         if (groupWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade group exceeds MaxWork."); }
         var perGroup = (quarter ? SdfWorldPackage.ShadeQuarterTiles : 1u);
-        var width = (uint)Math.Min(MaxGroups, (authored ? (SdfShadeProgram.MaxWork / groupWork) : MaxGroups));
+        var width = (uint)Math.Min(MaxGroups, (authored ? (MaxJobWork / groupWork) : MaxGroups));
         return new(Jobs: tiles.CeilingDivide(divisor: (width * perGroup)), TileWork: (groupWork / perGroup), Width: width, TilesPerGroup: perGroup);
     }
     private static uint Tiles(uint width, uint height) =>

@@ -1131,6 +1131,7 @@ public class RulePlacementLawTests {
         }
 
         public Fact Read(WorldInputOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyFiringOperand operand) => throw new NotSupportedException();
         public Fact Read(PopulationOperand operand) => throw new NotSupportedException();
         public Fact Read(PhysicsQuiescentOperand operand) => throw new NotSupportedException();
         public Fact Read(ClockOperand operand) => throw new NotSupportedException();
@@ -1150,7 +1151,6 @@ public class RulePlacementLawTests {
         public Fact Read(BodyPositionOperand operand) => throw new NotSupportedException();
         public Fact Read(StrikeOperand operand) => throw new NotSupportedException();
         public Fact Read(BodyKinematicsOperand operand) => throw new NotSupportedException();
-        public Fact Read(BodyFiringOperand operand) => throw new NotSupportedException();
         public Fact Read(IdentityRecordOperand operand) => throw new NotSupportedException();
         public Fact Read(GroupMemberOperand operand) => throw new NotSupportedException();
         public Fact Read(NetOperand operand) => throw new NotSupportedException();

@@ -19,7 +19,7 @@ and chunky civic forms carry forward the selected
 Build the snow, rain, water, and ice looks first. Give each its own shape and
 rhythm in motion before wiring the full cycle from melt to precipitation.
 The paintings establish the view and the materials. The scene layout and
-cycle are authored separately. [Water feature scope](../../../plans/open-items.md#next)
+cycle are authored separately. [Water feature scope](../../../plans/water.md)
 
 ## Ice
 

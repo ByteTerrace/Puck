@@ -104,15 +104,12 @@ scratch worlds, never in engine simulation logic.
 
 ## Coverage
 
-The owner's coverage target is suspended with the other test requirements
-([AGENTS.md](../../../../AGENTS.md#how-work-is-done)), so neither CI nor
-the CLI measures coverage, and the test hosts carry no coverage extension. The
-standing target, when the owner restores it: the smallest set of tests that
-reaches 100% line coverage of live `src/` from the CPU suites, plus a short
-keep-list of invariant tests the owner approves, with code only real hardware
-reaches (a GPU, or a session's real mouse and foreground window) kept to a thin
-seam of hardware calls whose decisions are tested apart. Restoring it means
-building the measurement again. Dead internals, duplicates and ledgers that
+Tests are optional ([AGENTS.md](../../../../AGENTS.md#how-work-is-done)) and
+the owner does not plan to restore a coverage target, so neither CI nor the
+CLI measures coverage, and the test hosts carry no coverage extension. Code only
+real hardware reaches (a GPU, or a session's real mouse and foreground window)
+stays a thin seam of hardware calls whose decisions are tested apart. Dead
+internals, duplicates and ledgers that
 nothing reaches are deleted, not tested; a product capability that nothing
 calls yet is wired in, not deleted ("Unreached" is not "unwanted", AGENTS.md).
 

@@ -1,0 +1,1083 @@
+// Backgammon on a game station (../../game-station.puck) as a holodeck: the board's 24 points, its bar and its trays are
+// drawn on the glass, and while the station shows backgammon its 30 checkers, its two dice and its doubling cube stand as
+// real bodies, materialized from the station's own game (rules.puck) by the station's holodeck pool (../../holodeck.puck)
+// and released when the station shows another game. The rules pose every body: each checker stands where the rules
+// carried it (`backgammonSpotOf`), each die shows its face by being the body of that face, and the cube shows the stake.
+// The near chair plays White, whose home board lies at its right, and the far chair Black; the computer plays a side
+// whose chair stands empty. A module library: what the world holds per station (its board's creation and placement and
+// its pool of bodies), what it holds for every station, and the rules, which sweep the stations (`$member` a station's
+// place in the world's list) as the game's own rules sweep their tables, station i playing table i.
+// A room of stations takes it by listing `backgammonStationGame` (../../game-station-set.puck).
+//
+// The board is a creation of its own a millimetre over the glass, which the station's board placement wears while it
+// shows backgammon: fourteen columns `backgammonStationCell` wide, twelve points with the bar between the two halves of
+// six and the trays beyond them at the near player's right, each point a triangle from its edge toward the middle and
+// six checkers deep before a stack climbs onto a second layer. A material draws at most 32 paints, so the board is cut
+// into its four quarters, its bar and its trays, each point painted as a triangle and an outline whose ink the rules set:
+// dark at rest, lit for each chair's cursor in its place's colour, the checker selected, every point it can reach, and
+// the points the last turn moved between. A score line lies inboard of each player's console (gameStationPlaceLine).
+//
+// On your turn before rolling a pick rolls the dice, or a pick on the cube offers to double. Facing a double a pick
+// takes it and the cancel button drops the game. Once rolled, a pick on one of your checkers (or your bar) selects it and
+// lights every point it can move to by a die you have left, the tray when it can bear off; a pick on a lit point moves
+// it there, and a pick on another of your checkers changes the selection; the cancel button lets it go. A turn passes by
+// itself once its dice are used or none can be. The keys step the cursor round the board in the chair's own frame. Once
+// the game is decided a pick starts the next, and NEW GAME starts one at any time.
+import "../../game-station-set"
+import "../../holodeck"
+import "../../kits"
+import "../board-station"
+import "rules"
+
+// The board's grid: fourteen columns across and fourteen rows away, `backgammonStationCell` square, round the board area's
+// middle: column 0 at the near player's left (+X), the bar column 6 and the trays' column 13; six rows of each half from
+// its edge toward the middle, and two rows between the halves where the dice stand.
+let backgammonStationCell = 0.1
+function backgammonStationColumnX(column) = (gameStationBoardMid[0] + (backgammonStationCell * (6.5 - column)))
+let backgammonStationBarColumn = 6
+let backgammonStationTrayColumn = 13
+// The column of point i: White's home board (0 to 5) at the near player's right and its outer board (6 to 11) at the
+// left, Black's outer board (12 to 17) at the far left and its home board (18 to 23) at the far right.
+function backgammonStationColumn(i) = (i <= 5) ? (12 - i) : ((i <= 11) ? (11 - i) : ((i <= 17) ? (i - 12) : (i - 11)))
+function backgammonStationNearHalf(i) = (i <= 11)
+// The board's panels lie `backgammonStationLift` over the glass, `backgammonStationSkin` thick, the frame under them.
+let backgammonStationSkin = 0.0005
+let backgammonStationLift = (gameStationSurface + 0.0007)
+let backgammonStationTop = (backgammonStationLift + backgammonStationSkin)
+let backgammonStationEdge = (backgammonStationCell * 7)
+let backgammonStationRim = 0.035
+
+// A checker: a disc `backgammonStationRadius` across its middle and `backgammonStationThick` high; a stack's second and
+// third layers stand half a slot toward the middle and a checker higher, and a borne-off checker stands on its edge in
+// its tray, `backgammonStationTrayStep` from the next.
+let backgammonStationRadius = 0.043
+let backgammonStationThick = 0.013
+let backgammonStationTrayStep = 0.021
+// A die, `backgammonStationDie` along each edge, and the cube, `backgammonStationCube`.
+let backgammonStationDie = 0.036
+let backgammonStationCube = 0.044
+
+// A body's home: the station's middle just under its glass, turned with it, the frame the shared spots are laid in (a
+// pose reads them in the posed body's own placement's frame); and a point of the glass in that frame, `y` over it.
+function backgammonStationHome(station) = gameStationPoint(station, [0, (gameStationSurface - 0.03), 0])
+function backgammonStationLocal(x, y, z) = [x, (0.03 + 0.0015 + y), z]
+// How far from the middle slot `slot` of a stack stands when its first lies `start` from it, and how high: six on the
+// glass, five on them half a slot further in, and the last four on those.
+function backgammonStationLayer(slot) = (slot < 6) ? 0 : ((slot < 11) ? 1 : 2)
+function backgammonStationOut(start, slot) = (start -
+  (backgammonStationCell * (slot - [0, 6, 11][backgammonStationLayer(slot)])) -
+  ((backgammonStationLayer(slot) > 0) ? (backgammonStationCell / 2) : 0))
+function backgammonStationOutward(start, slot) = (start +
+  (backgammonStationCell * (slot - [0, 6, 11][backgammonStationLayer(slot)])) +
+  ((backgammonStationLayer(slot) > 0) ? (backgammonStationCell / 2) : 0))
+// Spot `place * 16 + slot` in a body's home frame (rules.puck's spots): a point's stack from its edge inward, each bar's
+// from the middle outward (White's toward the near edge), and each tray's checkers on edge from its board edge inward.
+function backgammonStationSpotAt(place, slot) = (place < 24) ? backgammonStationLocal(
+  backgammonStationColumnX(backgammonStationColumn(place)),
+  (backgammonStationThick * backgammonStationLayer(slot)),
+  (backgammonStationNearHalf(place) ? -1 : 1) * backgammonStationOut(0.65, slot)
+) : (((place == 24) or (place == 26)) ? backgammonStationLocal(
+  backgammonStationColumnX(backgammonStationBarColumn),
+  (backgammonStationThick * backgammonStationLayer(slot)),
+  ((place == 24) ? -1 : 1) * backgammonStationOutward(0.15, slot)
+) : backgammonStationLocal(
+  backgammonStationColumnX(backgammonStationTrayColumn),
+  backgammonStationRadius,
+  ((place == 25) ? -1 : 1) * (0.66 - (backgammonStationTrayStep * slot))
+))
+// The spots past the checkers': each side's two dice in the half of the board at the roller's right (White's at the near
+// player's right), and the cube in the middle of the bar, or beside the owner's tray.
+let backgammonStationDiceCell = 448
+let backgammonStationCubeCell = 452
+let backgammonStationExtras = [
+  backgammonStationLocal(-0.27, 0, 0)
+  backgammonStationLocal(-0.42, 0, 0)
+  backgammonStationLocal(0.27, 0, 0)
+  backgammonStationLocal(0.42, 0, 0)
+  backgammonStationLocal(backgammonStationColumnX(backgammonStationBarColumn), 0, 0)
+  backgammonStationLocal(backgammonStationColumnX(backgammonStationTrayColumn), 0, -0.14)
+  backgammonStationLocal(backgammonStationColumnX(backgammonStationTrayColumn), 0, 0.14)
+]
+
+// The two chairs and the side each plays: the near White, the far Black.
+let backgammonStationSeats = [
+  { place: gameStationPlaces[0], side: 1, name: "WHITE" }
+  { place: gameStationPlaces[2], side: 2, name: "BLACK" }
+]
+
+// The board's look, in the station's family (gameStationLook): the frame, the points' two inks, the bar and the trays,
+// the pip counts' ink, and the inks the outlines light: at rest, the checker selected, a point it can reach, and the last
+// turn's points. A chair's cursor is lit in its place's colour.
+let backgammonStationLook = {
+  glass: gameStationLook.glass
+  frame { color: "#2B1D14", roughness: 0.55, specular: 0.2 }
+  pointLight: "#C8B38A"
+  pointDark: "#7B2F31"
+  bar: "#3A2719"
+  tray: "#1A120D"
+  pips: "#A9D8DC"
+  rest: "#16312F"
+  picked: gameStationLook.picked
+  reach: "#E8F6F8"
+  last: gameStationLook.last
+}
+// A side's checker: White ivory and Black ebony, each with an inlay in its chair's place colour.
+let backgammonStationCheckerLooks = [
+  { body: "#EDE5D3", rim: "#C9BFA8", inlay: gameStationPlaces[0].ink }
+  { body: "#24201E", rim: "#3A3431", inlay: gameStationPlaces[2].ink }
+]
+// The outline codes the rules write, which choose a point's ink: rest, each chair's cursor, the checker selected, a point
+// it can reach, and the last turn's points.
+let backgammonStationRings = { rest: 0, near: 1, far: 2, picked: 3, reach: 4, last: 5 }
+// An outline's ink by its code.
+function backgammonStationRingInks(look) = [
+  look.rest
+  gameStationPlaces[0].ink
+  gameStationPlaces[2].ink
+  look.picked
+  look.reach
+  look.last
+]
+// The status lines by code: each side to roll (with the cube to offer, then without), to move, doubling, and winning by
+// the stake, a gammon, a backgammon or a double dropped; and the opening roll.
+let backgammonStationLineTexts = concat(
+  concat(
+    map(backgammonStationSeats, seat => $"{seat.name} TO ROLL  -  OR PICK THE CUBE TO DOUBLE"),
+    concat(
+      map(backgammonStationSeats, seat => $"{seat.name} TO ROLL"),
+      map(backgammonStationSeats, seat => $"{seat.name} TO MOVE")
+    )
+  ),
+  concat(
+    concat(
+      map(backgammonStationSeats, seat => $"{seat.name} DOUBLES  -  PICK TO TAKE, CANCEL TO DROP"),
+      flatMap(
+        backgammonStationSeats,
+        seat => map(
+          ["WINS", "WINS A GAMMON", "WINS A BACKGAMMON", "WINS  -  THE DOUBLE DROPPED"],
+          how => $"{seat.name} {how}  -  PICK FOR A NEW GAME"
+        )
+      )
+    ),
+    ["THE OPENING ROLL"]
+  )
+)
+
+// A point's triangle on the glass, from its edge toward the middle, filled or (with a stroke) outlined.
+function backgammonStationTriangle(i, color, stroke = 0) = {
+  type: "Prism"
+  position [
+    backgammonStationColumnX(backgammonStationColumn(i))
+    backgammonStationTop
+    (backgammonStationNearHalf(i) ? -1 : 1) * 0.4
+  ]
+  rotation: displayReading
+  scale [(backgammonStationCell * 0.46), 0.29, 0.03]
+  profile {
+    kind: "Convex"
+    vertices: backgammonStationNearHalf(i) ? [[-1, -1], [0, 1], [1, -1]] : [[-1, 1], [1, 1], [0, -1]]
+  }
+  stroke: stroke
+  color: color
+}
+// The quarters of the board: the near player's outer board and home board, and the far player's.
+let backgammonStationQuarters = [range(6, 12), range(0, 6), range(12, 18), range(18, 24)]
+function backgammonStationQuarterRect(points) = {
+  x0: (minimum(points, i => backgammonStationColumnX(backgammonStationColumn(i))) - (backgammonStationCell / 2))
+  x1: (maximum(points, i => backgammonStationColumnX(backgammonStationColumn(i))) + (backgammonStationCell / 2))
+  z0: backgammonStationNearHalf(points[0]) ? (0 - backgammonStationEdge) : 0
+  z1: backgammonStationNearHalf(points[0]) ? 0 : backgammonStationEdge
+}
+// A quarter's paints on station `index`'s board: each point's triangle in its ink, then its outline.
+function backgammonStationQuarterPaints(index, points, look) = concat(
+  map(points, i => backgammonStationTriangle(i, ((i % 2) == 0) ? look.pointDark : look.pointLight)),
+  map(
+    points,
+    i => backgammonStationTriangle(i, $"state.backgammonRingCodeOf{index}.{i}", 0.004) with {
+      inks: backgammonStationRingInks(look)
+    }
+  )
+)
+// A column's rectangle, and its half nearer or farther.
+function backgammonStationColumnRect(column, z0, z1) = {
+  x0: (backgammonStationColumnX(column) - (backgammonStationCell / 2))
+  x1: (backgammonStationColumnX(column) + (backgammonStationCell / 2))
+  z0: z0
+  z1: z1
+}
+// The bar's paints: its strip, and each side's half outlined in the ink of its bar (24 White's, 26 Black's).
+function backgammonStationBarPaints(index, look) = [
+  displayFill(
+    [backgammonStationColumnX(backgammonStationBarColumn), backgammonStationTop, 0],
+    [(backgammonStationCell * 0.46), (backgammonStationEdge - 0.004)],
+    look.bar
+  )
+  displayRing(
+    [backgammonStationColumnX(backgammonStationBarColumn), (backgammonStationTop + 0.0004), -0.38],
+    [(backgammonStationCell * 0.44), 0.3],
+    $"state.backgammonRingCodeOf{index}.24",
+    0.004
+  ) with { inks: backgammonStationRingInks(look) }
+  displayRing(
+    [backgammonStationColumnX(backgammonStationBarColumn), (backgammonStationTop + 0.0004), 0.38],
+    [(backgammonStationCell * 0.44), 0.3],
+    $"state.backgammonRingCodeOf{index}.26",
+    0.004
+  ) with { inks: backgammonStationRingInks(look) }
+]
+// The trays' paints: each side's tray, outlined in its ink (25 White's, 27 Black's), and its pip count beside it.
+function backgammonStationTrayPaints(index, look) = flatMap(
+  [
+    { ring: 25, sign: -1, pips: "SPips1", reading: displayReading }
+    { ring: 27, sign: 1, pips: "SPips2", reading: displayReadingFar }
+  ],
+  tray => [
+    displayFill(
+      [backgammonStationColumnX(backgammonStationTrayColumn), backgammonStationTop, (tray.sign * 0.48)],
+      [(backgammonStationCell * 0.46), 0.2],
+      look.tray,
+      0.01
+    )
+    displayRing(
+      [backgammonStationColumnX(backgammonStationTrayColumn), (backgammonStationTop + 0.0004), (tray.sign * 0.48)],
+      [(backgammonStationCell * 0.44), 0.19],
+      $"state.backgammonRingCodeOf{index}.{tray.ring}",
+      0.004
+    ) with { inks: backgammonStationRingInks(look) }
+    displayText(
+      [backgammonStationColumnX(backgammonStationTrayColumn), (backgammonStationTop + 0.0004), (tray.sign * 0.18)],
+      [(backgammonStationCell * 0.45), 0.03],
+      $"{{state.backgammon{tray.pips}.{index}}}",
+      look.pips,
+      0.024,
+      "center",
+      tray.reading
+    )
+  ]
+)
+// Station `index`'s score line: each side's points and the cube's stake.
+function backgammonStationScore(index) = $"WHITE  {{state.backgammonScore1.{index}}}      BLACK  {{state.backgammonScore2.{index}}}      CUBE  {{state.backgammonCube.{index}}}"
+
+// The board every station wears, `backgammonStationBoard`, in the station's own frame: its frame, a panel a quarter,
+// the bar, the trays and a score strip on each player's side, all a millimetre over the glass, its paints reading the
+// rows of station `index` (`gameStationInstance`, the station wearing it).
+template backgammonStationPrototype(station, index, look = backgammonStationLook) {
+  prototype "backgammonStationBoard" {
+    localMaterials: true
+    document {
+      name: "backgammonStationBoard"
+      schema: "puck.creation.v2"
+      palette: concat(
+        concat(
+          map(
+            backgammonStationQuarters,
+            points => (look.glass with { paints: backgammonStationQuarterPaints(index, points, look) })
+          ),
+          [
+            (look.glass with { paints: backgammonStationBarPaints(index, look) })
+            (look.glass with { paints: backgammonStationTrayPaints(index, look) })
+            look.frame
+          ]
+        ),
+        [
+          (look.glass with {
+            paints [
+              displayText(
+                [gameStationMid(gameStationNearLine)[0], backgammonStationTop, gameStationMid(gameStationNearLine)[1]],
+                gameStationHalfOf(gameStationNearLine),
+                backgammonStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[0]),
+                0.024
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+          (look.glass with {
+            paints [
+              displayText(
+                [gameStationMid(gameStationFarLine)[0], backgammonStationTop, gameStationMid(gameStationFarLine)[1]],
+                gameStationHalfOf(gameStationFarLine),
+                backgammonStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[2]),
+                0.024,
+                "center",
+                displayReadingFar
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+        ]
+      )
+      for (points, q) in backgammonStationQuarters {
+        shape Box $"quarter-{q}" {
+          material: q
+          position [
+            gameStationMid(backgammonStationQuarterRect(points))[0]
+            backgammonStationLift
+            gameStationMid(backgammonStationQuarterRect(points))[1]
+          ]
+          scale [
+            gameStationHalfOf(backgammonStationQuarterRect(points))[0]
+            backgammonStationSkin
+            gameStationHalfOf(backgammonStationQuarterRect(points))[1]
+          ]
+        }
+      }
+      for (part, k) in [
+        { column: backgammonStationBarColumn, material: 4 }
+        { column: backgammonStationTrayColumn, material: 5 }
+      ] {
+        shape Box $"column-{k}" {
+          material: part.material
+          position [backgammonStationColumnX(part.column), backgammonStationLift, 0]
+          scale [(backgammonStationCell / 2), backgammonStationSkin, backgammonStationEdge]
+        }
+      }
+      shape Box "frame" {
+        material: 6
+        position [gameStationBoardMid[0], (backgammonStationLift - 0.0006), gameStationBoardMid[1]]
+        scale [
+          (backgammonStationEdge + backgammonStationRim)
+          backgammonStationSkin
+          (backgammonStationEdge + backgammonStationRim)
+        ]
+      }
+      for (strip, s) in [
+        gameStationLineSpan(gameStationNearLine, (0 - backgammonStationEdge - backgammonStationRim))
+        gameStationLineSpan(gameStationFarLine, (backgammonStationEdge + backgammonStationRim))
+      ] {
+        shape Box $"score-{s}" {
+          material: 7 + s
+          position [gameStationMid(strip)[0], backgammonStationLift, gameStationMid(strip)[1]]
+          scale [gameStationHalfOf(strip)[0], backgammonStationSkin, gameStationHalfOf(strip)[1]]
+        }
+      }
+    }
+  }
+}
+
+// A side's checker, `backgammonStationChecker<side>`: a turned disc with a rim and an inlay in its chair's colour.
+template backgammonStationCheckerPrototype(side) {
+  prototype $"backgammonStationChecker{side}" {
+    document {
+      name: $"backgammonStationChecker{side}"
+      schema: "puck.creation.v2"
+      palette [
+        { color: backgammonStationCheckerLooks[side - 1].body, roughness: 0.4, specular: 0.3 }
+        { color: backgammonStationCheckerLooks[side - 1].rim, roughness: 0.5, specular: 0.2 }
+        { color: backgammonStationCheckerLooks[side - 1].inlay, roughness: 0.35, specular: 0.4, emissive: 140 }
+      ]
+      shape Cylinder "disc" {
+        material: 0
+        position [0, (backgammonStationThick / 2), 0]
+        scale [backgammonStationRadius, (backgammonStationThick / 2), backgammonStationRadius]
+        chamfer: 0.003
+      }
+      shape Cylinder "rim" {
+        material: 1
+        position [0, (backgammonStationThick / 2), 0]
+        scale [(backgammonStationRadius + 0.0012), 0.003, (backgammonStationRadius + 0.0012)]
+      }
+      shape Cylinder "inlay" {
+        material: 2
+        position [0, backgammonStationThick, 0]
+        scale [(backgammonStationRadius * 0.5), 0.0012, (backgammonStationRadius * 0.5)]
+      }
+    }
+  }
+}
+
+// The pips of a die's face showing `n`, [across, up] on the face from -1 to 1.
+function backgammonStationPips(n) = [
+  [[0, 0]]
+  [[-1, -1], [1, 1]]
+  [[-1, -1], [0, 0], [1, 1]]
+  [[-1, -1], [-1, 1], [1, -1], [1, 1]]
+  [[-1, -1], [-1, 1], [0, 0], [1, -1], [1, 1]]
+  [[-1, -1], [-1, 0], [-1, 1], [1, -1], [1, 0], [1, 1]]
+][n - 1]
+// The four faces round a die's sides when `top` shows, in order: each but `top` and the face opposite it.
+function backgammonStationSides(top) = filter(range(1, 7), v => ((v != top) and (v != (7 - top))))
+// A die showing `value`, `backgammonStationDie<value>`: an ivory cube with dark pips on its top and its four sides,
+// opposite faces summing to seven.
+template backgammonStationDiePrototype(value) {
+  let half = (backgammonStationDie / 2)
+  let spread = (half * 0.55)
+  let pip = (half * 0.17)
+  let sides = backgammonStationSides(value)
+  prototype $"backgammonStationDie{value}" {
+    document {
+      name: $"backgammonStationDie{value}"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#F2EBDD", roughness: 0.3, specular: 0.4 }
+        { color: "#1C1A19", roughness: 0.5, specular: 0.2 }
+      ]
+      shape Box "die" {
+        material: 0
+        position [0, half, 0]
+        scale [half, half, half]
+        chamfer: (half * 0.25)
+      }
+      for (spot, k) in backgammonStationPips(value) {
+        shape Ellipsoid $"top-{k}" {
+          material: 1
+          position [(spot[0] * spread), (backgammonStationDie - (pip * 0.2)), (spot[1] * spread)]
+          scale [pip, (pip * 0.4), pip]
+        }
+      }
+      for (face, f) in [
+        { value: sides[0], axis [1, 0, 0] }
+        { value: sides[1], axis [0, 0, 1] }
+        { value: (7 - sides[0]), axis [-1, 0, 0] }
+        { value: (7 - sides[1]), axis [0, 0, -1] }
+      ] {
+        for (spot, k) in backgammonStationPips(face.value) {
+          shape Ellipsoid $"side-{f}-{k}" {
+            material: 1
+            position [
+              ((face.axis[0] * (half - (pip * 0.2))) + ((face.axis[2] != 0) ? (spot[0] * spread) : 0))
+              (half + (spot[1] * spread))
+              ((face.axis[2] * (half - (pip * 0.2))) + ((face.axis[0] != 0) ? (spot[0] * spread) : 0))
+            ]
+            scale [((face.axis[0] != 0) ? (pip * 0.4) : pip), pip, ((face.axis[2] != 0) ? (pip * 0.4) : pip)]
+          }
+        }
+      }
+    }
+  }
+}
+
+// The cube's faces, the stakes it shows (64 while it stands in the middle at 1).
+let backgammonStationCubeFaces = [2, 4, 8, 16, 32, 64]
+// The doubling cube showing `face`, `backgammonStationCube<face>`: a dark cube with its stake lettered on top.
+template backgammonStationCubePrototype(face) {
+  let half = (backgammonStationCube / 2)
+  prototype $"backgammonStationCube{face}" {
+    document {
+      name: $"backgammonStationCube{face}"
+      schema: "puck.creation.v2"
+      palette [
+        {
+          color: "#14302F"
+          roughness: 0.35
+          specular: 0.35
+          paints [
+            displayText(
+              [0, (backgammonStationCube + 0.0004), 0],
+              [(half * 0.9), (half * 0.6)],
+              $"{face}",
+              "#E8F6F8",
+              (half * 0.9)
+            )
+          ]
+        }
+      ]
+      shape Box "cube" {
+        material: 0
+        position [0, half, 0]
+        scale [half, half, half]
+        chamfer: (half * 0.18)
+      }
+    }
+  }
+}
+
+// What every world standing backgammon expands once in its prototypes: each side's checker, each face's die and cube,
+// the blank its board placement wears while it shows nothing, and the emblem the chooser turns.
+template backgammonStationPrototypes() {
+  for side in [1, 2] {
+    backgammonStationCheckerPrototype(side: side)
+  }
+  for value in range(1, 7) {
+    backgammonStationDiePrototype(value: value)
+  }
+  for face in backgammonStationCubeFaces {
+    backgammonStationCubePrototype(face: face)
+  }
+  gameStationTokenBlank(id: "backgammonStationBlank")
+  backgammonStationEmblem()
+}
+
+// The hologram the station's chooser turns for backgammon (`backgammonEmblem`, game-station.puck's): a board's two rows of
+// points as bars toward the middle, a checker on two of them and a die between, lying back as a flat emblem does.
+template backgammonStationEmblem() {
+  prototype "backgammonEmblem" {
+    document {
+      name: "backgammonEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for k in range(0, 6) {
+        for (side, s) in [-1, 1] {
+          gameStationHoloBar(
+            name: $"point-{s}-{k}",
+            at: [(0.04 * (k - 2.5)), (0.14 + (side * 0.065)), 0],
+            half: [0.011, 0.05, 0.004],
+            material: (((k + s) % 2) == 0) ? gameStationHoloBody : gameStationHoloEdge
+          )
+        }
+      }
+      for (side, k) in [-1, 1] {
+        gameStationHoloBar(name: $"frame-across-{k}", at: [0, (0.14 + (side * 0.124)), 0], half: [0.13, 0.006, 0.008])
+        gameStationHoloBar(name: $"frame-down-{k}", at: [(side * 0.124), 0.14, 0], half: [0.006, 0.13, 0.008])
+      }
+      for disc in [{ name: "white", at [-0.06, 0.04] }, { name: "black", at [0.06, 0.24] }] {
+        shape Cylinder $"checker-{disc.name}" {
+          material: gameStationHoloAccent
+          position: gameStationHoloAt([disc.at[0], disc.at[1], -0.012], gameStationHoloLie)
+          rotation: gameStationHoloTurn(rotate([1, 0, 0], 90), gameStationHoloLie)
+          scale [0.02, 0.006, 0.02]
+        }
+      }
+      gameStationHoloPip(name: "die", at: [0.0, 0.14, -0.01], size: 0.016)
+    }
+  }
+}
+
+// The bodies' looks and kit, once a world at its top level: each checker, die and cube at full size, built and dissolved
+// by the holodeck's transition, and a kit that holds a body exactly where the rules pose it.
+template backgammonStationSet() {
+  looks: map(
+    stillLooks(
+      concat(
+        concat(
+          ["backgammonStationChecker1", "backgammonStationChecker2"],
+          map(range(1, 7), v => $"backgammonStationDie{v}")
+        ),
+        map(backgammonStationCubeFaces, face => $"backgammonStationCube{face}")
+      )
+    ),
+    look => look with { transition: holodeckTransition }
+  )
+  heldKit(name: "backgammonStationPiece")
+}
+
+// The pool's rows, apart from every other game's.
+let backgammonHoloRows = {
+  live: "backgammonHoloLive"
+  at: "backgammonHoloAt"
+  shown: "backgammonHoloShown"
+  since: "backgammonHoloSince"
+}
+// Station `station`'s 48 bodies: its 30 checkers (`<id>-backgammon-checker<c>`, the rules' checker c), each die's six
+// faces (`<id>-backgammon-die<d>-<v>`) and the cube's six (`<id>-backgammon-cube<face>`), all placed at the station's
+// middle just under its glass.
+function backgammonStationBodies(station) = concat(
+  concat(
+    map(
+      range(0, 30),
+      c => {
+        id: $"{station.id}-backgammon-checker{c}"
+        prototype: $"backgammonStationChecker{(c < 15) ? 1 : 2}"
+        look: $"backgammonStationChecker{(c < 15) ? 1 : 2}"
+        at: backgammonStationHome(station)
+        yaw: gameStationYaw(station)
+      }
+    ),
+    flatMap(
+      range(0, 2),
+      d => map(
+        range(1, 7),
+        v => {
+          id: $"{station.id}-backgammon-die{d}-{v}"
+          prototype: $"backgammonStationDie{v}"
+          look: $"backgammonStationDie{v}"
+          at: backgammonStationHome(station)
+          yaw: gameStationYaw(station)
+        }
+      )
+    )
+  ),
+  map(
+    backgammonStationCubeFaces,
+    face => {
+      id: $"{station.id}-backgammon-cube{face}"
+      prototype: $"backgammonStationCube{face}"
+      look: $"backgammonStationCube{face}"
+      at: backgammonStationHome(station)
+      yaw: gameStationYaw(station)
+    }
+  )
+)
+// A body's number among its station's: 0 to 29 the checkers, 30 to 41 the dice's faces (die d's face v at
+// 30 + 6d + v - 1) and 42 to 47 the cube's faces.
+function backgammonStationBodyNumbers(station) = concat(
+  concat(
+    map(range(0, 30), c => { id: $"{station.id}-backgammon-checker{c}", n: c }),
+    flatMap(
+      range(0, 2),
+      d => map(range(1, 7), v => { id: $"{station.id}-backgammon-die{d}-{v}", n: (30 + (6 * d) + v - 1) })
+    )
+  ),
+  map(range(0, 6), k => { id: $"{station.id}-backgammon-cube{backgammonStationCubeFaces[k]}", n: (42 + k) })
+)
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (backgammon's place in the
+// station's catalog); and its bodies, a holodeck pool keyed by its place in the list.
+template backgammonStationBoard(station, index, game) {
+  placement $"{station.id}-backgammon" {
+    prototype: "backgammonStationBlank"
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: "backgammonStationBoard"
+      }
+    ]
+  }
+  holodeckPool(
+    bodies: backgammonStationBodies(station),
+    kit: "backgammonStationPiece",
+    pool: $"{index}",
+    parent: (station.parent ?? null),
+    rows: backgammonHoloRows
+  )
+}
+
+// The spots every station's bodies are posed on, once inside the world's `state` block: one graph in a body's home frame
+// (rules.puck's spots, then the dice's and the cube's), shared by every station since a pose reads it in the posed body's
+// own placement's frame.
+template backgammonStationSpots() {
+  lattices [
+    graph(
+      name: "backgammonSpots",
+      origin: [0, 0, 0],
+      cellSize: 0.05,
+      cells: concat(
+        flatMap(
+          range(0, 28),
+          place => map(range(0, 16), slot => { id: $"s{place}-{slot}", centre: backgammonStationSpotAt(place, slot) })
+        ),
+        map(range(0, length(backgammonStationExtras)), k => { id: $"x{k}", centre: backgammonStationExtras[k] })
+      ),
+      directions: [{ name: "none", opposite: "none" }],
+      edges: []
+    )
+  ]
+}
+
+// The board as the station plays it (../board-station.puck): White from the near chair and Black from the far. Right and
+// left step a chair's cursor one place along the board, round the points and then the bar and the trays; ahead and behind
+// step it across to the point facing it. A press off the board picks nothing.
+function backgammonStationStepped(m, side, cursor, ahead, right) = (ahead != 0) ? ((cursor < 24) ? (23 - cursor) :
+  cursor) : backgammonStationStep(cursor, ((side == 0) ? -1 : 1) * right * ((cursor <= 11) ? 1 : -1))
+function backgammonStationAim(x, z, seat) = backgammonStationAimed(
+  x - gameStationBoardMid[0],
+  z - gameStationBoardMid[1]
+)
+let backgammonOnStation = {
+  rows: "backgammon"
+  rules: "backgammon"
+  chairs [{ place: "near", seat: 1, cursor: 7 }, { place: "far", seat: 2, cursor: 16 }]
+  step: backgammonStationStepped
+  aim: backgammonStationAim
+  strict: true
+}
+
+// What the world holds for the stations' backgammon, inside its `state.world` block: the game's tables, one a station,
+// none playing until its station shows the game (rules.puck); each station's chairs, their selections and its status
+// line (boardStationState); the points each station lights for a selected checker (the landing by each die and the
+// selection it was read for); each point's outline code, which numbers the outline's ink in `backgammonStationRingInks`;
+// each body's number, keyed by its placement; and the pool's rows.
+template backgammonStationState(stations) {
+  let count = length(stations)
+
+  backgammonState(count: count, pace: 40, stepPace: 14, playing: 0)
+  boardStationState(board: backgammonOnStation, count: count, lines: backgammonStationLineTexts, picks: true)
+  for field in ["HintA", "HintB", "Hinted", "HintVersion"] {
+    table $"backgammon{field}" capacity(count) = map(range(0, count), s => -1)
+  }
+  table backgammonRingCodeOf[count] capacity(28) = map(range(0, 28), k => backgammonStationRings.rest)
+  table backgammonRingNo capacity(28) = range(0, 28)
+  table backgammonStationBodyOf[count] as s capacity(48) {
+    for body in backgammonStationBodyNumbers(stations[s]) {
+      $"{body.id}" = body.n
+    }
+  }
+  holodeckState(
+    bodies: flatMap(stations, station => backgammonStationBodies(station)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: backgammonHoloRows
+  )
+}
+
+// The board column a point of the glass `x` across from the middle lies in, for a point on the board.
+function backgammonStationColumnAt(x) = toInt((backgammonStationEdge - x) / backgammonStationCell)
+// The place a point of the glass `x` across and `z` away from the board's middle lies on, in the rules' codes: a point
+// (0 to 23), the bar (24), the trays (25), the cube in the bar's middle (30), or -1 off the board.
+function backgammonStationAimed(x, z) = ((x >= backgammonStationEdge or
+  x <= (0 - backgammonStationEdge) or
+  z >= backgammonStationEdge or
+  z <= (0 - backgammonStationEdge)) ? -1 : ((backgammonStationColumnAt(x) == backgammonStationBarColumn) ? (((z < 0.08) and
+    (z > -0.08)) ? 30 :
+    backgammonBar) :
+  ((backgammonStationColumnAt(x) == backgammonStationTrayColumn) ? backgammonOff :
+    ((z < 0) ? ((backgammonStationColumnAt(x) < 6) ? (11 - backgammonStationColumnAt(x)) : (12 -
+      backgammonStationColumnAt(x))) : ((backgammonStationColumnAt(x) < 6) ? (12 + backgammonStationColumnAt(x)) : (11 +
+      backgammonStationColumnAt(x)))))))
+// A code of side `side`'s (0 to 23 a point, 24 its bar, 25 its tray) as an outline's place (24 and 25 White's bar and
+// tray, 26 and 27 Black's).
+function backgammonStationRingOf(code, side) = (code < 24) ? code : (code + ((side == 2) ? 2 : 0))
+// The point after `at` a cursor steps to, going `way` (1 or -1) along the board: round the points, then the bar and the
+// trays.
+function backgammonStationStep(at, way) = (at + way + 26) % 26
+
+// A request through station `m`'s mailbox: side `side` acts (`action`), stepping from `from` by die `die`.
+rule template backgammonStationAsk(m, side, action, from = -1, die = 0) {
+  backgammonMark[m] = side
+  backgammonAction[m] = action
+  backgammonFrom[m] = from
+  backgammonDie[m] = die
+  boardDoorSend(game: backgammonNames, t: m)
+}
+
+// Whether the checker of side `side` on place `at` (a point, or the bar) is there at the station under `$member`.
+function backgammonStationHolds(side, at) = (at == backgammonBar) ? (backgammonBarOf(side) > 0) : (at >= 0 and
+  at < 24 and
+  backgammonMine(side, (backgammonPointOf[$member][at] ?? 0)) > 0)
+// A pick: it moves the cursor to the place picked (the cube aside). What it does follows the game: a new game once one is
+// decided, taking a double offered, rolling or offering to double before the roll, and moving or selecting a checker
+// after it.
+rule template backgammonStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  local picked = backgammonPickedOf[m][chair]
+  local playing = backgammonWinner[m] == 0 and backgammonClearing[m] == 0
+  local answering = playing and backgammonOffer[m] == 3 - seat
+  local opening = (
+    playing and
+    backgammonTurn[m] == seat and
+    backgammonRolled[m] == 0 and
+    backgammonRolling[m] == 0 and
+    backgammonOffer[m] == 0
+  )
+  local doubling = (
+    opening and cell == 30 and backgammonCube[m] < 64 and (backgammonOwner[m] == 0 or backgammonOwner[m] == seat)
+  )
+  local moving = playing and backgammonTurn[m] == seat and backgammonRolled[m] == 1 and backgammonOffer[m] == 0
+  local hinted = moving and picked >= 0 and backgammonHinted[m] == picked
+  local byFirst = hinted and backgammonHintA[m] >= 0 and cell == backgammonHintA[m]
+  local bySecond = hinted and backgammonHintB[m] >= 0 and cell == backgammonHintB[m]
+  // Both dice land on a tray only when both bear the checker off: the lower is spent, keeping the higher.
+  local die = (
+    (byFirst and bySecond) ? minimum(backgammonDie1[m], backgammonDie2[m]) :
+    (byFirst ? backgammonDie1[m] : backgammonDie2[m])
+  )
+  local holds = backgammonStationHolds(seat, cell)
+  if cell < 26 {
+    backgammonCursorOf[m][chair] = cell
+  }
+  if backgammonWinner[m] > 0 {
+    backgammonAsk[m] += 1
+  }
+  if answering {
+    backgammonStationAsk(m: m, side: seat, action: backgammonActions.take)
+  }
+  if opening {
+    backgammonStationAsk(m: m, side: seat, action: doubling ? backgammonActions.double : backgammonActions.roll)
+  }
+  if byFirst or bySecond {
+    backgammonStationAsk(m: m, side: seat, action: backgammonActions.step, from: picked, die: die)
+    backgammonPickedOf[m][chair] = -1
+  }
+  if moving and not (byFirst or bySecond) and holds {
+    backgammonPickedOf[m][chair] = (picked == cell) ? -1 : cell
+  }
+}
+// The cancel button drops a double offered, or lets a selection go.
+function backgammonStationAnswering(m, seat) = backgammonWinner[m] == 0 and backgammonOffer[m] == 3 - seat
+function backgammonStationMayCancel(m, chair, seat) = backgammonStationAnswering(m, seat) or
+  backgammonPickedOf[m][chair] >= 0
+rule template backgammonStationCancelled(m, chair, seat) {
+  if backgammonStationAnswering(m, seat) {
+    backgammonStationAsk(m: m, side: seat, action: backgammonActions.drop)
+  } else {
+    backgammonPickedOf[m][chair] = -1
+  }
+}
+// A selection the board no longer holds as the chair's own checker on its turn with dice to play is let go.
+function backgammonStationKept(m, chair, seat, picked) = (backgammonStationHolds(seat, picked) and
+  backgammonTurn[m] == seat and
+  backgammonRolled[m] == 1 and
+  backgammonWinner[m] == 0) ? picked : -1
+// The status line: the opening roll, the side to roll (and whether it may double), to move, or answering a double, or
+// the game's end and how it was won.
+function backgammonStationCode(m) = let turn = backgammonTurn[m] in
+let winner = backgammonWinner[m] in
+let may = backgammonCube[m] < 64 and (backgammonOwner[m] == 0 or backgammonOwner[m] == turn) in
+let how = (backgammonOffOf(winner) < 15) ? 3 : ((backgammonPoints[m] / maximum(backgammonCube[m], 1)) - 1) in
+((winner > 0) ? (8 + (4 * (winner - 1)) + how) : ((backgammonOffer[m] > 0) ? (5 + backgammonOffer[m]) :
+  ((turn == 0) ? 16 : ((backgammonRolled[m] == 1) ? (3 + turn) : (may ? (turn - 1) : (1 + turn))))))
+
+// The stations' backgammon, one set for every station after `gameStationRules`: the station's table follows what it
+// shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks, cancels and selections; the
+// game's own rules (rules.puck) and the computer's; then the hints, the outlines, the holodeck, which stands each checker
+// in its spot and each die and the cube on their faces, and the status line.
+template backgammonStationRules(game, count) {
+  let board = backgammonOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
+  rule "backgammon-station-computers" {
+    local computers = (
+      ((gameStationChairOf[$member].near == 0) ? 1 : 0) + ((gameStationChairOf[$member].far == 0) ? 2 : 0)
+    )
+    when backgammonComputers[$member] != computers
+    mode: Level
+    forEach: gameStationOf
+    backgammonComputers[$member] = computers
+  }
+  boardStationNew(board: board)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: backgammonStationPicked)
+  boardStationCancel(board: board, cancelled: backgammonStationCancelled, may: backgammonStationMayCancel)
+  boardStationKeep(board: board, kept: backgammonStationKept)
+
+  backgammonGame(count: count)
+  backgammonComputer()
+
+  // The selected checker's landings, read from the survey whenever the side to move's chair selects another checker or
+  // the board or dice change under it: the place each die it has left takes it to, where the door would take the step.
+  rule "backgammon-station-hint" {
+    local side = backgammonTurn[$member]
+    local picked = (side == 1) ? backgammonPickedOf[$member].near : ((side == 2) ? backgammonPickedOf[$member].far : -1)
+    local p = (picked == backgammonBar) ? 25 : ((picked >= 0) ? backgammonDistance(side, picked) : 0)
+    local first = backgammonDie1[$member]
+    local second = backgammonDie2[$member]
+    local byFirst = (
+      picked >= 0 and backgammonLeft1[$member] > 0 and backgammonJudge(side, p, first) == backgammonRefusals.none
+    )
+    local bySecond = (
+      picked >= 0 and
+      backgammonLeft2[$member] > 0 and
+      second != first and
+      backgammonJudge(side, p, second) == backgammonRefusals.none
+    )
+    when (gameStationGame[$member] == game and
+      backgammonSurveyed[$member] == backgammonVersion[$member] and
+      (backgammonHinted[$member] != picked or backgammonHintVersion[$member] != backgammonVersion[$member]))
+    mode: Level
+    forEach: gameStationOf
+    backgammonHinted[$member] = picked
+    backgammonHintVersion[$member] = backgammonVersion[$member]
+    backgammonHintA[$member] = byFirst ? ((p - first >= 1) ? backgammonPointAt(side, p - first) : backgammonOff) : -1
+    backgammonHintB[$member] = bySecond ? ((p - second >= 1) ? backgammonPointAt(side, p - second) : backgammonOff) : -1
+  }
+
+  // Each place's outline, written when what it shows changes: the checker selected, then a seated chair's cursor (near,
+  // then far), then a place the selected checker can reach, then the last turn's places, and otherwise at rest.
+  rule "backgammon-station-ring" {
+    local k = backgammonRingNo[$each]
+    local side = backgammonTurn[$member]
+    local mover = (backgammonRolled[$member] == 1) ? side : (3 - side)
+    local picked = (side == 1) ? backgammonPickedOf[$member].near : ((side == 2) ? backgammonPickedOf[$member].far : -1)
+    local reaching = (
+      backgammonHinted[$member] == picked and
+      picked >= 0 and
+      (
+        (backgammonHintA[$member] >= 0 and backgammonStationRingOf(backgammonHintA[$member], side) == k) or
+          (backgammonHintB[$member] >= 0 and backgammonStationRingOf(backgammonHintB[$member], side) == k)
+      )
+    )
+    local trailed = (
+      (k < 24) ? ((backgammonTrail[$member] & (1 << k)) != 0) :
+      ((((k < 26) ? 1 : 2) == mover) and ((backgammonTrail[$member] & (1 << (24 + (k % 2)))) != 0))
+    )
+    local playing = backgammonWinner[$member] == 0
+    local code = (
+      (picked >= 0 and backgammonStationRingOf(picked, side) == k) ? backgammonStationRings.picked :
+      (
+        (
+          playing and
+          gameStationChairOf[$member].near != 0 and
+          backgammonStationRingOf(backgammonCursorOf[$member].near, 1) == k
+        ) ? backgammonStationRings.near :
+        (
+          (
+            playing and
+            gameStationChairOf[$member].far != 0 and
+            backgammonStationRingOf(backgammonCursorOf[$member].far, 2) == k
+          ) ? backgammonStationRings.far :
+          (
+            reaching ? backgammonStationRings.reach :
+            (trailed ? backgammonStationRings.last : backgammonStationRings.rest)
+          )
+        )
+      )
+    )
+    when gameStationGame[$member] == game and backgammonRingCodeOf[$member][$each] != code
+    mode: Level
+    forEach: backgammonRingCodeOf
+    backgammonRingCodeOf[$member][$each] = code
+  }
+
+  // The holodeck: the station's pool stands while it shows backgammon, one write; within it every checker stands, each
+  // die's body of the face it shows and the cube's of the stake, posed in its spot whenever that is not the one it was
+  // last posed in this showing. A checker borne off stands on its edge in its tray.
+  rule "backgammon-station-shown" {
+    local shown = gameStationGame[$member] == game
+    when backgammonHoloShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown, shownRow: backgammonHoloShown, since: backgammonHoloSince)
+  }
+  rule "backgammon-station-live" {
+    local n = backgammonStationBodyOf[$member][$each]
+    local face = (backgammonCube[$member] == 1) ? 64 : backgammonCube[$member]
+    local die = (n < 36) ? backgammonDie1[$member] : backgammonDie2[$member]
+    local want = (n < 30) ? 1 : ((n < 42) ? ((die == ((n - 30) % 6) + 1) ? 1 : 0) : ((face == (1 << (n - 41))) ? 1 : 0))
+    when backgammonHoloLive[$each] != want
+    mode: Level
+    forEach: backgammonStationBodyOf
+    holodeckSet(live: want, liveRow: backgammonHoloLive, at: backgammonHoloAt)
+  }
+  rule "backgammon-station-place" {
+    local n = backgammonStationBodyOf[$member][$each]
+    local spot = (n < 30) ? (backgammonSpotOf[$member][n] ?? 0) : 0
+    local roller = (backgammonRolled[$member] == 1) ? backgammonTurn[$member] : (3 - backgammonTurn[$member])
+    local cell = (
+      (n < 30) ? spot :
+      (
+        (n < 42) ? (backgammonStationDiceCell + ((roller == 2) ? 2 : 0) + ((n < 36) ? 0 : 1)) :
+        (backgammonStationCubeCell + backgammonOwner[$member])
+      )
+    )
+    local edgewise = n < 30 and (floor(spot / 16) == 25 or floor(spot / 16) == 27)
+    local posed = holodeckMark($member, cell, backgammonHoloSince)
+    when backgammonHoloLive[$each] == 1 and not edgewise and backgammonHoloAt[$each] != posed and holodeckStands(
+        $member,
+        backgammonHoloLive,
+        backgammonHoloAt,
+        backgammonHoloShown,
+        backgammonHoloSince
+      )
+    mode: Level
+    forEach: backgammonStationBodyOf
+    poseCell(
+      key: `placement:$each`,
+      topology: backgammonSpots,
+      expression: cell,
+      offset: [0, 0, 0],
+      frame: `placement:$each`
+    )
+    backgammonHoloAt[$each] = posed
+  }
+  rule "backgammon-station-place-off" {
+    local n = backgammonStationBodyOf[$member][$each]
+    local spot = (n < 30) ? (backgammonSpotOf[$member][n] ?? 0) : 0
+    local edgewise = n < 30 and (floor(spot / 16) == 25 or floor(spot / 16) == 27)
+    local posed = holodeckMark($member, spot, backgammonHoloSince)
+    when edgewise and backgammonHoloAt[$each] != posed and holodeckStands(
+        $member,
+        backgammonHoloLive,
+        backgammonHoloAt,
+        backgammonHoloShown,
+        backgammonHoloSince
+      )
+    mode: Level
+    forEach: backgammonStationBodyOf
+    poseCell(
+      key: `placement:$each`,
+      topology: backgammonSpots,
+      expression: spot,
+      offset: [0, 0, 0],
+      pitchDegrees: 90,
+      frame: `placement:$each`
+    )
+    backgammonHoloAt[$each] = posed
+  }
+
+  boardStationStatus(board: board, code: backgammonStationCode)
+}
+
+// The console's commands over every station: `backgammon.roll`, `backgammon.move`, `backgammon.double`,
+// `backgammon.take`, `backgammon.drop` and `backgammon.new`.
+function backgammonCommands(stations) = concat(
+  map(
+    [
+      { name: "roll", action: 1, help: "Rolls the dice for a side on its turn at a game station's backgammon." }
+      { name: "double", action: 3, help: "Offers to double for a side before it rolls at a game station's backgammon." }
+      { name: "take", action: 4, help: "Takes a double offered to a side at a game station's backgammon." }
+      {
+        name: "drop"
+        action: 5
+        help: "Drops a double offered to a side at a game station's backgammon, losing the stake as it stood."
+      }
+    ],
+    act => {
+      name: $"backgammon.{act.name}"
+      help: $"{act.help} The station's number (0 for the world's first station) and the side (1 White at the near chair, 2 Black at the far)."
+      parameters [
+        { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+        { name: "side", kind: Choice, values ["1", "2"] }
+      ]
+      lines [
+        "world.state.cell.set backgammonMark {station} {side}"
+        $"world.state.cell.set backgammonAction {{station}} {act.action}"
+        "world.state.cell.set backgammonRequest {station} 1 add"
+      ]
+    }
+  ),
+  [
+    {
+      name: "backgammon.move"
+      help: "Moves a checker for a side on its turn at a game station's backgammon: the station's number, the side (1 White, 2 Black), the point it moves from (0 to 23 along White's way home, 24 the side's bar) and the die it moves by."
+      parameters [
+        { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+        { name: "side", kind: Choice, values ["1", "2"] }
+        { name: "from", kind: Integer }
+        { name: "die", kind: Integer }
+      ]
+      lines [
+        "world.state.cell.set backgammonMark {station} {side}"
+        "world.state.cell.set backgammonAction {station} 2"
+        "world.state.cell.set backgammonFrom {station} {from}"
+        "world.state.cell.set backgammonDie {station} {die}"
+        "world.state.cell.set backgammonRequest {station} 1 add"
+      ]
+    }
+    {
+      name: "backgammon.new"
+      help: "Starts a new game of backgammon on a game station."
+      parameters [
+        { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      ]
+      lines [
+        "world.state.cell.set backgammonAsk {station} 1 add"
+      ]
+    }
+  ]
+)
+
+// Backgammon in a room of stations (../../game-station-set.puck): the bodies' looks and kit, each station's board and
+// its creation, the boards' shared prototypes and spots, each station's game, and the station's rules after the
+// stations'.
+template backgammonStationWorld(stations, row, game, options) {
+  backgammonStationSet()
+  placements {
+    backgammonStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
+  }
+  prototypes {
+    backgammonStationPrototype(station: gameStationTemplate, index: gameStationInstance)
+    backgammonStationPrototypes()
+  }
+  state {
+    backgammonStationSpots()
+    world {
+      backgammonStationState(stations: stations)
+    }
+  }
+}
+template backgammonStationGamePlay(stations, row, game, options) {
+  backgammonStationRules(game: row, count: length(stations))
+}
+let backgammonStationGame = gameStationGameOf(
+  {
+    id: "backgammon"
+    title: "BACKGAMMON"
+    description: "Race your fifteen checkers home by the dice and bear them off first.\nHit a lone checker to send it back; double to raise the stake."
+    emblem: "backgammonEmblem"
+    bodies: backgammonStationBodies
+    world: backgammonStationWorld
+    play: backgammonStationGamePlay
+    commands: backgammonCommands
+  }
+)

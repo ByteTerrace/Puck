@@ -9,17 +9,6 @@ public static partial class RuleCompiler {
         string ruleName, ref RuleWork sourceCost, out LiveRow? toRow, out LiveRow? fromRow) {
         RuleException Invalid(string detail) => new(detail: $"boardDistance {detail}", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
         StateRowDeclaration RowAt(int ordinal, string name) => (context.FindRowAt(rowOrdinal: ordinal) ?? throw Invalid(detail: $"names unknown state row '{name}'"));
-        int[] Candidates(LiveRow? live, int own) {
-            if (live is null) {
-                return [own];
-            }
-
-            var rows = new List<CellAccess>();
-
-            live.CollectRows(into: rows, isSet: false);
-
-            return [.. rows.Select(selector: static access => access.RowOrdinal).Distinct()];
-        }
 
         if ((distance.Limit is { } authored) && (authored < 0L)) {
             throw Invalid(detail: $"'limit' is {authored}; a distance is zero or more");
@@ -39,7 +28,7 @@ public static partial class RuleCompiler {
         bool OverTarget(StateRowDeclaration row) => ((row.EffectiveDomain is StateDomain.CellsOf board) && (context.FindTopology(name: board.Topology) is { } other) &&
             CompiledTopology.SameShape(left: other, right: topology));
 
-        foreach (var candidate in Candidates(live: toRow, own: rowOrdinal)) {
+        foreach (var candidate in EndRows(live: toRow, own: rowOrdinal)) {
             var row = RowAt(ordinal: candidate, name: rowName);
             var (lower, upper) = row.AdmittedRange(symbols: null);
             var greatest = Math.Min(val1: limit, val2: upper);
@@ -76,7 +65,7 @@ public static partial class RuleCompiler {
             goalsOrdinal = (TryResolveLiveRow(context: context, name: goalsName, row: out fromRow, ruleName: ruleName, where: "boardDistance 'goals'")
                 ? FirstCandidate(row: fromRow!)
                 : ResolveRowOrdinal(context: context, name: (context.FindRow(name: goalsName) ?? throw Invalid(detail: $"'goals' names '{goalsName}', which is neither a state row nor a declared set")).Name.Value));
-            foreach (var candidate in Candidates(live: fromRow, own: goalsOrdinal)) {
+            foreach (var candidate in EndRows(live: fromRow, own: goalsOrdinal)) {
                 if (!OverTarget(row: RowAt(ordinal: candidate, name: goalsName))) {
                     throw Invalid(detail: $"'goals' must name boards over '{targetBoard.Topology}' or a declared set; '{goalsName}' is not one");
                 }
@@ -91,10 +80,10 @@ public static partial class RuleCompiler {
 
         return new ArenaTransform.BoardDistance(
             CostRowOrdinal: ResolveRowOrdinal(context: context, name: cost.Name.Value),
-            GoalsRowOrdinal: goalsOrdinal,
+            GoalsRowOrdinal: Fixed(live: fromRow, ordinal: goalsOrdinal),
             GoalsSet: goalsSet,
             Limit: limit,
-            RowOrdinal: rowOrdinal,
+            RowOrdinal: Fixed(live: toRow, ordinal: rowOrdinal),
             Unreached: distance.Unreached
         );
     }
@@ -104,8 +93,8 @@ public static partial class RuleCompiler {
     // (BoardQueries.DistancesWork: its scratch in elements, its operations over that scratch as a solver's register
     // operations), a compare of every cell, and an arena cell store of each that can change: every cell on a first
     // firing.
-    private static long BoardDistanceWork(RuleCompileContext context, ArenaTransform.BoardDistance distance, int[] goals) {
-        if (BoardTopology(context: context, rowOrdinal: distance.RowOrdinal) is not { } topology) {
+    private static long BoardDistanceWork(RuleCompileContext context, ArenaTransform.BoardDistance distance, int rowOrdinal, int[] goals) {
+        if (BoardTopology(context: context, rowOrdinal: rowOrdinal) is not { } topology) {
             return 0L;
         }
 

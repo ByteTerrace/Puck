@@ -3,7 +3,7 @@
 // player's principal, through the same disclosure and submission doors a hosted authority applies. Nothing here knows
 // a game: a presentation names the rows it reads and the inbox writes it makes.
 import type { OfficialLoad } from "../official/officialClient";
-import type { TableRow, TableWriteDecision, WorldEngine } from "../native/engineTypes";
+import type { InterfaceFrame, TableRow, TableWriteDecision, WorldEngine } from "../native/engineTypes";
 
 /** A running table one player plays. */
 export interface TableSession {
@@ -13,8 +13,12 @@ export interface TableSession {
   readonly principal: string;
   /** Reads rows as the player may read them. */
   view(rows: readonly string[]): Promise<TableRow[]>;
-  /** Submits one cell write as the player; the next step decides it. */
+  /** Submits one cell write as the player, as the seat's console would; the next step decides it. */
   write(row: string, key: string, value: string): Promise<void>;
+  /** Lays one of the table's interface surfaces out for a viewport, as the player is shown it. */
+  frame(surface: string, width: number, height: number): Promise<InterfaceFrame>;
+  /** Activates a node of a surface as the player: the one path a tap, a key and a screen reader all take. */
+  activate(surface: string, node: string): Promise<boolean>;
   /** Advances the table by whole ticks. */
   step(ticks: number): Promise<{ tick: bigint; lastWrite: TableWriteDecision | null }>;
   /** Stops the table and releases its authority. */
@@ -39,9 +43,21 @@ export async function loadTableDocument(official: OfficialLoad, name: string): P
   return official.composed.get(name);
 }
 
-/** Opens a table world's authority in `engine` over `documentText`, played as `principal`. */
+/** Reads the font a table world letters its text in: its text section's default font, which the official build
+ * publishes as a `font` asset verified against the font's pin. `null` when the document declares no font, and the page
+ * then draws in its own neutral face. */
+export async function loadTableFont(official: OfficialLoad, documentText: string): Promise<{ name: string; bytes: Uint8Array } | null> {
+  const document = JSON.parse(documentText) as { text?: { defaultFont?: string } };
+  const name = document.text?.defaultFont;
+
+  if (!name || !official.assets.names().includes(`font/${name}`)) return null;
+
+  return { name, bytes: await official.assets.bytes(`font/${name}`) };
+}
+
+/** Opens a table world's authority in `engine` over `documentText` for the one seat `principal` plays. */
 export async function openTable(engine: WorldEngine, documentText: string, principal: string): Promise<TableSession> {
-  const opened = await engine.tableOpen(documentText);
+  const opened = await engine.tableOpen(documentText, principal);
 
   if (!opened.ok) {
     throw new TableRefusal(opened.error ?? opened.errors.map((error) => (error.path ? `${error.path}: ${error.message}` : error.message)).join("\n"));
@@ -52,8 +68,10 @@ export async function openTable(engine: WorldEngine, documentText: string, princ
   return {
     rateHz: opened.rateHz,
     principal,
-    view: (rows) => engine.tableView(handle, principal, rows),
-    write: (row, key, value) => engine.tableWrite(handle, principal, row, key, value),
+    view: (rows) => engine.tableView(handle, rows),
+    write: (row, key, value) => engine.tableWrite(handle, row, key, value),
+    frame: (surface, width, height) => engine.tableFrame(handle, surface, width, height),
+    activate: (surface, node) => engine.tableActivate(handle, surface, node),
     step: (ticks) => engine.tableStep(handle, ticks),
     close: () => engine.tableClose(handle),
   };

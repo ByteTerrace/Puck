@@ -1,0 +1,437 @@
+// Spider played as cells alone, from its library on one table with no game station: `puck test worlds/debug/spider-tests.puck
+// --reproduce`. The world composes the standard's game the way an author's world that wants it does
+// (../standard/games/cards/spider.puck's header) with the four suits it defaults to, seated by `seat1`; the table is
+// asked for a deal through its `Ask` row and played through its seat's inbox, as a seat or the console plays it. A
+// position a rule is judged in is set up directly, the stage and the cards each pile holds. Card `k` of the two decks is
+// rank `k % 13 + 1` and suit `floor(k / 13) % 4` (spades, hearts, clubs, diamonds), so 0 is the ace of spades, 12 the king of
+// spades, 13 the ace of hearts and 52 the second ace of spades. Column `z` is the pile `spiderPile<z>Of0` (1 to 10), its
+// face-down part `spiderDown<z>Of0`, and the foundation `spiderFoundationOf0`.
+
+schema: "puck.world.definition.v1"
+documentId: "spider-tests"
+
+import "../standard/games/cards/spider"
+
+state {
+  world {
+    spiderState(count: 1, players: [["seat1"]])
+  }
+}
+spiderGame()
+
+// The seat asks for deals and plays through its inbox, as a player's seat would be granted to: writing cells, and only
+// in those rows.
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:spiderAct1Of0" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:spiderAsk" }
+]
+
+// A deal gathers, shuffles and deals the tableau's 54 cards, the last of each column face up; the stock keeps 50.
+test "a Spider table deals 54 cards across ten columns and keeps 50 in the stock" {
+  when {
+    seat1: world.state.cell.set spiderAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    spiderStage[0] == 3
+    spiderHandNo[0] == 1
+    spiderAskResult[0] == 1
+    spiderScore1[0] == 500
+    count(spiderStockOf0) == 50
+    count(spiderPile1Of0) == 1
+    count(spiderPile10Of0) == 1
+    count(spiderDown1Of0) == 5
+    count(spiderDown4Of0) == 5
+    count(spiderDown5Of0) == 4
+    count(spiderDown10Of0) == 4
+    count(spiderFoundationOf0) == 0
+  }
+}
+
+// Every card is dealt exactly once: the piles hold the two decks between them and no card twice.
+test "a deal keeps all 104 cards" {
+  when {
+    seat1: world.state.cell.set spiderAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    (count(spiderStockOf0) + count(spiderPile1Of0) + count(spiderPile2Of0) + count(spiderPile3Of0) + count(spiderPile4Of0) + count(spiderPile5Of0) + count(spiderPile6Of0) + count(spiderPile7Of0) + count(spiderPile8Of0) + count(spiderPile9Of0) + count(spiderPile10Of0) + count(spiderDown1Of0) + count(spiderDown2Of0) + count(spiderDown3Of0) + count(spiderDown4Of0) + count(spiderDown5Of0) + count(spiderDown6Of0) + count(spiderDown7Of0) + count(spiderDown8Of0) + count(spiderDown9Of0) + count(spiderDown10Of0)) == 104
+  }
+}
+
+// A card goes onto the card one rank above it in any suit, scoring a point off, and the column it left turns its next
+// card over.
+test "Spider moves a card onto the next rank up and turns the next card over" {
+  given {
+    spiderStage[0] = 3
+    spiderScore1[0] = 500
+    spiderPile1Of0[6] = true
+    spiderPile2Of0[18] = true
+    spiderDown2Of0[40] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 18
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == 1
+    spiderAct1Of0.taken == 1
+    spiderAct1Of0.card == -1
+    spiderMoves[0] == 1
+    spiderScore1[0] == 499
+    count(spiderPile1Of0) == 2
+    spiderPile1Of0[18] == 1
+    count(spiderPile2Of0) == 1
+    spiderPile2Of0[40] == 1
+    count(spiderDown2Of0) == 0
+  }
+}
+
+// A run in one suit moves whole.
+test "Spider moves a run of one suit whole" {
+  given {
+    spiderStage[0] = 3
+    spiderPile1Of0[7] = true
+    spiderPile2Of0[6] = true
+    spiderPile2Of0[5] = true
+    spiderPile2Of0[4] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 6
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == 1
+    count(spiderPile1Of0) == 4
+    count(spiderPile2Of0) == 0
+  }
+}
+
+// Cards running down in two suits are no run: only the last card of the pair may move.
+test "Spider refuses a run that changes suit" {
+  given {
+    spiderStage[0] = 3
+    spiderPile1Of0[7] = true
+    spiderPile2Of0[6] = true
+    spiderPile2Of0[18] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 6
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == -1
+    spiderMoves[0] == 0
+    count(spiderPile1Of0) == 1
+    count(spiderPile2Of0) == 2
+  }
+}
+
+// A card goes only onto the rank above it.
+test "Spider refuses a card on the wrong rank" {
+  given {
+    spiderStage[0] = 3
+    spiderPile1Of0[9] = true
+    spiderPile2Of0[5] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 5
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == -1
+    spiderMoves[0] == 0
+    count(spiderPile1Of0) == 1
+  }
+}
+
+// An empty column takes any run.
+test "Spider moves a card to an empty column" {
+  given {
+    spiderStage[0] = 3
+    spiderPile2Of0[5] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 5
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 3
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == 1
+    count(spiderPile3Of0) == 1
+    count(spiderPile2Of0) == 0
+  }
+}
+
+// The same card in the same column goes nowhere.
+test "Spider refuses a move to the same column" {
+  given {
+    spiderStage[0] = 3
+    spiderPile2Of0[5] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 5
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 2
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == -1
+    spiderMoves[0] == 0
+  }
+}
+
+// A move before the first deal is answered and refused, not left waiting.
+test "Spider refuses a move before the deal" {
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 5
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 3
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == -1
+    spiderAct1Of0.taken == 1
+    spiderAct1Of0.card == -1
+  }
+}
+
+// A draw lays one card from the stock on every column, face up.
+test "Spider draws a row of ten cards, one on each column" {
+  when {
+    seat1: world.state.cell.set spiderAsk 0 1 add
+    ticks 60
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == 1
+    spiderMoves[0] == 1
+    spiderScore1[0] == 499
+    count(spiderStockOf0) == 40
+    count(spiderPile1Of0) == 2
+    count(spiderPile5Of0) == 2
+    count(spiderPile10Of0) == 2
+  }
+}
+
+// Five draws spend the stock, and a sixth is refused.
+test "Spider refuses a draw from a spent stock" {
+  when {
+    seat1: world.state.cell.set spiderAsk 0 1 add
+    ticks 60
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == -1
+    count(spiderStockOf0) == 0
+    count(spiderPile3Of0) == 6
+    spiderMoves[0] == 5
+  }
+}
+
+// A draw may not fill an empty column.
+test "Spider refuses a draw while a column is empty" {
+  given {
+    spiderStage[0] = 3
+    spiderPile1Of0[40] = true
+    spiderPile2Of0[41] = true
+    spiderPile3Of0[42] = true
+    spiderPile4Of0[43] = true
+    spiderPile5Of0[44] = true
+    spiderPile6Of0[45] = true
+    spiderPile7Of0[46] = true
+    spiderPile8Of0[47] = true
+    spiderPile9Of0[48] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+  }
+  expect {
+    spiderAct1Of0.result == -1
+    spiderMoves[0] == 0
+    count(spiderStockOf0) == 104
+  }
+}
+
+// A column ending in a king's run to an ace in one suit leaves for the foundation, gives 100, and turns the next card of
+// its column over.
+test "Spider gathers a completed run to the foundation" {
+  given {
+    spiderStage[0] = 3
+    spiderScore1[0] = 500
+    spiderPile3Of0[12] = true
+    spiderPile3Of0[11] = true
+    spiderPile3Of0[10] = true
+    spiderPile3Of0[9] = true
+    spiderPile3Of0[8] = true
+    spiderPile3Of0[7] = true
+    spiderPile3Of0[6] = true
+    spiderPile3Of0[5] = true
+    spiderPile3Of0[4] = true
+    spiderPile3Of0[3] = true
+    spiderPile3Of0[2] = true
+    spiderPile3Of0[1] = true
+    spiderPile3Of0[0] = true
+    spiderDown3Of0[30] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    count(spiderFoundationOf0) == 13
+    spiderDone[0] == 1
+    spiderScore1[0] == 600
+    count(spiderPile3Of0) == 1
+    spiderPile3Of0[30] == 1
+    count(spiderDown3Of0) == 0
+    spiderStage[0] == 3
+  }
+}
+
+// The second deck's cards complete a run as the first's do.
+test "Spider gathers a run of the second deck" {
+  given {
+    spiderStage[0] = 3
+    spiderPile4Of0[103] = true
+    spiderPile4Of0[102] = true
+    spiderPile4Of0[101] = true
+    spiderPile4Of0[100] = true
+    spiderPile4Of0[99] = true
+    spiderPile4Of0[98] = true
+    spiderPile4Of0[97] = true
+    spiderPile4Of0[96] = true
+    spiderPile4Of0[95] = true
+    spiderPile4Of0[94] = true
+    spiderPile4Of0[93] = true
+    spiderPile4Of0[92] = true
+    spiderPile4Of0[91] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    count(spiderFoundationOf0) == 13
+    count(spiderPile4Of0) == 0
+  }
+}
+
+// A run broken in its middle (a card of another suit among its thirteen) is not gathered.
+test "Spider does not gather a broken run" {
+  given {
+    spiderStage[0] = 3
+    spiderPile3Of0[12] = true
+    spiderPile3Of0[11] = true
+    spiderPile3Of0[10] = true
+    spiderPile3Of0[9] = true
+    spiderPile3Of0[8] = true
+    spiderPile3Of0[20] = true
+    spiderPile3Of0[6] = true
+    spiderPile3Of0[5] = true
+    spiderPile3Of0[4] = true
+    spiderPile3Of0[3] = true
+    spiderPile3Of0[2] = true
+    spiderPile3Of0[1] = true
+    spiderPile3Of0[0] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    count(spiderFoundationOf0) == 0
+    count(spiderPile3Of0) == 13
+    spiderDone[0] == 0
+  }
+}
+
+// Eight runs gathered win the game.
+test "Spider is won when eight runs have left the tableau" {
+  given {
+    spiderStage[0] = 3
+    spiderDone[0] = 7
+    spiderPile3Of0[12] = true
+    spiderPile3Of0[11] = true
+    spiderPile3Of0[10] = true
+    spiderPile3Of0[9] = true
+    spiderPile3Of0[8] = true
+    spiderPile3Of0[7] = true
+    spiderPile3Of0[6] = true
+    spiderPile3Of0[5] = true
+    spiderPile3Of0[4] = true
+    spiderPile3Of0[3] = true
+    spiderPile3Of0[2] = true
+    spiderPile3Of0[1] = true
+    spiderPile3Of0[0] = true
+  }
+  when {
+    ticks 8
+  }
+  expect {
+    spiderDone[0] == 8
+    spiderStage[0] == 4
+    spiderWinners[0] == 1
+  }
+}
+
+// A column holds at most `spiderColumnCap` cards: a card the column has no room for is refused.
+test "Spider refuses a move into a full column" {
+  given {
+    spiderStage[0] = 3
+    for k in range(52, 88) {
+      spiderPile1Of0[k] = true
+    }
+    spiderPile2Of0[5] = true
+  }
+  when {
+    seat1: world.state.cell.set spiderAct1Of0 card 5
+    seat1: world.state.cell.set spiderAct1Of0 from 2
+    seat1: world.state.cell.set spiderAct1Of0 to 1
+    ticks 3
+  }
+  expect {
+    count(spiderPile1Of0) == 36
+    spiderAct1Of0.result == -1
+  }
+}
+
+// A new match abandons the deal in play and deals again, every card back in the stock first.
+test "Spider's next deal gathers the tableau and deals again" {
+  when {
+    seat1: world.state.cell.set spiderAsk 0 1 add
+    ticks 60
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 3
+    seat1: world.state.cell.set spiderAsk 0 1 add
+    ticks 60
+  }
+  expect {
+    spiderStage[0] == 3
+    spiderHandNo[0] == 2
+    spiderMoves[0] == 0
+    spiderScore1[0] == 500
+    count(spiderStockOf0) == 50
+    count(spiderPile1Of0) == 1
+  }
+}

@@ -60,6 +60,7 @@ public enum BoardCombineOp : byte {
 [JsonDerivedType(typeof(StateTransform.WriteSet), "writeSet")]
 [JsonDerivedType(typeof(StateTransform.BoardCombine), "boardCombine")]
 [JsonDerivedType(typeof(StateTransform.BoardDistance), "boardDistance")]
+[JsonDerivedType(typeof(StateTransform.BoardHops), "boardHops")]
 [JsonDerivedType(typeof(StateTransform.Arrange), "arrange")]
 [JsonDerivedType(typeof(StateTransform.CopyRow), "copyRow")]
 [JsonDerivedType(typeof(StateTransform.Components), "components")]
@@ -186,7 +187,9 @@ public abstract record StateTransform {
     /// <param name="Draw">A streamDraw site for random selection; absent for other selectors.</param>
     /// <param name="Count">How many tokens move in this one transfer, 1..<c>MaxTransferCount</c>,
     /// each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one,
-    /// and a slice selection moves the keyed token's whole tail (its count is 1).</param>
+    /// and a slice selection moves the keyed token's whole tail (its count is 1). Absent, one token moves. In an
+    /// authored rule it may be a value the rule computes, read every firing and refused when the source holds
+    /// fewer tokens.</param>
     public sealed record Transfer(
         [property: DocumentName(WorldNameKind.Zone, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef From,
         [property: DocumentName(WorldNameKind.Zone, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef To,
@@ -194,7 +197,7 @@ public abstract record StateTransform {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef? Key = null,
         bool InsertFirst = false,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef? Draw = null,
-        int Count = 1
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateInteger? Count = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(writes: ((Draw is null)
@@ -363,6 +366,31 @@ public abstract record StateTransform {
             writes: [Row.Spelling]
         );
     }
+    /// <summary>Writes into an integer board every cell's fewest hops from one source cell, in one firing: the field the
+    /// <c>jumpDistance</c> board query answers for one destination, for every destination at once, as a halma or Chinese
+    /// checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of
+    /// <see cref="Board"/> that is occupied (its value differs from that board's empty value) onto an empty cell beyond
+    /// it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a
+    /// chain reaches its fewest hops, and every other cell <see cref="Unreached"/>. Only cells whose value changes are
+    /// written.</summary>
+    /// <param name="Row">The integer board written. It admits 0 and <see cref="Unreached"/>, and its declared upper bound
+    /// limits the hops it holds: a cell farther reads unreached.</param>
+    /// <param name="Board">The board read for occupancy, over the same topology.</param>
+    /// <param name="From">The source cell: a cell of the topology, or a dynamic key naming one.</param>
+    /// <param name="Unreached">The value a cell no chain reaches reads: negative, or greater than the most hops the row
+    /// holds, so no hop count reads as it.</param>
+    public sealed record BoardHops(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Row,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef Board,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef From,
+        long Unreached = -1
+    ) : StateTransform {
+        /// <inheritdoc/>
+        public override IReadOnlyList<StateSubject> Subjects() => Addressing(
+            reads: [Board.Spelling],
+            writes: [Row.Spelling]
+        );
+    }
     /// <summary>Writes every cell of a keyed numeric row into the cell of another under the same key, in one firing:
     /// a whole row's snapshot or restore (each piece's square kept before a move, a game set back to its start)
     /// without a binding per cell. Cells of <see cref="Row"/> whose key <see cref="From"/> does not hold keep their
@@ -447,13 +475,15 @@ public abstract record StateTransform {
     /// <param name="Upper">The enclosed range's inclusive high end.</param>
     /// <param name="BoundaryLower">The liberty range's inclusive low end. Defaults to the board's empty value.</param>
     /// <param name="BoundaryUpper">The liberty range's inclusive high end. Defaults to the board's empty value.</param>
+    /// <remarks>Each bound may be a value the rule computes, read every firing, so one rule clears whichever side
+    /// was captured; a firing whose enclosed range takes in the board's empty value is refused.</remarks>
     public sealed record ClearEnclosed(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Row,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef From,
-        long Lower,
-        long Upper,
-        long? BoundaryLower = null,
-        long? BoundaryUpper = null
+        StateInteger Lower,
+        StateInteger Upper,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateInteger? BoundaryLower = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateInteger? BoundaryUpper = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(writes: [Row.Spelling]);

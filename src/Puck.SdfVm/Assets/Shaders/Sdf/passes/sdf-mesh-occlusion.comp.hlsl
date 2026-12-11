@@ -110,7 +110,7 @@ void sdfOcclusionEmit(uint phase, uint candidate, uint identity, uint vertices, 
     if (candidate < capacity) {
         uint word = (((phase * capacity) + candidate) * SdfOcclusionCommandWords);
         uint record = sdfMeshRecord(identity & SdfMeshDrawMask);
-        uint first = (emit ? (sdfMeshRecordWord(record + SDF_MESH_INDEX_WORD) + sdfMeshLevelIndex(record, (identity >> SDF_MESH_LEVEL_SHIFT))) : 0u);
+        uint first = (emit ? (sdfMeshLookWord(record, SDF_MESH_ENTRY_INDEX_WORD) + sdfMeshLevelIndex(record, (identity >> SDF_MESH_LEVEL_SHIFT))) : 0u);
 
         sdfMeshOcclusionDrawsRW[word] = identity;
         sdfMeshOcclusionDrawsRW[(word + 1u)] = (emit ? vertices : 0u);
@@ -196,10 +196,10 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     }
     if (clustered) {
         uint record = sdfMeshRecord(candidate);
-        uint levels = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD + 1u);
+        uint levels = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD + 1u);
         uint clusterTable = sdfMeshClusterTable(record);
         uint clusters = sdfMeshWord(clusterTable);
-        uint index = sdfMeshRecordWord(record + SDF_MESH_INDEX_WORD);
+        uint index = sdfMeshLookWord(record, SDF_MESH_ENTRY_INDEX_WORD);
         uint mask = clusterState.z & 0xFFFFu;
         uint at = place;
 
@@ -605,15 +605,16 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     if (id.x < header.x) {
         uint draw = id.x;
         uint record = sdfMeshRecord(draw);
-        uint4 a = sdfSelectionRow(record, 0u);
-        bool absent = (a.w & SDF_MESH_ABSENT_FLAG) != 0u;
-        bool dynamicDraw = (a.w & SDF_MESH_DYNAMIC_FLAG) != 0u;
-        uint drawAudience = ((a.w >> SDF_MESH_AUDIENCE_SHIFT) & 0xFFu);
+        uint flags = sdfSelectionFlags(record);
+        // A draw whose entry shows no mesh (absent, empty or past the table) draws nothing and keeps no history.
+        bool absent = !sdfMeshShows(record);
+        bool dynamicDraw = (flags & SDF_MESH_DYNAMIC_FLAG) != 0u;
+        uint drawAudience = ((flags >> SDF_MESH_AUDIENCE_SHIFT) & 0xFFu);
         // Every shadow drawing is a split-exit staging (SdfWorldShadows.Stage), and none of them selects a draw that casts
         // no shadow (SdfMeshRecord.NoShadowFlag); it keeps its history as a filtered draw does. A view leaves out a draw
         // its thinning stands at nothing (sdfMeshThinScale; a shadow drawing thins nothing) the same way.
-        bool filtered = (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((a.w & 2u) == 0u)) ||
-            ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((a.w & SDF_MESH_NO_SHADOW_FLAG) != 0u)) ||
+        bool filtered = (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((flags & SDF_MESH_GLASS_FLAG) == 0u)) ||
+            ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((flags & SDF_MESH_NO_SHADOW_FLAG) != 0u)) ||
             (sdfMeshThinScale(record, SDF_THIN_VIEWER) == 0.0);
         if (absent || filtered) {
             if (absent) { sdfMeshOcclusionVisibleRW[sdfOcclusionStateIndex(draw)] = uint4(0u, 0u, 0u, 0u); }
@@ -633,30 +634,32 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                 if (optical) { sdfOcclusionEmit(4u, draw, draw, 0u, false); }
             }
         } else {
-        uint4 b = sdfSelectionRow(record, 1u);
-        uint4 c = sdfSelectionRow(record, 2u);
-        uint4 d = sdfSelectionRow(record, 3u);
-        bool unboxed = (a.w & 1u) != 0u;
+        bool unboxed = (flags & SDF_MESH_UNBOXED_FLAG) != 0u;
         float3 boxCenter, boxX, boxY, boxZ;
-        sdfSelectionBox(record, a, b, c, d, boxCenter, boxX, boxY, boxZ);
+        float stretch;
+        sdfSelectionBox(record, flags, boxCenter, boxX, boxY, boxZ, stretch);
+        // Visibility, detail and cluster history belong to this surface incarnation: its record's and its entry's
+        // generations together (sdfMeshSurfaceGeneration), so a change of look starts them anew though no record moved.
+        uint generation = sdfMeshSurfaceGeneration(record);
+        uint levelCount = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD + 1u);
         uint4 state = sdfMeshOcclusionVisibleRW[sdfOcclusionStateIndex(draw)];
         uint4 clusterState = splitExit ? uint4(0u, 0u, 0u, 0u) : sdfMeshOcclusionVisibleRW[sdfOcclusionClusterIndex(draw)];
         // Visibility and detail belong to this observed surface incarnation, including a rejected occupant.
-        if (state.z != c.w) {
-            state = uint4(0u, 0u, c.w, 0u);
+        if (state.z != generation) {
+            state = uint4(0u, 0u, generation, 0u);
             clusterState = uint4(0u, 0u, 0u, 0u);
         }
         bool occlude = (header.z & 1u) != 0u;
         bool kept = state.w != 0u;
-        bool glass = ((a.w & 2u) != 0u) && !(splitExit && glassCasts);
+        bool glass = ((flags & SDF_MESH_GLASS_FLAG) != 0u) && !(splitExit && glassCasts);
         // A culled draw can retain another mesh's level in history; its current table may have fewer levels.
-        uint level = min(state.y, d.w);
+        uint level = min(state.y, levelCount);
         if (step == SDF_OCCLUSION_EARLY_STEP) {
             kept = ((draw % slices) == slice) &&
-                (splitExit || (((a.w >> 1u) & 1u) == (header.w & 1u))) && (unboxed || sdfSelectionKeeps(boxCenter, boxX, boxY, boxZ)) &&
-                sdfSelectionBandKeeps(record, unboxed, header.x);
+                (splitExit || (((flags >> 1u) & 1u) == (header.w & 1u))) && (unboxed || sdfSelectionKeeps(boxCenter, boxX, boxY, boxZ)) &&
+                sdfSelectionBandKeeps(record, unboxed);
             if (kept) {
-                level = sdfSelectionLevel(record, state, unboxed, boxCenter, boxX, boxY, boxZ, asfloat(b.w), c.w, d.w);
+                level = sdfSelectionLevel(record, state, unboxed, boxCenter, boxX, boxY, boxZ, stretch, generation, levelCount);
                 state.y = level;
             }
             state.w = kept ? 1u : 0u;
@@ -692,7 +695,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                         sdfSelectionClusterBox(record, clusterTable, cluster, clusterCenter, clusterX, clusterY, clusterZ);
                         if (!sdfSelectionKeeps(clusterCenter, clusterX, clusterY, clusterZ)) { continue; }
                         uint previous = wasClustered ? sdfOcclusionClusterLevel(clusterState, cluster) : level;
-                        uint own = sdfSelectionLevel(record, uint4(0u, previous, c.w, 0u), false, clusterCenter, clusterX, clusterY, clusterZ, asfloat(b.w), c.w, (clusterLevels - 1u));
+                        uint own = sdfSelectionLevel(record, uint4(0u, previous, generation, 0u), false, clusterCenter, clusterX, clusterY, clusterZ, stretch, generation, (clusterLevels - 1u));
                         keptMask |= (1u << cluster);
                         levels |= (own << (2u * cluster));
                     }
@@ -727,7 +730,6 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                 }
             }
             if (clustered) {
-                uint levels = sdfMeshRecordWord(record + SDF_MESH_LEVEL_TABLE_WORD + 1u);
                 uint emitting = (clusterState.z & 0xFFFFu);
                 uint finest = 3u;
                 [loop]
@@ -746,7 +748,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         }
         if (step == SDF_OCCLUSION_LATE_STEP && !clustered) {
             bool visible = kept && (unboxed || sdfOcclusionMaySee(boxCenter, boxX, boxY, boxZ, header.y, SdfOcclusionDrawSpan));
-            entryRejected = splitExit && kept && !was && !visible && (a.w & 2u) == 0u ? 1u : 0u;
+            entryRejected = splitExit && kept && !was && !visible && (flags & SDF_MESH_GLASS_FLAG) == 0u ? 1u : 0u;
             emit = visible && !was;
             state.x = visible ? 1u : 0u;
         }
@@ -759,10 +761,13 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         // alone: the depth's entry and glass phases, or the exit phases.
         bool depthLayer = (header.w & 2u) == 0u;
         bool exitLayer = (header.w & 4u) == 0u;
-        bool encloses = (a.w & SDF_MESH_ENCLOSED_FLAG) != 0u;
+        // A draw encloses a solid where its look's mesh encloses one and its record keeps the mesh's winding unclipped
+        // (SdfMeshDraw.EnclosesSolid).
+        uint lookFlags = sdfMeshLookFlags(record);
+        bool encloses = ((flags & SDF_MESH_WINDING_FLAG) != 0u) && ((lookFlags & SDF_MESH_ENTRY_ENCLOSES_FLAG) != 0u);
         entryIdentity = draw | (level << SDF_MESH_LEVEL_SHIFT);
         if (splitExit && opaqueEmit && depthLayer && encloses && !unboxed &&
-            (sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) == 0u &&
+            (lookFlags & SDF_MESH_SKIN_FLAG) == 0u &&
             sdfMeshDisplacementEntry(record) == SDF_FRAME_SAMPLED_NONE &&
             asfloat(sdfMeshRecordWord(record + SDF_MESH_CARRY_SCALE_WORD)) > 0.0) {
             uint pose = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);

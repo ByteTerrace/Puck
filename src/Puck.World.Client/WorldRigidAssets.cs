@@ -17,7 +17,9 @@ public sealed partial class WorldRigidAssets {
     private readonly List<WorldPrototype> m_assets = [];
     private readonly Dictionary<string, int> m_indices = new(comparer: StringComparer.Ordinal);
     private readonly List<int> m_slots = [];
+    // Each asset's seat, index for index with m_assets: its first row in the table, and its slot count.
     private readonly List<int> m_offsets = [];
+    private readonly List<int> m_assetSlots = [];
     private readonly List<int> m_materials = [];
     private readonly List<float> m_reaches = [];
     // The largest scale any live body of each asset draws at, zero for an asset no body draws (PackTemplates writes it
@@ -41,8 +43,28 @@ public sealed partial class WorldRigidAssets {
         }
     }
 
-    private int m_slotCount;
-    private int m_bodySlotCount;
+    // The catalogue's template slots (SdfSlotSeats): each asset keeps a seat, by creation id, from the reconcile that
+    // first uses it to the one that drops it or changes its slot count, so an asset coming or going moves no other
+    // owner's rows. Every row a seat given back held reads parked from the first pack after (SdfSlotSeats.ParkUnheld).
+    private readonly SdfSlotSeats m_slotSeats;
+    private readonly Dictionary<string, (int Start, int Count)> m_assetSeats = new(comparer: StringComparer.Ordinal);
+    private readonly List<string> m_seatsGone = [];
+    // The tag the templates' seats carry (SdfSlotSeats.Take).
+    internal const string TemplateTag = "rigid";
+
+    /// <summary>Initializes a new instance of the <see cref="WorldRigidAssets"/> class.</summary>
+    /// <param name="seats">The seat space the templates take their slots from: the one every other owner of the table the
+    /// catalogue packs into takes its rows from, or <see langword="null"/> for a space of the catalogue's own.</param>
+    public WorldRigidAssets(SdfSlotSeats? seats = null) {
+        m_slotSeats = (seats ?? new SdfSlotSeats());
+    }
+
+    /// <summary>Gives back every template's seat, for a catalogue its owner lets go of while the seat space stands; the
+    /// next reconcile seats its templates again.</summary>
+    public void ReleaseSeats() {
+        foreach (var (_, seat) in m_assetSeats) { m_slotSeats.Give(start: seat.Start); }
+        m_assetSeats.Clear();
+    }
 
     private readonly List<SdfVolume> m_volumes = [];
     private readonly List<object?> m_volumeOwners = [];
@@ -96,8 +118,17 @@ public sealed partial class WorldRigidAssets {
     /// (<see cref="SdfMeshInstance.Incidental"/>): a catalog of a neighbour's rows projected across a seam. Default
     /// <see langword="false"/>, a catalog of the world's own rows, whose scatter copies alone are incidental.</summary>
     public bool Incidental { get; init; }
-    /// <summary>Gets the number of template slots held by this world's definitions.</summary>
-    public int SlotCount => m_slotCount;
+    /// <summary>Gets the seat space the templates take their slots from.</summary>
+    public SdfSlotSeats Seats => m_slotSeats;
+    /// <summary>Gets the template slots the catalogue's assets hold.</summary>
+    public int SlotsUsed {
+        get {
+            var used = 0;
+
+            foreach (var (_, seat) in m_assetSeats) { used += seat.Count; }
+            return used;
+        }
+    }
     /// <summary>Gets a monotonic revision bumped whenever any rigid copy pose updates or reconciles.</summary>
     public long PoseRevision => m_poseRevision;
     /// <summary>Gets a monotonic revision bumped whenever <see cref="Volumes"/> changes.</summary>
@@ -192,11 +223,49 @@ public sealed partial class WorldRigidAssets {
         return new AssetMetadata(rigid, (rigid ? CreationStampEmitter.RenderReach(document, 1, null, composeBlends: true) : 0), (mixed ? 2 : 1));
     });
 
-    /// <summary>Retains one template per eligible definition and the live body's lightweight occurrences.</summary>
+    /// <summary>Retains one template per eligible definition and copies every given body the catalogue copies, letting go
+    /// of each body it copied that the list leaves out: <see cref="ReconcileAssets"/>, then
+    /// <see cref="ReconcileBodies"/> over every body the catalogue holds or the list names.</summary>
+    /// <param name="creations">The world's creations.</param>
+    /// <param name="bodies">Every body stamp the scene draws.</param>
+    /// <param name="looks">The world's looks, or <see langword="null"/> for none.</param>
+    /// <param name="placements">The world's placements.</param>
     public void Reconcile(IReadOnlyList<WorldPrototype> creations, IReadOnlyList<WorldCreationInstances.BodyStamp> bodies, IReadOnlyList<WorldLook>? looks, IReadOnlyList<WorldPlacement> placements) {
+        _ = ReconcileAssets(bodies: bodies, creations: creations, looks: looks, placements: placements);
+
+        var changes = new List<WorldCreationInstances.BodyChange>(capacity: (bodies.Count + m_bodies.Count));
+        var named = new HashSet<int>();
+
+        foreach (var body in bodies) {
+            if (named.Add(item: body.BodyIndex)) { changes.Add(item: new WorldCreationInstances.BodyChange(Body: body.BodyIndex, Stamp: body)); }
+        }
+        foreach (var held in m_bodies) {
+            if (named.Add(item: held.BodyIndex)) { changes.Add(item: new WorldCreationInstances.BodyChange(Body: held.BodyIndex, Stamp: null)); }
+        }
+        ReconcileBodies(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
+    }
+
+    /// <summary>Retains one template per creation the catalogue may copy for a body: every rigid creation a look, an
+    /// inhabited placement or one of the given bodies names, whether or not a body wears it now, each on a seat it keeps
+    /// while it stays, and lays the copies out again over the static copies the latest <see cref="ReconcileStatic"/>
+    /// placed. Body membership is <see cref="ReconcileBodies"/>'s, which admits the template of a rigid creation a body
+    /// brings later; call it after this for every body, since a body whose creation lost its template is no longer
+    /// copied.</summary>
+    /// <param name="creations">The world's creations.</param>
+    /// <param name="looks">The world's looks, or <see langword="null"/> for none.</param>
+    /// <param name="placements">The world's placements.</param>
+    /// <param name="bodies">The bodies the scene draws, whose creations are held too, or <see langword="null"/> for
+    /// none.</param>
+    /// <returns>The creations visited.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="creations"/> or <paramref name="placements"/> is
+    /// <see langword="null"/>.</exception>
+    public int ReconcileAssets(IReadOnlyList<WorldPrototype> creations, IReadOnlyList<WorldLook>? looks, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldCreationInstances.BodyStamp>? bodies = null) {
+        ArgumentNullException.ThrowIfNull(argument: creations);
+        ArgumentNullException.ThrowIfNull(argument: placements);
+
         var used = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-        foreach (var body in bodies) { used.Add(item: body.Creation.Id); }
+        foreach (var body in (bodies ?? [])) { used.Add(item: body.Creation.Id); }
         foreach (var placement in placements) { if (placement.Inhabit is not null) { used.Add(item: placement.PrototypeId); } }
         foreach (var look in (looks ?? [])) {
             if (look.Source is WorldLookSource.Creation creation) { used.Add(item: creation.PrototypeId); }
@@ -204,50 +273,143 @@ public sealed partial class WorldRigidAssets {
         m_assets.Clear();
         m_indices.Clear();
         m_offsets.Clear();
+        m_assetSlots.Clear();
         m_reaches.Clear();
         m_drawnScales.Clear();
-        m_slotCount = 0;
         foreach (var creation in creations) {
             if (!used.Contains(item: creation.Id) || !IsRigid(creation)) { continue; }
-            m_indices.Add(key: creation.Id, value: m_assets.Count);
-            m_assets.Add(item: creation);
-            var metadata = Metadata(creation: creation);
-
-            m_reaches.Add(item: metadata.Reach);
-            m_drawnScales.Add(item: 0f);
-            m_offsets.Add(item: m_slotCount);
-            m_slotCount += metadata.Slots;
+            ListAsset(creation: creation);
         }
-        // A body the census no longer holds leaves a remnant playing its leave effect, from its copy as it last stood.
-        var census = new HashSet<int>(collection: bodies.Select(selector: static body => body.BodyIndex));
-
-        LeaveRetired(stays: census.Contains);
-        m_bodies.Clear();
-        m_liveBodies.Clear();
-        // Every index may name another body now: what is kept by index starts again, and the next pack reads them all.
-        m_bodyAt.Clear();
-        m_stateWatch.Clear();
+        SeatAssets();
+        m_templatesOwed = true;
+        // Every copy reads its asset's seat, which this may have moved.
         m_wakeAll = true;
-        CopiesChanged();
-        var hasBodyVolumes = false;
+        LayCopies();
+        return creations.Count;
+    }
 
-        foreach (var body in bodies) {
-            if (IsRigid(creation: body.Creation, look: body.Look)) {
-                _ = m_bodyAt.TryAdd(key: body.BodyIndex, value: m_bodies.Count);
-                m_bodies.Add(item: body);
-                m_liveBodies.Add(item: body.BodyIndex);
-                if (float.IsFinite(f: body.Scale) && m_indices.TryGetValue(key: body.Creation.Id, value: out var drawn)) { m_drawnScales[drawn] = MathF.Max(x: m_drawnScales[drawn], y: body.Scale); }
-                if (body.Creation.EngineDocument.Volumes is { Count: > 0 }) {
-                    hasBodyVolumes = true;
-                }
-            }
+    // Lists a creation's template, by id, after the others.
+    private void ListAsset(WorldPrototype creation) {
+        var metadata = Metadata(creation: creation);
+
+        m_indices.Add(key: creation.Id, value: m_assets.Count);
+        m_assets.Add(item: creation);
+        m_reaches.Add(item: metadata.Reach);
+        m_drawnScales.Add(item: DrawnScale(asset: creation.Id));
+        m_assetSlots.Add(item: metadata.Slots);
+    }
+    // Admits the template of a rigid creation a body brings that no template holds: listed after the others on a seat of
+    // its own, so no other template's seat or order moves, and the next emission writes it.
+    private void AdmitBodyAsset(WorldPrototype creation) {
+        ListAsset(creation: creation);
+
+        var asset = (m_assets.Count - 1);
+
+        if (!m_assetSeats.TryGetValue(key: creation.Id.Value, value: out var seat)) {
+            seat = (m_slotSeats.Take(count: m_assetSlots[asset], tag: TemplateTag), m_assetSlots[asset]);
+            m_assetSeats.Add(key: creation.Id.Value, value: seat);
         }
-        m_hasBodyVolumes = hasBodyVolumes;
-        m_volumesDirty = true;
-        m_poseRevision++;
-        foreach (var retired in m_motion.Keys.Where(predicate: body => !ContainsBody(body: body)).ToArray()) { m_motion[retired].Reads.Release(); m_motion.Remove(key: retired); m_targets.Remove(key: retired); }
-        // PrepareFrame reads this count before the first pack sizes the root table.
-        m_bodySlotCount = m_slotCount;
+        m_offsets.Add(item: seat.Start);
+        m_templatesOwed = true;
+    }
+
+    /// <summary>Returns whether the catalogue copies a body wearing a stamp: its creation is rigid as its look plays it
+    /// (<see cref="IsRigid"/>). A body it does not copy is the stamp pool's.</summary>
+    /// <param name="stamp">The body's stamp.</param>
+    /// <returns>Whether the body is a rigid copy here.</returns>
+    public static bool TakesBody(WorldCreationInstances.BodyStamp stamp) => IsRigid(creation: stamp.Creation, look: stamp.Look);
+
+    /// <summary>Brings the named bodies' copies to their stamps and touches no other body's: a body whose stamp the
+    /// catalogue takes (<see cref="TakesBody"/>) keeps or gains a copy, and any other, a stamp of <see langword="null"/>
+    /// included, lets its copy go, leaving a remnant that plays its look's leave effect. A body that leaves moves the last
+    /// body's copy into its place, and a body that comes takes the place after the last, so no other copy moves; the next
+    /// <see cref="Pack"/> reads the copies that moved or came.</summary>
+    /// <param name="changes">The bodies, each once, with the stamp each draws now.</param>
+    /// <returns>The bodies visited.</returns>
+    public int ReconcileBodies(ReadOnlySpan<WorldCreationInstances.BodyChange> changes) {
+        var moved = false;
+
+        foreach (var (body, stamp) in changes) {
+            var takes = ((stamp is { } drawn) && TakesBody(stamp: drawn));
+            var held = m_bodyAt.TryGetValue(key: body, value: out var at);
+
+            if (takes && !m_indices.ContainsKey(key: stamp!.Value.Creation.Id)) { AdmitBodyAsset(creation: stamp.Value.Creation); }
+
+            if (held && takes) {
+                ReplaceBody(at: at, stamp: stamp!.Value);
+            } else if (held) {
+                RemoveBody(at: at, leaves: (stamp is null));
+            } else if (takes) {
+                AddBody(stamp: stamp!.Value);
+            } else {
+                continue;
+            }
+            moved = true;
+        }
+        if (moved) {
+            m_poseRevision++;
+            CopiesChanged();
+        }
+        return changes.Length;
+    }
+    // A body's copy takes the stamp the body draws now, at its place.
+    private void ReplaceBody(int at, WorldCreationInstances.BodyStamp stamp) {
+        var before = m_bodies[at];
+
+        NoteScale(stamp: before, add: false);
+        NoteVolumes(stamp: before, add: false);
+        m_bodies[at] = stamp;
+        NoteScale(stamp: stamp, add: true);
+        NoteVolumes(stamp: stamp, add: true);
+        _ = m_awake.Add(index: at);
+    }
+    // A body's copy comes, after the last body's.
+    private void AddBody(WorldCreationInstances.BodyStamp stamp) {
+        var at = m_bodies.Count;
+
+        m_bodies.Add(item: stamp);
+        m_bodyAt[stamp.BodyIndex] = at;
+        _ = m_liveBodies.Add(item: stamp.BodyIndex);
+        m_copies.Insert(index: at, item: NewCopy());
+        NoteScale(stamp: stamp, add: true);
+        NoteVolumes(stamp: stamp, add: true);
+        m_stateWatch.Forget(holder: at);
+        _ = m_awake.Add(index: at);
+    }
+    // A body's copy goes, and a body that leaves the scene leaves a remnant that plays its look's leave effect from the
+    // copy as it last stood; the last body's copy takes its place.
+    private void RemoveBody(int at, bool leaves) {
+        var stamp = m_bodies[at];
+        var body = stamp.BodyIndex;
+        var last = (m_bodies.Count - 1);
+
+        _ = m_formPlays.RemoveAll(match: play => (play.Body == body));
+        if (leaves && (stamp.Look.Transition?.Leave is { } leave) && (at < m_copies.Count)) {
+            LeaveRemnant(body: body, creation: stamp.Creation, held: m_copies[at], leave: leave);
+        }
+        NoteScale(stamp: stamp, add: false);
+        NoteVolumes(stamp: stamp, add: false);
+        if (m_motion.Remove(key: body, value: out var motion)) { motion.Reads.Release(); }
+        _ = m_targets.Remove(key: body);
+        m_stateWatch.Forget(holder: at);
+        m_stateWatch.Forget(holder: last);
+        if (at != last) {
+            m_bodies[at] = m_bodies[last];
+            m_bodyAt[m_bodies[at].BodyIndex] = at;
+            (m_copies[at], m_copies[last]) = (m_copies[last], m_copies[at]);
+            _ = m_awake.Add(index: at);
+            // A body with volumes holds them by its copy's place, which only a whole pack gathers again.
+            m_wakeAll |= (m_bodies[at].Creation.EngineDocument.Volumes is { Count: > 0 });
+        }
+        m_bodies.RemoveAt(index: last);
+        m_copies.RemoveAt(index: last);
+        _ = m_bodyAt.Remove(key: body);
+        _ = m_liveBodies.Remove(item: body);
+    }
+    // A copy no pack has written yet.
+    private SdfMeshInstance NewCopy() => new(0, new object(), new DynamicTransform(Position: Vector3.Zero, Orientation: Quaternion.Identity), 1, IsDynamic: true) { Incidental = Incidental };
+    // Lays the copies out as the bodies, then the static copies the latest ReconcileStatic placed, then the tail.
+    private void LayCopies() {
         var copyCount = (m_bodies.Count + m_staticCopies.Count);
 
         // The tail (remnants + streamed procedural copies) comes off first so no body or static copy sits on a tail row.
@@ -258,9 +420,67 @@ public sealed partial class WorldRigidAssets {
             m_tailCount = 0;
         }
         while ((m_copies.Count > 0) && m_remnants.Contains(item: m_copies[^1])) { m_copies.RemoveAt(index: (m_copies.Count - 1)); }
-        while (m_copies.Count < copyCount) { m_copies.Add(item: new SdfMeshInstance(0, new object(), new DynamicTransform(Position: Vector3.Zero, Orientation: Quaternion.Identity), 1, IsDynamic: true) { Incidental = Incidental }); }
+        while (m_copies.Count < copyCount) { m_copies.Add(item: NewCopy()); }
         if (m_copies.Count > copyCount) { m_copies.RemoveRange(copyCount, (m_copies.Count - copyCount)); }
         SeatTail();
+    }
+
+    // The finite scales the copied bodies of each creation draw at, by creation id, largest last, so the largest an
+    // asset's template rows carry is read without visiting its bodies.
+    private readonly Dictionary<string, SortedSet<(float Scale, int Body)>> m_scalesByAsset = new(comparer: StringComparer.Ordinal);
+    // Whether a template's rows owe a write the next pack makes, since an asset's seat or largest drawn scale moved.
+    private bool m_templatesOwed = true;
+    // The rigid bodies whose creation authors volumes.
+    private int m_bodiesWithVolumes;
+
+    // The largest scale a copied body of a creation draws at, zero for none.
+    private float DrawnScale(string asset) => ((m_scalesByAsset.TryGetValue(key: asset, value: out var scales) && (scales.Count > 0)) ? scales.Max.Scale : 0f);
+    // Counts a body's scale in or out of its asset's, keeping the asset's template rows' scale.
+    private void NoteScale(WorldCreationInstances.BodyStamp stamp, bool add) {
+        if (!float.IsFinite(f: stamp.Scale)) { return; }
+
+        var id = stamp.Creation.Id.Value;
+
+        if (!m_scalesByAsset.TryGetValue(key: id, value: out var scales)) {
+            if (!add) { return; }
+            m_scalesByAsset.Add(key: id, value: scales = []);
+        }
+        _ = (add ? scales.Add(item: (stamp.Scale, stamp.BodyIndex)) : scales.Remove(item: (stamp.Scale, stamp.BodyIndex)));
+        if (m_indices.TryGetValue(key: id, value: out var asset) && (m_drawnScales[asset] != DrawnScale(asset: id))) {
+            m_drawnScales[asset] = DrawnScale(asset: id);
+            m_templatesOwed = true;
+        }
+    }
+    // Counts a body's volumes in or out: a copy with volumes coming, going or changing has the next pack gather every
+    // copy's root volumes again.
+    private void NoteVolumes(WorldCreationInstances.BodyStamp stamp, bool add) {
+        if (stamp.Creation.EngineDocument.Volumes is not { Count: > 0 }) { return; }
+        m_bodiesWithVolumes += (add ? 1 : -1);
+        m_hasBodyVolumes = (m_bodiesWithVolumes > 0);
+        m_volumesDirty = true;
+        m_wakeAll = true;
+    }
+
+    // Seats the reconciled assets: an asset that left, or whose slot count changed, gives its seat up first, then every
+    // asset without one takes the lowest free run that holds it, in catalogue order, and m_offsets takes each seat.
+    private void SeatAssets() {
+        m_seatsGone.Clear();
+        foreach (var (id, seat) in m_assetSeats) {
+            if (!m_indices.TryGetValue(key: id, value: out var asset) || (m_assetSlots[asset] != seat.Count)) { m_seatsGone.Add(item: id); }
+        }
+        foreach (var id in m_seatsGone) {
+            m_slotSeats.Give(start: m_assetSeats[id].Start);
+            _ = m_assetSeats.Remove(key: id);
+        }
+        for (var asset = 0; (asset < m_assets.Count); asset++) {
+            var id = m_assets[asset].Id.Value;
+
+            if (!m_assetSeats.TryGetValue(key: id, value: out var seat)) {
+                seat = (m_slotSeats.Take(count: m_assetSlots[asset], tag: TemplateTag), m_assetSlots[asset]);
+                m_assetSeats.Add(key: id, value: seat);
+            }
+            m_offsets.Add(item: seat.Start);
+        }
     }
 
     /// <summary>Gets whether streamed scatter cells are still being generated or wait for a template
@@ -281,8 +501,31 @@ public sealed partial class WorldRigidAssets {
     /// <summary>Records the frame's view positions, which the next <see cref="UpdateScatter"/> streams around.</summary>
     /// <param name="viewers">The views' camera positions, in metres.</param>
     public void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_scatter.NoteViewers(viewers: viewers);
+    // The templates the latest Emit wrote, in order, and each one's slot offset.
+    private readonly List<WorldPrototype> m_emittedAssets = [];
+    private readonly List<int> m_emittedOffsets = [];
+    private long m_emissionSerial;
+
+    /// <summary>Returns a serial that moves whenever <see cref="Emit"/> would write other templates than its latest call
+    /// wrote: other creations, another order, other seats, or other static templates
+    /// (<see cref="StaticTemplatesStand"/>). What an emission also reads from its caller (the isolation, the colours, the
+    /// text) is the caller's to follow.</summary>
+    /// <returns>The serial.</returns>
+    public long TakeEmissionSerial() {
+        var stands = (StaticTemplatesStand && (m_assets.Count == m_emittedAssets.Count));
+
+        for (var index = 0; (stands && (index < m_assets.Count)); index++) {
+            stands = (ReferenceEquals(objA: m_assets[index], objB: m_emittedAssets[index]) && (m_offsets[index] == m_emittedOffsets[index]));
+        }
+        if (!stands) { m_emissionSerial++; }
+        return m_emissionSerial;
+    }
     /// <summary>Emits each local template once. Body membership and styling do not affect this program.</summary>
-    public void Emit(SdfProgramBuilder builder, WorldBakedColors colors, int slotBase, PackedFontAtlasCatalog? text, WorldPickMapBuilder picks, WorldShapeIsolation? isolation = null) {
+    public void Emit(SdfProgramBuilder builder, WorldBakedColors colors, PackedFontAtlasCatalog? text, WorldPickMapBuilder picks, WorldShapeIsolation? isolation = null) {
+        m_emittedAssets.Clear();
+        m_emittedAssets.AddRange(collection: m_assets);
+        m_emittedOffsets.Clear();
+        m_emittedOffsets.AddRange(collection: m_offsets);
 
         m_isolation = isolation;
         // The isolation, the materials and the static copies an emit places are read by every copy's row.
@@ -293,7 +536,7 @@ public sealed partial class WorldRigidAssets {
         for (var index = 0; (index < m_assets.Count); index++) {
             var creation = m_assets[index];
             var document = creation.EngineDocument;
-            var slot = (slotBase + m_offsets[index]);
+            var slot = m_offsets[index];
             var isolated = isolation?.HiddenFor(creation.Id, document);
             var scratch = m_templates.GetValue(creation, static creation => new TemplateScratch(creation: creation));
             var paletteLength = WorldPlacementStamper.PaletteLength(document: document);
@@ -357,7 +600,7 @@ public sealed partial class WorldRigidAssets {
     // The awake set, as the stamp pool keeps one (WorldCreationInstances.Awake): a pack reads only the bodies something
     // woke. The invariant: a body's copy row stands until its body's presented inputs move (the source's journal), a
     // state cell its lanes read moves (m_stateWatch), or its root follower is still settling (PackBody keeps it awake);
-    // a reconcile, an emit, another slot base, source or door set, or a pack its caller says owes everything reads
+    // a reconcile, an emit, the first pack, another source or door set, or a pack its caller says owes everything reads
     // every body. A source that keeps no journal has every body read every pack.
     private readonly Puck.Abstractions.Collections.MarkedIndexSet m_awake = new();
     private bool m_wakeAll = true;
@@ -371,8 +614,7 @@ public sealed partial class WorldRigidAssets {
     private long m_copiesRevision;
     private IWorldStampSource? m_packedSource;
     private IReadOnlyList<WorldPortalStraddle.Door>? m_packedDoors;
-
-    private int m_packedSlotBase = -1;
+    private bool m_packed;
 
     /// <summary>Gets the indices into <see cref="Copies"/> of the body copies whose row the latest <see cref="Pack"/>
     /// rewrote.</summary>
@@ -394,18 +636,26 @@ public sealed partial class WorldRigidAssets {
 
     /// <summary>Writes identity template poses and supplies current per-copy roots without touching the program. A pack
     /// reads only the bodies something woke unless it owes them all.</summary>
-    /// <param name="transforms">The whole shared dynamic-transform table.</param>
+    /// <param name="transforms">The whole shared dynamic-transform table, at least <see cref="SdfSlotSeats.End"/> rows of
+    /// <see cref="Seats"/> long.</param>
     /// <param name="source">The world the bodies' poses, lanes and doors are read from.</param>
-    /// <param name="slotBase">The table slot the first template's range starts at.</param>
+    /// <param name="moved">The frame's moved set: one owing the whole table has every template row and body written
+    /// again, and any other is owed each template row this pack changes.</param>
+    /// <param name="parkPosition">Where a row no seat holds parks (<see cref="SdfEmitContext.ParkPosition"/>).</param>
     /// <param name="deltaSeconds">The seconds the frame advances each body's root follower by.</param>
-    /// <param name="everything">Whether the frame owes the whole table, so every template row and body is written
-    /// again.</param>
-    public void Pack(Span<DynamicTransform> transforms, IWorldStampSource source, int slotBase, float deltaSeconds = 0, bool everything = true) {
-        var doors = WorldPortalStraddle.Doors(definition: source.Definition);
-        var whole = (everything || m_wakeAll || (slotBase != m_packedSlotBase) || !ReferenceEquals(objA: source, objB: m_packedSource) || !ReferenceEquals(objA: doors, objB: m_packedDoors));
+    /// <exception cref="ArgumentNullException"><paramref name="moved"/> is <see langword="null"/>.</exception>
+    public void Pack(Span<DynamicTransform> transforms, IWorldStampSource source, SdfMovedTransforms moved, Vector3 parkPosition, float deltaSeconds = 0) {
+        ArgumentNullException.ThrowIfNull(argument: moved);
 
+        var doors = WorldPortalStraddle.Doors(definition: source.Definition);
+        var first = !m_packed;
+        var whole = (moved.Everything || m_wakeAll || first || !ReferenceEquals(objA: source, objB: m_packedSource) || !ReferenceEquals(objA: doors, objB: m_packedDoors));
+
+        // Rows no seat holds park before any template writes its own seat: under a pool or a composition, its pack parked
+        // them already, and this finds none.
+        _ = m_slotSeats.ParkUnheld(moved: moved, parkPosition: parkPosition, table: transforms, whole: first);
         m_wakeAll = false;
-        m_packedSlotBase = slotBase;
+        m_packed = true;
         m_packedSource = source;
         m_packedDoors = doors;
         m_changedCopies.Clear();
@@ -422,15 +672,18 @@ public sealed partial class WorldRigidAssets {
 
         var anyMoved = false;
 
+        if (whole || m_templatesOwed) {
+            m_templatesOwed = false;
+            PackTemplates(moved: moved, transforms: transforms);
+        }
         if (whole) {
             if (m_hasBodyVolumes || (m_rootVolumes.Count > 0)) {
                 m_rootVolumes.Clear();
                 m_volumesDirty = true;
             }
-            PackTemplates(slotBase: slotBase, transforms: transforms);
             m_awake.Clear();
             for (var index = 0; (index < m_bodies.Count); index++) {
-                anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, slotBase: slotBase, source: source, volumes: true);
+                anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, source: source, volumes: true);
             }
 
             VisitCount = m_bodies.Count;
@@ -440,7 +693,7 @@ public sealed partial class WorldRigidAssets {
 
             foreach (var index in m_visits.AsSpan(length: count, start: 0)) {
                 if (index < m_bodies.Count) {
-                    anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, slotBase: slotBase, source: source, volumes: false);
+                    anyMoved |= PackBody(deltaSeconds: deltaSeconds, doors: doors, index: index, source: source, volumes: false);
                 }
             }
 
@@ -457,7 +710,7 @@ public sealed partial class WorldRigidAssets {
 
     // Reads one body into its copy's row, rewritten in place. Returns whether the row changed. The root volumes are
     // gathered only on a pack that reads every body, since what they hold moves only with the roster or the isolation.
-    private bool PackBody(int index, IWorldStampSource source, int slotBase, float deltaSeconds, IReadOnlyList<WorldPortalStraddle.Door> doors, bool volumes) {
+    private bool PackBody(int index, IWorldStampSource source, float deltaSeconds, IReadOnlyList<WorldPortalStraddle.Door> doors, bool volumes) {
         var body = m_bodies[index];
         var settles = false;
 
@@ -491,8 +744,8 @@ public sealed partial class WorldRigidAssets {
         }
         var asset = m_indices[body.Creation.Id];
         var hidden = m_isolation?.HiddenFor(body.Creation.Id, body.Creation.EngineDocument);
-        var firstSlot = (slotBase + m_offsets[asset]);
-        var endSlot = (slotBase + (((asset + 1) < m_offsets.Count) ? m_offsets[(asset + 1)] : m_bodySlotCount));
+        var firstSlot = m_offsets[asset];
+        var endSlot = (firstSlot + m_assetSlots[asset]);
         var previous = m_copies[index];
         var addressKey = source.EntityAddress(index: body.BodyIndex);
 
@@ -531,6 +784,8 @@ public sealed partial class WorldRigidAssets {
         return changed;
     }
 
+    /// <summary>Gets the bodies the catalogue copies, in no order.</summary>
+    public IReadOnlyCollection<int> Bodies => m_liveBodies;
     /// <summary>Returns whether this live body is represented by a rigid copy.</summary>
     public bool ContainsBody(int body) => m_liveBodies.Contains(item: body);
     /// <summary>Resolves a rigid body's authored part in its current root pose.</summary>

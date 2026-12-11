@@ -69,7 +69,6 @@ public sealed class CreationDomainParentLawTests {
                 y: -1000f,
                 z: 0f
             ),
-            slotBase: 0,
             transforms: transforms
         );
     }
@@ -93,8 +92,7 @@ public sealed class CreationDomainParentLawTests {
             colors: WorldBakedColors.Of(definition: Definition(
                 creation: creation,
                 scale: scale
-            )),
-            slotBase: 0
+            ))
         );
 
         return builder.Build();
@@ -310,7 +308,7 @@ public sealed class CreationDomainParentLawTests {
             creation: creation,
             scale: Scale
         ));
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         for (var frame = 0; (frame < 120); frame++) {
             Advance(
@@ -392,7 +390,7 @@ public sealed class CreationDomainParentLawTests {
         var creation = Prototype(document: FollowRig());
         var pool = Pool(creation: creation);
         var client = ClientFixtures.Client(definition: Definition(creation: creation));
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         for (var frame = 0; (frame < 120); frame++) {
             Advance(
@@ -553,7 +551,7 @@ public sealed class CreationDomainParentLawTests {
             creation: creation,
             scale: Scale
         ));
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         for (var frame = 0; (frame < 120); frame++) {
             Advance(

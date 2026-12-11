@@ -238,17 +238,6 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             : ((value > 0.0) ? FixedQ4816.One : FixedQ4816.Zero));
 
     /// <inheritdoc/>
-    QueryCapabilities IWorldQuery.Capabilities =>
-        // Every verb below marches the EXACT field (no baked/quantized layer), so "occupancy" reads as fully present —
-        // richer than the grid QueryCapabilities.HasOccupancy's own doc describes, but the same true statement: raycast
-        // and LineOfSight see real 3D geometry, never degrading to a flat heightfield.
-        new(
-            HasBlocked: true,
-            HasHeightfield: true,
-            HasOccupancy: true
-        );
-
-    /// <inheritdoc/>
     public FieldEvaluatorCapabilities Capabilities => new(StepScale: m_stepScale, WarpFree: (m_reading == SdfFieldReading.Contact));
     /// <summary>Gets what the evaluator reads its program as.</summary>
     public SdfFieldReading Reading => m_reading;
@@ -1143,16 +1132,39 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     /// <returns>Whether either field answered.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="first"/> is <see langword="null"/>.</exception>
     public static bool TryUnionDistance(IFieldEvaluator first, IFieldEvaluator? second, FixedPosition position, out FixedQ4816 distance, out int material) {
+        var (firstCursor, secondCursor) = (default(RegionCursor), default(RegionCursor));
+
+        return TryUnionDistance(distance: out distance, first: first, firstCursor: ref firstCursor, material: out material, position: position, second: second, secondCursor: ref secondCursor);
+    }
+    /// <summary>Reads the union of one or two fields at a point, as
+    /// <see cref="TryUnionDistance(IFieldEvaluator, IFieldEvaluator?, FixedPosition, out FixedQ4816, out int)"/> does, to
+    /// the bit, reading each program field through a march's own cursor (<see cref="RegionCursor"/>); a field that is
+    /// no program reads without one.</summary>
+    /// <param name="first">The field.</param>
+    /// <param name="firstCursor">The cursor <paramref name="first"/> is read through.</param>
+    /// <param name="second">A second field, or <see langword="null"/> for none.</param>
+    /// <param name="secondCursor">The cursor <paramref name="second"/> is read through.</param>
+    /// <param name="position">The point.</param>
+    /// <param name="distance">The union's signed distance, when the method returns <see langword="true"/>.</param>
+    /// <param name="material">The material id of the nearer field's surface, the first field's on a tie, when the
+    /// method returns <see langword="true"/>.</param>
+    /// <returns>Whether either field answered.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="first"/> is <see langword="null"/>.</exception>
+    public static bool TryUnionDistance(IFieldEvaluator first, ref RegionCursor firstCursor, IFieldEvaluator? second, ref RegionCursor secondCursor, FixedPosition position, out FixedQ4816 distance, out int material) {
         ArgumentNullException.ThrowIfNull(argument: first);
 
-        var found = first.TryDistance(distance: out distance, material: out material, position: position);
+        var found = Read(cursor: ref firstCursor, distance: out distance, field: first, material: out material, position: position);
 
-        if ((second is not null) && second.TryDistance(distance: out var other, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
+        if ((second is not null) && Read(cursor: ref secondCursor, distance: out var other, field: second, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
             distance = other;
             material = otherMaterial;
             found = true;
         }
         return found;
+
+        static bool Read(IFieldEvaluator field, ref RegionCursor cursor, FixedPosition position, out FixedQ4816 distance, out int material) => ((field is SdfFieldEvaluator program)
+            ? program.TryDistance(cursor: ref cursor, distance: out distance, material: out material, position: position)
+            : field.TryDistance(distance: out distance, material: out material, position: position));
     }
     /// <summary>Walks a point ray through the union of one or two fields and records each solid stretch it passes
     /// through, nearest first (<see cref="SdfRayCrossing"/>): the <c>k</c>-th surface along a line of sight is the far

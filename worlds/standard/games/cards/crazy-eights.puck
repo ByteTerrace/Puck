@@ -131,7 +131,7 @@ template crazyEightsState(
     auto: auto,
     target: target
   )
-  table crazyEightsValue: Int domain(keysOf(row: cardDeck)) capacity(52) {
+  table crazyEightsValue: Int domain(keysOf(row: cardDeck)) capacity(52) ruleOwned {
     for k in range(0, 52) {
       $"{k}" = crazyEightsValueOf((k % 13) + 1)
     }
@@ -215,7 +215,7 @@ template crazyEightsGame(seats = 4) {
       crazyEightsRank[$each] = cardRank[card]
       crazyEightsTurn[$each] = (crazyEightsDealer[$each] % seats) + 1
       crazyEightsStage[$each] = 3
-      crazyEightsClock[$each] = 0
+      crazyEightsPaceFrom[$each] = $tick
     }
   }
 
@@ -224,11 +224,12 @@ template crazyEightsGame(seats = 4) {
   for s in range(1, seats + 1) {
     rule $"crazy-eights-sort-shown-{s}" {
       forEach: crazyEightsTable
+      local shown = count($"crazyEightsHand{s}Of"[$each])
       when (crazyEightsTable[$each] == 1 and
         crazyEightsCounted[$each] == 1 and
-        $"crazyEightsSortedShown{s}"[$each] != count($"crazyEightsHand{s}Of"[$each]))
+        $"crazyEightsSortedShown{s}"[$each] != shown)
       transform sort(row: $"crazyEightsHand{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
-      $"crazyEightsSortedShown{s}"[$each] = count($"crazyEightsHand{s}Of"[$each])
+      $"crazyEightsSortedShown{s}"[$each] = shown
     }
   }
 
@@ -284,7 +285,7 @@ template crazyEightsGame(seats = 4) {
         crazyEightsSuit[$each] = (eight and not naming) ? named : cardSuit[card]
         crazyEightsDrawn[$each] = 0
         crazyEightsPasses[$each] = 0
-        crazyEightsClock[$each] = 0
+        crazyEightsPaceFrom[$each] = $tick
         if last {
           crazyEightsWinner[$each] = s
           crazyEightsStage[$each] = 4
@@ -313,7 +314,7 @@ template crazyEightsGame(seats = 4) {
         crazyEightsSuit[$each] = named
         crazyEightsNaming[$each] = 0
         crazyEightsTurn[$each] = (s % seats) + 1
-        crazyEightsClock[$each] = 0
+        crazyEightsPaceFrom[$each] = $tick
       }
       $"crazyEightsAct{s}Of"[$each].suit = -1
       $"crazyEightsAct{s}Of"[$each].result = legal ? 1 : -1
@@ -341,7 +342,7 @@ template crazyEightsGame(seats = 4) {
         remove crazyEightsStockShownOf[$each][zone(crazyEightsStockOf[$each], first)]
         remove crazyEightsStockOf[$each][zone(crazyEightsStockOf[$each], first)]
         crazyEightsDrawn[$each] += 1
-        crazyEightsClock[$each] = 0
+        crazyEightsPaceFrom[$each] = $tick
       }
       $"crazyEightsAct{s}Of"[$each].draw = -1
       $"crazyEightsAct{s}Of"[$each].result = legal ? 1 : -1
@@ -368,7 +369,7 @@ template crazyEightsGame(seats = 4) {
         crazyEightsTurn[$each] = (s % seats) + 1
         crazyEightsDrawn[$each] = 0
         crazyEightsPasses[$each] = spent ? (crazyEightsPasses[$each] + 1) : 0
-        crazyEightsClock[$each] = 0
+        crazyEightsPaceFrom[$each] = $tick
         if spent and (crazyEightsPasses[$each] + 1) >= seats {
           crazyEightsBlocked[$each] = 1
           crazyEightsStage[$each] = 4
@@ -435,7 +436,7 @@ template crazyEightsGame(seats = 4) {
     crazyEightsCounted[$each] = 1
     crazyEightsStage[$each] = (reached > 0) ? 6 : 5
     crazyEightsWinners[$each] = (reached > 0) ? (1 << (winner - 1)) : 0
-    crazyEightsClock[$each] = 0
+    crazyEightsPaceFrom[$each] = $tick
   }
 
   // A request the stage does not take is answered and refused rather than left waiting.
@@ -445,7 +446,6 @@ template crazyEightsGame(seats = 4) {
     fields: ["play", "suit", "draw", "pass"],
     open: t => crazyEightsStage[t] == 3
   )
-  cardTableClock(game: crazyEightsNames)
 }
 
 // Whether the computer is to act for seat s at table t: its turn in play, once the table's pace has passed, with no
@@ -455,7 +455,7 @@ function crazyEightsComputerActs(s, t) = ($"crazyEightsComputer{s}"[t] == 1 and
   crazyEightsTurn[t] == s and
   crazyEightsReshuffling[t] == 0 and
   $"crazyEightsAct{s}Of"[t].suit < 0 and
-  crazyEightsClock[t] >= crazyEightsPace[t] and
+  cardTablePaced(crazyEightsNames, t) and
   $"crazyEightsAct{s}Of"[t].play < 0 and
   $"crazyEightsAct{s}Of"[t].draw < 0 and
   $"crazyEightsAct{s}Of"[t].pass < 0)

@@ -304,5 +304,17 @@ public sealed partial class HgdCpu<TBus> : ISnapshotable where TBus : struct, IH
         SecondLowRead,
         RepeatedHighRead,
     }
-    private readonly record struct Access(ushort Address, byte Value = 0, bool Write = false);
+    // One bus transaction packed into a single 32-bit value: the address in bits 0-15, the written value in 16-23 and the
+    // write flag in bit 24. A struct of three separate fields is built with partial stores and read back whole, which
+    // stalls store forwarding on every cycle's access.
+    private readonly struct Access {
+        private readonly uint m_bits;
+
+        public Access(ushort Address, byte Value = 0, bool Write = false) =>
+            m_bits = (Address | (((uint)Value) << 16) | (Write ? (1U << 24) : 0U));
+
+        public ushort Address => ((ushort)m_bits);
+        public byte Value => ((byte)(m_bits >> 16));
+        public bool Write => ((m_bits >> 24) != 0);
+    }
 }

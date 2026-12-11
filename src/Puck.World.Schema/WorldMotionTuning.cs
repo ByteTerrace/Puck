@@ -1,4 +1,5 @@
 using Puck.Abstractions.Documents;
+using Puck.Assets.Documents;
 using System.Text.Json.Serialization;
 using Puck.Maths;
 using Puck.Physics.Motion;
@@ -61,6 +62,8 @@ namespace Puck.World;
 /// <param name="Slope">How a grade changes a grounded walk's speed — see <see cref="WorldSlope"/>. Omitted
 /// (<see langword="null"/>), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or
 /// across it.</param>
+/// <param name="Plane">The plane a body of this kit moves in — see <see cref="WorldMotionPlane"/>. Omitted
+/// (<see langword="null"/>), nothing holds it to one.</param>
 public sealed record WorldMotion(
     WorldSpeed Speed,
     WorldTurn Turn,
@@ -74,7 +77,8 @@ public sealed record WorldMotion(
     [property: DocumentUnit("m")] float StepHeight = 0f,
     WorldMotionFactors? Factors = null,
     [property: DocumentUnit("m")] float EmbedEscape = 0f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSlope? Slope = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSlope? Slope = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMotionPlane? Plane = null
 ) {
     /// <summary>Gets the obstruction witness latch tuning, defaulted when the kit authors none.</summary>
     [JsonIgnore]
@@ -188,6 +192,17 @@ public sealed record WorldSpeed(
 /// <param name="Descend">The share of its walk a body keeps travelling straight down; one (the default) keeps all of
 /// it.</param>
 public sealed record WorldSlope(float Climb = 1f, float Descend = 1f);
+/// <summary>A plane a body's motion is held to: the points <c>p</c> of the world where
+/// <c>dot(p, normal) = offset</c>. Every move of the body is made in it: the place a move asks for is set onto the
+/// plane and the velocity across the plane is removed before the move meets the world, and again on what contact
+/// leaves, so no push, impulse, carrier or drift takes the body out of it. A body that starts off the plane, or is
+/// posed off it, stands on it from its next move. The plane holds where the body is and how it moves, never how it
+/// turns. Contact never moves the body back along the normal afterwards, so a world that holds bodies to a plane
+/// builds what they meet to span it.</summary>
+/// <param name="Normal">The plane's normal in the world's frame, finite and nonzero; its length is not read.</param>
+/// <param name="Offset">Where the plane stands along its unit normal from the world's origin, in metres. Zero, the
+/// default, passes through the origin.</param>
+public sealed record WorldMotionPlane(DocumentVector3 Normal, [property: DocumentUnit("m")] float Offset = 0f);
 /// <summary>How a walker's heading follows the way it is pushed: while it is pushed across the ground and nothing else
 /// faces it (no faced point, no Face role from its seat's aim or steer), its heading turns toward the commanded planar
 /// travel, the attitude with it, so a third-person body faces where it goes and swings round onto a new direction instead
@@ -537,7 +552,13 @@ public static class WorldMotionTuningFactory {
                 : null),
             GroundSnap: FixedQ4816.FromDouble(value: tuning.GroundSnap),
             StepHeight: FixedQ4816.FromDouble(value: tuning.StepHeight),
-            EmbedEscape: FixedQ4816.FromDouble(value: tuning.EmbedEscape)
+            EmbedEscape: FixedQ4816.FromDouble(value: tuning.EmbedEscape),
+            Plane: ((tuning.Plane is { } plane)
+                ? new FixedMotionPlane(
+                    Normal: FixedVector3.FromVector3(value: plane.Normal).Normalize(),
+                    Offset: FixedQ4816.FromDouble(value: plane.Offset)
+                )
+                : null)
         );
     }
     // A turn-around's timer resolves to the kit's register ordinal.

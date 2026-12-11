@@ -24,6 +24,10 @@ product questions.
 - Federation stays in scope: a companion crosses into a world on another server
   as it does into a colocated one; the design may not cut remote crossings to
   avoid their trust and return problems.
+- A player never waits at a door for a companion. A companion whose hop home
+  stays `Pending` past the destination's lease crosses later or not at all:
+  the player crosses, goes on, and is told that the companion follows later or
+  not at all.
 
 ## Code never crosses; the destination decides what runs
 

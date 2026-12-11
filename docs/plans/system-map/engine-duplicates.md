@@ -14,7 +14,6 @@ Entries are ranked by payoff: bugs closed, lines deleted, and what they unblock 
 
 | Rank | Question | Kind | Payoff |
 |---|---|---|---|
-| 1 | What does `7 / 2` mean in a document? | Disagreement, reproduced | Moving an expression from a rule into a `let` changes its value or refuses it, against the owner's "ergonomic is optimal" ruling. Fixed: a constant folds once, in the kind of the place it lands (`RuleCompiler.TryFoldConstant`). |
 | 2 | Is this build current with its checkout? | Disagreement, argued | Three answers (git, revision only, file times). Closes a false "restart owed" in the edit loop and deletes about 60 lines, including three of four repository-root searches. |
 | 3 | Were these stored bytes written in the layout I read? | Disagreement in mechanism, argued | The wire format's identity is generated; checkpoint, replay, journal, root and compiled-world formats use hand-bumped numbers nothing enforces. Matters to the wave's checkpoint-restore work. |
 | 4 | Is the process that wrote this still the same process? | Disagreement, argued | Three readings of a process's start time, two against the rule `ProcessInspection` documents. |
@@ -23,29 +22,6 @@ Entries are ranked by payoff: bugs closed, lines deleted, and what they unblock 
 | 7 | Fetch and verify a set of release objects | Duplicate with a disagreement, argued | Two parallel fetch loops, one retrying three times with no wait, one never retrying; a third fetch-and-verify in `PinnedReleaseSource`. Ship path, wave goal 1. |
 | 9 | Empty a tally or window row | Confirmed duplicate, small | Two effect classes that differ only in a constant name, both equal to `RuleWorkBudget.DoorUnits`. |
 | 10 | Time left before a deadline; timestamps to engine ticks | Confirmed duplicates, small | `WaitDeadline` and `TextAnswerDeadline`; `TickClock` and `InputClock`. |
-
-## 1. Division means two things in one document (disagreement, reproduced)
-
-The `.puck` language evaluates expressions in two places. A `let` and other compile-time values are folded by `DocumentLowering`, which treats numbers as reals. A rule's expression is kept as a program and run by `ExpressionArithmetic` in the destination cell's kind, where integer division truncates toward zero. So `7 / 2` means 3.5 in one place and 3 in the other. The rule compiler refuses a fractional value in an integer cell, so moving an expression from a rule into a `let` either refuses the document or changes its value.
-
-A `DocumentLowering` comment says integer division is spelled `floor(a / b)`, "the rule language's own `floor`… the same rounding", which reads as if both evaluators treat `/` as real division. The runtime does not.
-
-Failing case, slots of `kind: Int`:
-
-```text
-let half = 7 / 2
-rule "div" { when req == 1  mode: Edge
-  a = 7 / 2      // compiles to a runtime Divide over Int: a becomes 3
-  c = half       // folded to 3.5: PUCK030 EffectSourceKindMismatch, "requires kind=Int but found kind=Fixed"
-}
-```
-
-Evidence:
-- `src/Puck.Transpiler/Lowering/DocumentLowering.cs:1417-1427`: compile-time `/` is `lNum / rNum` on reals.
-- `src/Puck.State/Expressions/Runtime/ExpressionArithmetic.cs:9-10`: "Integer division truncates toward zero".
-- `src/Puck.State.Rules/Compiler/RuleCompiler.Conversions.cs:6-14`: Fixed into Int is refused.
-
-**The ruling:** a `let` is a spelling, so it lowers to the form written in place. It carries its expression, and the one run-time arithmetic evaluates it in the kind of the place it lands. Fixed through `RuleCompiler.TryFoldConstant`; the document's own places (counts, indices, bounds) stay real arithmetic and refuse a fraction rather than truncate it.
 
 ## 2. Three answers to "is this build current with its checkout?" (disagreement, argued)
 

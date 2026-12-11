@@ -29,10 +29,16 @@ The surface pass estimates occlusion in screen space (`sdfMeshAmbient` in
 by default) over the disk that 0.75 metres or
 a quarter of the hit's distance, whichever is smaller, projects to, each
 rebuilding the surface point its pixel's ray reached and occluding by its
-elevation above the hit's tangent plane. At reduced `aoRate` (2×2 or 4×4 cells)
-the 16×16 surface tile elects cell representatives into shared memory, evaluates
-compacted lanes and upsamples bilaterally by world tangent-plane and normal
-agreement before `sdfViewsFilter` averages the 4×4 window around each pixel, so the result carries
+elevation above the hit's tangent plane. The occlusion is one of the surface
+pass's jobs: at `aoRate` (2×2 or 4×4 cells) each cell of the 16×16 surface tile
+elects a representative hit, turning through the cell's pixels from frame to
+frame; the representatives' jobs, and the job of any pixel its own cell's
+representative does not lie on the surface of, are compacted onto the group's
+lanes; and every other pixel takes its cell's answer. A pixel lies on its
+cell's representative's surface where the representative stands within a
+cell's footprint of the pixel's tangent plane and its normal turns little from
+the pixel's. `sdfViewsFilter` then averages the cells about each pixel over the
+4×4 window around it by the same agreement, so the result carries
 no screen-locked pattern with or without temporal reconstruction
 ([lighting and shading](../handbook/lighting-and-shading.md#ambient-occlusion-screen-space-obscurance)).
 The result modulates ambient contribution
@@ -53,14 +59,20 @@ The first two stable shadow slots' directional lights cast shadows from the
 mesh draws through their cascades
 ([the shadow cascades](../handbook/frame-rendering.md#the-shadow-cascades)).
 The surface pass answers each with a percentage-closer soft shadow from the
-first cascade holding the point (`SdfSurfaceQuality`): a compacted reduced-rate
-blocker search (`shadowSearchRate`, `shadowSearchTaps`) rotates temporally with
-`sdfMeshPattern` and takes the nearest blocker distance to size the penumbra
-down to `shadowContactTexels` at contact, and penumbra pixels run an adaptive
-`GatherRed` filter (`4` to `shadowFilterTaps` taps, at most fourteen texels
-wide). Filter taps follow the
-occlusion's 4×4 tap tile, and views averages the visibilities over the same
-plane-aware window as the occlusion. The visibilities occupy the K word's 8-bit
+first cascade holding the point (`SdfSurfaceQuality`), a job of each cell of
+`shadowSearchRate` pixels a side that the shadow serves, as the occlusion's
+jobs are: the cell's representative classifies its receiver against the shadow
+blocks, and where it is neither lit nor in umbra searches the blockers
+(`shadowSearchTaps`, rotating temporally with `sdfMeshPattern`) for the
+penumbra's width, down to `shadowContactTexels` at contact, and filters it with
+`GatherRed` taps (`4` to `shadowFilterTaps`, at most fourteen texels wide),
+gathering four taps at a time. A pixel takes its cell's answer where the
+representative lies on its surface, as the occlusion's pixels do, and answers
+alone otherwise, so no shadow crosses a silhouette or a crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)
+counts the representatives' jobs as steps, the lone pixels' as texels and the
+jobs that filtered as sky evaluations; `ambient-jobs` counts the occlusion's.
+Filter taps follow the occlusion's 4×4 tap tile, and views averages the
+visibilities over the same plane-aware window as the occlusion. The visibilities occupy the K word's 8-bit
 lanes. A directional outside those slots shades unshadowed,
 scaled by ambient occlusion. During a handoff the outgoing light's own
 occlusion deficit fades to zero by the handoff's weight, keeping its radiance,

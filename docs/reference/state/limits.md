@@ -34,7 +34,8 @@ A few rules apply to every limit on this page:
 > ([spread](analysis.md#spread-a-tick-that-runs-over)), and the worst tick is
 > reported beside the price, never admitted. Search jobs are priced apart from the sheet,
 > each against its own step lane (`SearchCapacity.MaxWorkUnitsPerStep`) less its
-> own upkeep, so no rule shrinks a search. A rule that fires
+> own upkeep, so no rule shrinks a search; the jobs' upkeep together is held to
+> `SearchCapacity.MaxUpkeepUnitsPerTick`. A rule that fires
 > only a few of its bindings is priced by its enforced `maxFirings`. See
 > [Rule analysis, scheduling, and work budgets](analysis.md).
 
@@ -79,7 +80,7 @@ A few rules apply to every limit on this page:
 |---|---|---|---|
 | Cells per topology or board | 4,096 | `TopologyCompilation.MaxCells` | [Topologies and boards](topologies.md) |
 | Directions and aliases per topology | 64 | `TopologyCompilation.MaxDirections` | [Topologies and boards](topologies.md) |
-| Topologies per document | 64 | `TopologyCompilation.MaxTopologies` | [Topologies and boards](topologies.md) |
+| Discrete cells across a document's topologies | 262,144 | `TopologyCompilation.MaxDocumentCells` | [Topologies and boards](topologies.md#limitations) |
 | Hex radius | 36, the largest radius whose cell count fits 4,096 | `TopologyCompilation.MaxHexRadius` | [Topologies and boards](topologies.md#hex-cells) |
 | Penrose inflations | 9 | `TilingGenerator.MaxPenroseInflations` | [Topologies and boards](topologies.md#generated-tilings) |
 | Cells in a board mask | 64 | `BoardMask.MaxCells` | [Topologies and boards](topologies.md#work-with-board-masks) |
@@ -163,14 +164,15 @@ A few rules apply to every limit on this page:
 
 | Limit | Value | Constant | Explained in |
 |---|---|---|---|
-| Jobs per document | 16 | `SearchCapacity.MaxJobs` | [Search](search.md) |
+| Bytes a document's jobs hold resident, summed | 16 MiB | `SearchCapacity.MaxResidentBytes` | [Search](search.md#what-a-job-set-may-hold-and-spend) |
+| Upkeep work units a document's jobs spend a tick, summed | 262,144 | `SearchCapacity.MaxUpkeepUnitsPerTick` | [Search](search.md#what-a-job-set-may-hold-and-spend) |
 | Candidate shapes per job | 16 | `SearchCapacity.MaxShapesPerJob` | [Search](search.md) |
 | Promotion codes per promote shape | 16 | `SearchCapacity.MaxPromotions` | [Search](search.md) |
 | Search depth | 64 plies | `SearchCapacity.MaxDepth` | [Search](search.md) |
 | Candidates judged per step | 4,096 | `SearchCapacity.MaxNodesPerTick` | [Search](search.md#work-is-priced-in-units) |
 | Work units one search step spends, its upkeep included | 1,048,576 | `SearchCapacity.MaxWorkUnitsPerStep` | [Search](search.md#work-is-priced-in-units) |
-| Transposition entries per scored negamax job | 8,192 | `SearchCapacity.TranspositionEntries` | [Search](search.md#negamax) |
-| Tree search node pool | 8,192 | `SearchCapacity.TreeNodes` | [Search](search.md#monte-carlo-tree-search) |
+| Transposition entries per negamax job that stores values | 8,192 | `SearchCapacity.TranspositionEntries` | [Search](search.md#negamax) |
+| Tree search node pool, at most | 8,192 | `SearchCapacity.TreeNodes` | [Search](search.md#monte-carlo-tree-search) |
 | Tree search iterations | 65,536 | `SearchCapacity.MaxIterations` | [Search](search.md#monte-carlo-tree-search) |
 | Chance outcomes per plan | 256 | `SearchCapacity.MaxChanceOutcomes` | [Search](search.md#account-for-chance) |
 | Legal-destination mask | 64 cells | `BoardMask.MaxCells` | [Search](search.md#read-what-a-job-produces) |

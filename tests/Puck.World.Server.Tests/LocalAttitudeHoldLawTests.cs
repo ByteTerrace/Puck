@@ -126,7 +126,7 @@ public sealed class LocalAttitudeHoldLawTests {
                 ]
             ),
             ActionsRaw: new Dictionary<string, ActionSpec> {
-                ["dash"] = new ActionSpec(OnPress: new ActionTrigger(Effects: [new WorldEffect.SetVerticalVelocity(Velocity: 5.5m)])),
+                ["dash"] = new ActionSpec(OnPress: [new ActionTrigger(Effects: [new WorldEffect.SetVerticalVelocity(Velocity: 5.5m)])]),
             },
             ProducersRaw: new Dictionary<string, BodyProgramParameters> {
                 ["roam"] = Fixtures.TravelerRoamParameters,

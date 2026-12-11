@@ -41,9 +41,9 @@ public static partial class CompileCommand {
         }
         if (calibration is not null) {
             var render = definition.Render;
-            var devices = (render.Devices is { Count: > 0 } authored)
+            var devices = ((render.Devices is { Count: > 0 } authored)
                 ? authored.Select(selector: device => device with { Rules = calibration }).ToArray()
-                : [new WorldDeviceProfile(Match: string.Empty, Name: "calibrated", Quality: Puck.Abstractions.Presentation.QualityTier.High, Rules: calibration)];
+                : [new WorldDeviceProfile(Match: string.Empty, Name: "calibrated", Quality: Puck.Abstractions.Presentation.QualityTier.High, Rules: calibration)]);
 
             definition = definition with { RenderRaw = render with { Devices = devices } };
         }
@@ -57,8 +57,10 @@ public static partial class CompileCommand {
             return;
         }
         var contributors = compilation.WorkContributors;
+        var arena = WorldSlotLanes.Seeded(definition: definition);
 
         Console.WriteLine(value: $"budget '{name}': {compilation.WorkBudget.WorkUnitsPerTick} work units a tick, {contributors.Count} lines");
+        Console.WriteLine(value: $"  state: {definition.StateCatalog.Rows.Count} rows, {arena.Bytes} arena bytes at boot");
         foreach (var line in compilation.Pricing.Describe(prefix: "  rules")) {
             Console.WriteLine(value: line);
         }
@@ -81,7 +83,39 @@ public static partial class CompileCommand {
 
             Console.WriteLine(value: $"  {milliseconds,10} {line.WorkUnits,10} {line.Name} x{line.Multiplier} check {line.CheckUnits} fire {line.FiringUnits}: {line.Response}");
         }
+        // Each line's answer to the changes one tick can bring (one at every member of a family it sweeps, at every body
+        // that moves), costliest first: the dearest is the realistic tick's second part, so these name what bounds a world
+        // of many stations or bodies, where the list above names what one change costs.
+        var answers = contributors
+            .Select(selector: line => (Line: line, Answer: slowest.Calibration.Answer(line: line)))
+            .Where(predicate: static entry => (RuleWork.Compare(left: entry.Answer, right: RuleWork.Zero) > 0))
+            .OrderByDescending(keySelector: static entry => entry.Answer, comparer: Comparer<RuleWork>.Create(comparison: RuleWork.Compare))
+            .ThenBy(keySelector: static entry => entry.Line.Name, comparer: StringComparer.Ordinal)
+            .ToArray();
+
+        Console.WriteLine(value: $"  answers to one tick's changes on '{slowest.Device}': {answers.Length} lines");
+        foreach (var (line, answer) in answers.Take(count: lines)) {
+            var milliseconds = (answer.IsKnown ? Puck.State.Rules.RuleTime.Milliseconds(picoseconds: answer.Units) : answer.ToString());
+
+            Console.WriteLine(value: $"  {milliseconds,10} {line.Name} x{line.Multiplier} changes {line.IndependentChanges}");
+        }
+        // What recurs on every tick of play, costliest first, so the realistic tick's first part names its lines as its
+        // dearest change does; summed here before the exclusion tree discounts exclusive firings.
+        var recurring = contributors
+            .Select(selector: line => slowest.Calibration.Recurring(line: line))
+            .Where(predicate: static line => (RuleWork.Compare(left: line.WorkUnits, right: RuleWork.Zero) > 0))
+            .OrderByDescending(keySelector: static line => line.WorkUnits, comparer: Comparer<RuleWork>.Create(comparison: RuleWork.Compare))
+            .ThenBy(keySelector: static line => line.Name, comparer: StringComparer.Ordinal)
+            .ToArray();
+
+        Console.WriteLine(value: $"  recurring on '{slowest.Device}': {recurring.Length} lines");
+        foreach (var line in recurring.Take(count: lines)) {
+            var milliseconds = (line.WorkUnits.IsKnown ? Puck.State.Rules.RuleTime.Milliseconds(picoseconds: line.WorkUnits.Units) : line.WorkUnits.ToString());
+
+            Console.WriteLine(value: $"  {milliseconds,10} {line.Name} x{line.Multiplier} judged {line.RecurringJudged} fired {line.RecurringFirings}");
+        }
     }
+
     // The typed document model's serializer metadata, configured once per process on a background thread from the first
     // world compile on. Configuring it compiles thousands of generated metadata methods and the serializer's generic
     // instantiations over every value type in the graph, which this unprecompiled CLI does on first use, about a third of
@@ -101,7 +135,7 @@ public static partial class CompileCommand {
 
         try {
             source = File.ReadAllText(path: sourcePath);
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
             return new WorldSourceCheck(Diagnostics: [], Documents: [], EvaluationWork: 0, Refusal: $"could not read '{CliPaths.ToDisplay(fullPath: sourcePath)}': {error.Message}", Source: string.Empty, Success: false);
         }
         if (ReferenceEquals(objA: Puck.Cli.Format.CliVocabularyResolver.Instance.Resolve(source: source), objB: Puck.GamingBricks.Transpiler.CartridgeVocabulary.Instance)) {
@@ -119,6 +153,7 @@ public static partial class CompileCommand {
             Success: (compilation.Success && !diagnostics.HasErrors)
         );
     }
+
     private static int ExecuteWorldCompilation(string source, string sourcePath, string? outputPath, ImportHandling imports, bool strict, bool validate, bool updateAssets, IDictionary<string, string>? written = null, int budgetLines = 0, Puck.State.Rules.RuleCostCalibration? ruleCalibration = null) {
         var (compilation, diagnostics, outputs, sourceCompilation) = CompileWorld(budgetLines: budgetLines, imports: imports, ruleCalibration: ruleCalibration, source: source, sourcePath: sourcePath, updateAssets: updateAssets, validate: validate);
 
@@ -312,7 +347,6 @@ public static partial class CompileCommand {
         }
     }
 }
-
 /// <summary>What <see cref="CompileCommand.CheckWorldSource"/> found for one world source.</summary>
 /// <param name="Success">Whether the source compiled and every root it emits validated with no error.</param>
 /// <param name="Diagnostics">The findings, acknowledged warnings removed.</param>

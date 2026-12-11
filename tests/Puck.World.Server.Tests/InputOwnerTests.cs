@@ -30,7 +30,7 @@ public sealed class InputOwnerTests {
 
         Assert.True(condition: reader.TryFinish(failure: out var wireReason), userMessage: wireReason.ToString());
         Assert.Equal(sources.Length, decoded.Contributions.Length);
-        Assert.True(condition: owner.TryAdmit(decoded, new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(decoded, new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out _));
     }
     [Fact]
@@ -139,7 +139,7 @@ public sealed class InputOwnerTests {
 
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 1, default, 1));
         Assert.True(condition: producer.Observe(1, FixedQ4816.One.Value, 1, FixedQ4816.FromRawBits(value: 1), 2));
-        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var charge));
         Assert.True(condition: owner.TryHeld(channel: 1, hold: out var note));
         var definition = oldDefinition with {
@@ -182,7 +182,7 @@ public sealed class InputOwnerTests {
 
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 1, default, 1));
         Assert.True(condition: producer.Observe(1, FixedQ4816.One.Value, 1, FixedQ4816.FromRawBits(value: 1), 2));
-        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var charge));
         Assert.True(condition: owner.TryHeld(channel: 1, hold: out var note));
         WorldInputSource[] replacement = [original[1] with { Handle = 0, Binding = "different scale" }, original[0] with { Handle = 1 }];
@@ -204,19 +204,19 @@ public sealed class InputOwnerTests {
         var producer = new WorldInputProducer(catalog, owner.Mapping, [new(0, 0, WorldInputContributionKind.Level, "test:0")], 256);
 
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 1, default, 1));
-        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var original));
         Assert.True(condition: producer.Observe(0, 0, 2, default, 1));
         var discarded = producer.Publish(2);
 
         owner.Switch(catalog.Mappings[1], new(1, 0, 1680));
-        Assert.False(condition: owner.TryAdmit(discarded, new(2, 1680, 1680), [], out _));
+        Assert.False(condition: owner.TryAdmit(discarded, new(2, 1680, 1680), [], out _, out _));
         producer.Reconcile(owner.Revision, owner.Epoch, owner.Mapping, owner.Image, owner.Sources);
         var current = producer.Publish(2);
 
         Assert.Single(collection: current.Events.ToArray());
         Assert.Equal(WorldInputEventKind.Release, current.Events.Span[0].Kind);
-        Assert.True(condition: owner.TryAdmit(current, new(2, 1680, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(current, new(2, 1680, 1680), [], out reason, out _), userMessage: reason);
         Assert.False(condition: owner.TryHeld(channel: 0, hold: out _));
         Assert.Equal(original.Press, owner.Record(index: (owner.Count - 1)).HoldPress);
         Assert.Empty(collection: producer.Publish(3).Events.ToArray());
@@ -233,11 +233,11 @@ public sealed class InputOwnerTests {
         var before = producer.Publish(1);
 
         Assert.Empty(collection: before.Events.ToArray());
-        Assert.True(condition: owner.TryAdmit(before, interval, [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(before, interval, [], out var reason, out _), userMessage: reason);
         var next = producer.Publish(2);
 
         Assert.Equal(new[] { WorldInputEventKind.Press, WorldInputEventKind.Text }, next.Events.ToArray().Select(selector: row => row.Kind));
-        Assert.True(condition: owner.TryAdmit(next, new(2, 1680, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(next, new(2, 1680, 1680), [], out reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var hold));
         Assert.Equal(2UL, hold.Origin.Capture.Tick);
     }
@@ -247,7 +247,7 @@ public sealed class InputOwnerTests {
         var producer = new WorldInputProducer(catalog, owner.Mapping, [new(0, 0, WorldInputContributionKind.Level, "test:0")], 1);
 
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 1, default, 1));
-        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.False(condition: producer.Text(1, "paste", 2, default));
         var writer = new WireWriter();
 
@@ -257,7 +257,7 @@ public sealed class InputOwnerTests {
 
         Assert.True(condition: reader.TryFinish(failure: out _));
         Assert.True(condition: batch.CaptureLost);
-        Assert.False(condition: owner.TryAdmit(batch, new(2, 1680, 1680), [], out reason));
+        Assert.False(condition: owner.TryAdmit(batch, new(2, 1680, 1680), [], out reason, out _));
         Assert.Contains(actualString: reason, expectedSubstring: "capture loss");
         Assert.False(condition: owner.TryHeld(channel: 0, hold: out _));
         Assert.Equal(2UL, owner.Epoch);
@@ -273,7 +273,7 @@ public sealed class InputOwnerTests {
         var producer = new WorldInputProducer(catalog, owner.Mapping, sources, 128);
 
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 1, default, 1));
-        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(producer.Publish(1), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         owner.Switch(owner.Mapping, new(2, 1680, 1680), reset: true);
         Assert.True(condition: producer.Observe(0, 0, 2, default, 2));
         var rebuilt = new WorldInputProducer(catalog, owner.Mapping, sources, 128);
@@ -285,7 +285,7 @@ public sealed class InputOwnerTests {
 
         Assert.True(condition: Assert.Single(collection: batch.Contributions.ToArray()).NeutralObserved);
         Assert.Equal(WorldInputEventKind.Press, Assert.Single(collection: batch.Events.ToArray()).Kind);
-        Assert.True(condition: owner.TryAdmit(batch, new(3, 3360, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(batch, new(3, 3360, 1680), [], out reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var held));
         Assert.Equal(3UL, held.Press);
         var replacement = new WorldInputOwner(catalog, owner.Mapping, new(), sources, revision: 2);
@@ -298,7 +298,7 @@ public sealed class InputOwnerTests {
         Assert.False(condition: fresh.Observe(0, FixedQ4816.One.Value, 4, default, 4));
         Assert.True(condition: fresh.Observe(0, 0, 4, default, 4));
         Assert.True(condition: fresh.Observe(0, FixedQ4816.One.Value, 4, default, 5));
-        Assert.True(condition: replacement.TryAdmit(fresh.Publish(4), new(4, 5040, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: replacement.TryAdmit(fresh.Publish(4), new(4, 5040, 1680), [], out reason, out _), userMessage: reason);
         Assert.True(condition: replacement.TryHeld(channel: 0, hold: out var next));
         Assert.True(condition: (next.Press > held.Press));
     }
@@ -312,12 +312,12 @@ public sealed class InputOwnerTests {
         Assert.True(condition: producer.Text(1, "a🙂", 1, FixedQ4816.FromRawBits(value: 3)));
         var first = producer.Publish(1);
 
-        Assert.True(condition: owner.TryAdmit(first, new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(first, new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.Equal(new[] { WorldInputEventKind.Press, WorldInputEventKind.Release, WorldInputEventKind.Text, WorldInputEventKind.Text }, first.Events.ToArray().Select(selector: row => row.Kind));
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 2, default, 2));
         var held = producer.Publish(2);
 
-        Assert.True(condition: owner.TryAdmit(held, new(2, 1680, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(held, new(2, 1680, 1680), [], out reason, out _), userMessage: reason);
         _ = producer.Publish(3);
         var before = GC.GetAllocatedBytesForCurrentThread();
 
@@ -330,7 +330,7 @@ public sealed class InputOwnerTests {
         Assert.False(condition: producer.Observe(0, FixedQ4816.One.Value, 1005, default, 2));
         Assert.True(condition: producer.Observe(0, 0, 1005, default, 2));
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, 1005, FixedQ4816.FromRawBits(value: 1), 3));
-        Assert.True(condition: owner.TryAdmit(producer.Publish(1005), new(1005, (1680 * 1004), 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(producer.Publish(1005), new(1005, (1680 * 1004), 1680), [], out reason, out _), userMessage: reason);
     }
     [Fact]
     public void BinaryWeightsThresholdAfterTheirCombinedSourceFold() {
@@ -345,7 +345,7 @@ public sealed class InputOwnerTests {
         var batch = producer.Publish(1);
 
         Assert.Single(collection: batch.Events.ToArray());
-        Assert.True(condition: owner.TryAdmit(batch, new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(batch, new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.Equal(FixedQ4816.One, owner.Image[owner.Mapping.Address(logicalId: 0)]);
     }
     [InlineData(30)]
@@ -518,7 +518,7 @@ public sealed class InputOwnerTests {
         var (owner, _) = Create();
         var interval = new WorldInputInterval(1, 0, 1680);
 
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true, offset: 1), Edge(2, false, offset: 2)]), interval, [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true, offset: 1), Edge(2, false, offset: 2)]), interval, [], out var reason, out _), userMessage: reason);
         Assert.Equal(2, owner.Count);
         Assert.Equal(owner.Record(index: 0).Id, owner.Record(index: 1).HoldPress);
         Assert.True(condition: (owner.Record(index: 0).Time(policy: WorldInputJudgement.Capture) < owner.Record(index: 1).Time(policy: WorldInputJudgement.Capture)));
@@ -527,7 +527,7 @@ public sealed class InputOwnerTests {
     [Fact]
     public void KeptHoldRetainsOriginWithoutNewEdgeAndReleaseClosesIt() {
         var (owner, catalog) = Create();
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true)], true), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true)], true), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var original));
         owner.Switch(catalog.Mappings[1], new(1, 0, 1680), consumedActivation: 1);
         Assert.True(condition: owner.TryHeld(channel: 0, hold: out var kept));
@@ -540,13 +540,13 @@ public sealed class InputOwnerTests {
         Assert.Equal(WorldInputContinuationReason.Kept, decision.Reason);
         Assert.Equal(original.Press, decision.HoldPress);
         Assert.False(condition: owner.TryEvent(channel: 0, kind: WorldInputEventKind.Press, occurrence: 0, record: out _));
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, false, 2)], tick: 2), new(2, 1680, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, false, 2)], tick: 2), new(2, 1680, 1680), [], out reason, out _), userMessage: reason);
         Assert.Equal(original.Press, owner.Record(index: 1).HoldPress);
     }
     [Fact]
     public void ReleasedSourceNeedsExplicitNeutralAndStaleEpochCannotAct() {
         var (owner, catalog) = Create();
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true)], true), new(1, 0, 1680), [], out _));
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true)], true), new(1, 0, 1680), [], out _, out _));
         var stale = Batch(events: [], held: true, owner: owner, tick: 2);
 
         owner.Switch(catalog.Mappings[1], new(1, 0, 1680), reset: true);
@@ -554,35 +554,35 @@ public sealed class InputOwnerTests {
         Assert.True(condition: owner.TryEvent(channel: 0, kind: WorldInputEventKind.Cancel, occurrence: 0, record: out var cancellation));
         Assert.Equal(owner.Record(index: 0).Id, cancellation.HoldPress);
         Assert.False(condition: owner.TryEvent(channel: 0, kind: WorldInputEventKind.Release, occurrence: 0, record: out _));
-        Assert.False(condition: owner.TryAdmit(stale, new(2, 1680, 1680), [], out var reason));
+        Assert.False(condition: owner.TryAdmit(stale, new(2, 1680, 1680), [], out var reason, out _));
         Assert.Contains(actualString: reason, expectedSubstring: "stale");
-        Assert.False(condition: owner.TryAdmit(Batch(owner, [Edge(1, true, 2)], true, 2), new(2, 1680, 1680), [], out reason));
+        Assert.False(condition: owner.TryAdmit(Batch(owner, [Edge(1, true, 2)], true, 2), new(2, 1680, 1680), [], out reason, out _));
         Assert.Contains(actualString: reason, expectedSubstring: "neutral");
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [], tick: 2), new(2, 1680, 1680), [], out reason), userMessage: reason);
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true, 3)], true, 3), new(3, 3360, 1680), [], out reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [], tick: 2), new(2, 1680, 1680), [], out reason, out _), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true, 3)], true, 3), new(3, 3360, 1680), [], out reason, out _), userMessage: reason);
     }
     [Fact]
     public void TextPastePreservesEqualTimeOrderAndRefusesNonScalarsAtomically() {
         var (owner, _) = Create();
         WorldInputEvent[] text = [new(Activation: 0, CaptureTick: 1, Channel: 1, Kind: WorldInputEventKind.Text, Offset: default, RawValue: 'h', Sequence: 1), new(Activation: 0, CaptureTick: 1, Channel: 1, Kind: WorldInputEventKind.Text, Offset: default, RawValue: 'i', Sequence: 2), new(Activation: 0, CaptureTick: 1, Channel: 1, Kind: WorldInputEventKind.Text, Offset: default, RawValue: 0x1f642, Sequence: 3)];
 
-        Assert.True(condition: owner.TryAdmit(Batch(owner, text), new(1, 0, 1680), [], out var reason), userMessage: reason);
+        Assert.True(condition: owner.TryAdmit(Batch(owner, text), new(1, 0, 1680), [], out var reason, out _), userMessage: reason);
         Assert.Equal(new long[] { 'h', 'i', 0x1f642 }, Enumerable.Range(0, owner.Count).Select(selector: i => owner.Record(index: i).Event.RawValue));
-        Assert.False(condition: owner.TryAdmit(Batch(owner, [new(Activation: 0, CaptureTick: 2, Channel: 1, Kind: WorldInputEventKind.Text, Offset: default, RawValue: 0xd800, Sequence: 4)], tick: 2), new(2, 1680, 1680), [], out reason));
+        Assert.False(condition: owner.TryAdmit(Batch(owner, [new(Activation: 0, CaptureTick: 2, Channel: 1, Kind: WorldInputEventKind.Text, Offset: default, RawValue: 0xd800, Sequence: 4)], tick: 2), new(2, 1680, 1680), [], out reason, out _));
         Assert.Contains(actualString: reason, expectedSubstring: "Unicode scalar");
         Assert.Equal(3, owner.Count);
     }
     [Fact]
     public void SteadyHeldAdmissionAllocatesNothing() {
         var (owner, _) = Create();
-        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true)], true), new(1, 0, 1680), [], out _));
+        Assert.True(condition: owner.TryAdmit(Batch(owner, [Edge(1, true)], true), new(1, 0, 1680), [], out _, out _));
         var batch = Batch(events: [], held: true, owner: owner, tick: 2);
 
-        for (var i = 0; (i < 100); i++) { Assert.True(condition: owner.TryAdmit(batch, new(2, 1680, 1680), [], out _)); }
+        for (var i = 0; (i < 100); i++) { Assert.True(condition: owner.TryAdmit(batch, new(2, 1680, 1680), [], out _, out _)); }
         var before = GC.GetAllocatedBytesForCurrentThread();
 
         for (var i = 0; (i < 1000); i++) {
-            if (!owner.TryAdmit(batch, new(2, 1680, 1680), [], out _)) { throw new InvalidOperationException(); }
+            if (!owner.TryAdmit(batch, new(2, 1680, 1680), [], out _, out _)) { throw new InvalidOperationException(); }
         }
         Assert.Equal(0, (GC.GetAllocatedBytesForCurrentThread() - before));
     }

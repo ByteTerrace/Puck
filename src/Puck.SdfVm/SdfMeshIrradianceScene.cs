@@ -325,6 +325,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             PoolFork.Run(partitions: pending.Count, body: index => built[index] = Geometry.Build(key: pending[index].Key, mesh: pending[index].Mesh, workspace: workspace, allocator: allocator));
 
             var trianglesBuilt = 0L;
+            var geometriesBuilt = 0;
 
             for (var index = 0; (index < pending.Count); index++) {
                 // A mesh that read as nothing has no geometry: its key leaves the scene and its draws with it.
@@ -333,6 +334,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                     continue;
                 }
                 geometries[pending[index].Key] = geometry;
+                geometriesBuilt++;
                 trianglesBuilt += geometry.Count;
                 Geometry.Share(key: pending[index].Key, geometry: geometry);
             }
@@ -366,7 +368,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 content: content, workspace: workspace,
                 geometries: geometries,
                 draws: draws,
-                geometriesBuilt: pending.Count,
+                geometriesBuilt: geometriesBuilt,
                 retained: Retain(geometries: geometries, previous: previous),
                 trianglesBuilt: trianglesBuilt
             ) { Materials = order, Emitters = emitters, EmitterDigest = emitterDigest, Counters = counters ?? new(SdfMeshIrradiance.SourceName, SdfMeshIrradiance.Kinds) };

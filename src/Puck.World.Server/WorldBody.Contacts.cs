@@ -553,13 +553,24 @@ public sealed partial class WorldBody {
     // The one dispatch every sweep that moves this body goes through: the body hands itself to an entity-aware field,
     // so what a neighbour answers is admitted against this body's own budget and no caller names a body by index
     // (WorldPopulation.AdmitAdjacencyResponse). A probe that moves no body calls the field directly and names none.
+    // It is also the one place a kit's motion plane (WorldMotionPlane) holds: the move is set into the plane before it
+    // meets the field and what the field leaves is set into it again, so every mover is held alike.
     private ContactResolution SweepContact(IContactField field, in FixedVector3 previousPosition, ref FixedVector3 position,
-        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) =>
-        ((field is IEntityContactField entityField)
+        ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+        var plane = m_tuning.Plane;
+
+        plane?.Hold(position: ref position, velocity: ref velocity);
+
+        var resolution = ((field is IEntityContactField entityField)
             ? entityField.ResolveEntitySweep(body: this, orientation: in orientation, position: ref position,
                 previousPosition: in previousPosition, up: in up, velocity: ref velocity, volumes: volumes)
             : field.ResolveSweep(orientation: in orientation, position: ref position, previousPosition: in previousPosition,
                 up: in up, velocity: ref velocity, volumes: volumes));
+
+        plane?.Hold(position: ref position, velocity: ref velocity);
+
+        return resolution;
+    }
 
     // A walking body's velocity in world space: its planar velocity, tangent to the body's own up, plus its vertical
     // velocity along that up and its ballistic tangent, the frame it integrates in (IntegratePlanarAndVerticalVelocity).

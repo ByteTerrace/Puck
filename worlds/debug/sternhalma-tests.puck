@@ -1,0 +1,268 @@
+// Sternhalma (Chinese checkers) played as cells alone from the standard's library
+// (../standard/games/sternhalma/rules.puck): `puck test worlds/debug/sternhalma-tests.puck --reproduce`. Two tables of
+// two sides, near (0) and far (3); a side's moves posted by `seat1` through the mailbox. Holes are numbered row by row
+// from the near tip: the near point is holes 0 (its tip) to 9, the far point 111 to 120 (120 its tip). Holes used here:
+// row -5 holds 6 (1,-5), 7 (2,-5), 8 (3,-5), 9 (4,-5); row -4 starts at 10 (q = -4), so (1,-4) is 15; row -3 starts at
+// 23 (q = -4), so (0,-3) is 27 and (1,-3) 28; row -2 starts at 35 (q = -4), so (0,-2) is 39; row -1 starts at 46
+// (q = -4), so (0,-1) is 50; (0,0) is 60; row 4 starts at 98 (q = -8), so (-4,4) is 102 and (-3,4) 103. Near marbles
+// are 0 to 9 and far ones 30 to 39, and a hole's board value is its marble plus one.
+
+schema: "puck.world.definition.v1"
+documentId: "sternhalma-tests"
+
+import "../standard/games/sternhalma/rules"
+
+state {
+  sternhalmaHoles(count: 2)
+  world {
+    sternhalmaState(count: 2, pace: 0)
+  }
+}
+sternhalmaGame()
+sternhalmaComputer()
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaMark" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaFrom" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaTo" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaRequest" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaAsk" }
+]
+
+test "the near and far points are set out with the near side to move" {
+  when {
+    ticks 2
+  }
+  expect {
+    sternhalmaBoard0[0] == 1
+    sternhalmaBoard0[9] == 10
+    sternhalmaBoard0[111] == 31
+    sternhalmaBoard0[120] == 40
+    sternhalmaBoard0[60] == 0
+    sternhalmaTurn[0] == 0
+    sternhalmaWinner[0] == -1
+  }
+}
+
+// Marble 6 steps from (1,-5) up into the empty (1,-4); the turn passes to the far side, and the other table is untouched.
+test "a marble steps into an empty neighbouring hole" {
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 6
+    seat1: world.state.cell.set sternhalmaTo 0 15
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == 1
+    sternhalmaBoard0[15] == 7
+    sternhalmaBoard0[6] == 0
+    sternhalmaMarbleOf0[6] == 15
+    sternhalmaTurn[0] == 3
+    sternhalmaBoard1[6] == 7
+  }
+}
+
+// With marble 6 on (1,-4), marble 7 hops from (2,-5) over it to (0,-3).
+test "a marble hops over a neighbour into the hole beyond" {
+  given {
+    sternhalmaMarbleOf0[6] = 15
+  }
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 7
+    seat1: world.state.cell.set sternhalmaTo 0 27
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == 1
+    sternhalmaBoard0[27] == 8
+    sternhalmaBoard0[7] == 0
+  }
+}
+
+// With marbles on (1,-4) and (0,-2), marble 7 hops from (2,-5) over the first to (0,-3) and on over the second to
+// (0,-1), changing direction, in one move.
+test "a chain of hops is one move" {
+  given {
+    sternhalmaMarbleOf0[6] = 15
+    sternhalmaMarbleOf0[8] = 39
+  }
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 7
+    seat1: world.state.cell.set sternhalmaTo 0 50
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == 1
+    sternhalmaBoard0[50] == 8
+    sternhalmaBoard0[27] == 0
+    sternhalmaTurn[0] == 3
+  }
+}
+
+test "a move two holes away with nothing to hop is refused" {
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 6
+    seat1: world.state.cell.set sternhalmaTo 0 28
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == -1
+    sternhalmaRefusal[0] == 4
+    sternhalmaBoard0[6] == 7
+  }
+}
+
+test "a move out of turn or of another side's marble is refused" {
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 3
+    seat1: world.state.cell.set sternhalmaFrom 0 111
+    seat1: world.state.cell.set sternhalmaTo 0 102
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 111
+    seat1: world.state.cell.set sternhalmaTo 0 102
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == -1
+    sternhalmaRefusal[0] == 2
+    sternhalmaBoard0[111] == 31
+  }
+}
+
+// A near marble standing in the far point, its target, may not step back out of it.
+test "a marble in its target point may not leave it" {
+  given {
+    sternhalmaMarbleOf0[30] = 60
+    sternhalmaMarbleOf0[0] = 111
+  }
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 111
+    seat1: world.state.cell.set sternhalmaTo 0 102
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == -1
+    sternhalmaRefusal[0] == 5
+    sternhalmaBoard0[111] == 1
+  }
+}
+
+// Nine near marbles fill the far point but its hole 112, the far marbles stand in the near point, and the last near
+// marble steps from (-3,4) into 112: the near side wins.
+test "the side that fills its target point wins" {
+  given {
+    sternhalmaMarbleOf0[0] = 111
+    sternhalmaMarbleOf0[1] = 113
+    sternhalmaMarbleOf0[2] = 114
+    sternhalmaMarbleOf0[3] = 115
+    sternhalmaMarbleOf0[4] = 116
+    sternhalmaMarbleOf0[5] = 117
+    sternhalmaMarbleOf0[6] = 118
+    sternhalmaMarbleOf0[7] = 119
+    sternhalmaMarbleOf0[8] = 120
+    sternhalmaMarbleOf0[9] = 103
+    sternhalmaMarbleOf0[30] = 0
+    sternhalmaMarbleOf0[31] = 1
+    sternhalmaMarbleOf0[32] = 2
+    sternhalmaMarbleOf0[33] = 3
+    sternhalmaMarbleOf0[34] = 4
+    sternhalmaMarbleOf0[35] = 5
+    sternhalmaMarbleOf0[36] = 6
+    sternhalmaMarbleOf0[37] = 7
+    sternhalmaMarbleOf0[38] = 8
+    sternhalmaMarbleOf0[39] = 9
+  }
+  when {
+    seat1: world.state.cell.set sternhalmaMark 0 0
+    seat1: world.state.cell.set sternhalmaFrom 0 103
+    seat1: world.state.cell.set sternhalmaTo 0 112
+    seat1: world.state.cell.set sternhalmaRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaResult[0] == 1
+    sternhalmaWinner[0] == 0
+    sternhalmaWins0[0] == 1
+  }
+}
+
+// A new game for four sides sets out the left and right points too, and after the near side's move the left side moves.
+test "four sides take the near, left, far and right points" {
+  given {
+    sternhalmaSidesOf[1] = 27
+  }
+  when {
+    seat1: world.state.cell.set sternhalmaAsk 1 1 add
+    ticks 2
+    seat1: world.state.cell.set sternhalmaMark 1 0
+    seat1: world.state.cell.set sternhalmaFrom 1 6
+    seat1: world.state.cell.set sternhalmaTo 1 15
+    seat1: world.state.cell.set sternhalmaRequest 1 1 add
+    ticks 2
+  }
+  expect {
+    sternhalmaBoard1[19] == 11
+    sternhalmaBoard1[55] == 20
+    sternhalmaResult[1] == 1
+    sternhalmaTurn[1] == 1
+    sternhalmaGames[1] == 1
+  }
+}
+
+// The computer at the far side, to move, weighs every marble and plays one forward through the mailbox.
+test "the computer moves a marble toward its target" {
+  given {
+    sternhalmaComputers[0] = 8
+    sternhalmaTurn[0] = 3
+  }
+  when {
+    ticks 80
+  }
+  expect {
+    sternhalmaMoves[0] == 1
+    sternhalmaResult[0] == 1
+    sternhalmaTurn[0] == 0
+    sternhalmaLastTo[0] < 111
+  }
+}
+
+// With the computer at both sides, a whole game is played to a win: a side fills its target point.
+test "the computer plays a game through to a win" {
+  given {
+    sternhalmaComputers[0] = 9
+  }
+  when {
+    ticks 12000
+  }
+  expect {
+    sternhalmaWinner[0] >= 0
+    sternhalmaWinner[0] < 6
+  }
+}
+
+// With the computer at both sides, the game runs on: each side keeps moving.
+test "the computer plays both sides" {
+  given {
+    sternhalmaComputers[0] = 9
+  }
+  when {
+    ticks 1200
+  }
+  expect {
+    sternhalmaMoves[0] >= 16
+    sternhalmaBoard0[0] == 0
+  }
+}

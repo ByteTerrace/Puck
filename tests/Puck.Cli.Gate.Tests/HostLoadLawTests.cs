@@ -9,35 +9,31 @@ namespace Puck.Cli.Gate.Tests;
 /// Every law feeds injected readings and command lines; none reads the machine.</summary>
 public sealed class HostLoadLawTests {
     private static readonly DateTimeOffset Start = new(day: 1, hour: 0, minute: 0, month: 1, offset: TimeSpan.Zero, second: 0, year: 2000);
-    private static readonly HostLoadThresholds Laptop = new(CapacityCpuPercent: 50, PressureDiskGb: 10, PressureRamGb: 2);
+    private static readonly HostLoadThresholds Laptop = new(CapacityCpuPercent: 50, PressureDiskGb: 10);
 
     private static HostSample Reading(int seconds, double cpu = 10, double ram = 8, double disk = 50, string? gpu = null, int reuse = 0) =>
         new(At: Start.AddSeconds(seconds: seconds), CpuPercent: cpu, FreeDiskGb: disk, FreeRamGb: ram, GpuHolder: gpu, ReuseNodes: reuse);
     private static string[] Kinds(IReadOnlyList<string> lines) => [.. lines.Select(selector: static line => (line.Split(separator: ' ')[0] + ((line.StartsWith(comparisonType: StringComparison.Ordinal, value: "GPU ")) ? $" {line.Split(separator: ' ')[1]}" : string.Empty)))];
 
-    // Installed memory and logical processors, then the expected CPU and pressure RAM thresholds.
-    [InlineData(16, 6, 50, 2)]
-    [InlineData(15.7, 6, 50, 2)]
-    [InlineData(32, 16, 60, 4)]
-    [InlineData(64, 32, 60, 8)]
-    [InlineData(8, 4, 50, 1)]
-    [InlineData(4, 2, 50, 0.5)]
-    [InlineData(24, 8, 60, 3)]
+    // Logical processors, then the expected CPU threshold.
+    [InlineData(6, 50)]
+    [InlineData(16, 60)]
+    [InlineData(32, 60)]
+    [InlineData(4, 50)]
+    [InlineData(2, 50)]
+    [InlineData(8, 60)]
     [Theory]
-    public void ThresholdsScaleWithTheInstalledMemoryAndTheLogicalProcessors(double installedRamGb, int logicalProcessors, double cpu, double pressureRam) {
-        var thresholds = HostLoadThresholds.For(installedRamGb: installedRamGb, logicalProcessors: logicalProcessors);
+    public void ThresholdsScaleWithTheLogicalProcessors(int logicalProcessors, double cpu) {
+        var thresholds = HostLoadThresholds.For(logicalProcessors: logicalProcessors);
 
-        Assert.Equal(actual: thresholds, expected: new HostLoadThresholds(CommitReservePercent: HostLoadThresholds.DefaultCommitReservePercent, CapacityCpuPercent: cpu, DeviceFullPercent: HostLoadThresholds.DefaultDeviceFullPercent, InstalledRamGb: Math.Ceiling(installedRamGb), PressureDiskGb: HostLoadThresholds.DiskPressureGb, PressureRamGb: pressureRam));
+        Assert.Equal(actual: thresholds, expected: new HostLoadThresholds(CapacityCpuPercent: cpu, DeviceFullPercent: HostLoadThresholds.DefaultDeviceFullPercent, PressureDiskGb: HostLoadThresholds.DiskPressureGb));
     }
     [Fact]
-    public void ThresholdsRefuseAMachineWithNoMemoryOrNoProcessors() {
-        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => HostLoadThresholds.For(installedRamGb: 0, logicalProcessors: 6));
-        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => HostLoadThresholds.For(installedRamGb: double.NaN, logicalProcessors: 6));
-        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => HostLoadThresholds.For(installedRamGb: 16, logicalProcessors: 0));
-    }
+    public void ThresholdsRefuseAMachineWithNoProcessors() =>
+        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => HostLoadThresholds.For(logicalProcessors: 0));
     [Fact]
     public void TheGpuStateIsReportedOnceAtTheStartAndOnEveryChangeAfter() {
-        var monitor = new HostLoadMonitor(cpuSamples: 6, thresholds: new HostLoadThresholds(CapacityCpuPercent: null, PressureDiskGb: null, PressureRamGb: null));
+        var monitor = new HostLoadMonitor(cpuSamples: 6, thresholds: new HostLoadThresholds(CapacityCpuPercent: null, PressureDiskGb: null));
 
         Assert.Equal(actual: Kinds(lines: monitor.Observe(sample: Reading(seconds: 0))), expected: ["GPU idle"]);
         Assert.Empty(collection: monitor.Observe(sample: Reading(seconds: 10)));
@@ -47,7 +43,7 @@ public sealed class HostLoadLawTests {
     }
     [Fact]
     public void WithoutThresholdsNoReadingIsJudged() {
-        var monitor = new HostLoadMonitor(cpuSamples: 1, thresholds: new HostLoadThresholds(CapacityCpuPercent: null, PressureDiskGb: null, PressureRamGb: null));
+        var monitor = new HostLoadMonitor(cpuSamples: 1, thresholds: new HostLoadThresholds(CapacityCpuPercent: null, PressureDiskGb: null));
 
         _ = monitor.Observe(sample: Reading(seconds: 0));
 
@@ -57,10 +53,9 @@ public sealed class HostLoadLawTests {
     public void PressureWinsOverCapacityAndPrintsOncePerChangeOfItsReasons() {
         var monitor = new HostLoadMonitor(cpuSamples: 1, thresholds: Laptop);
 
-        // Low CPU and plenty of memory would be CAPACITY, but the disk is under its pressure threshold.
+        // Low CPU and plenty of disk would be CAPACITY, but the disk is under its pressure threshold.
         Assert.Equal(actual: monitor.Observe(sample: Reading(disk: 9.5, seconds: 0)), expected: ["GPU idle cpu=10% freeRAM=8.0GB freeDisk=9.5GB reuseNodes=0", "PRESSURE freeDisk<10.0GB cpu=10% freeRAM=8.0GB freeDisk=9.5GB reuseNodes=0"]);
         Assert.Empty(collection: monitor.Observe(sample: Reading(disk: 9.4, seconds: 3600)));
-        Assert.Equal(actual: monitor.Observe(sample: Reading(disk: 9.5, ram: 1.5, seconds: 3610)), expected: ["PRESSURE freeRAM<2.0GB,freeDisk<10.0GB cpu=10% freeRAM=1.5GB freeDisk=9.5GB reuseNodes=0"]);
         Assert.Empty(collection: monitor.Observe(sample: Reading(disk: 9.5, ram: 1.5, seconds: 7200)));
     }
     [Fact]
@@ -76,14 +71,14 @@ public sealed class HostLoadLawTests {
     [Fact]
     public void EachAdmissionTransitionPrintsExactlyOneLine() {
         var monitor = new HostLoadMonitor(cpuSamples: 1, thresholds: Laptop);
-        (double Cpu, double Ram, string? Gpu)[] readings = [
-            (10, 8, null), (10, 8, null),
-            (90, 8, null), (90, 8, null),
-            (90, 1.5, null), (10, 1.5, null),
-            (10, 1.5, "Puck.Vulkan.Tests 77"), (10, 8, "Puck.Vulkan.Tests 77"),
-            (10, 8, null), (10, 8, null),
+        (double Cpu, double Disk, string? Gpu)[] readings = [
+            (10, 50, null), (10, 50, null),
+            (90, 50, null), (90, 50, null),
+            (90, 5, null), (10, 5, null),
+            (10, 5, "Puck.Vulkan.Tests 77"), (10, 50, "Puck.Vulkan.Tests 77"),
+            (10, 50, null), (10, 50, null),
         ];
-        var lines = readings.SelectMany(selector: (reading, index) => monitor.Observe(sample: Reading(cpu: reading.Cpu, gpu: reading.Gpu, ram: reading.Ram, seconds: (index * 10)))).ToArray();
+        var lines = readings.SelectMany(selector: (reading, index) => monitor.Observe(sample: Reading(cpu: reading.Cpu, gpu: reading.Gpu, disk: reading.Disk, seconds: (index * 10)))).ToArray();
 
         // Capacity, its end, pressure, the GPU taken and released, and capacity again: one line each, no repeat.
         Assert.Equal(expected: ["GPU idle", "CAPACITY", "LOADED", "PRESSURE", "GPU busy", "CAPACITY", "GPU idle"], actual: Kinds(lines: lines));
@@ -102,16 +97,15 @@ public sealed class HostLoadLawTests {
         Assert.Equal(actual: Kinds(lines: monitor.Observe(sample: Reading(cpu: 0, seconds: 30))), expected: ["CAPACITY"]);
     }
     [Fact]
-    public void CapacityNeedsItsCpuThresholdAndNeedsNoFreeMemoryBeyondThePressureFloor() {
+    public void CapacityNeedsItsCpuThresholdAndNeverJudgesFreeMemory() {
         var monitor = new HostLoadMonitor(cpuSamples: 1, thresholds: Laptop with { CapacityCpuPercent = null });
 
         Assert.Equal(actual: Kinds(lines: monitor.Observe(sample: Reading(seconds: 0))), expected: ["GPU idle"]);
 
         var full = new HostLoadMonitor(cpuSamples: 1, thresholds: Laptop);
 
-        // Free memory over the pressure floor and under what a large start needs is still CAPACITY: each start is judged
-        // by its own need (HostStartTracker), not by a fixed free-memory floor.
-        Assert.Equal(actual: Kinds(lines: full.Observe(sample: Reading(ram: 2.5, seconds: 0))), expected: ["GPU idle", "CAPACITY"]);
+        // No amount of free memory ends capacity: memory gates no start.
+        Assert.Equal(actual: Kinds(lines: full.Observe(sample: Reading(ram: 0.1, seconds: 0))), expected: ["GPU idle", "CAPACITY"]);
     }
     [InlineData("Puck.World.Tests", @"C:\Puck\tests\Puck.World.Tests\bin\Release\net11.0\Puck.World.Tests.exe --filter-not-trait Category=Gpu")]
     [InlineData("Puck.World.Tests", "Puck.World.Tests.exe --filter-trait Category=Gpu")]
@@ -161,8 +155,6 @@ public sealed class HostLoadLawTests {
     [InlineData("--capacity-cpu", "Infinity")]
     [InlineData("--capacity-cpu", "-1")]
     [InlineData("--capacity-cpu", "101")]
-    [InlineData("--commit-reserve", "-1")]
-    [InlineData("--pressure-ram", "NaN")]
     [InlineData("--pressure-disk", "-1")]
     [Theory]
     public void ThresholdsRefuseNonphysicalValuesBeforeReadingTheMachine(string option, string value) =>

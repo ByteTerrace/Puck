@@ -102,8 +102,8 @@ public sealed partial class WorldRigidAssets {
         SeatRemnants();
     }
     // Lays streamed scatter copies, then remnants and previews, at the copies' tail, after bodies and static copies, and
-    // moves CopiesRevision. The scatter goes first, since it keeps its copies' positions across a stream step
-    // (WorldScatterView.Copies): a remnant or preview that comes or goes moves no scatter copy.
+    // moves CopiesRevision. The composition seats each copy by identity (SdfCompositionFrameSource.SeatCopies), so the
+    // order here moves no copy's index in the frame: a step costs the copies that joined or left.
     private void SeatRemnants() => SeatTail();
     private void SeatTail() {
         var fixedCopies = (m_bodies.Count + m_staticCopies.Count);
@@ -149,20 +149,6 @@ public sealed partial class WorldRigidAssets {
         motion.Occupied = body;
         if (m_formsArmed && (body.Look.Transition?.Arrive is { } arrive)) {
             BeginPlay(arriving: true, body: body.BodyIndex, creation: body.Creation, effect: arrive, remnant: null);
-        }
-    }
-    // Leaves a remnant of each body the census no longer holds whose look plays a leave effect, from its copy as the last
-    // pack wrote it, and forgets the plays begun on those bodies. Called by Reconcile before it lays the copies out again.
-    private void LeaveRetired(Func<int, bool> stays) {
-        foreach (var (body, at) in m_bodyAt) {
-            if (stays(body) || (at >= m_bodies.Count) || (at >= m_copies.Count)) { continue; }
-
-            var stamp = m_bodies[at];
-
-            _ = m_formPlays.RemoveAll(match: play => (play.Body == body));
-            if (stamp.Look.Transition?.Leave is { } leave) {
-                LeaveRemnant(body: body, creation: stamp.Creation, held: m_copies[at], leave: leave);
-            }
         }
     }
 }

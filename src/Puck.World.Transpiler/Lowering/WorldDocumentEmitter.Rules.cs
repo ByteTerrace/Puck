@@ -1838,29 +1838,28 @@ public static partial class WorldDocumentEmitter {
     }
     // A single unkeyed state read supplies fromState. A keyed read stays an expression.
     private static void ApplyOperandRhs(JsonObject obj, OperandExpressionNode operand, DocumentScope scope, bool isVectorRow = false, string? targetRowSpace = null, SourceSpan span = default, JsonObject? ruleObj = null) {
-        var folded = FoldOperand(operand, scope);
-        var binder = new OperandBinder(scope);
-        var syntax = binder.BindFolded(folded);
-        if (ExpressionSpelling.Ungrouped(syntax) is ExpressionSpelling.SourceCall { Name: "vector" or "embed" }) {
-            if (!isVectorRow) {
-                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralMisplaced,
-                    message: "A vector or embed literal needs a vector row or a vector operation.", span: span);
+        var shared = isVectorRow ? null : BindSharedOperand(operand, scope);
+        if (shared is null) {
+            var folded = FoldOperand(operand, scope);
+            var binder = new OperandBinder(scope);
+            var syntax = binder.BindFolded(folded);
+            if (ExpressionSpelling.Ungrouped(syntax) is ExpressionSpelling.SourceCall { Name: "vector" or "embed" }) {
+                if (!isVectorRow) {
+                    scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralMisplaced,
+                        message: "A vector or embed literal needs a vector row or a vector operation.", span: span);
+                } else if (!ExpressionSpelling.TryCompileVector(syntax, out var vector, out var error)) {
+                    scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralInvalid, message: error, span: span);
+                } else if (vector is VectorOperand.Embed embed && TryResolveEmbeddedText(embed.Text, embed.Space ?? targetRowSpace, scope, span, out var b64)) {
+                    obj["vector"] = b64;
+                } else if (vector is VectorOperand.Literal literal && TryAdmitVectorLiteral(literal.Value, targetRowSpace, scope, span)) {
+                    obj["vector"] = literal.Value;
+                }
                 return;
             }
-            if (!ExpressionSpelling.TryCompileVector(syntax, out var vector, out var error)) {
-                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralInvalid, message: error, span: span);
-                return;
-            }
-            if (vector is VectorOperand.Embed embed && TryResolveEmbeddedText(embed.Text, embed.Space ?? targetRowSpace, scope, span, out var b64)) {
-                obj["vector"] = b64;
-            } else if (vector is VectorOperand.Literal literal && TryAdmitVectorLiteral(literal.Value, targetRowSpace, scope, span)) {
-                obj["vector"] = literal.Value;
-            }
-            return;
+            shared = binder.Compile(syntax, operand);
         }
 
-        var program = binder.Compile(syntax, operand);
-        switch (program.Instructions) {
+        switch (shared.Instructions) {
             case [{ Payload: InstructionPayload.Constant }] when isVectorRow:
                 scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralMisplaced,
                     message: "A vector row needs a vector literal, an embed literal or a vector state read.", span: span);
@@ -1872,7 +1871,7 @@ public static partial class WorldDocumentEmitter {
                 obj["fromState"] = StateChannelRefJsonConverter.ToNode(state.Name);
                 break;
             default:
-                obj["expression"] = ProgramNode(program);
+                obj["expression"] = ProgramNode(shared);
                 break;
         }
     }
@@ -1905,6 +1904,9 @@ public static partial class WorldDocumentEmitter {
     // Calls, sugar and classified block members bind the same operand tree. Quoted names and computed atoms
     // are terminal values, so binding never interprets their contents as further source syntax.
     internal static JsonNode? LowerOperandArgument(OperandExpressionNode operand, DocumentScope scope) {
+        if (BindSharedOperand(operand, scope, requireCall: true) is { } shared) {
+            return ProgramNode(shared);
+        }
         operand = FoldOperand(operand: operand, scope: scope);
         var binder = new OperandBinder(scope: scope);
 

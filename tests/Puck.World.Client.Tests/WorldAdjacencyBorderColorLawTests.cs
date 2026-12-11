@@ -120,7 +120,7 @@ public sealed class WorldAdjacencyBorderColorLawTests {
         );
         var builder = new SdfProgramBuilder();
 
-        var context = new SdfEmitContext(false, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(false, Vector3.Zero, Vector3.Zero);
 
         // The live build bakes the post's bound color into the border.
         if (emitter.OwnsMaterialScope) {
@@ -164,23 +164,23 @@ public sealed class WorldAdjacencyBorderColorLawTests {
         };
         var emitter = new WorldAdjacencySceneEmitter(client: Client(definition: home), source: new SeamSource(neighbour: neighbour, frame: Seam()));
 
-        // The first frame reads every active body, and selects the one inside the band.
+        // The first frame reads every active body, and selects the one inside the band, which takes a row of its own.
         emitter.PrepareFrame();
-        Assert.Equal(expected: 1, actual: emitter.DynamicSlotCount);
+        Assert.Equal(expected: 1, actual: emitter.Seats.Used);
         Assert.NotEqual(expected: 0, actual: neighbour.Reads.Sum());
 
         // A frame in which no body moved reads none, and keeps the selection.
         Array.Clear(array: neighbour.Reads);
         emitter.PrepareFrame();
         Assert.Equal(expected: 0, actual: neighbour.Reads.Sum());
-        Assert.Equal(expected: 1, actual: emitter.DynamicSlotCount);
+        Assert.Equal(expected: 1, actual: emitter.Seats.Used);
 
         // A body that moved into the band is read alone, and selected.
         neighbour.Move(index: 1, position: new Vector3(x: 1f, y: 0f, z: (SeamZ - 2f)));
         emitter.PrepareFrame();
         Assert.Equal(expected: 0, actual: neighbour.Reads[0]);
         Assert.NotEqual(expected: 0, actual: neighbour.Reads[1]);
-        Assert.Equal(expected: 2, actual: emitter.DynamicSlotCount);
+        Assert.Equal(expected: 2, actual: emitter.Seats.Used);
     }
 
     // A neighbour of always-active bodies whose journal names the bodies the law moves, counting each body's reads.

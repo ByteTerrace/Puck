@@ -23,7 +23,7 @@ public sealed class SolidCreationScaleLawTests {
         var pool = new WorldCreationInstances();
 
         pool.Reconcile(WorldPlacementFrameCompilation.Compile(placements: [row], worldSeed: 0), [row], [creation], [], []);
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         void Deliver(double size, ulong tick) => client.DeliverSnapshot(snapshot: new WorldSnapshot(tick, 0, 1680, ReadOnlyMemory<EntitySnapshot>.Empty,
             SolidScales: new WorldSolidScale[] { new(Placement: "growing", Scale: FixedQ4816.FromDouble(value: size)) }), stream: default);
@@ -33,7 +33,7 @@ public sealed class SolidCreationScaleLawTests {
             var moved = new SdfMovedTransforms();
 
             moved.Begin(everything: false, tableRows: transforms.Length);
-            pool.PackTransforms(transforms, client, moved, 0, new Vector3(x: 0, y: -1000, z: 0));
+            pool.PackTransforms(transforms, client, moved, new Vector3(x: 0, y: -1000, z: 0));
             return transforms[0].Scale;
         }
         Deliver(size: 0.25, tick: 1);

@@ -190,7 +190,7 @@ public sealed class ShapingRowLawTests {
                 Shaping: (risingFirst ? [rising, airborne] : [airborne, rising])
             ),
             ActionsRaw: new Dictionary<string, ActionSpec> {
-                ["jump"] = new ActionSpec(OnPress: new ActionTrigger(Effects: [new WorldEffect.SetVerticalVelocity(Velocity: 9m)])),
+                ["jump"] = new ActionSpec(OnPress: [new ActionTrigger(Effects: [new WorldEffect.SetVerticalVelocity(Velocity: 9m)])]),
             },
             ProducersRaw: new Dictionary<string, BodyProgramParameters> {
                 ["roam"] = Fixtures.TravelerRoamParameters,

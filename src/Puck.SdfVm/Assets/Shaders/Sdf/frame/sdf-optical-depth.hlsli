@@ -1,6 +1,6 @@
 // Shared signed optical-depth integration for camera and cascade rays. Quantize the two endpoints separately so
 // paired faces cancel their distance to the receiver exactly, independently of raster order. The camera's sums are 64
-// bits a channel (sdfOpticalDepthAccumulate); a cascade's are one wrapping 32-bit word a channel at scales of their own
+// bits a channel (sdfGlassOpticalDepthAdd, frame/sdf-glass.hlsli); a cascade's are one wrapping 32-bit word a channel at scales of their own
 // (sdfShadowOpticalAccumulate), exact whenever a texel's true optical depth fits a signed word at those scales
 // (SdfWorldPackage.ShadowOpticalDistanceScale).
 #ifndef SDF_OPTICAL_DEPTH_HLSLI
@@ -14,14 +14,6 @@ float sdfOpticalDepthOf(uint low, uint high) {
     return steps / (SDF_GLASS_ABSORPTION_SCALE * SDF_GLASS_DEPTH_DISTANCE_SCALE);
 }
 
-uint2 sdfGlassProduct(uint left, uint right) {
-    uint low = (left & 0xFFFFu) * (right & 0xFFFFu);
-    uint lowHigh = (left & 0xFFFFu) * (right >> 16u);
-    uint highLow = (left >> 16u) * (right & 0xFFFFu);
-    uint middle = (low >> 16u) + (lowHigh & 0xFFFFu) + (highLow & 0xFFFFu);
-    return uint2((low & 0xFFFFu) | (middle << 16u), (left >> 16u) * (right >> 16u) + (lowHigh >> 16u) + (highLow >> 16u) + (middle >> 16u));
-}
-
 // Round endpoints separately so a closed segment cancels its common receiver exactly.
 uint sdfOpticalDepthSpan(float t, float receiver, float distanceScale) {
     uint end = (uint)round(clamp(receiver, 0.0, SdfGlassDepthDistanceLimit) * distanceScale);
@@ -33,16 +25,6 @@ uint sdfOpticalDepthSpan(float t, float receiver, float distanceScale) {
 uint2 sdfOpticalDepthTerm(float t, float receiver, float density, float distanceScale, float absorptionScale) {
     uint coefficient = (uint)round(clamp(density, 0.0, SdfGlassAbsorptionLimit) * absorptionScale);
     return uint2(coefficient, sdfOpticalDepthSpan(t, receiver, distanceScale));
-}
-
-void sdfOpticalDepthAccumulate(RWStructuredBuffer<uint> sums, uint word, float t, float receiver, bool front, float density) {
-    uint2 term = sdfOpticalDepthTerm(t, receiver, density, SDF_GLASS_DEPTH_DISTANCE_SCALE, SDF_GLASS_ABSORPTION_SCALE);
-    uint2 value = sdfGlassProduct(term.x, term.y);
-    if (!front) { value = uint2(0u - value.x, ~value.y + (value.x == 0u ? 1u : 0u)); }
-    uint before;
-    uint ignored;
-    InterlockedAdd(sums[word], value.x, before);
-    InterlockedAdd(sums[word + 1u], value.y + (before > 0xFFFFFFFFu - value.x ? 1u : 0u), ignored);
 }
 
 // A cascade texel's optical depth from its one-word sum, read signed: a texel whose light starts inside glass sums

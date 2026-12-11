@@ -1,0 +1,144 @@
+// Go on a game station (../standard/games/go/station.puck), on a station of its own (game-stations.puck's
+// gameStationRoom, booted on Go): `puck test worlds/debug/go-station-tests.puck --reproduce`. The board's lines are
+// 6.8 cm apart round the board area's middle (0, 0), point p at x = 0.612 - 0.068 (p % 19), z = 0.068 (p / 19) - 0.612,
+// the glass at y = 0.95; the near chair plays Black and the far chair White, and the computer plays a side whose chair
+// stands empty.
+
+schema: "puck.world.definition.v1"
+documentId: "go-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["go"]))
+
+// With both chairs empty the computer plays both sides.
+test "the computer plays both empty chairs" {
+  when {
+    ticks 400
+  }
+  expect {
+    goTable[0] == 1
+    goMoves[0] >= 3
+    goStones1[0] >= 1
+    goStones2[0] >= 1
+  }
+}
+
+// Seated at the near chair, a pick on the middle point plays it for Black, and the computer answers as White; the stone
+// lies under the near chair's cursor.
+test "a seated player plays Black and the computer answers" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0 3 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 120
+  }
+  expect {
+    goBoard0[180] == 1
+    goMoves[0] == 2
+    goTurn[0] == 1
+    goCursorOf0.near == 180
+    goStoneCodeOf0[180] == 7
+    gameStationStatus[0] == "BLACK TO MOVE  -  CANCEL TO PASS"
+  }
+}
+
+// The cancel button passes for the seated side on its turn.
+test "the cancel button passes" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press cancel
+    ticks 3
+  }
+  expect {
+    goPasses[0] == 1
+    goTurn[0] == 2
+    gameStationStatus[0] == "BLACK PASSED  -  WHITE TO MOVE"
+  }
+}
+
+// Once a game is decided, a pick anywhere starts the next: the station boots playing a game it never asked for, so this is
+// the first game it counts.
+test "a pick on a decided game starts the next" {
+  given {
+    goBoard0[180] = 1
+    goStones1[0] = 1
+    goWinner[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press confirm
+    ticks 3
+  }
+  expect {
+    goWinner[0] == 0
+    goBoard0[180] == 0
+    goGames[0] == 1
+    goStoneCodeOf0[180] == 5
+  }
+}
+
+// Black's wall down column 9 and White's down column 10 split the board, the count already started by two passes: Black's
+// area is its ten columns, 190 points, White's its nine, 171; once counted, an empty point on Black's side reads as
+// Black's and one on White's side as White's.
+test "the count shades each side's area" {
+  given {
+    goBoard0[9] = 1
+    goBoard0[28] = 1
+    goBoard0[47] = 1
+    goBoard0[66] = 1
+    goBoard0[85] = 1
+    goBoard0[104] = 1
+    goBoard0[123] = 1
+    goBoard0[142] = 1
+    goBoard0[161] = 1
+    goBoard0[180] = 1
+    goBoard0[199] = 1
+    goBoard0[218] = 1
+    goBoard0[237] = 1
+    goBoard0[256] = 1
+    goBoard0[275] = 1
+    goBoard0[294] = 1
+    goBoard0[313] = 1
+    goBoard0[332] = 1
+    goBoard0[351] = 1
+    goBoard0[10] = 2
+    goBoard0[29] = 2
+    goBoard0[48] = 2
+    goBoard0[67] = 2
+    goBoard0[86] = 2
+    goBoard0[105] = 2
+    goBoard0[124] = 2
+    goBoard0[143] = 2
+    goBoard0[162] = 2
+    goBoard0[181] = 2
+    goBoard0[200] = 2
+    goBoard0[219] = 2
+    goBoard0[238] = 2
+    goBoard0[257] = 2
+    goBoard0[276] = 2
+    goBoard0[295] = 2
+    goBoard0[314] = 2
+    goBoard0[333] = 2
+    goBoard0[352] = 2
+    goPasses[0] = 2
+    goScoring[0] = 0
+  }
+  when {
+    ticks 30
+  }
+  expect {
+    goArea1[0] == 190
+    goArea2[0] == 171
+    goWinner[0] == 1
+    goStoneCodeOf0[0] == 9
+    goStoneCodeOf0[18] == 10
+    gameStationStatus[0] == "BLACK WINS  -  PICK FOR A NEW GAME"
+  }
+}

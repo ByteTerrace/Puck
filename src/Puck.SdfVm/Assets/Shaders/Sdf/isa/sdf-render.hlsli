@@ -178,9 +178,11 @@
 #define SDF_REFLECTION_COLOR_LEVELS         5u
 #define SDF_EDGE_REACH                      4u
 #define SDF_VIEWS_PROBE_RATE                4u
-#define SDF_VIEWS_PROBE_WORDS               73u
+#define SDF_VIEWS_PROBE_WORDS               75u
 #define SDF_VIEWS_PROBE_RECORD_WORDS        29u
 #define SDF_VIEWS_PROBE_POOL_WORDS          28u
+#define SDF_VIEWS_PROBE_MISS_WORDS          2u
+#define SDF_VIEWS_PROBE_GATHER_GROUPS       256u
 #define SDF_VIEWS_PROBE_SLOT_WORDS          28u
 #define SDF_VIEWS_PROBE_HISTORY_WORDS       17u
 #define SDF_VISIBILITY_RECORD_WORDS         8u
@@ -202,30 +204,33 @@
 #define SDF_VISIBILITY_FRAME_SLOT_BITS 25u
 
 // The mesh region's draw record (SdfMeshRecord) and the level shift a mesh draw's pushed index carries (SdfKernelInterfaces.MeshLevelShift).
-#define SDF_MESH_DRAW_WORDS             64u
+#define SDF_MESH_DRAW_WORDS             52u
 #define SDF_MESH_POSE_WORDS             12u
 #define SDF_MESH_SCALE_WORD             0u
 #define SDF_MESH_MATERIAL_WORD          12u
-#define SDF_MESH_INDEX_WORD             13u
-#define SDF_MESH_INDEX_COUNT_WORD       14u
-#define SDF_MESH_VERTEX_WORD            15u
-#define SDF_MESH_FLAGS_WORD             16u
-#define SDF_MESH_TRIANGLE_MATERIAL_WORD 17u
-#define SDF_MESH_FRAME_SLOT_WORD        18u
-#define SDF_MESH_SKIN_WORD              19u
+#define SDF_MESH_ENTRY_WORD             13u
+#define SDF_MESH_FLAGS_WORD             14u
+#define SDF_MESH_FRAME_SLOT_WORD        15u
 #define SDF_MESH_SKIN_VERTEX_WORDS      4u
-#define SDF_MESH_CARRY_ROTATION_WORD    20u
-#define SDF_MESH_CARRY_TRANSLATION_WORD 24u
-#define SDF_MESH_CARRY_SCALE_WORD       27u
-#define SDF_MESH_CLIP_PLANE_WORD        28u
-#define SDF_MESH_LEVEL_TABLE_WORD       32u
-#define SDF_MESH_SELECTION_WORD         34u
-#define SDF_MESH_ENCLOSED_FLAG          4u
-#define SDF_MESH_ABSENT_FLAG            8u
+#define SDF_MESH_CARRY_ROTATION_WORD    16u
+#define SDF_MESH_CARRY_TRANSLATION_WORD 20u
+#define SDF_MESH_CARRY_SCALE_WORD       23u
+#define SDF_MESH_CLIP_PLANE_WORD        24u
+#define SDF_MESH_SELECTION_FLAGS_WORD   35u
+#define SDF_MESH_GENERATION_WORD        36u
+#define SDF_MESH_SURFACE_TAG_PERIOD     511u
+#define SDF_MESH_BOUND_WORD             37u
+#define SDF_MESH_GROW_WORD              37u
+#define SDF_MESH_JOIN_LOW_WORD          38u
+#define SDF_MESH_JOIN_HIGH_WORD         41u
+#define SDF_MESH_UNBOXED_FLAG           1u
+#define SDF_MESH_GLASS_FLAG             2u
+#define SDF_MESH_WINDING_FLAG           4u
 #define SDF_MESH_DYNAMIC_FLAG           16u
 #define SDF_MESH_SLOT_BOX_FLAG          32u
 #define SDF_MESH_NO_SHADOW_FLAG         64u
 #define SDF_MESH_PREVIEW_FLAG           128u
+#define SDF_MESH_SKIN_BOUND_FLAG        65536u
 #define SDF_MESH_AUDIENCE_SHIFT         8u
 #define SDF_MESH_AUDIENCE_CONTROL_SHIFT 24u
 #define SDF_MESH_VERTEX_WORDS           3u
@@ -234,25 +239,42 @@
 #define SDF_MESH_VERTEX_CODE_SCALE      1048544.0
 #define SDF_MESH_VERTEX_NORMAL_SCALE    32767.0
 #define SDF_MESH_MEMBER_WORDS           8u
-#define SDF_MESH_NORMALS_FLAG           0x00000001u
-#define SDF_MESH_MATERIALS_FLAG         0x00000002u
-#define SDF_MESH_SKIN_FLAG              0x00000004u
 #define SDF_MESH_WORLD_MATERIAL_FLAG    0x00000008u
 #define SDF_MESH_CLIP_FLAG              0x00000010u
 #define SDF_MESH_OBJECT_KEY_SHIFT       8u
 #define SDF_MESH_GROUP_OBJECT_KEY_BIT   1048576u
-#define SDF_MESH_DISPLACEMENT_WORD      50u
-#define SDF_MESH_BEND_WORD              59u
+#define SDF_MESH_DISPLACEMENT_WORD      28u
+#define SDF_MESH_BEND_WORD              30u
 #define SDF_MESH_BEND_FLAG              0x00000020u
-#define SDF_MESH_THIN_WORD              62u
+#define SDF_MESH_THIN_WORD              33u
 #define SDF_MESH_THIN_FLAG              0x00000040u
-#define SDF_MESH_CLUSTER_HEADER_WORDS   2u
-#define SDF_MESH_CLUSTER_BOX_WORDS      6u
-#define SDF_MESH_CLUSTER_RUN_WORDS      2u
-#define SDF_MESH_MOST_CLUSTERS          16u
-#define SDF_MESH_MOST_CLUSTER_LEVELS    4u
-#define SDF_MESH_BAND_WORD              51u
-#define SDF_MESH_EDGE_KEY_WORD          58u
+#define SDF_MESH_EDGE_KEY_WORD          29u
+
+// A residency's look entries (SdfMeshRecord's Entry layout): what a look decides for one piece slot of its owner.
+#define SDF_MESH_ENTRY_WORDS                  24u
+#define SDF_MESH_ENTRY_INDEX_WORD             0u
+#define SDF_MESH_ENTRY_INDEX_COUNT_WORD       1u
+#define SDF_MESH_ENTRY_VERTEX_WORD            2u
+#define SDF_MESH_ENTRY_TRIANGLE_MATERIAL_WORD 3u
+#define SDF_MESH_ENTRY_SKIN_WORD              4u
+#define SDF_MESH_ENTRY_LEVEL_TABLE_WORD       5u
+#define SDF_MESH_ENTRY_FLAGS_WORD             7u
+#define SDF_MESH_ENTRY_MATERIAL_WORD          8u
+#define SDF_MESH_ENTRY_GENERATION_WORD        9u
+#define SDF_MESH_ENTRY_LOW_WORD               10u
+#define SDF_MESH_ENTRY_HIGH_WORD              13u
+#define SDF_MESH_ENTRY_BAND_WORD              16u
+#define SDF_MESH_NORMALS_FLAG                 0x00000001u
+#define SDF_MESH_MATERIALS_FLAG               0x00000002u
+#define SDF_MESH_SKIN_FLAG                    0x00000004u
+#define SDF_MESH_ENTRY_ENCLOSES_FLAG          8u
+#define SDF_MESH_ENTRY_SHOWS_FLAG             16u
+#define SDF_MESH_ENTRY_EMPTY_FLAG             32u
+#define SDF_MESH_CLUSTER_HEADER_WORDS         2u
+#define SDF_MESH_CLUSTER_BOX_WORDS            6u
+#define SDF_MESH_CLUSTER_RUN_WORDS            2u
+#define SDF_MESH_MOST_CLUSTERS                16u
+#define SDF_MESH_MOST_CLUSTER_LEVELS          4u
 
 // The posed vertices and their pose table (SdfMeshPosed).
 #define SDF_MESH_POSED_VERTEX_WORDS 4u
@@ -262,6 +284,7 @@
 #define SDF_MESH_POSED_BEND         0x80000000u
 #define SDF_MESH_POSE_BEND_JOB      0xFFFFFFFFu
 #define SDF_MESH_POSE_FLOW_WORDS    8u
+#define SDF_MESH_POSE_HEADER_WORDS  2u
 
 // The still words (SdfMeshStill).
 #define SDF_MESH_STILL_DRAWS   8u

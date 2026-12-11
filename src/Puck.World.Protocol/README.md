@@ -173,10 +173,14 @@ presentation view: the narrow reader, one cell by row ordinal, that the state
 mirror reads bindings through. `WorldStateMirror.cs` is
 that mirror, a flat slot table refreshed from each delivery's stamp, and
 `WorldDocumentStateView.cs` the view over a delivered definition and the field
-cells its snapshots carry, which a field row reads. A lattice `FieldCellDelta`
-names its region topology, its globally unique field row and its region-local
-field ordinal. The authority validates that ordinal; a presentation receiver
-resolves the named address, since disclosure can omit preceding fields. Each region
+cells its snapshots carry, which a field row reads. Lattice changes travel as
+runs keyed by field ordinal (`WorldFieldChanges`): a sparse list of cells or a
+dense plane per field, the ordinal naming a field of the stream's catalog
+(`WorldFieldCatalog`), which the stream sends once and again when it changes and
+which lists only fields the stream disclosed. A receiver resolves each address once
+a catalog, so a run costs an array index. The authority's own runs, handed whole to
+every view in one process that reads every field whole, are applied once
+(`WorldFieldImage`). Each region
 keeps its own cell count and lattice shape, so reshaping one preserves the
 delivered cells of every other region. Presentation projections carry only the
 `FieldRegions` rows admitted by their live reader policies, with their lattice
@@ -187,7 +191,7 @@ Checked snapshots supply the current cells. Hydration reconstructs
 the separate state topologies from those disclosed declarations. Shade reads follow
 the delivered float cells and their change journal directly. State and scatter
 reads can recover the original Q48.16 bits.
-`ApplyFieldCells` names the
+`ApplyCells` names the
 rows a snapshot moved, field rows and the document rows whose cells (with their
 trait clocks) ride the same channel, and `WorldStateMirror.Advance` re-reads
 them in the image's one refresh, so an image at the tick already held keeps each

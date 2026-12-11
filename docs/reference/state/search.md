@@ -265,9 +265,13 @@ pass. **Alpha-beta pruning** skips replies that can't change the choice, at
 every ply below the root. A position where no candidate is accepted scores
 `-SearchCapacity.TerminalScoreBound` for the side to move.
 
-A scored negamax job keeps a **transposition table**: a cache of values for
-positions reached along more than one path. The table has 8,192 entries per job.
-A restart discards it in constant time: every entry carries the generation of
+A scored negamax job that searches deeper than one ply keeps a **transposition
+table**: a cache of values for positions reached along more than one path. The
+table has 8,192 entries. A job keeps one only when its walk can store a value
+(`SearchCapacity.TranspositionEntriesOf`): a value is stored for a ply below the
+root that a deeper ply was searched beneath, so a one-ply job, a max-n job, and a
+job whose chance node sits at the root or the first ply never probe or store,
+and hold no table. A restart discards the table in constant time: every entry carries the generation of
 the walk that stored it, and a restart moves the job to the next generation, so
 no older entry reads as live. Generations wrap after
 `SearchCapacity.TranspositionGenerations`; each restart also clears its new
@@ -302,7 +306,7 @@ each seat's current score. Each ply maximizes the moving seat's own entry and
 never negates a reply, because one seat's gain isn't assumed to be another's
 loss. A max-n job searches the full window without pruning on another seat's
 bound and keeps no transposition table. `best.score` holds the root mover's own
-value. The Chinese checkers world in `worlds/parlor/` is a shipped example.
+value.
 
 ### Monte Carlo tree search
 
@@ -316,7 +320,7 @@ rarely it's been tried. Each of `iterations` rounds (a world job defaults to
 2. Grows the first node on the path that may still take a child. The node scans
    its own candidates from a start drawn when the node was made, judging them
    one at a time until one is accepted, and keeps that one as its newest child
-   in a pool of at most 8,192 nodes. A node holds at most one child more than
+   in the job's node pool. A node holds at most one child more than
    the integer square root of its visits (**progressive widening**), so a
    position with hundreds of candidates grows its children as it is visited.
 3. Plays out from the new child by drawing candidates from the job's own
@@ -327,7 +331,10 @@ rarely it's been tried. Each of `iterations` rounds (a world job defaults to
    path, flipping sign at each level.
 
 One iteration therefore judges a handful of candidates, never a whole board,
-and grows at most one node. Once the pool is full, no node grows: selection
+and grows at most one node. The pool holds one node more than the iterations the
+job runs, at most 8,192 (`SearchCapacity.TreeNodesOf`): the root and one node an
+iteration, so a job of up to 8,191 iterations never fills it. Once the pool is
+full, no node grows: selection
 still descends, and an iteration that stops at a node with no children plays
 out from where it stands. A node whose every candidate was scanned and refused
 is a terminal for the side to move.
@@ -340,8 +347,7 @@ the optimal move.
 ## Account for chance
 
 A **chance node** replaces one ply's move choice with a weighted average over
-possible random outcomes. In the backgammon world, two dice are the chance
-row:
+possible random outcomes. In a dice game, two dice are the chance row:
 
 ```puck
 chance {
@@ -452,9 +458,12 @@ In Puck.World, the document compiler derives these prices. A tick's search work
 is a lane of its own, apart from the rules' sheet and its time budget
 (`WorldRuleTimePricing`): each job's allowance is
 `SearchCapacity.MaxWorkUnitsPerStep` less that job's own worst-case audience
-checks and input-stamp fold (the dependency rows below). Nothing another rule or
-job declares enters it, so adding a rule or a job never refuses an unrelated
-search; the tick's total is the sheet, one step and every job's upkeep. Position-key prices likewise fold only that job's
+checks and input-stamp fold (the dependency rows below), its **upkeep**
+(`SearchWork.Upkeep`). Nothing another rule or job declares enters the
+allowance, so adding a rule or a job never changes what an unrelated search may
+spend; the tick's total is the sheet, one step and every job's upkeep, and the
+job set's upkeep together is what admission bounds (see
+[What a job set may hold and spend](#what-a-job-set-may-hold-and-spend)). Position-key prices likewise fold only that job's
 plan and judge dependency rows, so another table's unrelated state adds no key
 cost. Shared input rows are charged once per job that stamps them:
 `ArenaSearch.Step` advances one job a step, of those with work to do (enabled,
@@ -463,6 +472,81 @@ tick choosing which when several have it, so a job alone steps every tick and
 several take turns. Unspent allowance doesn't carry to the next step. One judge run is priced by the same work sheet
 the tick budget uses, over the job's scoped judge rules. `nodes` defaults to
 4,096 (`SearchCapacity.MaxNodesPerTick`) and may only lower that.
+
+### What a job set may hold and spend
+
+A search admits a set of jobs by what they cost, never by how many there are.
+Each job is priced from its plan alone, and the set is admitted only while two
+sums stay inside the search's budgets:
+
+| Budget | What it bounds | Ceiling |
+|---|---|---|
+| Resident bytes | Every job's `ArenaSearchPlan.ResidentBytes`, summed | `SearchCapacity.MaxResidentBytes`, a quarter of one arena's `ArenaCapacity.MaxBytes` |
+| Upkeep per tick | Every job's `SearchWork.Upkeep`, summed | `SearchCapacity.MaxUpkeepUnitsPerTick` |
+
+A job's resident price is what its plan sizes: its transposition table (8,192
+entries of 24 bytes when its walk can store a value, otherwise none), its tree
+pool (one node more than its iterations, at most 8,192, at 52 bytes a node), and
+its working state: per-token outputs and keys at the tokens row's declared
+capacity (`SearchPlan.TokenCapacity`), one record and seat vector a ply at the
+scores row's declared capacity (`SearchPlan.SeatCapacity`), its scope cursors and
+move-reach bitsets, and its reach and chance keys. The job allocates every array
+at the size the price reads, through the same plan members
+(`ArenaSearchPlan.TranspositionEntries`, `TreeNodes`, `ScopeCapacity`), and
+`ArenaSearch.Rebuild` refuses a plan over an arena whose tokens or scores row holds
+more cells than the plan declares, so a job never holds more than its price.
+Object headers and the per-row input stamp are left out; the stamp is bounded by
+the upkeep budget, since a job's upkeep folds every row it stamps.
+
+The search lane of one tick is therefore at most
+`SearchCapacity.MaxWorkUnitsPerStep` (the one job that steps, its own upkeep
+included) plus `SearchCapacity.MaxUpkeepUnitsPerTick` (every other job's upkeep),
+and its resident memory at most `SearchCapacity.MaxResidentBytes`, however many
+jobs a world declares. A host that prices no upkeep (`SearchWork.NodeBounded`)
+bounds its own per-tick work by the allowances it chooses.
+
+**The one door.** `ArenaSearch.Rebuild` is the only way a job set is installed,
+and it asks `ArenaSearch.TryAdmit` of the whole set before it allocates anything.
+A refused set leaves the installed one untouched and names the first job past a
+budget with its own price and the set's:
+
+```text
+search asks <bytes> bytes resident of the <ceiling> it may hold and <units>
+upkeep work units a tick of the <ceiling> it may spend, over <n> jobs; '<job>' is
+the first past them, asking <bytes> bytes (<entries> transposition entries,
+<nodes> tree nodes, <tokens> tokens over <cells> cells at depth <depth>) and
+<units> upkeep units
+```
+
+Puck.World asks the same question earlier: `WorldSearchCompilation.TryPlanAll`
+prices the plans it resolves and calls `ArenaSearch.TryAdmit` on them, so
+`puck compile --validate` refuses a world that does not fit before it runs, with
+the same text. `world.search` prints the set's price against both budgets and
+each job's own, and `host.memory` reads what the jobs hold as the managed owner
+`state.search`.
+
+**Determinism.** Admission reads the plans alone (declared capacities, shapes,
+depth, method, iterations and the compiler's upkeep price), never the arena's
+state or which jobs have run, so a document is admitted or refused the same way on
+every machine and at every install. Every job keeps its own tables: nothing one
+job stores is read by another, and the order jobs take turns stepping changes
+when an answer lands, never what it is. A job's answer is a function of the
+document and the input alone.
+
+Sizing a table to what the walk can use changes no answer. A job without a
+transposition table never probed or stored one, and a tree pool of one node more
+than the iterations never fills before the last iteration ends, exactly as the
+8,192-node pool would not. Only the state hash and the checkpoint change: they
+carry the smaller arrays.
+
+**Why not a shared table.** Leasing one transposition table among the jobs that
+are thinking would bound memory by the jobs thinking at once, but a walk spans
+many ticks and jobs take turns stepping, so a lease would have to be held from a
+job's restart to its landing, making one job wait on another's walk, and a table
+shared without a whole-walk lease would make a job's stored values depend on
+which other jobs ran. Sizing each job's tables from its plan keeps every job
+independent, and a world of one-ply opponents, the common case, holds no tables
+at all.
 
 ### Restarts and time
 
@@ -602,7 +686,7 @@ var plan = new SearchPlan(
     Turn: "turn", Verdict: "verdict", Off: -1L, Nodes: 64,
     Work: SearchWork.NodeBounded(judge: 1L), Depth: 1, Best: null,
     Shapes: [new SearchShapePlan(Kind: SearchShapeKind.Relocate, Displace: false, Directions: [], CompanionIndex: -1)],
-    Legal: "legal");
+    Legal: "legal") { TokenCapacity = 2, SeatCapacity = 0 };
 
 if (!ArenaSearchPlan.TryResolve(plan: plan, catalog: arena.Catalog, resolved: out var resolved, reason: out var reason)) {
     throw new InvalidOperationException(message: reason);
@@ -632,14 +716,18 @@ The steps are:
 
 1. `SearchPlan` refers to every row by its name. `SearchWork.NodeBounded` prices a
    candidate at one judge run and sets an allowance that never binds, so only
-   `Nodes` bounds a step.
+   `Nodes` bounds a step. `TokenCapacity` and `SeatCapacity` are the most cells
+   the tokens and scores rows can hold, which the job's resident price is taken
+   at.
 2. `ArenaSearchPlan.TryResolve` turns names into catalog ordinals and refuses a
    plan that names an undeclared row or a generated pool storage row. It also
    refuses `scores` beside a score, `scores` with the MonteCarlo method, and a jump or
    tandem shape on a job with no board. Its optional `drawSeed` argument is the
    master seed a MonteCarlo job's playout stream starts from.
-3. `ArenaSearch.Rebuild` checks rows, judge arena, score availability, the
-   `best` keys, admission, and the work minimum, then installs the job set.
+3. `ArenaSearch.Rebuild` checks the set's price against the search's budgets,
+   then each plan's rows and declared capacities, judge arena, score
+   availability, the `best` keys, admission, and the work minimum, then installs
+   the job set.
 4. `Step` advances every job. When a job finishes, `apply` receives its writes.
    Return `false` to refuse them. `Status` reports progress for a read-back.
 
@@ -661,9 +749,11 @@ whether it reads the clock, and `TryAdmit` decides admission.
 
 - A `legal` mask covers at most 64 cells. Use `counts` or `reach` on larger
   boards.
-- A world declares at most 16 jobs. A job has at most 16 shapes and a depth of
-  at most 64, a `promote` shape offers at most 16 codes, and a job judges at
-  most 4,096 candidates a step.
+- A world's jobs together hold at most `SearchCapacity.MaxResidentBytes` and
+  spend at most `SearchCapacity.MaxUpkeepUnitsPerTick` on upkeep a tick (see
+  [What a job set may hold and spend](#what-a-job-set-may-hold-and-spend)). A job
+  has at most 16 shapes and a depth of at most 64, a `promote` shape offers at
+  most 16 codes, and a job judges at most 4,096 candidates a step.
 - Per-seat `scores` can't be combined with the MonteCarlo method or a chance node,
   and max-n doesn't prune.
 - The MonteCarlo method can't be combined with jump chains (`maxHops` above 1). Its
@@ -692,10 +782,11 @@ For the numeric ceilings (`SearchCapacity`), see the table in
 | `SearchShapePlan`, `SearchShapeKind` | `Puck.State` | One compiled candidate shape. |
 | `SearchChancePlan` | `Puck.State` | A baked chance node, by row name. |
 | `SearchWork` | `Puck.State` | Unit prices and a step's allowance. |
-| `SearchCapacity` | `Puck.State` | Hard bounds on jobs, depth, nodes, tables, and outcomes. |
+| `SearchCapacity` | `Puck.State` | Hard bounds on a job's shapes, depth, nodes, tables, and outcomes, and a job set's resident and upkeep budgets. |
 | `SearchMethod` | `Puck.State` | Negamax or MonteCarlo. |
 | `ArenaSearchPlan`, `ArenaSearchChancePlan` | `Puck.State.Search` | The plan resolved to catalog ordinals. |
-| `ArenaSearch` | `Puck.State.Search` | Runs a set of jobs over one arena. |
+| `ArenaSearch` | `Puck.State.Search` | Runs a set of jobs over one arena; `TryAdmit` prices a set against the budgets. |
+| `ArenaSearchPrice` | `Puck.State.Search` | A job set's resident bytes and per-tick upkeep. |
 | `IArenaSearchJudge` | `Puck.State.Search` | What a job asks of its judge. |
 | `RuleArenaSearchJudge` | `Puck.State.Search` | A judge that evaluates compiled rules and a score expression. |
 | `ArenaSearchEffectHost` | `Puck.State.Search` | The candidate host; queues and drops irreversible arms. |

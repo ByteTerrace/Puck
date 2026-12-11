@@ -29,6 +29,8 @@ export interface OfficialFileRef {
 export interface LazyOfficialSet {
   names(): readonly string[];
   get(name: string): Promise<string>;
+  /** The entry's verified bytes, for a binary entry (a font). */
+  bytes(name: string): Promise<Uint8Array>;
 }
 
 export type OfficialSource = "network" | "offline-cache";
@@ -76,26 +78,26 @@ function buildLazySet<T extends ManifestFileEntry & { name: string }>(
   keyOf: (entry: T) => string = (entry) => entry.name,
 ): LazyOfficialSet {
   const byKey = new Map<string, T>(entries.map((entry) => [keyOf(entry), entry]));
-  const pending = new Map<string, Promise<string>>();
+  const pending = new Map<string, Promise<Uint8Array>>();
+  const bytes = (name: string): Promise<Uint8Array> => {
+    const entry = byKey.get(name);
+    if (!entry) {
+      throw new Error(`official manifest names no entry '${name}'.`);
+    }
+    let promise = pending.get(name);
+    if (!promise) {
+      promise = fetchVerifiedBytes(official, fetchImpl, byteStore, entry);
+      pending.set(name, promise);
+    }
+    return promise;
+  };
 
   return {
     names(): readonly string[] {
       return [...byKey.keys()];
     },
-    get(name: string): Promise<string> {
-      const entry = byKey.get(name);
-      if (!entry) {
-        throw new Error(`official manifest names no entry '${name}'.`);
-      }
-      let promise = pending.get(name);
-      if (!promise) {
-        promise = fetchVerifiedBytes(official, fetchImpl, byteStore, entry).then((bytes) =>
-          new TextDecoder().decode(bytes),
-        );
-        pending.set(name, promise);
-      }
-      return promise;
-    },
+    get: (name: string): Promise<string> => bytes(name).then((verified) => new TextDecoder().decode(verified)),
+    bytes,
   };
 }
 

@@ -86,8 +86,16 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     private readonly Dictionary<int, WorldPrototype>?[] m_emittedWorn;
     private readonly WorldLookCompositions m_compositions = new();
     private readonly int[] m_cases = new int[WorldLookAttachments.MaxChoices];
-    // The motion indices this frame gave a live slot range, reset to none at the next frame's start.
+    // The motion indices that hold a seat (m_liveSlots), and the ones this frame's preparation selected, marked in
+    // m_selectedMarks with the preparation's serial.
     private readonly List<int> m_liveSet = [];
+    private readonly List<int> m_selecting = [];
+    private readonly int[] m_selectedMarks;
+    private int m_selectionSerial;
+    // The seat space the bodies drawn across the seams and the neighbours' templates take their rows from.
+    private readonly SdfSlotSeats m_seats;
+    // The tag the bodies' seats carry (SdfSlotSeats.Take).
+    private const string BorderTag = "border";
     // EmitEntities' selection scratch; a build emits one band at a time.
     private readonly List<int> m_emitting = [];
     // WriteRevision's own scratch for the reachability poll's "still present this call" set, cleared and refilled
@@ -135,17 +143,22 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     /// server directly, matching every other client-side emitter in this composition).</param>
     /// <param name="source">The injected neighbour resolver — the same wire-shaped seam
     /// <c>WorldAdjacencyContactField</c> reads for collision.</param>
-    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public WorldAdjacencySceneEmitter(WorldClient client, IWorldAdjacencySource source) {
+    /// <param name="seats">The seat space the emitter takes its slots from (<see cref="Seats"/>): the one the other emitters
+    /// of its composition take theirs from, or <see langword="null"/> for a space of its own.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="client"/> or <paramref name="source"/> is
+    /// <see langword="null"/>.</exception>
+    public WorldAdjacencySceneEmitter(WorldClient client, IWorldAdjacencySource source, SdfSlotSeats? seats = null) {
         ArgumentNullException.ThrowIfNull(argument: client);
         ArgumentNullException.ThrowIfNull(argument: source);
 
         m_definition = () => client.Definition;
         m_source = source;
+        m_seats = (seats ?? new SdfSlotSeats());
         m_bandCount = WorldAdjacencyBands.ProjectionCapacity(definition: client.Definition);
         m_emittedScales = new float[m_bandCount * BodyStride];
         m_liveSlots = new int[m_emittedScales.Length];
         Array.Fill(array: m_liveSlots, value: -1);
+        m_selectedMarks = new int[m_emittedScales.Length];
         m_near = new List<int>[m_bandCount];
         m_nearCursors = new GpuRowCursor[m_bandCount];
         for (var band = 0; (band < m_bandCount); band++) {
@@ -178,32 +191,40 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         return (((emitted?.ComposedFrom is { Count: > 0 } inputs) && ReferenceEquals(objA: inputs[0], objB: basis)) ? emitted : basis);
     }
 
-    // Each body's first slot in this frame's layout, by band and body (-1 for a body the frame renders none of).
+    // Each selected body's row, by band and body (-1 for a body the frame renders none of): a seat it keeps for as long as
+    // its band selects it, so a body coming or going moves no other body's row.
     private readonly int[] m_liveSlots;
 
-    private int m_liveSlotCount;
-
     /// <inheritdoc/>
-    /// <remarks>Selects each band's bodies from the bodies its neighbour changed since the last frame, and lays out the
-    /// selected bodies' slots.</remarks>
+    /// <remarks>Selects each band's bodies from the bodies its neighbour changed since the last frame; a body no band
+    /// selects any longer gives its seat back, and one newly selected takes one.</remarks>
     public void PrepareFrame() {
-        foreach (var motion in m_liveSet) { m_liveSlots[motion] = -1; }
-        m_liveSet.Clear();
-        m_liveSlotCount = 0;
         using var read = m_source.Visuals();
         var visuals = read.Projections;
+        var serial = ++m_selectionSerial;
 
+        m_selecting.Clear();
         for (var band = 0; (band < Math.Min(visuals.Count, m_bandCount)); band++) {
             Select(band: band, projection: visuals[band]);
             for (var at = 0; (at < m_selectedCount[band]); at++) {
                 var motion = ((band * BodyStride) + m_selected[((band * MaxEntitiesPerBand) + at)]);
 
-                m_liveSlots[motion] = m_liveSlotCount;
-                m_liveSet.Add(item: motion);
-                m_liveSlotCount++;
+                m_selectedMarks[motion] = serial;
+                m_selecting.Add(item: motion);
             }
         }
         for (var band = Math.Min(visuals.Count, m_bandCount); (band < m_bandCount); band++) { m_selectedCount[band] = 0; }
+        foreach (var motion in m_liveSet) {
+            if (m_selectedMarks[motion] != serial) {
+                m_seats.Give(start: m_liveSlots[motion]);
+                m_liveSlots[motion] = -1;
+            }
+        }
+        m_liveSet.Clear();
+        foreach (var motion in m_selecting) {
+            if (m_liveSlots[motion] < 0) { m_liveSlots[motion] = m_seats.Take(count: 1, tag: BorderTag); }
+            m_liveSet.Add(item: motion);
+        }
         PrepareStaticProjections(visuals);
     }
     // Brings a band's near set up to its neighbour's latest image, reading only the bodies the neighbour's journal names
@@ -258,7 +279,9 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     }
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, CreationBound> Bounds = new();
 
-    public int DynamicSlotCount => m_liveSlotCount;
+    /// <inheritdoc/>
+    public SdfSlotSeats Seats => m_seats;
+    /// <inheritdoc/>
     public IReadOnlyList<SdfMeshInstance> MeshInstances {
         get { PublishStaticCopies(); return m_staticInstances; }
     }
@@ -351,7 +374,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     //     bounds the static half. A body outside the band is standing on terrain this border does not render, and at a
     //     derived corner the same neighbour is projected twice — the band test is what keeps one body from appearing
     //     at two places at once.
-    private void EmitEntities(SdfProgramBuilder builder, WorldAdjacencyProjection projection, int bandIndex, int slotBase) {
+    private void EmitEntities(SdfProgramBuilder builder, WorldAdjacencyProjection projection, int bandIndex) {
         var neighbour = projection.Neighbour;
         var appearanceBase = (bandIndex * BodyStride);
         var emitting = m_emitting;
@@ -387,7 +410,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             var document = creation.EngineDocument;
             var colors = ColorsOf(projection, neighbour.Definition);
             var palette = WorldPlacementStamper.RegisterPalette(builder, colors, document, null);
-            WorldPlacementStamper.EmitRootSurfaces(builder, document, slotBase + slot, null, false, null,
+            WorldPlacementStamper.EmitRootSurfaces(builder, document, slot, null, false, null,
                 shape => WorldPlacementStamper.MaterialForShape(builder, palette[Math.Clamp(shape.Material ?? 0, 0, palette.Length - 1)], shape, scale, rigid: true),
                 run => palette[Math.Clamp(run.Material ?? 0, 0, palette.Length - 1)]);
         }
@@ -508,7 +531,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
 
         EmitCurrent(
             builder: builder,
-            slotBase: context.SlotBase,
             includeEntities: true,
             meshDraws: meshDraws
         );
@@ -519,12 +541,11 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     /// <summary>Emits the currently reachable live adjacency geometry without the capacity-probe branch. Camera
     /// clearance uses this to evaluate the same static strip the renderer composes.</summary>
     /// <param name="builder">The program builder.</param>
-    /// <param name="slotBase">The emitter's first dynamic-transform slot.</param>
-    /// <param name="includeEntities">Whether each band's bodies are emitted too.</param>
+    /// <param name="includeEntities">Whether each band's bodies are emitted too, each on the row its seat holds.</param>
     /// <param name="meshDraws">Receives the mesh draws of the neighbours' static placements, mapped into this world, or
     /// <see langword="null"/> to collect none.</param>
     /// <param name="queryOnly">Admit only placements the static contact evaluator supports, for presentation queries.</param>
-    public void EmitCurrent(SdfProgramBuilder builder, int slotBase = 0, bool includeEntities = false, ICollection<SdfMeshDraw>? meshDraws = null, bool queryOnly = false) {
+    public void EmitCurrent(SdfProgramBuilder builder, bool includeEntities = false, ICollection<SdfMeshDraw>? meshDraws = null, bool queryOnly = false) {
         ArgumentNullException.ThrowIfNull(argument: builder);
 
         // One Visuals() read, indexed rather than foreach'd — the compile-time type is the IReadOnlyList seam, and
@@ -602,7 +623,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                     sharedAssets: prepared?.Assets
                 );
                 if (prepared is not null) {
-                    prepared.Assets.Emit(builder, colors, 0, null, prepared.Picks);
+                    prepared.Assets.Emit(builder, colors, null, prepared.Picks);
                     m_staticTemplateRanges.AddRange(collection: prepared.Assets.TemplateRanges);
                 }
             }
@@ -611,8 +632,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                 EmitEntities(
                     builder: builder,
                     projection: projection,
-                    bandIndex: bandIndex,
-                    slotBase: slotBase
+                    bandIndex: bandIndex
                 );
             }
         }
@@ -649,16 +669,16 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         return false;
     }
     /// <inheritdoc/>
-    /// <remarks>An entity repacks only while its mapped pose moves. The emitted set changes only with a rebuild, which
-    /// owes the whole table, so an unemitted entity's range stays parked.</remarks>
+    /// <remarks>An entity repacks only while its mapped pose moves, on the row its seat holds; a body whose seat was given
+    /// back reads parked. The neighbours' templates' rows are written beside them.</remarks>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
         using var read = ReadEmitted();
         var projections = read?.Projections ?? [];
 
+        foreach (var prepared in m_preparedStatic) { prepared.Assets.PackTemplateRows(moved: moved, transforms: slots); }
         for (var bandIndex = 0; bandIndex < Math.Min(projections.Count, m_bandCount); bandIndex++) {
             var projection = projections[bandIndex];
             var neighbour = projection.Neighbour;
-            var bandBase = context.SlotBase;
             var alpha = neighbour.InterpolationAlpha;
 
             var bound = Math.Min(
@@ -693,9 +713,8 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                     path: projection.Path
                 );
 
-                var offset = m_liveSlots[motionIndex];
-                if (offset < 0) { continue; }
-                var slot = bandBase + offset;
+                var slot = m_liveSlots[motionIndex];
+                if (slot < 0) { continue; }
                 var value = new DynamicTransform(Position: mapped.Position, Orientation: mapped.Orientation, Lanes: default) { Scale = m_emittedScales[motionIndex] };
                 if (SdfMovedTransforms.Write(slots, slot, in value)) { moved.Owe(slot, 1); }
             }

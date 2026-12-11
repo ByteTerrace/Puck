@@ -291,6 +291,9 @@ public static partial class CreationCanonicalizer {
         );
     }
     private static void ValidateBehavior(CreationDocument document, List<DocumentValidationError> errors) {
+        if (document.FinestDetail is { } finest && !(finest is >= CreationDocument.MinFinestDetail and <= CreationDocument.MaxFinestDetail)) {
+            errors.Add(new(Message: $"A creation's finest detail lies between {CreationDocument.MinFinestDetail} and {CreationDocument.MaxFinestDetail} metres.", Path: "finestDetail"));
+        }
         if (document.Behavior?.FlowBend is { } bend) {
             if (!float.IsFinite(bend.Height) || (bend.Height <= 0f) || !float.IsFinite(bend.Distance) || (bend.Distance < 0f)) {
                 errors.Add(new(Message: "Flow bend requires a positive finite height and a non-negative finite distance.", Path: "behavior.flowBend"));

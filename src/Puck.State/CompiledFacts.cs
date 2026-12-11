@@ -40,9 +40,15 @@ public enum CellReach : byte {
 /// <param name="IsSet">For a write, whether it replaces the cell rather than accumulating into it.</param>
 /// <param name="Reach">How the access reaches the row when no one key names its cell: which of the row's cells
 /// moving can change what the access answers.</param>
-/// <param name="Member">For a <see cref="CellReach.Member"/> access, the family index the row carries, which is the
-/// integer the binding's <c>$each</c> key spells; otherwise <c>-1</c>.</param>
+/// <param name="Member">The binding's own index (<c>$member</c> in a sweep over a row family, the integer <c>$each</c>
+/// spells in any other sweep) of the only bindings that make the access, or <c>-1</c> when any binding may: the family
+/// index of a member a binding's own key selects (<see cref="CellReach.Member"/>, <see cref="CellReach.MemberEach"/>), or
+/// of a swept member whose key set binds that member's bindings alone (<see cref="CellReach.Members"/>).</param>
 public readonly record struct CellAccess(int RowOrdinal, CellKey Key, bool IsSet = false, CellReach Reach = CellReach.Key, int Member = -1) {
+    /// <summary>Returns whether a binding whose own index is <paramref name="member"/> can make the access.</summary>
+    /// <param name="member">The binding's own index, or <c>-1</c> for a binding of any index.</param>
+    /// <returns><see langword="true"/> unless the access belongs to the bindings of another index alone.</returns>
+    public bool ReachedBy(int member) => ((Member < 0) || (member < 0) || (Member == member));
     /// <summary>Gets a value indicating whether the cell is the one under the key bound to <c>$each</c>.</summary>
     public bool Each => (Reach == CellReach.Each);
     /// <summary>Gets a value indicating whether the cell is one a cell under the <c>$each</c> key names.</summary>

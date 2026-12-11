@@ -53,6 +53,13 @@ public static partial class ArenaTransforms {
             moved: out moved,
             refusal: out refusal
         ),
+            ArenaTransform.BoardHops hops => TryBoardHops(
+            binding: in binding,
+            context: in context,
+            hops: hops,
+            moved: out moved,
+            refusal: out refusal
+        ),
             ArenaTransform.ClearEnclosed enclosed => TryClearEnclosed(
             binding: in binding,
             context: in context,

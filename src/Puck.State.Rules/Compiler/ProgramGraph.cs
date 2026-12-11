@@ -71,7 +71,9 @@ internal sealed class ProgramGraph {
         if (token.CarrierKind is null) { type &= 0xff; }
         if (result is { } kind) { type |= ((uint)kind + 1U) << 16; }
         var key = StructuralKey.Of((uint)token.Operation, type,
-            (uint)token.Consumes | (token.PreservesAbsence ? 0x80000000U : 0U), words, children);
+            (uint)token.Consumes | (token.PreservesAbsence ? 0x80000000U : 0U) |
+            (call is CompiledLet { Parameters: not null } ? 0x40000000U : 0U) |
+            (call is CompiledLet { ConsumesAbsence: true } ? 0x20000000U : 0U), words, children);
         return m_nodes.Intern(key, new NodeSource(token, inputs), static (id, source) => source.Make(id));
     }
 

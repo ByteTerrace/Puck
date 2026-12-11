@@ -41,10 +41,11 @@
 //   timeNow                                    Fixed, world seconds, advancing by itself
 //   timeFieldOn/X/Y/Z, timeFieldSlow           keyed by field (0 to fields - 1): whether it stands, its centre (parked
 //   timeFieldOwner, timeFieldUntil             under the world, `timeFieldPark`, while it stands nowhere), its slowdown,
-//   timeFieldMask, timeFieldBoundary           the body that cast it (-1 for none), the world second it ends at, the
+//   timeFieldMask, timeFieldBoundary           the body that cast it (-1 for none), the tick it ends at, the
 //                                              targets it covers (bit i for the i-th target), and its radius squared
 //                                              less its centre's squared length, which a body's test compares against
-//   timeFieldReady                             keyed by caster's body: the world second it may cast again
+//   timeFieldReady                             keyed by caster's body: the tick it may cast again
+//   localTimeRate, timeFieldBy<k> (per body)   a body's rate, and the slowdown field k puts on it (1 outside it)
 //   timeRate, timeBase, timeAnchor             keyed by target: its clock
 //   timeBit, timeResist, timeOwner             keyed by target: its bit, its resistance, the body that owns it
 
@@ -110,7 +111,12 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
     localTimeRate: "localTimeRate"
   }
   state {
-    body [{ name: "localTimeRate", kind: Counter, initial: 1 }]
+    // A body's rate, and the slowdown each field puts on it (1 while it stands outside that field), which its rate is the
+    // least of.
+    body: concat(
+      [{ name: "localTimeRate", kind: Counter, initial: 1 }],
+      map(slots, k => { name: $"timeFieldBy{k}", kind: Counter, initial: 1 })
+    )
     world {
       slot timeNow = 0.0 advance(perSecond: 1)
       for name in ["timeFieldOn", "timeFieldMask"] {
@@ -125,7 +131,7 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
           [k] = -1
         }
       }
-      for name in ["timeFieldX", "timeFieldZ", "timeFieldBoundary", "timeFieldSlow", "timeFieldUntil"] {
+      for name in ["timeFieldX", "timeFieldZ", "timeFieldBoundary", "timeFieldSlow"] {
         table $"{name}" capacity(fields) {
           for k in slots {
             [k] = 0.0
@@ -137,10 +143,16 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
           [k] = timeFieldPark
         }
       }
-      // A player's cell is written at its first cast.
-      table timeFieldReady capacity(players) {
+      // The tick each field ends at, which its lapse waits for as a deadline, so nothing is judged while it stands.
+      table timeFieldUntil capacity(fields) {
+        for k in slots {
+          [k] = 0
+        }
+      }
+      // The tick each caster may cast again at, keyed by its body, written at its first cast.
+      table timeFieldReady: Int capacity(players) {
         for b in [] {
-          [b] = 0.0
+          [b] = 0
         }
       }
       table timeRate capacity(targetCapacity) {
@@ -175,7 +187,10 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
 
   // A player's press casts its field where it stands, once its cooldown has passed: into the field it already has
   // standing, which moves, else into a field standing nowhere; with every field standing, the press casts nothing. The
-  // field covers every target its sphere (or the target's own reach) holds, and takes what those targets tune.
+  // field covers every target its sphere (or the target's own reach) holds, and takes what those targets tune. The
+  // cooldown is a tick deadline, so the rule is judged only when a press lands or a cooldown comes due, and a press held
+  // through the cooldown casts as it ends; which field it casts into is found as it fires, so one player's cast wakes no
+  // other player's binding.
   rule "time-field-cast" {
     local cx = bodyPosition(each, x)
     local cy = bodyPosition(each, y) + field.height
@@ -187,46 +202,55 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
       k => k,
       first(slots, k => (timeFieldOn[k] == 0), k => k, -1)
     )
-    when channel(each, timeField) >= 1 and timeNow >= timeFieldReady[$each] and into >= 0
+    when channel(each, timeField) >= 1 and $tick >= (timeFieldReady[$each] ?? 0)
     mode: Edge
     forEach: $players
-    timeFieldOn[into] = 1
-    timeFieldOwner[into] = self
-    timeFieldX[into] = cx
-    timeFieldY[into] = cy
-    timeFieldZ[into] = cz
-    // For a body at p and field centre c, |p-c|² <= r² iff |p|² - 2(p·c) <= r² - |c|².
-    // The right side stays fixed for the whole cast; every body evaluates its left side once per centre.
-    timeFieldBoundary[into] = field.radius * field.radius - (cx * cx + cy * cy + cz * cz)
-    timeFieldSlow[into] = field.slowdown
-    timeFieldUntil[into] = timeNow + field.duration
-    timeFieldReady[$each] = timeNow + field.cooldown
-    timeFieldMask[into] = 0
-    for (t, i) in reaching {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) {
-        timeFieldMask[into] += pow(2, i)
+    if into >= 0 {
+      timeFieldOn[into] = 1
+      timeFieldOwner[into] = self
+      timeFieldX[into] = cx
+      timeFieldY[into] = cy
+      timeFieldZ[into] = cz
+      // For a body at p and field centre c, |p-c|² <= r² iff |p|² - 2(p·c) <= r² - |c|².
+      // The right side stays fixed for the whole cast; every body evaluates its left side once per centre.
+      timeFieldBoundary[into] = field.radius * field.radius - (cx * cx + cy * cy + cz * cz)
+      timeFieldSlow[into] = field.slowdown
+      // The field's end and the caster's cooldown: the field's own, or the longest a covered target asks for.
+      schedule timeFieldUntil[into] in field.duration * 1s
+      for t in filter(reaching, t => (t.duration ?? 0) > field.duration) {
+        if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and all(
+            filter(reaching, u -> (u.duration ?? 0) > t.duration),
+            u -> not timeInside(u.at[0], u.at[1], u.at[2], u.reach, cx, cy, cz)
+          ) {
+          schedule timeFieldUntil[into] in t.duration * 1s
+        }
       }
-    }
-    for t in filter(reaching, t => not isAbsent(t.slowdown)) {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and t.slowdown < timeFieldSlow[into] {
-        timeFieldSlow[into] = t.slowdown
+      schedule timeFieldReady[$each] in field.cooldown * 1s
+      for t in filter(reaching, t => (t.cooldown ?? 0) > field.cooldown) {
+        if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and all(
+            filter(reaching, u -> (u.cooldown ?? 0) > t.cooldown),
+            u -> not timeInside(u.at[0], u.at[1], u.at[2], u.reach, cx, cy, cz)
+          ) {
+          schedule timeFieldReady[$each] in t.cooldown * 1s
+        }
       }
-    }
-    for t in filter(reaching, t => not isAbsent(t.duration)) {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (timeNow + t.duration) > timeFieldUntil[into] {
-        timeFieldUntil[into] = timeNow + t.duration
+      timeFieldMask[into] = 0
+      for (t, i) in reaching {
+        if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) {
+          timeFieldMask[into] += pow(2, i)
+        }
       }
-    }
-    for t in filter(reaching, t => not isAbsent(t.cooldown)) {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (timeNow + t.cooldown) > timeFieldReady[$each] {
-        timeFieldReady[$each] = timeNow + t.cooldown
+      for t in filter(reaching, t => not isAbsent(t.slowdown)) {
+        if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and t.slowdown < timeFieldSlow[into] {
+          timeFieldSlow[into] = t.slowdown
+        }
       }
     }
   }
 
   // A field lapses at its end: it covers nothing more, its centre parks, and it is free for any player's next cast.
   rule "time-field-lapse" {
-    when timeFieldOn[$each] == 1 and timeNow >= timeFieldUntil[$each]
+    when timeFieldOn[$each] == 1 and $tick >= timeFieldUntil[$each]
     mode: Level
     forEach: timeFieldOn
     timeFieldOn[$each] = 0
@@ -235,27 +259,31 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
     timeFieldY[$each] = timeFieldPark
   }
 
-  rule "time-field-body-rate" {
-    local px = bodyPosition(each, x)
-    local py = bodyPosition(each, y)
-    local pz = bodyPosition(each, z)
-    local squared = px * px + py * py + pz * pz
-    local self = bodyIndex(each)
-    for k in slots {
-      local $"fieldRate{k}" = (
+  // Each field's hold on each body: the slowdown field k puts on a body (its own, inside it unless the body cast it; 1
+  // outside), kept per body and field, and the body's rate, the least of its fields' slowdowns, written again when one
+  // of them changes. A cast or a lapse of field k reopens field k's rule alone, and a body that moves its own bindings.
+  for k in slots {
+    rule $"time-field-cover-{k}" {
+      local px = bodyPosition(each, x)
+      local py = bodyPosition(each, y)
+      local pz = bodyPosition(each, z)
+      local want = (
         (
           timeFieldOn[k] == 1 and
-          self != timeFieldOwner[k] and
-          squared - 2 * (px * timeFieldX[k] + py * timeFieldY[k] + pz * timeFieldZ[k]) <= timeFieldBoundary[k]
+          bodyIndex(each) != timeFieldOwner[k] and
+          (
+            (px * px + py * py + pz * pz) - 2 * (px * timeFieldX[k] + py * timeFieldY[k] + pz * timeFieldZ[k])
+          ) <= timeFieldBoundary[k]
         ) ? timeFieldSlow[k] :
         1
       )
+      local rate = minimum(want, minimum(filter(slots, j => j != k), j => bodyState(each, $"timeFieldBy{j}")))
+      when bodyState(each, $"timeFieldBy{k}") != want
+      mode: Level
+      forEach: $bodies
+      setBodyState(key: $each, state: $"timeFieldBy{k}", expression: want)
+      setBodyState(key: $each, state: "localTimeRate", expression: rate)
     }
-    local rate = minimum(slots, k => $"fieldRate{k}")
-    when bodyState(each, localTimeRate) != rate
-    mode: Level
-    forEach: $bodies
-    setBodyState(key: $each, state: "localTimeRate", expression: rate)
   }
 
   // Each target's rate follows the fields that cover it; a change keeps its local time continuous by rebasing its clock

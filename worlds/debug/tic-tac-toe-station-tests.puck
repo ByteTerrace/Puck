@@ -10,7 +10,7 @@ documentId: "tic-tac-toe-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 5)
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["tic-tac-toe"]))
 
 // With both chairs empty the computer plays both marks, and the game runs to its end.
 test "the computer plays both empty chairs to the end" {

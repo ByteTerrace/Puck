@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Puck.SignedDistance;
 using Puck.State.Rules;
 using Puck.World.Authoring;
+using Puck.World.Transpiler.Decompiler;
 
 namespace Puck.World.Transpiler.Tests;
 
@@ -79,11 +80,48 @@ public class SpellingEquivalenceCorpusTests {
         return ([.. rules.Select(selector: CompiledRuleText.Of)], [.. rules.Select(selector: rule => rule.CostBreakdown(context: context))]);
     }
 
+    private static (ulong State, BindingsResult[] Bindings, RuleOutcome[] Outcomes, RuleCost[] Prices) EvaluateRules(string path, bool shared) {
+        var compilation = WorldCompileSession.Shared.CompileFile(cancellationToken: TestContext.Current.CancellationToken, path: path);
+        Assert.False(compilation.Diagnostics.HasErrors, compilation.Diagnostics.FormatReport());
+        var json = compilation.Json!;
+        var definition = JsonSerializer.Deserialize<WorldDefinition>(json.ToJsonString(), WorldJsonContext.Default.Options)!;
+        if (shared) {
+            Assert.Contains("\"op\":\"Call\"", json.ToJsonString());
+            var source = WorldDecompiler.Decompile(json);
+            Assert.Contains("evaluate(", source);
+            var projected = WorldCompileSession.Shared.Compile(PuckFormat.Format(source), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(projected.Diagnostics.HasErrors, projected.Diagnostics.FormatReport());
+            Assert.Equal(json.ToJsonString(), projected.Json!.ToJsonString());
+        }
+        var context = WorldFactsCompiler.Context(definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(context: context, definition: definition);
+        var arena = new StateArena(context.Catalog, definition.StateRaw, ArenaTime.Origin);
+        var evaluator = new RuleEvaluator(new ArenaEffectHost(arena));
+        var latch = new RuleLatch();
+        var bindings = new List<BindingsResult>();
+        var outcomes = new List<RuleOutcome>();
+        foreach (var rule in rules) {
+            bindings.Add(evaluator.EvaluateBindings(rule));
+            outcomes.Add(evaluator.EvaluateRule(rule, latch, 1, out _));
+        }
+        return (arena.ComputeHash(), [.. bindings], [.. outcomes], [.. rules.Select(rule => rule.CostBreakdown(context))]);
+    }
+
     [MemberData(memberName: nameof(Pairs))]
     [Theory]
     public void BothSpellingsCompileToOneDocument(string pair) {
         var directory = Path.Combine(path1: CorpusDirectory(), path2: pair);
 
+        if (pair.StartsWith("runtime-function-", StringComparison.Ordinal)) {
+            var call = EvaluateRules(Path.Combine(directory, "a.puck"), shared: true);
+            var inline = EvaluateRules(Path.Combine(directory, "b.puck"), shared: false);
+            Assert.Equal(inline.State, call.State);
+            Assert.Equal(inline.Bindings, call.Bindings);
+            Assert.Equal(inline.Outcomes, call.Outcomes);
+            Assert.Equal(inline.Prices, call.Prices);
+            Assert.Equal([BindingsResult.Bound, BindingsResult.Bound, BindingsResult.Absent, BindingsResult.Faulted], call.Bindings);
+            return;
+        }
         if (pair.StartsWith(comparisonType: StringComparison.Ordinal, value: "rule-")) {
             var left = CompileRules(path: Path.Combine(path1: directory, path2: "a.puck"));
             var right = CompileRules(path: Path.Combine(path1: directory, path2: "b.puck"));

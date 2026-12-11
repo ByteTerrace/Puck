@@ -1994,6 +1994,14 @@
               "title": "CreationColorDocument"
             },
             "default": null
+          },
+          "finestDetail": {
+            "description": "The finest spacing, in metres at the creation\u0027s drawn size, its bake contours a small feature at (null = DefaultFinestDetail): a rounding, a thin plate or a small round shape asks for a spacing its size implies, and bakes no finer than this. A palm-sized creation seen at palm scale authors a finer one so its rivets and stalks contour round; a view too far to resolve the spacing never bakes it. Between MinFinestDetail and MaxFinestDetail.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
           }
         },
         "additionalProperties": false,

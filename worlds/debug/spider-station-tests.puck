@@ -1,0 +1,330 @@
+// Spider on a game station of its own (game-stations.puck's gameStationRoom, the standard's Spider station over its game,
+// ../standard/games/cards/spider-station.puck): `puck test worlds/debug/spider-station-tests.puck --reproduce`. The station
+// shows Spider (row 1, the room composing chess and Spider) from the test's start and deals by itself, from its own seeded stream; seat 1 boots at the
+// near chair, sits down with the context button and plays with the pointer straight down onto the glass at y = 3.
+// Piles are 0 the stock, 1 to 10 the columns' face-up parts (each column's face-down part its own pile) and 11 the
+// foundation; the station is table 0, so its cells are `spider<Field>[0]` and its piles the families' members
+// `spider<Pile>Of0`, and its seat plays through the inbox `spiderAct1Of0`. The glass reads each card's slot, twice the
+// layout's slot and one more for a card lying face down (`spiderStationSlotOf0`), and each slot's card
+// (`spiderStationCardAtOf0`): the stock's five layers are slots 0 to 4, and each column's 36 slots follow from 5, column z
+// from 5 + 36 (z - 1), so column 1's five face-down cards lie at slots 5 to 9 and its face-up card at slot 10, column 5's
+// four at 149 to 152 and its face-up card at 153. The columns stand 0.165 apart from x = 0.7425 (column 1) to x = -0.7425
+// (column 10), the top row's line at z = 0.704 (the stock over column 1, the eight runs' places over columns 3 to 10) and the
+// tableau's first card at z = 0.4455, a column fanning 0.044 a card toward the player.
+// What any one card's place is depends on the seeded deal, so these claims read only what every deal shares.
+
+schema: "puck.world.definition.v1"
+documentId: "spider-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], games: gameStationGames(["chess", "spider"]))
+
+// The deal: a pile a tick gathers, the stock shuffles, then the 54 cards of the tableau are dealt; the stock keeps 50.
+test "the seeded deal fills the tableau and leaves 50 in the stock" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 400
+  }
+  expect {
+    spiderHandNo[0] == 1
+    spiderStage[0] == 3
+    count(spiderStockOf0) == 50
+    count(spiderPile1Of0) == 1
+    count(spiderDown1Of0) == 5
+    count(spiderPile5Of0) == 1
+    count(spiderDown5Of0) == 4
+    count(spiderPile10Of0) == 1
+    count(spiderFoundationOf0) == 0
+    // The glass read the piles: column 1's face-up card lies at slot 10 over its five face-down ones (5 to 9), a face-down
+    // card's key one more than twice its slot, and column 5's face-up card at slot 153.
+    spiderStationSlotOf0[spiderStationCardAtOf0[10]] == 20
+    spiderStationSlotOf0[spiderStationCardAtOf0[5]] == 11
+    spiderStationSlotOf0[spiderStationCardAtOf0[9]] == 19
+    spiderStationSlotOf0[spiderStationCardAtOf0[153]] == 306
+    spiderStationSlotOf0[spiderStationCardAtOf0[152]] == 305
+  }
+}
+
+// The station's board is a holodeck: showing Spider stands its 104 card bodies, a second deck's, and the station's shared 52
+// stay released; showing chess again releases the cards and stands the pieces where the game left them.
+test "the deal materializes the second deck's cards, and a switch back to chess releases them" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 400
+    seat1: world.state.cell.set gameStationGame 0 0
+    ticks 60
+  }
+  expect {
+    spiderHandNo[0] == 1
+    spiderBodyShown["0"] == 0
+    holodeckShown["0"] == 0
+    chessShown[0] == 1
+    chessHold0 == 0
+  }
+}
+
+// While Spider is shown every one of its 104 cards stands and lies in the slot the glass read it at, and no chess piece
+// stands.
+test "while Spider is shown every card stands in its slot and no piece does" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 400
+  }
+  expect {
+    spiderBodyShown["0"] == 1
+    holodeckShown["0"] == 0
+    chessShown[0] == 0
+    chessHold0 == 1
+    spiderBodyAt["station0-spider0"] >= 0
+    spiderBodyAt["station0-spider103"] >= 0
+    spiderMarkerShown["0"] == 1
+  }
+}
+
+// Seat 1 sits at the near chair with the context button and plays with the pointer straight down onto the glass.
+
+// The cursor starts on the first column, the keys step across to the next, and the markers stand with the game.
+test "a seated player's cursor starts on the first column and the keys step across" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 10
+    seat1: body.press strafe 1 0.1 0
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    spiderStationSeatCol[0] == 1
+    spiderStationSeatZone[0] == 2
+    spiderMarkerShown["0"] == 1
+    gameStationStatus[0] == "SPIDER"
+  }
+}
+
+// The pick over the stock lays a row of the stock on the ten columns.
+test "a pick on the stock draws a row" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.7425 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    spiderStationSeatZone[0] == 0
+    spiderAct1Of0.result == 1
+    count(spiderStockOf0) == 40
+    count(spiderPile1Of0) == 2
+    count(spiderPile10Of0) == 2
+    spiderMoves[0] == 1
+  }
+}
+
+// The glass follows the draw: the new cards read their slots, the stock's layers fall to four, and the score line reads the
+// score the move left.
+test "the glass follows a draw" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.7425 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 60
+  }
+  expect {
+    spiderScore1[0] == 499
+    spiderLitOf0.near == 1
+    spiderStationSlotOf0[spiderStationCardAtOf0[11]] == 22
+    spiderStationSlotOf0[spiderStationCardAtOf0[10]] == 20
+  }
+}
+
+// The pick over a column's face-up card lifts it, and a second pick on the same column puts it back. Column 1's face-up
+// card is its sixth, fanned five steps of 0.044 down from the first card's centre at z = 0.4455 (the pick lands on the card
+// whose step the point falls in), so z = 0.32 is over it; a point over the face-down cards lifts nothing.
+test "a pick lifts a column's card" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.7425 3 0.32
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    spiderStationSeatZone[0] == 1
+    spiderStationSeatHeldZone[0] == 1
+    spiderStationSeatHeldCard[0] == spiderStationSeatCard[0]
+    spiderStationSeatCard[0] >= 0
+  }
+}
+
+test "a second pick on the lifted column puts the card back" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.7425 3 0.32
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    spiderStationSeatHeldZone[0] == -1
+    spiderAct1Of0.taken == 0
+  }
+}
+
+// A pick on another column asks the game to play the lifted card there: the game answers either way (the deal's cards
+// decide whether it plays), the run is put down and the request is spent.
+test "a pick on another column asks the game to play the lifted card" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.7425 3 0.32
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: source.pointer.origin 0.5775 3 0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    spiderStationSeatHeldZone[0] == -1
+    spiderAct1Of0.taken == 1
+    spiderAct1Of0.card == -1
+  }
+}
+
+// A pick on the runs' places lifts nothing: the foundation gives up no card.
+test "a pick on a foundation place lifts nothing" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.2475 3 0.704
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    spiderStationSeatZone[0] == 11
+    spiderStationSeatHeldZone[0] == -1
+    spiderAct1Of0.taken == 0
+  }
+}
+
+// Standing up puts a lifted card back.
+test "standing up puts the lifted card back" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.7425 3 0.32
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press interact
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 0
+    spiderStationSeatHeldZone[0] == -1
+  }
+}
+
+// The menu's NEW GAME (at the near player's right) deals again.
+test "new game deals a fresh game" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: world.state.cell.set spiderAct1Of0 draw 1
+    ticks 5
+    seat1: source.pointer.origin -0.67 3 -0.91
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 200
+  }
+  expect {
+    spiderMatchAnswered[0] == 1
+    spiderHandNo[0] == 1
+    spiderMoves[0] == 0
+    count(spiderStockOf0) == 50
+  }
+}
+
+// Back to choosing (GAMES at the near player's left), the cards are released and the game's cells are kept.
+test "going back to the games puts the cards away" {
+  given {
+    gameStationGame[0] = 1
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 30
+    seat1: source.pointer.origin 0.67 3 -0.91
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 60
+  }
+  expect {
+    spiderTable[0] == 0
+    spiderBodyShown["0"] == 0
+    spiderMarkerShown["0"] == 0
+    count(spiderStockOf0) == 50
+  }
+}

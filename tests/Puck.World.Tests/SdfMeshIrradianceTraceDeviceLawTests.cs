@@ -128,7 +128,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         var placements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
         var layout = SdfMeshRegion.Plan(draws, placements);
         var meshes = new uint[Math.Max(1, layout.Words)];
-        SdfMeshRegion.Write(draws, placements, layout, Enumerable.Repeat(1u, draws.Length).ToArray(), meshes);
+        SdfMeshRegion.Write(draws, placements, layout, Enumerable.Repeat(1u, draws.Length).ToArray(), meshes, new uint[(draws.Length * SdfMeshRecord.EntryWords)]);
         var hierarchy = scene.ExportGpu(placements);
         if (!skipNode) { CompareLightBits(gpu, extension, scene, hierarchy, meshes, origins); }
         if (skipNode) { hierarchy[0] = hierarchy[hierarchy[0] + 6] >> SdfMeshProbeTrace.NodeCountBits; }

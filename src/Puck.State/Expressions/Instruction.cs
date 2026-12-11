@@ -2,6 +2,11 @@ using Puck.Abstractions.Documents;
 
 namespace Puck.State;
 
+/// <summary>A parameter slot and the subprogram that initializes it in the caller's scope.</summary>
+/// <param name="Index">The lexical slot.</param>
+/// <param name="Initializer">The initializer subprogram.</param>
+public readonly record struct CallBinding(int Index, int Initializer);
+
 /// <summary>One instruction of an <see cref="ExpressionProgram"/>: an <see cref="ExpressionOp"/> and, for the
 /// operations that address something the stack cannot carry, the payload that operation needs.</summary>
 /// <remarks>An operation's arity, kind signature, cost, and spelling come from
@@ -49,12 +54,14 @@ public sealed record Instruction(ExpressionOp Operation, InstructionPayload? Pay
     /// <param name="family">The family or keyed row whose members are folded.</param>
     /// <param name="binder">The name the subprogram reads the current member by.</param>
     /// <param name="subprogram">The subprogram's index in <see cref="ExpressionProgram.Subprograms"/>.</param>
+    /// <param name="perTick">The most members a paced arg fold weighs a tick, or zero for a fold weighed at once.</param>
     /// <returns>The instruction.</returns>
-    public static Instruction Fold(ExpressionOp operation, string family, string binder, int subprogram) => new(
+    public static Instruction Fold(ExpressionOp operation, string family, string binder, int subprogram, int perTick = 0) => new(
         Operation: operation,
         Payload: new InstructionPayload.Fold(
             Binder: binder,
             Family: family,
+            PerTick: perTick,
             Subprogram: subprogram
         )
     );
@@ -157,7 +164,16 @@ public abstract record InstructionPayload {
     ) : InstructionPayload;
     /// <summary>A call site into the program's shared subprogram table.</summary>
     /// <param name="Subprogram">The subprogram's index in <see cref="ExpressionProgram.Subprograms"/>.</param>
-    public sealed record Call(int Subprogram) : InstructionPayload;
+    /// <param name="Bindings">The lexical slot and initializer subprogram of each argument, or null for stack operands.</param>
+    public sealed record Call(int Subprogram, IReadOnlyList<CallBinding>? Bindings = null) : InstructionPayload {
+        /// <inheritdoc/>
+        public bool Equals(Call? other) => other is not null && Subprogram == other.Subprogram &&
+            (Bindings is null ? other.Bindings is null : other.Bindings is not null && Bindings.SequenceEqual(other.Bindings));
+
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(Subprogram, Bindings is null ? 0 : Puck.Maths.SequenceHash.Of(Bindings));
+    }
+
     /// <summary>An exact authored decimal, converted to the destination row's numeric kind at compile time.</summary>
     /// <param name="Value">The exact decimal literal.</param>
     public sealed record Constant(decimal Value) : InstructionPayload {
@@ -172,10 +188,13 @@ public abstract record InstructionPayload {
     /// <param name="Binder">The name the subprogram reads the current member by, kept so the fold prints back
     /// in the spelling it was authored in.</param>
     /// <param name="Subprogram">The subprogram's index in <see cref="ExpressionProgram.Subprograms"/>.</param>
+    /// <param name="PerTick">For an arg fold, the most members it weighs a tick, its answer landing once the walk
+    /// completes (a paced fold, the whole source of a write into a paced row); zero weighs every member at once.</param>
     public sealed record Fold(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Family,
         [property: DocumentText("a lexical fold binding")] string Binder,
-        int Subprogram
+        int Subprogram,
+        int PerTick = 0
     ) : InstructionPayload;
     /// <summary>A live state cell or reserved rule channel.</summary>
     /// <param name="Name">The state row or reserved-channel name.</param>

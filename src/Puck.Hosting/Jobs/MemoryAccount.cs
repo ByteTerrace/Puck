@@ -413,8 +413,7 @@ public sealed class MemoryAccount {
     /// <summary>Gets the machine-derived budget, leaving failure, cancellation and allocator headroom.</summary>
     public long DefaultBudget { get; }
     /// <summary>Returns the host budget a process's account derives on a machine of a given size: three quarters of its
-    /// installed memory, the rest left to the system and other programs. A host that admits Puck processes before they
-    /// start (the CLI's admission) expects none to plan past it.</summary>
+    /// installed memory, the rest left to the system and other programs.</summary>
     /// <param name="installedPhysicalBytes">The machine's installed physical memory, in bytes.</param>
     /// <returns>The budget, in bytes.</returns>
     public static long DefaultBudgetOf(long installedPhysicalBytes) => Math.Max(val1: 0, val2: ((installedPhysicalBytes * 3) / 4));
@@ -424,9 +423,7 @@ public sealed class MemoryAccount {
     /// <returns>The reserve, in bytes.</returns>
     public static long HeadroomOf(long installedPhysicalBytes) => Math.Clamp(max: (512L << 20), min: (16L << 20), value: (installedPhysicalBytes / 32));
     /// <summary>Returns the free physical memory authoring work leaves the machine (<see cref="AuthoringMargin"/>) on a
-    /// machine of a given size: an eighth of its installed memory, and at least <see cref="HeadroomOf"/>. It is the one
-    /// margin every admission on the machine leaves: the CLI's start admission holds the same floor
-    /// (<c>HostLoadThresholds.PressureRamGb</c>).</summary>
+    /// machine of a given size: an eighth of its installed memory, and at least <see cref="HeadroomOf"/>.</summary>
     /// <param name="installedPhysicalBytes">The machine's installed physical memory, in bytes.</param>
     /// <returns>The margin, in bytes.</returns>
     public static long AuthoringMarginOf(long installedPhysicalBytes) => Math.Max(val1: HeadroomOf(installedPhysicalBytes: installedPhysicalBytes), val2: (installedPhysicalBytes / 8));
@@ -1919,6 +1916,7 @@ public sealed class MemoryAccount {
             var excess = Excess;
 
             m_reservationPeak = peak;
+            m_reserves = ((m_slot >= 0) || (peak != 0L));
 
             var change = (Promise - before);
 
@@ -2018,7 +2016,17 @@ public sealed class MemoryAccount {
         // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none; whether
         // its last finishing ask was refused while it held one (MemoryAccount.SetDoorWaitingLocked); and whether it holds
         // its slot for jobs rather than running one (TryReserveStanding). Under the account's lock.
-        internal int Slot = -1;
+        internal int Slot {
+            get => m_slot;
+            set {
+                m_slot = value;
+                m_reserves = ((value >= 0) || (m_reservationPeak != 0L));
+            }
+        }
+        private int m_slot = -1;
+        // Whether the owner holds a reservation, a slot or a peak: written under the account's lock where either moves
+        // (Slot, SetPeak) and read without it, so releasing an owner that reserved nothing takes no lock.
+        private volatile bool m_reserves;
         internal bool DoorWaiting;
         internal bool Standing;
         /// <summary>Reserves a slot of the authoring pool as <see cref="TryReserve(long)"/> does, for storage held for as
@@ -2079,6 +2087,7 @@ public sealed class MemoryAccount {
         }
         /// <summary>Releases the future promise after work ends; any still-owned storage remains accounted.</summary>
         public void ReleaseReservation() {
+            if (!m_reserves) { return; }
             RefreshBeforeRelease();
             lock (m_account.m_gate) { ReleaseReservationLocked(); }
         }

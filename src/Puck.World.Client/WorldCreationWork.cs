@@ -51,8 +51,48 @@ public static class WorldCreationWork {
     /// <summary>Static occurrences a reconcile placed anew: those of rows it had not met, or whose compiled stamp or
     /// asset moved. A row met again with its stamp standing keeps its occurrences and counts none.</summary>
     public static WorkKind StaticCopiesRebuilt { get; } = new(name: "sdf.creations.static.copies-rebuilt", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Reconciles of every placement, body and registration, which a document delivery, another source or a
+    /// journal that cannot name the bodies owes.</summary>
+    public static WorkKind ReconcilesWhole { get; } = new(name: "sdf.creations.reconciles.whole", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Reconciles of the bodies something named alone (a body's look, cases, scale, occupant or activity, or its
+    /// forms' drawn state), which visit no placement and no other body.</summary>
+    public static WorkKind ReconcilesBodies { get; } = new(name: "sdf.creations.reconciles.bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Placement rows a reconcile visited: the static roster's and the pool's row-rooted registrations'.</summary>
+    public static WorkKind ReconciledPlacements { get; } = new(name: "sdf.creations.reconciled.placements", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Bodies a reconcile resolved the stamp of, or reconciled the forms or rigid copy of.</summary>
+    public static WorkKind ReconciledBodies { get; } = new(name: "sdf.creations.reconciled.bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Pool registrations a reconcile visited: those of the bodies and rows it reconciled, and their indexes.</summary>
+    public static WorkKind ReconciledRegistrations { get; } = new(name: "sdf.creations.reconciled.registrations", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Rigid templates (creations the rigid catalogue may copy) a reconcile visited.</summary>
+    public static WorkKind ReconciledTemplates { get; } = new(name: "sdf.creations.reconciled.templates", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Changes of the audience overlays alone, which reconcile the static copies and visit no body or
+    /// registration (<see cref="WorldRigidAssets.PresentOverlays"/>).</summary>
+    public static WorkKind ReconcilesOverlays { get; } = new(name: "sdf.creations.reconciles.overlays", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Static reconciles whose presentation rows stood (only the overlays or the previews moved), which kept
+    /// those rows' pass in place of walking them.</summary>
+    public static WorkKind StaticPresentationKept { get; } = new(name: "sdf.creations.static.presentation-kept", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Packs that visited every pool entry: the first, one after a whole reconcile or an emission that moved
+    /// the scene, one owing the whole table, another source, door set or state mirror.</summary>
+    public static WorkKind PacksWhole { get; } = new(name: "sdf.creations.packs.whole", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries a pack found awake before it collected anything: a continuation (restless slots, a driver or
+    /// follower still settling), a cue fired, a reseed or a read of a held body's parts.</summary>
+    public static WorkKind WokenCarried { get; } = new(name: "sdf.creations.woken.carried", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries a body's presented inputs woke through the source's journal (the body's own registration and
+    /// the rows attached to it), or every body-bound entry for a source that keeps no journal.</summary>
+    public static WorkKind WokenBodies { get; } = new(name: "sdf.creations.woken.bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries a state cell their lease holds woke through the mirror's change log.</summary>
+    public static WorkKind WokenState { get; } = new(name: "sdf.creations.woken.state", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries every pack visits, since what they read is in no journal: a rig reading another body, a row
+    /// riding a placement's or a cell's body, a turning row, a creation sized by a solid's sampled scale.</summary>
+    public static WorkKind WokenEveryPack { get; } = new(name: "sdf.creations.woken.every-pack", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries of the bodies a rig reads, woken every pack so a read pose is at least as fresh as its reader.</summary>
+    public static WorkKind WokenReadBodies { get; } = new(name: "sdf.creations.woken.read-bodies", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries whose replay cursor or cue came due on the pool's clock.</summary>
+    public static WorkKind WokenDue { get; } = new(name: "sdf.creations.woken.due", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Entries holding a pose in a held cell a view or a shadow cascade may show.</summary>
+    public static WorkKind WokenShown { get; } = new(name: "sdf.creations.woken.shown", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Process totals; read twice to measure a window. Posed, retained and the visited share of rate-held
     /// partition visited registrations; the bodies and placements among the posed and held count in
     /// <see cref="Puck.SdfVm.SdfUpdateRateCounts"/>.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs, ReconcilesWhole, ReconcilesBodies, ReconciledPlacements, ReconciledBodies, ReconciledRegistrations, ReconciledTemplates, ReconcilesOverlays, StaticPresentationKept, PacksWhole, WokenCarried, WokenBodies, WokenState, WokenEveryPack, WokenReadBodies, WokenDue, WokenShown]);
 }

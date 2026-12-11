@@ -97,11 +97,11 @@ public static unsafe class DirectXTextures {
             height: height,
             width: width
         );
-        // A device's arena places the texture in a heap it shares, which it counts. A shared or flagged heap, or no arena,
-        // commits it, and so does a render target or depth stencil: a placed one must be cleared, discarded or copied
-        // before its first use, where a committed one starts zeroed.
-        if ((arena is not null) && (heapFlags == D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_NONE) &&
-            ((flags & (D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) == 0)) {
+        // A device's arena places the texture in a heap it shares, which it counts, so a thread that defers block creation
+        // (GpuMemoryProvisioning.Defer) never makes a heap for it. A shared or flagged heap, or no arena, commits it. A
+        // placed render target or depth stencil must be cleared, discarded or copied before its first use: its first
+        // transition, out of the undefined layout, discards (DirectXGpuRecorder.TransitionImageLayout).
+        if ((arena is not null) && (heapFlags == D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_NONE)) {
             return arena.Create(clearValue: clearValue, description: in description, family: family, heapType: D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_DEFAULT, initialState: initialState, role: GpuMemoryRole.DeviceLocal);
         }
 

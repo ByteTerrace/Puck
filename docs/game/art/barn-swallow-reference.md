@@ -120,7 +120,8 @@ never sculpted.
 ## What the engine can hold
 
 A static placement at 1.5 times bird size bakes at a finest cell of 2 mm in
-world metres (`WorldShapeDetail.FinestDetail`); `puck mesh audit --cpu`
+world metres unless its creation authors a finer `finestDetail`
+(`CreationDocument.DefaultFinestDetail`); `puck mesh audit --cpu`
 reports the swallow's one group at a 1.4 mm cell, which is under 1 mm in the
 bird's units. So in the bird's centimetres: a blade is at least 0.26 cm
 thick, a fillet or crease wider than 0.2 cm or else left as a hard union (an

@@ -1,16 +1,8 @@
 // FreeCell on a game station's glass (../../game-station.puck): the standard's game (freecell.puck) laid out by the
 // solitaire station (solitaire-station.puck) from FreeCell's layout, played from the station's near chair. A module
-// library: what the world holds per station and the one set of rules every station plays:
-//
-//   import "../standard/games/cards/freecell-station"
-//   freecellStationSet(stations)                       // each station's outlines and markers, once a world
-//   state { freecellSlotsGraph()  world { freecellStationState(stations) } }
-//   cardPatterns()  freecellGame()
-//   freecellStationRules(row: 2)                       // after the stations' own rules; `row` is the catalog row
-//   commands: freecellCommands(stations)
-//
-// with the card stations' (card-station.puck) and `solitaireStationPrototypes()`. Station `index` (its place in the world's
-// list) plays table `index` of the game.
+// library: what the world holds per station and the one set of rules every station plays, which a room of stations
+// takes by listing `freecellStationGame` (../../game-station-set.puck). Station `index` (its place in the world's list)
+// plays table `index` of the game.
 //
 // The layout: the top row runs along the far side from the player's left: the four free cells and the four foundations;
 // the eight tableau columns fan toward the player. A pick on a free cell or a column lifts the run from there; a foundation
@@ -113,3 +105,37 @@ function freecellCommands(stations) = [
     ]
   }
 ]
+
+// FreeCell in a room of stations (../../game-station-set.puck): each station's outlines and markers, its slots and its
+// table's state, the game's rules of play, and the station's own rules after the stations'.
+template freecellStationWorld(stations, row, game, options) {
+  freecellStationSet(stations: stations)
+  state {
+    freecellSlotsGraph()
+    world {
+      freecellStationState(stations: stations)
+    }
+  }
+}
+template freecellStationGameRules(stations, row, game, options) {
+  freecellGame()
+}
+template freecellStationGamePlay(stations, row, game, options) {
+  freecellStationRules(row: row)
+}
+function freecellStationBodies(station) = solitaireStationBodies(freecellLayout, station)
+let freecellStationGame = gameStationGameOf(
+  {
+    id: "freecell"
+    title: "FREECELL"
+    description: "Every card is dealt face up, with four free cells to hold cards\nalong the way. Plan ahead and almost any deal can be won."
+    emblem: "freecellEmblem"
+    bodies: freecellStationBodies
+    kits [cardStationKit, solitaireStationKit]
+    deck: true
+    world: freecellStationWorld
+    rules: freecellStationGameRules
+    play: freecellStationGamePlay
+    commands: freecellCommands
+  }
+)

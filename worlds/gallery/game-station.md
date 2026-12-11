@@ -71,28 +71,54 @@ that anchors them), and the pieces and cards its games stand on it.
 
 ## How a station is built
 
-[`game-stations.puck`](game-stations.puck) is the set's library: the catalog
-and what a world holds for every station, expanded once over the world's list
-of stations by `gameStationSet`. Every station plays one set of rules: each
-rule sweeps the stations, and a station is its place `i` in the list (`$member`
-in a rule, `0` for the first in the console), so a change at one station wakes
-and costs that station's bindings alone
-([analysis](../../docs/reference/state/analysis.md)), and twelve stations price
-as one set of rules plus each station's own change ([Cost](#cost)).
+[`game-stations.puck`](game-stations.puck) is the set's library: the catalog,
+a list of the games' records, and the room that stands stations on their own.
+Each game's station module hands over one record
+([`../standard/game-station-set.puck`](../standard/game-station-set.puck)'s
+`gameStationGameOf`): its title, description and emblem, the bodies it stands
+at a station, the kits it shares (the card deck, the solitaires' outlines), its
+board paints, and the templates of what the world holds for it, its rules of
+play and its play at the glass. `gameStationSet` expands them once over the
+world's list of stations (the standard's `gameStationSetOf`), each kit once
+however many games list it, and `gameStationRoomBodies` sizes the population
+from the records' bodies.
 
-- **Each station's own things**, named by its id: its table prototype (its
-  paints read the world's rows at the station's place), its placement and pick
-  grid (`gameStationCells<i>`, over its own topology of that name), its chooser
-  (`<id>-chooser`, worn while it is choosing) and hologram (`<id>-holo`, wearing
-  the browsed game's emblem), its chess
-  board's placement (`<id>-chess-board`, anchoring the grid `chessBoard<i>`),
-  its piece bodies (`<id>-piece<n>`), its card bodies (`<id>-card<k>`) and its
-  piles' outlines.
+**Adding a game** is writing its station module with its record and listing the
+record in the catalog: the set, the room and every world that stands stations
+take it from there. Its rules sweep the stations as the others' do
+(`forEach: gameStationOf`, or a family a member a station), its constant lookup
+tables are `ruleOwned` so a read of one wakes no other station
+([analysis](../../docs/reference/state/analysis.md#price-by-change)), and its
+computer player's gates open with the station's own conditions (whose turn,
+whether the computer plays it) so the station's guard spares its scoring while
+it waits.
+
+Every station plays one set of rules: each rule sweeps the stations, and a
+station is its place `i` in the list (`$member` in a rule, `0` for the first in
+the console), so a change at one station wakes and costs that station's bindings
+alone ([analysis](../../docs/reference/state/analysis.md)), and twelve stations
+cost at most twelve times one station's costliest change ([Cost](#cost)).
+
+- **Each station's own things** are one definition every station stands
+  ([the decision](../../docs/decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)):
+  the table is an instanced placement standing at each station's frame, and
+  every other row of a station is written once against the standard's
+  `gameStationTemplate`, its id spelling the instance token, so station `i`'s
+  rows are named `station<i>-...`: its table and pick grid (`station<i>-table`,
+  `gameStationCells<i>`, over its own topology of that name), its chooser
+  (`station<i>-chooser`, worn while it is choosing) and hologram
+  (`station<i>-holo`, wearing the browsed game's emblem), its chess board's
+  placement (`station<i>-chess-board`, anchoring the grid `chessBoard<i>`), its
+  piece bodies (`station<i>-piece<n>`), its card bodies (`station<i>-card<k>`)
+  and its piles' outlines. The station's creations are one prototype each
+  (`gameStationTable`, `gameStationChooser`, each game's board such as
+  `goStationBoard`), whose paints read the rows of the station wearing them.
 - **Every station's state**, a cell under its place or its member of a family of
   rows: the rows its paints and the console read (`gameStationGame`, -1 while
   choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationDescription`,
-  `gameStationStatus`, `gameStationPickOf<i>`, `gameStationPipInkOf<i>`, the
-  chess board's `chessStationBoardInkOf<i>` and `chessStationRingInkOf<i>`), its
+  `gameStationStatus`, `gameStationPickOf<i>`, the chess board's
+  `chessStationShowOf<i>` and `chessStationRingCodeOf<i>`, each a code that
+  numbers its paints' inks), its
   chairs (`gameStationChairOf<i>`, the presses beside it, and each chair's press
   in `gameStationPressOf<i>`), its chess game
   (`chessTurn<i>`, `chessBoard<i>`, `chessPieceCellOf<i>` and the rest of
@@ -136,8 +162,10 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   `chessAt`), the cards in the default ones (`holodeckShown` and the rest), and
   each station's pool of each is keyed by its place in the list. A materialized
   body takes the population's highest free slot, so a world sizes its bodies
-  for the largest token game each station hosts (`gameStationBodies`: the
-  outlines and 52 cards).
+  for the largest token game each station hosts (`gameStationRoomBodies`, from
+  each record's `bodies` or its authored body count). The catalog includes
+  Reversi's 64 discs and Mancala's 48 seeds at the default opening. Spider reserves
+  second deck for its record's `limit` stations.
 
 Worlds that stand stations:
 
@@ -248,6 +276,66 @@ text paint, each line of capitals centred on its box by the text's `anchor`
   cursor (cyan near, pink far), a selected man (amber) and the last move's two
   squares (terracotta), and each seated player's score line lies inboard of their
   console.
+- **Hidden ranks** draws 15 cm squares centred on the board area, the lakes in
+  water, a creation of its own the station wears while it shows the game, and its
+  pieces stand on the squares as upright tiles the rules pose
+  ([`../standard/games/hidden-ranks/station.puck`](../standard/games/hidden-ranks/station.puck)):
+  red at the near chair, blue at the far. Each tile carries two faces riding its
+  body: the one toward its owner shows its rank to its owner's seat and a blank plate
+  to every other reader, since a player at another machine is never sent the other
+  side's unrevealed ranks; the one toward the other side shows the rank once a strike
+  has shown it. A side's selected piece (an amber ring) and the squares it can reach
+  (green discs) are dealt from rows only that side's seat reads. A square's ring lights
+  for each chair's cursor (cyan near, pink far) and the last move's two squares
+  (terracotta). Each seated player's line holds SHUFFLE (at their left) and READY (at
+  their right) while the armies are arranged, and the score once play begins. Two
+  players at one machine share a screen that draws the operator's view, as the card
+  games' hands do, so they see both armies' ranks until a local screen draws as its
+  seats.
+- **Dominoes** seats SOUTH at the near chair, WEST on its left, NORTH at the far
+  chair and EAST on its right
+  ([`../standard/games/dominoes/station.puck`](../standard/games/dominoes/station.puck)).
+  Each hand stands upright on edge along its seat's edge with its pip faces
+  turned toward its holder and shown as `domino-back` to every other reader; the
+  tile under a chair's cursor rises, and once the hand is counted every
+  remaining hand stands face up in a public shown rack. Played tiles materialize
+  as rigid bodies laid flat along a serpentine line of play across the middle of
+  the glass so matching pips meet end to end (players may stand them up and
+  knock them over), while unplayed tiles stay unmaterialized and the boneyard
+  lies face down in a corner clear of the racks.
+- **Snake** draws its board on a creation the station wears while it shows Snake
+  ([`../standard/games/snake/station.puck`](../standard/games/snake/station.puck)):
+  a dark field framed by a solid rim (or muted border when wrapping is authored),
+  painted directly from the grid in seat colours (cyan near, amber left, pink
+  far, green right) with bright heads and amber food, and each seated player's
+  score and best-score strip along their edge.
+
+### Mancala and Reversi
+
+**Mancala** starts with four seeds in each of six pits per row. The near
+chair tends the near row and the far chair tends the far row. Pick a pit in
+your row to sow its seeds counterclockwise, skipping the other store. A last
+seed in your store earns another turn. A last seed in an empty pit on your
+side takes that seed and the seeds opposite, provided the opposite pit holds
+seeds. Once either row is empty, its opponent collects the remaining seeds
+in their own store. The larger store wins. The seed bodies move one at a
+time, and a move stands when the seeds settle in the planned cups. Authors
+can change the opening seed count and capture variant with
+[`mancalaGame`](../standard/games/mancala/station.puck).
+
+**Reversi** starts with four discs in the centre. Black plays from the near
+chair and White from the far chair. Pick an empty square to drop a disc.
+The table reads the settled disc's square and face before judging brackets
+in all eight directions. Every bracketed disc flips. A side without a legal
+move passes automatically, and the game counts the discs when neither side
+can move. [World Othello Federation rules](https://www.worldothello.org/about/about-othello/othello-rules/official-rules/english)
+
+In both games the computer plays each empty chair. NEW GAME resets the
+opening. For rules and physical arrangements, see the [Mancala rules
+scenarios](../debug/mancala-tests.puck), [Mancala station
+scenarios](../debug/mancala-station-tests.puck), [Reversi rules
+scenarios](../debug/reversi-tests.puck) and [Reversi station
+scenarios](../debug/reversi-station-tests.puck).
 
 ## Playing at a station
 
@@ -328,16 +416,120 @@ reaching the far row is crowned and may then move backward. You lose with no mov
 left; forty moves each with no capture and no man moving is a draw. Once a game
 is decided a pick anywhere on the board starts the next.
 
+In Go, the near chair plays Black, which moves first, and the far chair White;
+the computer plays a side whose chair stands empty. The board is the full
+nineteen lines. Tap a point on your turn to play a stone there, or step the
+cursor with the keys and pick; the cancel button passes. A group whose last
+liberty you take is lifted, a stone with no liberty that captures nothing is
+refused, and a single stone just captured may not be retaken at once (ko). Two
+passes in a row end the game, which is counted by area: your stones plus the
+empty points only your stones reach, with 7.5 points to White. Stones left on
+the board count as alive, so capture dead stones before passing. After the count
+each side's area is shaded on the board, and a pick starts the next game. The
+last stone played shows brighter.
+
+In Sternhalma (Chinese checkers), each place plays the point of the star nearest
+it with ten marbles in its own colour: cyan at the near chair, amber at the left,
+pink at the far and green at the right. A game is two sides, near and far, unless
+someone sits at the left or right place before its first move, when it is four;
+the computer plays every side whose chair stands empty. Pick one of your marbles
+on your turn to select it, and every hole it can reach lights: an empty hole a
+step away, or any hole a chain of hops over single marbles of any colour lands
+in. Pick a lit hole to move there, or another of your marbles to change the
+selection; the cancel button lets the selection go, or passes with nothing
+selected. A marble that reaches the opposite point may move within it but never
+leave it. The first side with all ten marbles in the opposite point wins, and
+the game is drawn after 1,200 moves. The last move's two holes show brighter, and a pick starts the next
+game once one is decided.
+
+In backgammon, the near chair plays White, whose home board lies at its right,
+and the far chair Black; the computer plays a side whose chair stands empty. Each
+game opens with each side rolling one die, the higher moving first with both. On
+your turn a pick rolls the dice, or a pick on the cube in the bar's middle offers
+to double; facing a double, a pick takes it and the cancel button drops the game,
+losing the stake as it stood. Once rolled, pick one of your checkers (or your bar)
+and every point it can move to by a die you have left lights, the tray when it can
+bear off; pick a lit point to move there. A checker landing on a lone checker of
+the other side sends it to the bar, a side with a checker on the bar must enter it
+first, and checkers bear off once all fifteen are home. A turn must use as many
+dice as it can, and the higher die when only one can be used, so a step that would
+waste a die is refused; the turn passes by itself once its dice are used or none
+can be. The first side to bear off all fifteen wins the stake, twice it for a
+gammon (the other side has borne off none) and three times for a backgammon (the
+other side also has a checker on the bar or in the winner's home board). The
+score line keeps each side's points and the cube's stake, each tray shows its
+side's pip count, and the points the last turn moved between show brighter.
+
+Spider is played on two decks, with one, two or four suits (four unless the world
+authors fewer). Ten columns are dealt, 54 cards with only each column's last face
+up, and 50 wait in the stock. Move a card, or a run of one suit in descending
+order, onto a card one rank higher of any suit or onto an empty column; pick the
+stock to deal one card onto every column, which it refuses while any column
+stands empty. A finished run from king to ace of one suit leaves for the finished
+places, and eight of them win. The 104 cards are bodies, so a world stands Spider
+at as many stations at once as its body capacity admits; another station shows
+that Spider is playing at another table until one stops.
+
+Hidden ranks is the two-army game of concealed ranks on a ten by ten board with two
+lakes in its middle. The near chair plays red, which moves first, and the far chair
+blue; the computer plays a side whose chair stands empty, and decides only from what
+that side's seat may know. Each side has forty pieces, upright tiles in its colour
+whose rank faces their owner: a flag, six bombs, a marshal (10), a general (9), two
+colonels (8), three majors (7), four each of captains (6), lieutenants (5) and
+sergeants (4), five miners (3), eight scouts (2) and a spy (S). A game opens with
+each army dealt in a shuffled arrangement on its own four back rows: pick one of your
+pieces and then another to swap their ranks, pick SHUFFLE on your line to deal your
+army afresh, and READY once it suits you (with the keys, step back off your back row
+onto the line). The other side sees none of it. Once both are ready, on your turn
+pick a piece to select it, and every square it can go to lights for you alone; pick a
+lit square to move there. A piece steps one square along a row or column, a scout
+runs any number of empty squares and may strike at the end of its run, and bombs and
+the flag never move; no piece enters a lake. Moving onto an enemy strikes it: both
+ranks are shown to both sides (a struck piece's back shows its rank from then on), the
+higher rank wins and equal ranks both leave the board. The spy takes the marshal only
+when the spy strikes, a miner takes a bomb that any other striker falls to, and
+striking the flag wins. A side that cannot move loses (neither able to move is a
+draw), and no piece may move between the same two squares more than three times
+running. When the game ends every rank is shown, and a pick starts the next.
+
+Poker is no-limit Texas hold'em for two to four players, one at each place that
+sits down, the computer at every empty chair. Each seat sees only its own two
+cards; the button, the blinds, the flop, turn and river follow, and a hand ends at
+the showdown (the best five of the seven cards) or when every other seat folds,
+side pots split among the seats each covers. On your turn your console's buttons
+fold, check or call, raise by the least raise, half the pot or the pot, or put in
+everything.
+
+In dominoes, draw dominoes is played on a double-six set of 28 tiles (set size,
+hand size and target score are authored parameters) for two to four players,
+with the computer at every empty chair. Point at a tile of your hand or step
+along it with left and right, and pick on your turn to play it onto the matching
+end; if a tile fits both distinct open ends, step or point left or right and
+pick to choose the end, or cancel to keep it. Point at the boneyard (or press
+ahead) and pick to draw when you cannot play, or to pass once the boneyard is
+empty. A hand ends when a seat plays its last tile or all seats pass in a row;
+the winner scores the pips left in the other hands toward the target score, and
+a pick deals the next hand.
+
+In Snake, one snake spawns for each seated chair: alone it plays classic Snake
+for the station's best score, and with two to four seated players the last snake
+moving wins (field size, walls or wrap, starting speed and acceleration are
+authored parameters, with no length cap). Each snake steps on real-time beats of
+the world's tick; turn with the stick, d-pad, keys or a swipe across the glass,
+and two quick turns between beats are both kept through sub-tick input ingress.
+Running into a wall (when not wrapping), yourself or another snake ends your
+snake; once the round ends, a pick or NEW GAME starts the next.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe` or `checkers` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `tic-tac-toe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider`, `poker`, `mancala`, `reversi`, `hidden-ranks`, `dominoes` or `snake` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
 | Touch a station from a script | `source.contact <id> down <x> 3 <z> 0 -1 0`, then `up` at the same place (a world ray straight down onto the glass) |
-| Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
+| Read chess at the glass | `world.state chessCursorOf<i>`, `chessPickedOf<i>` (each keyed by chair, as every board game's `<game>CursorOf<i>` and `<game>PickedOf<i>`), `chessStationRingCodeOf<i>` |
 | Read the holodeck's pieces | `world.state chessShown` (1 while a station's pieces stand), `chessLive` (1 a piece the game wants), `chessAt` (the mark of the square each was last stood on), `chessPieceCellOf<i>` (the game's squares) |
 | Read a station's turns played | `world.state chessStationPlies<i>`, `chessStationGames<i>` (games a self-playing station set up afresh) |
 | Move in a station's chess | `chess.move <i> 11 27` (e2 to e4) |
@@ -356,34 +548,54 @@ is decided a pick anywhere on the board starts the next.
 | Read a station's tic-tac-toe | `world.state ticTacToeTurn`, `ticTacToeWinner`, `ticTacToeXWins`, `ticTacToeOWins`, `ticTacToeDraws` (one cell a station), `world.state ticTacToeBoardOf<i>` |
 | Play a station's checkers | `checkers.move <i> <side> <from> <to>` (side 1 cream, 2 red; squares row * 8 + column, row 0 nearest the near chair and column 0 at its right), `checkers.new <i>` |
 | Read a station's checkers | `world.state checkersTurn`, `checkersChain`, `checkersWinner`, `checkersWins1`, `checkersWins2`, `checkersDraws` (one cell a station), `world.state checkersCellOf<i>` (each square's piece), `checkersPieceCellOf<i>`, `checkersKingOf<i>`, `checkersLive` (which men and crowns stand) |
+| Play a station's Go | `go.move <i> <side> <point>` (side 1 Black, 2 White; point row * 19 + column, row 0 nearest the near chair and column 0 at its left), `go.pass <i> <side>`, `go.resign <i> <side>`, `go.new <i>` |
+| Read a station's Go | `world.state goTurn`, `goWinner`, `goPasses`, `goKo`, `goCaptures1`, `goCaptures2`, `goArea1`, `goArea2`, `goWins1`, `goWins2` (one cell a station), `world.state goBoard<i>` (each point's stone: 0 empty, 1 Black, 2 White) |
+| Play a station's Sternhalma | `sternhalma.move <i> <side> <from> <to>` (side 0 cyan, 1 amber, 3 pink, 4 green; holes numbered row by row from the near point's tip, each row from the near player's right), `sternhalma.pass <i> <side>`, `sternhalma.new <i>` |
+| Read a station's Sternhalma | `world.state sternhalmaTurn`, `sternhalmaWinner` (-1 playing, a side, 6 drawn), `sternhalmaMoves`, `sternhalmaSidesOf`, `sternhalmaRefusal`, `sternhalmaWins0` to `sternhalmaWins5` (one cell a station), `world.state sternhalmaBoard<i>` (each hole's marble plus one, 0 empty), `sternhalmaMarbleOf<i>` (each marble's hole) |
+| Play a station's backgammon | `backgammon.roll <i> <side>`, `backgammon.move <i> <side> <from> <die>` (side 1 White, 2 Black; points 0 to 23 along White's way home, 24 the side's bar), `backgammon.double <i> <side>`, `backgammon.take <i> <side>`, `backgammon.drop <i> <side>`, `backgammon.new <i>` |
+| Read a station's backgammon | `world.state backgammonTurn`, `backgammonDie1`, `backgammonDie2`, `backgammonLeft1`, `backgammonLeft2`, `backgammonBar1`, `backgammonBar2`, `backgammonOff1`, `backgammonOff2`, `backgammonCube`, `backgammonOwner`, `backgammonOffer`, `backgammonWinner`, `backgammonPoints`, `backgammonScore1`, `backgammonScore2`, `backgammonRefusal` (one cell a station), `world.state backgammonPointOf<i>` (each point's checkers, White's positive), `backgammonSpotOf<i>` (where each checker stands) |
+| Play a station's Spider | `spider.deal <i>`, `spider.draw <i>`, `spider.move <i> ...` (the station's number first, as every station command takes; `help spider.move` names the piles) |
+| Play a station's poker | `poker.fold`, `poker.call`, `poker.raise`, `poker.allin` (a station and a seat), `poker.deal <i>`, `poker.match <i>` |
+| Play a station's hidden ranks | `hidden-ranks.shuffle <i> <side>`, `hidden-ranks.swap <i> <side> <a> <b>`, `hidden-ranks.ready <i> <side>` (side 1 red, 2 blue; pieces 0 to 39, piece k on the side's k-th home square), `hidden-ranks.move <i> <side> <from> <to>` (squares row * 10 + column, row 0 nearest the near chair and column 0 at its right), `hidden-ranks.new <i>` |
+| Read a station's hidden ranks | `world.state hiddenRanksPhase` (0 arranging, 1 playing, 2 over), `hiddenRanksTurn`, `hiddenRanksWinner` (3 a draw), `hiddenRanksReady1`, `hiddenRanksReady2`, `hiddenRanksMoves`, `hiddenRanksWins1`, `hiddenRanksWins2`, `hiddenRanksDraws` (one cell a station), `world.state hiddenRanksCellOf<i>` (each piece's square, -1 off the board), `hiddenRanksShownOf<i>` (each struck piece's rank), `hiddenRanksRank1Of<i>` and `hiddenRanksRank2Of<i>` (a side's ranks, read by its seat alone) |
+| Play a station's dominoes | `domino.play <i> <seat> <tile>`, `domino.play.left <i> <seat> <tile>`, `domino.play.right <i> <seat> <tile>`, `domino.draw <i> <seat>`, `domino.pass <i> <seat>`, `domino.deal <i>`, `domino.match <i>` |
+| Read a station's dominoes | `world.state dominoStage`, `dominoTurn`, `dominoLeftEnd`, `dominoRightEnd`, `dominoCount`, `dominoWinner`, `dominoScore1` to `4`, `dominoYardCount` (one cell a station), `world.state dominoBoardOf<i>`, `dominoHand1Of<i>` (backs to whoever does not hold the seat), `dominoRack1Of<i>`, `dominoHoloLive` |
+| Play a station's Snake | `snake.turn <i> <seat> <dir>` (dir 0 east, 1 south, 2 west, 3 north), `snake.new <i>` |
+| Read a station's Snake | `world.state snakeStage`, `snakeMode`, `snakeWinner`, `snakeBest`, `snakePeriod`, `snakeFood`, `snakeScore1` to `4`, `snakeLen1` to `4`, `snakeAlive1` to `4` (one cell a station), `world.state snakeCellOf<i>` |
 
 ## Cost
 
-The rule work sheet the World admits, read from the compiled documents with
-`puck compile <world> --validate --budget <lines>` (`world.budget.rules` reads
-the same sheet live, and `--spent` what it spent):
+A world of stations costs at most what one station's costliest change costs, once for every station that makes it:
+every rule sweeps the stations, so a change at one station wakes its bindings alone, a game no station shows costs
+nothing, and an idle station's rules, judged by change, do no work. Two instruments read it:
 
-| | Sheet (work units a tick, at rest plus one change) |
-|---|---|
-| One station (game-station-root, the board games lab) | 3,569,227 |
-| Twelve stations playing themselves (the stress lab) | 25,495,407 |
-| The debug world with its twelve stations | 27,862,988 |
-| The gallery booted alone with twelve stations | 27,568,382 |
+- **The price sheet** the World admits, from the compiled document with `puck compile <world> --validate --budget
+  <lines>` (`world.budget.rules` reads the same sheet live). Its realistic tick is what recurs every tick plus the
+  dearest answer any one line gives a change at every station at once; the sheet lists each line's answer
+  (`answers to one tick's changes`), and a line whose one change opens every station's bindings names the read that
+  shares it. Readings on the RTX 2060's calibration:
 
-Crazy Eights' lay lines (`eights-lay-<seat>`) are the largest share: one change opens every station's every card.
-A hand's count (`crazy-eights-count-<seat>`) is an Edge rule, adding each card's value once as the hand ends, so it is
-not judged every tick. Checkers' computer weighs one direction a tick (`checkers-computer-weigh-<side>`) so that a
-change at all twelve stations stays under that dearest line: weighing all four at once priced at 22 ms a tick on the
-RTX 2060, past the rules' whole budget. A chair's pointer can move every tick, so each place copies it alone
+  | | Work units a tick | Realistic tick | Dearest change |
+  |---|---|---|---|
+  | One station (game-station-root) | 6,727,470 | 0.681 ms | `go-station-stone`, every stone of a board at once |
+  | Twelve stations, each a computer game (the stress lab) | 22,762,684 | 3.639 ms | `sudoku-clash`, a digit at every station |
+  | The gallery booted alone with twelve stations | 24,943,277 | 3.914 ms | |
+  | The official world | 26,174,730 | 3.845 ms | |
+
+- **What a tick spends**: `world.budget.rules --spent` (each rule's evaluations, firings and the evaluations a
+  station's guard closed, `guarded=`) and `puck bench world worlds/debug/labs/board-games-stress.puck` (the whole tick
+  headless). The stress lab's idle tick is 1.2 ms on the RTX 4070 machine under the quiet lease; its rules' work is
+  mostly the computer players weighing moves (Go, Sternhalma and backgammon each spread a turn's weighing over ticks,
+  `goWeighSpan` points a tick and the like), and a side whose turn it is not costs only its guard.
+
+Checkers' computer weighs one direction a tick (`checkers-computer-weigh-<side>`) so that a change at all twelve
+stations stays under the dearest line: weighing all four at once priced at 22 ms a tick on the RTX 2060, past the
+rules' whole budget. A chair's pointer can move every tick, so each place copies it alone
 (`game-station-pointer-<place>`, one cell); its buttons' rule reads the copy and so is judged only when they change.
 
 The tick admits the rules a quarter of its period on the slowest device the world authors (`WorldRuleTimePricing`;
-`world.budget.rules` prints each device's time). Every station plays one set of rules, so a station past the first adds what every
-line's checks cost for its bindings and nothing for its firings: the sheet
-prices a line at rest plus one change, and one change is one station's. A
-line whose firing does not provably close its own gate (a Level gate that holds
-fires again, such as `chess-put` waiting for the board to settle) is charged a
-firing for every station, which makes those lines the set's largest. A piece
+`world.budget.rules` prints each device's time). A line whose firing does not provably close its own gate (a Level
+gate that holds fires again, such as a deal gathering four cards a tick) is charged a firing for every station. A piece
 rule reads the piece's own cells (`chessPieceCellOf[$member][$each]`), which a
 move of one piece reaches for that piece's binding alone. Every cell a firing
 writes is priced (about 512 units), so a game switch is one firing of the
@@ -438,5 +650,54 @@ drag, a crown standing on a king, the men put away), and
 [`checkers-tests.puck`](../debug/checkers-tests.puck) its rules: steps,
 refusals, compulsory and chained captures, crowning, a king stepping back, the
 computer capturing and moving when every move is exposed, a game played through
-and a new game. Run them with
+and a new game. [`go-station-tests.puck`](../debug/go-station-tests.puck) holds Go
+at the glass (the computer playing both empty chairs, a pick playing Black and
+the computer answering, the cancel button passing, a pick starting the next game,
+the count shading each side's area), and [`go-tests.puck`](../debug/go-tests.puck)
+its rules on a five-line board: placing, refusals, capture at its own table,
+suicide, ko and its retaking, passes and the area count, resignation, a new game,
+and the computer capturing and opening.
+[`sternhalma-station-tests.puck`](../debug/sternhalma-station-tests.puck) holds
+Sternhalma at the glass (the computer playing both empty chairs, a player at the
+left place making the game four sides, a pick selecting a
+marble and lighting its reach, a pick moving it, the cancel button, a pick starting
+the next game), and [`sternhalma-tests.puck`](../debug/sternhalma-tests.puck) its
+rules: steps, hop chains, refusals, the target point kept, the win, four sides,
+and the computer playing a game through to a win.
+[`backgammon-station-tests.puck`](../debug/backgammon-station-tests.puck) holds
+backgammon at the glass (the computer playing both empty chairs, a pick rolling, a
+pick selecting a checker and lighting where it can go, a pick moving it, the
+cancel button, a pick on the cube offering a double the computer takes, a pick
+starting the next game), and [`backgammon-tests.puck`](../debug/backgammon-tests.puck)
+its rules: the opening roll, steps, blocked points, hitting, entering from the
+bar, the use-both and higher-die rules, bearing off, gammons and backgammons,
+doubles, a roll that cannot be played, the cube taken and dropped, and the
+computer playing a game through.
+[`spider-tests.puck`](../debug/spider-tests.puck),
+[`spider-station-tests.puck`](../debug/spider-station-tests.puck) and
+[`spider-tables-tests.puck`](../debug/spider-tables-tests.puck) hold Spider's
+rules, its glass and the quota of stations that stand it at once;
+[`hidden-ranks-tests.puck`](../debug/hidden-ranks-tests.puck) holds hidden ranks'
+rules (the deal, swaps, the setup's end, steps, refusals, the scout's run and strike,
+strikes, the spy, miner, bomb and flag, the side left unable to move, the two-squares
+rule, a new game, and the computer arranging, taking and playing);
+[`hidden-ranks-station-tests.puck`](../debug/hidden-ranks-station-tests.puck) its
+glass (the computer at both empty chairs, a seated player's selection and swap,
+READY and a move, the cancel button, the pieces put away); and
+[`hidden-ranks-disclosure.puck`](../debug/hidden-ranks-disclosure.puck) is the
+noninterference fixture (`puck disclosure`) that changes red's ranks and holds that
+blue's seat is handed the same bytes.
+[`poker-tests.puck`](../debug/poker-tests.puck),
+[`poker-computer-tests.puck`](../debug/poker-computer-tests.puck) and
+[`poker-station-tests.puck`](../debug/poker-station-tests.puck) hold poker's
+betting, side pots, showdowns and computer, and its glass.
+[`dominoes-tests.puck`](../debug/dominoes-tests.puck),
+[`dominoes-station-tests.puck`](../debug/dominoes-station-tests.puck) and
+[`dominoes-disclosure.puck`](../debug/dominoes-disclosure.puck) hold draw
+dominoes' rules, its holodeck tiles and racks at the glass, and its
+noninterference proof (`puck disclosure worlds/debug/dominoes-disclosure.puck`);
+[`snake-tests.puck`](../debug/snake-tests.puck) and
+[`snake-station-tests.puck`](../debug/snake-station-tests.puck) hold Snake's
+uncapped growth, collisions, wrap, versus play, speed-up, best score, sub-tick
+double-turn ingress and swipe steering at the glass. Run them with
 `puck test <file> --reproduce --jobs 1`.

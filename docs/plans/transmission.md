@@ -1,8 +1,12 @@
 # Transmission and self-shadow
 
-Wrapped materials currently self-shadow inconsistently past the terminator and cascade boundaries jump softness ~7× because filter radii clamp in cascade texels (`SdfMeshShadowMaxTexels`) with no blend band. Note: the tiled glass coverage pool (`SdfGlassPool`, `frame/sdf-glass.hlsli`) is already built.
+Wrapped materials currently self-shadow inconsistently past the terminator and cascade boundaries jump softness ~7× because filter radii clamp in cascade texels (`SdfMeshShadowMaxTexels`) with no blend band.
 
 ## The owner's calls
+
+The owner confirmed the first four choices below, and the plan proceeds on
+them. The Steam Deck's budgets wait for hardware readings ([for the
+owner](owner.md#deferred)).
 
 - **A body's own overhangs and hollows shadow its dark side** (the
   next-surface rule): the Moth's wing shadows her torso's dark side as it
@@ -20,8 +24,8 @@ Wrapped materials currently self-shadow inconsistently past the terminator and c
   `mesh`, for the geometry the test cannot settle.
 - **The Steam Deck's budgets.** The Deck is measured at Full quality for
   three cascades inside its 22.2 ms frame, with a live-byte budget at the
-  portal stop. The owner confirms or sets the budgets once `transmit-identity`
-  measurements exist on the hardware.
+  portal stop. These come back to the owner, who confirms or sets the budgets
+  once `transmit-identity` measurements exist on the hardware.
 
 ## The design
 
@@ -55,7 +59,7 @@ every draw's record as `SDF_MESH_BODY_WORD` (index in the low 24 bits,
 generation in the high 8). Every cascade and surface pass of the residency's
 views reads this one table. An index is retired only when its body has not
 been drawn for longer than any reader may hold a cascade or history that names
-it (each shadow entry's hold, rectangle redraws, V5 static caches, V1's
+it (each shadow entry's hold, rectangle redraws, the caster culling's held verdicts, V1's
 history): an index freed at frame F is reused only once every hold drawn at or
 before F has been redrawn, and reuse advances the generation, so an
 unaccounted hold reads "another body" (shadow), never "mine" (leak). A held
@@ -121,7 +125,7 @@ replaced by `u` and this rule. The remaining floors are near contact within
 than `ε`, and concave creases of a wrapped dark side; none leaks a blocker at a
 distance.
 
-**Composition.** The far cascade's two-phase occlusion (V5) carries B1; the
+**Composition.** The cascades' two-phase caster culling (`SdfMeshOcclusion`) carries B1; the
 peel runs once, after L1 and B1 are final, over every box-kept draw, and no
 prior frame's L2 may cull it. The views filter carries each pixel's body word
 and averages a slot only over pixels of the same body. In GI, a cached hit

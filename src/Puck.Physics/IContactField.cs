@@ -6,7 +6,9 @@ namespace Puck.Physics;
 /// (<see cref="IContactField.TryHoldableStamp"/>): equal stamps from one field mean equal answers.</summary>
 /// <param name="Revision">The field's count of changes to the colliders a holdable probe can meet.</param>
 /// <param name="Mask">The pass bits of the body whose queries are in progress, whose rows a probe leaves out.</param>
-public readonly record struct ContactHoldableStamp(ulong Revision, ulong Mask);
+/// <param name="Sides">Names the rows met from one side that the body whose queries are in progress passes, which a
+/// probe leaves out too: zero while it passes none, and otherwise a value no other set of them shares.</param>
+public readonly record struct ContactHoldableStamp(ulong Revision, ulong Mask, ulong Sides = 0UL);
 
 /// <summary>
 /// The seam a grounded body solves its swept position against. An analytic provider derives convex colliders; a field

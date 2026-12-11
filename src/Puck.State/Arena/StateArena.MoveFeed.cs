@@ -120,6 +120,8 @@ public sealed partial class StateArena {
     private void ResetRowVersions(ulong version) {
         ChangedKeys.Clear();
         for (var row = 0; row < m_layout.RowCount; row++) { MarkDisclosureRow(row); }
+        // The rows' declarations and the catalog's zones may be another store's now, which no row's columns describe.
+        PolicyGeneration++;
         // Every reader's place falls below the floor, so each takes every row as moved.
         m_cellMoveFloor = ++m_cellMoveSequence;
         m_rowVersions.ResetAll(count: m_layout.RowCount, version: version);

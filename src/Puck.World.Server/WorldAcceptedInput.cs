@@ -19,50 +19,46 @@ public readonly record struct WorldAcceptedInput(ulong Tick, int EntityIndex, Pl
     /// <summary>Folds an admitted submission onto the channels of the body it drives: each channel of the input mapping
     /// lands on the body's channel of the same name, a relative source as movement since the last batch, a role
     /// channel as the composed motion request quantized to the body's channel, and every other channel as a held
-    /// device level; and each press event the batch carries lands as its instant inside the tick on the same channel.
-    /// The one fold every body input passes, the authority's and a client's prediction of its own body alike, so both
-    /// read the same press instants from the same recorded batch.</summary>
+    /// device level; and each press lands on the same channel at the time its door admitted it. The one fold every body
+    /// input passes, the authority's and a client's prediction of its own body alike.</summary>
     /// <param name="submission">The admitted submission.</param>
+    /// <param name="presses">The submission's presses as its door admitted them
+    /// (<see cref="WorldInputOwner.TryAdmit"/>), or as a prediction judges the authority's door admits them
+    /// (<see cref="WorldInputOwner.PredictRemote"/>); never the times the batch claims.</param>
     /// <param name="mapping">The input mapping the submission's batch names.</param>
     /// <param name="target">The channels of the body it drives.</param>
-    /// <param name="judgement">Which recorded time a press is judged at (<see cref="WorldInputCatalog.Judgement"/>).</param>
     /// <returns>The body's input.</returns>
-    /// <remarks>A press lands at the time the world judges presses by: under <see cref="WorldInputJudgement.Capture"/>,
-    /// the tick it was captured in and the seconds into that tick its producer stamped it with, which can be a tick
-    /// before the one that admits it; under <see cref="WorldInputJudgement.Admission"/>, the admitting tick's start. The
-    /// offset is the capture's own, without the owner's calibration, which moves only what a rhythm judges, and a capture
-    /// stamped past the admitting tick lands at its start.</remarks>
-    public static WorldAcceptedInput Fold(in IntentSubmission submission, WorldInputMapping mapping, WorldChannelTable target, WorldInputJudgement judgement) {
+    /// <exception cref="ArgumentNullException"><paramref name="mapping"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="presses"/> were admitted on another tick or under another
+    /// mapping than <paramref name="submission"/>'s batch names.</exception>
+    /// <remarks>The invariant: a body's state is a function of its admitted inputs at their admitted times. A press
+    /// time reaches a body only through <paramref name="presses"/>, which only the door makes, so a claim the door moved
+    /// (a remote capture older than the lateness horizon, out of order, or behind a newer record) fires where the door
+    /// moved it.</remarks>
+    public static WorldAcceptedInput Fold(in IntentSubmission submission, in WorldAdmittedPresses presses, WorldInputMapping mapping, WorldChannelTable target) {
         ArgumentNullException.ThrowIfNull(argument: mapping);
 
         var input = submission.Input;
+        var pressed = presses.Any;
+
+        if (pressed && ((presses.Tick != input.Tick) || (presses.Mapping != input.Mapping))) {
+            throw new ArgumentException(message: $"presses admitted on tick {presses.Tick} under mapping {presses.Mapping} fold onto a batch of tick {input.Tick} under mapping {input.Mapping}", paramName: nameof(presses));
+        }
         var channels = mapping.Channels;
         var movement = input.Image with { Channels = default };
         var held = default(PlayerIntent);
         var remap = channels.RemapTo(target: target);
-        var presses = default(WorldPressImage);
+        var landed = default(WorldPressImage);
 
         for (var ordinal = 0; (ordinal < ChannelLimits.MaxChannels); ordinal++) {
             var destination = remap[ordinal];
 
             if (destination < 0) { continue; }
             if (channels.Shape(ordinal: ordinal) == ChannelShape.Relative) { movement = movement.WithRelative(ordinal: destination, value: input.Image.Channels.Relative(ordinal: ordinal)); } else if (channels.IsRole(ordinal: ordinal)) { movement = movement.WithChannel(ordinal: destination, value: target.Quantize(ordinal: destination, value: submission.Intent[ordinal])); } else { held = held.WithChannel(ordinal: destination, value: input.Image[ordinal]); }
-        }
-        foreach (var press in input.Events.Span) {
-            if (press.Kind != WorldInputEventKind.Press) { continue; }
-
-            var address = mapping.Address(logicalId: press.Channel);
-            var destination = ((((uint)address) < ChannelLimits.MaxChannels) ? remap[address] : -1);
-
-            if (destination < 0) { continue; }
-            if ((judgement == WorldInputJudgement.Capture) && (press.CaptureTick <= submission.Tick)) {
-                presses.Note(offset: FixedQ4816.Max(x: press.Offset, y: FixedQ4816.Zero), ordinal: destination, tick: press.CaptureTick);
-            } else {
-                presses.Note(offset: FixedQ4816.Zero, ordinal: destination, tick: submission.Tick);
-            }
+            if (pressed && presses.Image.TryGet(offset: out var offset, ordinal: ordinal, tick: out var tick)) { landed.Note(offset: offset, ordinal: destination, tick: tick); }
         }
 
-        return new(submission.Tick, submission.EntityIndex, movement, submission.Principal, held, submission.MeasuredHoldTicks, presses);
+        return new(submission.Tick, submission.EntityIndex, movement, submission.Principal, held, submission.MeasuredHoldTicks, landed);
     }
     /// <summary>Returns a remote owner's packet as an authority admits it on a tick for the body it drives: stamped with
     /// that tick, that body and that owner. The one rewrite a federated packet takes, at the authority and in a client's
@@ -122,6 +118,26 @@ public readonly record struct WorldAcceptedInput(ulong Tick, int EntityIndex, Pl
 
         return copy;
     }
+}
+/// <summary>The presses one batch carried at the times an input owner's door admitted them
+/// (<see cref="WorldInputOwner.TryAdmit"/>), keyed by the batch's mapping address: the only press times a body's input
+/// fold reads (<see cref="WorldAcceptedInput.Fold"/>). The default is a batch with no press.</summary>
+public readonly struct WorldAdmittedPresses {
+    internal WorldAdmittedPresses(in WorldPressImage image, ushort mapping, ulong tick) {
+        Image = image;
+        Mapping = mapping;
+        Tick = tick;
+    }
+
+    /// <summary>Gets the tick of the interval that admitted the batch.</summary>
+    public ulong Tick { get; }
+    /// <summary>Gets the input mapping the batch names, whose addresses key the presses.</summary>
+    public ushort Mapping { get; }
+    /// <summary>Gets whether the batch carried any press.</summary>
+    public bool Any => Image.Any;
+    // Each mapping address's earliest press, at the time the world judges it. A field, so a read through an `in`
+    // reference copies none of its per-channel tables.
+    internal readonly WorldPressImage Image;
 }
 /// <summary>The instants at which the presses one submission carries landed on a body's channels: for each channel
 /// ordinal, the earliest press's judged time (<see cref="WorldAcceptedInput.Fold"/>), as the tick it falls in and the

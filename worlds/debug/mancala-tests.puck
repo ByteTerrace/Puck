@@ -1,0 +1,113 @@
+schema: "puck.world.definition.v1"
+documentId: "mancala-tests"
+
+import "../standard/games/mancala/rules"
+
+state {
+  world {
+    mancalaState(count: 2)
+  }
+}
+mancalaRules()
+
+test "the default deal is four seeds in each of twelve pits" {
+  when {
+    ticks 1
+  }
+  expect {
+    sum(mancalaBoardOf0) == 48
+    count(mancalaBoardOf0, atLeast: 4, atMost: 4) == 12
+    mancalaBoardOf0[6] == 0
+    mancalaBoardOf0[13] == 0
+  }
+}
+
+test "the store grants another turn at this table only" {
+  given {
+    mancalaMoveOf1.pit = 2
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    mancalaBoardOf1[2] == 0
+    mancalaBoardOf1[3] == 5
+    mancalaBoardOf1[6] == 1
+    mancalaMoveOf1.turn == 0
+    mancalaMoveOf1.moves == 1
+    mancalaBoardOf0[2] == 4
+    mancalaMoveOf0.moves == 0
+  }
+}
+
+test "a lap skips the far store and captures when it comes back to the lifted pit" {
+  given {
+    mancalaBoardOf0[0] = 13
+    mancalaMoveOf0.pit = 0
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    mancalaBoardOf0[0] == 0
+    mancalaBoardOf0[12] == 0
+    mancalaBoardOf0[6] == 7
+    mancalaBoardOf0[13] == 0
+    mancalaMoveOf0.turn == 1
+  }
+}
+
+test "the last seeds on a row end the game and sweep the other row" {
+  given {
+    mancalaBoardOf0[0] = 0
+    mancalaBoardOf0[1] = 0
+    mancalaBoardOf0[2] = 0
+    mancalaBoardOf0[3] = 0
+    mancalaBoardOf0[4] = 0
+    mancalaBoardOf0[5] = 1
+    mancalaBoardOf0[6] = 23
+    mancalaMoveOf0.pit = 5
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    mancalaBoardOf0[5] == 0
+    mancalaBoardOf0[6] == 24
+    mancalaBoardOf0[7] == 0
+    mancalaBoardOf0[13] == 24
+    mancalaMoveOf0.winner == 3
+  }
+}
+
+test "the other row cannot be played out of turn" {
+  given {
+    mancalaMoveOf0.pit = 7
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    mancalaMoveOf0.rejected == 1
+    mancalaBoardOf0[7] == 4
+  }
+}
+
+test "far sows through its store but passes the near store" {
+  given {
+    mancalaBoardOf0[12] = 15
+    mancalaMoveOf0.turn = 1
+    mancalaMoveOf0.side = 1
+    mancalaMoveOf0.pit = 12
+  }
+  when {
+    ticks 4
+  }
+  expect {
+    mancalaBoardOf0[13] == 2
+    mancalaBoardOf0[6] == 0
+    mancalaBoardOf0[0] == 6
+    mancalaBoardOf0[12] == 1
+    mancalaMoveOf0.turn == 0
+  }
+}

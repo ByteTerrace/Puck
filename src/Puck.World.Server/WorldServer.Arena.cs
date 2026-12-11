@@ -31,6 +31,12 @@ public enum WorldCellWriteVerdict {
 public sealed partial class WorldServer {
     private bool[] m_publicationRows = [];
     private bool[] m_snapshotRows = [];
+    // Whether the next tick snapshot owes every document row whole. Set wherever the arena's layout moves
+    // (AdoptLayout): a reader then rebuilds its rows from the delivered document, which holds declarations and seeds,
+    // never the values the arena carried across, so a cell no later write moves would read its declaration until it
+    // moved. Cleared only by the snapshot that carries the rows, never by a tick boundary, so a layout adopted outside a
+    // tick reaches the next snapshot whenever it is built.
+    private bool m_wholeCellsOwed;
 
     internal void EnterArenaTick() {
         Array.Clear(array: m_snapshotRows);
@@ -40,6 +46,15 @@ public sealed partial class WorldServer {
     internal void LeaveArenaTick() { }
     // Explicit export/edit boundary. The installed definition retains declarations and seeds.
     internal WorldDefinition MaterializeArena() => WorldStateReader.Export(m_document.Definition, m_arena);
+    // Whether the snapshot being built carries every document row whole: a primer always does, and a tick's snapshot
+    // does once after the layout moved, taking the debt so the snapshots after it carry the rows their ticks moved.
+    internal bool TakeWholeCells(bool primer) {
+        if (primer) { return true; }
+        var owed = m_wholeCellsOwed;
+
+        m_wholeCellsOwed = false;
+        return owed;
+    }
     internal int PublishedCellCount(bool full) {
         var count = 0;
 
@@ -48,17 +63,17 @@ public sealed partial class WorldServer {
         }
         return count;
     }
-    internal void CopyPublishedCells(Span<FieldCellDelta> cells, bool full) {
+    internal void CopyPublishedCells(Span<DocumentCellDelta> cells, bool full) {
         var next = 0;
 
         for (var row = 0; (row < m_documentRowCount); row++) {
             if (!full && !m_snapshotRows[row]) { continue; }
-            cells[next++] = new FieldCellDelta(Cell: -1, Field: 0, Raw: m_arena.CellCount(rowOrdinal: row), Row: row);
+            cells[next++] = new DocumentCellDelta(Row: row, Cell: -1, Raw: m_arena.CellCount(rowOrdinal: row));
             var cursor = 0;
             var position = 0;
 
             while (m_arena.TryNextCellImage(cursor: ref cursor, image: out var image, rowOrdinal: row)) {
-                cells[next++] = new FieldCellDelta(Cell: position++, Field: 0, Raw: 0L, Row: row, Image: image);
+                cells[next++] = new DocumentCellDelta(Row: row, Cell: position++, Image: image);
             }
         }
     }
@@ -299,6 +314,7 @@ public sealed partial class WorldServer {
             }
         );
         m_searchWork.Retarget(target: m_search);
+        WorldSearchMemory.Track(search: m_search);
     }
     // Rebinds everything addressed by catalog ordinal after the arena's layout moved: the draw sites the seed
     // ladder folds, the per-row version marks, the bodies' action-state slot lanes, and the host that carries them.
@@ -310,6 +326,7 @@ public sealed partial class WorldServer {
         m_documentRowCount = m_arenaCatalog.Lane(lane: StateLane.Document).Count;
         m_publicationRows = new bool[m_arena.Layout.RowCount];
         m_snapshotRows = new bool[m_documentRowCount];
+        m_wholeCellsOwed = true;
         m_publishedVersions = new ulong[m_arena.Layout.RowCount];
         MarkPublished();
         m_arena.CopyChangedRows(m_publicationRows, clear: true);
@@ -827,5 +844,9 @@ public sealed partial class WorldServer {
 
         return status;
     }
+    /// <summary>Gets the installed search jobs' price: their resident bytes and per-tick upkeep, summed from their plans.</summary>
+    public ArenaSearchPrice SearchPrice => m_search.Price;
+    /// <summary>Gets the bytes the installed search jobs hold resident now, read from what they allocated.</summary>
+    public long SearchResidentBytes => m_search.ResidentBytes;
 
 }

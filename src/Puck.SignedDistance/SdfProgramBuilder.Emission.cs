@@ -5,7 +5,7 @@ namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgramBuilder {
     /// <summary>A boundary between complete instance emissions in this builder.</summary>
-    public readonly record struct EmissionMark(int Instructions, int Instances, int Polygons, int Paths, int Curves, int Windows, int Shapes, int Materials, int Screens, int Scopes, int Samples, int EmitterFaces);
+    public readonly record struct EmissionMark(int Instructions, int Instances, int Polygons, int Paths, int Curves, int Windows, int Shapes, int Materials, int Screens, int Scopes, int Samples, int EmitterFaces, int BakeUnions);
     /// <summary>A retained emission sharing its immutable profile tables. Scope membership is rebound on append,
     /// so retaining an emission holds no reference to the builder that emitted it.</summary>
     public sealed class Emission {
@@ -17,6 +17,10 @@ public sealed partial class SdfProgramBuilder {
         // The builder's instance count at the emission's mark, by which an emitter face's instance
         // (SdfScreenSurface.Instance) is relocated as the instructions are by First.
         internal int FirstInstance { get; init; }
+        // The builder's bake-union count at the emission's mark and the unions the emission opened, by which its
+        // instances' unions (SdfInstanceRange.BakeUnion) are renumbered as it is appended.
+        internal int FirstBakeUnion { get; init; }
+        internal int BakeUnions { get; init; }
         internal (int InstructionIndex, int ReachPerUnit, int RawValue)? Fold { get; init; }
         // The atlas pixels the emission's glyphs sample (SdfProgram.GlyphAtlas), default when it holds no glyph.
         internal Puck.Assets.AssetContentHash GlyphAtlas { get; init; }
@@ -39,12 +43,12 @@ public sealed partial class SdfProgramBuilder {
     /// this boundary; retained instances name those existing rows.</summary>
     public EmissionMark MarkEmission() {
         RequireEmissionBoundary();
-        return new(m_instructions.Count, m_instances.Count, m_convexPolygonProfiles.Count, m_paths.Count, m_sweepCurves.Count, m_materialRecolorWindows.Count, m_shapeCount, m_materials.Count, m_screenSurfaces.Count, m_materialScopes.Count, m_sampledBindings.Count, m_emitterFaces.Count);
+        return new(m_instructions.Count, m_instances.Count, m_convexPolygonProfiles.Count, m_paths.Count, m_sweepCurves.Count, m_materialRecolorWindows.Count, m_shapeCount, MaterialEnd, m_screenSurfaces.Count, m_materialScopes.Count, m_sampledBindings.Count, m_emitterFaces.Count, m_bakeUnions);
     }
     /// <summary>Retains the completed instances since a mark. Materials remain registered by the caller.</summary>
     public Emission RetainEmission(EmissionMark mark) {
         RequireEmissionBoundary();
-        if ((mark.Materials != m_materials.Count) || (mark.Screens != m_screenSurfaces.Count) || (mark.Scopes != m_materialScopes.Count)) {
+        if ((mark.Materials != MaterialEnd) || (mark.Screens != m_screenSurfaces.Count) || (mark.Scopes != m_materialScopes.Count)) {
             throw new InvalidOperationException(message: "A retained emission must use materials and screens registered before its mark.");
         }
         var scope = ((m_materialScopes.Count == 0) ? null : m_materialScopes[^1]);
@@ -71,7 +75,9 @@ public sealed partial class SdfProgramBuilder {
 
         return new Emission {
             First = mark.Instructions,
-            FirstInstance = mark.Instances,
+            FirstInstance = (m_instanceBase + mark.Instances),
+            FirstBakeUnion = mark.BakeUnions,
+            BakeUnions = (m_bakeUnions - mark.BakeUnions),
             GlyphAtlas = (glyphs ? m_glyphAtlas : default),
             GlyphStroke = (glyphs ? m_glyphStroke : float.PositiveInfinity),
             Instructions = instructions,
@@ -82,7 +88,7 @@ public sealed partial class SdfProgramBuilder {
             Samples = CollectionsMarshal.AsSpan(list: m_sampledBindings)[mark.Samples..].ToArray(),
             EmitterFaces = CollectionsMarshal.AsSpan(list: m_emitterFaces)[mark.EmitterFaces..].ToArray(),
             Windows = windows,
-            Materials = m_materials.Count,
+            Materials = MaterialEnd,
             ScopeBase = scope?.MaterialBase,
             Shapes = (m_shapeCount - mark.Shapes),
             Recolor = m_materialRecolor,
@@ -90,7 +96,7 @@ public sealed partial class SdfProgramBuilder {
         };
     }
     /// <summary>Returns whether the current palette and material scope match a retained emission's.</summary>
-    public bool CanAppendEmission(Emission emission) => ((emission.Materials == m_materials.Count) && (emission.ScopeBase == ((m_materialScopes.Count == 0) ? null : m_materialScopes[^1].MaterialBase)));
+    public bool CanAppendEmission(Emission emission) => ((emission.Materials == MaterialEnd) && (emission.ScopeBase == ((m_materialScopes.Count == 0) ? null : m_materialScopes[^1].MaterialBase)));
     /// <summary>Appends a retained emission using the same material ids, relocating its instruction references.</summary>
     public void AppendEmission(Emission emission) {
         ArgumentNullException.ThrowIfNull(emission);
@@ -98,18 +104,26 @@ public sealed partial class SdfProgramBuilder {
         if (!CanAppendEmission(emission: emission)) {
             throw new InvalidOperationException(message: "A retained emission requires the same palette and material scope base.");
         }
-        if ((m_instances.Count + emission.Instances.Length) > MaxInstances) {
+        if ((m_instanceBase + m_instances.Count + emission.Instances.Length) > MaxInstances) {
             throw new SdfProgramCapacityException(capacity: "instances", limit: MaxInstances, message: $"A program may declare at most {MaxInstances} instances.");
         }
         if (emission.GlyphAtlas != default) { SampleGlyphAtlas(atlas: emission.GlyphAtlas); }
         m_glyphStroke = MathF.Min(x: m_glyphStroke, y: emission.GlyphStroke);
         var offset = (m_instructions.Count - emission.First);
-        var instanceBase = m_instances.Count;
+        var instanceBase = (m_instanceBase + m_instances.Count);
+        // A union is named by the builder's count when it opened, so the emission's unions take the counts they would
+        // have opened at here: two emissions appended side by side never share one.
+        var unionOffset = (m_bakeUnions - emission.FirstBakeUnion);
 
         m_instructions.AddRange(collection: emission.Instructions);
         foreach (var instance in emission.Instances) {
-            m_instances.Add(item: instance with { First = (instance.First + offset), End = (instance.End + offset) });
+            m_instances.Add(item: instance with {
+                BakeUnion = ((instance.BakeUnion < 0) ? -1 : (instance.BakeUnion + unionOffset)),
+                End = (instance.End + offset),
+                First = (instance.First + offset),
+            });
         }
+        m_bakeUnions += emission.BakeUnions;
         foreach (var polygon in emission.Polygons) {
             m_convexPolygonProfiles.Add(item: ((polygon.InstructionIndex + offset), polygon.Vertices));
         }

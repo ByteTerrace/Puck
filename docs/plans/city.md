@@ -38,8 +38,8 @@ from stage 3.
 ## Stages and acceptance
 
 1. **Blockout and portal.** Four districts (square/market, terraces, works, quay) with separate pavement and road navigation domains, gallery painting portal, arrival/return frames, and a `citySeam` benchmark chapter. *Check:* walk in/out (`body.place`), painting shows square, `world.navigation route` reaches every district.
-2. **Citizens at scale.** `worlds/standard/citizen.puck` kit (`overlap` contact, `autonomy`), `navigated` producers over shared district goal fields, clock-driven anchor schedules, and modular looks. *Check:* 2,000 active bodies (in 500-body steps), every citizen visits `>= 2` anchors/day with zero `$nav:<body>:unreachable`, player walks through crowds cleanly, `puck test --reproduce` passes.
-3. **Vehicles and market.** `worlds/standard/vehicle.puck` (`across` shaping, road loops, headlights, crossing holds) and escrow-based market stalls. *Check:* ~100 vehicles lap loops and yield at occupied crossings; stall purchases update purse/goods/stock/till; move vehicles onto `CurveFollow` once curve followers support stand-down/resume.
+2. **Citizens at scale.** The standard's citizen module (`worlds/standard/citizen.puck`: the kit with `overlap` contact and `autonomy` batching, a `navigated` producer, clock-driven schedules and modular looks) exists; the city places its crowd with it, over shared district goal fields. *Check:* 2,000 active bodies (in 500-body steps), every citizen visits `>= 2` anchors/day with zero `$nav:<body>:unreachable`, player walks through crowds cleanly, `puck test --reproduce` passes.
+3. **Vehicles and market.** The standard's vehicle module (`worlds/standard/vehicle.puck`: road loops as navigated stops or curve-following routes, grip shaping, crossing holds, possession and release) and market (`worlds/standard/market.puck`: stalls that move the price and one item between purse, till, stock and goods in one rule) exist; the city places about 100 vehicles and its market with them, and adds headlights. *Check:* ~100 vehicles lap loops and yield at occupied crossings; stall purchases update purse/goods/stock/till.
 4. **Look and night.** ~500 lights (400 fixed + 100 headlights), authored ink/hatching via [ink](ink.md), four-sided noon/dusk/night captures passing look-critic bar beside the gallery.
 5. **Remote topology.** Host city on a second authority (~2,100 movers); record `world.tick.interest-bytes` / `interest-bodies` and client frame time in motion through the square.
 6. **Perspectives.** Build top-down builder camera/verbs, driving camera/bindings, citizen possession/release resuming schedules, and progression-gated unlock refusals.
@@ -49,7 +49,7 @@ from stage 3.
 ## Expected engine gaps
 
 1. Local crowd avoidance at density beyond `FixedFlockSteering`.
-2. Many-lights ceiling (128/frame vs ~500; [illumination](illumination.md)).
+2. The cost of about 500 lights: the frame's lights are binned in a spatial grid (`SdfLightGrid`) rather than a 128-light mask, so what is left is what that many cost ([illumination](illumination.md)'s direct light at scale).
 3. Authored ink/hatching gaps ([ink](ink.md)).
 4. Per-recipient placement projection churn (`WorldRecipientView.Placements`).
 5. Nested view cost of a crowded painting (`views.nestingDepth`).

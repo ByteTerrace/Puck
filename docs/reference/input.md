@@ -65,13 +65,21 @@ which seat a pad drives is the router's slot resolver and the host's roster.
 
 Every press a seat sends carries the tick it was captured in and its offset into
 that tick, in fixed-point seconds (`WorldSeatInput` stamps it from the device's
-capture time, or from a scripted signal's exact offset). The fold that lands an
-admitted submission on its body (`WorldAcceptedInput.Fold`, the authority's and a
-client's prediction of its own body alike) keeps, for each of the body's
-channels, the earliest press's judged time (`WorldPressImage`): its capture tick
-and offset under the world's default `inputHistory.judgement: Capture`, or the
-admitting tick's start under `Admission`. The owner's calibration moves only what
-a rhythm judges, never this time. A latency hold that delays a seat's submission
+capture time, or from a scripted signal's exact offset). That is a claim: the
+input owner's door (`WorldInputOwner.TryAdmit`) decides the time each press is
+admitted at. It moves a claim from another process that is older than
+`inputHistory.maximumLatenessSeconds` (zero unless authored), out of order, or
+ahead of its tick to the admitting tick, and places a press behind a newer record
+of the owner's history at that record's time. The fold that lands an admitted
+submission on its body (`WorldAcceptedInput.Fold`, the authority's and a client's
+prediction of its own body alike) reads press times only from what the door
+admitted (`WorldAdmittedPresses`), never from the batch, and keeps, for each of
+the body's channels, the earliest press's judged time (`WorldPressImage`): its
+admitted tick and offset under the world's default `inputHistory.judgement:
+Capture`, or the admitting tick's start under `Admission`. A client predicting
+its own body judges its batches by the door's own rule
+(`WorldInputOwner.PredictRemote`). The owner's calibration moves only what a
+rhythm judges, never this time. A latency hold that delays a seat's submission
 carries the press times with it.
 
 A kit action whose press trigger fires on that press's edge fires at that time:
@@ -632,7 +640,8 @@ drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
   physical hardware.
 - **Xbox reaches the Share button and Elite paddles through neither XInput nor
   the inbox GameInput v0 runtime**; they need the GameInput redistributable,
-  which the engine does not ship. Impulse-trigger rumble needs a GameInput
+  which the launcher is to install on Windows ([the ruling](../decisions/input-channels.md#the-gameinput-redistributable-ships)),
+  and which a source build or an unlaunched copy does not have. Impulse-trigger rumble needs a GameInput
   runtime that `GameInputCreate` accepts; without the GameInput service it fails
   with `0xD0000034` (logged as `[gameinput]`), and rumble falls back to the two
   XInput body motors. A headset is read from XInput's voice-device capability

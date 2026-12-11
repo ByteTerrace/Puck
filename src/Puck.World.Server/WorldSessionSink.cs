@@ -390,7 +390,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             var primer = m_server.Document.BuildPrimerSnapshot(cells: cells);
             if (cells) {
                 WorldBootWork.Count(WorldBootWork.SessionPrimers);
-                WorldBootWork.Count(WorldBootWork.SessionPrimerCells, primer.FieldCells.Length);
+                WorldBootWork.Count(WorldBootWork.SessionPrimerCells, (primer.Fields.CellCount + primer.DocumentCells.Length));
             }
             DeliverSnapshot(snapshot: primer, stream: m_server.Output.OwnStamp);
         }
@@ -569,11 +569,12 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
 
             frame ??= m_server.Output.InterestFor(snapshot: in snapshot);
             var redacted = snapshot with { Entries = frame.Project(bodies) };
-            var cells = redacted.FieldCells;
+            var cells = redacted.DocumentCells;
             var replica = (Tier == WorldDisclosureTier.Replica);
 
             redacted = redacted with {
-                FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica),
+                DocumentCells = m_rows.Advance(m_view, m_cursor, cells, replica),
+                Fields = m_rows.AdvanceFields(m_view, redacted.Fields),
                 SolidScales = m_scales.Filter(m_view, redacted.SolidScales),
                 Inputs = inputs,
                 InputAnswers = answers,
@@ -583,14 +584,14 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             // rows are advanced again against the generation's whole document, so every observation the document owes
             // the observer rides it.
             if (PrimeAfterCut()) {
-                redacted = redacted with { FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica) };
+                redacted = redacted with { DocumentCells = m_rows.Advance(m_view, m_cursor, cells, replica) };
             }
             // The authority's declared-set revision moves for bodies the stream may never be shown, so the stream carries
             // its own, moved only by the roster it is delivered.
             redacted = redacted with { Revision = m_roster.Observe(frame.Roster(bodies, redacted.Entries.Span)) };
             redacted = m_server.PresentCues(redacted, m_view,
                 fullBodies: bodies.IsFull);
-            WorldBootWork.Count(WorldBootWork.SessionCellsDelivered, redacted.FieldCells.Length);
+            WorldBootWork.Count(WorldBootWork.SessionCellsDelivered, (redacted.Fields.CellCount + redacted.DocumentCells.Length));
             WorldBootWork.Count(WorldBootWork.SessionEntriesDelivered, redacted.Entries.Length);
             m_inner.DeliverSnapshot(snapshot: in redacted, stream: m_cursor.Stamp());
             // The cells the rows lent the snapshot were handed on with it.

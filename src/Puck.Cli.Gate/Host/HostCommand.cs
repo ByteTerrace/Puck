@@ -2,17 +2,13 @@ using System.CommandLine;
 
 namespace Puck.Cli.Host;
 
-/// <summary><c>puck host</c> — the verbs about the machine an agent runs on: <c>load</c> reports CPU, memory, disk and
+/// <summary><c>puck host</c> — the verbs about the machine an agent runs on: <c>load</c> reports CPU, disk and
 /// GPU busyness as admission lines (see <see cref="HostLoadMonitor"/>).</summary>
 public static class HostCommand {
     private const string AllocationsVerb = "host allocations";
     private const string HeapVerb = "host heap";
     private const string LoadVerb = "host load";
     private const string SamplesVerb = "host samples";
-
-    // What a reading reports a start's demand for: each kind, and the windowed World whose mesh store is cold, whose peak is
-    // measured apart from the warm one's, beside every profile (each backend, store and document) this machine has measured.
-    private static readonly HostStartProfile[] Profiles = [.. Enum.GetValues<HostStartKind>().Select(static kind => new HostStartProfile(Kind: kind)), new HostStartProfile(Kind: HostStartKind.WindowedWorld).Cold];
 
     private static int Load(bool watch, int interval, int window, HostLoadThresholds thresholds, bool json, CancellationToken cancellationToken) {
         using var records = CliJsonLines.Open(json: json);
@@ -30,19 +26,14 @@ public static class HostCommand {
             var lines = monitor.Observe(sample: sample);
             // What other processes used over the reading's own second, so a reading taken beside other work says so.
             var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false);
-            var demands = Profiles.Concat(HostStartTracker.Session.MeasuredProfiles()).Distinct().Select(profile => HostStartTracker.Session.Judge(
-                sample, profile, thresholds, TimeProvider.System, reserve: false)).ToArray();
 
             if (records is null) {
                 foreach (var line in lines) {
                     Console.Out.WriteLine(value: line);
                 }
                 if (lines.Count > 0) {
-                    foreach (var demand in demands) {
-                        Console.Out.WriteLine(FormattableString.Invariant($"admission {(demand.Profile ?? demand.Kind).Name}: headroom={demand.HeadroomGb:0.0}GB peak={demand.OwnGb:0.0}GB growth={demand.GrowthGb:0.0}GB need={demand.NeedGb:0.0}GB commit-covered={demand.CommitCovered} freeRAM={demand.FreeRamGb:0.0}GB privateResident={demand.ResidentOwnGb:0.0}GB privateResidentGrowth={demand.ResidentGrowthGb:0.0}GB privateResidentNeed={demand.ResidentNeedGb:0.0}GB workingSet={Measured(demand.WorkingSetOwnGb)} ram-covered={demand.PhysicalCovered} admitted={demand.Covered}"));
-                    }
                     foreach (var start in sample.Starts ?? []) {
-                        Console.Out.WriteLine(FormattableString.Invariant($"start {start.Profile.Name} {start.Id}: private={start.PrivateGb:0.0}GB privateResident={Measured(start.PrivateResidentGb)} workingSet={Measured(start.WorkingSetGb)} judged={start.ResidentGb:0.0}GB ready={start.Ready}{start.IdleNote}"));
+                        Console.Out.WriteLine(FormattableString.Invariant($"start {start.Kind} {start.Id}: cpu={start.CpuSeconds:0.0}s{start.IdleNote}"));
                     }
                     Console.Out.WriteLine(value: $"provenance: {provenance}");
                 }
@@ -52,35 +43,11 @@ public static class HostCommand {
                     ["cpuPercent"] = Finite(value: monitor.CpuMean),
                     ["freeRamGb"] = Finite(value: sample.FreeRamGb),
                     ["freeDiskGb"] = Finite(value: sample.FreeDiskGb),
-                    ["commitPercent"] = Finite(value: sample.CommitPercent),
-                    ["commitChargeGb"] = Finite(sample.CommitChargeGb),
-                    ["commitLimitGb"] = Finite(sample.CommitLimitGb),
                     ["starts"] = new System.Text.Json.Nodes.JsonArray([.. (sample.Starts ?? []).Select(static start => new System.Text.Json.Nodes.JsonObject {
                         ["id"] = start.Id,
                         ["kind"] = start.Kind.ToString(),
-                        ["profile"] = start.Profile.Name,
-                        ["privateGb"] = Finite(start.PrivateGb),
-                        ["privateResidentGb"] = Finite(start.PrivateResidentGb),
-                        ["workingSetGb"] = Finite(start.WorkingSetGb),
-                        ["judgedResidentGb"] = Finite(start.ResidentGb),
-                        ["ready"] = start.Ready,
+                        ["cpuSeconds"] = Finite(start.CpuSeconds),
                         ["idleSince"] = start.IdleSince,
-                    })]),
-                    ["demands"] = new System.Text.Json.Nodes.JsonArray([.. demands.Select(static demand => new System.Text.Json.Nodes.JsonObject {
-                        ["kind"] = demand.Kind.ToString(),
-                        ["profile"] = (demand.Profile ?? demand.Kind).Name,
-                        ["headroomGb"] = Finite(demand.HeadroomGb),
-                        ["peakGb"] = Finite(demand.OwnGb),
-                        ["growthGb"] = Finite(demand.GrowthGb),
-                        ["needGb"] = Finite(demand.NeedGb),
-                        ["commitCovered"] = demand.CommitCovered,
-                        ["freeRamGb"] = Finite(demand.FreeRamGb),
-                        ["privateResidentGb"] = Finite(demand.ResidentOwnGb),
-                        ["privateResidentGrowthGb"] = Finite(demand.ResidentGrowthGb),
-                        ["privateResidentNeedGb"] = Finite(demand.ResidentNeedGb),
-                        ["workingSetGb"] = Finite(demand.WorkingSetOwnGb),
-                        ["ramCovered"] = demand.PhysicalCovered,
-                        ["admitted"] = demand.Covered,
                     })]),
                     ["reuseNodes"] = sample.ReuseNodes,
                     ["gpuHolder"] = sample.GpuHolder,
@@ -106,65 +73,42 @@ public static class HostCommand {
             : CliExit.Success);
     }
     private static double? Finite(double value) => (double.IsFinite(d: value) ? Math.Round(value: value, digits: 1) : null);
-    private static string Measured(double gb) => (double.IsFinite(d: gb) ? FormattableString.Invariant($"{gb:0.0}GB") : "unmeasured");
     private static Command CreateLoad() {
-        var jsonOption = CliOptions.Json(description: "Write one JSON object per transition reading: at, cpuPercent (window mean), freeRamGb, freeDiskGb, commitPercent, commitChargeGb, commitLimitGb, starts (with private, private working-set and working-set GB), per-kind demands, reuseNodes, gpuHolder, heavyTestHolder and admission; an unreported figure is null.");
+        var jsonOption = CliOptions.Json(description: "Write one JSON object per transition reading: at, cpuPercent (window mean), freeRamGb, freeDiskGb, starts (each with its id, kind, cpuSeconds and idleSince), reuseNodes, gpuHolder, deviceTotalGb, deviceUsedGb, heavyTestHolder, admission and provenance; an unreported figure is null.");
         var watchOption = new Option<bool>(name: "--watch") { Description = "Keep reading every --interval seconds and print a line on each transition, until cancelled." };
         var intervalOption = CliOptions.Count(defaultValue: 10, description: "Seconds between readings with --watch.", minimum: 1, name: "--interval");
         var windowOption = CliOptions.Count(defaultValue: 6, description: "Readings the CPU mean covers with --watch; CAPACITY waits until that many exist.", minimum: 1, name: "--window");
-        var capacityCpuOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.CapacityCpuPercent, description: "CAPACITY needs the CPU mean below this percentage (with --commit-reserve).", maximum: 100, minimum: 0, name: "--capacity-cpu");
+        var capacityCpuOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.CapacityCpuPercent, description: "CAPACITY needs the CPU mean below this percentage.", maximum: 100, minimum: 0, name: "--capacity-cpu");
         var deviceFullOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.DeviceFullPercent, description: "A further device start finds no GPU headroom beside a working device holder while the dedicated video memory in use is at or over this percentage of the device's.", maximum: 100, minimum: 0, name: "--device-full");
-        var commitReserveOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.CommitReservePercent, description: "The percentage of the commit limit that must stay unclaimed after a start's commit need, when the platform reports a limit; CAPACITY needs the headroom to hold it.", maximum: 100, minimum: 0, name: "--commit-reserve");
-        var pressureRamOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.PressureRamGb, description: "PRESSURE when free memory is below this many gigabytes; a start must also leave this much free once its expected working set is taken.", minimum: 0, name: "--pressure-ram");
         var pressureDiskOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.PressureDiskGb, description: "PRESSURE when free disk on the working directory's drive is below this many gigabytes.", minimum: 0, name: "--pressure-disk");
 
-
         var command = new Command(
-            description: "Report CPU, memory, disk and GPU busyness as admission lines: GPU busy|idle, PRESSURE, CAPACITY, LOADED.",
+            description: "Report CPU, disk and GPU busyness as admission lines: GPU busy|idle, PRESSURE, CAPACITY, LOADED.",
             name: "load"
-        ) { watchOption, intervalOption, windowOption, capacityCpuOption, commitReserveOption, deviceFullOption, pressureRamOption, pressureDiskOption, jsonOption };
+        ) { watchOption, intervalOption, windowOption, capacityCpuOption, deviceFullOption, pressureDiskOption, jsonOption };
 
         command.Detail(detail: $"""
-              Lines (each carries cpu=, freeRAM=, freeDisk=, commit= where the platform reports a commit limit, and reuseNodes=):
+              Lines (each carries cpu=, freeRAM=, freeDisk= and reuseNodes=; freeRAM is a reading, which no admission judges):
                 GPU busy (<process> <id>) | GPU idle   at the first reading and on every change after
-                PRESSURE <why>                         free memory or disk falls under its pressure
-                                                       threshold, and again when the reasons change
-                CAPACITY                               otherwise, the CPU mean under --capacity-cpu and the
-                                                       commit headroom at or above --commit-reserve of the
-                                                       commit limit, once --window readings exist
+                PRESSURE <why>                         free disk falls under its pressure threshold, and
+                                                       again when the reasons change
+                CAPACITY                               otherwise, the CPU mean under --capacity-cpu, once
+                                                       --window readings exist
                 LOADED                                 otherwise, once --window readings exist: capacity ended
               One line per transition: a state that holds prints nothing more.
-              Each transition also reports, per start profile (each kind, and a windowed World with a cold mesh store,
-              whose bake reaches a far larger peak), what a start of that profile needs in two quantities: its
-              private bytes (expected peak plus the growth running starts have left) against the commit headroom less
-              the reserve (commit-covered), and its private working set (the same sum in privately resident memory,
-              privateResidentNeed) against free RAM above the pressure floor (ram-covered). Private bytes are commit
-              and overstate residency (a driver's device-memory mirror charges commit and holds no page); the whole
-              working set overstates it too (clean mapped-file and image pages are shared and reclaimed), so it is
-              printed (workingSet=, unmeasured before the kind's first observation) and never judged. admitted= is
-              both, the decision gate, lease and the MCP World start make for that kind. Each live start's kind, PID,
-              private bytes, private working set, working set, the figure judged and readiness follow, and
-              "idle since <time>" when the start has used under HostStartTracker.BusyCpuSeconds of CPU for a plateau
-              (a hung test run): admission then counts only what it holds now, expects no growth from it, and a
-              heavy suite no longer waits for it to exit. The mark is shared (puck lease list names it too); the
-              verb never stops the process, which its owner decides.
-              A profile's expected peak (a start's kind, and for a windowed World its backend and whether its mesh
-              store is warm) is the high percentile of its last ten observed starts, kept per machine in the
-              lease root, so one unusual session moves it only briefly; unused growth tapers away over
-              HostStartTracker.Plateau and returns on renewed allocation, and goes at once for an idle start. An expectation the machine could not
-              hold even with every admitted start gone is judged as the lesser of itself and the figure an
-              unmeasured kind gets (peak= shows the figure judged), so an inflated expectation cannot refuse every
-              start and lock out the observations that would lower it.
+              Each transition also lists each live start (a World, a test-batch worker or a heavy test run): its kind,
+              PID and CPU time, and "idle since <time>" when the start has used under HostIdleness.BusyCpuSeconds of CPU for
+              HostIdleness.Plateau (a hung test run): a device start then no longer waits for it to give up the GPU, and a
+              heavy suite no longer waits for it to exit. The mark is shared (puck lease list names it too); the verb never
+              stops the process, which its owner decides.
               PRESSURE wins over CAPACITY within one reading. Defaults scale with the machine: CAPACITY needs three
-              logical processors idle, but never fewer than 40% of them nor more than half; PRESSURE is free RAM
-              below 1/8 of the installed memory (rounded up to whole gigabytes) or free disk below
-              {HostLoadThresholds.DiskPressureGb}GB. No fixed amount of free RAM or commit gates a start: it needs its own private
-              working set free above the pressure floor and its own private bytes plus the reserve in the commit headroom. A
-              device start beside a working device holder also needs the GPU's dedicated video memory in use (read from
-              the system's GPU Process Memory counters and the adapter's recorded size; deviceTotalGb and deviceUsedGb in
-              --json) under {HostLoadThresholds.ThisMachine.DeviceFullPercent:0.##}% of the device's (--device-full): devices share the GPU by measured
+              logical processors idle, but never fewer than 40% of them nor more than half; PRESSURE is free disk below
+              {HostLoadThresholds.DiskPressureGb}GB. Memory gates no start. A device start beside a working device holder
+              also needs the GPU's dedicated video memory in use (read from the system's GPU Process Memory counters and the
+              adapter's recorded size; deviceTotalGb and deviceUsedGb in --json) under
+              {HostLoadThresholds.ThisMachine.DeviceFullPercent:0.##}% of the device's (--device-full): devices share the GPU by measured
               headroom, an idle holder gives its place back, and a GPU the platform cannot measure reads as full. Here:
-              CPU below {HostLoadThresholds.ThisMachine.CapacityCpuPercent:0.#}%, {HostLoadThresholds.ThisMachine.CommitReservePercent:0.##}% of the commit limit kept unclaimed (allocation fails at the limit with RAM still free); pressure below {HostLoadThresholds.ThisMachine.PressureRamGb:0.##}GB RAM. Options override these defaults; gate, lease and the MCP World start admit by them unchanged.
+              CPU below {HostLoadThresholds.ThisMachine.CapacityCpuPercent:0.#}%. Options override these defaults; gate, lease and the MCP World start admit by them unchanged.
 
               GPU work is a World that opens a device (Puck.World or Puck.World.dll), or a test host for {string.Join(separator: ", ", values: HostProcesses.DeviceTestAssemblies)}
               whose arguments can select a Gpu-trait test: a run carrying --filter-not-trait Category=Gpu is not. Builds,
@@ -178,7 +122,7 @@ public static class HostCommand {
               reading ends with its provenance line: the CLI's build, the checkout, the machine and the CPU other
               processes used over the reading (foreign=), marked PARTIAL past Puck.Hosting.ForeignLoad's limit.
 
-              Thresholds must be finite and nonnegative; --capacity-cpu and --commit-reserve must be at most 100.
+              Thresholds must be finite and nonnegative; --capacity-cpu and --device-full must be at most 100.
               Exit codes: 0 done; 2 refused (invalid thresholds or an interval or window below 1); 130 cancelled.
             """);
         command.SetAction(action: (parseResult, cancellationToken) => Task.Run(function: () => Load(
@@ -187,11 +131,8 @@ public static class HostCommand {
             json: parseResult.GetValue(option: jsonOption),
             thresholds: new HostLoadThresholds(
                 CapacityCpuPercent: parseResult.GetValue(option: capacityCpuOption),
-                CommitReservePercent: parseResult.GetValue(option: commitReserveOption),
                 DeviceFullPercent: parseResult.GetValue(option: deviceFullOption),
-                InstalledRamGb: HostLoadThresholds.ThisMachine.InstalledRamGb,
-                PressureDiskGb: parseResult.GetValue(option: pressureDiskOption),
-                PressureRamGb: parseResult.GetValue(option: pressureRamOption)
+                PressureDiskGb: parseResult.GetValue(option: pressureDiskOption)
             ),
             watch: parseResult.GetValue(option: watchOption),
             window: parseResult.GetValue(option: windowOption)

@@ -302,6 +302,18 @@ bool sdfGlassClaimTile(uint tile, uint2 extent, out uint slot) {
 bool sdfGlassClaimSlot(uint2 pixel, uint2 extent, out uint slot) {
     return sdfGlassClaimTile(sdfGlassTileOf(pixel, extent), extent, slot);
 }
+// Adds one crossing's term to a channel's 64-bit optical depth sum, whose low word is the even `word`, in one atomic on
+// the sums' 64-bit view, as the thickness is added; a term of zero (a clear channel, or an empty span) adds nothing and
+// takes no atomic. The term is the channel's quantized absorption times the quantized span (sdfOpticalDepthTerm), which
+// a reader decodes from the two words (sdfOpticalDepthOf).
+void sdfGlassOpticalDepthAdd(uint word, float from, float to, bool positive, float density) {
+    uint2 term = sdfOpticalDepthTerm(from, to, density, SDF_GLASS_DEPTH_DISTANCE_SCALE, SDF_GLASS_ABSORPTION_SCALE);
+    uint64_t value = (((uint64_t)term.x) * ((uint64_t)term.y));
+
+    if (value != 0u) {
+        InterlockedAdd(sdfGlassLayersRW[word / 2u], (positive ? value : (uint64_t(0) - value)));
+    }
+}
 // Writes one crossing to a render pixel's sums, claiming its tile's slot first, in the form the head of this file names:
 // from the opaque hit where `relative` (a draw no ray starts inside, or one a portal plane cuts), from the near plane
 // otherwise. A pixel of a tile the pool holds no slot for writes nothing. The caller excludes helper lanes.
@@ -321,7 +333,9 @@ void sdfGlassAccumulate(uint2 pixel, uint2 extent, float t, float start, float o
     uint64_t distance = sdfOpticalDepthSpan(from, to, SDF_GLASS_DEPTH_DISTANCE_SCALE);
     uint before;
 
-    InterlockedAdd(sdfGlassLayersRW[word / 2u], (positive ? distance : (uint64_t(0) - distance)));
+    if (distance != 0u) {
+        InterlockedAdd(sdfGlassLayersRW[word / 2u], (positive ? distance : (uint64_t(0) - distance)));
+    }
     if (!relative) {
         InterlockedAdd(sdfGlassSumsRW[word + SdfGlassWindingWord], asuint(front ? -1 : 1), before);
         InterlockedAdd(sdfGlassSumsRW[word + SdfGlassMaterialWord], asuint((front ? -1 : 1) * (material + 1)), before);
@@ -333,7 +347,7 @@ void sdfGlassAccumulate(uint2 pixel, uint2 extent, float t, float start, float o
     }
 
     [unroll] for (uint channel = 0u; channel < 3u; channel++) {
-        sdfOpticalDepthAccumulate(sdfGlassSumsRW, word + 2u + 2u * channel, from, to, positive, absorption[channel]);
+        sdfGlassOpticalDepthAdd(word + 2u + 2u * channel, from, to, positive, absorption[channel]);
     }
 }
 #endif

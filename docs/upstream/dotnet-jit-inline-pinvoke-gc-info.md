@@ -23,4 +23,4 @@ Check a build's jitted code rather than waiting for the crash:
 
 ## Report
 
-Not filed yet.
+Not filed, by the owner's choice. A report, if one is ever filed, goes to dotnet/runtime with the BCL-only reproduction.

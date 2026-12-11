@@ -53,6 +53,7 @@ public abstract partial class StateRowJsonConverter<TRow> {
             ["reservedCapacity"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 },
             ["overflow"] = exportType(typeof(StateOverflow)),
             ["evicts"] = new JsonObject { ["type"] = "boolean" },
+            ["paced"] = new JsonObject { ["type"] = "boolean" },
             ["advance"] = exportType(typeof(StateAdvance)),
             ["draw"] = exportType(typeof(Draw)),
             ["drawCursor"] = new JsonObject { ["type"] = "integer" },

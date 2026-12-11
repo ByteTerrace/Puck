@@ -1,0 +1,31 @@
+{
+  "note": "The attachment lab's composition switches, read as a window over their own timeline: puck bench frames worlds/debug/labs/attachments.puck --plan worlds/debug/labs/attachments.sweep.json --window. The figure is dressed with the first arm before the window opens, so the window holds the helm and arm switches alone.",
+  "tour": {
+    "prelude": [
+      "world.wait bakes 300",
+      "world.wait residency 60",
+      "world.wait 240"
+    ],
+    "settle": 45,
+    "levelTolerance": 16,
+    "amberFraction": 0.02,
+    "columns": 4,
+    "cellWidth": 480,
+    "stops": [
+      {
+        "name": "dress",
+        "group": "attachments",
+        "note": "Helm 0 to 2 to 0, then arm 1 to 2, on the dressed figure.",
+        "lines": [],
+        "steps": [
+          { "at": 30, "run": "body.register attachArm 1 placement:attach-figure" },
+          { "at": 270, "run": "body.register attachHelm 2 placement:attach-figure" },
+          { "at": 510, "run": "body.register attachHelm 0 placement:attach-figure" },
+          { "at": 750, "run": "body.register attachArm 2 placement:attach-figure" }
+        ],
+        "opens": 240,
+        "settle": 990
+      }
+    ]
+  }
+}

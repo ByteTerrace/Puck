@@ -615,9 +615,10 @@ void sdfParticleMote(uint index, ViewportData view, bool glass) {
 
     uint record = sdfMeshRecord(row);
 
-    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 3u) & SDF_MESH_ABSENT_FLAG) != 0u) { return; }
+    // A row whose entry shows no mesh (absent, empty or past the table) has no surface to take a point from.
+    if (!sdfMeshShows(record)) { return; }
 
-    uint triangles = (sdfMeshRecordWord(record + SDF_MESH_INDEX_COUNT_WORD) / 3u);
+    uint triangles = (sdfMeshLookWord(record, SDF_MESH_ENTRY_INDEX_COUNT_WORD) / 3u);
 
     if (triangles == 0u) { return; }
 

@@ -57,9 +57,9 @@ public static class MeshSceneCommand {
             return 2;
         }
 
-        // The scene reads every group, so it is admitted as an offline bake before it loads the document, whose compiled form
-        // alone holds over a gigabyte.
-        using var heavy = WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: wait);
+        // The scene reads every group, so it holds the heavy lease before it loads the document, whose compiled form alone
+        // holds over a gigabyte.
+        using var heavy = WorldAdmission.HoldHeavy(verb: Verb, waitSeconds: wait);
 
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: world, verb: Verb)) {
             return CliExit.Refused;

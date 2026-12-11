@@ -3,7 +3,7 @@ using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
-/// <summary>The presentation context and live transform range used to compose field geometry.</summary>
+/// <summary>The presentation context used to compose field geometry.</summary>
 /// <param name="Probe">An offline diagnostic emission; ordinary composition never probes a worst-case scene.</param>
 /// <param name="RenderOrigin">The render-relative origin an emitter authoring render-relative geometry should
 /// subtract from world-space positions before emitting. <see cref="Vector3.Zero"/> today (every current host anchors
@@ -11,11 +11,6 @@ namespace Puck.SdfVm;
 /// <param name="ParkPosition">Where a hidden/unused dynamic-transform slot should sit this frame (a "parked" position
 /// far outside anything a view or the bake reaches) — the composed value a well-behaved
 /// <see cref="ISdfSceneEmitter.PackDynamicTransforms"/> writes for any slot it isn't actively using this frame.</param>
-/// <param name="SlotBase">The first dynamic-transform slot index this emitter owns (see
-/// <see cref="ISdfSceneEmitter.DynamicSlotCount"/>) — every slot this emitter writes in
-/// <see cref="ISdfSceneEmitter.PackDynamicTransforms"/>, and every <see cref="SdfProgramBuilder.TransformDynamic"/>/
-/// <see cref="SdfProgramBuilder.BeginInstanceDynamic"/> slot it bakes in <see cref="ISdfSceneEmitter.Emit"/>, must fall
-/// in <c>[SlotBase, SlotBase + DynamicSlotCount)</c>. Assigned contiguously after PrepareFrame; a changed encoded layout rebuilds the program.</param>
 /// <param name="InterpolationAlpha">The fraction in <c>[0, 1)</c> toward the current fixed simulation tick — the same
 /// value <see cref="ISdfFrameSource.CaptureFrame"/> received this call, threaded down so an emitter that needs to
 /// pose anchor-driven content (a camera rig following a live body, a smoothed pose read straight from sim state
@@ -28,13 +23,20 @@ public readonly record struct SdfEmitContext(
     bool Probe,
     Vector3 RenderOrigin,
     Vector3 ParkPosition,
-    int SlotBase,
     float InterpolationAlpha = 0f
 );
 /// <summary>A world geometry source. PrepareFrame reconciles its live state, Emit builds its field assets, and PackDynamicTransforms poses them. Rigid mesh copies do not enter the program.</summary>
 public interface ISdfSceneEmitter {
-    /// <summary>Reconciles live instances before the composition reads revisions and slot counts.</summary>
+    /// <summary>Reconciles live instances before the composition reads revisions and seats.</summary>
     void PrepareFrame() { }
+
+    /// <summary>Gets the seat space this emitter takes its dynamic-transform slots from (<see cref="SdfSlotSeats"/>), or
+    /// <see langword="null"/>, the default, for an emitter that takes none. Every slot it writes in
+    /// <see cref="PackDynamicTransforms"/>, and every slot it bakes into the program, lies in a seat it holds there, so a
+    /// slot keeps its row for as long as its owner holds the seat, whatever any other owner does. Every emitter of one
+    /// composition that takes slots takes them from one space, over which the composition lays its table and seats its
+    /// rigid copies' roots. It must stay the same for the emitter's lifetime.</summary>
+    SdfSlotSeats? Seats => null;
 
     /// <summary>Gets the local geometry slots whose meshes are templates, drawn only by their copies.</summary>
     IReadOnlyList<int> MeshAssetSlots => [];
@@ -72,17 +74,29 @@ public interface ISdfSceneEmitter {
     /// content — materials/instructions/instances accumulate across the whole composed list).</param>
     /// <param name="context">This call's context (see <see cref="SdfEmitContext"/>) — <see cref="SdfEmitContext.Probe"/>
     /// is true only for an offline diagnostic emission, which an emitter may answer with its largest legal form, and
-    /// false for every composed frame; <see cref="SdfEmitContext.SlotBase"/> is this emitter's assigned dynamic-transform
-    /// range.</param>
+    /// false for every composed frame.</param>
     void Emit(SdfProgramBuilder builder, in SdfEmitContext context);
 
-    /// <summary>Gets the actual encoded transform count after PrepareFrame. The host recomputes the live layout each frame.</summary>
-    int DynamicSlotCount => 0;
+    /// <summary>Names this source's segments of the composed program (<see cref="SdfProgramSegments.Emit{TState}"/>),
+    /// each a part of its content emitted alone and kept until the revision the source names for it moves. The host asks
+    /// only when a revision component of the source moved (<see cref="WriteRevision"/>), and its segments stand
+    /// otherwise; a segment the source held and does not name leaves the program. A segment's emission may run twice
+    /// (at other material ids and instance ordinals), so it records nothing it cannot record again, and whatever the
+    /// source keeps beside a segment (picks, draws, ranges of instances) it keeps for as long as the segment stands.
+    /// The default names one segment, <see cref="Emit"/>'s whole content, emitted each time the host asks.</summary>
+    /// <param name="segments">The composition's segments, open on this source.</param>
+    /// <param name="context">This call's context, as <see cref="Emit"/> takes it.</param>
+    void EmitSegments(SdfProgramSegments segments, in SdfEmitContext context) =>
+        segments.Emit(
+            emit: static (builder, state) => state.Emitter.Emit(builder: builder, context: in state.Context),
+            key: 0L,
+            revision: segments.PassSerial,
+            state: (Emitter: this, Context: context)
+        );
 
     /// <summary>Packs this frame's moved dynamic transforms into <paramref name="slots"/> — the shared table every
-    /// emitter's slots live in, which keeps its contents across frames; write only <c>slots[context.SlotBase]</c>
-    /// through <c>slots[context.SlotBase + DynamicSlotCount - 1]</c>. The default no-op is correct for a
-    /// <see cref="DynamicSlotCount"/>-0 emitter (there is nothing to pack).
+    /// emitter's slots live in, which keeps its contents across frames; write only rows of seats this emitter holds in
+    /// <see cref="Seats"/>. The default no-op is correct for an emitter that takes no seat (there is nothing to pack).
     /// <para>
     /// When <see cref="SdfMovedTransforms.Everything"/> holds, the host has parked the whole table at
     /// <see cref="SdfEmitContext.ParkPosition"/> and the emitter packs every slot it uses. Otherwise the emitter packs
@@ -90,19 +104,19 @@ public interface ISdfSceneEmitter {
     /// settling, settles each through <see cref="SdfMovedTransforms.Commit(int, int, bool, bool)"/> (writing its slots through <see cref="SdfMovedTransforms.Write"/>, or handing over their prior contents), and owes a
     /// vacated owner's parked range through <see cref="SdfMovedTransforms.Owe"/>. Every slot an owner leaves unused
     /// holds <see cref="SdfEmitContext.ParkPosition"/>, never a stale or zero transform: a parked slot must read as
-    /// hidden, not as identity-posed geometry at the origin.
+    /// hidden, not as identity-posed geometry at the origin. The host parks the rows of every seat given back before any
+    /// emitter packs (<see cref="SdfSlotSeats.ParkUnheld"/>).
     /// </para>
-    /// <para>It is called every packed frame whatever <see cref="DynamicSlotCount"/> is, zero included, so whatever an
-    /// emitter derives from its slots (media riding them, cues, forms) follows them as they empty.</para></summary>
+    /// <para>It is called every packed frame whatever seats the emitter holds, none included, so whatever an emitter
+    /// derives from its slots (media riding them, cues, forms, the copies it reports) follows them as they empty.</para></summary>
     /// <param name="slots">The shared dynamic-transform table.</param>
-    /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.SlotBase"/>
-    /// and <see cref="SdfEmitContext.ParkPosition"/>.</param>
+    /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.ParkPosition"/>.</param>
     /// <param name="moved">The frame's moved set, which every repacked or vacated owner reports to.</param>
     void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) { }
 
     /// <summary>Gets the number of independent revision counters this emitter watches (0 = never changes, the default
-    /// — a purely static emitter). Read once by the composition host to lay out its revision vector, so — exactly like
-    /// <see cref="DynamicSlotCount"/> — it must stay constant for the emitter's lifetime.
+    /// — a purely static emitter). Read once by the composition host to lay out its revision vector, so it must stay
+    /// constant for the emitter's lifetime.
     /// <para>
     /// An emitter watching several counters declares several components, never their sum. A sum can cancel: not every
     /// counter in this codebase is monotonic (at least one is assigned from a server-supplied snapshot value and can

@@ -7,8 +7,9 @@ namespace Puck.World;
 /// <summary>
 /// Feeds the presentation's background GPU budget (<see cref="SdfGpuWorkBudget"/>) the frame's reading, once a frame on
 /// the frame thread: the display's period (<see cref="FrameContext.DisplayHertz"/>) and the GPU time every node of the
-/// render graph took, read back from their timestamps (a <see cref="WorldFrameLoadSource"/> over every node), so the
-/// budget's share follows what the frame's own work leaves free (<see cref="SdfGpuWorkBudget.Observe"/>), with the
+/// render graph took, read back from their timestamps (a <see cref="WorldFrameLoadSource"/> over every node), to which the
+/// budget adds the residencies' uploads they reported (<see cref="SdfGpuWorkBudget.Uploaded"/>), so the budget's share
+/// follows what the frame's whole GPU work leaves free (<see cref="SdfGpuWorkBudget.Observe"/>), with the
 /// frame's span on the queue's timestamp clock, which the budget judges against the background jobs that ran ahead of it
 /// (<see cref="SdfGpuWorkBudget.FramesMissedBehind"/>), and the adapter's clock share (<see cref="WorldGpuTiming.ClockShare"/>),
 /// which bounds the owed allowance at the adapter's full clock. It keeps the timestamp demand, and with it the adapter's

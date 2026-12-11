@@ -58,7 +58,8 @@ machine's memory (the owner's direction).
 
 - **Coding lanes.** Within AGENTS.md's cap, the lead watches measured load (available memory, commit
   charge, CPU, live compilers and Worlds) and holds the next start when memory runs low. Admission
-  holds every heavy and World start to commit headroom by itself
+  holds every heavy and World start to disk, CPU and GPU headroom by itself and never to memory, which
+  a World's own account paces
   ([verification](../../verification/SKILL.md#what-uses-the-gpu),
   [admission](../../../../docs/reference/cli.md#puck-host-loadadmission-lines-for-the-machine)), and
   `puck host load` explains a refusal numerically.
@@ -133,7 +134,9 @@ is merged. `puck worktree-report --into <integration branch>`
 ([reference](../../../../docs/reference/cli.md#puck-worktree-reportremoval-report)) lists each local branch
 and worktree with whether its work landed and what blocks its removal; it changes nothing. Never
 remove a worktree a running review or lane still reads, and never chain a removal after its merge in
-one command: remove it only after its merge commit exists.
+one command: remove it only after its merge commit exists. Remove a worktree's directory junctions first: `git worktree
+remove` deletes through them, into whatever they point at
+([the caution](../../../../docs/development/contributing.md#hardware-and-toolchain-cautions)).
 
 **The batch's proof.** The sweep (`puck sweep --tour --baseline <previous report.json>`,
 [CLI reference](../../../../docs/reference/cli.md#puck-sweepa-worlds-sweep)) is the batch's proof

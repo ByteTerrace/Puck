@@ -1,0 +1,91 @@
+// The rows the Moth's rig reads from the world, a library: the curves her gait, mantle and turn-around are keyed by, the
+// followers her pace, turn, lean and vertical speed pass through, and the blink that closes her eyes now and then. Her
+// unsuited body (body.puck) and her power suits (suits.puck, and the suits another world builds over her through
+// suit-wearer.puck) ride the same ones, so each row has one home here. A world that wears any of them expands
+// `pilotRig()` once, in its own document, beside the creations it dresses (`pilotBody` in body.puck, which adds her own
+// stride, and the suits in moth.puck).
+//
+// The blink is two rules over a cell of body 0's, as every character's would be: a look's `poses` reads the cell
+// (`blink: "state.blink.$body"`), so her lids close for 0.12 seconds and open for a random rest of 75 to 150 ticks.
+import "../../../standard/rig"
+
+template pilotRig() {
+  curves: concat(gaitCurves, mantleCurves, turnAroundCurves)
+
+  dynamics [
+    // Her pace, the speed her gait curves read, settles without overshoot so a stick sweep eases the stride open.
+    {
+      f: 3
+      name: "gait-pace"
+      r: 0
+      zeta: 1
+    }
+    // The turn her hips trail and settle from, and the lean her planar acceleration builds.
+    {
+      f: 2.2
+      name: "body-turn"
+      r: 0
+      zeta: 0.55
+    }
+    {
+      f: 1.8
+      name: "body-lean"
+      r: 0
+      zeta: 0.75
+    }
+    // Her vertical speed for the air pose: quick and critically damped, so the tuck follows the arc closely.
+    {
+      f: 5
+      name: "body-air"
+      r: 0
+      zeta: 1
+    }
+    // Her vertical speed for the landing give: slow enough to still read the fall a beat after touchdown, and
+    // underdamped so the crouch springs back up past rest.
+    {
+      f: 2.2
+      name: "body-land"
+      r: 0
+      zeta: 0.5
+    }
+  ]
+
+  rule "blink-close" {
+    when blink[$each] == 0 and $tick >= blinkAt[$each]
+    mode: Level
+    forEach: blink
+    blink[$each] = 1
+    schedule blinkAt[$each] in 0.12s
+  }
+
+  rule "blink-open" {
+    when blink[$each] == 1 and $tick >= blinkAt[$each]
+    mode: Level
+    forEach: blink
+    blink[$each] = 0
+    generate(row: blinkRest)
+    blinkAt[$each] = $tick + blinkRest
+  }
+
+  state {
+    world {
+      table blink capacity(1) {
+        "0" = 0
+      }
+      table blinkAt {
+        "0" = 90
+      }
+      slot blinkRest: Int = 90 draw(
+        generator: {
+          bound: 1
+          mode: WithReplacement
+          rangeMax: 150
+          rangeMin: 75
+          source: UniformRange
+        },
+        skip: 0,
+        timing: Event
+      )
+    }
+  }
+}

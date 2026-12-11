@@ -61,110 +61,56 @@ public sealed partial class SdfProgram {
             Segments: segmentPlans
         );
     }
-    // Packs one fixed directory entry per segment followed by three vectors per compiled leaf slot:
+    // Packs one directory entry per directory row, at the rigid plan's offset plus the row, and three vectors per compiled
+    // leaf slot, a planned segment's slots together in the heap seat of the span that owns it:
     //   dir       = (absolute first-leaf vector, slot count, packed dynamic slot [PackTransformSlot],
     //                tail count | head count << RigidPlanHeadShift)
-    //   leaf      = (pose position.xyz, shapeInstruction | identityRotationBit | extendedBit), pose quaternion, tight sphere
-    //   extension = (prefix position.xyz, first fold instruction | identityRotationBit), prefix quaternion,
+    //   leaf      = (pose position.xyz, shapeRow | identityRotationBit | extendedBit), pose quaternion, tight sphere
+    //   extension = (prefix position.xyz, first fold row | identityRotationBit), prefix quaternion,
     //               (fold count, prefix scale, pose scale, distance scale)
-    // An extended leaf (one with a fold run or a non-unit scale) is followed by its extension slot. Original instruction
-    // ranges remain available to both generic evaluators.
-    private static void PackRigidPlan(Span<uint> words, int rigidPlanOffsetVectors, in RigidPlan plan) {
-        var leafTableOffsetVectors = (rigidPlanOffsetVectors + plan.Segments.Length);
+    // An extended leaf (one with a fold run or a non-unit scale) is followed by its extension slot. An unplanned segment's
+    // entry stays zero; the walk reads it only under SegmentRigidPlanFlag. Original instruction ranges remain available to
+    // both generic evaluators.
+    private static void PackRigidPlan(Span<uint> words, in RigidPlan plan, Seats seats, List<BoundRecord> segments, int[] owners) {
+        var rigidPlanOffsetVectors = seats.Layout.RigidPlanOffset;
 
         for (var segment = 0; (segment < plan.Segments.Length); segment++) {
             var segmentPlan = plan.Segments[segment];
-            var entryBase = ((rigidPlanOffsetVectors + segment) * WordsPerVector);
 
-            words[entryBase] = ((uint)(leafTableOffsetVectors + (3 * segmentPlan.FirstLeaf)));
+            if (!segmentPlan.Planned) { continue; }
+            var entryBase = ((rigidPlanOffsetVectors + seats.DirectoryRows[segment]) * WordsPerVector);
+            var leafBase = seats.Allocate(span: seats.SpanOfInstruction(instruction: segments[segment].Instruction, owners: owners), vectors: (3 * segmentPlan.LeafCount));
+
+            words[entryBase] = ((uint)leafBase);
             words[(entryBase + 1)] = ((uint)segmentPlan.LeafCount);
             words[(entryBase + 2)] = PackTransformSlot(slot: segmentPlan.DynamicSlot);
             words[(entryBase + 3)] = (((uint)segmentPlan.TailCount) | (((uint)segmentPlan.HeadCount) << RigidPlanHeadShift));
-        }
-
-        for (var index = 0; (index < plan.Leaves.Count); index++) {
-            var leaf = plan.Leaves[index];
-            var entryBase = ((leafTableOffsetVectors + (3 * index)) * WordsPerVector);
-
-            if (leaf.Slot == RigidLeafSlot.AxisScale) {
-                WriteVector4(
-                    words: words,
-                    baseIndex: entryBase,
-                    x: leaf.Pose.Scale.X,
-                    y: leaf.Pose.Scale.Y,
-                    z: leaf.Pose.Scale.Z,
-                    w: 0f
-                );
-                continue;
+            for (var slot = 0; (slot < segmentPlan.LeafCount); slot++) {
+                PackRigidLeaf(entryBase: ((leafBase + (3 * slot)) * WordsPerVector), leaf: plan.Leaves[(segmentPlan.FirstLeaf + slot)], seats: seats, words: words);
             }
-            if (leaf.Slot == RigidLeafSlot.Extension) {
-                WriteVector4(
-                    words: words,
-                    baseIndex: entryBase,
-                    x: leaf.Prefix.Position.X,
-                    y: leaf.Prefix.Position.Y,
-                    z: leaf.Prefix.Position.Z,
-                    w: 0f
-                );
-                words[(entryBase + 3)] = ((uint)Math.Max(val1: leaf.FoldFirst, val2: 0)) | (leaf.Prefix.Rotation.IsIdentity
-                    ? RigidLeafIdentityRotationFlag
-                    : 0u
-                );
-                WriteVector4(
-                    words: words,
-                    baseIndex: (entryBase + WordsPerVector),
-                    x: leaf.Prefix.Rotation.X,
-                    y: leaf.Prefix.Rotation.Y,
-                    z: leaf.Prefix.Rotation.Z,
-                    w: leaf.Prefix.Rotation.W
-                );
-                WriteVector4(
-                    words: words,
-                    baseIndex: (entryBase + (2 * WordsPerVector)),
-                    x: 0f,
-                    y: leaf.Prefix.Scale.X,
-                    z: leaf.Pose.Scale.X,
-                    w: leaf.DistanceScale
-                );
-                words[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
-                continue;
-            }
-
-            WriteVector4(
-                words: words,
-                baseIndex: entryBase,
-                x: leaf.Pose.Position.X,
-                y: leaf.Pose.Position.Y,
-                z: leaf.Pose.Position.Z,
-                w: 0f
-            );
-            words[(entryBase + 3)] = ((uint)leaf.ShapeInstruction) | (leaf.Pose.Rotation.IsIdentity
-                ? RigidLeafIdentityRotationFlag
-                : 0u
-            ) | (leaf.IsExtended
-                ? RigidLeafExtendedFlag
-                : 0u
-            ) | (leaf.IsAxisScaled
-                ? RigidLeafAxisScaledFlag
-                : 0u
-            );
-            WriteVector4(
-                words: words,
-                baseIndex: (entryBase + WordsPerVector),
-                x: leaf.Pose.Rotation.X,
-                y: leaf.Pose.Rotation.Y,
-                z: leaf.Pose.Rotation.Z,
-                w: leaf.Pose.Rotation.W
-            );
-            WriteVector4(
-                words: words,
-                baseIndex: (entryBase + (2 * WordsPerVector)),
-                x: leaf.BoundCenter.X,
-                y: leaf.BoundCenter.Y,
-                z: leaf.BoundCenter.Z,
-                w: leaf.BoundRadius
-            );
         }
+    }
+    private static void PackRigidLeaf(Span<uint> words, int entryBase, in RigidLeafPlan leaf, Seats seats) {
+        if (leaf.Slot == RigidLeafSlot.AxisScale) {
+            WriteVector4(words: words, baseIndex: entryBase, x: leaf.Pose.Scale.X, y: leaf.Pose.Scale.Y, z: leaf.Pose.Scale.Z, w: 0f);
+            return;
+        }
+        if (leaf.Slot == RigidLeafSlot.Extension) {
+            WriteVector4(words: words, baseIndex: entryBase, x: leaf.Prefix.Position.X, y: leaf.Prefix.Position.Y, z: leaf.Prefix.Position.Z, w: 0f);
+            words[(entryBase + 3)] = ((uint)((leaf.FoldFirst < 0) ? 0 : seats.Row(instruction: leaf.FoldFirst))) |
+                (leaf.Prefix.Rotation.IsIdentity ? RigidLeafIdentityRotationFlag : 0u);
+            WriteVector4(words: words, baseIndex: (entryBase + WordsPerVector), x: leaf.Prefix.Rotation.X, y: leaf.Prefix.Rotation.Y, z: leaf.Prefix.Rotation.Z, w: leaf.Prefix.Rotation.W);
+            WriteVector4(words: words, baseIndex: (entryBase + (2 * WordsPerVector)), x: 0f, y: leaf.Prefix.Scale.X, z: leaf.Pose.Scale.X, w: leaf.DistanceScale);
+            words[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
+            return;
+        }
+        WriteVector4(words: words, baseIndex: entryBase, x: leaf.Pose.Position.X, y: leaf.Pose.Position.Y, z: leaf.Pose.Position.Z, w: 0f);
+        words[(entryBase + 3)] = ((uint)seats.Row(instruction: leaf.ShapeInstruction)) |
+            (leaf.Pose.Rotation.IsIdentity ? RigidLeafIdentityRotationFlag : 0u) |
+            (leaf.IsExtended ? RigidLeafExtendedFlag : 0u) |
+            (leaf.IsAxisScaled ? RigidLeafAxisScaledFlag : 0u);
+        WriteVector4(words: words, baseIndex: (entryBase + WordsPerVector), x: leaf.Pose.Rotation.X, y: leaf.Pose.Rotation.Y, z: leaf.Pose.Rotation.Z, w: leaf.Pose.Rotation.W);
+        WriteVector4(words: words, baseIndex: (entryBase + (2 * WordsPerVector)), x: leaf.BoundCenter.X, y: leaf.BoundCenter.Y, z: leaf.BoundCenter.Z, w: leaf.BoundRadius);
     }
     // Whether [first, end) is a non-empty run of PushFields alone: the opens a rigid segment may lead with, which the walk
     // runs (SDF_FIELD_PUSH_SCOPE) before its leaves. A push reads none of the chain state (the point, the distance scale,

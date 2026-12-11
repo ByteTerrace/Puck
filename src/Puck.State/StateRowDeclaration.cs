@@ -94,7 +94,7 @@ public sealed record StateRowDeclaration(
             Enum: row.Enum,
             HostOwned: row.HostOwned,
             CellVisibility: row.CellVisibility
-        ) { Generated = row.Generated, DeclaresCellVisibility = ArenaLayout.DeclaresCellVisibility(row: row) };
+        ) { Generated = row.Generated, Paced = row.Paced, DeclaresCellVisibility = ArenaLayout.DeclaresCellVisibility(row: row) };
     }
 }
 

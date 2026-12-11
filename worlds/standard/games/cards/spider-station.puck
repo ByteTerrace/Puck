@@ -1,0 +1,210 @@
+// Spider on a game station's glass (../../game-station.puck): the standard's game (spider.puck) laid out by the solitaire
+// station (solitaire-station.puck) from Spider's layout, played from the station's near chair. A module library: what the
+// world holds per station and the one set of rules every station plays, which a room of stations takes by listing
+// `spiderStationGame` (../../game-station-set.puck), whose `suits` (1, 2 or 4) the game is played with: the station's
+// bodies wear the faces of those suits. Station `index` (its place in the world's list) plays table `index` of the game.
+//
+// The cards: Spider's 104 cards are 104 bodies of the `cardSlab` kit of their own (`<station>-spider<k>`, a pool standing
+// while the station shows Spider and released otherwise), each wearing the face its card's rank and suit show, since two
+// decks of two suits are four of one face and the station's shared 52 bodies cannot show them. A room holds bodies for
+// the record's `limit` stations showing Spider at once (its `bodies` past the room's largest other game's, reserved for
+// that many): a station past that shows that another table is playing it until one stops.
+//
+// The layout: the top row runs along the far side from the player's left: the stock, a gap, and eight places for the
+// runs gathered, each run of thirteen lying on its place a card on the one under it; the ten tableau columns fan toward the
+// player, each its face-down part under its face-up one, a card of the first twelve a fan's step from the one before it
+// and every card after them nearer, so the longest column the rules allow stays on the glass. The stock lies as a stack
+// of backs, a layer for each deal it still holds. The pick on the stock lays a row, and on a face-up card of a column
+// lifts the run from there. A score line inboard of each seated player's console reads the score, the moves made and the
+// runs gathered; the status line says Spider is on, a deal is under way, or the game is solved.
+import "spider"
+import "solitaire-station"
+
+// The names a station gives the second deck's bodies: the family keying each body's card, the pool's rows, and the
+// bodies' own.
+let spiderBodyRows = {
+  live: "spiderBodyLive"
+  at: "spiderBodyAt"
+  shown: "spiderBodyShown"
+  since: "spiderBodySince"
+}
+
+// The faces of the 104 cards of a game played in `suits` suits, in card order: card k is rank k % 13 + 1 of suit
+// floor(k / 13) % suits, whose face is the deck's card of that suit and rank.
+function spiderFaces(suits) = map(range(0, 104), k => cardFaces[13 * (floor(k / 13) % suits) + k % 13])
+
+// Spider's layout (solitaire-station.puck): the stock, the ten columns with their face-down parts, and the foundation of
+// the eight runs gathered, zone numbers as spider.puck's requests name them. The stock's fifty cards lie in layers of ten
+// over its outline; a pick lifts a run from a column and draws from the stock. A column fans `solitaireFan` a card to its
+// twelfth and `tail` after it, so its `spiderColumnCap` cards stand within the board area.
+function spiderLayout(suits = 4, tables = null) = {
+  game: spiderNames
+  title: "SPIDER"
+  columns: 10
+  pitch: 0.165
+  top: concat([0, -1], map(range(0, spiderRuns), k => spiderFoundation))
+  tableau: spiderColumns
+  piles: concat(
+    [solitairePile(zone: 0, pile: "spiderStockOf", cap: 5, read: false)],
+    map(
+      spiderColumns,
+      z => solitairePile(zone: z, pile: $"spiderPile{z}Of", under: $"spiderDown{z}Of", cap: spiderColumnCap)
+    ),
+    [solitairePile(zone: spiderFoundation, pile: "spiderFoundationOf", cap: 13 * spiderRuns, wrap: 13)]
+  )
+  stock: 0
+  stockPerLayer: 10
+  lifts: spiderColumns
+  draws [0]
+  start: 1
+  knee: 12
+  tail: 0.026
+  playing: spiderPlaying
+  won: spiderWon
+  cards: 104
+  deck: "spiderCards"
+  bodies {
+    cardOf: "spiderStationCardOf"
+    rows: spiderBodyRows
+    own: true
+    name: "spider"
+    faces: spiderFaces(suits)
+    tables: tables
+  }
+}
+
+// The hologram the station's chooser turns for Spider (`spiderEmblem`, game-station.puck's): two tableau columns of
+// three cards stepping down toward the viewer, the front one of each showing a pip.
+template spiderStationEmblem() {
+  prototype "spiderEmblem" {
+    document {
+      name: "spiderEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (side, c) in [-0.06, 0.06] {
+        for k in range(0, 3) {
+          gameStationHoloCard(
+            name: $"card-{c}-{k}",
+            at: [(side + 0.02 * (k - 1)), (0.185 - (0.04 * k)), (0.02 * (1 - k))],
+            half: [0.045, 0.065]
+          )
+        }
+        gameStationHoloPip(name: $"pip-{c}", at: [(side + 0.02), 0.105, -0.02], size: 0.03)
+      }
+    }
+  }
+}
+
+// What the world holds for every station, at its top level where its body order wants the markers: the emblem its
+// chooser turns, each station's outlines, markers and cards.
+template spiderStationSet(stations, suits = 4) {
+  prototypes {
+    spiderStationEmblem()
+  }
+  solitaireStationSet(layout: spiderLayout(suits), stations: stations)
+}
+
+// Every slot a card can lie in at a station, inside the world's `state` block.
+template spiderSlotsGraph() {
+  solitaireSlotsGraph(layout: spiderLayout())
+}
+
+// The stations' state, inside the world's `state.world` block beside the card stations': the game at one table a
+// station, none playing until its station shows it, the glass's rows and the score lines' inks.
+template spiderStationState(stations, suits = 4) {
+  spiderState(count: length(stations), suits: suits, playing: 0)
+  solitaireStationState(layout: spiderLayout(suits), stations: stations)
+  cardStationScoreState(game: spiderNames, count: length(stations))
+}
+
+// The stations' own Spider rules, one set for every station at the world's top level after the game's, and the score
+// lines'. `row` is Spider's row in the stations' catalog, `count` the number of stations and `tables` how many of them may
+// show Spider at once, the room's bodies being reserved for that many.
+template spiderStationRules(row, count, tables) {
+  solitaireStationRules(layout: spiderLayout(tables: tables), row: row, count: count)
+  cardStationScoreLines(game: spiderNames)
+}
+
+// The score line on station `index`'s glass, one along each place's edge: the score, the moves made and the runs gathered.
+function spiderStationPaints(station, index) = cardStationScorePaints(
+  spiderNames,
+  station,
+  index,
+  $"SCORE {{state.spiderScore1.{index}}}      MOVES {{state.spiderMoves.{index}}}      RUNS {{state.spiderDone.{index}}} OF {spiderRuns}"
+)
+
+// The console's commands over every station's game: a deal, a draw, and a move.
+function spiderCommands(stations) = [
+  {
+    name: "spider.deal"
+    help: "Deals a new game of Spider at a game station (its number, 0 for the world's first)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set spiderAsk {station} 1 add"
+    ]
+  }
+  {
+    name: "spider.draw"
+    help: "Lays a row of the stock on the ten columns at a game station's Spider: the station's number."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set spiderAct1Of{station} draw 1"
+    ]
+  }
+  {
+    name: "spider.move"
+    help: "Moves the run led by a card (0 to 103, two decks of suit * 13 + rank - 1) from one column to another at a game station's Spider (its number): columns 1 to 10."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+      { name: "card", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set spiderAct1Of{station} card {card}"
+      "world.state.cell.set spiderAct1Of{station} from {from}"
+      "world.state.cell.set spiderAct1Of{station} to {to}"
+    ]
+  }
+]
+
+// Spider in a room of stations (../../game-station-set.puck), in the record's `suits`, at most `limit` stations at once:
+// each station's outlines, cards and markers, its slots and its table's state, the game's rules of play, and the
+// station's own rules after the stations', with the score lines.
+template spiderStationWorld(stations, row, game, options) {
+  spiderStationSet(stations: stations, suits: game.suits)
+  state {
+    spiderSlotsGraph()
+    world {
+      spiderStationState(stations: stations, suits: game.suits)
+    }
+  }
+}
+template spiderStationGameRules(stations, row, game, options) {
+  spiderGame()
+}
+template spiderStationGamePlay(stations, row, game, options) {
+  spiderStationRules(row: row, count: length(stations), tables: game.limit)
+}
+function spiderStationBodies(station) = solitaireStationBodies(spiderLayout(), station)
+let spiderStationGame = gameStationGameOf(
+  {
+    id: "spider"
+    title: "SPIDER"
+    description: "Build runs of one suit down from king to ace across ten columns.\nEach finished run leaves the table; clear all eight to win."
+    emblem: "spiderEmblem"
+    suits: 4
+    bodies: spiderStationBodies
+    limit: 1
+    kits [cardStationKit, solitaireStationKit]
+    paints: spiderStationPaints
+    world: spiderStationWorld
+    rules: spiderStationGameRules
+    play: spiderStationGamePlay
+    commands: spiderCommands
+  }
+)

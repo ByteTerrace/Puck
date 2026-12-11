@@ -12,7 +12,11 @@ namespace Puck.SignedDistance;
 /// screen's or an emitter face's light, <see cref="SdfLightKind.Face"/>, the sphere of its range about its center). A
 /// directional or rim light reaches every surface and is always kept; a light of no strength, a world occluder row's
 /// place among them included, is never kept. A positional light that rides a dynamic transform, whose position the host
-/// does not hold, is always kept. On the GPU, tiles select lights directly from <see cref="SdfLightGrid"/> against each
+/// does not hold, is always kept. A view's pixels that walk no tile list visit exactly the lights this selects
+/// (<see cref="SdfViewLights"/>, <c>sdfLightNext</c>), so the selection keeps every light that can add anything at a point
+/// the view shows under the shading's own tests: a ranged light past its window or under the view's cutoff adds nothing
+/// (<c>sdfLightInputs</c>'s <c>none</c>), and a light of no strength is no light, as <see cref="SdfLightGrid"/> holds it
+/// for the tiles. On the GPU, tiles select lights directly from <see cref="SdfLightGrid"/> against each
 /// depth cluster's hit box (<c>sdfViewsTileLights</c> and <c>sdfLightReachesBox</c>). An analytic occluder
 /// (<see cref="SdfOccluder"/>) is selected into a mask of its own (<see cref="SelectOccluders"/>): by its
 /// <see cref="SdfOccluder.Reach"/>, past which its ambient term adds nothing, and by where its shadow toward a light the
@@ -68,6 +72,34 @@ public static class SdfLightSelection {
         }
 
         return selected;
+    }
+    /// <summary>Selects what one view shades, the one selection its pass block's masks, its walk's pricing and its
+    /// occluders all read: the lights it shades (<see cref="Select(SdfLights, in CameraSnapshot, float, float, ref int[])"/>)
+    /// and the occluders their shadows and reach make it shade (<see cref="SelectOccluders"/>), as the masks
+    /// <see cref="SdfViewLights"/> holds.</summary>
+    /// <param name="lights">The frame's lights table, the one the view's kernels read.</param>
+    /// <param name="occluders">The frame's occluders table.</param>
+    /// <param name="camera">The view's camera.</param>
+    /// <param name="far">The frame's far distance, in world units.</param>
+    /// <param name="exposure">The view's exposure multiplier, the one its pass block carries (<see cref="ReachAt"/>); a
+    /// value that is not positive cuts nothing.</param>
+    /// <param name="selected">Caller-owned scratch storage, grown to at least <see cref="SdfLights.Count"/>, which holds
+    /// the ascending indices of the selected lights from index zero on return.</param>
+    /// <param name="count">The number of selected light indices written to <paramref name="selected"/>.</param>
+    /// <returns>The view's masks.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="lights"/> or <paramref name="occluders"/> is
+    /// <see langword="null"/>.</exception>
+    public static SdfViewLights SelectView(SdfLights lights, SdfOccluders occluders, in CameraSnapshot camera, float far, float exposure, ref int[] selected, out int count) {
+        ArgumentNullException.ThrowIfNull(argument: occluders);
+
+        count = Select(camera: in camera, destination: ref selected, exposure: exposure, far: far, lights: lights);
+
+        var picked = selected.AsSpan(start: 0, length: count);
+        var occluding = ((occluders.Count > 0)
+            ? SelectOccluders(camera: in camera, exposure: exposure, far: far, selectedLights: picked, lights: lights, occluders: occluders)
+            : UInt128.Zero);
+
+        return SdfViewLights.Of(lights: lights, occluders: occluding, selected: picked);
     }
     /// <summary>Returns the mask of the analytic occluders a view shades: each whose sphere of reach
     /// (<see cref="SdfOccluder.Reach"/> about its center), past which its ambient term adds nothing, the view's frustum,

@@ -24,7 +24,7 @@ boots, bakes and timings run once per lane and collide.
   record of who owns the GPU; a GPU that looks idle is not a grant.
 - **The lead's GPU legs are batched and short.** One warm boot on the integration head checks several
   lanes' verification requests. `puck lease gpu` shares its slots between windowed Worlds while host
-  admission covers each one's measured need and video memory is not full; a timing leg takes the
+  admission leaves each one disk and CPU room and video memory is not full; a timing leg takes the
   lease `--exclusive`. A windowed leg is a boot, the place a request names, a presented burst while
   moving and the counters, then the World stops; two backends are two short runs. A windowed World
   holds a large share of memory within a minute of boot (`host.memory` reads it), so tune on a
@@ -33,7 +33,7 @@ boots, bakes and timings run once per lane and collide.
   window) goes ahead of the GPU queue for a minute or two, and any timing it overlapped is
   discounted.
 - **The benchmark runs once per batch** on the merged tip, never once per lane
-  ([what the lead runs](../../../../docs/plans/benchmark.md#what-the-lead-runs)). The standing set
+  ([what the lead runs](../../../../docs/development/contributing.md#frame-verdicts)). The standing set
   (`puck benchmark` with no `--world` or `--route`) plays the official world's `gallery-quick` and
   `gallery` routes. A batch that needs a lab's own route plays it, such as `puck lease quiet --holder
   lead --wait 600 -- <puck's absolute path> benchmark --world worlds/debug/labs/tree.puck --route tree-walk` (the tunnel lab's

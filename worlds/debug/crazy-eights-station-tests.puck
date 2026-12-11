@@ -1,6 +1,6 @@
 // Crazy Eights on a game station of its own (game-stations.puck's gameStationRoom, the standard's Crazy Eights station
 // over its game, ../standard/games/cards/crazy-eights-station.puck): `puck test worlds/debug/crazy-eights-station-tests.puck
-// --reproduce`. The station shows Crazy Eights (catalog row 4) from boot and deals by itself; seat 1 boots at the near
+// --reproduce`. The station shows Crazy Eights (row 0, the only game the room composes) from boot and deals by itself; seat 1 boots at the near
 // chair (SOUTH's) and seat 2 at the far chair (NORTH's), each sitting down with the context button, and plays with the
 // pointer straight down onto the glass at y = 0.95. SOUTH's rack lies along z = -0.66 from x = 0.446 (its first place)
 // toward -x, 0.0175 a place; a hand of five lies four places apart from place 17, so its cards lie at x = 0.149, 0.079,
@@ -14,13 +14,17 @@ documentId: "crazy-eights-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], activation: [Eager, Eager, OnDemand, OnDemand])
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["crazy-eights"])
+)
 
 // Shown, the station deals five cards a seat and every rack stands its hand, a back at each place to every reader but
 // the hand's holder; the discard pile's card lies face up and the stock's back beside it.
 test "the station deals and every rack stands its hand" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -54,7 +58,7 @@ test "the station deals and every rack stands its hand" {
 // and the card under the cursor stands in the raised rack.
 test "a seated player holds SOUTH's hand" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -78,7 +82,7 @@ test "a seated player holds SOUTH's hand" {
 // diamonds, now the fourth (slot 187).
 test "a pick plays the card under the pointer" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -109,7 +113,7 @@ test "a pick plays the card under the pointer" {
 // hearts, which the pick names, and the turn passes to WEST to follow hearts.
 test "an eight played from the rack names the suit on offer" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -138,7 +142,7 @@ test "an eight played from the rack names the suit on offer" {
 // While SOUTH names a suit, the status line says so and shows the suit on offer.
 test "the status line shows the suit on offer" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -161,7 +165,7 @@ test "the status line shows the suit on offer" {
 // hand, which stays sorted and keeps its turn.
 test "a pick on the stock draws" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -187,7 +191,7 @@ test "a pick on the stock draws" {
 // Seat 2 at the far chair holds NORTH's hand, and the computer stops playing there.
 test "the far chair plays NORTH" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 60
@@ -205,7 +209,7 @@ test "the far chair plays NORTH" {
 // fresh hand dealt.
 test "NEW GAME starts a new match" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120
@@ -230,7 +234,7 @@ test "NEW GAME starts a new match" {
 // cards are released; the hands are kept.
 test "going back to the games puts the cards away" {
   given {
-    gameStationGame[0] = 4
+    gameStationGame[0] = 0
   }
   when {
     ticks 120

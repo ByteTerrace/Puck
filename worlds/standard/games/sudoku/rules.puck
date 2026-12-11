@@ -31,21 +31,22 @@
 // A world that wants each deal's answer, and the answer played through the mailbox one cell a tick the way a seated
 // player's moves arrive (`auto` 1), expands `sudokuAnswerState(count)` beside the state, `sudokuGame(answers: true)`,
 // and `sudokuAutoplay()` ahead of the game's rules; the Sudoku lab does, and a world that never plays itself pays for
-// neither.
+// neither. The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
 import "puzzles"
+
+// The game's names, as the board door and a station name it.
+let sudokuNames = { rows: "sudoku", rules: "sudoku" }
 
 let sudokuActions = { deal: 1, digit: 2, mark: 3, erase: 4 }
 // A table's status: no game dealt, playing, solved.
 let sudokuStatuses = { none: 0, playing: 1, solved: 2 }
 
-// Each table's mailbox, door and game, one row a field keyed by table, with the value a table starts at.
+// Each table's request and game, one row a field keyed by table, with the value a table starts at.
 let sudokuFields = [
-  { name: "Request", value: 0 }
-  { name: "Applied", value: 0 }
   { name: "Action", value: 0 }
   { name: "Cell", value: 0 }
   { name: "Digit", value: 0 }
-  { name: "Result", value: 0 }
   { name: "Level", value: 0 }
   { name: "Scramble", value: 1 }
   { name: "Puzzle", value: 0 }
@@ -105,10 +106,11 @@ let sudokuLaid = (sudokuLayLast + 1)
 function sudokuDigitsOf(text) = map(scalars(text), c => c - 48)
 
 // Sudoku's state for `count` tables, inside the world's `state.world` block: the stored puzzles (each cell's answer and
-// whether it is given, and each puzzle's given count), each table's mailbox and game as one row a field, each table's
-// grid as members of families of rows, the scramble's draw and each table's ranks read from it.
+// whether it is given, and each puzzle's given count), each table's board door and game as one row a field, each
+// table's grid as members of families of rows, the scramble's draw and each table's ranks read from it.
 template sudokuState(count) {
   table sudokuTable capacity(count) = range(0, count)
+  boardDoorState(game: sudokuNames, count: count)
   for field in sudokuFields {
     table $"sudoku{field.name}" capacity(count) = map(range(0, count), i => field.value)
   }
@@ -184,13 +186,13 @@ template sudokuAutoplay() {
     when (sudokuAuto[$each] == 1 and
       sudokuStatus[$each] == sudokuStatuses.playing and
       sudokuStage[$each] == 0 and
-      sudokuRequest[$each] == sudokuApplied[$each] and
+      boardDoorClear(sudokuNames, $each) and
       next >= 0 and
       sudokuCellOf[$each][next] != sudokuSolutionOf[$each][next])
     sudokuAction[$each] = sudokuActions.digit
     sudokuCell[$each] = next
     sudokuDigit[$each] = sudokuSolutionOf[$each][next]
-    sudokuRequest[$each] += 1
+    boardDoorSend(game: sudokuNames, t: $each)
   }
 }
 
@@ -312,13 +314,8 @@ template sudokuGame(refusesClashes = false, answers = false) {
     local mark = sudokuDigit[$each]
     local marks = open and action == sudokuActions.mark and old == 0 and mark >= 1 and mark <= 9
     local deals = action == sudokuActions.deal and sudokuStage[$each] == 0
-    when sudokuRequest[$each] != sudokuApplied[$each]
-    sudokuApplied[$each] = sudokuRequest[$each]
-    if writes or marks or deals {
-      sudokuResult[$each] = 1
-    } else {
-      sudokuResult[$each] = -1
-    }
+    when boardDoorAsked(sudokuNames, $each)
+    boardDoorAnswer(game: sudokuNames, t: $each, result: (writes or marks or deals) ? 1 : -1)
     if deals {
       sudokuStage[$each] = 1
     }

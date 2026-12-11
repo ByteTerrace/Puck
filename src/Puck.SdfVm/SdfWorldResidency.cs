@@ -203,15 +203,28 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
         // frames before it (or the source's own far distance before the first frame), which a restart at another plans
         // again.
-        frameSource.ObserveBuilds(built: (program, transforms) => {
+        frameSource.ObserveBuilds(built: (program, transforms, delta) => {
             FollowRunningCode();
             MeshPathBake.PlanAhead(
+                delta: delta,
                 farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
                 program: program,
                 transforms: transforms
             );
         });
+        // A program the tables have no room for is wanted, and the pack that follows makes the room without making a
+        // device block on the frame's thread (PrepareTables), so the source hands the program over once it fits.
+        frameSource.AdmitBuilds(admits: program => {
+            if ((m_tables is not { } tables) || tables.FitsProgram(program: program)) { return true; }
+            Volatile.Write(location: ref m_programWanted, value: program);
+            return false;
+        });
     }
+    // The built program the source holds back until the tables have room for it (AdmitBuilds), or null.
+    private SdfProgram? m_programWanted;
+
+    /// <summary>Gets the packs that asked for the room a built program needs and found its memory still being made.</summary>
+    public long ProgramRoomWaits { get; private set; }
 
     // A hot-reload update applied to code the bake runs keys the meshes it bakes and stores from then on apart from the
     // build's (SdfMeshBakeIdentity.UnderRunningCode); an update elsewhere leaves the identity, and the store, as they are.
@@ -374,6 +387,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the last uploaded program's packed word count, or 0 before the first upload — the live half of the
     /// <c>world.budget</c> cost sheet against <see cref="ProgramWordCapacity"/>.</summary>
     public int LiveProgramWords { get; private set; }
+    /// <summary>Gets the number of programs the tables have uploaded and the words those uploads wrote on the frame
+    /// thread (<see cref="SdfWorldTables.ProgramWordsWritten"/>); zeros while no tables stand.</summary>
+    public (long Uploads, long Words) ProgramUploads => ((m_tables is { } tables) ? (tables.ProgramUploads, tables.ProgramWordsWritten) : (0L, 0L));
     /// <summary>Gets the last uploaded program's instance count, or 0 before the first upload.</summary>
     public int LiveProgramInstances { get; private set; }
     public int LiveProgramMaterials => (m_frame?.Program.MaterialCount ?? 0);
@@ -962,9 +978,16 @@ public sealed partial class SdfWorldResidency : IDisposable {
         device = resolved;
 
         var tables = m_tables!;
+        Span<long> marks = stackalloc long[(PrepareTablesSteps.Length + 1)];
 
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (Volatile.Read(location: ref m_programWanted) is { } wanted) {
+            if (tables.TryReserveProgram(program: wanted)) { Volatile.Write(location: ref m_programWanted, value: null); } else { ProgramRoomWaits++; }
+        }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         ApplyPendingShaderReload();
         tables.ReconcileGlyphAtlas(atlas: m_frameSource.GlyphAtlas);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         tables.DebugMode = m_debugMode;
         tables.DebugOptions = m_debugOptions;
         tables.DebugLabel = Name;
@@ -980,12 +1003,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         foreach (var (screenIndex, decal) in m_screenDecalFrames) {
             BindScreenDecal(frame: decal, screenIndex: screenIndex, tables: tables);
         }
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         // Surface texts (text paints): the slots whose glyphs changed since the tables last wrote them.
         if (m_frameSource.SurfaceTexts is { } surfaceTexts) {
             surfaceTexts.Refresh();
             tables.SyncSurfaceTexts(source: surfaceTexts);
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         if (!ReferenceEquals(
             objA: frame,
@@ -1015,6 +1040,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             m_frame = frame;
             m_pendingFrame = null;
         }
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         // UploadProgram installs the authored local faces. Place them after it, including on the first presented frame.
         var localSurfaces = frame.Program.Appearance.ScreenSurfaces;
@@ -1038,9 +1064,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 );
             }
         }
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: PrepareTablesSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long tables");
 
         return true;
     }
+    // The steps a long table preparation's diagnostic line names, in the order PrepareTables runs them: reserving a wanted
+    // program's room, a pending reload and the glyph atlas, the screens and their decals, the surface texts, a new frame's
+    // pipeline check and program upload, and the screen surfaces' faces.
+    private static readonly string[] PrepareTablesSteps = ["reserve", "reload", "screens", "texts", "program", "surfaces"];
     // The preparation's second half (RunPack), which keeps to the residency's own state: packs the frame, or stages the
     // meshes that landed for a frame that stands, then stages shading, the bake's view of the tables, lighting and
     // exposure. Returns whether the tables hold a frame the views can render.
@@ -1071,8 +1103,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         MeshPathBake.ObserveResidency(tables: tables);
         EnsureProbeWork(tables: tables);
         using (HostFrameWork.Measure(HostFrameWorkPart.Lighting)) {
+            // Only a frame whose lighting converges waits for the bake's gate to read its static meshes exactly; any other
+            // reads a held gate as meshes still owed, which paces a scene refresh rather than the frame.
+            var bakePending = (m_frame!.ConvergesLighting || m_frame.TickLocked)
+                ? StaticGeometryPending
+                : (MeshPathBake.KernelIdentityPending || MeshPathBake.IrradiancePendingUnlessHeld);
+
             MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: MeshDemand.Display,
-                tables: tables, tier: IndirectTier, bakePending: StaticGeometryPending);
+                tables: tables, tier: IndirectTier, bakePending: bakePending);
         }
         // Latch readiness for this whole frame. A worker finishing after preparation cannot make an image whose
         // exposure was held stand for converged lighting. The next preparation publishes and meters that result.
@@ -1694,7 +1732,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
             MeshDemand.Observe(demand: demand);
         }
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
-        DressCaptured(frame);
+        // The capture never waits for the bake: a dress that would stands on the groups it read last (SdfMeshDresser.Dress).
+        DressCaptured(frame: frame, mayHoldOver: true);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: PublishSteps, source: "Puck.SdfVm", tag: "[sdf.capture] long publish");
 
@@ -1709,8 +1748,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         Volatile.Write(location: ref m_meshDrawCount, value: (frame.MeshRows?.LiveCount ?? frame.MeshDraws.Count));
         Volatile.Write(location: ref m_glassDrawCount, value: glass);
     }
-    private void DressCaptured(SdfFrame frame) {
-        try { _ = m_meshDresser.Dress(frame: frame); } catch (SdfDressFaultException) {
+    private void DressCaptured(SdfFrame frame, bool mayHoldOver = false) {
+        try { _ = m_meshDresser.Dress(frame: frame, mayHoldOver: mayHoldOver); } catch (SdfDressFaultException) {
             _ = m_meshDresser.Dress(frame: frame);
         }
     }
@@ -1770,11 +1809,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         Volatile.Write(location: ref m_shownAt, value: 0L);
         Wake();
         var bakeWork = new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables);
-        var gpuWork = tables.GpuWork;
 
-        gpuWork.Add(client: bakeWork);
-        // The done line reports the dispatches and how the bake's client priced them.
-        MeshPathBake.DispatchReport = () => (gpuWork.Describe() + bakeWork.DescribePrice());
+        tables.GpuWork.Add(client: bakeWork);
+        // The done line reports the dispatches and how the bake's client priced them. This method captures no local in a
+        // lambda: the closure would be allocated on every entry, on frames that find the tables built.
+        MeshPathBake.DispatchReport = bakeWork.DescribeDispatches;
         // A lattice a worker readies is taken when it is ready, not at the next frame.
         MeshPathBake.Offered = tables.GpuWork.Wake;
         // The construction uploaded the frame's program; the frame is packed afresh.
@@ -1947,18 +1986,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var copies = frame.MeshInstances;
         var room = (SdfProgramBuilder.MaxScreenIdentities - (long)emitterBase);
         var grouped = false;
+        var templated = TemplatedFaces(faces: faces, ranges: ranges);
 
         for (var index = 0; (index < faces.Count); index++) {
             var face = faces[index];
 
-            if (!InTemplate(instance: face.Instance, ranges: ranges)) {
+            if (!templated[index]) {
                 AddLitFace(face: face, room: room);
                 continue;
             }
-            // The copies drawing each template, grouped once a frame at the first templated face, so a face walks only the
-            // copies of the template holding it, in copy order as a walk of every copy would meet them.
+            // The copies drawing each template, grouped at the first templated face, so a face walks only the copies of
+            // the template holding it, in copy order as a walk of every copy would meet them.
             if (!grouped) {
-                GroupCopiesByTemplate(copies: copies);
+                GroupCopiesByTemplate(frame: frame);
                 grouped = true;
             }
             foreach (var (span, members) in m_copiesOfTemplate) {
@@ -1968,20 +2008,51 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 }
             }
         }
-
-        static bool InTemplate(int instance, IReadOnlyList<SdfMeshTemplateRange> ranges) {
-            for (var index = 0; (index < ranges.Count); index++) {
-                if (Holds(instance: instance, first: ranges[index].FirstInstance, count: ranges[index].InstanceCount)) { return true; }
-            }
-            return false;
-        }
     }
+    // Whether each emitter face lies in a mesh template's instances, decided once for a pair of face and range lists: both
+    // are the program's, which a frame that builds no program carries over by reference.
+    private bool[] TemplatedFaces(IReadOnlyList<SdfScreenSurface> faces, IReadOnlyList<SdfMeshTemplateRange> ranges) {
+        if (ReferenceEquals(objA: faces, objB: m_templatedFacesOf) && ReferenceEquals(objA: ranges, objB: m_templatedRangesOf)) { return m_templatedFaces; }
+        if (m_templatedFaces.Length < faces.Count) { m_templatedFaces = new bool[faces.Count]; }
+        for (var index = 0; (index < faces.Count); index++) {
+            var instance = faces[index].Instance;
+            var inside = false;
+
+            for (var range = 0; (!inside && (range < ranges.Count)); range++) {
+                inside = Holds(instance: instance, first: ranges[range].FirstInstance, count: ranges[range].InstanceCount);
+            }
+            m_templatedFaces[index] = inside;
+        }
+        (m_templatedFacesOf, m_templatedRangesOf) = (faces, ranges);
+        return m_templatedFaces;
+    }
+    private bool[] m_templatedFaces = [];
+    private IReadOnlyList<SdfScreenSurface>? m_templatedFacesOf;
+    private IReadOnlyList<SdfMeshTemplateRange>? m_templatedRangesOf;
     private static bool Holds(int instance, int first, int count) => ((instance >= first) && (instance < (first + count)));
-    // The copies this frame draws for each template span (first instance, instances), in copy order, each copy disclosed to
-    // every view (an audience at most Own): CollectEmitterFaces' grouping, rebuilt from the frame's copies when asked.
+    // The copies the frame draws for each template span (first instance, instances), in copy order, each copy disclosed to
+    // every view (an audience at most Own): CollectEmitterFaces' grouping. A copy's membership reads only its template
+    // range and audience, which change only at positions the producer's copy journal names (SdfFrame.MeshCopyChanges), so
+    // the grouping stands while the journal names no position since the grouping's frame, and is rebuilt from the frame's
+    // copies otherwise. A moving copy keeps its position and membership; its matrix is read from the frame's copies.
     private readonly Dictionary<(int First, int Count), List<int>> m_copiesOfTemplate = [];
     private readonly Stack<List<int>> m_spareCopyGroups = [];
-    private void GroupCopiesByTemplate(IReadOnlyList<SdfMeshInstance> copies) {
+    private readonly GpuRowCursor m_copyGroupCursor = new();
+    private readonly GpuUploadRuns m_copyGroupRuns = new(capacity: GpuRegion.MaxCopyRuns);
+    private int m_copyGroupRows = -1;
+    private void GroupCopiesByTemplate(SdfFrame frame) {
+        var copies = frame.MeshInstances;
+        var whole = m_copyGroupCursor.Collect(reader: frame.MeshCopyChanges, through: frame.MeshCopyChangesSerial, table: copies, rows: copies.Count, revision: 0L, into: m_copyGroupRuns, force: (frame.MeshCopyChanges is null));
+
+        m_copyGroupCursor.Commit();
+        // The journal's rows are stable across a change of the count, so a smaller list names no position: the count is
+        // compared here.
+        if (!whole && (m_copyGroupRuns.Count == 0) && (copies.Count == m_copyGroupRows)) {
+            SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.EmitterGroupsKept);
+            return;
+        }
+        m_copyGroupRows = copies.Count;
+        SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.EmitterCopiesGrouped, amount: copies.Count);
         foreach (var members in m_copiesOfTemplate.Values) {
             members.Clear();
             m_spareCopyGroups.Push(item: members);

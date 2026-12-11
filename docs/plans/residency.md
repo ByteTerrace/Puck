@@ -4,7 +4,7 @@ A seat, a window, and a sky layer can show the same world. They should pay for o
 
 ## Ownership and invariants
 
-Each invariant names the one place that enforces it. Where a row says "not yet", the gap is open work in [the wave](wave.md).
+Each invariant names the one place that enforces it. The open work is [the readings](#readings-that-decide-the-change) at the end of this page, which take the checks the systems table names.
 
 | Invariant | Enforcement |
 |---|---|
@@ -54,7 +54,7 @@ This replaces the ahead timeout's unconditional fallback, the failure and give-b
 | Shading and specialization | Keep screen, decal and emitter slots local to the published frame and use visible demand to rank them. Keep interpreter fallback, the existing submission pins, and narrowly held loss evidence. Limit pending compilation and retained units. Check that two independent seats can see their visible glass under slot pressure. |
 | Shader reload | The device publishes completed kernel batches once. Parked entries take the newest installed generation on wake. Bake plans use the generation they were built for and replacements stage alongside usable draws. Check two successive reloads while a destination is parked. |
 | Indirect lighting | Probe lighting reads the immutable demand and static-geometry readiness from the scene. Use the static row journal for changes and preserve the frame's captured lighting publication and exposure. The probe-lighting lane owns placement and trace policy. Check that a live animated or glass product has no bearing on static convergence. |
-| Bake admission | Keep the slot pool, dispatch client, and physical account. Residency supplies work priority and holds a ticket through the existing admission door. The bake-memory lane owns the account and overrun model. Check that a refusal changes the reported outcome and never counts as landed. |
+| Bake admission | Keep the slot pool, dispatch client, and physical account. Residency supplies work priority and holds a ticket through the existing admission door. The account and its overrun model are `MemoryAccount` and `MemoryAdmissionReading.Overrun` ([the residency decisions](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)), and [bake memory](bake-memory.md) holds what they leave open. Check that a refusal changes the reported outcome and never counts as landed. |
 
 ## Bounds
 

@@ -1,0 +1,675 @@
+// No-limit Texas hold'em, as rules over piles of cards. A module library over the card tables (table.puck), needing nothing
+// else: two to four seats a table, every table playing at once under one set of rules, each seat's hole cards read only by
+// whoever sits there, and the computer playing the seats it is given. A world playing it expands
+//
+//   import "../standard/games/cards/poker"
+//   state { world { cardDeckState()  pokerState(count: n, seats: 4, players: [["seat1", "", "", ""]], computers: [2, 3, 4]) } }
+//   pokerGame(seats: 4)
+//   pokerComputer(seats: 4)      // the computer's betting at the seats it plays, after the game's rules; optional
+//
+// The game: every seat with chips starts a match with `stack` chips and is dealt two hole cards face down each hand. The
+// button passes to the next seat with chips every hand; the seat after it posts the small blind and the next the big
+// blind (two seats play heads up: the button posts the small blind and acts first before the flop). The seat after the big
+// blind opens the betting, and a seat on its turn folds, checks or calls, bets or raises to an amount, or goes all in.
+// Four betting rounds follow the deal: before the flop, then after the flop (three community cards), the turn (a fourth)
+// and the river (a fifth), a round ending once every seat that can still bet has acted and matched the highest bet. A raise
+// goes to at least the last raise's size over the highest bet (a first bet at least the big blind), or to all the seat has;
+// an all-in raise short of that is allowed but does not let a seat that has acted raise again. The remaining seats show
+// their cards and the best five of seven cards takes the pot, ties dividing it, a seat all in contesting only the chips
+// each other seat matched (side pots, one layer at a time): `pokerStrength<s>` ranks a seat's best five, and the odd chip
+// of a divided pot goes to the first winner left of the button. A hand every seat but one folds out shows nothing. The
+// match ends once one seat holds every chip (`pokerWinners`).
+//
+// A table is the card tables' (table.puck): `pokerTable` playing, the shared fields (`pokerStage`, `pokerTurn`, `pokerDealer`
+// the seat on the button, the deal and match requests), each seat's player (`pokerSeat<s>Of`), chips (`pokerScore<s>`),
+// hole cards and inbox. A seat acts through its own sealed inbox (`pokerAct<s>Of`), one field at a time: `fold` or `call`
+// (1 to act; a call with nothing to match is a check), `raise` the total the seat bets to this round, or `allin` (1). The
+// rules answer in `result` (1 done, -1 refused) and count the answer in `taken`, so a refusal tells no other seat anything.
+//
+// What each reader sees is decided by which pile holds a card (deck.puck's, keyed 0 to 51), never by the card:
+//
+// - `pokerStockOf`, the shuffled deck, is read by the world alone, and `pokerStrength<s>` and its working rows with it.
+// - `pokerHeld<s>Of`, seat s's hole cards, is read by whoever `pokerSeat<s>Of<t>.principal` names at table t; every other
+//   reader sees a back for each card of `pokerHand<s>Of`, the same cards as the table shows them.
+// - `pokerBoardOf`, the community cards, is public, and so are each seat's chips, bet and standing (`pokerLive<s>`).
+// - At a showdown a seat's `pokerReveal<s>` is 1, and the station shows its cards to every reader.
+//
+// The computer's betting (`pokerComputer`) reads the seat's own hole cards (`pokerMask<s>`), the community cards, the chips
+// and the standings, nothing else.
+//
+// `pokerStage`: 0 waiting for the first deal, 1 gathering the cards, 2 dealing and posting the blinds, 3 betting, 4 the
+// pot being awarded, 5 the hand over, 6 the match over. `pokerSettle`, within the betting: 0 waiting for a seat, 1 an
+// action to settle (the next seat to act, the round's end), 2 the next street to deal; within the award: 3 to open, 4
+// layers being awarded, 5 awarded. `pokerPace` is the ticks a computer waits before it acts and a showdown lies shown.
+import "table"
+
+// The game's names to the card tables: its rows' prefix and its rules'.
+let pokerNames = { rows: "poker", rules: "poker" }
+
+// The stages beyond the card tables' (0 waiting, 1 gathering, 2 dealing), and the settle steps within them.
+let pokerBetting = 3
+let pokerAwarding = 4
+let pokerHandOver = 5
+let pokerMatchOver = 6
+let pokerSettling = 1
+let pokerNextStreet = 2
+let pokerOpening = 3
+let pokerLayering = 4
+let pokerLayered = 5
+
+// Each table's own fields, beside the card tables' shared ones, with the value a table starts at: the street (0 before the
+// flop to 3 the river), the highest bet of the round and the size of the last raise, the chips in the pot, what is to be
+// settled, the community cards' and the seats with chips' bits, whether the hand reached a showdown and the best hand
+// it showed.
+let pokerFields = [
+  { name: "Street", value: 0 }
+  { name: "Current", value: 0 }
+  { name: "LastRaise", value: 0 }
+  { name: "Pot", value: 0 }
+  { name: "Settle", value: 0 }
+  { name: "BoardMask", value: 0 }
+  { name: "LiveMask", value: 0 }
+  { name: "Showdown", value: 0 }
+  { name: "Best", value: 0 }
+]
+
+// Each seat's own rows keyed by table: the chips it has bet this round and this hand, its standing (0 without chips, 1
+// able to act, 2 folded, 3 all in), whether it has acted since the bet last rose, its hole cards' bits and best hand's
+// strength, the chips of its bet not yet awarded, whether its cards show, and what its turn may do: the chips a call puts
+// in (`Call`, a check when 0) and the totals a minimum raise, a raise of half the pot, a raise of the pot and all in bring
+// its bet to this round (`MinTo`, `HalfTo`, `PotTo`, `AllTo`), none past the chips it has.
+let pokerSeatFields = [
+  "Bet", "Total", "Live", "Acted", "Mask", "Strength", "Rem", "Reveal", "Call", "MinTo", "HalfTo", "PotTo", "AllTo"
+]
+
+// The seat after seat `f` (0 to n - 1, or -1 for none) among the seats whose bit is set in `mask`, going round the table's
+// `n` seats, 0 to n - 1: the seat itself when it is alone in `mask`.
+function pokerAfter(mask, f, n) = (f +
+  1 +
+  trailingZeroCount(((mask >> (f + 1)) | (mask << (n - f - 1))) & ((1 << n) - 1))) %
+  n
+
+// The bits of the seats of table `t` among the `seats` for which `row(s)` holds, bit s - 1 for seat s.
+function pokerBits(seats, test) = sum(range(1, seats + 1), s => test(s) * (1 << (s - 1)))
+
+// The highest set bit of x as a bit, 0 for none, and x's highest n set bits.
+function pokerTopBit(x) = (x == 0) ? 0 : (1 << (63 - leadingZeroCount(x)))
+function pokerTop(x, n) = x ^ parallelBitDeposit((1 << maximum(setBitCount(x) - n, 0)) - 1, x)
+// The starts of the five-rank runs of the ranks in x (bit 13 an ace, which also stands below the two).
+function pokerRuns(x) = let y = x | ((x >> 13) & 1) in y & (y >> 1) & (y >> 2) & (y >> 3) & (y >> 4)
+
+// The strength of the best five cards among the cards of `m`, one bit each: bit 16 suit + rank (suit 0 to 3, rank 2 at bit
+// 1 to ace at bit 13), one lane a suit. The strength is `category << 28 | primary << 14 | secondary`, the category 0 high
+// card to 8 straight flush and the primary and secondary the ranks that break a tie as rank bits: a stronger hand has a
+// greater strength and equal strengths tie. A bit set is a whole hand compared as numbers, so five ranks compared by
+// their highest first are compared as the masks they are.
+function pokerStrengthOf(m) = let l0 = bitField(m, 0, 16) in
+let l1 = bitField(m, 16, 16) in
+let l2 = bitField(m, 32, 16) in
+let l3 = bitField(m, 48, 16) in
+let ranks = l0 | l1 | l2 | l3 in
+let p2 = (l0 & l1) | (l0 & l2) | (l0 & l3) | (l1 & l2) | (l1 & l3) | (l2 & l3) in
+let p3 = (l0 & l1 & l2) | (l0 & l1 & l3) | (l0 & l2 & l3) | (l1 & l2 & l3) in
+let p4 = l0 & l1 & l2 & l3 in
+let sf = pokerRuns(l0) | pokerRuns(l1) | pokerRuns(l2) | pokerRuns(l3) in
+let st = pokerRuns(ranks) in
+let fl = (setBitCount(l0) >= 5) ? l0 : ((setBitCount(l1) >= 5) ? l1 : ((setBitCount(l2) >= 5) ? l2 :
+  ((setBitCount(l3) >= 5) ? l3 : 0))) in
+let trip = pokerTopBit(p3) in
+let cat = (sf != 0) ? 8 : ((p4 != 0) ? 7 : (((p3 != 0) and ((p2 ^ trip) != 0)) ? 6 : ((fl != 0) ? 5 : ((st != 0) ? 4 :
+  ((p3 != 0) ? 3 : ((setBitCount(p2) >= 2) ? 2 : ((p2 != 0) ? 1 : 0))))))) in
+let twoPair = pokerTop(p2, 2) in
+let primary = (cat == 8) ? pokerTopBit(sf) : ((cat == 7) ? pokerTopBit(p4) : ((cat == 6) ? trip :
+  ((cat == 5) ? pokerTop(fl, 5) : ((cat == 4) ? pokerTopBit(st) : ((cat == 3) ? trip : ((cat == 2) ? twoPair : ((cat ==
+    1) ? p2 : pokerTop(ranks, 5)))))))) in
+let secondary = (cat == 7) ? pokerTopBit(ranks ^ p4) : ((cat == 6) ? pokerTopBit(p2 ^ trip) : ((cat == 3) ? pokerTop(
+  ranks ^ p3,
+  2
+) : ((cat == 2) ? pokerTopBit(ranks ^ twoPair) : ((cat == 1) ? pokerTop(ranks ^ p2, 3) : 0)))) in
+(cat << 28) | (primary << 14) | secondary
+
+// The bit card `k` (deck.puck's key) stands at in a hand's bits: its suit's lane of 16 bits, and in it bit rank - 1 for a
+// deuce to a king and bit 13 for an ace.
+function pokerBitOf(k) = 16 * floor(k / 13) + ((k % 13 == 0) ? 13 : (k % 13))
+// The bits of the cards `pile` holds.
+function pokerHeldBits(pile) = sum(range(0, 52), k => ((pile[k] ?? 0) == 1) << pokerBitOf(k))
+
+// The seats of table `t` that can still act (standing 1) and that are in the hand (1 able to act or 3 all in), as bits.
+function pokerCanBits(seats, t) = pokerBits(seats, s => $"pokerLive{s}"[t] == 1)
+function pokerAliveBits(seats, t) = pokerBits(seats, s => ($"pokerLive{s}"[t] == 1) or ($"pokerLive{s}"[t] == 3))
+function pokerChipBits(seats, t) = pokerBits(seats, s => $"pokerScore{s}"[t] > 0)
+
+// The seat the deal's card number `dealt` goes to at table t, 0 to 3: the cards go round the seats with chips in seat order.
+function pokerDealTo(t, dealt) = trailingZeroCount(
+  parallelBitDeposit(1 << (dealt % setBitCount(pokerLiveMask[t])), pokerLiveMask[t])
+)
+
+// What a seat posts as a blind: its small blind or big blind, or what chips it has.
+function pokerBlind(s, sb, bb, small, chips) = (sb == s - 1) ? minimum(chips, small) : ((bb == s - 1) ? minimum(
+  chips,
+  2 * small
+) : 0)
+
+// Whether table t stands between hands (and so takes the next deal asked for): before the first, or a hand over. A match
+// over is dealt as a new match.
+function pokerBetween(t) = pokerStage[t] == 0 or pokerStage[t] == pokerHandOver
+
+// Whether table `$each` is playing and its seat s's inbox holds a request.
+function pokerAsking(s) = (pokerTable[$each] == 1 and
+  pokerStage[$each] == pokerBetting and
+  ($"pokerAct{s}Of"[$each].fold >= 0 or
+    $"pokerAct{s}Of"[$each].call >= 0 or
+    $"pokerAct{s}Of"[$each].raise >= 0 or
+    $"pokerAct{s}Of"[$each].allin >= 0))
+
+// Poker's state for `count` tables of `seats` seats, inside the world's `state.world` block beside the deck's
+// (cardDeckState): the card tables' rows with the game's own, the cards' bits, and each table's community cards. `stack` is
+// the chips each seat starts a match with and `blind` the small blind (the big blind is twice it); `players` names each
+// table's players by principal ("" for none), `computers` the seats the computer plays at every table (pokerComputer),
+// `pace` the ticks a computer waits and a showdown lies shown and `auto` 1 to deal each hand without being asked.
+template pokerState(
+  count,
+  seats = 4,
+  stack = 1000,
+  blind = 10,
+  players = [],
+  computers = [],
+  pace = 30,
+  auto = 0,
+  playing = 1
+) {
+  cardTableState(
+    game: pokerNames,
+    count: count,
+    seats: seats,
+    fields: concat(pokerFields, [{ name: "Start", value: stack }, { name: "Small", value: blind }]),
+    seatFields: pokerSeatFields,
+    inbox: ["fold", "call", "raise", "allin"],
+    stock: "sealed",
+    hand: 2,
+    players: players,
+    computers: computers,
+    playing: playing,
+    pace: pace,
+    auto: auto,
+    score: stack
+  )
+  pile pokerBoardOf[count] as t of $"pokerCardsOf{t}" capacity(5)
+}
+
+// What a new match resets: every seat's chips back to the stack and the button to no seat.
+rule template pokerMatchReset(t, seats) {
+  for s in range(1, seats + 1) {
+    $"pokerScore{s}"[t] = pokerStart[t]
+  }
+  pokerDealer[t] = 0
+}
+
+// What a new deal resets: the pot, the street, the bets and what the last hand awarded.
+rule template pokerDealReset(t, seats) {
+  pokerPot[t] = 0
+  pokerStreet[t] = 0
+  pokerCurrent[t] = 0
+  pokerLastRaise[t] = 0
+  pokerSettle[t] = 0
+  pokerShowdown[t] = 0
+  pokerBest[t] = 0
+  pokerWinners[t] = 0
+  for s in range(1, seats + 1) {
+    $"pokerBet{s}"[t] = 0
+    $"pokerTotal{s}"[t] = 0
+    $"pokerActed{s}"[t] = 0
+    $"pokerRem{s}"[t] = 0
+    $"pokerReveal{s}"[t] = 0
+  }
+}
+
+// What a shuffle starts the hand with: the seats with chips in it, the button passed to the next of them.
+rule template pokerShuffled(t, seats) {
+  pokerLiveMask[t] = pokerChipBits(seats, t)
+  pokerDealer[t] = pokerAfter(pokerChipBits(seats, t), pokerDealer[t] - 1, seats) + 1
+  for s in range(1, seats + 1) {
+    $"pokerLive{s}"[t] = ($"pokerScore{s}"[t] > 0) ? 1 : 0
+  }
+}
+
+// The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the
+// rules before it wrote this tick.
+template pokerGame(seats = 4) {
+  let seatRange = range(1, seats + 1)
+
+  cardTableAsk(
+    game: pokerNames,
+    seats: seats,
+    between: pokerBetween,
+    over: t => pokerStage[t] == pokerMatchOver,
+    onMatch: pokerMatchReset,
+    onDeal: pokerDealReset
+  )
+
+  // Gathering: every card back into the stock, four a tick from each pile: the hole cards, and the community cards.
+  cardTableGather(
+    game: pokerNames,
+    stock: "sealed",
+    sources: concat(
+      map(seatRange, s => { pile: $"pokerHand{s}Of", also [$"pokerHeld{s}Of"] }),
+      [{ pile: "pokerBoardOf", also [] }]
+    )
+  )
+  cardTableShuffle(game: pokerNames, seats: seats, onShuffle: pokerShuffled, hands: false)
+
+  // The deal: two cards to each seat with chips, one at a time round the table, four a tick.
+  cardTableDeal(
+    game: pokerNames,
+    stock: "sealed",
+    destinations: map(seatRange, s => [$"pokerHeld{s}Of", $"pokerHand{s}Of"]),
+    total: t => 2 * setBitCount(pokerLiveMask[t]),
+    to: pokerDealTo
+  )
+
+  // Dealt: the small and the big blind are posted (heads up the button posts the small), a seat that cannot cover its blind
+  // putting in what it has and standing all in.
+  for s in seatRange {
+    rule $"poker-blind-{s}" {
+      forEach: pokerTable
+      local mask = pokerLiveMask[$each]
+      local button = pokerDealer[$each] - 1
+      local sb = (setBitCount(mask) == 2) ? button : pokerAfter(mask, button, seats)
+      local bb = pokerAfter(mask, sb, seats)
+      local chips = $"pokerScore{s}"[$each]
+      local post = pokerBlind(s, sb, bb, pokerSmall[$each], chips)
+      when (pokerTable[$each] == 1 and
+        pokerStage[$each] == 2 and
+        pokerDealt[$each] == (2 * setBitCount(mask)) and
+        (sb == (s - 1) or bb == (s - 1)))
+      $"pokerScore{s}"[$each] -= post
+      $"pokerBet{s}"[$each] = post
+      $"pokerTotal{s}"[$each] = post
+      $"pokerLive{s}"[$each] = (chips == post) ? 3 : 1
+      pokerPot[$each] += post
+    }
+  }
+  rule "poker-open" {
+    forEach: pokerTable
+    local mask = pokerLiveMask[$each]
+    local button = pokerDealer[$each] - 1
+    local sb = (setBitCount(mask) == 2) ? button : pokerAfter(mask, button, seats)
+    local bb = pokerAfter(mask, sb, seats)
+    local first = (setBitCount(mask) == 2) ? sb : pokerAfter(mask, bb, seats)
+    when pokerTable[$each] == 1 and pokerStage[$each] == 2 and pokerDealt[$each] == (2 * setBitCount(mask))
+    transaction {
+      pokerStage[$each] = pokerBetting
+      pokerCurrent[$each] = 2 * pokerSmall[$each]
+      pokerLastRaise[$each] = 2 * pokerSmall[$each]
+      pokerTurn[$each] = ((first + seats - 1) % seats) + 1
+      pokerSettle[$each] = pokerSettling
+      pokerPaceFrom[$each] = $tick
+    }
+  }
+
+  // A seat's request on its turn. A fold always stands; a call or check puts in what the bet asks, or what chips the seat
+  // has; a raise or all in to more than the highest bet must be a full raise (the last raise's size over it) or all the
+  // seat has, and only a seat that has not acted since the bet last rose may make it. A raise to no more than the highest
+  // bet is no raise, and an all in for no more than it is a call. A full raise lets every seat still able to act act again.
+  for s in seatRange {
+    rule $"poker-act-{s}" {
+      forEach: pokerTable
+      local chips = $"pokerScore{s}"[$each]
+      local bet = $"pokerBet{s}"[$each]
+      local cur = pokerCurrent[$each]
+      local folding = $"pokerAct{s}Of"[$each].fold >= 0
+      local shoving = $"pokerAct{s}Of"[$each].allin >= 0
+      local asking = $"pokerAct{s}Of"[$each].raise >= 0
+      local allInTo = bet + chips
+      local to = shoving ? allInTo : minimum($"pokerAct{s}Of"[$each].raise, allInTo)
+      local fullTo = cur + pokerLastRaise[$each]
+      local raising = (shoving or asking) and to > cur
+      local fits = raising and $"pokerActed{s}"[$each] == 0 and (to >= fullTo or to == allInTo)
+      local plain = not folding and not shoving and not asking
+      local legal = (
+        pokerTurn[$each] == s and
+        pokerSettle[$each] == 0 and
+        $"pokerLive{s}"[$each] == 1 and
+        (folding or plain or (shoving and (to <= cur or fits)) or (asking and fits))
+      )
+      local pay = fits ? (to - bet) : minimum(cur - bet, chips)
+      when pokerAsking(s)
+      if legal {
+        if folding {
+          $"pokerLive{s}"[$each] = 2
+        } else {
+          $"pokerScore{s}"[$each] -= pay
+          $"pokerBet{s}"[$each] += pay
+          $"pokerTotal{s}"[$each] += pay
+          pokerPot[$each] += pay
+          $"pokerLive{s}"[$each] = (pay == chips) ? 3 : 1
+          if fits {
+            pokerCurrent[$each] = to
+            if to >= fullTo {
+              pokerLastRaise[$each] = to - cur
+              for j in seatRange {
+                if j != s {
+                  if $"pokerLive{j}"[$each] == 1 {
+                    $"pokerActed{j}"[$each] = 0
+                  }
+                }
+              }
+            }
+          }
+        }
+        $"pokerActed{s}"[$each] = 1
+        pokerSettle[$each] = pokerSettling
+        pokerPaceFrom[$each] = $tick
+      }
+      $"pokerAct{s}Of"[$each].fold = -1
+      $"pokerAct{s}Of"[$each].call = -1
+      $"pokerAct{s}Of"[$each].raise = -1
+      $"pokerAct{s}Of"[$each].allin = -1
+      $"pokerAct{s}Of"[$each].result = legal ? 1 : -1
+      $"pokerAct{s}Of"[$each].taken += 1
+    }
+  }
+
+  // An action settled: the hand ends where one seat is left in it; the round ends once every seat able to act has acted and
+  // matched the highest bet (or only one can act and has matched it), the river's round going to the showdown and the
+  // others to the next street; otherwise the next seat able to act has the turn.
+  rule "poker-settle" {
+    forEach: pokerTable
+    local can = pokerCanBits(seats, $each)
+    local alive = setBitCount(pokerAliveBits(seats, $each))
+    local open = sum(
+      seatRange,
+      s => ($"pokerLive{s}"[$each] == 1) *
+        (($"pokerActed{s}"[$each] == 0) or ($"pokerBet{s}"[$each] != pokerCurrent[$each]))
+    )
+    local lone = sum(seatRange, s => ($"pokerLive{s}"[$each] == 1) * ($"pokerBet{s}"[$each] == pokerCurrent[$each]))
+    local done = setBitCount(can) == 0 or (setBitCount(can) == 1 and lone == 1) or open == 0
+    when pokerTable[$each] == 1 and pokerStage[$each] == pokerBetting and pokerSettle[$each] == pokerSettling
+    if alive == 1 or (done and pokerStreet[$each] == 3) {
+      pokerStage[$each] = pokerAwarding
+      pokerSettle[$each] = pokerOpening
+      pokerPaceFrom[$each] = $tick
+    } else if done {
+      pokerSettle[$each] = pokerNextStreet
+    } else {
+      pokerTurn[$each] = pokerAfter(can, pokerTurn[$each] - 1, seats) + 1
+      pokerSettle[$each] = 0
+      pokerPaceFrom[$each] = $tick
+    }
+  }
+
+  // The next street: the flop's three community cards, the turn's and the river's one, the bets cleared and the seat after
+  // the button acting first.
+  for (street, k) in [3, 1, 1] {
+    rule $"poker-street-{k}" {
+      forEach: pokerTable
+      when (pokerTable[$each] == 1 and
+        pokerStage[$each] == pokerBetting and
+        pokerSettle[$each] == pokerNextStreet and
+        pokerStreet[$each] == k)
+      for i in range(0, street) {
+        pokerBoardOf[$each][zone(pokerStockOf[$each], first)] = true
+        remove pokerStockOf[$each][zone(pokerStockOf[$each], first)]
+      }
+      pokerStreet[$each] = k + 1
+      pokerCurrent[$each] = 0
+      pokerLastRaise[$each] = 2 * pokerSmall[$each]
+      pokerTurn[$each] = pokerDealer[$each]
+      pokerSettle[$each] = pokerSettling
+      pokerPaceFrom[$each] = $tick
+      for s in seatRange {
+        $"pokerBet{s}"[$each] = 0
+        $"pokerActed{s}"[$each] = 0
+      }
+    }
+  }
+
+  // The pot opened for awarding: each seat's bet is the chips it has in it to be awarded, and where the hand reached a
+  // showdown the seats still in it show their cards.
+  rule "poker-open-pot" {
+    forEach: pokerTable
+    local alive = setBitCount(pokerAliveBits(seats, $each))
+    when pokerTable[$each] == 1 and pokerStage[$each] == pokerAwarding and pokerSettle[$each] == pokerOpening
+    pokerShowdown[$each] = alive >= 2
+    for s in seatRange {
+      $"pokerRem{s}"[$each] = $"pokerTotal{s}"[$each]
+      $"pokerReveal{s}"[$each] = (alive >= 2) and ($"pokerLive{s}"[$each] == 1 or $"pokerLive{s}"[$each] == 3)
+    }
+    pokerSettle[$each] = pokerLayering
+    pokerPaceFrom[$each] = $tick
+  }
+
+  // A layer of the pot: the least chips any seat still has in it, from each such seat, awarded to the best hand among the
+  // seats still in the hand that have chips in the layer. The winners divide it, the odd chips going round from the first
+  // seat left of the button. A showdown lies shown for the pace first.
+  rule "poker-award" {
+    forEach: pokerTable
+    local layer = minimum(seatRange, s => ($"pokerRem{s}"[$each] > 0) ? $"pokerRem{s}"[$each] : 1000000000)
+    local amount = layer * sum(seatRange, s => $"pokerRem{s}"[$each] > 0)
+    local best = maximum(
+      seatRange,
+      s => (($"pokerRem{s}"[$each] > 0) and ($"pokerLive{s}"[$each] == 1 or $"pokerLive{s}"[$each] == 3)) ?
+          $"pokerStrength{s}"[$each] :
+        -1
+    )
+    local winning = pokerBits(
+      seats,
+      s => ($"pokerRem{s}"[$each] > 0) and
+        ($"pokerLive{s}"[$each] == 1 or $"pokerLive{s}"[$each] == 3) and
+        ($"pokerStrength{s}"[$each] == best)
+    )
+    local winners = maximum(setBitCount(winning), 1)
+    local share = amount / winners
+    local odd = amount % winners
+    local button = pokerDealer[$each] - 1
+    local left = sum(seatRange, s => $"pokerRem{s}"[$each] > layer)
+    when (pokerTable[$each] == 1 and
+      pokerStage[$each] == pokerAwarding and
+      pokerSettle[$each] == pokerLayering and
+      (pokerShowdown[$each] == 0 or cardTablePaced(pokerNames, $each)))
+    for s in seatRange {
+      $"pokerScore{s}"[$each] += (
+        (((winning >> (s - 1)) & 1) * share) +
+        (
+          ((winning >> (s - 1)) & 1) *
+          (
+            setBitCount(
+              winning &
+                sum(
+                  seatRange,
+                  i => (((i - button - 1 + seats) % seats) < ((s - button - 1 + seats) % seats)) * (1 << (i - 1))
+                )
+            ) < odd
+          )
+        )
+      )
+      $"pokerRem{s}"[$each] -= ($"pokerRem{s}"[$each] > 0) * layer
+    }
+    pokerWinners[$each] = pokerWinners[$each] | winning
+    pokerBest[$each] = maximum(pokerBest[$each], best)
+    if left == 0 {
+      pokerSettle[$each] = pokerLayered
+    }
+  }
+
+  // Awarded: the hand is over, or the match once one seat holds every chip.
+  rule "poker-hand-over" {
+    forEach: pokerTable
+    local chips = pokerChipBits(seats, $each)
+    when pokerTable[$each] == 1 and pokerStage[$each] == pokerAwarding and pokerSettle[$each] == pokerLayered
+    pokerSettle[$each] = 0
+    pokerPaceFrom[$each] = $tick
+    if setBitCount(chips) <= 1 {
+      pokerStage[$each] = pokerMatchOver
+      pokerWinners[$each] = chips
+    } else {
+      pokerStage[$each] = pokerHandOver
+    }
+  }
+
+  // Each seat's hole cards' bits, the community cards', and each seat's best hand from them.
+  for s in seatRange {
+    rule $"poker-mask-{s}" {
+      forEach: pokerTable
+      local held = pokerHeldBits($"pokerHeld{s}Of"[$each])
+      when $"pokerMask{s}"[$each] != held
+      mode: Level
+      $"pokerMask{s}"[$each] = held
+    }
+  }
+  rule "poker-board-mask" {
+    forEach: pokerTable
+    local board = pokerHeldBits(pokerBoardOf[$each])
+    when pokerBoardMask[$each] != board
+    mode: Level
+    pokerBoardMask[$each] = board
+  }
+  for s in seatRange {
+    rule $"poker-strength-{s}" {
+      forEach: pokerTable
+      local strength = pokerStrengthOf($"pokerMask{s}"[$each] | pokerBoardMask[$each])
+      when $"pokerStrength{s}"[$each] != strength
+      mode: Level
+      $"pokerStrength{s}"[$each] = strength
+    }
+  }
+
+  // What each seat's turn may do while the hand is bet: the chips a call puts in and the totals a minimum raise, half the
+  // pot, the pot and all in bring its bet to, none past the chips it has. A pot raise calls first and raises by the pot.
+  for s in seatRange {
+    rule $"poker-prices-{s}" {
+      forEach: pokerTable
+      local chips = $"pokerScore{s}"[$each]
+      local cur = pokerCurrent[$each]
+      local toCall = maximum(cur - $"pokerBet{s}"[$each], 0)
+      local all = $"pokerBet{s}"[$each] + chips
+      local least = cur + pokerLastRaise[$each]
+      local call = minimum(toCall, chips)
+      local minTo = minimum(least, all)
+      local halfTo = minimum(maximum(least, cur + (pokerPot[$each] + toCall) / 2), all)
+      local potTo = minimum(maximum(least, cur + pokerPot[$each] + toCall), all)
+      when pokerTable[$each] == 1 and pokerStage[$each] == pokerBetting and ($"pokerCall{s}"[$each] != call or
+          $"pokerMinTo{s}"[$each] != minTo or
+          $"pokerHalfTo{s}"[$each] != halfTo or
+          $"pokerPotTo{s}"[$each] != potTo or
+          $"pokerAllTo{s}"[$each] != all)
+      mode: Level
+      $"pokerCall{s}"[$each] = call
+      $"pokerMinTo{s}"[$each] = minTo
+      $"pokerHalfTo{s}"[$each] = halfTo
+      $"pokerPotTo{s}"[$each] = potTo
+      $"pokerAllTo{s}"[$each] = all
+    }
+  }
+
+  // A request the stage does not take is answered and refused rather than left waiting.
+  cardSeatStale(
+    game: pokerNames,
+    seats: seats,
+    fields: ["fold", "call", "raise", "allin"],
+    open: t => pokerStage[t] == pokerBetting
+  )
+}
+
+// The computer's play at the seats `poker<Computer><s>` names, expanded at the world's top level after the game's rules. It
+// acts on its turn once the table's pace has passed, from what its seat may read: its own hole cards, the community cards,
+// the chips, bets and standings. It weighs its hand as a chance of winning in thousandths: before the flop from the cards'
+// ranks, a pair and suited and connected cards, after it from the made hand and the draws to a flush or a straight, less
+// for every opponent still in the hand; it folds when a call costs more than that chance of the pot it would win, calls when
+// it does not, and bets or raises when the chance is good, for half the pot or the pot, all in when the bet would be most of
+// its chips.
+template pokerComputer(seats = 4) {
+  let seatRange = range(1, seats + 1)
+  for s in seatRange {
+    rule $"poker-computer-{s}" {
+      forEach: pokerTable
+      local hole = $"pokerMask{s}"[$each]
+      local mine = hole | pokerBoardMask[$each]
+      local ranks = bitField(mine, 0, 16) | bitField(mine, 16, 16) | bitField(mine, 32, 16) | bitField(mine, 48, 16)
+      local holeRanks = bitField(hole, 0, 16) | bitField(hole, 16, 16) | bitField(hole, 32, 16) | bitField(hole, 48, 16)
+      local strength = $"pokerStrength{s}"[$each]
+      local category = strength >> 28
+      local primary = (strength >> 14) & 16383
+      local cards = setBitCount(pokerBoardMask[$each])
+      local opponents = maximum(setBitCount(pokerAliveBits(seats, $each)) - 1, 1)
+      // Before the flop: the high card, the low card, a pair, suited and close cards.
+      local hi = 64 - leadingZeroCount(holeRanks)
+      local lo = (setBitCount(holeRanks) == 1) ? hi : (64 - leadingZeroCount(holeRanks ^ (1 << (hi - 1))))
+      local suited = (
+        setBitCount(bitField(hole, 0, 16)) == 2 or
+        setBitCount(bitField(hole, 16, 16)) == 2 or
+        setBitCount(bitField(hole, 32, 16)) == 2 or
+        setBitCount(bitField(hole, 48, 16)) == 2
+      )
+      local rough = (
+        (setBitCount(holeRanks) == 1) ? (500 + 29 * (hi - 2)) :
+        (250 + 18 * hi + 8 * lo + (suited ? 30 : 0) + ((hi - lo == 1) ? 20 : ((hi - lo == 2) ? 10 : 0)))
+      )
+      // After it: the made hand, and the draws to a flush or a straight that may still come.
+      local pairRank = (63 - leadingZeroCount(primary)) + 1
+      local top = 64 - leadingZeroCount(ranks)
+      local made = (
+        (category == 0) ? (120 + 10 * (top - 2)) :
+        (
+          (category == 1) ? (((primary & holeRanks) != 0) ? (440 + 18 * (pairRank - 2)) : (260 + 8 * (hi - 2))) :
+          (
+            (category == 2) ? 760 :
+            (
+              (category == 3) ? 820 :
+              (
+                (category == 4) ? 870 :
+                ((category == 5) ? 900 : ((category == 6) ? 960 : ((category == 7) ? 990 : 999)))
+              )
+            )
+          )
+        )
+      )
+      local flushDraw = (
+        (setBitCount(bitField(mine, 0, 16)) == 4 and bitField(hole, 0, 16) != 0) or
+        (setBitCount(bitField(mine, 16, 16)) == 4 and bitField(hole, 16, 16) != 0) or
+        (setBitCount(bitField(mine, 32, 16)) == 4 and bitField(hole, 32, 16) != 0) or
+        (setBitCount(bitField(mine, 48, 16)) == 4 and bitField(hole, 48, 16) != 0)
+      )
+      local low = ranks | ((ranks >> 13) & 1)
+      local straightDraw = (low & (low >> 1) & (low >> 2) & (low >> 3)) != 0
+      local drawing = (
+        (category < 4) *
+        ((cards == 3) * (flushDraw * 110 + straightDraw * 80) + (cards == 4) * (flushDraw * 60 + straightDraw * 45))
+      )
+      local chance = clamp(((cards == 0) ? rough : (made + drawing)) - 70 * (opponents - 1), 20, 990)
+      // The price: what a call costs, the chance of the pot it needs, and the bets the computer would make.
+      local chips = $"pokerScore{s}"[$each]
+      local bet = $"pokerBet{s}"[$each]
+      local cur = pokerCurrent[$each]
+      local pot = pokerPot[$each]
+      local toCall = cur - bet
+      local need = (toCall * 1000) / (pot + toCall + 1)
+      local pricey = toCall * 4 >= chips
+      local mayRaise = $"pokerActed{s}"[$each] == 0 and chips > toCall
+      local bigTo = (
+        (chance >= 820 or (toCall == 0 and chance >= 700)) ? $"pokerPotTo{s}"[$each] : $"pokerHalfTo{s}"[$each]
+      )
+      local raises = mayRaise and ((toCall == 0 and chance >= 520) or chance >= 660)
+      when (pokerTable[$each] == 1 and
+        pokerStage[$each] == pokerBetting and
+        pokerSettle[$each] == 0 and
+        pokerTurn[$each] == s and
+        $"pokerComputer{s}"[$each] == 1 and
+        $"pokerLive{s}"[$each] == 1 and
+        cardTablePaced(pokerNames, $each) and
+        $"pokerAct{s}Of"[$each].fold < 0 and
+        $"pokerAct{s}Of"[$each].call < 0 and
+        $"pokerAct{s}Of"[$each].raise < 0 and
+        $"pokerAct{s}Of"[$each].allin < 0)
+      if raises and bigTo >= $"pokerAllTo{s}"[$each] {
+        $"pokerAct{s}Of"[$each].allin = 1
+      } else if raises {
+        $"pokerAct{s}Of"[$each].raise = bigTo
+      } else if toCall == 0 or chance >= (need + 50) or (chance >= need and not pricey) {
+        $"pokerAct{s}Of"[$each].call = 1
+      } else {
+        $"pokerAct{s}Of"[$each].fold = 1
+      }
+    }
+  }
+}

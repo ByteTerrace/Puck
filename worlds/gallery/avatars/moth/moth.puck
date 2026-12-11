@@ -1,9 +1,9 @@
 // The Moth, the first avatar: her body (body.puck), her head (head.puck), the power suits she owns (suits.puck, which
 // wears the standard's power suit) and how all of them move. The standard player module reads her through her contract (contract.puck); this document is what the
-// contract names: the look rows each form wears, the gait curves and followers her rig reads, and the rules that ease
-// her actions' hooks into the poses her rig plays (the jetpack's flight pose and burn, the heel jets' boost, the dash,
-// the mantle) and close her eyes now and then. It authors no kit, camera, seat, light, air or floor: the player module
-// and the world that seats her do.
+// contract names: the look rows each form wears, her unsuited body (body.puck's `pilotBody`) and the rows her rig reads
+// (pilot-rig.puck's `pilotRig`: the gait, mantle and turn-around curves, the followers and the blink), and the rules that
+// ease her actions' hooks into the poses her suits play (the jetpack's flight pose and burn, the heel jets' boost, the
+// dash). It authors no kit, camera, seat, light, air or floor: the player module and the world that seats her do.
 //
 // `moth.style` swaps her look live for playtesting: each painted slot (the plates, the undersuit, her skin, hair and
 // fittings) shades plain or with the standard's cel look by the mothStyle row, which changes only those materials'
@@ -14,12 +14,10 @@ import "../../../standard/inputs"
 import "../../../standard/rig"
 import "../../../standard/equipment/power-suit/chassis" { powerSuitCurves }
 import "../../../standard/form-transition"
+import "pilot-rig"
 import "body"
 import "suits"
 import "colourways" { mothColourwayChoice }
-import "../../../standard/menu"
-import "../../../standard/companion-roster"
-import "../../companion-roster"
 import "../../../standard/player/player"
 import "../../../standard/inter"
 import "contract"
@@ -29,17 +27,12 @@ import "contract"
 exports {
   reads [pilotHold]
   actions [pilotHold]
-  // The worn screen's raise, which the player's camera focus reads (player.puck's `wornScreenFocus`).
-  bindings [menuRaiseLeft, menuRaiseRight]
 }
 
-// Her menu, shown on a screen worn on her forearm (../../../standard/menu.puck, ../../../standard/worn-screen.puck),
-// and the companions she keeps in the roster (../../companion-roster.puck): every character of the set starts with
-// Mintstitch and Tangerine. The screen mounts on both suits' forearms (the standard power suit's `suitWristMount`) and, slimmer,
-// on her own body's (`mothBodyWristMount`).
-menuPlay(kinds: rosterKinds)
-companionRoster(kinds: rosterKinds, granted: [1, 2])
-rosterCreatures()
+// Her unsuited body (body.puck, with her own stride) and the rows her rig and her suits' rigs read (pilot-rig.puck):
+// the gait, mantle and turn-around curves, the followers of her pace, turn, lean and vertical speed, and the blink.
+pilotRig()
+pilotBody(mantleSeconds: mothMantleSeconds, turnSeconds: mothTurnSeconds, stepHeight: mothBody.stepHeight)
 
 // The font her worn screen letters the menu in.
 interText(ranges: interAscii)
@@ -139,13 +132,11 @@ looks [
   }
 ]
 
-// The rig's followers (her suits' drivers read them): the flight pose and wing deploy, the turn her hips trail, the
-// lean her planar acceleration builds, her pace, her vertical speed for the air pose and the landing give, the heel
-// jets' flame, and the mantle's reach and pull.
-// The curves her rigs read, all the standard's (../../../standard/rig.puck): the travel directions her stride blends
-// between, the gait's swing, run and sidestep weights, the mantle's and the turn-around's keys, and the power suit's
-// stride (chassis.puck's `powerSuitCurves`). Her own body's stride is body.puck's.
-curves: concat(travelCurves, gaitCurves, mantleCurves, turnAroundCurves, powerSuitCurves)
+// The rig's followers her suits' drivers read, beside the ones her body shares (pilot-rig.puck): the flight pose and
+// wing deploy, and the heel jets' flame. The curves her suits read are the standard's (../../../standard/rig.puck): the
+// travel directions her stride blends between, and the power suit's stride (chassis.puck's `powerSuitCurves`); the gait,
+// mantle and turn-around curves are pilot-rig.puck's.
+curves: concat(travelCurves, powerSuitCurves)
 
 dynamics [
   {
@@ -159,41 +150,6 @@ dynamics [
     name: "wing-deploy"
     r: 0.2
     zeta: 0.8
-  }
-  // The moth rig's followers: the turn her hips trail and settle from, and the lean her planar acceleration builds.
-  {
-    f: 2.2
-    name: "body-turn"
-    r: 0
-    zeta: 0.55
-  }
-  {
-    f: 1.8
-    name: "body-lean"
-    r: 0
-    zeta: 0.75
-  }
-  // Her pace, the speed her gait curves read, settles without overshoot so a stick sweep eases the stride open.
-  {
-    f: 3
-    name: "gait-pace"
-    r: 0
-    zeta: 1
-  }
-  // Her vertical speed for the air pose: quick and critically damped, so the tuck follows the arc closely.
-  {
-    f: 5
-    name: "body-air"
-    r: 0
-    zeta: 1
-  }
-  // Her vertical speed for the landing give: slow enough to still read the fall a beat after touchdown, and
-  // underdamped so the crouch springs back up past rest.
-  {
-    f: 2.2
-    name: "body-land"
-    r: 0
-    zeta: 0.5
   }
   // The boot jets' flame: lit within a few frames of the air jump and out within a quarter second of its cut.
   {
@@ -259,23 +215,6 @@ rule "boot-boost-off" {
   bootBoost[$each] = 0
 }
 
-rule "blink-close" {
-  when blink[$each] == 0 and $tick >= blinkAt[$each]
-  mode: Level
-  forEach: blink
-  blink[$each] = 1
-  schedule blinkAt[$each] in 0.12s
-}
-
-rule "blink-open" {
-  when blink[$each] == 1 and $tick >= blinkAt[$each]
-  mode: Level
-  forEach: blink
-  blink[$each] = 0
-  generate(row: blinkRest)
-  blinkAt[$each] = $tick + blinkRest
-}
-
 state {
   enums [
     { name: "MothStyle", members ["Plain", "Cel"] }
@@ -306,26 +245,9 @@ state {
     table bootBoostEnd {
       "0" = 0
     }
-    table blink capacity(1) {
-      "0" = 0
-    }
     table armourDamage capacity(1) {
       "0" = 0
     }
-    table blinkAt {
-      "0" = 90
-    }
-    slot blinkRest: Int = 90 draw(
-      generator: {
-        bound: 1
-        mode: WithReplacement
-        rangeMax: 150
-        rangeMin: 75
-        source: UniformRange
-      },
-      skip: 0,
-      timing: Event
-    )
   }
 }
 

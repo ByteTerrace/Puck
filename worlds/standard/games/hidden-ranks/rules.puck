@@ -1,0 +1,703 @@
+// Hidden ranks, the two-army game of concealed ranks, as rules over a ten by ten board: each side arranges its forty
+// pieces unseen in its own four back rows, then the sides take turns moving one piece a square (a scout along a line),
+// and a piece moving onto an enemy strikes it, both ranks are shown to both sides and the weaker piece leaves the board.
+// Capturing the enemy flag wins, and so does leaving the enemy no piece it can move. A module library needing nothing
+// else: a world plays it as cells alone, or on a game station's glass (station.puck).
+//
+//   import "../standard/games/hidden-ranks/rules"
+//   state { hiddenRanksBoards(count: n)  world { hiddenRanksState(count: n) } }
+//   hiddenRanksGame(count: n)
+//   hiddenRanksComputer()                      // the computer at the sides it plays; optional
+//
+// The rules follow the International Stratego Federation's game rules for the genre (the board, the army, the strike,
+// the scout's run, the two-squares rule), cross-read against the published summaries of the commercial rules; see
+// game-station.md's hidden ranks section for what a player reads. Ranks are numbered by strength, the higher winning: 1
+// spy, 2 scout, 3 miner, 4 sergeant, 5 lieutenant, 6 captain, 7 major, 8 colonel, 9 general, 10 marshal, 11 bomb and 12
+// flag. A side's army is one flag, six bombs, one marshal, one general, two colonels, three majors, four each of
+// captains, lieutenants and sergeants, five miners, eight scouts and one spy. Bombs and the flag never move. A strike
+// removes the weaker piece and both on a tie; the spy takes the marshal only when the spy strikes; any piece striking a
+// bomb is removed unless it is a miner, which takes the bomb; and a strike on the flag captures it. A scout moves any
+// number of empty squares along a row or a column and may strike at the end of its run (`farStrikes`, an authored
+// option, true by default as in the federation's rules). No piece may move between the same two squares more than
+// `shuttles` times running (three by default).
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: hiddenRanksGameOf`, `$member` a
+// table) or a table's pieces, each table's board its member of the `hiddenRanksBoard` family over its own grid, so a
+// move at one table wakes and costs that table alone.
+//
+// The board: square row * 10 + column, row 0 along side 1's back edge and column 0 at the right end as the near chair of
+// a station sees it. The two lakes are rows 4 and 5, columns 2 and 3 and columns 6 and 7; no piece enters them. Side 1
+// (red) holds rows 0 to 3 and moves first, side 2 (blue) rows 6 to 9. A piece is numbered 0 to 79, side 1's 0 to 39 and
+// side 2's 40 to 79; piece k of a side stands at its home square at the start (side 1's piece k on square k, side 2's on
+// square 99 - k) and keeps its number wherever it moves. Where a piece stands, whether it has ever moved and the rank of
+// every revealed piece are public (`hiddenRanksCellOf<t>`, `hiddenRanksMovedOf<t>`, `hiddenRanksShownOf<t>`); a side's
+// ranks are read by that side's seat alone (`hiddenRanksRank<s>Of<t>`, keyed by the side's piece 0 to 39, read through
+// the seat's audience row `hiddenRanksSeat<s>Of<t>`, whose `principal` cell names whoever holds it).
+//
+// A table opens in the setup phase (`hiddenRanksPhase` 0): each side's army is dealt to its home squares in a shuffled
+// arrangement, which the side may shuffle again (`hiddenRanksShuffleAsk<s>`) or change by swapping two of its pieces'
+// ranks (`a` and `b` of `hiddenRanksSwap<s>Of<t>`, bumping its `ask`), a row the side's seat alone reads; a swap moves
+// no body, so the other side sees nothing of it. Once both sides are ready (`hiddenRanksReady<s>`) play begins (phase 1), and once one
+// side wins or neither can move it is over (phase 2), every rank shown.
+//
+// A move goes through a table's mailbox: a request names the side moving (`mark`), the square a piece moves `from` and
+// the square it moves `to`, and bumps `request`; the door answers `applied` and `result` (1 moved, 2 struck, -1 refused).
+// `hiddenRanksWinner` is 0 while the game goes on, the side that won, or 3 for a draw; bumping `ask` starts a new game.
+// The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
+
+// The game's names, as the board door and a station name it.
+let hiddenRanksNames = { rows: "hiddenRanks", rules: "hidden-ranks" }
+
+// The ranks by strength, and each side's army: token k of an army is the rank `hiddenRanksArmy[k]`.
+let hiddenRanksRanks = { spy: 1, scout: 2, miner: 3, marshal: 10, bomb: 11, flag: 12 }
+let hiddenRanksArmy = concat(
+  [12, 11, 11, 11, 11, 11, 11, 10, 9, 8, 8, 7, 7, 7],
+  concat([6, 6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 4], [3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 1])
+)
+// The lakes' squares.
+let hiddenRanksLakes = [42, 43, 46, 47, 52, 53, 56, 57]
+// The home square of piece p (0 to 79).
+function hiddenRanksHome(p) = (p < 40) ? p : (99 - (p - 40))
+
+// Each table's request and game, one row a field keyed by table, with the value a table starts at.
+let hiddenRanksFields = [
+  { name: "Mark", value: 0 }
+  { name: "From", value: -1 }
+  { name: "To", value: -1 }
+  { name: "Ask", value: 0 }
+  { name: "Answered", value: 0 }
+  { name: "Clearing", value: 0 }
+  { name: "Phase", value: 0 }
+  { name: "Turn", value: 1 }
+  { name: "Winner", value: 0 }
+  { name: "Moves", value: 0 }
+  { name: "LastFrom", value: -1 }
+  { name: "LastTo", value: -1 }
+  { name: "Games", value: 0 }
+  { name: "PaceFrom", value: 0 }
+  { name: "Wins1", value: 0 }
+  { name: "Wins2", value: 0 }
+  { name: "Draws", value: 0 }
+]
+// Each side's fields, one row a field and side keyed by table: whether it is ready, its shuffles asked and answered, the
+// tick its army's arrangement was last read off the shuffled pile, the computer's arranging step, the two-squares count (the piece moving between two squares and how many
+// times running), and whether the computer plays it.
+let hiddenRanksSideFields = [
+  { name: "Ready", value: 0 }
+  { name: "ShuffleAsk", value: 0 }
+  { name: "Shuffled", value: 0 }
+  { name: "Mapping", value: 0 }
+  { name: "Arrange", value: 0 }
+  { name: "ShuttlePiece", value: -1 }
+  { name: "ShuttleA", value: -1 }
+  { name: "ShuttleB", value: -1 }
+  { name: "Shuttles", value: 0 }
+]
+
+// Every table's grid, expanded inside the world's `state` block: table t's `hiddenRanksBoard<t>`, ten squares a side,
+// `cellSize` a square in metres and `origin` the grid's corner in the frame of the placement that anchors it; and the
+// family of every table's board.
+template hiddenRanksBoards(count, cellSize = 1, origin = [0, 0, 0]) {
+  lattices [
+    for index in range(0, count) {
+      grid(cellSize: cellSize, depth: 10, name: $"hiddenRanksBoard{index}", origin: origin, width: 10, wrap: None)
+    }
+  ]
+  families [
+    { name: "hiddenRanksBoard", size: count }
+  ]
+}
+
+// Hidden ranks' state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
+// unless `playing` is 0; each table's board door and state as one row a field; each side's audience row (`players`, one
+// list a table of the two seats' principals, "" for none, until a station writes its chairs' holders), ranks, army pile
+// and draw stream, and the computer's own working cells, all read by that side's seat alone; each table's pieces (where
+// each stands, the number each holds on the board, whether it has moved and its rank once shown) and its board; the
+// computer's sides (`computers`, the sides it plays everywhere), the ticks it waits before it moves (`pace`), whether a
+// scout strikes at the end of a run (`farStrikes`) and the two-squares limit (`shuttles`); and the lookups every table
+// shares.
+template hiddenRanksState(
+  count,
+  players = [],
+  computers = [],
+  pace = 30,
+  playing = 1,
+  farStrikes = true,
+  shuttles = 3,
+  shuffled = true
+) {
+  table hiddenRanksGameOf[count] as g capacity(1) {
+    at = g
+  }
+  table hiddenRanksTable capacity(count) = map(range(0, count), t => playing)
+  boardDoorState(game: hiddenRanksNames, count: count)
+  for field in hiddenRanksFields {
+    table $"hiddenRanks{field.name}" capacity(count) = map(range(0, count), t => field.value)
+  }
+  for s in [1, 2] {
+    for field in hiddenRanksSideFields {
+      table $"hiddenRanks{field.name}{s}" capacity(count) = map(
+        range(0, count),
+        t => (field.name == "ShuffleAsk") ? (shuffled ? 1 : 0) : field.value
+      )
+    }
+    table $"hiddenRanksComputer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
+  }
+  table hiddenRanksPace capacity(count) = map(range(0, count), t => pace)
+  // The authored options every table plays by, rule-owned and written by no rule.
+  table hiddenRanksOptions capacity(2) ruleOwned {
+    farStrikes = farStrikes ? 1 : 0
+    shuttles = shuttles
+  }
+
+  for s in [1, 2] {
+    table $"hiddenRanksSeat{s}Of"[count] as t: Text capacity(1) {
+      principal = (t < length(players)) ? players[t][s - 1] : ""
+    }
+    table $"hiddenRanksRank{s}Of"[count] as t: Int capacity(40) bounds(0..12) visibility(
+      readersFrom: $"hiddenRanksSeat{s}Of{t}"
+    ) = map(range(0, 40), k => 0)
+    // Each army's tokens are a domain of its own: an ordered zone's tokens lie in that zone alone, so two armies, or two
+    // tables' armies, never share a token whose zones withhold from different readers.
+    table $"hiddenRanksTokens{s}Of"[count] capacity(40) = range(0, 40)
+    pile $"hiddenRanksArmy{s}Of"[count] as t of $"hiddenRanksTokens{s}Of{t}" capacity(40) visibility(
+      readersFrom: $"hiddenRanksSeat{s}Of{t}"
+    ) = map(range(0, 40), k => $"{k}")
+    for t in range(0, count) {
+      slot $"hiddenRanksStream{s}Of{t}": Int draw(generator: { source: StreamDraw }, timing: Event) visibility(
+        readersFrom: $"hiddenRanksSeat{s}Of{t}"
+      )
+    }
+    // The side's swaps, read by its seat alone: the two pieces of the last (0 to 39), and the swaps asked and answered.
+    table $"hiddenRanksSwap{s}Of"[count] as t capacity(4) visibility(readersFrom: $"hiddenRanksSeat{s}Of{t}") {
+      a = -1
+      b = -1
+      ask = 0
+      done = 0
+    }
+    // The computer's working cells: the step it is at (-1 at rest), the best move it has weighed, packed as its worth,
+    // the square it goes to and the square it leaves (hiddenRanksPack), and that move again for the turn's end.
+    table $"hiddenRanksThink{s}Of"[count] as t capacity(3) visibility(readersFrom: $"hiddenRanksSeat{s}Of{t}") {
+      step = -1
+      best = -1000000
+      choice = -1
+    }
+  }
+
+  table hiddenRanksCellOf[count] as t capacity(80) bounds(-1..99) = map(range(0, 80), p => hiddenRanksHome(p))
+  table hiddenRanksCodeOf[count] as t capacity(80) bounds(1..80) = map(range(0, 80), p => p + 1)
+  table hiddenRanksMovedOf[count] as t capacity(80) bounds(0..1) = map(range(0, 80), p => 0)
+  table hiddenRanksShownOf[count] as t capacity(80) bounds(0..12) = map(range(0, 80), p => 0)
+  for t in range(0, count) {
+    table $"hiddenRanksBoard{t}": Int capacity(100) bounds(0..80) domain(cellsOf(topology: $"hiddenRanksBoard{t}")) inverse(
+      tokens: $"hiddenRanksCellOf{t}",
+      codes: $"hiddenRanksCodeOf{t}"
+    )
+  }
+  // Each table's pieces and a side's pieces as a sweep reads them, keyed by number, and a span of a side's pieces as the
+  // computer weighs them.
+  table hiddenRanksPiecesOf[count] capacity(80) = range(0, 80)
+  table hiddenRanksSideOf[count] capacity(40) = range(0, 40)
+  table hiddenRanksSpanOf[count] capacity(hiddenRanksWeighSpan) = range(0, hiddenRanksWeighSpan)
+
+  // Each army token's rank, the lakes, each square's row and column, a rank's worth to the computer,
+  // and each piece's, side piece's and span place's number by its key, which every table shares. These lookups are
+  // rule-owned and no rule writes them, so play never changes them and a read of one wakes no table's rules.
+  table hiddenRanksArmyRank capacity(40) ruleOwned = hiddenRanksArmy
+  table hiddenRanksLake capacity(100) ruleOwned = map(range(0, 100), c => contains(hiddenRanksLakes, c) ? 1 : 0)
+  table hiddenRanksWorth capacity(13) ruleOwned = [0, 30, 20, 40, 30, 40, 50, 60, 70, 90, 100, 0, 1000]
+  table hiddenRanksPieceNo capacity(80) ruleOwned = range(0, 80)
+  table hiddenRanksSideNo capacity(40) ruleOwned = range(0, 40)
+  table hiddenRanksSpanNo capacity(hiddenRanksWeighSpan) ruleOwned = range(0, hiddenRanksWeighSpan)
+}
+
+// The square `i` squares from square `c` toward direction `d` (0 toward row 9, 1 toward row 0, 2 toward column 9, 3
+// toward column 0), or -1 off the board.
+function hiddenRanksAt(c, d, i) = (d == 0) ? ((floor(c / 10) + i <= 9) ? (c + (10 * i)) : -1) : ((d == 1) ? ((floor(
+  c / 10
+) - i >=
+  0) ? (c - (10 * i)) : -1) : ((d == 2) ? (((c % 10) + i <= 9) ? (c + i) : -1) : (((c % 10) - i >= 0) ? (c - i) : -1)))
+// The number plus one of the piece on square `c` of the table under `$member` (0 empty).
+function hiddenRanksCode(c) = (c < 0) ? 0 : (hiddenRanksBoard[$member][c] ?? 0)
+// Whether square `c` stops a piece: off the board, a lake, or held.
+function hiddenRanksBlocked(c) = (c < 0) or (hiddenRanksLake[c] == 1) or (hiddenRanksCode(c) != 0)
+// The empty squares a run from square `c` toward direction `d` crosses before it stops.
+function hiddenRanksRun(c, d) = minimum(range(1, 10), i => hiddenRanksBlocked(hiddenRanksAt(c, d, i)) ? i : 10) - 1
+// The side a piece's number belongs to.
+function hiddenRanksSideOfPiece(p) = (p < 40) ? 1 : 2
+// The rank of piece p of side `side` (0 to 39 within the side) at the table under `$member`.
+function hiddenRanksRankOf(side, k) = (side == 1) ? (hiddenRanksRank1Of[$member][k] ?? 0) :
+  (hiddenRanksRank2Of[$member][k] ?? 0)
+// How a strike by rank `a` on rank `b` ends: 1 the striker wins, 2 the struck piece holds, 3 both leave the board.
+function hiddenRanksStrike(a, b) = (b == hiddenRanksRanks.flag) ? 1 : ((b == hiddenRanksRanks.bomb) ? ((a ==
+  hiddenRanksRanks.miner) ? 1 : 2) : (((a == hiddenRanksRanks.spy) and (b == hiddenRanksRanks.marshal)) ? 1 :
+  ((a > b) ? 1 : ((a < b) ? 2 : 3))))
+// Whether the table under `$member` is in play, the door open to the side to move.
+function hiddenRanksPlaying() = (hiddenRanksTable[$member] == 1 and
+  hiddenRanksPhase[$member] == 1 and
+  hiddenRanksWinner[$member] == 0 and
+  hiddenRanksClearing[$member] == 0)
+// Whether side `side` may enter square `c` at the table under `$member`: on the board, no lake, and empty or the enemy's.
+function hiddenRanksFree(side, c) = (c >= 0 and
+  hiddenRanksLake[c] == 0 and
+  (hiddenRanksCode(c) == 0 or hiddenRanksSideOfPiece(hiddenRanksCode(c) - 1) != side))
+// Whether a piece of side `side` standing on square `c` (-1 off the board) with rank `rank` can move at the table under
+// `$member`: a rank that moves, and a square beside it the side may enter.
+function hiddenRanksMovable(side, c, rank) = (rank >= 1 and
+  rank <= 10 and
+  c >= 0 and
+  any(range(0, 4), d => hiddenRanksFree(side, hiddenRanksAt(c, d, 1))))
+
+// The game's rules for `count` tables, once in the world, in the order a tick runs them: a rule reads what the rules
+// before it wrote this tick.
+template hiddenRanksGame(count) {
+  // A new game asked for: every piece goes back to its home square, every rank is hidden again, and each army is
+  // shuffled afresh for its side to arrange.
+  rule "hidden-ranks-new" {
+    forEach: hiddenRanksGameOf
+    when hiddenRanksTable[$member] == 1 and hiddenRanksAsk[$member] != hiddenRanksAnswered[$member]
+    hiddenRanksAnswered[$member] = hiddenRanksAsk[$member]
+    hiddenRanksClearing[$member] = 1
+  }
+  rule "hidden-ranks-set-pieces" {
+    forEach: hiddenRanksPiecesOf
+    local p = hiddenRanksPieceNo[$each]
+    when hiddenRanksClearing[$member] == 1 and (hiddenRanksCellOf[$member][$each] != hiddenRanksHome(p) or
+        hiddenRanksShownOf[$member][$each] or
+        hiddenRanksMovedOf[$member][$each])
+    hiddenRanksCellOf[$member][$each] = hiddenRanksHome(p)
+    hiddenRanksShownOf[$member][$each] = 0
+    hiddenRanksMovedOf[$member][$each] = 0
+  }
+  rule "hidden-ranks-set" {
+    forEach: hiddenRanksGameOf
+    when hiddenRanksClearing[$member] == 1
+    hiddenRanksClearing[$member] = 0
+    hiddenRanksPhase[$member] = 0
+    hiddenRanksTurn[$member] = 1
+    hiddenRanksWinner[$member] = 0
+    hiddenRanksMoves[$member] = 0
+    hiddenRanksLastFrom[$member] = -1
+    hiddenRanksLastTo[$member] = -1
+    hiddenRanksGames[$member] += 1
+    hiddenRanksPaceFrom[$member] = $tick
+    for s in [1, 2] {
+      $"hiddenRanksReady{s}"[$member] = 0
+      $"hiddenRanksArrange{s}"[$member] = 0
+      $"hiddenRanksShuffleAsk{s}"[$member] += 1
+      $"hiddenRanksShuttlePiece{s}"[$member] = -1
+      $"hiddenRanksShuttles{s}"[$member] = 0
+    }
+  }
+
+  // The setup. A shuffle asked for shuffles the side's army pile with the side's own stream, and the next tick reads each
+  // piece's rank off the pile: piece k takes the rank of the token at the pile's place k. A swap exchanges two of the
+  // side's pieces' ranks. Both sides ready begins play.
+  for s in [1, 2] {
+    rule $"hidden-ranks-shuffle-{s}" {
+      forEach: hiddenRanksGameOf
+      when (hiddenRanksTable[$member] == 1 and
+        hiddenRanksPhase[$member] == 0 and
+        hiddenRanksClearing[$member] == 0 and
+        $"hiddenRanksShuffleAsk{s}"[$member] != $"hiddenRanksShuffled{s}"[$member])
+      $"hiddenRanksShuffled{s}"[$member] = $"hiddenRanksShuffleAsk{s}"[$member]
+      $"hiddenRanksMapping{s}"[$member] = 1
+      $"hiddenRanksReady{s}"[$member] = 0
+      $"hiddenRanksArrange{s}"[$member] = 0
+    }
+  }
+  // One rule a table and side, since a shuffle names its pile and its stream by row.
+  for t in range(0, count) {
+    for s in [1, 2] {
+      rule $"hidden-ranks-shuffle-{s}-{t}" {
+        when $"hiddenRanksMapping{s}"[t] == 1
+        shuffle $"hiddenRanksArmy{s}Of{t}" with $"hiddenRanksStream{s}Of{t}"
+        $"hiddenRanksMapping{s}"[t] = 2
+      }
+    }
+  }
+  for s in [1, 2] {
+    rule $"hidden-ranks-arrange-read-{s}" {
+      forEach: hiddenRanksSideOf
+      local at = reduce(position, $"hiddenRanksArmy{s}Of"[$member])[$each] ?? -1
+      when $"hiddenRanksMapping{s}"[$member] == 2 and at >= 0
+      $"hiddenRanksRank{s}Of"[$member][at] = hiddenRanksArmyRank[$each]
+    }
+    rule $"hidden-ranks-arrange-done-{s}" {
+      forEach: hiddenRanksGameOf
+      when $"hiddenRanksMapping{s}"[$member] == 2
+      $"hiddenRanksMapping{s}"[$member] = 0
+    }
+    rule $"hidden-ranks-swap-{s}" {
+      forEach: hiddenRanksGameOf
+      local a = $"hiddenRanksSwap{s}Of"[$member].a
+      local b = $"hiddenRanksSwap{s}Of"[$member].b
+      local ra = $"hiddenRanksRank{s}Of"[$member][a] ?? 0
+      local rb = $"hiddenRanksRank{s}Of"[$member][b] ?? 0
+      when $"hiddenRanksSwap{s}Of"[$member].ask != $"hiddenRanksSwap{s}Of"[$member].done
+      $"hiddenRanksSwap{s}Of"[$member].done = $"hiddenRanksSwap{s}Of"[$member].ask
+      if (hiddenRanksPhase[$member] == 0 and
+        $"hiddenRanksReady{s}"[$member] == 0 and
+        a >= 0 and
+        a < 40 and
+        b >= 0 and
+        b < 40 and
+        a != b) {
+        $"hiddenRanksRank{s}Of"[$member][a] = rb
+        $"hiddenRanksRank{s}Of"[$member][b] = ra
+      }
+    }
+  }
+  rule "hidden-ranks-begin" {
+    forEach: hiddenRanksGameOf
+    when (hiddenRanksTable[$member] == 1 and
+      hiddenRanksPhase[$member] == 0 and
+      hiddenRanksClearing[$member] == 0 and
+      hiddenRanksReady1[$member] == 1 and
+      hiddenRanksReady2[$member] == 1)
+    hiddenRanksPhase[$member] = 1
+    hiddenRanksPaceFrom[$member] = $tick
+  }
+
+  // The door: a request is judged against the board and the ranks, and a legal one moves its piece, or strikes, showing
+  // both ranks to both sides and taking the weaker piece off the board.
+  rule "hidden-ranks-move" {
+    forEach: hiddenRanksGameOf
+    local mark = hiddenRanksMark[$member]
+    local from = hiddenRanksFrom[$member]
+    local to = hiddenRanksTo[$member]
+    local onFrom = (from >= 0 and from < 100) ? hiddenRanksCode(from) : 0
+    local piece = onFrom - 1
+    local own = onFrom > 0 and hiddenRanksSideOfPiece(piece) == mark
+    local k = piece - ((mark - 1) * 40)
+    local rank = own ? hiddenRanksRankOf(mark, k) : 0
+    local onTo = (to >= 0 and to < 100) ? hiddenRanksCode(to) : 0
+    local struck = onTo - 1
+    local open = (
+      to >= 0 and to < 100 and hiddenRanksLake[to] == 0 and (onTo == 0 or hiddenRanksSideOfPiece(struck) != mark)
+    )
+    local across = (to - (to % 10)) / 10 - (from - (from % 10)) / 10
+    local along = (to % 10) - (from % 10)
+    local apart = absolute(across) + absolute(along)
+    local line = (across == 0) != (along == 0)
+    local d = (across > 0) ? 0 : ((across < 0) ? 1 : ((along > 0) ? 2 : 3))
+    local run = (from >= 0 and from < 100) ? hiddenRanksRun(from, d) : 0
+    local reached = (
+      line and
+      (
+        apart == 1 or
+          (
+            rank == hiddenRanksRanks.scout and
+              (apart <= run or (apart == run + 1 and onTo != 0 and hiddenRanksOptions.farStrikes == 1))
+          )
+      )
+    )
+    local shuttle = (mark == 1) ? hiddenRanksShuttlePiece1[$member] : hiddenRanksShuttlePiece2[$member]
+    local shuttleA = (mark == 1) ? hiddenRanksShuttleA1[$member] : hiddenRanksShuttleA2[$member]
+    local shuttleB = (mark == 1) ? hiddenRanksShuttleB1[$member] : hiddenRanksShuttleB2[$member]
+    local shuttles = (mark == 1) ? hiddenRanksShuttles1[$member] : hiddenRanksShuttles2[$member]
+    local again = shuttle == piece and ((shuttleA == from and shuttleB == to) or (shuttleA == to and shuttleB == from))
+    local count = again ? (shuttles + 1) : 1
+    local legal = (
+      hiddenRanksPlaying() and
+      mark == hiddenRanksTurn[$member] and
+      own and
+      rank >= 1 and
+      rank <= 10 and
+      open and
+      reached and
+      count <= hiddenRanksOptions.shuttles
+    )
+    local struckRank = (legal and onTo != 0) ? hiddenRanksRankOf(3 - mark, struck - ((2 - mark) * 40)) : 0
+    local outcome = (onTo == 0) ? 0 : hiddenRanksStrike(rank, struckRank)
+    when hiddenRanksTable[$member] == 1 and boardDoorAsked(hiddenRanksNames, $member)
+    if legal {
+      hiddenRanksMovedOf[$member][piece] = 1
+      hiddenRanksLastFrom[$member] = from
+      hiddenRanksLastTo[$member] = to
+      hiddenRanksMoves[$member] += 1
+      hiddenRanksTurn[$member] = 3 - mark
+      hiddenRanksPaceFrom[$member] = $tick
+    }
+    if legal and onTo {
+      hiddenRanksShownOf[$member][piece] = rank
+      hiddenRanksShownOf[$member][struck] = struckRank
+    }
+    if legal and outcome == 0 {
+      hiddenRanksCellOf[$member][piece] = to
+    }
+    if legal and outcome == 1 {
+      hiddenRanksCellOf[$member][struck] = -1
+      hiddenRanksCellOf[$member][piece] = to
+    }
+    if legal and outcome == 2 {
+      hiddenRanksCellOf[$member][piece] = -1
+    }
+    if legal and outcome == 3 {
+      hiddenRanksCellOf[$member][piece] = -1
+      hiddenRanksCellOf[$member][struck] = -1
+    }
+    if legal and struckRank == hiddenRanksRanks.flag {
+      hiddenRanksWinner[$member] = mark
+    }
+    if legal and mark == 1 {
+      hiddenRanksShuttlePiece1[$member] = piece
+      hiddenRanksShuttleA1[$member] = from
+      hiddenRanksShuttleB1[$member] = to
+      hiddenRanksShuttles1[$member] = (outcome == 0) ? count : 0
+    }
+    if legal and mark == 2 {
+      hiddenRanksShuttlePiece2[$member] = piece
+      hiddenRanksShuttleA2[$member] = from
+      hiddenRanksShuttleB2[$member] = to
+      hiddenRanksShuttles2[$member] = (outcome == 0) ? count : 0
+    }
+    boardDoorAnswer(game: hiddenRanksNames, t: $member, result: legal ? ((onTo == 0) ? 1 : 2) : -1)
+  }
+
+  // A side left with no piece it can move loses on its turn; neither side able to move is a draw.
+  rule "hidden-ranks-stalled" {
+    forEach: hiddenRanksGameOf
+    local turn = hiddenRanksTurn[$member]
+    local stuck = not any(
+      range(0, 40),
+      k => hiddenRanksMovable(turn, hiddenRanksCellOf[$member][k + 40 * turn - 40] ?? -1, hiddenRanksRankOf(turn, k))
+    )
+    local other = not any(
+      range(0, 40),
+      k => hiddenRanksMovable(
+        3 - turn,
+        hiddenRanksCellOf[$member][k + 80 - 40 * turn] ?? -1,
+        hiddenRanksRankOf(3 - turn, k)
+      )
+    )
+    when hiddenRanksPlaying() and hiddenRanksResult[$member] >= 1 and stuck
+    hiddenRanksWinner[$member] = other ? 3 : (3 - turn)
+  }
+  rule "hidden-ranks-over" {
+    forEach: hiddenRanksGameOf
+    local winner = hiddenRanksWinner[$member]
+    when hiddenRanksTable[$member] == 1 and hiddenRanksPhase[$member] == 1 and winner
+    hiddenRanksPhase[$member] = 2
+    if winner == 1 {
+      hiddenRanksWins1[$member] += 1
+    }
+    if winner == 2 {
+      hiddenRanksWins2[$member] += 1
+    }
+    if winner == 3 {
+      hiddenRanksDraws[$member] += 1
+    }
+  }
+  // Once the game is over every rank is shown.
+  rule "hidden-ranks-reveal" {
+    forEach: hiddenRanksPiecesOf
+    local p = hiddenRanksPieceNo[$each]
+    local rank = hiddenRanksRankOf(hiddenRanksSideOfPiece(p), p % 40)
+    when hiddenRanksPhase[$member] == 2 and hiddenRanksShownOf[$member][$each] != rank
+    hiddenRanksShownOf[$member][$each] = rank
+  }
+}
+
+// The pieces the computer weighs a tick at each table where it thinks, a binding each piece and direction, and the steps
+// a turn's weighing takes.
+let hiddenRanksWeighPieces = 4
+let hiddenRanksWeighSpan = (4 * hiddenRanksWeighPieces)
+let hiddenRanksWeighSteps = (40 / hiddenRanksWeighPieces)
+// How a weighed move is packed so the largest is the best: its worth, offset to stay positive, then the square it goes
+// to and the square it leaves, seven bits each.
+let hiddenRanksWorthOffset = 2000000
+function hiddenRanksPack(worth, n, c) = ((((worth + hiddenRanksWorthOffset) * 128) + n) * 128) + c
+
+// Whether side `side` may be choosing a move at the table under `$member`: a computer playing it thinks while this holds.
+function hiddenRanksThinks(side) = (hiddenRanksPlaying() and
+  hiddenRanksTurn[$member] == side and
+  $tick >= hiddenRanksPaceFrom[$member] + hiddenRanksPace[$member] and
+  boardDoorClear(hiddenRanksNames, $member))
+// What side `side`'s computer makes of moving its piece of rank `rank` from square `c` to square `n` (holding the piece
+// numbered `code` - 1, 0 empty, whose shown rank is `shown` and which has moved when `moved` is 1), by what its side
+// knows: an empty square is worth the rows it gains toward the enemy; a strike on a shown rank is worth what it takes and
+// costs what it loses; a strike on a hidden piece is worth more the less the striker is worth, and a piece that has never
+// moved may be a bomb, which only a miner wants to strike. A move onto a lake, a held square of its own or off the board,
+// or back to `refused` (the square the two-squares rule refuses it), is worth nothing it would take. The spread breaks
+// ties without favouring a side of the board.
+function hiddenRanksWorthOf(side, rank, c, n, code, shown, moved, refused) = (n < 0 or
+  n == refused or
+  hiddenRanksLake[n] == 1 or
+  (code != 0 and hiddenRanksSideOfPiece(code - 1) == side)) ? -1000000 : ((((c * 7) +
+  (n * 13) +
+  (hiddenRanksMoves[$member] * 5)) %
+  7) +
+  ((code == 0) ? (6 * ((side == 1) ? (floor(n / 10) - floor(c / 10)) : (floor(c / 10) - floor(n / 10)))) :
+    ((shown > 0) ? ((hiddenRanksStrike(rank, shown) == 1) ? (200 + hiddenRanksWorth[shown]) : ((hiddenRanksStrike(
+      rank,
+      shown
+    ) == 3) ? (hiddenRanksWorth[shown] - hiddenRanksWorth[rank]) : (-500 - hiddenRanksWorth[rank]))) : ((moved == 1) ? (60 -
+        hiddenRanksWorth[rank]) :
+      ((rank == hiddenRanksRanks.miner) ? 50 : (20 - hiddenRanksWorth[rank]))))))
+
+// The computer's play at the sides `hiddenRanksComputer<s>` names, expanded at the world's top level after the game's
+// rules. Every rule decides for the side's seat (`audience: hiddenRanksSeat<s>Of`), so the compiler refuses any read of
+// the other side's ranks: the computer knows its own army, every shown rank, where every piece stands and which have
+// moved, and nothing more. In the setup, once the table's pace has passed, it arranges its shuffled army: the flag to its back row and bombs on the squares
+// beside and in front of it, a step a tick, and then it is ready. In play, once the table's pace has passed on its turn,
+// it weighs its pieces a span a tick (`hiddenRanksWeighSpan`), each piece's step in every direction and a scout's run,
+// keeping the move worth most, and plays it through the table's mailbox as a player does.
+template hiddenRanksComputer() {
+  for s in [1, 2] {
+    rule $"hidden-ranks-computer-arrange-{s}" {
+      forEach: hiddenRanksGameOf
+      audience: $"hiddenRanksSeat{s}Of"
+      local stage = $"hiddenRanksArrange{s}"[$member]
+      local flag = minimum(
+        range(0, 40),
+        k => (($"hiddenRanksRank{s}Of"[$member][k] ?? 0) == hiddenRanksRanks.flag) ? k : 99
+      )
+      local guard = (
+        (stage == 2) ? (((flag % 10) > 0) ? (flag - 1) : -1) :
+        ((stage == 3) ? (((flag % 10) < 9) ? (flag + 1) : -1) : ((stage == 4) ? (flag + 10) : -1))
+      )
+      local bomb = minimum(
+        range(0, 40),
+        k => (
+          (
+            ($"hiddenRanksRank{s}Of"[$member][k] ?? 0) == hiddenRanksRanks.bomb and
+            k != flag - 1 and
+            k != flag + 1 and
+            k != flag + 10
+          ) ? k :
+          99
+        )
+      )
+      local back = ((hiddenRanksGames[$member] * 3) + 4) % 10
+      when ($"hiddenRanksComputer{s}"[$member] == 1 and
+        hiddenRanksTable[$member] == 1 and
+        hiddenRanksPhase[$member] == 0 and
+        hiddenRanksClearing[$member] == 0 and
+        $"hiddenRanksMapping{s}"[$member] == 0 and
+        $"hiddenRanksReady{s}"[$member] == 0 and
+        $tick >= (hiddenRanksPaceFrom[$member] + hiddenRanksPace[$member]))
+      if stage == 1 and flag >= 10 and flag < 40 {
+        $"hiddenRanksRank{s}Of"[$member][flag] = $"hiddenRanksRank{s}Of"[$member][back] ?? 0
+        $"hiddenRanksRank{s}Of"[$member][back] = hiddenRanksRanks.flag
+      }
+      if (guard >= 0 and
+        guard < 40 and
+        bomb < 40 and
+        ($"hiddenRanksRank{s}Of"[$member][guard] ?? 0) != hiddenRanksRanks.bomb) {
+        $"hiddenRanksRank{s}Of"[$member][bomb] = $"hiddenRanksRank{s}Of"[$member][guard] ?? 0
+        $"hiddenRanksRank{s}Of"[$member][guard] = hiddenRanksRanks.bomb
+      }
+      if stage >= 5 {
+        $"hiddenRanksReady{s}"[$member] = 1
+      }
+      $"hiddenRanksArrange{s}"[$member] = stage + 1
+    }
+
+    rule $"hidden-ranks-computer-reset-{s}" {
+      forEach: hiddenRanksGameOf
+      audience: $"hiddenRanksSeat{s}Of"
+      when ($"hiddenRanksComputer{s}"[$member] == 1 and
+        hiddenRanksThinks(s) and
+        $"hiddenRanksThink{s}Of"[$member].step < 0)
+      $"hiddenRanksThink{s}Of"[$member].step = 0
+      $"hiddenRanksThink{s}Of"[$member].best = -1
+      $"hiddenRanksThink{s}Of"[$member].choice = -1
+    }
+    // One binding a piece and a direction: its step that way, and for a scout the end of its run (the piece it strikes
+    // there where it may, else the last empty square), each read once and weighed once, the better kept packed.
+    rule $"hidden-ranks-computer-weigh-{s}" {
+      forEach: hiddenRanksSpanOf
+      audience: $"hiddenRanksSeat{s}Of"
+      local place = hiddenRanksSpanNo[$each]
+      local d = place % 4
+      local k = ($"hiddenRanksThink{s}Of"[$member].step * hiddenRanksWeighPieces) + floor(place / 4)
+      local own = $"hiddenRanksRank{s}Of"[$member][k] ?? 0
+      local c = hiddenRanksCellOf[$member][k + (40 * s) - 40] ?? -1
+      local moves = c >= 0 and own >= 1 and own <= 10
+      local refused = (
+        (
+          $"hiddenRanksShuttlePiece{s}"[$member] == k + (40 * s) - 40 and
+          $"hiddenRanksShuttles{s}"[$member] >= hiddenRanksOptions.shuttles
+        ) ?
+          (
+            ($"hiddenRanksShuttleA{s}"[$member] == c) ? $"hiddenRanksShuttleB{s}"[$member] :
+            (($"hiddenRanksShuttleB{s}"[$member] == c) ? $"hiddenRanksShuttleA{s}"[$member] : -1)
+          ) :
+        -1
+      )
+      local step = moves ? hiddenRanksAt(c, d, 1) : -1
+      local stepCode = hiddenRanksCode(step)
+      local run = (moves and own == hiddenRanksRanks.scout) ? hiddenRanksRun(c, d) : 0
+      local beyond = (run > 0) ? hiddenRanksAt(c, d, run + 1) : -1
+      local beyondCode = hiddenRanksCode(beyond)
+      local far = (
+        (run > 0) ? ((hiddenRanksOptions.farStrikes == 1 and beyondCode != 0) ? beyond : hiddenRanksAt(c, d, run)) : -1
+      )
+      local farCode = (far == beyond) ? beyondCode : 0
+      local near = (
+        moves ?
+          hiddenRanksWorthOf(
+            s,
+            own,
+            c,
+            step,
+            stepCode,
+            (stepCode > 0) ? (hiddenRanksShownOf[$member][stepCode - 1] ?? 0) : 0,
+            (stepCode > 0) ? (hiddenRanksMovedOf[$member][stepCode - 1] ?? 0) : 0,
+            refused
+          ) :
+        -1000000
+      )
+      local away = (
+        (far >= 0) ?
+          hiddenRanksWorthOf(
+            s,
+            own,
+            c,
+            far,
+            farCode,
+            (farCode > 0) ? (hiddenRanksShownOf[$member][farCode - 1] ?? 0) : 0,
+            (farCode > 0) ? (hiddenRanksMovedOf[$member][farCode - 1] ?? 0) : 0,
+            refused
+          ) :
+        -1000000
+      )
+      local packed = (
+        (near >= away) ? ((near > -1000000) ? hiddenRanksPack(near, step, c) : -1) : hiddenRanksPack(away, far, c)
+      )
+      when ($"hiddenRanksComputer{s}"[$member] == 1 and
+        hiddenRanksThinks(s) and
+        $"hiddenRanksThink{s}Of"[$member].step >= 0 and
+        $"hiddenRanksThink{s}Of"[$member].step < hiddenRanksWeighSteps and
+        packed > $"hiddenRanksThink{s}Of"[$member].best)
+      $"hiddenRanksThink{s}Of"[$member].best = packed
+      $"hiddenRanksThink{s}Of"[$member].choice = packed
+    }
+    rule $"hidden-ranks-computer-turn-{s}" {
+      forEach: hiddenRanksGameOf
+      audience: $"hiddenRanksSeat{s}Of"
+      when ($"hiddenRanksComputer{s}"[$member] == 1 and
+        hiddenRanksThinks(s) and
+        $"hiddenRanksThink{s}Of"[$member].step >= 0 and
+        $"hiddenRanksThink{s}Of"[$member].step < hiddenRanksWeighSteps)
+      $"hiddenRanksThink{s}Of"[$member].step += 1
+    }
+    rule $"hidden-ranks-computer-move-{s}" {
+      forEach: hiddenRanksGameOf
+      audience: $"hiddenRanksSeat{s}Of"
+      local choice = $"hiddenRanksThink{s}Of"[$member].choice
+      when ($"hiddenRanksComputer{s}"[$member] == 1 and
+        hiddenRanksThinks(s) and
+        $"hiddenRanksThink{s}Of"[$member].step == hiddenRanksWeighSteps)
+      if choice >= 0 {
+        hiddenRanksMark[$member] = s
+        hiddenRanksFrom[$member] = choice % 128
+        hiddenRanksTo[$member] = floor(choice / 128) % 128
+        boardDoorSend(game: hiddenRanksNames, t: $member)
+      }
+      $"hiddenRanksThink{s}Of"[$member].step = -1
+    }
+  }
+}

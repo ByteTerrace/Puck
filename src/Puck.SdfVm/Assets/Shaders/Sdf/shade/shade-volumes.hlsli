@@ -100,6 +100,29 @@ float3 sdfVolumeLocalDirection(SdfVolumeData v, float3 worldDirection) {
 
     return rotatePointByInverseQuaternion(d, v.rotation);
 }
+// The volume's centre in the world, placed as sdfVolumeLocalPoint places it: the centre of its slab, and of the sphere
+// through the slab's corners, of radius length(halfExtent).
+float3 sdfVolumeWorldCenter(float3 position, int dynamicSlot) {
+    if (dynamicSlot == SDF_TRANSFORM_SLOT_NONE) {
+        return position;
+    }
+
+    uint slot = (uint)dynamicSlot;
+
+    return (sdfDynamicTransforms[(3u * slot)].xyz + rotatePointByQuaternion(position, sdfDynamicTransforms[((3u * slot) + 1u)]));
+}
+// Whether the ray from `origin` along the unit `direction` passes within the volume's bounding sphere between ray distances
+// `near` and `far`, with a margin past the rounding of the test: a ray it answers false for meets no point of the slab
+// in that span.
+bool sdfVolumeSphereMeets(SdfVolumeData v, float3 origin, float3 direction, float near, float far) {
+    float3 toward = (sdfVolumeWorldCenter(v.position, v.dynamicSlot) - origin);
+    float radius = ((length(v.halfExtent) * 1.001) + 1.0e-4);
+    float along = dot(toward, direction);
+    // The rejection from the ray, rather than the difference of squares, which cancels for a far volume.
+    float3 across = (toward - (along * direction));
+
+    return ((dot(across, across) <= (radius * radius)) && ((along + radius) >= near) && ((along - radius) <= far));
+}
 // An absent lane uses constant gain; a slot lane without a riding slot reads zero.
 float sdfVolumeIntensityScale(SdfVolumeData v) {
     if (v.intensityLane < 0) return 1.0;
@@ -217,30 +240,44 @@ void sdfIntegrateVolume(SdfVolumeData v, float3 localOrigin, float3 localDirecti
 
 // The volumes a group of pixels may see (sdfVolumeTileBegin, sdfVolumeTileBound, sdfVolumeTileCull, then
 // sdfVolumeTileCandidates): one bit a volume of the table, kept where the volume's bounding sphere meets the cone about the
-// group's rays out to the far distance. The cone is measured over the group's own rays, so it holds every ray a pixel of the
-// group integrates whatever the camera's projection; a volume it leaves out has a slab no pixel of the group's ray meets
-// (every point of the slab lies in its sphere), so shadeVolumes reaches the same volumes in the same order as a scan of the
-// whole table. Each lane tests the volumes of its index modulo the group, one each for a group of SDF_MAX_VOLUMES lanes.
-// The caller brackets sdfVolumeTileBound and sdfVolumeTileCull with group barriers.
+// group's rays out to the farthest span any of them composites volumes over (shadeVolumes' span: the far distance where a
+// sky share shows, the surface where none does). The cone is measured over the group's own rays, so it holds every ray a
+// pixel of the group integrates whatever the camera's projection; a volume it leaves out has a slab no pixel of the group's
+// ray meets within its span (every point of the slab lies in its sphere, so the slab's entry lies past the sphere's near
+// distance), so shadeVolumes reaches the same volumes in the same order as a scan of the whole table. A volume behind
+// every surface of an opaque group is culled here rather than tested by each of its pixels. Each lane tests the volumes of
+// its index modulo the group, one each for a group of SDF_MAX_VOLUMES lanes. The caller brackets sdfVolumeTileBound and
+// sdfVolumeTileCull with group barriers.
 groupshared uint sdfVolumeTileCosine;
+groupshared uint sdfVolumeTileSpan;
 groupshared uint sdfVolumeTileMask[2];
 // The bound the group's rays take their smallest cosine to the cone's axis from: a cosine plus two, so its bits order as
-// the float does.
+// the float does. The span is a non-negative float, whose bits order as it does.
 void sdfVolumeTileBegin(uint lane) {
     if (lane == 0u) {
         sdfVolumeTileCosine = 0xFFFFFFFFu;
+        sdfVolumeTileSpan = 0u;
         sdfVolumeTileMask[0] = 0u;
         sdfVolumeTileMask[1] = 0u;
     }
 }
-// Widens the cone about `axis` (unit, the same for every lane of the group) to hold the lane's ray `direction`.
-void sdfVolumeTileBound(float3 axis, float3 direction) {
+// Widens the cone about `axis` (unit, the same for every lane of the group) to hold the lane's ray `direction`, and the
+// group's span to hold the lane's `span`, zero for a lane that composites no volume.
+void sdfVolumeTileBound(float3 axis, float3 direction, float span) {
     InterlockedMin(sdfVolumeTileCosine, asuint(clamp(dot(axis, direction), -1.0, 1.0) + 2.0));
+    if (span > 0.0) {
+        InterlockedMax(sdfVolumeTileSpan, asuint(span));
+    }
 }
-// Marks the volumes whose bounding sphere meets the cone from `origin` about `axis` within `farDistance`. A volume riding a
-// dynamic slot is placed as sdfVolumeLocalPoint places it.
-void sdfVolumeTileCull(uint lane, uint lanes, float3 origin, float3 axis, float farDistance) {
+// Marks the volumes whose bounding sphere meets the cone from `origin` about `axis` within the group's span; a group whose
+// pixels composite no volume marks none. A volume riding a dynamic slot is placed as sdfVolumeLocalPoint places it.
+void sdfVolumeTileCull(uint lane, uint lanes, float3 origin, float3 axis) {
     float coneAngle = acos(clamp(asfloat(sdfVolumeTileCosine) - 2.0, -1.0, 1.0));
+    float farDistance = asfloat(sdfVolumeTileSpan);
+
+    if (!(farDistance > 0.0)) {
+        return;
+    }
 
     [loop] for (uint index = lane; index < SDF_MAX_VOLUMES; index += lanes) {
         uint b = index * SDF_VOLUME_VECTORS_PER_ENTRY;
@@ -251,15 +288,7 @@ void sdfVolumeTileCull(uint lane, uint lanes, float3 origin, float3 axis, float 
             continue;
         }
 
-        float3 center = r0.xyz;
-        int dynamicSlot = (int)r0.w;
-
-        if (dynamicSlot != SDF_TRANSFORM_SLOT_NONE) {
-            uint slot = (uint)dynamicSlot;
-
-            center = (sdfDynamicTransforms[(3u * slot)].xyz + rotatePointByQuaternion(center, sdfDynamicTransforms[((3u * slot) + 1u)]));
-        }
-
+        float3 center = sdfVolumeWorldCenter(r0.xyz, (int)r0.w);
         float radius = length(halfExtent);
         float3 toward = (center - origin);
         float distance = length(toward);
@@ -292,7 +321,11 @@ uint2 sdfVolumeTileCandidates() {
 // surface integrates once for both shares; one the surface clips integrates again over the surface share's span.
 // Overlapping media still composite as whole volumes; this is not a combined-density integral through their overlap.
 // `candidates` holds a bit for each volume the pixel's group may see (sdfVolumeTileCandidates); the pixel tests each of
-// them against its span once, and the ranking walks only those its span meets, in index order as a scan of the table does.
+// them against its span once, and the ranking takes only those its span meets, in index order as a scan of the table does.
+// Every volume record is read at an index the wave shares, so a record is read once for the wave rather than once a lane
+// and held in its scalar registers: the tests walk the group's candidates, the same for every lane, and the integration
+// visits each distinct volume the wave's lanes selected in turn (a lane's own order is its ranking's). A medium's record
+// held a lane would otherwise hold the whole composite at the integrator's register count.
 // `covered` is one where any volume composites over the ray's span. Nothing reads it: the composite alone integrates volumes,
 // after the views pass, and a temporal view's reactivity is written by the views pass only, so a covered volume is not reactive.
 float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance, float3 sky, float3 rayOrigin, float3 rayDirection, float nearDistance, float farDistance, uint2 pixel, uint2 candidates, out float covered) {
@@ -316,60 +349,93 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
             uint bit = firstbitlow(bits);
             bits &= (bits - 1u);
             SdfVolumeData v = sdfLoadVolume((word * 32u) + bit);
-            float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
 
-            if (min(interval.y, spanEnd) > max(interval.x, nearDistance)) {
-                meets |= ((word == 0u) ? uint2((1u << bit), 0u) : uint2(0u, (1u << bit)));
+            // A ray that passes the volume's bounding sphere within its span meets no point of its slab there; the
+            // sphere's test, with a margin past rounding, spares that ray the slab's frame transforms.
+            if (sdfVolumeSphereMeets(v, rayOrigin, rayDirection, nearDistance, spanEnd)) {
+                float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
+
+                if (min(interval.y, spanEnd) > max(interval.x, nearDistance)) {
+                    meets |= ((word == 0u) ? uint2((1u << bit), 0u) : uint2(0u, (1u << bit)));
+                }
             }
         }
     }
+    // The ranking walks the volumes any lane of the wave meets, the same for every lane.
+    uint2 waveMeets = uint2(WaveActiveBitOr(meets.x), WaveActiveBitOr(meets.y));
+
     [loop] for (uint rank = 0u; rank < SDF_MAX_VOLUMES; rank++) {
         uint selected = SDF_MAX_VOLUMES;
         float selectedNear = -3.402823e+38;
+
+        if (all(waveMeets == 0u)) break;
         [unroll] for (uint word = 0u; word < 2u; word++) {
-            uint bits = ((word == 0u) ? meets.x : meets.y);
+            uint bits = ((word == 0u) ? waveMeets.x : waveMeets.y);
+            uint met = ((word == 0u) ? meets.x : meets.y);
 
             [loop] while (bits != 0u) {
-                uint index = ((word * 32u) + firstbitlow(bits));
+                uint bit = firstbitlow(bits);
+                uint index = ((word * 32u) + bit);
                 bits &= (bits - 1u);
                 SdfVolumeData v = sdfLoadVolume(index);
                 float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
                 bool beforeCursor = interval.x < previousNear || (interval.x == previousNear && index < previousIndex);
                 bool nearerChoice = interval.x > selectedNear || (interval.x == selectedNear && index > selected);
-                if (beforeCursor && (selected == SDF_MAX_VOLUMES || nearerChoice)) {
+                if ((((met >> bit) & 1u) != 0u) && beforeCursor && (selected == SDF_MAX_VOLUMES || nearerChoice)) {
                     selected = index;
                     selectedNear = interval.x;
                 }
             }
         }
-        if (selected == SDF_MAX_VOLUMES) break;
-        SdfVolumeData v = sdfLoadVolume(selected);
-        float3 localOrigin = sdfVolumeLocalPoint(v, rayOrigin);
-        float3 localDirection = sdfVolumeLocalDirection(v, rayDirection);
-        float2 interval = sdfVolumeSlabInterval(localOrigin, localDirection, v.halfExtent);
-        float begin = max(interval.x, nearDistance);
-        float skyEnd = min(interval.y, farDistance);
-        float surfaceEnd = min(interval.y, surfaceDistance);
-        // The lane's gain scales the medium: emission and extinction both, so a gain of zero is a medium that is not there,
-        // neither lit nor dark.
-        float gain = sdfVolumeIntensityScale(v);
-        v.intensity *= gain;
-        v.extinction *= gain;
-        if (gain > 0.0) {
-            float3 bodies = (((v.scatter > 0.0) && (v.skyOpen > 0.0)) ? (v.skyOpen * sdfAirBodies(rayDirection, v.phase)) : float3(0.0, 0.0, 0.0));
-            float3 radiance = float3(0.0, 0.0, 0.0);
-            float transmission = 1.0;
-            if (skyShare) {
-                sdfIntegrateVolume(v, localOrigin, localDirection, begin, skyEnd, dither, bodies, radiance, transmission);
-                sky = ((skyCoverage * radiance) + (transmission * sky));
-            }
-            if (surfaceShare && (surfaceEnd > begin)) {
-                if (!skyShare || (surfaceEnd < skyEnd)) {
-                    sdfIntegrateVolume(v, localOrigin, localDirection, begin, surfaceEnd, dither, bodies, radiance, transmission);
+        if (WaveActiveAllTrue(selected == SDF_MAX_VOLUMES)) break;
+
+        // Each distinct selection of the wave in turn, lowest first: a loop every lane stays in, which ends on a value the
+        // wave shares and after at most one visit a lane.
+        bool pending = (selected != SDF_MAX_VOLUMES);
+
+        [loop] for (uint visit = 0u; visit < WaveGetLaneCount(); visit++) {
+            uint current = WaveActiveMin(pending ? selected : SDF_MAX_VOLUMES);
+
+            if (current == SDF_MAX_VOLUMES) break;
+            if (pending && (selected == current)) {
+                pending = false;
+
+                SdfVolumeData v = sdfLoadVolume(current);
+                float3 localOrigin = sdfVolumeLocalPoint(v, rayOrigin);
+                float3 localDirection = sdfVolumeLocalDirection(v, rayDirection);
+                float2 interval = sdfVolumeSlabInterval(localOrigin, localDirection, v.halfExtent);
+                float begin = max(interval.x, nearDistance);
+                float skyEnd = min(interval.y, farDistance);
+                float surfaceEnd = min(interval.y, surfaceDistance);
+                // The lane's gain scales the medium: emission and extinction both, so a gain of zero is a medium that is
+                // not there, neither lit nor dark.
+                float gain = sdfVolumeIntensityScale(v);
+                v.intensity *= gain;
+                v.extinction *= gain;
+                if (gain > 0.0) {
+                    float3 bodies = (((v.scatter > 0.0) && (v.skyOpen > 0.0)) ? (v.skyOpen * sdfAirBodies(rayDirection, v.phase)) : float3(0.0, 0.0, 0.0));
+                    float3 radiance = float3(0.0, 0.0, 0.0);
+                    float transmission = 1.0;
+                    bool surfaceSpan = (surfaceShare && (surfaceEnd > begin));
+
+                    // The sky share integrates to the volume's far side; the surface share takes that integral where the
+                    // volume ends before the surface, and integrates to the surface otherwise: one integrator, two spans.
+                    [loop] for (uint part = 0u; part < 2u; part++) {
+                        bool integrates = ((part == 0u) ? skyShare : (surfaceSpan && (!skyShare || (surfaceEnd < skyEnd))));
+
+                        if (integrates) {
+                            sdfIntegrateVolume(v, localOrigin, localDirection, begin, ((part == 0u) ? skyEnd : surfaceEnd), dither, bodies, radiance, transmission);
+                        }
+                        if ((part == 0u) && skyShare) {
+                            sky = ((skyCoverage * radiance) + (transmission * sky));
+                        }
+                    }
+                    if (surfaceSpan) {
+                        surface = ((surfaceCoverage * radiance) + (transmission * surface));
+                    }
+                    covered = 1.0;
                 }
-                surface = ((surfaceCoverage * radiance) + (transmission * surface));
             }
-            covered = 1.0;
         }
         previousNear = selectedNear;
         previousIndex = selected;

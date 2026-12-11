@@ -1,0 +1,156 @@
+// Draw dominoes on a game station of its own (game-stations.puck's gameStationRoom, the standard's dominoes station
+// over its game, ../standard/games/dominoes/station.puck): `puck test worlds/debug/dominoes-station-tests.puck
+// --reproduce`. The station shows Dominoes (row 0, the only game the room composes) from boot and deals by itself;
+// seat 1 boots at the near chair (SOUTH) and seat 2 at the far chair (NORTH). Each hand stands upright on edge in its
+// rack along its edge (SOUTH at z = -0.69), dealt face up only to its holder and as `domino-back` to everyone else;
+// played tiles materialize as rigid bodies laid flat along the serpentine chain on the glass.
+
+schema: "puck.world.definition.v1"
+documentId: "dominoes-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["dominoes"])
+)
+
+// Shown, the station deals five tiles a seat, stands every upright rack, keeps unplayed tile bodies unmaterialized,
+// and stands the boneyard marker.
+test "the station deals and every upright rack stands its hand" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    ticks 45
+  }
+  expect {
+    dominoTable[0] == 1
+    dominoStage[0] == 3
+    count(dominoRack1Of0) == 5
+    count(dominoRack2Of0) == count(dominoHand2Of0)
+    count(dominoRack3Of0) == count(dominoHand3Of0)
+    count(dominoRack4Of0) == count(dominoHand4Of0)
+    count(dominoRackFace1Of0) == 5
+    count(dominoShownRack1Of0) == 0
+    count(dominoRackLift1Of0) == 0
+    dominoYardCount[0] == count(dominoStockShownOf0)
+    dominoHoloShown["0"] == 1
+    dominoMarkerShown["0"] == 1
+    dominoComputer1[0] == 1
+    dominoComputer3[0] == 1
+  }
+}
+
+// Sitting down at the near chair gives seat 1 SOUTH's audience, pauses SOUTH's computer, raises the tile under the
+// cursor, and a pick plays that tile onto the glass as a materialized rigid body.
+test "a seated player holds SOUTH's hand and picks a tile onto the glass" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 45
+    seat1: body.press confirm
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    dominoSeat1Of0.principal == "seat1"
+    dominoSeat3Of0.principal == ""
+    dominoComputer1[0] == 0
+    dominoAct1Of0.result == 1
+    dominoCount[0] == 1
+    count(dominoBoardOf0) == 1
+    count(dominoHeld1Of0) == 4
+    count(dominoRackLift1Of0) == 1
+    count(dominoRack1Of0) == 3
+    dominoTurn[0] == 2
+  }
+}
+
+// Four empty chairs let the computers play a complete hand through, revealing the remaining hands in the public shown
+// racks and scoring the winner.
+test "computers play a hand through and reveal remaining hands" {
+  given {
+    gameStationGame[0] = 0
+    dominoPace[0] = 2
+  }
+  when {
+    ticks 600
+  }
+  expect {
+    dominoStage[0] >= 5
+    dominoCounted[0] == 1
+    count(dominoBoardOf0) > 0
+    (count(dominoHeld1Of0) + count(dominoHeld2Of0) + count(dominoHeld3Of0) + count(dominoHeld4Of0)) == 0
+    count(dominoShownRack1Of0) == count(dominoHand1Of0)
+    count(dominoShownRack2Of0) == count(dominoHand2Of0)
+    count(dominoShownRack3Of0) == count(dominoHand3Of0)
+    count(dominoShownRack4Of0) == count(dominoHand4Of0)
+  }
+}
+
+// Sitting at the far chair holds NORTH's audience and disables NORTH's computer.
+test "the far chair plays NORTH" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat2: body.press interact 1 0.2 1
+    ticks 45
+  }
+  expect {
+    gameStationChairOf0.far == 1
+    dominoSeat3Of0.principal == "seat2"
+    dominoComputer3[0] == 0
+  }
+}
+
+// NEW GAME starts a fresh match and GAMES returns to the chooser, releasing the holodeck pools.
+test "NEW GAME deals afresh and GAMES puts the tiles away" {
+  given {
+    gameStationGame[0] = 0
+    dominoPace[0] = 2
+  }
+  when {
+    seat1: body.press interact
+    ticks 45
+    seat1: body.press confirm
+    ticks 10
+    seat1: source.contact 1 down -0.67 3 -0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.67 3 -0.91 0 -1 0
+    ticks 45
+  }
+  expect {
+    dominoStage[0] == 3
+    dominoHandNo[0] == 1
+    dominoCount[0] == 0
+    count(dominoBoardOf0) == 0
+    count(dominoHeld1Of0) == 5
+  }
+}
+
+test "GAMES releases the domino holodeck pools" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 45
+    seat1: source.contact 1 down 0.67 3 -0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0.67 3 -0.91 0 -1 0
+    ticks 10
+  }
+  expect {
+    gameStationGame[0] == -1
+    dominoTable[0] == 0
+    dominoHoloShown["0"] == 0
+    dominoMarkerShown["0"] == 0
+    count(dominoRack1Of0) == 0
+  }
+}

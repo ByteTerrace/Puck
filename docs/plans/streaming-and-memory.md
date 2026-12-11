@@ -183,11 +183,11 @@ walk all the same.
 | A crack or a line where terrain tiles of different detail meet | [The seam rule](#the-source-tile-and-its-seam-rule) (10) | Tile size and relief: [the terrain pass](terrain-pass.md). A parent drawn in place of its children: [virtual geometry](virtual-geometry.md) |
 | A stall from an upload, a copy, a clear or a relocation | One background budget in bytes and time (3), backing that grows without a copy (7), relocation within the device (5) | A view node's first submission after a reconfiguration blocking on Vulkan: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
 | Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#the-scheduler)'s J1 |
-| A collection pause as an arrival allocates | Managed churn (11), CPU copies (6) | The allocation list in the [job system packet](open-items.md#engine-job-system) |
-| A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: [edit to running, hot reload and boot](open-items.md#edit-to-running-hot-reload-and-boot) |
+| A collection pause as an arrival allocates | Managed churn (11), CPU copies (6) | The allocation list in [the job system plan](engine-job-system.md#defects-beside-the-build) |
+| A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: [iteration's boot](iteration.md#6-boot) |
 | A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | [Arrival proportional to change](arrival-proportional.md) and the [visibility plan](visibility.md)'s instance split |
 | A light leak, black or popping indirect light, a relight wave, a missing offscreen caster | Lighting ready before first sight, a trace tier apart from view tiers, support kept though offscreen (9) | What the light computes: [illumination](illumination.md) and [lighting and GI](open-items.md#lighting-and-gi); the cold shaft's difference between backends: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
-| An exposure, sky, atmosphere or tone snap at the gate | Nothing; a window already shows unexposed luminance its viewer exposes | Exposure blended at a seam: [awaiting the owner's review](open-items.md#awaiting-the-owners-review); continuous exposure and the frame handoff: [the valley and the moons](valley-and-moons.md). An authored change is judged against what was authored |
+| An exposure, sky, atmosphere or tone snap at the gate | Nothing; a window already shows unexposed luminance its viewer exposes | Exposure blended at a seam: [rendering's colour conversion remainder](rendering.md#open-packages); continuous exposure and the frame handoff: [the valley and the moons](valley-and-moons.md). An authored change is judged against what was authored |
 | A stale temporal image, a ghost, a change of scale, camera or up at the handoff | Nothing | [The valley and the moons](valley-and-moons.md)'s approach and handoff; row generations in [arrival proportional to change](arrival-proportional.md) |
 | A reserve or commit delay, a body absent or doubled, a snapshot gap, a correction | Nothing: presentation demand stays out of authority | [Seams](../decisions/worlds-and-federation.md#seams) and [transfers](open-items.md#transfers-federation-and-server) |
 | Held movement stopping, a tap or hold edge repeating, focus or target changing | Nothing. A crossing between authorities resets input holds and edges today (`WorldTransferActionContinuity`) | [Transfers](open-items.md#transfers-federation-and-server), through the seat's existing command path, never a second input route |
@@ -201,149 +201,13 @@ Each decision names its options, the evidence, what the favoured one closes and
 leaves open, and the strongest case against it. **[opened]** marks code this
 page read; **[reading]** a measurement whose numbers are in a landing commit;
 **[external]** a published source, linked under sources;
-**[inference]** this page's reasoning.
-
-### Decision 1: one account, with pools by physical memory
-
-**The question.** What "one byte authority" means when a discrete card has two
-physical memories and a handheld has one.
-
-| Option | Closes | Fails at |
-|---|---|---|
-| A. Keep separate budgets and divide the quarter among residencies | The limits summing past the device | Every new holder needs its own share; unified memory is still counted twice |
-| B. A device budget authority beside `MemoryAccount`, as a GPU allocator library keeps | Device admission | Two authorities; on unified memory both promise the same bytes |
-| C. One account whose owners charge a pool: host memory and device memory on a discrete card, one pool on unified memory | All of the above | The account must learn pools, and every device allocation must reach it before it is made |
-
-**Evidence.** The residency decision already says one reservation "from the job
-system's single physical byte-accounting owner", and the
-[job system memo](engine-job-system.md#per-job-and-per-partition-scratch) names `MemoryAccount`
-as that owner. `GpuRegion` sits in a project below the account's, so it can
-report only through `IAllocationObserver`, which `MemoryAccount.Owner`
-implements **[opened]**; the backends reference only the abstractions, so the
-ledger and the admission door reach the account through interfaces the host
-wires. On a unified adapter Direct3D 12's local group and its system pool are
-one memory **[external: D3D12 memory pool]**, and RADV on an APU reports two
-heaps that split one memory two thirds to one third **[external: RADV]**.
-
-**Favoured: C, with three words kept apart.**
-
-- A **pool** is one physical memory. `GpuMemoryProfile.UnifiedMemory` chooses
-  the layout: device and host on a discrete card, one on unified memory.
-- A **segment** is what an API budgets: a DXGI segment group or a Vulkan heap.
-  Every segment lies in one pool, and several may lie in the same one (RADV's
-  two heaps).
-- A **role** is what the caller asked for (`GpuMemoryRole`). It attributes; it
-  does not place.
-
-An allocation is charged once, to the pool of the segment it was placed in,
-and it is admitted only when that pool's spend limit and that segment's own
-limit both hold. The segment is a second condition on the same charge, never a
-second charge. The pool is derived from placement: on Vulkan the heap of the
-memory type the allocation used, on Direct3D 12 the segment group of the
-heap's memory pool on that adapter **[external: D3D12 memory pool]**. The
-ledger keeps both, so an allocation whose role and placement disagree is
-counted instead of debited to the wrong memory. The managed heap and native
-allocations always charge host memory.
-
-**Closes.** The double count on unified memory; the two unrelated quarters; a
-fallback placement debited to the wrong pool; a pool with room admitting an
-allocation into a heap that has none. **Leaves open.** A limit is only as good
-as its reading ([decision 2](#decision-2-what-is-read-how-often-and-how-much-is-spent)).
-**Strongest case against.** A count made after an allocation cannot refuse the
-allocation. A pool enforces a budget only where allocations ask first. The ledger
-([step 1](#open-build-order)) measures held bytes. Admission (step 3)
-checks requests before an owner commits more.
-
-### Decision 2: what is read, how often, and how much is spent
-
-**The question.** Where a limit comes from on each backend, how the reading
-stays current without a driver call inside an allocation, and what share of it
-Puck admits.
-
-**The readings.**
-
-- **Direct3D 12.** `IDXGIAdapter3::QueryVideoMemoryInfo` gives, per segment
-  group, a budget, the process's usage, the bytes available for reservation
-  and the current reservation; all four are kept. On a discrete adapter the
-  local group is the device pool's segment and the non-local group is a
-  segment of the host pool; on a unified adapter only the local group is read,
-  and the two are never added **[external: D3D12 memory pool, D3D12MA, DXVK]**.
-  The adapter is held for the device's life (`DirectXVideoMemory`).
-- **Vulkan.** `VK_EXT_memory_budget` gives a budget and usage per heap, enabled
-  when the device lists it (`VulkanLogicalDeviceFactory`). Each heap is a segment with its own figures;
-  heaps are never summed into one budget, since a heap with room does not help
-  an allocation that must go in another. Without the extension the heap sizes
-  stand in and the reading says it is an estimate.
-- **Host.** `HostMemory.AdmissibleBytes` (free physical memory, or the commit
-  room when that is smaller), the committed managed heap and the native
-  allocator's committed bytes, as `host.memory` already prints them.
-
-**How the limits are formed.** A segment's limit is its reported budget less
-the larger of a tenth of it and the account's headroom. The host pool's limit
-is the smaller of `MemoryAccount.DefaultBudget` and what the host has
-available plus what Puck already holds, less the headroom: the machine's limit,
-which play and authoring share. Authoring apart from play reserves slots of the
-authoring pool, whose budget is the machine's free memory less its margin
-(`MemoryAccount.AuthoringMargin`, an eighth of what is installed), read when
-no slot is held and followed, without taking a slot back, while slots are held
-([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)). A device
-profile also holds play to its authored host bar, less play's part of the
-bytes the process holds outside the host pool's holdings
-(`HostMemory.HeldBytes`, which counts the resident sections a driver maps
-beside the private working set). A
-discrete card's device pool is limited by its segments.
-On unified memory the one pool takes the host's limit, because it is the
-host's memory, and a device allocation obeys its segment's limit as well: host
-bytes are never held under the smaller figure the GPU can reach, and a device
-allocation is never admitted on pool room alone. Which of the two binds on the
-Deck is a reading
-([open questions](#open-questions)), and it chooses nothing
-but numbers in this formula. A tenth is a starting value in one place;
-[step 2](#the-build-order)'s readings move it, from the bytes a budget drop
-takes and how fast the selector answers, not from a count of drops.
-
-**How often.** The sources disagree on the rate and agree on the substance:
-cache the reading, refresh it on a signal or at a low rate, and correct usage
-in between from your own counters **[external: RDNA guide, D3D12MA, VMA,
-Microsoft residency]**. Puck plays nice with its host, so:
-
-| Option | Fails at |
-|---|---|
-| Query inside every admission | A driver call on the allocation path |
-| Poll on a timer thread | A thread that exists only to poll |
-| Refresh on the host's signal, correct from the ledger between | Vulkan has no signal |
-
-**Favoured.** One refresh rule for both backends
-(`GpuMemoryReadingRefresh`): the frame thread refreshes at the top of a frame
-when the API signals a change and otherwise at a low fixed rate (once a
-second), and on Vulkan at once after any refused allocation or reservation. On
-Direct3D 12 the budget-change event
-(`RegisterVideoMemoryBudgetChangeNotificationEvent`) is that signal; Windows
-sets it once at registration **[external: DXVK]**. The event signals budget
-changes only, never usage, so a reading refreshed on the event alone keeps its
-first usage for the process's life **[reading]**: the fixed rate is what keeps
-usage current on both backends. A reading's serial moves only when a budget,
-the segments or the estimate change, never for usage, because what derives
-from it (the spend limits) derives from budgets. Between refreshes, usage is
-the last reading plus the ledger's change since, so admission never calls the
-driver. No thread spins or polls.
-
-**The OS reservation.** The device bytes of the floors
-([decision 3](#decision-3-one-reservation-across-residencies-with-floors-and-classes))
-are passed to `SetVideoMemoryReservation` as the working set Puck cannot go
-without, clamped to what the reading says is available for reservation and
-passed again when that changes **[external: Microsoft residency]**. The call
-can fail and its result is recorded. It is a hint the OS weighs, never
-capacity the account counts on. On Linux no memory manager absorbs an
-overcommit, so the same limit is a hard ceiling there and reserving before
-allocating is mandatory **[external: NVIDIA Vulkan guidance; inference for the
-Deck]**.
-
-**Closes.** A budget that ignores other programs and the player switching away;
-an `ID3D12Device` or `VkDevice` refusal as the first sign of pressure; one
-scalar standing for heaps with their own limits. **Leaves open.** The Deck's
-real numbers and whether one margin fits both backends
-([open questions](#open-questions)).
+**[inference]** this page's reasoning. The settled decisions on one account
+with pools by physical memory, the readings and their refresh, and admission
+before allocation live in
+[the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool);
+what remains open of them is the Deck's real numbers and whether one margin
+(a tenth of a segment's budget, `MemoryAccount.SpendLimitOf`) fits both
+backends ([open questions](#open-questions)).
 
 ### Decision 3: one reservation across residencies, with floors and classes
 
@@ -412,50 +276,18 @@ keep working, reading the selector's grant where they read one residency's
 limit. The error an over-budget view shows is then the same number of pixels
 in every world it sees, which is the fair split and needs no tuning.
 
-**Admission before allocation.** The account already holds the arithmetic of a
-handoff: an owner's promise is its reserved peak less its bytes, so a byte
-charged to the owner that reserved it consumes the promise and adds nothing
-(`MemoryAccount.Owner.TryReserve`, `MemoryAccount.Owner.Change`). What is
-missing is the door. Every controllable device allocation names the owner that
-pays for it and asks before the native call, at the size the device will be
-asked for:
+Admission before allocation and the progress slot that keeps authoring
+moving are settled in
+[the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool).
+Still open of this decision: the workspace class as one reservation sized by
+the landing rate ([step 3](#step-3-one-reservation)), the speculative class
+outside the sum (decision 7), and option C's shared mesh
+store, which [decision 8](#decision-8-pages-are-three-things-and-only-one-changes)'s
+sparse backing does not deliver. Shipped practice splits the same way: a
+floor that must be resident and an elastic pool that streams
+**[external: Microsoft residency]**.
 
-1. The caller reserves its peak. A growth reserves the old and the new buffer
-   together.
-2. The backend's block allocation asks the admission door for a grant against
-   that owner: the pool's spend limit and the segment's limit both hold, or
-   the answer is no and nothing was allocated.
-3. The native allocation runs. If the device refuses, the grant is returned,
-   the segment's limit is lowered to what is held, the reading is refreshed
-   and the caller keeps what it had. Nothing throws.
-4. `GpuDeviceMemoryWork.CountAllocated` takes the grant and charges the block
-   to the owner, which consumes the promise.
-5. A released resource stays charged as retirement until its fence passes and
-   the block is freed; only then does the row fall.
-
-An allocation with no reservation behind it draws on unreserved room or is
-refused. Two callers can no longer spend the same spare bytes, because the
-promise is taken under the account's lock before either allocates.
-
-**Progress.** Authoring work always settles because the authoring pool keeps a
-progress slot only finishing work takes (`MemoryAccount.Owner.TryReserve` with
-`finishing: true`): while a finishing job holds a slot it ends and gives it
-back, and while none does, the progress slot is free for the head of the
-refinement queue. Nothing is admitted past the pool but a finishing job larger
-than all of it, which runs once every other job waits on it and is counted, and
-nothing admitted is refused a charge ([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)).
-
-**Evidence.** Each residency reads its own limit and budgets alone, and its
-budget is unbounded until the first limit is read
-(the bake's region budget, read in `SdfMeshPathBake.ObserveResidency`)
-**[opened]**. The quarter was sized so one region and the copy its growth holds
-fit beside everything else (the region's budget);
-four residencies each holding that limit void the sizing as soon as a second
-one is large. Shipped practice splits the same way: a floor that must be
-resident and an elastic pool that streams **[external: Microsoft residency]**.
-
-**Closes.** Limits summing past the device; a quarter of the GPU per residency;
-the refused growth that ends the World; the unbounded first plan; background work paced by presentation. **Leaves open.** Stopping
+**Leaves open.** Stopping
 growth is not giving memory back: this decision keeps a pool from growing past
 its limit and says nothing about a pool already over one, which is
 [decision 8](#decision-8-pages-are-three-things-and-only-one-changes)'s. The
@@ -1128,8 +960,8 @@ once. Virtual holes alone never justify a sparse arena relocation.
 | Slabs: fixed-size buffers, each mesh inside one, a draw naming its slab | No capability question; growth adds a slab and an emptied slab returns to the device; no single-buffer addressing ceiling; one store for every residency, so a mesh several worlds draw is resident once | Every kernel that reads mesh words indexes an array of buffers; a mesh larger than a slab takes its own; slab count is bounded by descriptors; fragmentation inside slabs |
 
 **Direction after the prototype.** Slabs were favoured for sharing geometry
-across residencies and returning complete buffers. [The first
-reading](#the-prototype-as-built) found material indexed-read cost on Direct3D
+across residencies and returning complete buffers. The first reading of the
+slab prototype found material indexed-read cost on Direct3D
 12, so sparse backing of the one region buffer is now the direction wherever
 the device allows it. It preserves the direct shader read, the region per
 residency and its addressing ceiling; it does not deliver decision 3's shared
@@ -1141,8 +973,11 @@ design](#sparse-backing-design-for-review).
 Because physical relief depends on it, the backing lands before
 [step 5](#the-build-order) claims any. Until then growth reserves its
 replacement peak (decision 3), so the copy is admitted, not hidden, and step
-3 claims only that growth stops. The sparse design below is proposed, not
-implemented or hardware-qualified.
+3 claims only that growth stops. Both backends' mapped destinations are
+described in
+[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing);
+page-only reservation, placement policy and physical compaction remain, and
+no device is hardware-qualified ([step 7](#step-7-the-backing)).
 
 ### The source tile and its seam rule
 
@@ -1280,10 +1115,6 @@ the fallback and D is not built.
   probe's nominal bytes for each kept probe; the kept probes of mostly
   forgotten blocks are re-homed when the cache compacts (its `Retain`).
 
-The cache reader's spin (`Thread.SpinWait`) does not wait for this step: it
-breaks the host rule now and is replaced by stable publication or a host wait
-as a change of its own.
-
 **Closes.** The second derivation; three retention currencies; a fixed
 lighting cost per world at a hub with many portals; a cold first sight; the
 CPU scene as a reason to keep host words. **Leaves open.** What the lighting
@@ -1303,96 +1134,10 @@ beside the moon through its portal (`sky$moon` and `routed$6~global4~moon`).
 What each holds twice, and where sharing is enforced, at the scale of a hub
 whose screens and portals show the worlds around it.
 
-**The ruling it rests on.** The owner's: "a world is resident once however
-many views show it" (AGENTS.md). The lead's design ruling from it: what is a
-function of a world's content (its document and static field) is held once a
-presentation, and only what an instance's own state changes (its bodies, its
-state-driven lighting, its transforms) is held per instance, as an overlay;
-where two instances differ in lighting inputs, the lighting and shadows that
-depend on them stay per instance until the inputs match.
-
-**Evidence** **[reading]**, on the RTX 2060 under `world.device-profile
-rtx2060`, Direct3D 12, a warm store, `world.benchmark run debug`:
-
-- The device ledger's peak was 5.12 GB in the first chapter and 5.74 GB at the
-  garden painting, against the 4.83 GB cap. At that peak `host.memory peak`
-  named the mesh region (1.79 GB), the probe lighting (bottoms 349 MB, hit
-  cache 200 MB, probe scene 163 MB, irradiance and feedback tables 146 MB each)
-  and the shadows (about 0.5 GB across the world's and the routed residencies'
-  entries) as the largest holders.
-- `world.residency` listed the world at 7,395 groups and the session's scene
-  at 7,163, its region naming 415 MB against the world's 250 MB. The session's
-  lighting held 19 MB of hits and 12 MB of feedback, the coarse levels its
-  nested table asks for, against the world's 62 MB and 48 MB.
-- The former tier board, through which the second scene followed the world's
-  drawn tiers, led 612 of the session's 7,343 groups
-  (`board-led`), and 6,731 groups holding 204 MB had no entry. A group's place
-  on the board was read from its box after the bake's lattices narrowed it
-  (`SdfMeshBakeGroup.Low`), which depends on the tier each residency baked or
-  loaded. Keyed by the planned box instead, the board led 1,866 groups at the
-  route's end and 5,477 still had no entry.
-- **[measurement]** A census of those 5,477 (a temporary per-fact trace of each
-  group's geometry hash, compared at the world's group of the same place) found
-  6,515 of 6,517 unled groups dynamic, and every one of them a shape
-  (`SdfMeshBakeGroup.Shape`) the world's residency also draws; only 17 shared a
-  place with a world group at all. The two programs group alike. A moving
-  group's place came from its slot's current pose, and the two scenes pose
-  their bodies on their own clocks and at their own rates, so no moving group
-  ever stood where the world's copy stood. The place key was the defect.
-- The trace scene built every static mesh's own triangles, 12.4 million in the
-  world, where the probes resolve nothing under a twentieth of their finest
-  spacing.
-
-| Option | Gives | Costs |
-|---|---|---|
-| A. One `SdfWorldResidency` a content, each instance an overlay of tables (its draws, transforms and lights) over shared ones | Every content-derived store held once by construction, the tiers decided once | The tables, the bake and the lighting rebuilt around two frames. A session's frame is what its stream discloses, so its overlay must replace the host's dynamic state, never add to it, and disclosure is never traded for a saving |
-| B. Residencies stay a frame each; every content-derived store is keyed by content and consulted at its own door | Meshes once (`SdfMeshRegionStore`, `SdfMeshLibrary`), trace geometries and bottoms once (`SdfMeshIrradianceScene.GeometryKey`, `SdfMeshTraceBottoms`), demand shared across scenes | Each residency keeps its tables, shadows and graphs; a store shares only what is keyed alike, so two programs that group alike are the precondition |
-| C. Leave the residencies as they are | Nothing | Every portal and screen to an occupied world pays for that world again |
-
-**Ruling: B now, as the content half of A.** The stores B keys are the stores
-A shares, so B is built first and A's overlay is the remaining step. The
-invariant: a store's entry is keyed by content identity, and a residency of
-the same content resolves to the existing entry. It is enforced at each
-store's one door: the region places a mesh once whichever residencies name it
-(`SdfMeshRegionStore.Plan`); the library hands one mesh to every group of one
-geometry and tier; the trace scene takes the geometry another scene built of
-the same positions and level (`SdfMeshIrradianceScene.GeometryKey.Of`), and
-every bottom is claimed by geometry. Scenes in the same coordinates share
-observer demand (`SdfFrameContent.BorrowedDemand`) and share geometry at
-each selected tier. The guarantee
-stops at a shape only one program draws, at the lighting, and at the shadows. A world's shadows bind its dynamic casters, which are instance
-state, so they stay per instance; this step makes them cost less instead.
-
-Built with it:
-
-- **The trace takes the detail the probes need** (decision 9's option B,
-  without a third product). Each static mesh traces its coarsest collapse level
-  whose measured error lies within `SdfMeshIrradiance.TraceError`, the
-  receiver's normal bias: a surface moved less than a receiver already stands
-  off its own changes no side a probe sees it from. The level's indices are
-  copied into the geometry's storage, since a published mesh lets its levels
-  go, and its records and bottoms address the level past the finer levels in
-  the region (`Geometry.FirstTriangle`). Check: `world.residency`'s
-  `probe-scenes live-bytes` and `host.memory`'s `probe-trace bottom` families.
-- **A relayout gives back before it allocates.** The hit cache is refitted by
-  disposing the old cache first (`GpuFittedBuffer.Refit`; its job is
-  exclusive), and the feedback table retires the old table and allocates the
-  new one only once the retirement released it
-  (`SdfWorldTables.RetireBackgroundResource`'s `released`). The views bind that
-  feedback table itself, so the volume stands once on the device, and a bound
-  table is unbound at the next preparation before it retires. Check:
-  `host.memory`'s `sdf.lighting` families (`probe-trace hit-cache`,
-  `probe-feedback`), whose `peak` stays at one table's bytes.
-- **The lighting reserves before it lights** (`SdfLightingHold`): the table and
-  caches of the tier's layout and the trace words of the meshes the static
-  draws name are reserved as the volume first stages, so the elastic budget
-  the bake is held to does not fall once the lighting allocates. Check:
-  `world.residency`'s selector `fixed=` and `elastic-budget=` read alike mid-bake
-  and after the lighting settles, and `host.memory families`' `reservation`
-  row for `sdf.lighting` shows `promised` falling as `held` rises.
-- **Each device authors its cascades' texels** (`WorldQualityPreset.ShadowTexels`,
-  carried as `SdfFrame.ShadowTexels`), the engine keeping 2048. The 2060's table
-  sets 1024 (`worlds/standard/quality.puck`), a quarter of each entry's layers.
+The ruling, the content-keyed stores and their doors, and the audience overlay
+that lets a window of the presented world draw from the one residency that
+holds it live in
+[the residency decision](../decisions/residency.md#a-world-is-resident-once-and-an-instance-is-an-overlay-on-it).
 
 **Next steps, each with its check.**
 
@@ -1409,196 +1154,21 @@ Built with it:
    first pair. Readers with equivalent delivery now share the endpoint scene.
    Check: `world.residency` lists one residency a content.
 
-**Settled with it.**
+**Where the overlay's guarantee stops,** each a known limit rather than a
+step: an overlay's copy brings no light or medium (the presentation's own copy
+lights every view); a feed nested in a home view draws for its viewer's single
+audience (`SessionFeed.ParentFeed`), so where its own session is handed less
+than its viewer the difference is not drawn apart, since one audience tag
+cannot hold an intersection; a feed nested in a session that renders its own
+scene renders under its own delivery.
 
-- **A window of the world the presentation draws** (the former step 3). The
-  moon's session screens of the valley, the gallery's self paintings and the
-  routed worlds' paintings back to the valley each drew a second full
-  residency of the debug world (`routed$session$18$0$shared`, 7,163 to 7,343
-  groups), because the sessions are handed less than the whole scene: the
-  card faces of a hiding deal (today a card station's racks,
-  `worlds/standard/games/cards/card-station.puck`), which a reader not
-  allowed to read a card is dealt as a back. The lead's ruling kept
-  disclosure whole and funded the two gaps, so a window now draws its world
-  from the one residency that holds it.
+A contiguous region (the fallback where no mapped destination is available)
+can give storage back only through a smaller replacement, which a full pool
+refuses (`SdfResidencyGrant.TryReserveReplacement`), so the region stands and
+the views' storage passes the limit instead; the mapped destination on both
+backends gives chunks back in place, and [step 7](#step-7-the-backing) owns
+its hardware qualification.
 
-  **Where it stands.** The authority proves a second thing of each stream
-  (`WorldSceneShare.SharesContent`): it reads whole every row a scene reads
-  by name (`WorldRecipientView.ReadsSceneInputsWhole`) and its bodies are not
-  redacted, so its scene differs from a whole reader's only in the placements
-  the disclosure can vary (`WorldPlacementAudiences.Varies`: rows under a
-  deal template whose dealt or variant row can withhold, a card back dealt in
-  a withheld cell's place, a responding row whose condition reads such a
-  row). The run of such proofs continues across the identity changes every
-  deal makes (`WorldSceneShare.ContentStart`), and the endpoint door admits
-  it (`WorldInstanceHost.ShareOf`). The screen binder then films
-  the session as a view of the World's own residency with an audience of its
-  own (`SdfViewSnapshot.Audience`, allocated per session mirror in
-  `WorldScreenBinder.SettleSessionRoutes`), and hands the World's scene an
-  overlay for it (`WorldAudienceOverlay`): the session's own varying
-  placements, as its delivery deals them, which the rigid catalog places as
-  copies tagged for that audience alone (`WorldRigidAssets.ReconcileStatic`).
-  The presentation's own varying placements are tagged for its own viewers.
-
-  **The invariant and its door.** No view's draw list holds a draw disclosed
-  to another audience. Each draw carries its tag in its record's selection
-  flags (`SdfMeshDraw.Audience`, `SdfMeshRecord.AudienceShift`); each raster
-  pass's selection is staged with its view's audience
-  (`SdfMeshOcclusion.Stage`, whose audience argument has no default), and
-  the selection kernel filters a draw tagged for another audience as it
-  filters a motion filter's (`passes/sdf-mesh-occlusion.comp.hlsl`). A
-  tagged placement never merges into a bake group, since only a rigid copy
-  carries a tag: the binder homes a session only while every varying
-  placement of the World's document and of the session's delivery is a rigid
-  copy (`WorldRigidAssets.AudienceRefusal`), and narrates why it does not
-  otherwise. A tagged draw is never static (`SdfMeshDraw.IsStatic`), so the
-  irradiance volume, the distant shadow map and the far product
-  (`SdfFarProduct.Take`) hold nothing one viewer is withheld; the far product
-  is a function of disclosure-neutral content and needs no mask. An audience
-  is handed to another session only once no copy still carries it
-  (`WorldRigidAssets.CarriesAudience`).
-
-  **Derived views and shadows.** A window, mirror or portal of the world a
-  home view shows is a feed whose viewer is that home view
-  (`SessionFeed.ParentFeed`); it is drawn from the same residency for its
-  viewer's audience, through the same `Stage` door, whatever its own session
-  is handed (`WorldScreenBinder.SettleSessionRoutes`, which settles feeds
-  shallowest first so each reads its viewer's audience of the same frame).
-  The cameras a home view's level shows take its audience too. The
-  residency's shadow cascades are one set every view reads, so they select
-  their casters for the residency's own viewers only while every view of the
-  frame is theirs, and the neutral draws alone (`SdfMeshAudience.NeutralOnly`)
-  while any view draws for another audience (`SdfWorldShadows.Decide`, which
-  owes every entry whole when the choice changes; `world.residency`'s shadows
-  line prints `casters=own|neutral`). Per-audience cascades were the other
-  option: they keep every varying placement's shadow but cost a residency's
-  cascades once per audience, against the ruling that a world's shadows are
-  drawn once.
-
-  **Where the guarantee stops.** While a window of another disclosure shows
-  the world, no varying placement casts a shadow in any view, the
-  presentation's own included. An overlay's copy brings no light or medium;
-  the presentation's own copy lights every view. A feed nested in a home view
-  draws for its viewer's single audience, so where its own session is handed
-  less than its viewer, the difference is not drawn apart (one audience tag
-  cannot hold an intersection). A feed nested in a session that renders its
-  own scene renders its own scene too, under its own delivery. Overlays are
-  kept per session mirror, so sessions of one disclosure each place their
-  own copies of the same rows.
-
-  **Evidence.** **[capture]** On the RTX 2060, Direct3D 12, a self painting
-  of the gallery pointed live at a frame facing a hidden-hand card table: the
-  session's window shows the racks as backs where the direct view of the
-  same racks shows faces, from the south and from the north.
-  **[reading]** `world.benchmark run debug loops 2` then `world.benchmark
-  run moon` in one warm World each, the base head against this one, under
-  the `rtx2060` table at 1920 by 1080: `world.residency` listed
-  `routed$session$18$0$shared` at 7,343 groups in every base chapter from
-  the garden painting on and at the moon, and no such residency on this
-  head. The moon crossing's worst produce iterations fell from 555, 172 and
-  215 ms to 380 and 133 ms, and the return's from 878 and 560 ms to 183 and
-  158 ms; what remains is the moon scene's own capture and pack and a
-  collection. At the routes' ends the process held private bytes of 13.0 to
-  13.5 GB against 13.6 to 15.7 GB and a managed heap of 4.1 to 4.4 GB
-  against 4.7 to 6.3 GB; the working set was 8.4 to 8.6 GB against 8.3 to
-  8.9 GB. The device pool's peak did not fall (4.37 GB against 4.29 GB): the
-  shared scene parked while no window showed it, so its device storage was
-  never what set the peak. On Vulkan, `world.benchmark run debug loops 2` on
-  this head listed no shared session scene either, lost no device, and gave
-  route peaks of 3.96 GB and 4.18 GB with 20 over-limit grants at the end.
-
-- **One grouping a content** (the former step 2). The census above found the
-  programs group alike, and the board keyed by shape alone now leads them:
-  **[reading]** on the RTX 2060, Direct3D 12, `world.benchmark run debug loops
-  2` in one World, the session's scene stood at `board-led=7341` of 7,343
-  groups, `board-unled=2`, `board-unled-bytes=0B`, and the mesh store at
-  `shared=2857 shared-saved=312530360B`. The two routes' device peaks
-  (`deviceMemory.peakBytes`, a running process maximum) were 4.22 GB and
-  4.43 GB, under the 4.83 GB cap, where the same reading on the base gave
-  4.86 GB and 5.21 GB.
-- **An infinity layer is held once a content** (Option B's door applied to the
-  sky). Every session screen's sky planned its own entry of the moon layer
-  (`session$22$sky$moon` through `session$27$sky$moon`, each a residency, a
-  scene emitter and a frame source beside `sky$moon`), though each drew the
-  same hosted session through the same spec. An entry is now keyed by what it
-  shows (`WorldScreenBinder.InfinityContent`: the source mirror, the hosted
-  session's token, the spec, a far layer's prototypes and, for a world that
-  holds screens, the depth they open at), and the roots that plan one content
-  hold one entry whose views are every holder's consumers'. The invariant is
-  enforced at the two doors an entry enters and leaves a root by
-  (`JoinInfinity`, `LeaveInfinity`); an entry's views are indexed by the
-  consumer object, so two roots' consumers of one name never share a view.
-  Check: `world.residency` lists `sky$moon` alone among the sky layers.
-- **What grew between routes.** **[reading]** Diffing `host.memory families
-  0` at the garden painting's end, route 2 against route 1: the mesh region
-  held 782 MB against 389 MB and the compacted trace bottoms 153 MB against
-  43 MB, while the bake's points, readback and samples fell. Route 1 baked
-  cold, so the region and the bottoms follow the meshes that had landed; the
-  region fills toward its held limit (`SdfResidencyGrant.ReserveGrowth`),
-  which the pool's limit bounds, and gives back under pressure. No family
-  grew past what that bound allows on Direct3D 12, whose region is mapped and
-  grows in place.
-- **Vulkan passes the cap on the second route** **[reading]**: the same two
-  routes, warm, in one World gave 4.44 GB and 4.93 GB, the rise in the second
-  route's east wing. At that peak `host.memory peak` named the mesh region
-  (1.34 GB at the peak, 2.50 GB at its own peak, 7.08 GB allocated and
-  5.74 GB released over the run) and the probe lighting (hit cache 299 MB,
-  irradiance and feedback tables 231 MB each, compacted bottoms 162 MB, probe
-  scene 150 MB). Vulkan keeps a contiguous region, which grows and shrinks by
-  replacement, so a growth holds the old and the new buffer at once. The
-  growth reserves the replacement beside what stands
-  (`SdfResidencyGrant.ReserveGrowth`), yet the device ledger still passed the
-  pool's limit. On the next head (with the trace geometries pinning their
-  meshes and the bake identity narrowed) the same reading, three routes in one
-  World with the first baking cold, gave 3.87 GB, 4.39 GB and 4.63 GB, the two
-  warm routes under the cap, with no device loss; Direct3D 12 on that head
-  gave 4.26 GB, 4.40 GB and 4.56 GB. The device pool then read
-  `budget=4831838208 peak=4625296304 over-limit-grants=9
-  over-limit-granted-bytes=371880612`: grants past the limit stand, which is
-  where the earlier overshoot can come from. The benchmark's device peak
-  (`WorldBenchmarkCommandModule.DeviceLedger`) is now the device pool's own
-  peak, the most its blocks held at once, where it had summed each segment's
-  peak.
-- **What the device's over-limit grants are** **[reading]**, Vulkan, two
-  routes in one warm World: `host.memory`'s `over-limit-by` named the history
-  window (207 MB), two history surfaces (100 MB), the history colour (60 MB),
-  two irradiance tables (85 MB), the probe trace's hit cache (62 MB) and one
-  sky base of no bytes: view and lighting storage a graph or relayout cannot
-  run without, admitted past the limit as designed (`AdmitPastLimit`). The
-  grant of no bytes shows the door: such storage reserves its peak as a floor
-  whatever the pool holds, so its grant draws on that promise and passes the
-  pool's check, and it is the main segment's own limit (`EffectiveLimit`,
-  the system's budget less its margin and the usage beyond the ledger) that
-  the grant passes. At the same reading `world.residency` showed the shared
-  mesh region holding 1,007 MB against a held limit of 584 MB: it grew while
-  the pool had room, and when the views' storage took the room the share
-  fell, but a contiguous region can only give storage back through a smaller
-  replacement, which a full pool refuses (`SdfResidencyGrant.TryReserveReplacement`),
-  so the region stands and the views' storage passes the limit instead. The
-  cause is the contiguous region; the cure is the sparse destination for
-  Vulkan that [the backing](#step-7-the-backing) proposes, which gives chunks
-  back in place as Direct3D 12's mapped region does. The device pool's peak
-  stayed under the cap (4.35 GB at that reading). A segment the pool's
-  headroom would swallow (the 157 MB host-visible aperture) now keeps a
-  quarter of its budget as its margin (`MemoryAccount.SpendLimitOf`), so its
-  one block is no longer an over-limit grant, and a device pool's limit is
-  what its segments hold plus the roomiest segment's room
-  (`MemoryAccount.LimitOf`), so a small segment's room is never promised to
-  storage only the main segment places.
-- **Vulkan levels off under the cap** **[reading]**: four routes in one World,
-  the first baking cold, gave route peaks of 4.12 GB, 4.24 GB, 4.29 GB and
-  4.31 GB (the pool's own peak), each route adding less than the one before,
-  and the pool ended with one over-limit grant (`session/sdf.world$visibility`,
-  37 MB), a view's storage of the kind above. The run lost the device once,
-  in the second route as the city's routed scene and a 4-million-triangle
-  group landed, and recovered on the first attempt; the fault named
-  instruction pointers, not a freed buffer.
-
-**Closes.** A board that led a second scene by each copy's place; a trace
-scene sized by view detail; a relayout holding two hit caches and two
-feedback tables; shadow memory fixed for every device; the moon's sky layer
-resident once a session screen; a second residency of the presented world for
-every window whose session is withheld part of its placements.
 **Leaves open.** The two steps above; the display-sized storage of an
 infinity layer's views (`sky/sdf.world$visibility`, 66 MB at 1920 by 1080);
 one overlay for every session of one disclosure, keyed by what it is handed
@@ -1658,7 +1228,7 @@ step 10): the valley's north-west wall cannot reach the 1.56 m spacing its
 relief declares inside one lattice's fine-sample budget
 (`SdfSampledLattice.MaxFineSamples`), and splitting the sector across lattices
 is the fix at the cause, not a larger budget (the terrain pass's report on
-[what set a sector's cell](terrain-pass.md#what-set-a-sectors-cell)). The
+[what the bake needs](terrain-pass.md#what-the-bake-needs)). The
 source-tile core stands (`WorldPlacementStamper.SourceTilesOf`;
 [the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
 remains) and needs nothing below. The second is the floor (step 5), which is
@@ -1720,61 +1290,12 @@ executor it finds.
 
 ### Step 3: one reservation
 
-**Invariants, and what enforces each.**
-
-- *A device byte is admitted before it is counted.* The type: only
-  `GpuDeviceMemoryWork.TryAdmit` makes a `GpuMemoryGrant`, and
-  `GpuDeviceMemoryWork.CountAllocated` takes nothing else. It stops where a
-  backend allocates without counting, which the API's usage against the
-  ledger shows.
-- *What a pool holds and has promised stays under its limit through every
-  admission, apart from storage that cannot give way and authoring's charges
-  past its slots, both counted.* One private arithmetic in the account, which its three doors call
-  and nothing else adds a promise past. A limit that falls leaves what is held
-  standing, read as `MemoryAdmissionReading.OverLimit`.
-- *A grant is settled once.* `GpuMemoryGrant` refuses a second settlement.
-- *A reservation's bytes are spent once.* A grant's credit and the promise it
-  comes out of change together under the account's lock.
-- *A pipeline's promise ends with its build.* The reservation is one sum of
-  what the instance owns and its promises, set at every event; the build's
-  promise is cleared where the build is taken, on each of its three ways out.
-- *A slot is taken from the carving it was counted in.* The authoring pool is
-  carved only while no slot is held, and every slot is given back once, by
-  `ReleaseReservation`.
-- *A region's buffers are allocated only under its reservation.* The tables
-  reserve before they plan (`SdfResidencyGrant.ReserveGrowth`) and the arena
-  places nothing past what was reserved (`SdfMeshRegionArena.SetLimit`). It
-  stops at the owner: every residency's region shares one account entry, so a
-  region holding more than its own peak hides as much of another's promise.
-- *The budgets are one sum.* The selector computes every residency's budget
-  from one reading under one lock; the residencies' budgets add up to the
-  elastic budget.
-- *A job's completion wakes the host's wait.* One door submits a job
-  (`SdfGpuWork`'s own submit), and it asks the slot's fence for the wake as it
-  does, so no job is in flight without one. The wake may come early or twice;
-  a step reads the fences either way. It stops at the host: a thread that
-  never paces steps the work at its frame's pumps alone.
-- *A service runs only between a frame's present and the next control
-  phase.* Only the pacer's forms of the door service (`HostWaits.Pace`, and
-  `HostWaits.PaceOn` for Direct3D 12's swap chain wait); a wait inside an
-  iteration never re-enters one.
-- *What a job reads is neither rewritten nor released before its fence.* The
-  lease is stamped in the one door that submits a job, and the tables' two
-  doors read it: the retirement door and the upload. It holds on any queue;
-  on the frame's own queue the upload's wait for its predecessor already
-  implies it, so the doors never wait and `lease-waits` reads zero.
-- *What a job holds is reserved before it is allocated.* The slot door is the
-  only place a slot's buffer is created, and only it names objects for the
-  work's owner. It stops at the owner (every service shares one account
-  entry, so another service's idle buffers stand against a floor until they
-  go, within `SdfGpuWork.IdleSeconds`) and at the clients' own tables and
-  caches, which outlive a job.
-- *The backlog is wall time on both sides.* `SdfMeshBakeBacklog.Holds` is the
-  one test, and the pool feeds it: each worker times the stage it ran, and a
-  group's first queued stage times its lead.
-- *The GPU credit lies between a bank's worth and the debt's floor.* One
-  private write lowers it (`SdfGpuWorkBudget`), which drops what passes the
-  floor, and a settled charge passes `SdfGpuWorkBudget.MeasuredWithin` first.
+The reservation's invariants and what enforces each live in
+[the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool).
+One guarantee stops short in a way the step still owns: every residency's
+region shares one account entry, so a region holding more than its own peak
+hides as much of another's promise (the per-region payer is
+[step 7](#step-7-the-backing)'s M2).
 
 **What remains of the step.**
 
@@ -1791,46 +1312,23 @@ executor it finds.
   its period has no pacer wait, and steps the work at its two pumps.
 - *The workspace class's size.* Bake workspaces reserve against the host pool,
   and no job is split or failed by name for passing a class of its own.
-- *The lighting's device memory* (the trace scene's region, the feedback
-  volume, the hit and meter caches) and each client's small tables are fixed
-  storage until they reserve: never refused, and outside the elastic budget.
-  They outlive a job, so they are a holder's reservation, not a job's. On the
-  RTX 2060 machine they are about 0.65 GB of a 4.83 GB device pool, where
-  elastic detail had
-  about half a gigabyte.
+- *The lighting's storage outside its reservation.* The irradiance and
+  feedback tables, the caches, the masks and the trace words reserve through
+  `SdfLightingHold`; the device's ray-query structures do not (see
+  [the defects beside the build](#defects-beside-the-build)), and whether each
+  background client's small tables reserve is unverified.
 - *Retired bytes by segment.* A holder states them and names a pool.
 - *Priority across residencies.* The background budget weighs each
   residency's turn by its share of the display's pixels
-  (`SdfGpuWorkBudget.Weigh`), but the memory budgets are still shared equally
-  and first come.
+  (`SdfGpuWorkBudget.WeightOf`), but the memory budgets split the room by
+  what each residency asked for at its last decision
+  (`SdfResidencyGrant.Wanted`, evenly when nothing is asked), not by its share
+  of the display.
 
-**Check.** The laws: `MemoryAdmissionLawTests` (held plus promised along a
-falling budget, a covered allocation, two grants before either is counted,
-the floor, the device's refusal and its probe, the authoring pool's slots, the host's
-free memory spent once, transient work that waits for room, the pressure trim
-fired once), `SdfResidencySelectorLawTests` (four residencies' grants under
-the limit at every step of a falling budget, the one bias, a report made
-before the limit was restored, a region's growth under its reservation, its
-staging on unified memory, the work budget's rate), the tables' law that a
-region with no room keeps its buffer and refuses the meshes past it without
-throwing, the store's law that a read with no workspace is a miss that keeps
-the entry, and the pipeline's laws: the refusal by the account, a failed
-candidate's promise, an earlier graph released under a running build, and a
-candidate whose allocations the pool cannot hold. For the servicing:
-`HostWaitsLawTests` (the pacer's wait serves when woken and when a service
-asks, never sooner than `HostWaits.LeastServiceDelay`, and ends on its
-deadline), `GpuSubmissionBatchLawTests` (a completion signal follows a
-submission through its batch, and one owed to a submission that never reaches
-the queue is set, not lost), `SdfWorldTablesWorkLawTests` (a completed job is
-answered and the next taken inside the wait with no pump; a failure there is
-kept for the next pump; a job's lease holds what it reads under a fence no
-later submission completes; what a job holds is reserved before it is
-allocated and a job with no room waits; a service with nothing in flight
-reserves its job as its floor; a reversed timestamp pair charges the
-estimate), `SdfMeshBakeBacklogLawTests` (the same queue admits or waits by
-the lead), `SdfResidencySelectorLawTests` (the budget's debt is bounded
-whatever a job reports) and `MemoryAdmissionLawTests` (a floor admits the
-shared block its resource is placed in). The windowed readings are verification requests to the lead: the
+**Check owed.** The step's laws stand (`MemoryAdmissionLawTests`,
+`SdfResidencySelectorLawTests`, `HostWaitsLawTests`,
+`SdfWorldTablesWorkLawTests`); the windowed readings are verification
+requests to the lead: the
 lowered-budget path (`host.memory budget device` in steps at the meadow, on
 both backends: `over-limit`, `detail-bias`, `refusals` and `growth-refusals`
 at each step, with captures), and the two below.
@@ -2345,7 +1843,7 @@ pool-owned slack (M2), the sparse arena placement policy (M5) and physical
 compaction (M6). The Vulkan join waits on all commands; waiting at the first
 accessing stage (L3) and its measurement follow the hardware reading. Both backends stay bootable at each piece, and the hardware
 check below gates any claim that relief from a budget drop works. Two
-integration items sit in [the packet](open-items.md#residency-and-streaming):
+integration items sit in [the defects beside the build](#defects-beside-the-build):
 exact coverage for an external region's disjoint writes before sparse
 external targets are used, and revision-aware lease checks before sparse
 churn is enabled.
@@ -2578,6 +2076,181 @@ bake, as a trend. On the RTX 2060 machine, a `gc-verbose` trace of the player
 build while moving, beside `host.frames`' frame-thread allocation, says which
 threads own what garbage is left with no bake running.
 
+## Defects beside the build
+
+Each is a defect or an unread reading met beside the steps, with the check
+that closes it.
+
+- [high] **The GI owners break the RTX 2060's device bar.** On the player
+  build (Vulkan, 1920×1080) device memory peaked well past its 4.6 GB cap,
+  led by the probe-trace hit cache, mesh irradiance, probe feedback and the
+  resolve's `historyWindow`, and the route's second loop fell to two thirds
+  of the first's rate. The hit cache, irradiance table and feedback follow the
+  quality table's `indirect` tier (`SdfMeshIrradiance.Layout`,
+  `HitCapacityOf`), so the lever is the tier's levels. Two things do not
+  follow the table: the resolve's window (`SdfWorldPackage.HistoryWindowWords`
+  per output pixel, at a compile-time `SDF_TEMPORAL_PERIOD`), whose shorter
+  period on the 2060 needs the resolve compiled once per period; and the
+  `MemoryClass.Fixed` render graph and shadows, which read over the limit, as
+  does `SdfLightingHold`'s coarsest rung. Check: the 2060's route holds
+  device memory under its cap and the second loop matches the first;
+  `host.memory families` names the owners first.
+- [high] **A restore the store declines for workspace memory loses the
+  mesh.** A published mesh whose planes were let go takes them back from its
+  store entry (`SdfMesh.Hold`); when the account has no room for the read's
+  workspace inside its patience (`SdfMeshStore.WorkspaceRefusal`, "waits for
+  workspace memory"), `Restorable.RunClaimed` ends the storage lost
+  (`src/Puck.SdfVm/SdfMesh.Restore.cs:381`) and the mesh's groups bake again,
+  though the refusal is a wait by its own name. A cold bake of the gallery or
+  the debug world on the RTX 2060 with other builds running loses two to seven
+  meshes a boot this way (`[sdf.mesh-bake] lost` in the log), each a bake paid
+  twice. The restore wants to ask again when the account has room, as a
+  deferred device block does (`GpuMemoryProvisioning.Defer`), and to end lost
+  only when the entry itself cannot be read. Check: a cold debug world boot
+  beside a solution build logs no `lost` line.
+- [low] The half gallery (`worlds/gallery/gallery-half.puck`) spawns its
+  stand-in peers at the origin, where it has no ground: `world.population 3`
+  leaves each falling without end (`body.where 4` reads a height a thousand
+  metres below the floor). Its spawn distribution wants a point on the
+  forecourt.
+- [high] **Host memory: the large object heap is mostly gaps** held open by a
+  few long-lived arrays (4.4 GB managed, 2.8 GB LOH, about 0.2 GB live large
+  objects on the 2060's player build). The rule is in
+  [data and memory](../../.claude/skills/dotnet-performance/SKILL.md):
+  reference-free scratch and tables are native (`OwnedBuffer<T>`). Still
+  managed:
+  - the presentation field's evaluator (`SdfFieldEvaluator` per
+    `WorldQueryField.PartOf`, about 68 MiB a palette edit): move side data to
+    tables indexed by instruction so the stream holds no references, keep its
+    tables owned, and give `WorldClient.StaticField` reader holds
+    (`ReaderEpochs`); the program constructor's analysis tables add about
+    6 MiB a build;
+  - landed and far meshes built as managed records (`SdfMeshPlanarMerge.Merge`,
+    `SdfMeshCollapse.Levels`, `SdfMeshChunks.Bake`, `SdfMeshCluster.Build`)
+    before `SdfMesh.NativeCopy`: write into an `SdfMeshStorage`.
+
+  Check: the 2060's route ends under its host bar with the LOH flat across
+  loops, and `puck host heap` reads live large objects near the heap's
+  large-object bytes.
+- [high] **Large derived products in owned storage.** The RTX 2060 held about
+  twice its 6 GiB host bar over the route, and the 4070 more than 20 GiB of
+  private bytes, both before later cuts; the head is unread (the memory
+  reading in [the verification debts](open-items.md#verification-debts),
+  item 2). Trimming tenants one at a time has not met the bar. The
+  replacement is [the job system](engine-job-system.md)'s one byte-accounting
+  owner: large derived products (program words, mesh workspace, lattices,
+  probe tables) in owned storage the account can see, bound and evict, and the
+  managed heap holding only what the collector should walk. Anything a world
+  holds must be evictable by the residency that asked for it. Several
+  gigabytes of managed heap are unnamed by any owner row while the bar is read
+  on private bytes; the large-object, heap-walk and allocator-slack items here
+  own that.
+- [medium] **Read the native allocator's slack on the 2060's route.**
+  `MimallocAllocator` purges, commits by use and returns idle workers' pages
+  (`MemoryAccount.WaitIdle`); whether that is enough is unread.
+  Check: the resident native-allocator row tracks the named owners within a
+  stated slack (`host.memory`'s native row and residual). If live blocks pin
+  empty pages, give mesh payloads and the irradiance volume their own heap.
+- [medium] Under the 2060's profile a player build declined over a hundred
+  stored mesh loads for lack of host room, keeping coarser tiers
+  (`sdf.mesh-cache`'s `loads-declined`).
+- [medium] `WorldCameraClearance` keeps a whole CPU `SdfFieldEvaluator`
+  alive, tens of megabytes; the cut is in its instructions' and certificates'
+  layout. Next: `puck host heap` on a windowed World.
+- [high] Measure the session-residency fix on the 4070: a cold debug-world
+  boot built 55 residencies and the device pool held 15.5 GB. A boot session
+  cannot share the boot world's residency while a row its scene reads withholds
+  from it, as a hiding deal's face rows do (`WorldFramePresenter.AttachSharedWindow`
+  is the sharing path). Read the residency count, the pool's held and peak
+  bytes and the cascade families at the spawn and in the painting wing.
+- [high] On D3D12 the mesh region refused meshes instead of coarsening, so
+  the lake, the glacier's ice and the falls did not draw. The causes are fixed
+  at source (`SdfResidencySelector.Budget`, `SdfResidencyGrant.LimitBytes`,
+  `SdfMeshPathBake.Retier`) but do not hold under a small device budget: the
+  2060's D3D12 still read thousands of `region-refused`. Check: a settled
+  D3D12 world reads `region-refused=0` with a raised `detail-bias`, on the
+  4070 and on the 2060 with its table applied, the lake drawn from `glacier`.
+- [medium · unconfirmed] Under the `rtx2060` profile a source build's bakes
+  never settled (`world.wait bakes` kept chasing detail); whether a build that
+  may bake still chases a moving tier bias there (`SdfMeshTier.Biased`) is
+  unread.
+- [medium] Before sparse external targets are used, keep exact host-word
+  coverage of disjoint writes across remapping (`GpuRegion.StageOwed` re-owes
+  only the known prefix); step 7 owns it with a remapping law.
+- [low] `GpuBufferPages.Lease.IsCurrent` rescans pages after any unrelated
+  revision; step 7 owns revision-aware validation before sparse churn.
+- [medium] The ray-query structures (`SdfMeshProbeGpuWork.Rays.cs`,
+  `SdfMeshTraceBottoms`) and the estimated trace words
+  (`SdfMeshIrradianceScene.EstimateGpuWords`) sit outside `SdfLightingHold`,
+  and a second scene of one world reserves shared trace words again. Ask the
+  device's prebuild size per traced geometry as its mesh is first named, and
+  reserve shared geometries once in `SdfMeshProbeScenes`.
+- [low] A mesh region's staging states no class
+  (`SdfResidencySelector.RegionStagingOwner`), so an oversized flush is
+  admitted past the limit: reserve the staging with the flush that sizes it.
+- [low] A store read finding no workspace within
+  `SdfMeshStore.WorkspacePatience` is a miss that rebakes; it could wait as a
+  deferred job does.
+- [medium] A fixed reservation (a shader pipeline's replacement) is refused at
+  a full pool and elastic storage does not give way (`SHADERPIPE_BUDGET`);
+  step 5 gives way.
+- [low] A test schedule admits no authored command (`WorldScheduleCommands`,
+  `WorldSchedule`): admit them under the step's own principal.
+- [medium] The `seams` route walks no free flight yet, and a benchmark run
+  does not drive the mixed-sound recording `capture.start` offers.
+- `world.instance.stop` on a routed world leaves its per-view residencies in
+  `world.residency`, and the garden painting's windows stay `waiting` for
+  hundreds of ticks; whether either is intended is unconfirmed.
+- `world.residency`'s per-group `resident` count and `all-resident` stamp are
+  not reset by a device loss.
+- [unconfirmed] Vulkan loses the device now and then on the benchmark route
+  and recovers; `VK_EXT_device_fault` named instruction pointers, the last
+  checkpoint `beacon-eye/sdf.world$pyramid`. At the next loss read
+  `stderr.log`; if it names the same pass, look in
+  `passes/sdf-mesh-pyramid.comp.hlsl` for an out-of-range read.
+- [unconfirmed] A pane-mapping law fails because its fake host's boot session
+  is never reached from the walk's seeds: check whether an authored root
+  leaves a world's views unseeded in a real World.
+- A world field's height-field reference (`SdfHeightField.Publish`, from
+  `WorldFieldEmitter`) keys a new mesh whenever a column turns wet or dry, so
+  water rebakes as it settles; whether the reference should hold every column
+  that can rise is the field owner's design question.
+- One group in the debug world has a mesh no draw names, unidentified.
+- [low] The mesh store holds older sets to a share of its volume
+  (`SdfMeshStore.RetainedSets`, `CapacityOf`): retire by age of last use if a
+  store fills with them. A waiting group takes a finer rung only when its own
+  bake lands it (`SdfMeshPathBake.TakeLandedRungs`).
+- [medium] A heap walk (`puck host heap --pid <pid> --min-mib 2 --depth 2`)
+  names large tenants no step bounds: `WorldComposedDocument` (about 36 MB)
+  and `ComposedLayer` (about 10 MB), which a player's process could release
+  after boot; the cell columns in `WorldSnapshotStorage`; and pooled
+  2–64 MiB arrays in `SharedArrayPoolThreadLocalArray`, the shape of one
+  `System.Text.Json` write of about 13 million characters (not
+  `ContentDigest.HashText`). Find that write with a trace from process start
+  and stream it; give every large tenant an owner row or a reason.
+- [medium] A reload or boot serializes whole documents into growing byte
+  buffers: one `world.reload` sampled about 520 MiB, led by
+  `CanonicalJsonDocument.SerializeCompact`,
+  `CreationDocumentJsonConverter.Write` and `CreationDocumentJson.Read`. A
+  serialization whose reader only hashes or compares needs no array.
+- [low] Step 2 names the trace scene's current hierarchy only; a scene a job
+  still borrows sits in the managed residual until its last claim ends.
+- [low] `SdfMeshProbeScenes.Upload.Dispose` swallows faulted export work: count
+  it on cancel.
+- [low · plausible] A probe job cancelled by the admission timeout never reads
+  as stale-scene evidence (`SdfMeshProbeGpuWork`'s `AdmissionWait`,
+  `m_traceOwed`), so the scene cannot rebuild while a bake is pending: count
+  the timeout as evidence.
+- [high] The gallery's fixed device targets: shadow layers about 370 MB on the
+  RTX 4070 (three of 101 MB plus a 67 MB spare) and screen-size targets about
+  650 MB. Cut both so each device holds its bars in play.
+- [medium] Ambertide's mesh region: a running match holds about 940 MB in the
+  mesh region for some 8,900 draws (`world.budget` on the Steam Machine), with
+  4,600 moving slots: every entity of both courts is resident at the detail
+  the play camera asks, the parked reserve included. A strategy view never
+  stands closer than twelve metres, so the detail a body's distance asks for
+  should bound what is resident.
+
 ## The owner's questions
 
 Neither blocks a step; each has a default the build follows until the owner
@@ -2609,4 +2282,4 @@ than the authored far distance.
 
 ---
 
-[Plans](README.md) · [Virtual geometry](virtual-geometry.md) · [Residency decisions](../decisions/residency.md) · [Open items](open-items.md#residency-and-streaming)
+[Plans](README.md) · [Virtual geometry](virtual-geometry.md) · [Residency decisions](../decisions/residency.md) · [Open items](open-items.md)

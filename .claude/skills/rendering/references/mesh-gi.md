@@ -16,9 +16,15 @@ Every reader, the bounce included, treats a probe relit under an epoch before th
 
 A relight job writes only its batch's stage (`SdfMeshProbeGpuWork.Stages`), which no view, relight or read binds. `SdfMeshIrradiance.Accept` then decides each row on the host, and one publish step (`SdfMeshProbeGpuWork.Publish`, `RecordPublish`) copies exactly the accepted rows to the feedback table, the list plane, the hit cache's results and the light masks. `RecordPublish` is the only writer of what readers see, so route any new device write of a record, list, mask or cached result through it, and any new host write of a cache entry, slot key or hit owner through `Accept`.
 
-Each acceptance is a generation of the publication (`m_generation`); the device shows one once its step has run (`m_shown`, `NotePublished`), and the volume reads as unsettled (`publishing`) in between. `EndPublication` is the one place a publication ends. A new reason to drop what the device shows (a lost device, a table that cannot be trusted) calls it and clears nothing in place: the words, the hit owners and the device table are each made for one publication. [The plan](../../../../docs/plans/probe-lighting.md#one-publication-door) holds the invariant and what enforces it.
+Each acceptance is a generation of the publication (`m_generation`); the device shows one once its step has run (`m_shown`, `NotePublished`), and the volume reads as unsettled (`publishing`) in between. `EndPublication` is the one place a publication ends. A new reason to drop what the device shows (a lost device, a table that cannot be trusted) calls it and clears nothing in place: the words, the hit owners and the device table are each made for one publication. [The decision](../../../../docs/decisions/rendering.md#the-probe-volumes-work-list-publication-door-and-readiness) holds the invariant and what enforces it.
 
 A probe cache is asked for room, never promised it (`ProbeCache.Request`): the demand stands until the cache's upkeep has published a table that holds it. Count a row that is listed and not accepted through `NoteRefused`, which is what keeps a lockstep drain from certifying a pass that missed one.
+
+## What a lockstep drain owes
+
+A lighting-converged frame drains the volume when work is owed or its drain key moved (`DrainKey`: the geometry, the lighting version, the windows and the layout). A drain lights every probe in an order the windows alone set (`CompareDrainOrder`), so its light is a function of that key and never of the readers. A frame whose cameras alone moved therefore owes no drain while the key stands; the staging only moves the readers' guard. Keep any new cause of a drain in the key, or a riding camera pays a whole volume's relight a tick.
+
+The `[sdf.mesh-gi] done` line's `owed-by` names what took the volume out of its settled state: `lighting`, `geometry`, `windows`, `readers`, `guard`, `publication`, `withdrawal`, `age-budget` or `light-check`. Read it before guessing why a volume keeps relighting.
 
 ## Lighting-switch convergence checks
 

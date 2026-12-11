@@ -1,0 +1,54 @@
+// A room holds the bodies of Spider's 104 cards for its record's `limit` stations at once (`spiderStationGame`): the
+// second of two stations asked to show Spider, on two game stations of their own: `puck test
+// worlds/debug/spider-tables-tests.puck --reproduce`. The first plays it and the second says another table is, until the
+// first stops.
+
+schema: "puck.world.definition.v1"
+documentId: "spider-tables-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+let stations = [{ id: "one", at [0, -0.5, 0] }, { id: "two", at [4, -0.5, 0] }]
+
+gameStationRoom(stations: stations, games: gameStationGames(["chess", "spider"]))
+
+test "a second station asked for Spider waits for the first" {
+  given {
+    gameStationGame[0] = 1
+    gameStationGame[1] = 1
+  }
+  when {
+    ticks 400
+  }
+  expect {
+    spiderTable[0] == 1
+    spiderTable[1] == 0
+    spiderStage[0] == 3
+    spiderStage[1] == 0
+    count(spiderStockOf1) == 104
+    gameStationStatus[1] == "SPIDER IS PLAYING AT ANOTHER TABLE"
+    spiderBodyShown["0"] == 1
+    spiderBodyShown["1"] == 0
+  }
+}
+
+test "the second station plays once the first stops showing Spider" {
+  given {
+    gameStationGame[0] = 1
+    gameStationGame[1] = 1
+  }
+  when {
+    ticks 100
+    seat1: world.state.cell.set gameStationGame 0 0
+    ticks 400
+  }
+  expect {
+    spiderTable[0] == 0
+    spiderTable[1] == 1
+    spiderStage[1] == 3
+    count(spiderStockOf1) == 50
+    spiderBodyShown["1"] == 1
+    gameStationStatus[1] == "SPIDER"
+  }
+}

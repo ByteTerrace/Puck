@@ -321,7 +321,7 @@ internal static class WorldBenchmarks {
             continuum: new Puck.World.Client.WorldContinuum(adjacencies: inert, client: client, routes: routes),
             text: new Puck.World.Client.WorldTextCatalog(source: new WorldDefinitionSource(Definition: server.Definition, SourcePath: path))
         );
-        var context = new Puck.SdfVm.SdfEmitContext(Probe: false, RenderOrigin: System.Numerics.Vector3.Zero, ParkPosition: System.Numerics.Vector3.Zero, SlotBase: 0, InterpolationAlpha: 1f);
+        var context = new Puck.SdfVm.SdfEmitContext(Probe: false, RenderOrigin: System.Numerics.Vector3.Zero, ParkPosition: System.Numerics.Vector3.Zero, InterpolationAlpha: 1f);
         const int Samples = 16;
         var steady = new long[Samples];
         var steadyBytes = new long[Samples];
@@ -676,7 +676,7 @@ internal static class WorldBenchmarks {
 
         using (var host = new BenchHostRecorder(entryAssembly: (artifact ?? CliPaths.Tool), sample: sampleHost)) {
             // A build's engine runs in its own load context, where no admission is installed: admit the run once here.
-            using var admission = ((artifact is not null) ? WorldAdmission.WaitInProcess(step: "bench world") : null);
+            if (artifact is not null) { WorldAdmission.WaitInProcess(step: "bench world"); }
 
             payload = ((artifact is null) ? MeasureRepeats(path: path, repeats: repeats) : BenchArtifactContext.MeasureRepeats(artifact: artifact, path: path, repeats: repeats));
             load = host.Finish();

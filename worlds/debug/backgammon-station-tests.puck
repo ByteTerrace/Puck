@@ -1,0 +1,192 @@
+// Backgammon on a game station (../standard/games/backgammon/station.puck), on a station of its own (game-stations.puck's
+// gameStationRoom, booted on backgammon): `puck test worlds/debug/backgammon-station-tests.puck --reproduce`. The board's
+// columns are 10 cm wide round the board area's middle (0, 0), column c at x = 0.1 (6.5 - c) and the glass at y = 0.95;
+// the near half's points lie at z < 0. White's 8-point (point 7) is column 4, at x = 0.25; its 5-point (point 4) column
+// 8, at x = -0.15; its 7-point (point 6) column 5, at x = 0.15; the cube stands in the bar's middle at (0.05, 0). The near
+// chair plays White and the far chair Black, and the computer plays a side whose chair stands empty. A test that sets a
+// position marks the station's first game as begun (`backgammonAnswered` 1) with White to play.
+
+schema: "puck.world.definition.v1"
+documentId: "backgammon-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["backgammon"]))
+
+// With both chairs empty the computer plays both sides, and the checkers, a die's face and the cube stand.
+test "the computer plays both empty chairs" {
+  when {
+    ticks 900
+  }
+  expect {
+    backgammonTable[0] == 1
+    backgammonHoloShown[0] == 1
+    backgammonSteps[0] >= 4
+    backgammonHoloLive["station0-backgammon-checker0"] == 1
+    backgammonHoloLive["station0-backgammon-checker29"] == 1
+    backgammonHoloLive["station0-backgammon-cube64"] == 1
+    backgammonHoloLive["station0-backgammon-cube2"] == 0
+  }
+}
+
+// Seated at the near chair before White's roll, a pick on the board rolls the dice.
+test "a pick before the roll rolls the dice" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.25 3 -0.4
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    backgammonRolled[0] == 1
+    backgammonDie1[0] >= 1
+    gameStationStatus[0] == "WHITE TO MOVE"
+  }
+}
+
+// After a 3-1, a pick on White's 8-point selects its top checker and lights the 5-point and the 7-point; a pick on the
+// 5-point moves it there, and the checker that moved stands in its new spot.
+test "a seated player selects a checker, sees where it can go and moves it" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 3
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.25 3 -0.4
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+  }
+  expect {
+    backgammonPickedOf0.near == 7
+    backgammonHintA[0] == 4
+    backgammonHintB[0] == 6
+    backgammonRingCodeOf0[7] == 3
+    backgammonRingCodeOf0[4] == 4
+    backgammonRingCodeOf0[6] == 4
+  }
+}
+
+// The checker moves to the 5-point, where the near chair's cursor now stands, and the 8-point it left shows the turn's
+// trail.
+test "a pick on a lit point moves the selected checker" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 3
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.25 3 -0.4
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: source.pointer.origin -0.15 3 -0.4
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    backgammonPointOf0[4] == 1
+    backgammonPointOf0[7] == 2
+    backgammonLeft1[0] == 0
+    backgammonSpotOf0[9] == 64
+    backgammonPickedOf0.near == -1
+    backgammonRingCodeOf0[4] == 1
+    backgammonRingCodeOf0[7] == 5
+  }
+}
+
+// The cancel button lets a selection go.
+test "the cancel button lets a selection go" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 3
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.25 3 -0.4
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: body.press cancel
+    ticks 3
+  }
+  expect {
+    backgammonPickedOf0.near == -1
+    backgammonRingCodeOf0[4] != 4
+  }
+}
+
+// Before White's roll a pick on the cube offers to double; the computer at Black's empty chair takes, an even game.
+test "a pick on the cube offers a double the computer takes" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin 0.05 3 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 60
+  }
+  expect {
+    backgammonCube[0] == 2
+    backgammonOwner[0] == 2
+    backgammonOffer[0] == 0
+    backgammonHoloLive["station0-backgammon-cube2"] == 1
+  }
+}
+
+// Once a game is decided, a pick anywhere starts the next.
+test "a pick on a decided game starts the next" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonWinner[0] = 2
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press confirm
+    ticks 4
+  }
+  expect {
+    backgammonWinner[0] == 0
+    backgammonGames[0] == 1
+    backgammonPointOf0[23] == 2
+  }
+}

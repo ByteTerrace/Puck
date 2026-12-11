@@ -58,18 +58,8 @@ every machine and nothing feeds back from presentation.
 
 ### Contact on the drawn relief
 
-One field serves drawing and contact: a solid placement whose creation carries
-relief, or whose shapes meet by a smooth or carving blend, compiles a field
-collider whose surface is the creation's fixed-point program (its contact
-shapes, their blends and any relief over their union), not its primitives
-(`WorldColliderSet.ReliefCollider`). `WorldColliderSet` keeps its grid and
-bounds cull, everything else stays analytic, and there is no world-wide switch
-to field contact. A body advances by the certified field bound: the solid
-field's solvers carry a `CertifiedFieldSweep` over the contact bounds, spending
-at most `FixedFieldContactSolver.DefaultSweepBoundsQueryBudget` bound queries
-(`WorldSolidField`). Grounding and the slope test read the field's normal, so
-the walkable slope is the drawn slope.
-
+One field serves drawing and contact
+([the handbook](../rendering/sdf/handbook/queries-and-determinism.md#contact-on-a-relieved-or-blended-solid)).
 Step 7 is what remains: the packet in
 [certified field contact](open-items.md#certified-field-contact), and a check
 of the sweep's 64-query budget against the Moth's top speed.
@@ -117,93 +107,48 @@ plan's spherical shell replaces this flat model later.
 
 ### What the bake needs
 
-Each part of a scoped creation already refines its own box
+Each part of a scoped creation refines its own box
 (`WorldShapeDetail.PartsOf` declares a part per shape and one for the relief).
-What still holds a sector coarser than its relief declares is one lattice's
-fine-sample budget ([what set the cell](#what-set-a-sectors-cell)); the tiles
-lift it:
+A sector large enough to need more fine samples than one lattice may measure
+(`SdfSampledLattice.MaxFineSamples`) is split across lattices by its source
+tiles: a static relieved creation larger than one tile bakes as tiles
+(`WorldPlacementStamper.SourceTilesOf`;
+[the handbook](../rendering/sdf/handbook/frame-rendering.md#terrain-source-tiles)
+says what a tile holds, and
+[the source tile and its seam rule](streaming-and-memory.md#the-source-tile-and-its-seam-rule)
+owns the unit and the seam). What remains:
 
-1. **Terrain tiles as residency units.** A static relieved creation larger
-   than one tile emits one static instance per cell of a world-axis grid
-   (`WorldPlacementStamper.SourceTilesOf`), each the creation's field cut by
-   the cell's box grown into its neighbours
-   ([the source tile and its seam rule](streaming-and-memory.md#the-source-tile-and-its-seam-rule):
-   neighbours overlap and each tile is closed on its own), so each is its own
-   group, demanded, baked at the tier its demand chooses, kept and evicted like
-   any group. A tile holds only the shapes whose boxes reach it, and its
-   closing face takes the palette slot of the first shape that adds solid to
-   it. The tile's edge follows the relief's spacing
-   (`WorldPlacementStamper.TileReliefCells`); a placement does not yet declare
-   it. Only a tile whose own cell can hold surface is emitted, its box the
-   hull of the eighth-edge cells that can, grown by the overlap: the copy's
-   drawn field's affine enclosure over a box must admit a zero, tested down an
-   octree so a box proved wholly solid or wholly air drops every cell under it
-   (`WorldPlacementStamper.SurfaceOf`). The same descent certifies the copy's
-   solid core, the widest ball about its origin that reaches no cell left open
-   (`SdfSolidCore`), which the first tile carries
-   (`SdfInstanceRange.Core`): the bake's demand counts no demand point a core
-   hides a box from, so ground past a body's horizon bakes nothing finer than
-   what no view asks. A closed tile's planned box is its own box, not its
-   sphere's cube (`SdfMeshBakeGroup`), so its demand is measured to where it
-   is. Still open on the moon: a tile is about 240 m on a 600 m sphere, so
-   one near point sets a tier over a fifth of the horizon's arc, and a cold
-   bake (about 26 million triangles, near four minutes on a six-core machine,
-   the far product's derivation included) is bound by the bake's CPU stages
-   (collapse, crossings and contour), the bake's work to make cheaper. A
-   sampled profile of that bake puts the CPU at the collapse 18% (a quarter
-   of it the error measures, `SdfMeshCollapse`'s `Measure` and
-   `MeasureReverse`, which run about 28 times per collapse taken), the
-   lattice's surface rows 16% (mostly its fine-sample lookups, `FineValue`
-   and `FineSlot`), contour 10%, refinement planning 10% and the CPU mesh
-   irradiance 10%, which retraces the probes each landing changes. A
-   smaller fixed edge is no answer: at half the edge (about 120 m, about 620
-   tiles) a cold bake had landed fewer meshes after three and a half minutes
+1. **Detail that varies within the ground.** On the moon a tile is about
+   240 m on a 600 m sphere, so one near point sets a tier over a fifth of the
+   horizon's arc, and a cold bake is bound by the bake's CPU stages, which are
+   the bake's to make cheaper: by a sampled profile, most to least, the
+   collapse (a quarter of it the error measures, `SdfMeshCollapse`'s `Measure`
+   and `MeasureReverse`, which run about 28 times per collapse taken), the
+   lattice's surface rows (mostly its fine-sample lookups, `FineValue` and
+   `FineSlot`), the contour, refinement planning and the CPU mesh irradiance,
+   which retraces the probes each landing changes. A smaller fixed edge is no
+   answer: at half the edge a cold bake landed fewer meshes in the same time
    with more triangles, because a large tile's fine tier is held by one
-   lattice's fine-sample budget (`SdfSampledLattice.MaxFineSamples`) while a
-   tile small enough to escape it bakes the 4 mm its nearest point asks over
-   all of it. The answer is detail that varies within the ground: tiles at
+   lattice's fine-sample budget while a tile small enough to escape it bakes
+   the 4 mm its nearest point asks over all of it. The answer is tiles at
    several edges, a parent drawn in place of its children where its demand
    allows and never beside them ([virtual geometry](virtual-geometry.md), the
    parent/child alternatives), with no floor baked for a tile no cut selects
-   and the far product reading one level. What else remains: the overlap is a share of the tile
+   and the far product reading one level.
+2. **The tile's edge and overlap.** The edge follows the relief's spacing
+   (`WorldPlacementStamper.TileReliefCells`), and a placement does not yet
+   declare it. The overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
-   measured error, and the seam is unread in motion. Before building terrain
-   tiles at scale, a dedicated terrain research round settles the
-   dual-contouring seam rule versus overlap, tile scaling and the cost of a
-   height-field hybrid (Lengyel's transition cells join 2:1 grids and were not
-   verified for Puck's dual contouring).
-2. **The finest tile spacing is the relief's geometric cut**, so contact and
+   measured error the seam rule names, and the seam is unread in motion.
+   Before building terrain tiles at scale, a dedicated terrain research round
+   settles the dual-contouring seam rule versus overlap, tile scaling and the
+   cost of a height-field hybrid (Lengyel's transition cells join 2:1 grids and
+   were not verified for Puck's dual contouring).
+3. **The finest tile spacing is the relief's geometric cut**, so contact and
    the nearest drawn mesh agree within the bake's error.
-
-#### What set a sector's cell
-
-The old debug world's north-west valley wall (the `north-west` sector of
-`experimental/debug-world/valley.puck`, now prior art) was read with
-`puck mesh audit --cpu` while that world was live:
-
-- **Its bound** is a sphere of 1269 m about the ring's centre. It sets nothing:
-  the bake's search narrows it in two refinements to the surface's box,
-  769 by 613 by 930 m.
-- **It asked for** 89 mm, the round section of a moraine ellipsoid, over its
-  whole bound, since the one instance declared the finest of its shapes'
-  details. Its relief alone asks 1.56 m.
-- **It got 3.6 m.** The final lattice of one member has 65 samples along its
-  longest axis, so its coarse cell was 14.5 m; the declared detail asked the
-  most refinement, eight-fold, everywhere; and the 4 million fine samples one
-  lattice may measure (`SdfSampledLattice.MaxFineSamples`) allowed a four-fold
-  split. The limit was the detail spread over the bound, through the
-  fine-sample budget, not the bound about the origin.
-- **With a part a shape** the group bakes on a union's 7.5 m lattice and each
-  shape refines its own box. The relief's region covers about 128 thousand
-  coarse cells, which the budget splits in three: 2.5 m cells, and 436 thousand
-  triangles against 205 thousand.
-- **Its declared 1.56 m** needs a five-fold split of those cells, about 26
-  million fine samples and a 2.5 GB workspace in one lattice; a 16 million
-  budget gives a four-fold split (1.87 m, 773 thousand triangles). Reaching
-  the relief's spacing therefore needs the sector split across lattices, which
-  the source tiles do. The relief also contours the sector's buried floor-cut
-  face, which a relief mask over the slab under the floor would leave flat and
-  unrefined.
+4. **A buried face takes relief too.** A relief contours a sector's buried
+   floor-cut face as finely as its visible ground; a relief mask over the slab
+   under the floor would leave that face flat and unrefined.
 
 ### The two standard material sets
 

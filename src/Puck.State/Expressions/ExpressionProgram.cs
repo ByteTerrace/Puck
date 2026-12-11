@@ -24,6 +24,7 @@ public sealed record ExpressionProgram(IReadOnlyList<Instruction> Instructions) 
 
     private static bool Contains(IReadOnlyList<Instruction> instructions) => instructions.Any(static instruction =>
         instruction?.Operation is ExpressionOp.Let or ExpressionOp.LetRead ||
+        instruction?.Payload is InstructionPayload.Call { Bindings: not null } ||
         instruction?.Payload is InstructionPayload.State state && (Contains(state.Name) || Contains(state.Key)));
 
     private static bool Contains(StateChannelRef? reference) => reference?.Call?.Arguments.Any(static argument => argument switch {
@@ -55,10 +56,10 @@ public sealed record ExpressionProgram(IReadOnlyList<Instruction> Instructions) 
 }
 /// <summary>One shared subprogram of an <see cref="ExpressionProgram"/>: a fold's per-member body, which the infix
 /// parser emits, or a callable body the IR form declares under <c>subprograms</c> and reaches through
-/// <see cref="ExpressionOp.Call"/>, which no front end emits.</summary>
-/// <remarks>A subprogram reads its call's operands through <see cref="ExpressionOp.Argument"/> and, inside a fold,
-/// the member in flight through <see cref="ExpressionOp.Member"/>. It reaches no other caller state, so one
-/// subprogram serves every call site and is priced per call.</remarks>
+/// <see cref="ExpressionOp.Call"/>.</summary>
+/// <remarks>An authored function reads its lazy parameters through <see cref="ExpressionOp.LetRead"/>.
+/// A stack-operand call reads its operands through <see cref="ExpressionOp.Argument"/>. A fold reads the
+/// member in flight through <see cref="ExpressionOp.Member"/>.</remarks>
 /// <param name="Name">The authored name, for a refusal that quotes what the author wrote.</param>
 /// <param name="Arity">How many operands a call consumes; zero for a fold body.</param>
 /// <param name="Instructions">The postfix instructions, in evaluation order.</param>

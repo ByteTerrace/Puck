@@ -52,6 +52,8 @@ public sealed partial class SdfMeshIrradiance {
     private sealed class TraceEstimate {
         private readonly GpuRowCursor m_cursor = new();
         private readonly GpuUploadRuns m_runs = new(capacity: GpuRegion.MaxCopyRuns);
+        private readonly GpuRowCursor m_entryCursor = new();
+        private readonly GpuUploadRuns m_entryRuns = new(capacity: GpuRegion.MaxCopyRuns);
         // Each geometry's draws and its block's words, as estimated when its first draw came.
         private readonly Dictionary<SdfMeshIrradianceScene.GeometryKey, (int Draws, long Words)> m_geometries = [];
         // The mesh each row traces (its own, or the floor whose pieces it traces), null for a row that adds nothing, and
@@ -64,7 +66,8 @@ public sealed partial class SdfMeshIrradiance {
 
         // Folds the rows the journal names since the last update and returns the words in all.
         public long Update(SdfMeshDraws draws) {
-            if (m_cursor.Collect(reader: draws.Changes, through: draws.Serial, table: draws.Roster, rows: draws.Count, revision: draws.Revision, into: m_runs)) {
+            // A row's traced mesh reads its look, so the window follows the entry journal too.
+            if (draws.CollectResolved(entries: m_entryRuns, entryCursor: m_entryCursor, rowCursor: m_cursor, rows: m_runs)) {
                 for (var row = 0; (row < m_extent); row++) { Remove(row: row); }
             }
             if (m_traced.Length < draws.Count) {
@@ -96,6 +99,7 @@ public sealed partial class SdfMeshIrradiance {
             }
             m_extent = draws.Count;
             m_cursor.Commit();
+            m_entryCursor.Commit();
             return checked(m_geometryWords + m_instanceWords);
         }
         private void Remove(int row) {

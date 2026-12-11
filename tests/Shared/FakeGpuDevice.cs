@@ -131,6 +131,12 @@ internal sealed class FakeGpuDevice :
     public delegate void ReadbackWriter(GpuObjectName name, Span<byte> destination);
 
     public ReadbackWriter? WriteReadback { get; set; }
+
+    public delegate void TimestampWriter(uint first, Span<ulong> destination);
+
+    /// <summary>Gets or sets what a timestamp pool's host read answers (<see cref="IGpuTimestampPool.TryRead"/>), its
+    /// values zero first; null leaves them zero.</summary>
+    public TimestampWriter? WriteTimestamps { get; set; }
     /// <summary>Gets or sets a hook every compute pipeline creation runs first, with the pipeline's description, on
     /// whatever thread creates it — a law holds a pipeline build by blocking here, and counts or orders creations.</summary>
     public Action<GpuComputePipelineDescription>? BeforeComputePipeline { get; set; }
@@ -826,7 +832,13 @@ internal sealed class FakeGpuDevice :
 
         public void Reset(nint command, uint first, uint count) => gpu.Hit(key: "IGpuTimestampPool.Reset");
         public void Write(nint command, uint index) => gpu.Hit(key: "IGpuTimestampPool.Write");
-        public void Resolve(nint command, uint first, uint count, nint destination, ulong offset) => gpu.Hit(key: "IGpuTimestampPool.Resolve");
+        public void Resolve(nint command, uint first, uint count) => gpu.Hit(key: "IGpuTimestampPool.Resolve");
+        public bool TryRead(uint first, Span<ulong> destination) {
+            gpu.Hit(key: "IGpuTimestampPool.TryRead");
+            destination.Clear();
+            gpu.WriteTimestamps?.Invoke(destination: destination, first: first);
+            return true;
+        }
         public void Dispose() { gpu.Hit(key: "IGpuTimestampPool.Dispose"); created?.Release(); }
     }
 

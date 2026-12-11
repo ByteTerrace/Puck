@@ -72,7 +72,7 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
     if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
         float3 restPoint;
         float4 skinRotation, skinLanes;
-        if ((sdfMeshRecordWord(hit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u &&
+        if (sdfMeshSkinned(hit.record) &&
             sdfLayerSkinFrame(hit, barycentric, restPoint, skinRotation, skinLanes)) {
             layerPoint = restPoint;
             layerRotation = skinRotation;

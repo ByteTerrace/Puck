@@ -55,13 +55,12 @@ public static partial class CreationCommand {
 
         pool.Emit(
             pooled,
-            WorldBakedColors.Of(definition: definition),
-            slotBase: 0
+            WorldBakedColors.Of(definition: definition)
         );
         ReportProgram(
             path: "creation",
             program: pooled.Build(),
-            dynamicSlots: pool.DynamicSlotCount
+            dynamicSlots: pool.Seats.End
         );
     }
     private static void ReportProgram(string path, SdfProgram program, int dynamicSlots = 0) {

@@ -1,5 +1,5 @@
 {
-  "description": "The placed creation instances and the policy for growing and moving them live.",
+  "description": "The placed creation instances and the policy for growing and moving them live. An authored document\u0027s instanced rows stand once an instance before any reader meets them (TryStand, run by the authored parse).",
   "type": [
     "object",
     "null"
@@ -191,6 +191,19 @@
             "description": "The row\u0027s tilt about its own \u002BZ after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.",
             "type": "number",
             "default": 0
+          },
+          "instances": {
+            "$ref": "./common.schema.json#/$defs/WorldPlacementInstanceList",
+            "description": "The frames the row stands at, one an instance, or null for a row that stands once: an instanced row and every row whose id spells Token and reaches it through its Parent or Attach placement are one definition the document carries once and the world stands once an instance (WorldPlacementInstances). Every Token a member spells reads as the instance\u0027s ordinal, and instance k of the instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the instances only, so no reader past the load meets this member.",
+            "default": null
+          },
+          "instance": {
+            "description": "The ordinal of the instance this row stands for (WorldPlacementInstances), which every Token a prototype it shows spells reads as, so one prototype draws each instance\u0027s own state; null for a row that stands for none, whose prototypes spell no token.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [

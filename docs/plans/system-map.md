@@ -35,33 +35,22 @@ and [what this map did not verify](#what-this-map-did-not-verify) lists those.
 
 ## Summary
 
-Four open actions remain from the overlaps below (the field projection / lazy
-GPU packing item and screen-binder bake readiness are already unified). The
-remaining actions, in recommended order:
+Three open actions remain from the overlaps below, in recommended order:
 
-1. **Price a bake job by a fixed cost a dispatch plus the work its samples
-   really walk.** The per-job log errs both ways: jobs of a few samples are
-   priced near zero against a dispatch's floor, and large simple lattices are
-   priced at the whole group's instructions while the walk skips most of them
-   by bounds ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes
-   into the cold-bake leap's admission step.
-2. **One viewer set for the lighting and scatter.** The lighting windows and
-   scatter each find their own viewers, and both miss viewers the mesh demand
-   counts:
-   - The lighting's half is already favoured in streaming's decision 9.
-   - A world drawn by a session's scene streams no scatter at all
-     ([details](#what-is-near-the-viewer-and-at-what-detail)).
-3. **Scatter's thinning agrees with the systems around it.** Today it
-   disagrees with four ([details](#scatters-thinning)):
-   - it reads the same rank as the placement's density, so distance erases
-     the authored density pattern;
-   - it ends at its own distance, which nothing ties to the stream radius;
-   - a solid placement would collide with copies it hides;
-   - the lighting and the shadows take its per-view cut as a change to the
-     world.
-4. **One labelled step derives every random value from its key.** Scatter,
+1. **Scatter streams around the residency's demand points.** The lighting
+   reads the mesh demand's viewers (`SdfMeshDemand.Display`), but scatter still
+   streams around the boot presentation's own list, so a world drawn by a
+   session's scene streams no scatter at all
+   ([details](#what-is-near-the-viewer-and-at-what-detail)).
+2. **One labelled step derives every random value from its key.** Scatter,
    the standard's `scatterRandom` and the sampling types in `Puck.Maths` each
    spell it their own way ([details](#which-random-values-a-copy-draws)).
+3. **The remaining estimates move onto the one cost fit.** The bake's price is
+   the fitted estimator's (`RobustDecayedRegression` through `SdfGpuWorkRate`,
+   [the handbook](../rendering/sdf/handbook/frame-rendering.md)), and the
+   probe kinds follow the same fit with a fixed part a job; whether the upload
+   estimates and host admission do is unverified
+   ([details](#the-bakes-price-and-what-the-gpu-measures)).
 
 The [order](#the-order) places these against construction, the cold-bake leap,
 the GPU frame leap and the sharing reshape. The [rejected merges](#rejected-merges)
@@ -488,56 +477,16 @@ digging moves the bed is construction's question of what an edit reaches.
 
 #### The bake's price and what the GPU measures
 
-**Verdict: disagree, but not as first inferred.** The take prices a lattice
-per sample as `SampleSetupWork` plus the group's instruction count
-(`SdfMeshPathBake.BakePrice.Of`, with `SdfMeshBakeGroup.FieldInstructions`),
-and a mean-following rate (`SdfGpuWorkRate`) turns those units into seconds
-from the jobs' timestamps. Reading the code settles what the 5,600× is and is
-not:
-
-- **It is one job.** The figure is `max-actual/estimate` in
-  `SdfGpuWork.ClientUnits.DescribeEstimateError`: the largest ratio of measured
-  to estimated seconds over every measured job of the bake, the first jobs
-  included, which are estimated from the rate's prior before any timestamp has
-  taught it. It says nothing about the typical job.
-- **It is an underestimate, which the static count cannot cause.** The GPU walk
-  never runs more instructions than the count: `mapCore` (`sdf-map.hlsli`)
-  walks the world segments and only the lattice's visible instances, skips
-  whole unions by their bounding spheres, and collapses rigid chains into
-  leaves, so the count can only overprice a sample.
-- **The per-job log shows the error runs both ways.** On the Steam Machine's
-  cold bake of the official world, the ratio of measured to estimated GPU time
-  over 1,282 jobs reads p50 0.73, p90 1.89, p99 10.3 and max 2,938. The worst
-  underestimates are jobs of five or six samples priced at about zero against a
-  measured floor near 0.06 ms: the price carries no fixed cost a dispatch. The
-  worst overestimates are lattices of tens of thousands of samples over simple
-  shapes (a limited repeat of boxes, transformed spheres), priced 1,000 to
-  5,000 times their measured time: every sample is priced at the group's whole
-  instruction count while the walk's bounding-sphere skips and visible-instance
-  masks run a small part of it. Noise instructions are not among the worst
-  five, so unequal instruction costs are not the leading cause.
-- **The cause is generic, not the bake's.** The probe estimates (235×) and the
-  upload estimates (154×) have no instruction count and show the same kind of
-  error.
-
-- **Home:** the one multivariate cost estimator. `RobustDecayedRegression` in
-  `Puck.Maths` is a decayed, Huber-weighted, nonnegative least-squares fit with
-  a prior; `SdfGpuWorkRate` fits the bake on it with three features: one a
-  dispatch, the lattices' taps, and their taps times the instructions each
-  lattice's instance mask leaves (`SdfMeshBakeGroup.FieldInstructions`, now the
-  mask's selection rather than the group's whole count). The fitted cost a tap
-  becomes the price's setup (`BakePrice.Setup`), and the samples persist in the
-  mesh store as a warm prior for the next run, keyed by the bake kernel.
-  Replayed offline over the Steam Machine's run above (whose log has no masked
-  count, so the whole count stands in for it), the miss factor (the larger of
-  measured over estimate and its inverse) falls from p50 1.86, p90 9.3, p99 52
-  and max 5,234 to 1.44, 4.6, 40 and 476, and the fixed cost it learns, about
-  0.076 ms a dispatch, is the measured floor of the jobs priced at about zero
-  (0.062 to 0.067 ms). The bake report ranks the worst jobs by that factor,
-  marks each over or under, and counts jobs estimated under a microsecond apart
-  with their measured floor. Per-opcode weights come after, only if the
-  remaining error needs them; probes, uploads and host admission move onto the
-  fit next.
+**Verdict: agree, one estimator.** The bake's price is a fit of a fixed part a
+dispatch, the lattices' taps and the instructions each lattice's instance mask
+leaves (`RobustDecayedRegression` through `SdfGpuWorkRate`,
+`BakePrice.Setup`), kept in the mesh store as a warm prior; the handbook
+describes it. The per-job error the fit answered ran both ways and was not the
+bake's alone: the probe estimates (235×) and the upload estimates (154×) had
+no instruction count and showed the same kind of error. What remains:
+per-opcode weights only if the remaining error needs them, and the upload
+estimates and host admission onto the same fit (the probe kinds already follow
+the mean with a fixed part a job).
 
 **The memory door and the GPU budget: looks alike.** One admits a lattice into
 host memory, and the other admits a job into the frame's GPU time. The owner's
@@ -561,7 +510,7 @@ lighting and the clock. The benchmark stamps the same answer.
 **The iteration clock and measurement share `SdfResidencyReadiness.Lighting`.**
 The clock reads `Lit`. Measurement reads `Settled`, which at rest also waits
 for history fill. The verdict reads the relight deadline live
-([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)).
+([the decision](../decisions/rendering.md#the-probe-volumes-work-list-publication-door-and-readiness)).
 Preparation and the frame's `LightingPending` ask whether work is in flight.
 
 **The bake wait and the lighting: looks alike, with a tracked gap.**
@@ -666,22 +615,22 @@ this map.
   doors. From this map it takes the edit's padded box as one function both
   sides call, built with that function's second reader, and ground as a height
   function remains its own open question.
-- **The cold-bake leap** takes action 1 of the summary first, as its admission
-  and estimates step, with field projections and lazy GPU packing already in
-  place before the per-axis splits and the sparse slot index
+- **The cold-bake leap** takes action 3 of the summary as its admission and
+  estimates step, with field projections, lazy GPU packing and the fitted bake
+  price already in place before the per-axis splits and the sparse slot index
   ([field programs](field-programs.md)).
 - **The GPU frame leap** is outside this map. Nothing here blocks it.
-- **The sharing reshape** comes after action 2. Sharing compiled programs by
+- **The sharing reshape** comes after action 1. Sharing compiled programs by
   digest builds on lazy GPU packing: a reader that never uploads holds no
   packed copy. A lighting volume shared by content key must follow every
   residency's viewers, which only the demand holds.
-- **Action 3** goes into the design section the open item on detail that
-  conserves what it replaces asks for, before that item lands with
-  visibility's V2a. Once thinning is gated by projected pixels, where the
-  copies end depends on the view, so the stream reach has to be derived from
-  the band rather than written beside it. The scatter half of action 2 touches
-  the same file and can land with it.
-- **Action 4** needs nothing first. It moves every scatter copy and changes its
+- **Thinning by projected pixels** belongs to the open item on detail that
+  conserves what it replaces (a row of [the wave](wave.md#items)). Once thinning
+  is gated by projected pixels, where the copies end depends on the view, so
+  the stream reach stays derived from the band
+  (`WorldPlacementScatter.StreamReach`) rather than written beside it.
+  Action 1 touches the same file and can land with it.
+- **Action 2** needs nothing first. It moves every scatter copy and changes its
   variant, scale, tilt and yaw, and it changes the noise that baked fields and
   field lattices read. The replay hashes of the worlds that read these are
   recorded again. State kept by a copy's id, such as a harvest, then marks
@@ -716,8 +665,8 @@ this map.
 
 Each item is a request to the lead.
 
-- **The fitted bake price on a cold bake.** Run 1's replay above lacks the
-  masked count; a cold bake with it judges the fit by the bench's estimate
+- **The fitted bake price on a cold bake.** The offline replay that justified
+  the fit lacked the masked count; a cold bake with it judges the fit by the bench's estimate
   percentiles, admission wait and refusals
   ([the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
 - **Peak cold-bake memory after lazy packing and field projections.** Run a

@@ -129,10 +129,10 @@ public sealed class WorldScreenCarryLawTests {
         pool.Tick(deltaSeconds: (1f / 60f));
 
         var moved = new SdfMovedTransforms();
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         moved.Begin(everything: false, tableRows: transforms.Length);
-        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
 
         return (pool, client);
     }
@@ -174,8 +174,7 @@ public sealed class WorldScreenCarryLawTests {
         pool.Emit(
             builder: builder,
             colors: new WorldBakedColors(mirror: client.StateMirror),
-            screens: heldWorld.Screens,
-            slotBase: 0
+            screens: heldWorld.Screens
         );
         Assert.Single(collection: builder.Build().Appearance.ScreenSurfaces);
 
@@ -290,6 +289,7 @@ public sealed class WorldScreenCarryLawTests {
                 seatRouter: routes
             );
             Client.DeliverDefinition(definition: definition, version: new WorldDocumentVersion(Activation: m_activation, Sequence: m_sequence), stream: default);
+            ClientFixtures.PrepareForms(definition: Client.Definition);
             m_emitter = new WorldSceneEmitter(
                 animator: Pool,
                 client: Client,
@@ -314,10 +314,13 @@ public sealed class WorldScreenCarryLawTests {
         public WorldCreationInstances Pool { get; } = new();
 
         // Delivers the held cell's new value the way a mutation's definition delivery reaches the client.
-        public void Hold(long raw) => Client.DeliverDefinition(
-            definition: World(carry: m_carry, held: raw),
-            version: new WorldDocumentVersion(Activation: m_activation, Sequence: ++m_sequence), stream: default
-        );
+        public void Hold(long raw) {
+            Client.DeliverDefinition(
+                definition: World(carry: m_carry, held: raw),
+                version: new WorldDocumentVersion(Activation: m_activation, Sequence: ++m_sequence), stream: default
+            );
+            ClientFixtures.PrepareForms(definition: Client.Definition);
+        }
         // Runs frames until the pose the stamp latched and the revision watching it have settled, and returns the last.
         public SdfFrame Run() {
             SdfFrame? frame = null;

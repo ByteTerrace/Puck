@@ -101,23 +101,16 @@ with — optionally adding rows a sibling district would have supplied
 | World | Document | Composition | Ticks | Moves state |
 |---|---|---|---|---|
 | arena | `games/arena.puck` | fixture `minimal-arena-host.puck` | 224 | yes |
-| backgammon | `games/backgammon.puck` | document | 630 | yes |
 | billiards | `games/billiards.puck` | fixture `minimal-billiards-host.puck` | 510 | yes |
 | bowling | `games/bowling.puck` | spliced | 600 | no |
-| dominoes | `games/dominoes.puck` | spliced | 600 | no |
 | freecell | `games/freecell.puck` | spliced | 610 | yes |
 | hexlines | `games/hexlines.puck` | fixture `minimal-hexlines-host.puck` | 600 | yes |
-| hiddenranks | `games/hiddenranks.puck` | fixture `minimal-hiddenranks-host.puck` | 190 | yes |
 | klondike | `games/klondike.puck` | spliced | 680 | yes |
 | lineup | `worlds/parlor/lineup.puck` | source | 135 | yes |
-| mancala | `games/mancala.puck` | spliced | 590 | yes |
 | moth-courtyard | `moth-courtyard.puck` | document | 600 | yes |
 | paddleball | `games/paddleball.puck` | fixture `minimal-paddleball-host.puck` | 2941 | yes |
 | pipeline | `pipeline.puck` | document | 600 | no |
-| poker | `games/poker.puck` | spliced | 610 | yes |
-| snake | `games/snake.puck` | fixture `minimal-snake-host.puck` | 635 | yes |
 | solitaire | `games/solitaire.puck` | spliced | 600 | no |
-| spider | `games/spider.puck` | spliced | 810 | yes |
 | tetromino | `games/tetromino.puck` | document | 130 | yes |
 | tictactoe | `games/tictactoe.puck` | fixture `twin-tictactoe-host.puck` | 600 | yes |
 | wordspy | `games/wordspy.puck` | fixture `minimal-wordspy-host.puck` | 162 | yes |
@@ -126,8 +119,8 @@ with — optionally adding rows a sibling district would have supplied
 state hash must move it, and one declared not to must leave it exactly as it
 booted. A sequence that exercised nothing therefore cannot pass silently.
 
-The four worlds that move nothing do so for stated reasons. `bowling`,
-`dominoes` and `pipeline` declare no state rows at all. `solitaire` declares one
+The three worlds that move nothing do so for stated reasons. `bowling` and
+`pipeline` declare no state rows at all. `solitaire` declares one
 `table` cell and no rules.
 
 `billiards` and `hexlines` each need a host that completes them. `billiards`
@@ -141,12 +134,7 @@ second hold leaves `cue` charged where the sequence ends. `hexlines` declares no
 rules at all; its per-stone rows are derived by whatever host anchors the board,
 so the minimal host authors the one derive rule (`hexStoneCell[$each]` from
 `$board:cellOf`) the module exports `hexStoneCell` for, and the sequence poses two
-stones onto computed hex-cell centres. `hiddenranks` needs a host for the same
-reason billiards does and for one more: its ready handshake reads
-`$channel:1:attack` and `$channel:2:attack`, so the host declares the `attack`
-channel, a seat kit, and `localSeats: 2` — a seat a `$channel:<seat>:` operand
-names must exist at compile time and be human-occupied at read time, so the
-sequence joins both seats and presses both before any move is admitted.
+stones onto computed hex-cell centres.
 
 `wordspy` needs a host only for its seats: its key card, the four masks
 derived from it and every row the spymaster computes from them declare
@@ -166,16 +154,6 @@ Its sequence joins both seats, enters the second into the live match through the
 `arenaEnter` submission, plays a 2–1 match with two same-tick exchanges, two
 deaths a side's respawn deadline covers, two shots the rules refuse outright,
 and one medkit carried into the plaza by a `pose` step and taken.
-
-`snake` needs a host for its input rather than its geometry: its four turn rules
-read seat 1's `strafe`/`forward` channels, so its minimal host supplies the seat
-kit, the `walk` program and those two bipolar channels. Its sequence joins the
-seat, presses a reversal the game refuses, then plays two full runs — four meals,
-two deaths on the snake's own body, and the respawn deadline between them — with
-one turn driven through the console submission door instead of a press. It stops
-before the second deadline passes and off the beat, so the export pins
-`snakeRespawn`'s armed deadline tick beside two `snakeTempo` cells resolving to 5
-and 10 from a stored phase of zero, which is what the two `cycle` powers compute.
 
 `paddleball` needs a host for its input and its population: its serve rule reads seat
 1's `attack` channel, and its five bodies — the ball, two paddles and two serve

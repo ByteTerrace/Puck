@@ -2,7 +2,7 @@
 // while `run` is held, jumps once from the ground and falls, drawn as a grey capsule with a darker visor so its facing
 // reads, seated through the standard player module (player/player.puck), which reads it as one form with no suits. It
 // imports the standard and refines it, so a world imports it in the standard's place and declares its bodies and spawn
-// points (../minimal/minimal.puck); an author's own avatar replaces it with a contract of its own (the debug world's
+// points (../debug/labs/minimal.puck); an author's own avatar replaces it with a contract of its own (the debug world's
 // Moth is ../gallery/avatars/moth/):
 //
 //   import "../standard/walker"

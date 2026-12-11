@@ -191,7 +191,7 @@ public sealed class WorldBodyEffectScopeLawTests {
             Name: "dash",
             Shape: ChannelShape.Binary
         );
-        var action = new ActionSpec(OnPress: new ActionTrigger(Effects: [effect]));
+        var action = new ActionSpec(OnPress: [new ActionTrigger(Effects: [effect])]);
 
         return document with {
             ChannelsRaw = [.. document.Channels, channel],

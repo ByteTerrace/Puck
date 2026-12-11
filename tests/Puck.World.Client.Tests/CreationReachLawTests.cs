@@ -72,7 +72,7 @@ public sealed class CreationReachLawTests {
                 dynamics: [],
                 placements: []
             );
-            m_transforms = new DynamicTransform[m_pool.DynamicSlotCount];
+            m_transforms = new DynamicTransform[m_pool.Seats.End];
         }
 
         public WorldCreationInstances Pool => m_pool;
@@ -94,7 +94,7 @@ public sealed class CreationReachLawTests {
             var moved = new SdfMovedTransforms();
 
             moved.Begin(everything: false, tableRows: m_transforms.Length);
-            m_pool.PackTransforms(moved: moved, client: m_client, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: m_transforms);
+            m_pool.PackTransforms(moved: moved, client: m_client, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: m_transforms);
             Assert.True(condition: m_pool.TryBodyRig(bodyIndex: 0, state: out var rig));
 
             return rig!.Effectors[0];

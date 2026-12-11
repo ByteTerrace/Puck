@@ -28,6 +28,8 @@ import "../kits"
 import "../motion"
 import "../camera"
 import "../companion"
+import "../companion-roster"
+import "../menu"
 import "actions"
 
 // The chase camera's offsets on a body `height` metres tall, in its own frame: the look's pivot, the targets it
@@ -46,7 +48,11 @@ function bodyCamera(height) = {
 function wornScreenMount(mount, screens, side = "wornScreenSide") = { mount: mount, screens: screens, side: side }
 
 // One form, as the contract above describes it. `value` is the worn-suit register's value for a suit, 0 for the
-// body; `snap` the ground the kit follows down, metres; `camera` the camera's offsets (bodyCamera's shape).
+// body; `snap` the ground the kit follows down, metres; `camera` the camera's offsets (bodyCamera's shape). `gravity`
+// and `sink` are the arc it falls under and the speed it sinks no faster than (../kits.puck's `standardGravity` and
+// `standardSink`), which every row of its kit that falls shares. `motion` refines the walk it is built on
+// (../kits.puck's `walkerMotion`) member by member: a form that turns on the spot writes `{ facing { ... } }`, one that
+// stops dead `{ shaping [...] }`.
 function playerForm(
   name,
   kit,
@@ -59,7 +65,10 @@ function playerForm(
   snap = 0.3,
   actions = [],
   camera = null,
-  wornScreen = null
+  wornScreen = null,
+  gravity = standardGravity,
+  sink = standardSink,
+  motion = {}
 ) = {
   name: name
   kit: kit
@@ -73,6 +82,9 @@ function playerForm(
   actions: actions
   camera: ((camera == null) ? bodyCamera(height) : camera)
   wornScreen: wornScreen
+  gravity: gravity
+  sink: sink
+  motion: (walkerMotion with motion)
 }
 
 // One avatar, as the contract above describes it. `worn` is the value of the suit a body is born wearing (0, its own
@@ -122,15 +134,17 @@ function formSpeed(form) = first(
   { value: form.speed }
 )
 function restoring(hold, restore) = ((restore == null) ? hold : (hold with { restore: restore }))
-// The walk's facing, with the turn-around a form's actions grant.
+// The form's facing, with the turn-around its actions grant.
 function formFacing(form) = first(
   form.actions,
   a => not isAbsent(a.turnAround),
-  a => walkerMotion.facing with { turnAround: a.turnAround },
-  walkerMotion.facing
+  a => form.motion.facing with { turnAround: a.turnAround },
+  form.motion.facing
 )
+// A row of the form's kit that falls, under the form's own arc and sink speed.
+function formFall(form, hold) = restoring(hold with { gravity: form.gravity, envelope: form.sink }, formRestore(form))
 
-// The kit a form wears: its capsule standing `height` tall from the ground on spheres of `radius`, the standard walk
+// The kit a form wears: its capsule standing `height` tall from the ground on spheres of `radius`, the form's walk
 // with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them),
 // every action's shaping ahead of the walk's own, and every action's programs. `bodyContact` is how its bodies meet
 // other bodies (`Solid` pushes two solid bodies apart, `Overlap` lets them stand inside one another). A form that
@@ -144,12 +158,9 @@ template playerKit(form, bodyContact = "Solid") {
       collider: capsule(endpoint: [0, (form.height - (2 * form.radius)), 0], radius: form.radius)
       carry: (isAbsent(form.carry) ? null : form.carry)
       mass: 0
-      motion: walkerMotion with {
-        holds: concat(
-          flatMap(form.actions, a => a.holds),
-          [restoring(groundHold, formRestore(form)), restoring(fallHold, formRestore(form))]
-        )
-        shaping: concat(flatMap(form.actions, a => a.shaping), walkerMotion.shaping)
+      motion: form.motion with {
+        holds: concat(flatMap(form.actions, a => a.holds), [formFall(form, groundHold), formFall(form, fallHold)])
+        shaping: concat(flatMap(form.actions, a => a.shaping), form.motion.shaping)
         facing: formFacing(form)
         speed: formSpeed(form)
         stepHeight: form.stepHeight
@@ -194,8 +205,27 @@ let playerSplits = [
 // menu is open (../worn-screen.puck's `wornScreenFocus`). `bodyContact` is every form's kit's (`playerKit`): players
 // push one another apart by default, and `"Overlap"` lets them pass through one another. The `suit` register holds the
 // worn form's value, and the `suit` channel's press steps it to the next the avatar owns, its own body counting as one.
-template player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid") {
+// `chase: false` leaves the seat's camera to the world, which then authors `views.seatRig` itself (a side-on seat's
+// ../side-on.puck `sideOnCamera`); the kits, looks, suits and layouts are the same either way. `companions` are the
+// kinds the player's roster offers (../companion-roster.puck; the standard's are ../companions/kinds.puck's
+// `companionKinds`) and `granted` the kinds every character starts with: given them, the player has the menu on its
+// worn screen and the roster, whatever avatar it wears; null, the default, gives it neither.
+template player(
+  avatar,
+  rig = "player-camera",
+  wall = wallFraming(),
+  focus = null,
+  bodyContact = "Solid",
+  chase = true,
+  companions = null,
+  granted = []
+) {
   walkMotion()
+
+  if companions != null {
+    menuPlay(kinds: companions)
+    companionRoster(kinds: companions, granted: granted)
+  }
 
   let worn = wornForm(avatar)
   let unworn = filter(avatar.forms, f => (f.value != avatar.worn))
@@ -308,15 +338,17 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
     }
   }
 
-  chaseCamera(
-    rig: rig,
-    pivotOffset: worn.camera.pivot,
-    fadeCloseTarget: worn.camera.fadeClose,
-    cutawayCloseTarget: worn.camera.cutawayClose,
-    eyePoint: worn.camera.eye,
-    wall: wall,
-    focus: focus
-  )
+  if chase {
+    chaseCamera(
+      rig: rig,
+      pivotOffset: worn.camera.pivot,
+      fadeCloseTarget: worn.camera.fadeClose,
+      cutawayCloseTarget: worn.camera.cutawayClose,
+      eyePoint: worn.camera.eye,
+      wall: wall,
+      focus: focus
+    )
+  }
 
   // The seat's own camera comes first, so it is what a boot shows; a world's named inspection layouts follow it. With
   // two to four local seats joined the composer takes the layout of that seat count, one pane a seat in seat order

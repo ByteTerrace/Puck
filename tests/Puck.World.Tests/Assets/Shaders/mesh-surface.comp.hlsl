@@ -19,16 +19,19 @@
 [[vk::binding(6, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t6, space3);
 [[vk::binding(7, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t7, space3);
 [[vk::binding(8, 3)]] StructuredBuffer<uint4> sdfWords : register(t8, space3);
-// The pass values the mesh module reads: every case's draw lies below the hit door's bound, a rejection counts nowhere,
-// the view has no pose overlay (a zero slot count), so every slot reads its own row, no draw reads the world lanes, and
-// the zero thinning viewer thins nothing.
+// The look entries the records name (SdfMeshRegion.WriteEntries): draw i's own at entry i.
+[[vk::binding(9, 3)]] StructuredBuffer<uint> sdfMeshEntries : register(t9, space3);
+// The pass values the mesh module reads: every case's draw lies below the hit door's bound and its look entry below the
+// staged entries' bound, a rejection counts nowhere, the view has no pose overlay (a zero slot count), so every slot reads
+// its own row, no draw reads the world lanes, and the zero thinning viewer thins nothing.
 struct MeshProbePass {
     uint meshDraws;
+    uint meshEntries;
     uint4 poseOverlay;
     float4 worldLanes;
     float4 thinViewer;
 };
-static const MeshProbePass passGroup = { 0xFFFFFFFFu, uint4(0u, 0u, 0u, 0u), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) };
+static const MeshProbePass passGroup = { 0xFFFFFFFFu, 0xFFFFFFFFu, uint4(0u, 0u, 0u, 0u), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) };
 void puckCountRejectedHit() {
 }
 

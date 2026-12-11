@@ -1,6 +1,6 @@
 // Hearts on a game station of its own (game-stations.puck's gameStationRoom, the standard's Hearts station over its game,
 // ../standard/games/cards/hearts-station.puck): `puck test worlds/debug/hearts-station-tests.puck --reproduce`. The
-// station shows Hearts (catalog row 7) from boot and deals by itself, the computer playing every seat whose chair stands
+// station shows Hearts (row 0, the only game the room composes) from boot and deals by itself, the computer playing every seat whose chair stands
 // empty; seat 1 boots at the near chair (SOUTH's), sits down with the context button and plays with the pointer straight
 // down onto the glass at y = 3. SOUTH's rack lies along z = -0.64 from x = 0.446 (its first place) toward -x, 0.0175 a
 // place; a hand of thirteen lies four places apart from place 1, so card p lies at x = 0.446 - 0.0175 (1 + 4 p), the
@@ -13,13 +13,17 @@ documentId: "hearts-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], activation: [Eager, Eager, OnDemand, OnDemand])
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["hearts"])
+)
 
 // Shown, the station deals thirteen cards a seat, the computers at every empty chair pass and play, and every rack stands
 // its hand, a back at each place to every reader but the hand's holder.
 test "the station deals and every rack stands its hand" {
   given {
-    gameStationGame[0] = 7
+    gameStationGame[0] = 0
   }
   when {
     ticks 60
@@ -43,7 +47,7 @@ test "the station deals and every rack stands its hand" {
 // stays on the fourth place, now the next card, which stands raised.
 test "a seated player picks a card to pass" {
   given {
-    gameStationGame[0] = 7
+    gameStationGame[0] = 0
   }
   when {
     seat1: body.press interact
@@ -76,7 +80,7 @@ test "a seated player picks a card to pass" {
 // into the hand; the cursor, its place gone, returns to the hand.
 test "a pick on a picked card takes it back" {
   given {
-    gameStationGame[0] = 7
+    gameStationGame[0] = 0
   }
   when {
     seat1: body.press interact
@@ -98,7 +102,7 @@ test "a pick on a picked card takes it back" {
 
 test "the picked card comes back with a pick" {
   given {
-    gameStationGame[0] = 7
+    gameStationGame[0] = 0
   }
   when {
     seat1: body.press interact
@@ -127,7 +131,7 @@ test "the picked card comes back with a pick" {
 // card taken and lying face down in its taker's stack, and the status line says the hand is over.
 test "four computers play a hand through" {
   given {
-    gameStationGame[0] = 7
+    gameStationGame[0] = 0
     heartsPace[0] = 1
   }
   when {
@@ -146,7 +150,7 @@ test "four computers play a hand through" {
 // kept.
 test "going back to the games puts the cards away" {
   given {
-    gameStationGame[0] = 7
+    gameStationGame[0] = 0
   }
   when {
     seat1: body.press interact

@@ -104,10 +104,11 @@ inputs and input answers are filtered for the recipient:
             var answers = WorldOwnedRecords.ForOwner(snapshot.InputAnswers, m_observation.Session, ref m_answerDisclosure);
 ```
 
-`src/Puck.World.Server/WorldSessionSink.cs:570-571`
+`src/Puck.World.Server/WorldSessionSink.cs:576-578`
 
 ```csharp
-                FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica),
+                DocumentCells = m_rows.Advance(m_view, m_cursor, cells, replica),
+                Fields = m_rows.AdvanceFields(m_view, redacted.Fields),
                 SolidScales = m_scales.Filter(m_view, redacted.SolidScales),
 ```
 
@@ -366,7 +367,7 @@ Three losses are deliberately not cuts, and each has one reason.
 
 The first two rules treat a hidden cell and a removed cell alike on purpose. In
 a part that can withhold, the recipient must not be able to tell the two apart
-([the disclosure guarantee](../disclosure.md#what-is-guaranteed-and-to-whom)),
+([the disclosure guarantee](../../decisions/state-and-language.md#what-is-guaranteed-and-to-whom)),
 so both cut. Under the body rule neither cuts. No rule lets a cut happen in one
 case and not the other.
 

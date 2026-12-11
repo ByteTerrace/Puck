@@ -1,0 +1,589 @@
+// Backgammon played as cells alone from the standard's library (../standard/games/backgammon/rules.puck):
+// `puck test worlds/debug/backgammon-tests.puck --reproduce`. Two tables; a side's actions posted by `seat1` through the
+// mailbox (action 1 roll, 2 step, 3 double, 4 take, 5 drop). Points are numbered 0 to 23 along White's way home, White's
+// checkers positive and Black's negative: White starts with 2 on point 23, 5 on 12, 3 on 7 and 5 on 5, Black with 2 on
+// 0, 5 on 11, 3 on 16 and 5 on 18. White's checker on point i is i + 1 from home, so a step by die x takes it to point
+// i - x; Black's goes from i to i + x. A test that sets a position marks the table's first game as already begun
+// (`backgammonAnswered` 1) and its dice as rolled.
+
+schema: "puck.world.definition.v1"
+documentId: "backgammon-tests"
+
+import "../standard/games/backgammon/rules"
+
+state {
+  world {
+    backgammonState(count: 2, pace: 0, stepPace: 0)
+  }
+}
+backgammonGame(count: 2)
+backgammonComputer()
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonMark" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonAction" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonFrom" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonDie" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonRequest" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonAsk" }
+]
+
+// The first game opens at once: the checkers at the start and a roll of two different dice, the higher's side to move.
+test "a table opens its first game with the opening roll" {
+  when {
+    ticks 6
+  }
+  expect {
+    backgammonGames[0] == 1
+    backgammonRolled[0] == 1
+    backgammonTurn[0] >= 1
+    backgammonDie1[0] != backgammonDie2[0]
+    backgammonPointOf0[5] == 5
+    backgammonPointOf0[23] == 2
+    backgammonPointOf0[18] == -5
+    backgammonGames[1] == 1
+  }
+}
+
+// White rolls 3-1 and makes its 5-point: 8/5 (point 7 to 4 by the 3) and 6/5 (point 5 to 4 by the 1). The turn passes to
+// Black once both dice are used, and the other table is untouched. Each step carries the top checker of its stack:
+// checker 9 (point 7's third) to point 4's first slot (spot 64), and checker 14 (point 5's fifth) to its second (65).
+test "two steps use the roll and the turn passes" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 3
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 7
+    seat1: world.state.cell.set backgammonDie 0 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonFrom 0 5
+    seat1: world.state.cell.set backgammonDie 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 4
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonPointOf0[4] == 2
+    backgammonPointOf0[7] == 2
+    backgammonPointOf0[5] == 4
+    backgammonTurn[0] == 2
+    backgammonRolled[0] == 0
+    backgammonPointOf1[7] == 3
+    backgammonSpotOf0[9] == 64
+    backgammonSpotOf0[14] == 65
+    backgammonSpotOf0[8] == 113
+  }
+}
+
+// From its 13-point (point 12) White's 1 would land on point 11, which Black holds with five.
+test "a step onto a point the other side holds is refused" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 3
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 12
+    seat1: world.state.cell.set backgammonDie 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonResult[0] == -1
+    backgammonRefusal[0] == 4
+    backgammonPointOf0[12] == 5
+  }
+}
+
+// A lone Black checker on point 4 is hit by White's 8/5 and goes to Black's bar.
+test "a checker landing on a lone checker sends it to the bar" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 3
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[4] = -1
+    backgammonPointOf0[0] = -1
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 7
+    seat1: world.state.cell.set backgammonDie 0 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonPointOf0[4] == 1
+    backgammonBar2[0] == 1
+    backgammonLastTo[0] == 4
+  }
+}
+
+// With a checker on its bar White may move nothing else; it enters by its 1 onto point 23 (its 6 would land on point 18,
+// Black's five), and then has its 6 to play.
+test "a checker on the bar enters before anything else" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 6
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonBar1[0] = 1
+    backgammonPointOf0[5] = 4
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 7
+    seat1: world.state.cell.set backgammonDie 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonFrom 0 24
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonBar1[0] == 0
+    backgammonPointOf0[23] == 3
+    backgammonLeft1[0] == 1
+    backgammonLeft2[0] == 0
+    backgammonTurn[0] == 1
+  }
+}
+
+test "a checker on the bar is refused any other step" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 6
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonBar1[0] = 1
+    backgammonPointOf0[5] = 4
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 7
+    seat1: world.state.cell.set backgammonDie 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonResult[0] == -1
+    backgammonRefusal[0] == 3
+  }
+}
+
+// White has a checker on point 12 and one on point 2, the rest borne off, and Black holds point 6 (point 11 cleared). With
+// 6-1, only the 1 first from point 12 (to 11, then the 6 to 5) plays both dice: the 1 from point 2 would leave the 6
+// unplayable.
+test "a step that would forfeit the other die is refused" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 6
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[12] = 1
+    backgammonPointOf0[2] = 1
+    backgammonPointOf0[6] = -2
+    backgammonPointOf0[11] = 0
+    backgammonOff1[0] = 13
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 2
+    seat1: world.state.cell.set backgammonDie 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonSBoth[0] == 1
+    backgammonResult[0] == -1
+    backgammonRefusal[0] == 6
+    backgammonPointOf0[2] == 1
+  }
+}
+
+test "the step that keeps both dice playable is taken" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 6
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[12] = 1
+    backgammonPointOf0[2] = 1
+    backgammonPointOf0[6] = -2
+    backgammonPointOf0[11] = 0
+    backgammonOff1[0] = 13
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 12
+    seat1: world.state.cell.set backgammonDie 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonPointOf0[11] == 1
+    backgammonLeft2[0] == 0
+  }
+}
+
+// White's last checker outside stands on point 12, and Black holds point 1: the 6 and the 5 each move it, but neither
+// then leaves the other playable, so White must play the higher, the 6.
+test "with only one die playable the higher must be played" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 5
+    backgammonDie2[0] = 6
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[12] = 1
+    backgammonPointOf0[1] = -2
+    backgammonPointOf0[0] = 0
+    backgammonOff1[0] = 14
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 12
+    seat1: world.state.cell.set backgammonDie 0 5
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonSBoth[0] == 0
+    backgammonResult[0] == -1
+    backgammonRefusal[0] == 7
+  }
+}
+
+test "the higher die played, the turn passes with the other unplayable" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 5
+    backgammonDie2[0] = 6
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[12] = 1
+    backgammonPointOf0[1] = -2
+    backgammonPointOf0[0] = 0
+    backgammonOff1[0] = 14
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 12
+    seat1: world.state.cell.set backgammonDie 0 6
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 4
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonPointOf0[6] == 1
+    backgammonTurn[0] == 2
+  }
+}
+
+// All of White's checkers are home, on points 2 and 0: the 6 bears off from point 2, its farthest; the 4 may not bear
+// off from point 0 while point 2 still holds a checker.
+test "bearing off takes the exact die or a higher one from the farthest point" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 6
+    backgammonDie2[0] = 4
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[12] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[2] = 2
+    backgammonPointOf0[0] = 3
+    backgammonOff1[0] = 10
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 0
+    seat1: world.state.cell.set backgammonDie 0 4
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonFrom 0 2
+    seat1: world.state.cell.set backgammonDie 0 6
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonOff1[0] == 11
+    backgammonPointOf0[2] == 1
+    backgammonLastTo[0] == 25
+  }
+}
+
+// White's last checker bears off while Black has borne off none: a gammon, twice the cube. With 2-1 and one checker on
+// point 0 only one die can be used, so it bears off by the higher.
+test "bearing off the last checker against none borne off wins a gammon" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 2
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[12] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[0] = 1
+    backgammonOff1[0] = 14
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 0
+    seat1: world.state.cell.set backgammonDie 0 2
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonWinner[0] == 1
+    backgammonPoints[0] == 2
+    backgammonScore1[0] == 2
+  }
+}
+
+// The same, with a Black checker still in White's home board and the cube at 2: a backgammon, three times the cube.
+test "a checker left in the winner's home board makes it a backgammon" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 2
+    backgammonDie2[0] = 1
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonCube[0] = 2
+    backgammonPointOf0[5] = 0
+    backgammonPointOf0[7] = 0
+    backgammonPointOf0[12] = 0
+    backgammonPointOf0[23] = 0
+    backgammonPointOf0[0] = 1
+    backgammonPointOf0[3] = -1
+    backgammonOff1[0] = 14
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonFrom 0 0
+    seat1: world.state.cell.set backgammonDie 0 2
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonWinner[0] == 1
+    backgammonPoints[0] == 6
+  }
+}
+
+// Doubles play four times: White's 2-2 moves four checkers 6/4, 6/4, 8/6, 8/6, and only then does the turn pass.
+test "doubles play four steps" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 2
+    backgammonDie2[0] = 2
+    backgammonLeft1[0] = 4
+    backgammonLeft2[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 2
+    seat1: world.state.cell.set backgammonDie 0 2
+    seat1: world.state.cell.set backgammonFrom 0 5
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonFrom 0 7
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 4
+  }
+  expect {
+    backgammonPointOf0[3] == 2
+    backgammonPointOf0[5] == 5
+    backgammonPointOf0[7] == 1
+    backgammonTurn[0] == 2
+  }
+}
+
+// White on the bar, with Black holding both points its 6-5 would enter on: the turn passes at once.
+test "a roll that cannot be played passes the turn" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 1
+    backgammonDie1[0] = 6
+    backgammonDie2[0] = 5
+    backgammonLeft1[0] = 1
+    backgammonLeft2[0] = 1
+    backgammonBar1[0] = 1
+    backgammonPointOf0[19] = -2
+  }
+  when {
+    ticks 3
+  }
+  expect {
+    backgammonTurn[0] == 2
+    backgammonRolled[0] == 0
+  }
+}
+
+// Before rolling White doubles; Black takes, owning the cube at 2, and White may not double again.
+test "a double taken doubles the cube and passes it to the taker" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonMark 0 2
+    seat1: world.state.cell.set backgammonAction 0 4
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonCube[0] == 2
+    backgammonOwner[0] == 2
+    backgammonOffer[0] == 0
+    backgammonResult[0] == -1
+    backgammonRefusal[0] == 8
+  }
+}
+
+test "a double dropped loses the stake as it stood" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 3
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+    seat1: world.state.cell.set backgammonMark 0 2
+    seat1: world.state.cell.set backgammonAction 0 5
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    backgammonWinner[0] == 1
+    backgammonPoints[0] == 1
+    backgammonScore1[0] == 1
+  }
+}
+
+// A roll asked for draws the table's dice.
+test "a roll draws the dice" {
+  given {
+    backgammonAnswered[0] = 1
+    backgammonTurn[0] = 1
+    backgammonRolled[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set backgammonMark 0 1
+    seat1: world.state.cell.set backgammonAction 0 1
+    seat1: world.state.cell.set backgammonRequest 0 1 add
+    ticks 5
+  }
+  expect {
+    backgammonResult[0] == 1
+    backgammonRolled[0] == 1
+    backgammonDie1[0] >= 1
+    backgammonDie2[0] >= 1
+    backgammonLeft1[0] >= 1
+  }
+}
+
+// The computer plays both sides of a game through to its end.
+test "the computer plays a game through" {
+  given {
+    backgammonComputers[0] = 3
+  }
+  when {
+    ticks 9000
+  }
+  expect {
+    backgammonWinner[0] >= 1
+    backgammonPoints[0] >= 1
+    backgammonSteps[0] >= 40
+  }
+}

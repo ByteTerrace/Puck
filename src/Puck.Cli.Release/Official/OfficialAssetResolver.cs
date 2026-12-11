@@ -1,14 +1,15 @@
 using Puck.Assets;
+using Puck.Assets.Documents;
 using Puck.Launcher.Release;
 using Puck.World;
 
 namespace Puck.Cli.Official;
 
-// Resolves every music/table/tune/patch row the composed root world declares into assets[]: reads the row's own
+// Resolves every music/table/tune/patch row and every text font a composed world declares into assets[]: reads the row's own
 // referenced document beside the root document in the source tree (WorldDocumentPaths, the rule every load follows),
 // then re-derives the row family's own canonical document hash (WorldAssetRowLoader, which owns the families) and
 // refuses by name on a mismatch against the row's declared hash — the same check WorldDefinitionValidator runs at a
-// live load. The four row families (AssetRowFamilies) are the whole manifest family vocabulary.
+// live load. The families (AssetRowFamilies) are the whole manifest family vocabulary.
 internal static class OfficialAssetResolver {
     private static bool TryResolveOne(string family, string name, string source, string declaredHash, string? documentDirectory, OfficialObjectWriter writer, out OfficialAssetEntry? entry, out string reason) {
         entry = null;
@@ -57,7 +58,9 @@ internal static class OfficialAssetResolver {
         var (objectPath, hash, size) = writer.Put(bytes: bytes);
 
         entry = new OfficialAssetEntry(
-            ContentType: "application/json",
+            ContentType: ((family == AssetRowFamilies.Font)
+                ? (source.EndsWith(value: ".otf", comparisonType: StringComparison.OrdinalIgnoreCase) ? "font/otf" : "font/ttf")
+                : "application/json"),
             Family: family,
             Hash: hash,
             Name: name,
@@ -75,8 +78,13 @@ internal static class OfficialAssetResolver {
         assets = [];
 
         var entries = new List<OfficialAssetEntry>();
+        // The text section's fonts travel by pin beside the asset rows, so a page draws the world's own lettering: each
+        // declared hash is a pin (sha256/<hex>), compared as its hex as the rows' canonical hashes are.
+        var fonts = (definition.Text?.Fonts ?? [])
+            .Where(predicate: static font => font is not null)
+            .Select(selector: static font => (Family: AssetRowFamilies.Font, font.Name, font.Source, Hash: (ContentPin.TryParse(pin: out var pin, text: font.Hash) ? pin.Hex : (font.Hash ?? string.Empty))));
 
-        foreach (var (family, name, source, declaredHash) in WorldAssetRowLoader.PinnedRows(definition: definition)) {
+        foreach (var (family, name, source, declaredHash) in WorldAssetRowLoader.PinnedRows(definition: definition).Concat(second: fonts)) {
             if (!TryResolveOne(
                 declaredHash: declaredHash,
                 documentDirectory: definition.DocumentDirectory,

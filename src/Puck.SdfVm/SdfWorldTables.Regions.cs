@@ -21,7 +21,7 @@ public sealed partial class SdfWorldTables {
     private const int MeshRegionIndex = 6;
     private const int ProgramRegionIndex = 0;
     // The per-frame regions RegionAt names.
-    private const int RegionCount = 16;
+    private const int RegionCount = 17;
     private const int ScreenMappingRegionIndex = 5;
     private const int ScreenSurfaceRegionIndex = 2;
     private const int VolumeRegionIndex = 3;
@@ -65,8 +65,8 @@ public sealed partial class SdfWorldTables {
     // staged: every raster and every shaded pixel reads a draw's record, so the records belong in device-local memory
     // rather than in the small host-visible device-local heap every residency's rings share. Every other region chooses
     // its own residency (GpuRegion's profile constructor), again whenever it grows, so no table selects or re-selects a
-    // policy itself.
-    private GpuRegion CreateRegion(int region, int byteCount) => ((region is MeshRegionIndex)
+    // policy itself. The entry region is staged as the draw region is: every draw's record reads its entry.
+    private GpuRegion CreateRegion(int region, int byteCount) => ((region is MeshRegionIndex or MeshEntryRegionIndex)
         ? new GpuRegion(
             bindings: m_gpu.Bindings,
             buffers: m_gpu.BufferFactory,
@@ -194,6 +194,7 @@ public sealed partial class SdfWorldTables {
         OccluderRegionIndex => m_occluderRegion,
         LightGridRegionIndex => m_lightGridRegion,
         PoseTableRegionIndex => m_poseTableRegion,
+        MeshEntryRegionIndex => m_entryRegion,
         _ => m_shadowHandoffRegion,
     };
     // The debug name of region index's objects, its reserved copy sets included: its table's role.
@@ -215,6 +216,7 @@ public sealed partial class SdfWorldTables {
         OccluderRegionIndex => "occluders",
         LightGridRegionIndex => "light-grid",
         PoseTableRegionIndex => "pose-table",
+        MeshEntryRegionIndex => "mesh-entries",
         _ => "shadow-handoffs",
     };
     /// <summary>Describes what the latest upload flushed of the tables' regions (<see cref="GpuRegion.LastFlushedBytes"/>):

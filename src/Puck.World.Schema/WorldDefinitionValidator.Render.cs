@@ -740,6 +740,10 @@ public static partial class WorldDefinitionValidator {
                             RequireDeclaredScreen(definition: definition, errors: errors, path: $"{layerPath}.texture.screen", screen: texture.Screen);
                         }
 
+                        if ((disc.Edge is { } edge) && !((edge > 0f) && (edge <= 1f))) {
+                            errors.Add(item: $"{layerPath}.edge {edge} lies outside (0, 1].");
+                        }
+
                         if ((disc.Follows is { } follows) && !(lighting?.Lights?.Any(predicate: light => ((light is WorldRenderLight.Directional) && string.Equals(a: light.LightName, b: follows, comparisonType: StringComparison.Ordinal))) ?? false)) {
                             errors.Add(item: $"{layerPath}.follows '{follows}' names no directional light of render.lighting.lights.");
                         }

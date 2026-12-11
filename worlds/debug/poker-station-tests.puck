@@ -1,0 +1,317 @@
+// No-limit Texas hold'em on a game station of its own (game-stations.puck's gameStationRoom, the standard's poker station
+// over its game, ../standard/games/cards/poker-station.puck): `puck test worlds/debug/poker-station-tests.puck
+// --reproduce`. The station shows poker (row 0, the only game the room composes) from the test's start and deals by itself from its own seeded
+// stream, the computer playing every seat whose chair stands empty; seat 1 boots at the near chair (SOUTH's), sits down with
+// the context button and plays with the pointer straight down onto the glass at y = 3. SOUTH's hole cards lie in a rack along
+// z = -0.64 and its six buttons along z = -0.5, FOLD at x = 0.35 then CHECK or CALL, a minimum raise, half the pot, the pot
+// and ALL-IN, 0.14 apart to x = -0.35. The first hand's button is SOUTH, so WEST posts the small blind, NORTH the big blind
+// and EAST acts first, then SOUTH. GAMES is at (0.67, -0.91).
+
+schema: "puck.world.definition.v1"
+documentId: "poker-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["poker"])
+)
+
+// Shown, the station deals two cards to each seat and posts the blinds, the computers at every empty chair betting, and every
+// rack stands its seat's cards, a back at each place to every reader but the holder.
+test "the station deals and every rack stands its seat's cards" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 100000
+  }
+  when {
+    ticks 60
+  }
+  expect {
+    pokerTable[0] == 1
+    pokerStage[0] == 3
+    pokerComputer1[0] == 1
+    pokerComputer4[0] == 1
+    count(pokerRack1Of0) == 2
+    count(pokerRack2Of0) == 2
+    count(pokerRack3Of0) == 2
+    count(pokerRack4Of0) == 2
+    count(pokerShownRack1Of0) == 0
+    pokerPot[0] == 30
+    holodeckShown["0"] == 1
+    gameStationStatus[0] == "EAST TO ACT  -  BEFORE THE FLOP  -  SOUTH ON THE BUTTON"
+  }
+}
+
+// Seated at the near chair before the deal, seat 1 holds SOUTH's cards, which only it reads.
+test "a seated player holds its seat's cards" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 100000
+  }
+  when {
+    seat1: body.press interact
+    ticks 60
+  }
+  expect {
+    pokerSeat1Of0.principal == "seat1"
+    pokerComputer1[0] == 0
+    pokerComputer2[0] == 1
+    count(pokerHeld1Of0) == 2
+    count(pokerRackFace1Of0) == 2
+    count(pokerRack1Of0) == 2
+    pokerTurn[0] == 4
+    pokerLitOf0.near == 1
+  }
+}
+
+// EAST calls the big blind (a computer does) and the turn comes to SOUTH, whose cursor comes to CALL and whose buttons light.
+test "the turn comes to the seated player with its cursor on call" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 160
+  }
+  expect {
+    pokerStage[0] == 3
+    pokerTurn[0] == 1
+    pokerPlacesOf0.nearMiddle == 2
+    pokerButtonCodeOf0.near != -1
+    pokerCall1[0] == 20
+    pokerMinTo1[0] == 40
+  }
+}
+
+// The pointer over CALL puts the cursor there, and the pick calls: SOUTH's twenty goes in.
+test "a pick on call puts in the chips" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 160
+    seat1: source.pointer.origin 0.21 3 -0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    pokerAct1Of0.result == 1
+    pokerBet1[0] == 20
+    pokerScore1[0] == 980
+  }
+}
+
+// The pointer over the half-pot button, and the pick, raises to the total shown on it.
+test "a pick on half pot raises" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 160
+    seat1: source.pointer.origin -0.07 3 -0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    pokerAct1Of0.result == 1
+    pokerCurrent[0] == pokerBet1[0]
+    pokerBet1[0] >= 40
+    pokerActed1[0] == 1
+  }
+}
+
+// The pick on FOLD folds the hand.
+test "a pick on fold folds" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 160
+    seat1: source.pointer.origin 0.35 3 -0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    pokerLive1[0] == 2
+    pokerAct1Of0.result == 1
+  }
+}
+
+// The keys step along the buttons, left toward FOLD and right toward ALL-IN.
+test "the keys step among the buttons on the seat's turn" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 160
+    seat1: body.press strafe 1 0.1 0
+    ticks 10
+  }
+  expect {
+    pokerPlacesOf0.nearMiddle == 3
+  }
+}
+
+// A seat that acts only on its turn: before it, the buttons are not the cursor's to step among.
+test "the buttons are not the cursor's before the turn" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 100000
+  }
+  when {
+    seat1: body.press interact
+    ticks 60
+    seat1: source.pointer.origin 0.21 3 -0.5
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    pokerTurn[0] == 4
+    pokerPlacesOf0.nearMiddle == 0
+    pokerBet1[0] == 0
+    pokerAct1Of0.taken == 0
+  }
+}
+
+// The community cards stand in a row in the middle of the glass, face up, as the street deals them.
+test "the community cards stand while the station shows poker" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 100000
+  }
+  when {
+    ticks 60
+  }
+  expect {
+    holodeckShown["0"] == 1
+    holodeckAt["station0-card0"] >= 0
+    count(pokerBoardOf0) == 0
+  }
+}
+
+// A showdown shows the cards of the seats still in the hand to every reader: seats 1 and 2 in, 3 folded, SOUTH's two cards
+// leave its rack for the shown rack, faces to everyone.
+test "a showdown shows the cards of the seats still in the hand" {
+  given {
+    gameStationGame[0] = 0
+    pokerStage[0] = 4
+    pokerSettle[0] = 3
+    pokerLive1[0] = 1
+    pokerLive2[0] = 1
+    pokerLive3[0] = 2
+    pokerLive4[0] = 0
+    pokerTotal1[0] = 50
+    pokerTotal2[0] = 50
+    pokerTotal3[0] = 10
+    pokerBoardOf0[1] = true
+    pokerBoardOf0[32] = true
+    pokerBoardOf0[47] = true
+    pokerBoardOf0[23] = true
+    pokerBoardOf0[38] = true
+    pokerHeld1Of0[13] = true
+    pokerHeld1Of0[39] = true
+    pokerHand1Of0[13] = true
+    pokerHand1Of0[39] = true
+    pokerHeld2Of0[12] = true
+    pokerHeld2Of0[50] = true
+    pokerHand2Of0[12] = true
+    pokerHand2Of0[50] = true
+    pokerHeld3Of0[30] = true
+    pokerHeld3Of0[29] = true
+    pokerHand3Of0[30] = true
+    pokerHand3Of0[29] = true
+  }
+  when {
+    ticks 30
+  }
+  expect {
+    pokerStage[0] == 4
+    pokerReveal1[0] == 1
+    pokerReveal3[0] == 0
+    count(pokerShownRack1Of0) == 2
+    count(pokerShownRackFace1Of0) == 2
+    count(pokerRack1Of0) == 0
+    count(pokerShownRack3Of0) == 0
+    count(pokerRack3Of0) == 2
+    gameStationStatus[0] == "SHOWDOWN"
+  }
+}
+
+// With no one seated and a pace of a tick, the computers play hands through at the station: chips are conserved, hands end
+// and the status line says who won.
+test "four computers play hands at the station" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 1
+    pokerAuto[0] = 1
+  }
+  when {
+    ticks 900
+  }
+  expect {
+    pokerHandNo[0] >= 3
+    (pokerScore1[0] + pokerScore2[0] + pokerScore3[0] + pokerScore4[0] + (pokerStage[0] >= 4 ? (pokerRem1[0] + pokerRem2[0] + pokerRem3[0] + pokerRem4[0]) : (pokerTotal1[0] + pokerTotal2[0] + pokerTotal3[0] + pokerTotal4[0]))) == 4000
+  }
+}
+
+// Back to choosing (GAMES at the near player's left), the racks deal nothing and the cards are released; the hands are kept.
+test "going back to the games puts the cards away" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 100000
+  }
+  when {
+    seat1: body.press interact
+    ticks 60
+    seat1: source.pointer.origin 0.67 3 -0.91
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 20
+  }
+  expect {
+    pokerTable[0] == 0
+    count(pokerRack1Of0) == 0
+    count(pokerRack2Of0) == 0
+    holodeckShown["0"] == 0
+    count(pokerHeld1Of0) == 2
+  }
+}
+
+// NEW GAME (at the near player's right) puts every seat back on its stack, abandoning the hand in play.
+test "new game starts a new match" {
+  given {
+    gameStationGame[0] = 0
+    pokerPace[0] = 100000
+  }
+  when {
+    seat1: body.press interact
+    ticks 60
+    seat1: source.pointer.origin -0.67 3 -0.91
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 120
+  }
+  expect {
+    pokerMatchAnswered[0] == 1
+    pokerStage[0] == 3
+    pokerHandNo[0] == 1
+    pokerScore1[0] == 1000
+  }
+}

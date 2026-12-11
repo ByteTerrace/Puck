@@ -109,8 +109,12 @@ public sealed class SdfFrameDressingAllocationLawTests {
         };
     }
     private sealed class SphereEmitter : ISdfSceneEmitter {
+        public SphereEmitter() => m_seat = Seats.Take(count: 1, tag: "sphere");
+
+        private readonly int m_seat;
+
+        public SdfSlotSeats Seats { get; } = new();
         public int RevisionComponentCount => 1;
-        public int DynamicSlotCount => 1;
 
         public void WriteRevision(Span<int> destination) => destination[0] = 0;
         public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
@@ -122,7 +126,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
         }
         public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
             if (!moved.Everything) { return; }
-            slots[context.SlotBase] = new DynamicTransform(Orientation: Quaternion.Identity, Position: Vector3.Zero);
+            slots[m_seat] = new DynamicTransform(Orientation: Quaternion.Identity, Position: Vector3.Zero);
         }
     }
     private sealed class Rig : IDisposable {

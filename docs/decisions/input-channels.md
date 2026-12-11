@@ -994,6 +994,16 @@ Genre examples and their remaining observations live in the
 are authored in the standard package; game policy and sensitivity remain
 authored data, and no genre requires its own engine opcode.
 
+## The GameInput redistributable ships
+
+**The owner's ruling:** ship the redistributable. On Windows the launcher
+installs it, so every Xbox-pad feature works on a clean install: the Share
+button, the Elite paddles and more than four pads, which neither XInput nor
+the inbox GameInput v0 runtime reaches ([the controller
+reference](../reference/input.md)). Puck neither requires the player to install
+it nor stays on the inbox runtime. The launcher's install step is open work in
+[the input packet](../plans/open-items.md#input-channels).
+
 ## Existing foundations
 
 The implementation extends these owners rather than introducing parallel paths:

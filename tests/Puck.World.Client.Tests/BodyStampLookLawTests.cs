@@ -73,6 +73,7 @@ public sealed class BodyStampLookLawTests {
         var session = new WorldSessionMirror(placeholder: definition);
 
         session.DeliverDefinition(definition: definition, version: default, stream: default);
+        ClientFixtures.PrepareForms(definition: session.Definition);
         session.DeliverSnapshot(snapshot: Snapshot(look: 0, revision: 1, tick: 1UL), stream: default);
 
         var emitter = new WorldSessionSceneEmitter(domains: new WorldValueDomainGuard(),

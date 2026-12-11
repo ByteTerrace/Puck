@@ -11,8 +11,8 @@ namespace Puck.DirectX;
 /// <summary>
 /// The heaps one device places its buffers and images in, in place of a committed resource each: a
 /// <see cref="GpuMemoryPool{TKey, TBlock}"/> of heaps of <see cref="HeapBytes"/> per heap type, resource category (buffers,
-/// render-target or depth textures, other textures, kept apart as resource heap tier 1 asks; a render target or depth
-/// stencil stays committed, see <see cref="DirectXTextures.Create"/>) and role, each resource placed at an offset aligned
+/// render-target or depth textures, other textures, kept apart as resource heap tier 1 asks; a texture on a shared or
+/// flagged heap stays committed, see <see cref="DirectXTextures.Create"/>) and role, each resource placed at an offset aligned
 /// as the device reports for it. The pool's policy decides which heap a resource takes and when a heap goes. The device's
 /// memory counts (<see cref="GpuDeviceMemoryWork"/>) count heaps, the memory the device actually holds, and name each
 /// placed resource's range to its family (<see cref="GpuDeviceMemoryWork.CountPlaced"/>); a placed
@@ -139,8 +139,8 @@ public sealed unsafe class DirectXHeapArena {
             return ((nint)resource);
         }));
     }
-    /// <summary>Sets a committed resource the device creates beside the arena's placed ones (a render target or depth
-    /// stencil) to the residency priority its family was marked with, which the arena sets its heaps to alike; a family
+    /// <summary>Sets a committed resource the device creates beside the arena's placed ones (a texture on a shared or
+    /// flagged heap) to the residency priority its family was marked with, which the arena sets its heaps to alike; a family
     /// with none, and a device without residency priorities, leave it at the default.</summary>
     /// <param name="resource">The committed resource.</param>
     /// <param name="family">The family its memory is attributed to (<see cref="GpuObjectName.MemoryFamily"/>).</param>

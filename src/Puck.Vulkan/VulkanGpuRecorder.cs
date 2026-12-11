@@ -31,11 +31,24 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, string> m_bound = [];
     // Whether a dispatch, copy or clear records a step: the device keeps queue breadcrumbs or labels its scopes.
     private bool RecordsSteps => (labels || (Breadcrumbs is not null));
-    // The open runs of barriers (BeginBarriers), by command buffer; a command buffer records on one thread at a time.
-    private readonly Dictionary<nint, BarrierBatch> m_batches = [];
-    // Closed runs, emptied and kept for the next BeginBarriers, so recording a frame allocates no run.
-    private readonly Stack<BarrierBatch> m_freeBatches = [];
-    private readonly Lock m_batchGate = new();
+    // This thread's open runs of barriers (BeginBarriers), by command buffer, and its closed runs, emptied and kept for
+    // the next BeginBarriers so recording a frame allocates no run. A run opens and closes on one thread, inside one call
+    // of whatever records it, and a command buffer records on one thread at a time, so each thread keeps its own runs and
+    // the threads recording a frame's lists side by side share nothing here.
+    [ThreadStatic]
+    private static BarrierRuns? ThreadRuns;
+
+    private sealed class BarrierRuns {
+        public readonly List<(nint CommandBuffer, BarrierBatch Batch)> Open = [];
+        public readonly Stack<BarrierBatch> Free = [];
+
+        public int IndexOf(nint commandBuffer) {
+            for (var index = 0; (index < Open.Count); index++) {
+                if (Open[index].CommandBuffer == commandBuffer) { return index; }
+            }
+            return -1;
+        }
+    }
 
     private static uint ToVulkanAccess(GpuAccess access) {
         var result = 0U;
@@ -565,43 +578,44 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     /// <remarks>The run's barriers record as one <c>vkCmdPipelineBarrier</c> scoped to the union of their stages, which
     /// orders every barrier at least as strongly as its own stages would.</remarks>
     public void BeginBarriers(nint commandBufferHandle) {
-        lock (m_batchGate) {
-            if (!m_batches.TryGetValue(key: commandBufferHandle, value: out var batch)) {
-                batch = (m_freeBatches.TryPop(result: out var free) ? free : new BarrierBatch());
-                m_batches.Add(key: commandBufferHandle, value: batch);
-            }
-            batch.Depth++;
+        var runs = (ThreadRuns ??= new BarrierRuns());
+        var open = runs.IndexOf(commandBuffer: commandBufferHandle);
+
+        if (open >= 0) {
+            runs.Open[open].Batch.Depth++;
+            return;
         }
+
+        var batch = (runs.Free.TryPop(result: out var free) ? free : new BarrierBatch());
+
+        batch.Depth = 1;
+        runs.Open.Add(item: (commandBufferHandle, batch));
     }
     /// <inheritdoc/>
     public void EndBarriers(nint commandBufferHandle) {
-        BarrierBatch? closed = null;
-
-        lock (m_batchGate) {
-            if (m_batches.TryGetValue(key: commandBufferHandle, value: out var batch) && (--batch.Depth == 0)) {
-                _ = m_batches.Remove(key: commandBufferHandle);
-                closed = batch;
-            }
-        }
-        if (closed is null) {
+        if ((ThreadRuns is not { } runs) || (runs.IndexOf(commandBuffer: commandBufferHandle) is not (>= 0 and var open))) {
             return;
         }
+
+        var closed = runs.Open[open].Batch;
+
+        if (--closed.Depth != 0) {
+            return;
+        }
+        runs.Open.RemoveAt(index: open);
         try {
             Flush(batch: closed, commandBufferHandle: commandBufferHandle);
         } finally {
             // A run whose recording failed still returns empty, so the next one never inherits its barriers.
             closed.Clear();
-            lock (m_batchGate) {
-                m_freeBatches.Push(item: closed);
-            }
+            runs.Free.Push(item: closed);
         }
     }
-    // The open run of barriers on a command buffer, or null.
-    private BarrierBatch? BatchOf(nint commandBufferHandle) {
-        lock (m_batchGate) {
-            return (m_batches.TryGetValue(key: commandBufferHandle, value: out var batch) ? batch : null);
-        }
-    }
+    // The run of barriers this thread has open on a command buffer, or null.
+    private static BarrierBatch? BatchOf(nint commandBufferHandle) =>
+        (((ThreadRuns is { Open.Count: > 0 } runs) && (runs.IndexOf(commandBuffer: commandBufferHandle) is >= 0 and var open))
+            ? runs.Open[open].Batch
+            : null);
     // Records a run's barriers as one call and empties it.
     private void Flush(BarrierBatch batch, nint commandBufferHandle) {
         if (batch.IsEmpty) {

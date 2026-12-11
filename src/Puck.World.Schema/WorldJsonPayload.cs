@@ -162,7 +162,10 @@ public static class WorldJsonPayload {
             return false;
         }
     }
-    // A deserialized row as a parse returns it: refused when null, and a world document's state values resolved.
+    // A deserialized row as a parse returns it: refused when null, and a world document stood as the world stands it
+    // and its state values resolved. A world document parsed here is an author's (a composed source, a neighbour's, a
+    // browser draft), so this is the one place its instanced placements expand (WorldPlacementInstances.TryStand); a
+    // document read from canonical bytes (WorldDefinitionSerialization) parses elsewhere and expands nothing.
     private static bool TryFinish<T>(T? parsed, bool deferDrawSites, out T value, out WorldPayloadRefusal? refusal) {
         value = default!;
         refusal = null;
@@ -173,7 +176,10 @@ public static class WorldJsonPayload {
             return false;
         }
 
-        if (parsed is WorldDefinition definition) {
+        if (parsed is WorldDefinition authored) {
+            if (!WorldPlacementInstances.TryStand(definition: authored, reason: out var standReason, stood: out var definition)) {
+                throw new InvalidOperationException(message: standReason);
+            }
             if (!WorldStateDocumentValues.TryResolve(
                 deferDrawSites: deferDrawSites,
                 definition: definition,

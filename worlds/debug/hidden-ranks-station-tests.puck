@@ -1,0 +1,146 @@
+// Hidden ranks on a game station (../standard/games/hidden-ranks/station.puck), on a station of its own
+// (game-stations.puck's gameStationRoom, booted on hidden ranks): `puck test worlds/debug/hidden-ranks-station-tests.puck
+// --reproduce`. The board's squares are 15 cm round the board area's middle (0, 0), square c at
+// x = 0.15 (c % 10) - 0.675, z = 0.15 (c / 10) - 0.675, the glass at y = 0.95; red plays from the near chair and blue
+// from the far, the computer plays a side whose chair stands empty, and the near place's line (z = -0.80) holds READY at
+// x < 0 and SHUFFLE at x > 0 while the armies are arranged.
+
+schema: "puck.world.definition.v1"
+documentId: "hidden-ranks-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["hidden-ranks"]))
+
+// With both chairs empty the computer arranges both armies and plays both sides; every piece stands as a body.
+test "the computer plays both empty chairs" {
+  when {
+    ticks 400
+  }
+  expect {
+    hiddenRanksTable[0] == 1
+    hiddenRanksPhase[0] >= 1
+    hiddenRanksMoves[0] >= 3
+    hiddenRanksBodyShown["0"] == 1
+    hiddenRanksBodyLive["station0-rank0"] == 1
+    sum(range(0, 40), k -> hiddenRanksRank1Of0[k]) == 226
+  }
+}
+
+// Seated at the near chair, red's army is shuffled for it to arrange and the computer readies blue's; a pick on two of
+// red's pieces swaps their ranks without moving a body, and the selection is red's alone to see.
+test "a seated player arranges red's army by swapping two pieces" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.675 3 -0.225
+    ticks 3
+    seat1: body.press confirm
+    ticks 40
+  }
+  expect {
+    hiddenRanksPhase[0] == 0
+    hiddenRanksReady2[0] == 1
+    hiddenRanksReady1[0] == 0
+    hiddenRanksPicked1Of0.at == 30
+    (hiddenRanksLit1Of0[30] ?? 0) == 1
+    gameStationStatus[0] == "BLUE IS READY  -  RED IS ARRANGING"
+  }
+}
+
+test "a second pick on another of red's pieces swaps their ranks" {
+  given {
+    hiddenRanksShuffleAsk1[0] = 0
+    hiddenRanksRank1Of0[30] = 2
+    hiddenRanksRank1Of0[31] = 9
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.675 3 -0.225
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: source.pointer.origin -0.525 3 -0.225
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+  }
+  expect {
+    hiddenRanksSwap1Of0.done == 1
+    hiddenRanksRank1Of0[30] == 9
+    hiddenRanksRank1Of0[31] == 2
+    hiddenRanksCellOf0[30] == 30
+    hiddenRanksPicked1Of0.at == -1
+  }
+}
+
+// READY on the near line ends red's arranging; with blue ready too, play begins and red moves first: a pick on a front
+// piece selects it, the squares it can reach light for red, and a pick on the square ahead moves it.
+test "READY begins play and a pick moves a piece" {
+  given {
+    hiddenRanksShuffleAsk1[0] = 0
+    hiddenRanksRank1Of0[30] = 6
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.3 3 -0.8
+    ticks 3
+    seat1: body.press confirm
+    ticks 35
+    seat1: source.pointer.origin -0.675 3 -0.225
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: source.pointer.origin -0.675 3 -0.075
+    ticks 3
+    seat1: body.press confirm
+    ticks 4
+  }
+  expect {
+    hiddenRanksReady1[0] == 1
+    hiddenRanksPhase[0] == 1
+    hiddenRanksCellOf0[30] == 40
+    hiddenRanksLastTo[0] == 40
+    hiddenRanksStationRingCodeOf0[30] == 3
+    hiddenRanksStationRingCodeOf0[40] == 1
+  }
+}
+
+// The cancel button lets a selection go.
+test "the cancel button lets a selection go" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.675 3 -0.225
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: body.press cancel
+    ticks 3
+  }
+  expect {
+    hiddenRanksPicked1Of0.at == -1
+    (hiddenRanksLit1Of0[30] ?? 0) == 0
+  }
+}
+
+// Going back to the games puts the pieces away.
+test "the games put the pieces away" {
+  when {
+    ticks 10
+    seat1: world.state.cell.set gameStationMenuAsk 0 1
+    ticks 4
+  }
+  expect {
+    gameStationGame[0] == -1
+    hiddenRanksTable[0] == 0
+    hiddenRanksBodyShown["0"] == 0
+  }
+}

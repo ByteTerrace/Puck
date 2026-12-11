@@ -25,6 +25,11 @@ namespace Puck.World.Client.Tests;
 public sealed class WorldFieldRowLawTests {
     private const int Depth = 2;
     private const long One = 65536L;
+
+    // Cell writes as lattice runs under a catalog of the fields they name.
+    private static WorldFieldChanges Writes(params (string Region, string Field, int Cell, long Raw)[] writes) =>
+        WorldFieldChanges.Of(writes: writes.Select(selector: static write => (new WorldFieldAddress(Region: write.Region, Field: write.Field), write.Cell, write.Raw)).ToArray());
+    private static int Apply(WorldDocumentStateView view, in WorldFieldChanges fields, int[] moved) => view.ApplyCells(cells: [], fields: in fields, moved: moved);
     private const int Width = 4;
 
     private static WorldFieldsSection Fields() => new(Name: "world",
@@ -90,7 +95,7 @@ public sealed class WorldFieldRowLawTests {
         Assert.True(condition: client.StateMirror.SlotOf(conversion: WorldStateConversion.Color, token: "state.colors.fill") >= 0);
         var emitter = new WorldFieldEmitter(client: client);
         var builder = new SdfProgramBuilder();
-        var context = new SdfEmitContext(true, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(true, Vector3.Zero, Vector3.Zero);
         emitter.Emit(builder: builder, context: in context);
         var program = builder.Build();
         var actual = Assert.Single(collection: program.Appearance.Materials);
@@ -116,27 +121,22 @@ public sealed class WorldFieldRowLawTests {
         mirror.Install(engineTick: 0UL, tick: 0UL);
         var firstCells = Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "first", row: "first-level"));
         var secondCells = Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "second", row: "second-level"));
-        var writes = new[] {
-            new FieldCellDelta(Region: "first", FieldName: "first-level", Cell: 1, Field: 0, Raw: One),
-            new FieldCellDelta(Region: "second", FieldName: "second-level", Cell: 5, Field: 0, Raw: (One / 2)),
-        };
+        var writes = Writes(("first", "first-level", 1, One), ("second", "second-level", 5, (One / 2)));
         var moved = new int[StateCapacity.MaxRows];
-        var count = view.ApplyFieldCells(deltas: writes, moved: moved);
+        var count = Apply(view: view, fields: writes, moved: moved);
 
         mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         Assert.Equal(actual: count, expected: 2);
         Assert.Equal(expected: [0f, 1f], actual: firstCells.Values.ToArray());
         Assert.Equal(expected: [0f, 0f, 0f, 0f, 0f, 0.5f], actual: secondCells.Values.ToArray());
         // A valid local ordinal with the other region's row identity must never address that region's cells.
-        Assert.Equal(expected: 0, actual: view.ApplyFieldCells(deltas: [
-            new FieldCellDelta(Region: "first", FieldName: "second-level", Cell: 1, Field: 0, Raw: One),
-        ], moved: moved));
+        Assert.Equal(expected: 0, actual: Apply(view: view, fields: Writes(("first", "second-level", 1, One)), moved: moved));
 
         var client = ClientFixtures.Client(definition: definition);
 
         client.DeliverDefinition(definition: definition, version: default, stream: default);
         client.DeliverSnapshot(snapshot: new WorldSnapshot(Tick: 0UL, Revision: 0, StepTicks: 1UL,
-            Entries: ReadOnlyMemory<EntitySnapshot>.Empty, FieldCells: writes), stream: default);
+            Entries: ReadOnlyMemory<EntitySnapshot>.Empty, Fields: writes), stream: default);
         var emitter = new WorldFieldEmitter(client: client);
 
         for (var step = 0; (step < 4); step++) { emitter.PrepareFrame(); }
@@ -196,10 +196,7 @@ public sealed class WorldFieldRowLawTests {
                 if ((frame % 2) == 1) {
                     raw = ((raw + 24_577L) % One);
 
-                    var count = view.ApplyFieldCells(
-                        deltas: [new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 6, Field: 1, Raw: raw)],
-                        moved: moved
-                    );
+                    var count = Apply(view: view, fields: Writes(("world", "bump", 6, raw)), moved: moved);
 
                     mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
                 }
@@ -271,7 +268,7 @@ public sealed class WorldFieldRowLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One) }
+            Fields: Writes(("world", "bump", 5, One))
         ), stream: default);
         emitter.PrepareFrame();
 
@@ -291,7 +288,7 @@ public sealed class WorldFieldRowLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One) }
+            Fields: Writes(("world", "bump", 5, One))
         ), stream: default);
         emitter.PrepareFrame();
         emitter.PrepareFrame();
@@ -305,7 +302,7 @@ public sealed class WorldFieldRowLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: (One / 2)) }
+            Fields: Writes(("world", "bump", 5, (One / 2)))
         ), stream: default);
         emitter.PrepareFrame();
 
@@ -344,7 +341,7 @@ public sealed class WorldFieldRowLawTests {
             Revision: 0,
             StepTicks: 1UL,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One) }
+            Fields: Writes(("world", "bump", 5, One))
         ), stream: default);
         emitter.PrepareFrame();
         Assert.Equal(expected: made, actual: Revision(emitter: emitter));
@@ -470,16 +467,12 @@ public sealed class WorldFieldRowLawTests {
 
         var slot = mirror.Bind(binding: Whole(row: "heat"), conversion: WorldStateConversion.Row);
         var moved = new int[WorldFieldCapacity.MaxFields];
-        FieldCellDelta[][] writes = [
-            [new FieldCellDelta(Region: "world", FieldName: "heat", Cell: (WorldFieldCapacity.MaxCells - 1), Field: 0, Raw: One)],
-            [new FieldCellDelta(Region: "world", FieldName: "heat", Cell: (WorldFieldCapacity.MaxCells - 1), Field: 0, Raw: 0L)],
-        ];
+        // Both writes name the field through one catalog, as a stream's runs do between catalogs.
+        var raise = Writes(("world", "heat", (WorldFieldCapacity.MaxCells - 1), One));
+        WorldFieldChanges[] writes = [raise, Writes(("world", "heat", (WorldFieldCapacity.MaxCells - 1), 0L)) with { Catalog = raise.Catalog }];
 
         void Step(int step) {
-            var count = view.ApplyFieldCells(
-                deltas: writes[(step % 2)],
-                moved: moved
-            );
+            var count = Apply(view: view, fields: writes[(step % 2)], moved: moved);
 
             mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         }
@@ -535,7 +528,7 @@ public sealed class WorldFieldRowLawTests {
     private static SdfProgram Emitted(WorldFieldEmitter emitter) {
         var builder = new SdfProgramBuilder();
 
-        emitter.Emit(builder: builder, context: new SdfEmitContext(Probe: false, RenderOrigin: Vector3.Zero, ParkPosition: Vector3.Zero, SlotBase: 0));
+        emitter.Emit(builder: builder, context: new SdfEmitContext(Probe: false, RenderOrigin: Vector3.Zero, ParkPosition: Vector3.Zero));
         return builder.Build();
     }
 }

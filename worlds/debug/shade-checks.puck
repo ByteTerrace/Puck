@@ -1,7 +1,7 @@
 // Focused execution witnesses for the debug world's authored shading.
 schema: "puck.world.definition.v1"
 documentId: "shade-checks"
-import "../minimal/minimal" defaults
+import "labs/minimal" defaults
 import "../standard/shading"
 
 render {

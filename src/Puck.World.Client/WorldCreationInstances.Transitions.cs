@@ -77,7 +77,7 @@ public sealed partial class WorldCreationInstances {
 
     // Finds each body's drawn form, begins the plays a hand-over owes, steps every play, writing its pieces' slots and
     // publishing its bands, and ends the plays that finished. Runs once a pack, after the pool's slots are written.
-    private void StepFormTransitions(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
+    private void StepFormTransitions(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, float deltaSeconds) {
         m_formClock += Math.Max(val1: deltaSeconds, val2: 0f);
         foreach (var body in m_formBodies) {
             if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex)) { continue; }
@@ -91,7 +91,7 @@ public sealed partial class WorldCreationInstances {
             }
             if (drawn is null) { continue; }
             if (m_formDrawn.TryGetValue(key: body, value: out var before) && !ReferenceEquals(objA: before, objB: drawn)) {
-                if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: (slotBase + RootSlotOffset(index: drawnIndex))); }
+                if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: drawn.SeatStart); }
                 // The form drawn before is one the body still keeps while it lingers.
                 var bodyForms = m_bodyForms[body];
                 var beforeIndex = -1;
@@ -104,14 +104,14 @@ public sealed partial class WorldCreationInstances {
                 }
 
                 if ((beforeIndex >= 0) && before.FormLingers && (before.Look?.Transition?.LeaveTo(look: drawn.Look?.Name.Value) is { } leave) && ReferenceEquals(objA: m_pool[beforeIndex], objB: before)) {
-                    BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: (slotBase + RootSlotOffset(index: beforeIndex)));
+                    BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: before.SeatStart);
                 }
             }
             m_formDrawn[body] = drawn;
         }
         m_formDrawnGone.Clear();
         foreach (var body in m_formDrawn.Keys) {
-            if (!m_formBodies.Contains(item: body) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)) {
+            if ((m_formBodies.BinarySearch(item: body) < 0) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)) {
                 m_formDrawnGone.Add(item: body);
             }
         }
@@ -130,14 +130,14 @@ public sealed partial class WorldCreationInstances {
             }
 
             var elapsed = play.Play.Elapsed(clock: m_formClock);
-            var rootSlot = (slotBase + RootSlotOffset(index: play.Index));
+            var rootSlot = live.SeatStart;
             var root = transforms[rootSlot];
 
             if (play.Pieces is { } pieces) {
                 pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: client.StaticField, firstSlot: rootSlot, moved: moved, root: in root, table: transforms);
                 if (elapsed > pieces.Length) { m_formEnded.Add(item: live); }
             } else {
-                m_bandScratch.Add(item: play.Play.Band(clock: m_formClock, firstSlot: rootSlot, slotCount: SlotsAt(index: play.Index), origin: root.Position, rotation: root.Orientation, scale: root.Scale));
+                m_bandScratch.Add(item: play.Play.Band(clock: m_formClock, firstSlot: rootSlot, slotCount: live.SeatLength, origin: root.Position, rotation: root.Orientation, scale: root.Scale));
                 if (play.Play.Ended(clock: m_formClock)) { m_formEnded.Add(item: live); }
             }
         }
@@ -148,7 +148,7 @@ public sealed partial class WorldCreationInstances {
                 WakeEntry(index: play.Index);
             }
         }
-        StepDetaches(transforms: transforms, client: client, moved: moved, slotBase: slotBase, deltaSeconds: deltaSeconds);
+        StepDetaches(transforms: transforms, client: client, moved: moved, deltaSeconds: deltaSeconds);
         if (m_bandScratch.Count == 0) {
             if (hadBands) { m_poolBands = []; }
         } else if ((m_poolBands is not List<SdfFormBand> currentBands) || !CollectionsMarshal.AsSpan(list: currentBands).SequenceEqual(other: CollectionsMarshal.AsSpan(list: m_bandScratch))) {

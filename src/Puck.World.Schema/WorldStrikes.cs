@@ -28,7 +28,10 @@ public static class WorldStrikes {
 
         foreach (var kit in definition.Kits) {
             foreach (var spec in kit.Actions.Values) {
-                if (Starts(effects: spec.OnPress?.Effects, name: name) || Starts(effects: spec.OnRelease?.Effects, name: name)) { return true; }
+                if (Starts(effects: spec.OnRelease?.Effects, name: name)) { return true; }
+                foreach (var press in (spec.OnPress ?? [])) {
+                    if (Starts(effects: press.Effects, name: name)) { return true; }
+                }
                 foreach (var fact in (spec.OnFact ?? [])) {
                     if (Starts(effects: fact.Effects, name: name)) { return true; }
                 }

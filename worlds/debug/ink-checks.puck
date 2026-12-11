@@ -12,7 +12,7 @@
 // smooth blend, whose seam no comparison of neighbouring pixels finds and neither row draws.
 schema: "puck.world.definition.v1"
 documentId: "ink-checks"
-import "../minimal/minimal" defaults
+import "labs/minimal" defaults
 import "../standard/shading"
 import "../standard/ink"
 

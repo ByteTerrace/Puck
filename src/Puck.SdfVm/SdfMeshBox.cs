@@ -88,13 +88,14 @@ public readonly record struct SdfMeshBox(Vector3 Center, Vector3 HalfX, Vector3 
     /// does not place (<see cref="SdfMeshDraw.FixedPlacement"/>): the static scene's and an offline tool's.</summary>
     /// <param name="draw">The draw, not placed by its slot (<see cref="SdfMeshDraw.PlacedBySlot"/>).</param>
     /// <param name="box">The box, when this returns <see langword="true"/>.</param>
-    /// <returns><see langword="false"/> for a draw whose mesh has members (<see cref="SdfMesh.Members"/>): those vertices
+    /// <returns><see langword="false"/> for a draw with no mesh (a row naming an empty slot of its group's stride), and for
+    /// a draw whose mesh has members (<see cref="SdfMesh.Members"/>): those vertices
     /// ride dynamic-transform slots, so the record's box is the one a residency's tables derive from the slots
     /// (<see cref="TryOfSkin"/>) whenever they move, not the draw's. A displaced
     /// draw's box spans every point its displacement can move a vertex to (<see cref="SdfMeshDraw.Displacement"/>) as well as its
     /// mesh's.</returns>
     /// <exception cref="InvalidOperationException"><paramref name="draw"/> is placed by its slot.</exception>
-    public static bool TryOfFixed(in SdfMeshDraw draw, out SdfMeshBox box) => TryAt(draw: in draw, matrix: (draw.Mesh.Members.IsEmpty ? draw.FixedPlacement : default), box: out box);
+    public static bool TryOfFixed(in SdfMeshDraw draw, out SdfMeshBox box) => TryAt(draw: in draw, matrix: ((draw.Mesh is { Members.IsEmpty: true }) ? draw.FixedPlacement : default), box: out box);
     /// <summary>Returns the box a draw's triangles lie in within a frame, when its triangles have one the host knows: the
     /// box <see cref="TryOfFixed"/> returns, placed where the frame's transforms place the draw
     /// (<see cref="SdfMeshDraw.PlacementIn"/>), so a draw riding its slot is boxed where its slot's row stands.</summary>
@@ -124,23 +125,33 @@ public readonly record struct SdfMeshBox(Vector3 Center, Vector3 HalfX, Vector3 
     /// <param name="draw">The draw.</param>
     /// <param name="center">The box's center, in object space, when this returns <see langword="true"/>.</param>
     /// <param name="half">The box's half extents along the object axes, when this returns <see langword="true"/>.</param>
-    /// <returns><see langword="false"/> for a draw whose mesh has members, as <see cref="TryOf"/> returns.</returns>
+    /// <returns><see langword="false"/> for a draw with no mesh or whose mesh has members, as <see cref="TryOf"/> returns.</returns>
     public static bool TryOfObject(in SdfMeshDraw draw, out Vector3 center, out Vector3 half) {
-        var mesh = draw.Mesh;
-
-        if (!mesh.Members.IsEmpty) {
+        if (draw.Mesh is not { Members.IsEmpty: true } mesh) {
             (center, half) = (default, default);
 
             return false;
         }
 
-        var (low, high) = (mesh.PositionLow, mesh.PositionHigh);
-
-        if (draw.Displacement is { } displacement) { (low, high) = displacement.Source.Bound(high: high, low: low); }
-        var bend = new Vector3(draw.Bend.Distance, 0f, draw.Bend.Distance);
-        (center, half) = (((low + high) * 0.5f), ((high - low) * 0.5f + bend));
+        (center, half) = ObjectBox(bend: draw.Bend.Distance, growth: ((draw.Displacement is { } displacement) ? displacement.Source.Growth : SdfDisplacementGrowth.None),
+            high: mesh.PositionHigh, low: mesh.PositionLow);
 
         return true;
+    }
+    /// <summary>Returns the object-space box a draw's triangles lie in: its mesh's box widened by its displacement's
+    /// growth (<see cref="SdfDisplacement.Growth"/>), then by its bend's distance along X and Z. The one definition every
+    /// reader of a draw's box places (<see cref="TryOfObject"/>, <see cref="SdfMeshRegion.ReadBox"/>), which
+    /// <c>sdfSelectionBox</c> mirrors from a record's bound words and its entry's box.</summary>
+    /// <param name="low">The least corner of the mesh's positions.</param>
+    /// <param name="high">The greatest corner of the mesh's positions.</param>
+    /// <param name="growth">The displacement's growth, or <see cref="SdfDisplacementGrowth.None"/>.</param>
+    /// <param name="bend">The bend's distance, in object units, zero for a draw that does not bend.</param>
+    /// <returns>The box's center and half extents.</returns>
+    public static (Vector3 Center, Vector3 Half) ObjectBox(Vector3 low, Vector3 high, SdfDisplacementGrowth growth, float bend) {
+        (low, high) = growth.Apply(high: high, low: low);
+        var bent = new Vector3(x: bend, y: 0f, z: bend);
+
+        return (((low + high) * 0.5f), (((high - low) * 0.5f) + bent));
     }
 
     /// <summary>The factor a skin's bound grows by over the sphere that holds every member's copy of its rest box: a
@@ -277,8 +288,8 @@ public readonly record struct SdfMeshBox(Vector3 Center, Vector3 HalfX, Vector3 
         );
     }
     // The box an object-space box becomes under an affine map's rows (the row-vector convention) and translation, then a
-    // carry.
-    private static SdfMeshBox Placed(Vector3 center, Vector3 half, Vector3 rowX, Vector3 rowY, Vector3 rowZ, Vector3 origin, Quaternion carryRotation, Vector3 carryTranslation, float carryScale) {
+    // carry: the one placement every host box takes, a record's included (SdfMeshRegion.ReadBox).
+    internal static SdfMeshBox Placed(Vector3 center, Vector3 half, Vector3 rowX, Vector3 rowY, Vector3 rowZ, Vector3 origin, Quaternion carryRotation, Vector3 carryTranslation, float carryScale) {
         var placed = ((((center.X * rowX) + (center.Y * rowY)) + (center.Z * rowZ)) + origin);
 
         return new SdfMeshBox(

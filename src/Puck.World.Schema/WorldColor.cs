@@ -75,7 +75,7 @@ public static class WorldColor {
     public static bool IsAuthorable(WorldDefinition definition, string? value) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        if (StateBinding.Parse(token: value) is not (var row, var key, _)) {
+        if (StateBinding.Parse(token: value) is null) {
             return HexColor.TryParse(
                 color: out _,
                 value: value
@@ -83,22 +83,48 @@ public static class WorldColor {
         }
 
         return (
-            WorldStateReader.TryRead(
+            TryReadBoundCell(definition: definition, kind: out var kind, text: out var text, value: value) &&
+            (kind == CellKind.Text) &&
+            HexColor.TryParse(
+            color: out _,
+            value: text
+        )
+        );
+    }
+    /// <summary>Returns whether a paint that lists inks may read a cell: a state binding naming a declared Int or Bool
+    /// cell, whose value numbers the ink the paint takes (<see cref="Puck.World.Authoring.PalettePaintDocument.InkOf"/>).</summary>
+    /// <param name="definition">The definition the binding is checked against.</param>
+    /// <param name="value">The paint's authored colour, the binding.</param>
+    /// <returns>Whether the binding names a declared Int or Bool cell.</returns>
+    public static bool IsInkCell(WorldDefinition definition, string? value) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        return (TryReadBoundCell(definition: definition, kind: out var kind, text: out _, value: value) &&
+            (kind is CellKind.Int or CellKind.Bool));
+    }
+    // The declared cell a state binding names, read as the document seeds it: its row's kind and its text.
+    private static bool TryReadBoundCell(WorldDefinition definition, string? value, out CellKind kind, out string? text) {
+        kind = default;
+        text = null;
+
+        if (
+            (StateBinding.Parse(token: value) is not (var row, var key, _)) ||
+            !WorldStateReader.TryRead(
             definition: definition,
             engineTick: 0UL,
             key: key,
             rawValue: out _,
             row: out var stateRow,
             rowName: row,
-            text: out var text,
+            text: out text,
             tick: 0UL
-        ) &&
-            (stateRow.Kind == CellKind.Text) &&
-            HexColor.TryParse(
-            color: out _,
-            value: text
         )
-        );
+        ) {
+            return false;
+        }
+        kind = stateRow.Kind;
+
+        return true;
     }
     /// <summary>Formats an RGB triple (each component in <c>[0, 1]</c>) as an uppercase <c>#RRGGBB</c> hex string,
     /// matching the catalog's stored convention.</summary>
@@ -116,4 +142,6 @@ public static class WorldColor {
 
     /// <summary>The refusal every color-bearing field shares.</summary>
     public const string Grammar = "must be #RRGGBB, or state.<row>[.<key>] naming a Text cell that holds one";
+    /// <summary>The refusal of a paint with inks whose colour names no whole-number cell.</summary>
+    public const string InkGrammar = "must be state.<row>[.<key>] naming an Int or Bool cell, whose value numbers the paint's ink";
 }

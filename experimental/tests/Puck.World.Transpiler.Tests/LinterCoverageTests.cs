@@ -89,7 +89,7 @@ public class LinterCoverageTests {
     // verb — composing it as a root would report as missing every field its importer supplies.
     [Fact]
     public void ModuleWithNoSchemaAndNoBasisIsNotARoot() {
-        var document = ShippedWorlds.Compile(relativePath: "games/dominoes.puck").RequireJson();
+        var document = ShippedWorlds.Compile(relativePath: "games/bowling.puck").RequireJson();
 
         Assert.Null(@object: document["schema"]);
         Assert.Null(@object: document["basis"]);
@@ -161,18 +161,18 @@ public class LinterCoverageTests {
         );
     }
     // A root that declares `schema` and no `basis` is still a root: a basis-shaped discriminator would leave every
-    // standalone world (backgammon, chinese-checkers, moth, pipeline) with neither reference lint nor semantic
-    // validation, so a misspelled row inside its own rules would be reported by nothing.
+    // standalone world with neither reference lint nor semantic validation, so a misspelled
+    // row inside its own rules would be reported by nothing.
     [Fact]
     public void StandaloneRootWithNoBasisReportsItsOwnMisspelledStateRow() {
         var fullPath = Path.Combine(
             path1: ShippedWorlds.FindDirectory(),
-            path2: "games/backgammon.puck"
+            path2: "games/tictactoe.puck"
         );
         var decompiled = File.ReadAllText(path: fullPath);
 
-        const string Original = "when checkerPoint[w0] !=";
-        const string Misspelled = "when checkerPointXTYPO[w0] !=";
+        const string Original = "when tttMoveRequest !=";
+        const string Misspelled = "when tttMoveRequestXTYPO !=";
         var typoAt = decompiled.IndexOf(
             comparisonType: StringComparison.Ordinal,
             value: Original
@@ -226,7 +226,7 @@ public class LinterCoverageTests {
         );
 
         Assert.Contains(
-            "checkerPointXTYPO",
+            "tttMoveRequestXTYPO",
             lintFinding.Message,
             StringComparison.Ordinal
         );

@@ -1,0 +1,22 @@
+// The standard's companions: the kinds a player's roster offers (../companion-roster.puck) and the creation each wears.
+// The first two are Mintstitch and Tangerine (docs/decisions/play.md, "Companions live on the menu's companions page"),
+// each built to the companion concept pack's build specification in its own file here. A library: it hands its
+// importers the kinds and a template that writes their creations, and emits no document. A world offers them by passing
+// the kinds to its player (../player/player.puck's `player(companions:)`) and expanding the creations once; a world
+// with companions of its own passes its own list. A kind's row keeps its number and id when its creation is rebuilt.
+import "parts"
+import "mintstitch"
+import "tangerine"
+
+let companionKinds = [
+  { kind: 1, id: "mintstitch", name: "Mintstitch", prototype: "companion-mintstitch" }
+  { kind: 2, id: "tangerine", name: "Tangerine", prototype: "companion-tangerine" }
+]
+
+// The kinds' creations, and the curves their rigs share (parts.puck), for a world's document.
+template companionKindCreations() {
+  curves: companionAccentCurves
+
+  mintstitchCreature()
+  tangerineCreature()
+}

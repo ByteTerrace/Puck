@@ -542,9 +542,8 @@ the original source or the proposed output. Report the source with the diagnosti
 
 A rule's `local` reads another local declared after it, such as `local a = b` above `local b = 2`, or reads itself.
 
-Cause: a rule evaluates its locals in the order they are declared, all of them before its gate and effects, so a gate,
-an effect or a `when` may stand anywhere in the body and read any local, but a local that reads a later one has
-nothing to read yet.
+Cause: a local's value is defined by the locals declared above it, so a gate, an effect or a `when` may stand anywhere
+in the body and read any local, but a local that reads a later one has nothing to read yet.
 
 Fix: declare the local that is read above the local that reads it.
 

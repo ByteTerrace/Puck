@@ -1,0 +1,78 @@
+// The minimal lab (README.md): the standard package (../../standard/standard.puck: inputs, controls, skin, editor,
+// camera feel) through its plain walker (../../standard/walker.puck, which imports and refines it), on a floor under the
+// engine's default sky. Its subject is the standard alone, so unlike every other lab it imports neither lab-standard
+// nor the labs' stage. It is the worked example an author starts a world from: everything it seats, frames, binds and
+// builds with comes from the standard, and this document declares only its own ground, where a seat starts, how many
+// seats it has, and a benchmark route across its floor. The smallest world that boots, it is also the host of the
+// benchmark's remote pair and four-seat runs.
+//
+//   dotnet run --project src/Puck.World -c Release -- --world worlds/debug/labs/minimal.puck
+//   puck benchmark --world worlds/debug/labs/minimal.puck --route walk
+schema: "puck.world.definition.v1"
+documentId: "lab-minimal"
+
+import "../../standard/walker"
+import "../../standard/benchmark"
+import "../../standard/gravity"
+import "../../standard/bounds"
+
+metadata {
+  title: "Minimal"
+  description: "The standard package and its plain walker on a floor: the smallest world an author builds from."
+}
+
+// The local seat's body, with room for three more local seats and four players arriving from another process: a
+// benchmark's remote pair raises networkPlayers to admit them, and its four-seat run seats the other three.
+bodies {
+  capacity: 8
+  localSeats: 1
+  networkPlayers: 0
+  reconnectGraceSeconds: 0
+  seatSpawns [start]
+  sleepAfterSeconds: 0s
+}
+
+// A 1280 by 900 window at 60 Hz, as the debug world's.
+host {
+  backend: auto
+  exitAfterSeconds: 0
+  fullscreen: false
+  height: 900
+  journalDepth: 2000
+  presentMode: Vsync
+  presentation: Windowed
+  surfaceFormat: r8g8b8a8
+  targetHertz: 60
+  width: 1280
+}
+
+spawnPoints [
+  { id: "start", position [0, 0, 0], yawDegrees: 0 }
+]
+
+gravity: uniformGravity()
+
+floorSlab("floor", 18, 18, material: { color: "#ADA69F", emissive: 0, specular: 0.02, roughness: 0.85 })
+
+// A benchmark route an author copies: one chapter the standard's `walker` seat program plays through seat 1's own
+// controls, across the floor at a walk and back at a run. Each step steers directly to its point, so the route needs no
+// navigation domain.
+routes [
+  {
+    name: "walk"
+    program: "walker"
+    chapters [
+      {
+        name: "across the floor"
+        steps [
+          { $type: "pose", spawn: start }
+          { $type: "rest", seconds: 1 }
+          { $type: "go", point [0, 0, -12], pace: "walk", direct: true, within: 0.5 }
+          { $type: "go", point [12, 0, -12], pace: "walk", direct: true, within: 0.5 }
+          { $type: "go", point [0, 0, 0], pace: "run", direct: true, within: 0.5 }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+    ]
+  }
+]

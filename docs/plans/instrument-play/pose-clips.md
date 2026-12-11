@@ -968,7 +968,7 @@ as its shape count already is. For a world's own creations that is a counted
 cost. For a look that arrives with a visiting character it is work another
 player's client must do, and no budget for it exists. Admitting a visiting
 look's rig waits on that budget, and
-[the plan's packet](../open-items.md#instrument-and-dance-play) records it.
+[the plan](../instrument-play.md#remaining-engine-gaps) records it.
 
 ### 10. The hand gets joints
 
@@ -1217,9 +1217,9 @@ Two pieces of work remain.
   it is drawn. Strikes at the limb are
   [readable interaction](../play.md#readable-interaction)'s steps 1
   and 2.
-- **A moved body.** Turning a body and moving it along a path is the timed
-  turn lane (gap F). A dance clip poses the body around a capsule that lane
-  moves.
+- **A moved body.** Turning a body and moving it along a path is a timed move
+  (the `timedMove` effect, with its yaw, curve and arc). A dance clip poses the
+  body around a capsule that move carries.
 - **How closely a GPU evaluation of terms agrees with the CPU's.** It belongs
   to [the motion kernel](../frame-budget.md#the-frames-architecture-what-is-left),
   which owns it.

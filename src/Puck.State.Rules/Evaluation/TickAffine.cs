@@ -4,8 +4,12 @@ namespace Puck.State.Rules;
 
 // The deadline proof follows the expression graph's original operations. The gate still runs its ordinary closure.
 // Each varying intermediate supplies its own carrier boundary, so a rearrangement cannot skip over its fault.
-internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int depth) {
+internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int depth, int tickReads = 1) {
     private const long FixedUnit = 1L << FixedQ4816.FractionBitCount;
+
+    // The distinct tick reads the side holds, each one the compiler counted (RuleNeeds.TickReads): what a deadline
+    // takes off the rule's count, so a firing that reads the tick elsewhere still reads as moving with it.
+    internal int TickReads => tickReads;
 
     internal readonly record struct Step(ExpressionOp Operation, CellKind Carrier, int Arity, CompiledProgram? Invariant = null);
     private readonly record struct Line(long? Value, long Coefficient);
@@ -19,11 +23,12 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
         root = root.OpenLexical();
         ProgramGraph.Node[] roots = [root];
         var varying = new HashSet<ProgramGraph.Node>();
+        var tickReads = 0;
         foreach (var node in ProgramGraph.Postfix(roots, openLexical: true)) {
             var token = node.Token;
             var carrier = token.CarrierKind ?? kind;
             if (token.Operand is TickOperand && carrier is CellKind.Int or CellKind.Fixed) {
-                varying.Add(node);
+                if (varying.Add(node)) { tickReads++; }
                 continue;
             }
 
@@ -62,7 +67,7 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
             max = Math.Max(max, height);
         }
 
-        return new TickAffine([.. proof], kind, max);
+        return new TickAffine([.. proof], kind, max, tickReads);
     }
 
     internal void CollectReads(List<CellAccess> reads, RuleNeedsBuilder? facts) {

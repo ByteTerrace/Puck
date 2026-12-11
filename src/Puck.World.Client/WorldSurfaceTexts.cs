@@ -191,12 +191,14 @@ public sealed class WorldSurfaceTexts : ISdfSurfaceTexts {
         m_movingCount = 0;
         m_readCount = 0;
         for (var slot = 0; (slot < count); slot++) {
-            var authored = texts[slot].Text;
+            var authored = texts[slot].Paint.Text;
+            var instance = texts[slot].Instance;
 
             m_versions[slot] = ++m_version;
             if (authored is null) { continue; }
-            m_slots[slot].Template = Compile(line: (authored.Template ?? string.Empty), owner: slot);
-            m_slots[slot].ScrollTemplate = ((authored.Scroll is { } scroll) ? Compile(line: scroll, owner: slot) : null);
+            // A text reading an instance's state spells that instance's cells (WorldPlacementInstances).
+            m_slots[slot].Template = Compile(line: WorldPlacementInstances.Resolve(instance: instance, text: (authored.Template ?? string.Empty)), owner: slot);
+            m_slots[slot].ScrollTemplate = ((authored.Scroll is { } scroll) ? Compile(line: WorldPlacementInstances.Resolve(instance: instance, text: scroll), owner: slot) : null);
         }
         m_generation = int.MinValue;
         m_stale = true;
@@ -260,7 +262,7 @@ public sealed class WorldSurfaceTexts : ISdfSurfaceTexts {
             if (!string.Equals(a: held.Laid, b: text, comparisonType: StringComparison.Ordinal) || !ReferenceEquals(objA: held.Catalog, objB: catalog)) {
                 held.Laid = text;
                 held.Catalog = catalog;
-                held.Layout = Lay(atlas: catalog.Resolve(name: m_manifest!.SurfaceTexts[slot].Text!.Font), paint: m_manifest.SurfaceTexts[slot], text: text);
+                held.Layout = Lay(atlas: catalog.Resolve(name: m_manifest!.SurfaceTexts[slot].Paint.Text!.Font), paint: m_manifest.SurfaceTexts[slot].Paint, text: text);
                 held.Packed = false;
             }
             PackSlot(slot: slot);
@@ -274,7 +276,7 @@ public sealed class WorldSurfaceTexts : ISdfSurfaceTexts {
         held.Refreshed = m_refreshes;
         if ((held.Laid is null) || (held.Catalog is not { } catalog)) { return; }
 
-        var paint = m_manifest!.SurfaceTexts[slot];
+        var paint = m_manifest!.SurfaceTexts[slot].Paint;
         // A math text scrolls its share of the overflow past the box up out of it; the box's top edge clips it.
         var offset = (held.Layout.Expansion is null
             ? 0f

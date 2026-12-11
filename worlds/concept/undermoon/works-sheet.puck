@@ -1,0 +1,108 @@
+schema: "puck.world.definition.v1"
+documentId: "undermoon-works-sheet"
+
+import "set" defaults
+import "sky"
+import "rock"
+import "works"
+import "../../standard/bounds"
+import "../../standard/place"
+import "../../standard/character"
+import "../../standard/kits"
+import "../../standard/player/player"
+import "../../standard/player/actions"
+import "../../standard/side-on"
+
+metadata {
+  title: "Undermoon works sheet"
+  description: "Every piece of the works on a plain floor."
+}
+
+host {
+  authorityNamespace: "undermoon-works-sheet"
+}
+
+bodies {
+  capacity: 4
+  localSeats: 1
+  networkPlayers: 0
+  seatSpawns [start]
+}
+
+spawnPoints [
+  { id: "start", position [0, 0.1, 6], yawDegrees: -90 }
+]
+
+render {
+  lanes [{ name: "dialLit", value: 1 }]
+}
+
+let sheetGravity = { fall: 70, rise: 46 }
+let sheetBody = playerForm(
+  name: "body",
+  kit: "stand-in",
+  look: "stand-in",
+  height: 1.68,
+  radius: 0.25,
+  speed: 7.5,
+  gravity: sheetGravity,
+  sink: { sinkSpeed: 22 },
+  motion: {
+    facing { halfLife: 0.01, atOnceBelow: 100 }
+    shaping [{ along { engage: 110, release: 150 }, turnScale: 1 }]
+  },
+  actions: [
+    jumpAction(speed: 16.5, capacity: 1, buffer: 0.1, coyote: 0.1)
+  ]
+)
+player(avatar: playerAvatar(name: "stand-in", body: sheetBody), chase: false)
+markerBody(name: "stand-in", color: "#B186B6")
+
+sideOnInputs()
+sideOnCamera(distance: 14, height: 2.4, fieldOfView: 0.8, bounds: { x0: -10, x1: 110, y0: 1, y1: 20 })
+bindingOverlays [sideOnControls()]
+
+floorSlab("floor", 120, 14, thickness: 0.5, material: laneStone)
+
+prototypes {
+  worksPieces()
+}
+
+placements {
+  placement "works-ring" {
+    prototype: "works-ring"
+    position [0, 0, -4]
+  }
+  placement "works-arc" {
+    prototype: "works-arc"
+    position [14, 0, -4]
+  }
+  placement "works-gnomon" {
+    prototype: "works-gnomon"
+    position [26, 0, -4]
+  }
+  placement "works-rib" {
+    prototype: "works-rib"
+    position [40, 0, -4]
+  }
+  placement "works-dial" {
+    prototype: "works-dial"
+    position [48, 0, 0]
+  }
+  placement "works-lamp" {
+    prototype: "works-lamp"
+    position [53, 0, 0]
+  }
+  placement "works-bracket" {
+    prototype: "works-bracket"
+    position [58, 4, 0]
+  }
+  placement "works-cradle" {
+    prototype: "works-cradle"
+    position [64, 0, 0]
+  }
+  placement "works-pack" {
+    prototype: "works-pack"
+    position [64, 0, 0]
+  }
+}

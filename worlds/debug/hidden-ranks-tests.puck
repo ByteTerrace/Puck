@@ -1,0 +1,513 @@
+// Hidden ranks played as cells alone from the standard's library (../standard/games/hidden-ranks/rules.puck):
+// `puck test worlds/debug/hidden-ranks-tests.puck --reproduce`. Two tables, a side's moves posted by `seat1` through the
+// mailbox. The armies start undealt (every rank 0, which never moves), so a test gives the pieces it plays their ranks
+// and squares; a test that wants a shuffle or the computer asks for it. A square is row * 10 + column, row 0 red's back
+// edge; red's piece k starts on square k and blue's piece 40 + k on square 99 - k.
+
+schema: "puck.world.definition.v1"
+documentId: "hidden-ranks-tests"
+
+import "../standard/games/hidden-ranks/rules"
+
+state {
+  hiddenRanksBoards(count: 2)
+  world {
+    hiddenRanksState(count: 2, players: [["seat1", "seat2"], ["seat1", "seat2"]], pace: 0, shuffled: false)
+  }
+}
+hiddenRanksGame(count: 2)
+hiddenRanksComputer()
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksMark" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksFrom" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksTo" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksRequest" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksAsk" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksShuffleAsk1" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksReady1" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksReady2" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksSwap1Of0" }
+]
+
+test "a table opens in the setup with every piece at home" {
+  when {
+    ticks 2
+  }
+  expect {
+    hiddenRanksPhase[0] == 0
+    hiddenRanksTurn[0] == 1
+    hiddenRanksWinner[0] == 0
+    hiddenRanksCellOf0[0] == 0
+    hiddenRanksCellOf0[39] == 39
+    hiddenRanksCellOf0[40] == 99
+    hiddenRanksCellOf0[79] == 60
+    hiddenRanksBoard0[60] == 80
+    hiddenRanksBoard0[45] == 0
+  }
+}
+
+// A shuffle deals the side's forty ranks over its forty pieces: one flag, six bombs and the rest, in the order the side's
+// own stream draws.
+test "a shuffle deals a side its whole army" {
+  when {
+    seat1: world.state.cell.set hiddenRanksShuffleAsk1 0 1 add
+    ticks 3
+  }
+  expect {
+    hiddenRanksMapping1[0] == 0
+    sum(range(0, 40), k -> hiddenRanksRank1Of0[k]) == 226
+    count(range(0, 40), k -> hiddenRanksRank1Of0[k] == 12) == 1
+    count(range(0, 40), k -> hiddenRanksRank1Of0[k] == 11) == 6
+    count(range(0, 40), k -> hiddenRanksRank1Of0[k] == 2) == 8
+    hiddenRanksRank2Of0[0] == 0
+  }
+}
+
+test "a swap exchanges two of a side's ranks and moves no piece" {
+  given {
+    hiddenRanksRank1Of0[3] = 12
+    hiddenRanksRank1Of0[30] = 2
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksSwap1Of0 a 3
+    seat1: world.state.cell.set hiddenRanksSwap1Of0 b 30
+    seat1: world.state.cell.set hiddenRanksSwap1Of0 ask 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksRank1Of0[3] == 2
+    hiddenRanksRank1Of0[30] == 12
+    hiddenRanksCellOf0[3] == 3
+    hiddenRanksCellOf0[30] == 30
+  }
+}
+
+test "play begins once both sides are ready and refuses moves before" {
+  given {
+    hiddenRanksRank1Of0[30] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 30
+    seat1: world.state.cell.set hiddenRanksTo 0 40
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksReady1 0 1
+    seat1: world.state.cell.set hiddenRanksReady2 0 1
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == -1
+    hiddenRanksCellOf0[30] == 30
+    hiddenRanksPhase[0] == 1
+    hiddenRanksPhase[1] == 0
+  }
+}
+
+test "a step moves a piece and passes the turn" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksRank1Of0[30] = 4
+    hiddenRanksRank2Of0[39] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 30
+    seat1: world.state.cell.set hiddenRanksTo 0 40
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == 1
+    hiddenRanksCellOf0[30] == 40
+    hiddenRanksBoard0[40] == 31
+    hiddenRanksMovedOf0[30] == 1
+    hiddenRanksShownOf0[30] == 0
+    hiddenRanksTurn[0] == 2
+    hiddenRanksTurn[1] == 1
+  }
+}
+
+test "a bomb never moves" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksRank1Of0[30] = 11
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 30
+    seat1: world.state.cell.set hiddenRanksTo 0 40
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == -1
+    hiddenRanksCellOf0[30] == 30
+    hiddenRanksTurn[0] == 1
+  }
+}
+
+test "no piece enters a lake or moves two squares or diagonally" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksRank1Of0[32] = 4
+    hiddenRanksRank1Of0[30] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 32
+    seat1: world.state.cell.set hiddenRanksTo 0 42
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksTo 0 41
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksFrom 0 30
+    seat1: world.state.cell.set hiddenRanksTo 0 50
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == -1
+    hiddenRanksCellOf0[32] == 32
+    hiddenRanksCellOf0[30] == 30
+    hiddenRanksTurn[0] == 1
+  }
+}
+
+test "a scout runs along an empty line and strikes at its end" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksRank1Of0[30] = 2
+    hiddenRanksRank2Of0[39] = 3
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 30
+    seat1: world.state.cell.set hiddenRanksTo 0 60
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == 2
+    hiddenRanksShownOf0[30] == 2
+    hiddenRanksShownOf0[79] == 3
+    hiddenRanksCellOf0[30] == -1
+    hiddenRanksCellOf0[79] == 60
+  }
+}
+
+test "a scout cannot pass a piece" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksRank1Of0[30] = 2
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 30
+    seat1: world.state.cell.set hiddenRanksTo 0 70
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == -1
+    hiddenRanksCellOf0[30] == 30
+  }
+}
+
+test "a strike shows both ranks and takes the weaker piece" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksRank1Of0[30] = 8
+    hiddenRanksRank2Of0[39] = 5
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == 2
+    hiddenRanksCellOf0[30] == 55
+    hiddenRanksCellOf0[79] == -1
+    hiddenRanksShownOf0[30] == 8
+    hiddenRanksShownOf0[79] == 5
+    hiddenRanksTurn[0] == 2
+  }
+}
+
+test "equal ranks both leave the board" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksRank1Of0[30] = 6
+    hiddenRanksRank2Of0[39] = 6
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksCellOf0[30] == -1
+    hiddenRanksCellOf0[79] == -1
+    hiddenRanksBoard0[55] == 0
+  }
+}
+
+// The spy takes the marshal only when the spy strikes; struck, it falls to the marshal.
+test "the spy takes the marshal when it strikes" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksCellOf0[78] = 54
+    hiddenRanksRank1Of0[30] = 1
+    hiddenRanksRank2Of0[39] = 10
+    hiddenRanksRank2Of0[38] = 10
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 2
+    seat1: world.state.cell.set hiddenRanksFrom 0 54
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksCellOf0[79] == -1
+    hiddenRanksCellOf0[30] == -1
+    hiddenRanksCellOf0[78] == 55
+    hiddenRanksShownOf0[78] == 10
+  }
+}
+
+test "a miner takes a bomb and any other striker falls to it" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[31] = 48
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksCellOf0[78] = 58
+    hiddenRanksRank1Of0[30] = 3
+    hiddenRanksRank1Of0[31] = 10
+    hiddenRanksRank2Of0[39] = 11
+    hiddenRanksRank2Of0[38] = 11
+    hiddenRanksRank2Of0[30] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 2
+    seat1: world.state.cell.set hiddenRanksFrom 0 69
+    seat1: world.state.cell.set hiddenRanksTo 0 59
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 48
+    seat1: world.state.cell.set hiddenRanksTo 0 58
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksCellOf0[30] == 55
+    hiddenRanksCellOf0[79] == -1
+    hiddenRanksCellOf0[31] == -1
+    hiddenRanksCellOf0[78] == 58
+    hiddenRanksShownOf0[78] == 11
+  }
+}
+
+test "capturing the flag wins and shows every rank" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksRank1Of0[30] = 2
+    hiddenRanksRank2Of0[39] = 12
+    hiddenRanksRank2Of0[0] = 9
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    hiddenRanksWinner[0] == 1
+    hiddenRanksPhase[0] == 2
+    hiddenRanksWins1[0] == 1
+    hiddenRanksShownOf0[40] == 9
+    hiddenRanksShownOf0[79] == 12
+  }
+}
+
+// Every other piece is rank 0, which never moves, so red's win of the one strike leaves blue nothing to move.
+test "a side left with nothing to move loses" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksRank1Of0[30] = 7
+    hiddenRanksRank2Of0[39] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 55
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 3
+  }
+  expect {
+    hiddenRanksWinner[0] == 1
+    hiddenRanksPhase[0] == 2
+  }
+}
+
+// Red shuttles between 45 and 44 while blue shuttles between 59 and 49: red's fourth move back is refused.
+test "a piece may not shuttle between two squares more than three times running" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 59
+    hiddenRanksRank1Of0[30] = 4
+    hiddenRanksRank2Of0[39] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 44
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 2
+    seat1: world.state.cell.set hiddenRanksFrom 0 59
+    seat1: world.state.cell.set hiddenRanksTo 0 49
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 44
+    seat1: world.state.cell.set hiddenRanksTo 0 45
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 2
+    seat1: world.state.cell.set hiddenRanksFrom 0 49
+    seat1: world.state.cell.set hiddenRanksTo 0 59
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 45
+    seat1: world.state.cell.set hiddenRanksTo 0 44
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 2
+    seat1: world.state.cell.set hiddenRanksFrom 0 59
+    seat1: world.state.cell.set hiddenRanksTo 0 49
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+    seat1: world.state.cell.set hiddenRanksMark 0 1
+    seat1: world.state.cell.set hiddenRanksFrom 0 44
+    seat1: world.state.cell.set hiddenRanksTo 0 45
+    seat1: world.state.cell.set hiddenRanksRequest 0 1 add
+    ticks 2
+  }
+  expect {
+    hiddenRanksResult[0] == -1
+    hiddenRanksCellOf0[30] == 44
+    hiddenRanksShuttles1[0] == 3
+    hiddenRanksTurn[0] == 1
+  }
+}
+
+test "a new game sends every piece home and deals both armies again" {
+  given {
+    hiddenRanksPhase[0] = 2
+    hiddenRanksWinner[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksShownOf0[30] = 4
+  }
+  when {
+    seat1: world.state.cell.set hiddenRanksAsk 0 1 add
+    ticks 4
+  }
+  expect {
+    hiddenRanksPhase[0] == 0
+    hiddenRanksWinner[0] == 0
+    hiddenRanksCellOf0[30] == 30
+    hiddenRanksShownOf0[30] == 0
+    sum(range(0, 40), k -> hiddenRanksRank1Of0[k]) == 226
+    sum(range(0, 40), k -> hiddenRanksRank2Of0[k]) == 226
+  }
+}
+
+// The computer arranges an empty side's shuffled army with its flag on the back row and a bomb in front of it, and is
+// ready; then it plays its turns.
+test "the computer arranges its army and readies it" {
+  given {
+    hiddenRanksComputer2[0] = 1
+    hiddenRanksShuffleAsk2[0] = 1
+  }
+  when {
+    ticks 12
+  }
+  expect {
+    hiddenRanksReady2[0] == 1
+    hiddenRanksReady1[0] == 0
+    minimum(range(0, 40), k -> (hiddenRanksRank2Of0[k] == 12) ? k : 99) < 10
+    hiddenRanksRank2Of0[minimum(range(0, 40), k -> (hiddenRanksRank2Of0[k] == 12) ? k : 99) + 10] == 11
+    sum(range(0, 40), k -> hiddenRanksRank2Of0[k]) == 226
+  }
+}
+
+// The computer at red sees blue's sergeant shown beside its general and takes it.
+test "the computer takes a shown weaker piece" {
+  given {
+    hiddenRanksPhase[0] = 1
+    hiddenRanksComputer1[0] = 1
+    hiddenRanksCellOf0[30] = 45
+    hiddenRanksCellOf0[79] = 55
+    hiddenRanksRank1Of0[30] = 9
+    hiddenRanksRank2Of0[39] = 4
+    hiddenRanksShownOf0[79] = 4
+  }
+  when {
+    ticks 10
+  }
+  expect {
+    hiddenRanksCellOf0[30] == 55
+    hiddenRanksCellOf0[79] == -1
+  }
+}
+
+test "two computers play a shuffled game" {
+  given {
+    hiddenRanksComputer1[1] = 1
+    hiddenRanksComputer2[1] = 1
+    hiddenRanksShuffleAsk1[1] = 1
+    hiddenRanksShuffleAsk2[1] = 1
+  }
+  when {
+    ticks 400
+  }
+  expect {
+    hiddenRanksPhase[1] >= 1
+    hiddenRanksMoves[1] > 20
+    hiddenRanksPhase[0] == 0
+  }
+}

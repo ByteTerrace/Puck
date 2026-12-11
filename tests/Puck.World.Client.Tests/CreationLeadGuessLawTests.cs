@@ -124,14 +124,14 @@ public sealed class CreationLeadGuessLawTests {
         // The table persists between frames, as a frame source's does, and only a new table is owed whole: a pack whose
         // every row is owed holds no pose.
         var held = Tables.GetOrCreateValue(key: pool);
-        var fresh = (held.Rows.Length != pool.DynamicSlotCount);
+        var fresh = (held.Rows.Length != pool.Seats.End);
 
-        if (fresh) { held.Rows = new DynamicTransform[pool.DynamicSlotCount]; }
+        if (fresh) { held.Rows = new DynamicTransform[pool.Seats.End]; }
         var transforms = held.Rows;
         var moved = new SdfMovedTransforms();
 
         moved.Begin(everything: fresh, tableRows: transforms.Length);
-        pool.PackTransforms(client: source, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+        pool.PackTransforms(client: source, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
         Assert.True(condition: pool.TryBodyRig(bodyIndex: 0, state: out var rig));
 
         return new Reading(
@@ -162,11 +162,12 @@ public sealed class CreationLeadGuessLawTests {
         Assert.Equal(expected: (0f, WorldRigDriver.SourceCell), actual: during.Shared);
         Assert.Equal(expected: WorldRigDriver.SourceLead, actual: during.Guess!.Value.Source);
         Assert.True(condition: (during.Guess.Value.Phase > 0f), userMessage: $"phase {during.Guess.Value.Phase}");
-        // The overlay reads the body's own slots from rows past every row the pool and its program name.
+        // The overlay reads the body's own slots from a seat of its own, taken after the body's, which no row the pool and
+        // its program name shares.
         var overlay = during.Overlay;
 
         Assert.Equal(expected: 0, actual: overlay.FirstSlot);
-        Assert.Equal(expected: (pool.ArticulatedSlotCount + pool.Rigid.SlotCount), actual: overlay.OverlaySlot);
+        Assert.True(condition: (overlay.OverlaySlot >= (overlay.FirstSlot + overlay.SlotCount)), userMessage: $"overlay rows {overlay.OverlaySlot}+{overlay.SlotCount} against the body's {overlay.FirstSlot}+{overlay.SlotCount}");
         Assert.True(condition: (overlay.SlotCount > 1));
         // The shared rows are what they were before the guess, bit for bit; only the layer's rows move.
         Assert.Equal(expected: before.Table.AsSpan(start: 0, length: overlay.OverlaySlot).ToArray(), actual: during.Table.AsSpan(start: 0, length: overlay.OverlaySlot).ToArray());
@@ -233,7 +234,7 @@ public sealed class CreationLeadGuessLawTests {
     [Theory]
     public void AGuessForAnotherBodyOrNoGuessMakesNoLayer(int body) {
         var (client, pool) = Stage();
-        var rows = pool.DynamicSlotCount;
+        var rows = pool.Seats.End;
         IWorldSeatGuess? guess = ((body < 0) ? null : new FakeGuess(body: body) { InForce = true });
 
         for (var tick = 1UL; (tick <= 6UL); tick++) {

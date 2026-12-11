@@ -405,9 +405,9 @@ public sealed partial class WorldPopulation {
             if (player.SleepsThrough(contactFieldVersion: contactFieldVersion)) {
                 continue;
             }
-            // A body holding a pass steps in the serial partition, where its passes are opened on the contact set
+            // A body passing a row steps in the serial partition, where its passes are opened on the contact set
             // (HoldPasses). Read before the plan below settles the body's cadence, from the body as the tick found it.
-            var local = (player.StepIsLocal && ProducerIsLocal(entry: entry, body: player, index: index) && !HoldsPasses(index: index));
+            var local = (player.StepIsLocal && ProducerIsLocal(entry: entry, body: player, index: index) && !PassesRows(index: index));
             bool planned;
             AutonomyStep step;
 

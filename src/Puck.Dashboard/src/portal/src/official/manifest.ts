@@ -79,7 +79,7 @@ export interface ManifestSourceEntry extends ManifestFileEntry {
   readonly name: string;
 }
 
-export type AssetFamily = "music" | "table" | "patch" | "tune";
+export type AssetFamily = "font" | "music" | "table" | "patch" | "tune";
 
 export interface ManifestAssetEntry extends ManifestFileEntry {
   readonly family: AssetFamily;

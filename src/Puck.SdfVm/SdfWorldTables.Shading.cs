@@ -240,9 +240,10 @@ public sealed partial class SdfWorldTables {
 
         for (var row = 0; (row < draws.Count); row++) {
             var draw = draws[row];
-            // A draw whose mesh has not landed yet has no box: count it visible, so its programs are not starved.
-            if ((draw.Mesh is not null)
-                && SdfMeshBox.TryOf(box: out var box, draw: in draw, transforms: m_motionTransforms)
+            // A free row, or one naming an empty slot of its group's stride, draws nothing.
+            if (draw.Mesh is null) { continue; }
+            // A draw whose box the host cannot read (a skinned one) counts visible, so its programs are not starved.
+            if (SdfMeshBox.TryOf(box: out var box, draw: in draw, transforms: m_motionTransforms)
                 && !frame.DisplayDemand.Observers.Any(predicate: view => box.MaySee(camera: view.Camera, far: view.FarDistance, margin: SdfMeshBox.ViewMargin))) { continue; }
             if (draw.MaterialIndices is { } indices) {
                 foreach (var material in indices) { Add(material: material); }

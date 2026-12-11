@@ -65,9 +65,14 @@ public static class SdfCadenceWork {
     public static readonly WorkKind VolumesDropped = new(name: "sdf.volumes.dropped", unit: "media", workClass: WorkClass.Pacing);
     /// <summary>Counts the pose kernel's dispatches an upload recorded, one for each pose set.</summary>
     public static readonly WorkKind PoseDispatches = new(name: "sdf.pose.dispatches", unit: "dispatches", workClass: WorkClass.Pacing);
-    /// <summary>Counts the pose dispatches an upload skipped because everything the kernel reads stood as the ring slot's
-    /// posed vertices were last posed from it (<see cref="SdfPoseStanding"/>).</summary>
+    /// <summary>Counts the pose dispatches an upload skipped because the buffer its ring slot reads held every posed row
+    /// current (<see cref="SdfPoseStanding"/>, <see cref="SdfMeshPosedRows"/>).</summary>
     public static readonly WorkKind PoseStood = new(name: "sdf.pose.stood", unit: "dispatches", workClass: WorkClass.Pacing);
-    /// <summary>Gets the process's cadence, screen-slot, bounded-media and pose-dispatch counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped, VolumesDropped, PoseDispatches, PoseStood]);
+    /// <summary>Counts the pose kernel's groups the uploads dispatched, one a job of a posed row's vertices (or of bent
+    /// rows' leans) a pose set: the rows whose inputs moved since the buffer last held them, not every posed row.</summary>
+    public static readonly WorkKind PoseJobs = new(name: "sdf.pose.jobs", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Counts the posed rows the uploads posed, one a row a pose set.</summary>
+    public static readonly WorkKind PoseRows = new(name: "sdf.pose.rows", unit: "rows", workClass: WorkClass.Pacing);
+    /// <summary>Gets the process's cadence, screen-slot, bounded-media and pose counts.</summary>
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped, VolumesDropped, PoseDispatches, PoseStood, PoseJobs, PoseRows]);
 }

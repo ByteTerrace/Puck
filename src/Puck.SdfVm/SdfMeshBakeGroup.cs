@@ -128,6 +128,26 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <summary>Gets the form the group was sealed with (<see cref="SdfMeshGeometryBuilder.Form"/>): its geometry without
     /// the poses of the slots besides its own.</summary>
     public UInt128 Form { get; private set; }
+    /// <summary>Returns the form the group would seal at another tier, held to its rungs as its own is
+    /// (<see cref="FinestTier"/>, <see cref="CoarsestTier"/>): its shape with that tier and its operands keyed where they
+    /// snap at that tier's cell. No instruction is hashed again, so a ladder of rungs is asked of the store at the cost
+    /// of its operands.</summary>
+    /// <param name="tier">The tier asked.</param>
+    /// <param name="transforms">The frame's dynamic transforms the operands are keyed at.</param>
+    /// <returns>The form.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
+    public UInt128 FormAt(int tier, IReadOnlyList<DynamicTransform> transforms) {
+        var held = SdfMeshTier.Clamp(coarsest: CoarsestTier, finest: FinestTier, tier: tier);
+
+        return Geometry.FormAt(cell: SdfMeshTier.Cell(tier: held), tier: held, transforms: transforms);
+    }
+    /// <summary>Returns the geometry the group would seal at another tier, held to its rungs as its own is, or
+    /// <see langword="null"/> for a group that reads an operand, whose snapped pose moves with the tier's cell, so only
+    /// planning it again answers.</summary>
+    /// <param name="tier">The tier asked.</param>
+    /// <returns>The geometry, or <see langword="null"/>.</returns>
+    public SdfMeshGeometry? SealedAt(int tier) =>
+        (Geometry.ReadsOperands ? null : Geometry.GeometryAt(tier: SdfMeshTier.Clamp(coarsest: CoarsestTier, finest: FinestTier, tier: tier)));
     /// <summary>Gets the group's shape: what its geometry hashes before its tier and its operands' poses join it, so a
     /// group planned again at another tier, or whose operand moved, keeps its shape, and a group whose instructions,
     /// members or box an edit changed takes another.</summary>
@@ -167,17 +187,21 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// which a bake job writes into the table its kernel reads, so its samples never read another snapshot.</summary>
     public (int Handle, SdfSampledSnapshot Snapshot)[] SampledSnapshots { get; private set; } = [];
 
-    /// <summary>Takes the snapshots and displacement of a group another program planned at this group's place with the same
-    /// geometry, whose handles are that program's: a group kept from one program into the next samples and draws through
-    /// the next program's handles.</summary>
+    /// <summary>Takes what a group another program planned at this group's place with the same geometry read of that
+    /// program beyond the geometry: its snapshots and displacement, whose handles are that program's, its field's
+    /// instruction count, and the flags its materials set (<see cref="Glass"/>, <see cref="CastsNoShadow"/>). A group kept
+    /// from one program into the next samples, prices and draws as the next program's plan of it does; glass is in the
+    /// geometry, so a kept group's never moves, while the shadow flag is the draw's alone and may.</summary>
     /// <param name="planned">The group the next program planned.</param>
     /// <exception cref="ArgumentNullException"><paramref name="planned"/> is <see langword="null"/>.</exception>
-    internal void AdoptSampled(SdfMeshBakeGroup planned) {
+    internal void AdoptPlanned(SdfMeshBakeGroup planned) {
         ArgumentNullException.ThrowIfNull(argument: planned);
 
         SampledSnapshots = planned.SampledSnapshots;
         Displacement = planned.Displacement;
         FieldInstructions = planned.FieldInstructions;
+        Glass = planned.Glass;
+        CastsNoShadow = planned.CastsNoShadow;
     }
 
     /// <summary>Gets or sets the low corner of the group's box: its members' bounds when planned, then what the bake's
@@ -383,9 +407,40 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         return replanned;
     }
 
+    /// <summary>Plans the groups of some of a program's instances, as <see cref="Plan{T}"/> plans them, and the group of
+    /// the segments no instance owns when asked: a plan of what a change of the program reaches, whose cost is those
+    /// instances' and never the program's (the world group's excepted, which reads every instruction).</summary>
+    /// <typeparam name="T">The group type the caller keeps.</typeparam>
+    /// <param name="program">The program.</param>
+    /// <param name="instances">The instances, ascending, each group's whole: every instance of a static run that bakes
+    /// together, and every instance riding a dynamic slot that bakes with its slot.</param>
+    /// <param name="world">Whether to plan the group of the segments no instance owns.</param>
+    /// <param name="transforms">The frame's dynamic transforms.</param>
+    /// <param name="farDistance">The frame's far distance, which clamps a bound past it.</param>
+    /// <param name="create">Makes a group of a selector and whether it is dynamic.</param>
+    /// <param name="sampled">The frame's sampled set.</param>
+    /// <param name="tier">The tier each group bakes at, as <see cref="Plan{T}"/> takes it.</param>
+    /// <returns>The groups, in the order of their first instances, the world group last.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static List<T> PlanInstances<T>(SdfProgram program, IReadOnlyList<int> instances, bool world, IReadOnlyList<DynamicTransform> transforms, float farDistance, Func<int, bool, T> create, SdfSampledSet sampled, Func<SdfMeshBakeGroup, int>? tier = null) where T : SdfMeshBakeGroup {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        ArgumentNullException.ThrowIfNull(argument: instances);
+        ArgumentNullException.ThrowIfNull(argument: transforms);
+        ArgumentNullException.ThrowIfNull(argument: create);
+        ArgumentNullException.ThrowIfNull(argument: sampled);
+
+        var groups = PlanGroups(create: create, farDistance: farDistance, instances: instances, program: program, sampled: sampled, tier: tier, transforms: transforms);
+
+        if (world && (WorldGroup(create: create, program: program, reach: Reach(farDistance: farDistance), sampled: sampled, tier: tier, transforms: transforms) is { } planned)) {
+            groups.Add(item: planned);
+        }
+        return groups;
+    }
+
     private static float Reach(float farDistance) => MathF.Max(x: 1f, y: farDistance);
-    // Plans every group, or with `instances` the dynamic groups of those instances alone (ascending, each a whole group's: a
-    // slot's instances baked together, or one baked separately), each sealed and listed at its first instance.
+    // Plans every group, or with `instances` the groups of those instances alone (ascending, each a whole group's: a static
+    // run's instances, a slot's instances baked together, or one baked separately), each sealed and listed at its first
+    // instance.
     private static List<T> PlanGroups<T>(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, SdfSampledSet sampled, float farDistance, IReadOnlyList<int>? instances, Func<int, bool, T> create, Func<SdfMeshBakeGroup, int>? tier) where T : SdfMeshBakeGroup {
         var groups = new List<T>();
         var bySlot = new Dictionary<int, T>();
@@ -401,7 +456,6 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             var instance = all[index];
 
             if (!instance.Active) { continue; }
-            if ((instances is not null) && !instance.IsDynamic) { continue; }
 
             var radius = (float.IsFinite(f: instance.Radius) ? MathF.Min(x: instance.Radius, y: reach) : reach);
             // A dynamic bound is a sphere about the slot's position offset along world axes; about the slot's origin in its

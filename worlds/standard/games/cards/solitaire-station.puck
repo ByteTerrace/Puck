@@ -44,7 +44,14 @@
 //   reads its cards (a stock does not: its cards lie at layers of their own) and the zone whose place it shares;
 // - `stock`: the zone whose layers the stock's cards (`<rows>StockOf`) lie at;
 // - `lifts` and `draws`: the zones a pick lifts a run from, and the zones a pick draws from;
-// - `start`: the zone the cursor starts at, and `playing` and `won` the stages a game is played and solved at.
+// - `start`: the zone the cursor starts at, and `playing` and `won` the stages a game is played and solved at;
+// - for a game over its own deck, `cards`, the number of cards (52 by default), `deck`, the table row their keys are
+//   (`cardDeck`), and `bodies`, the card bodies it stands (`solitaireBodies`: the family keying each body's card, the
+//   holodeck rows of the pool it stands while the game is shown, and `tables`, how many stations may show the game at once,
+//   since the room reserves bodies for that many), the station's shared 52 by default;
+// - `stockPerLayer`: how many stock cards lie at one layer of the stock's outline (1 by default, a card a layer);
+// - `knee` and `tail`: a column fans `solitaireFan` a card until its `knee`th card and `tail` a card after it, so a long
+//   column stays on the glass (no knee by default).
 import "card-station"
 
 // A column fans its cards this far toward the player, card after card.
@@ -61,15 +68,25 @@ let solitaireHeldRise = 0.008
 
 // A pile of a layout: zone `zone`, the pile family `pile` (a deal's cards in it), the pile family `under` holding the
 // face-down part of the same column ("" for none), at most `cap` cards, read by the glass unless `read` is false, and
-// standing at the place of zone `over` when that is not -1.
-function solitairePile(zone, pile, cap, under = "", read = true, over = -1) = {
+// standing at the place of zone `over` when that is not -1. A pile of `wrap` cards or more at its place lays each run of
+// `wrap` cards at a place of its own, the next beside the last (eight completed runs along the top row), none for a pile
+// standing at one place.
+function solitairePile(zone, pile, cap, under = "", read = true, over = -1, wrap = 0) = {
   zone: zone
   pile: pile
   under: under
   cap: cap
   read: read
   over: over
+  wrap: wrap
 }
+
+// A layout's cards: how many, the table row their keys are and the bodies that stand for them, a game over the station's
+// shared 52 cards leaving them out.
+function solitaireCards(layout) = layout.cards ?? 52
+function solitaireDeck(layout) = layout.deck ?? "cardDeck"
+let solitaireSharedBodies = { cardOf: "cardStationCardOf", rows: holodeckRows, own: false }
+function solitaireBodies(layout) = layout.bodies ?? solitaireSharedBodies
 
 // The layout's piles by zone: the zones there are (one more than the highest), the pile of a zone (a record with an empty
 // pile and no cards for a zone no pile takes), the cards a zone's slots number and where they start.
@@ -92,9 +109,28 @@ function solitaireColumnOf(layout, z) = let home = solitaireHome(layout, z) in
 contains(layout.top, home) ? indexOf(layout.top, home) : indexOf(layout.tableau, home)
 function solitaireColumnX(layout, z) = (solitaireCentreX +
   (((layout.columns - 1) / 2) - solitaireColumnOf(layout, z)) * layout.pitch)
-// The glass's z of the card `j` places into a zone: along the top row's line, or fanned down the tableau.
+// The glass's z of the card `j` places into a zone: along the top row's line, or fanned down the tableau, `solitaireFan` a
+// card until the layout's knee and its tail a card after it.
+function solitaireKnee(layout) = layout.knee ?? 99999
+function solitaireTail(layout) = layout.tail ?? solitaireFan
+function solitaireFanned(layout, j) = solitaireFan * minimum(j, solitaireKnee(layout)) +
+  solitaireTail(layout) * maximum(j - solitaireKnee(layout), 0)
 function solitaireRowZ(layout, z, j) = solitaireOnTop(layout, z) ? solitaireTopRowZ : (solitaireTableauZ -
-  solitaireFan * j)
+  solitaireFanned(layout, j))
+// The card `j` places into a zone lies at the place `solitairePlaceOf` runs along from the zone's own, at the layer
+// `solitaireLayerOf` over the glass there.
+function solitaireWrap(layout, z) = solitairePileAt(layout, z).wrap ?? 0
+function solitairePlaceOf(layout, z, j) = (solitaireWrap(layout, z) > 0) ? floor(j / solitaireWrap(layout, z)) : 0
+function solitaireLayerOf(layout, z, j) = (solitaireWrap(layout, z) > 0) ? (j % solitaireWrap(layout, z)) : j
+function solitaireSlotX(layout, z, j) = solitaireColumnX(layout, z) - solitairePlaceOf(layout, z, j) * layout.pitch
+// The places a zone's outline stands at: one, or one a run of `wrap` cards.
+function solitairePlaces(layout, z) = (solitaireWrap(layout, z) > 0) ? floor(
+  solitairePileAt(layout, z).cap / solitaireWrap(layout, z)
+) : 1
+// How many cards down a column's fan a point `d` below its first card reaches: the inverse of `solitaireFanned`.
+function solitaireFannedAt(layout, d) = isAbsent(layout.knee) ? (d / solitaireFan) :
+  ((d <= solitaireFan * layout.knee) ? (d / solitaireFan) : (layout.knee +
+    (d - solitaireFan * layout.knee) / solitaireTail(layout)))
 
 // The piles the glass reads, a pile a tick: each read pile with the face-down part under it read first, as a pile of its
 // own, and the face-up part read after it, its cards standing past the face-down ones.
@@ -154,39 +190,68 @@ template solitaireStationPrototypes() {
   solitaireSpot(name: "solitaireSpotHidden", depth: -0.01)
 }
 
+// What every solitaire game of a room of stations shares (../../game-station-set.puck's kits), once a world: its piles'
+// outlines.
+template solitaireStationKitWorld(stations, games) {
+  prototypes {
+    solitaireStationPrototypes()
+  }
+}
+let solitaireStationKit = { id: "solitaire", world: solitaireStationKitWorld, rules: gameStationNoKit }
+
+// A solitaire game's bodies at a station: the station's deck, unless the game stands cards of its own, and its markers.
+function solitaireStationBodies(layout, station) = concat(
+  solitaireBodies(layout).own ? [] : cardStationPool(station),
+  solitaireMarkers(layout, station),
+  solitaireBodies(layout).own ? cardStationPool(station, solitaireBodies(layout).faces, solitaireBodies(layout).name) :
+    []
+)
+
 // What the world holds for a game's station at each of `stations`, at its top level where its body order wants the
-// markers: the outline of every pile (shown while the game is) and the markers' pool, which stands while the game is shown.
+// markers: the outline of every pile (shown while the game is), the markers' pool, which stands while the game is shown,
+// and for a game over cards of its own (`layout.bodies`) their pool.
+// Written once against the station template (game-station.puck): every station stands it.
 template solitaireStationSet(layout, stations) {
   let markerRows = solitaireMarkerRows(layout)
   let tableRow = $"{layout.game.rows}Table"
+  let bodies = solitaireBodies(layout)
+  let station = gameStationTemplate
+  let index = gameStationInstance
   placements {
-    for (station, index) in stations {
+    holodeckPool(
+      bodies: solitaireMarkers(layout, station),
+      kit: "cardSlab",
+      pool: $"{index}",
+      parent: station.parent,
+      rows: markerRows
+    )
+    if bodies.own {
       holodeckPool(
-        bodies: solitaireMarkers(layout, station),
+        bodies: cardStationPool(station, bodies.faces, bodies.name),
         kit: "cardSlab",
         pool: $"{index}",
-        parent: (station.parent ?? null),
-        rows: markerRows
+        parent: station.parent,
+        rows: bodies.rows
       )
-      for pile in filter(layout.piles, p => p.over < 0 and p.zone >= 0) {
-        placement $"{station.id}-{layout.game.rules}-spot-{pile.zone}" {
-          prototype: "solitaireSpotHidden"
-          if not isAbsent(station.parent) {
-            parent: station.parent
+    }
+    for (pile, spot) in flatMap(
+      filter(layout.piles, p => p.over < 0 and p.zone >= 0),
+      p => map(range(0, solitairePlaces(layout, p.zone)), k => { zone: p.zone, place: k })
+    ) {
+      placement $"{station.id}-{layout.game.rules}-spot-{pile.zone}-{pile.place}" {
+        prototype: "solitaireSpotHidden"
+        parent: station.parent
+        position: gameStationWorld(
+          station,
+          solitaireColumnX(layout, pile.zone) - pile.place * layout.pitch,
+          solitaireOnTop(layout, pile.zone) ? solitaireTopRowZ : solitaireTableauZ
+        )
+        respond [
+          {
+            when: state(state: tableRow, key: $"{index}", comparison: Equal, value: 1)
+            prototypeId: "solitaireSpot"
           }
-          position: gameStationWorld(
-            station,
-            solitaireColumnX(layout, pile.zone),
-            solitaireOnTop(layout, pile.zone) ? solitaireTopRowZ : solitaireTableauZ
-          )
-          yawDegrees: gameStationYaw(station)
-          respond [
-            {
-              when: state(state: tableRow, key: $"{index}", comparison: Equal, value: 1)
-              prototypeId: "solitaireSpot"
-            }
-          ]
-        }
+        ]
       }
     }
   }
@@ -211,8 +276,8 @@ template solitaireSlotsGraph(layout) {
             range(0, solitairePileAt(layout, z).cap),
             j => {
               id: $"z{z}-{j}",
-              centre: cardStationLocal(solitaireColumnX(layout, z), solitaireRowZ(layout, z, j)) +
-                [0, cardStationSurface + cardStationLayer * j, 0]
+              centre: cardStationLocal(solitaireSlotX(layout, z, j), solitaireRowZ(layout, z, j)) +
+                [0, cardStationSurface + cardStationLayer * solitaireLayerOf(layout, z, j), 0]
             }
           )
         ),
@@ -261,13 +326,13 @@ template solitaireStationState(layout, stations) {
   let away = solitaireSlots(layout)
   let markerRows = solitaireMarkerRows(layout)
 
-  table $"{rows}StationSlotBase" capacity(zones) = slice(solitaireBases(layout), 0, zones)
-  table $"{rows}StationTopSlot" capacity(zones) = map(solitaireCaps(layout), cap => maximum(cap - 1, 0))
-  table $"{rows}StationUnder" capacity(zones) = map(
+  table $"{rows}StationSlotBase" capacity(zones) ruleOwned = slice(solitaireBases(layout), 0, zones)
+  table $"{rows}StationTopSlot" capacity(zones) ruleOwned = map(solitaireCaps(layout), cap => maximum(cap - 1, 0))
+  table $"{rows}StationUnder" capacity(zones) ruleOwned = map(
     range(0, zones),
     z => (solitairePileAt(layout, z).under != "") ? 1 : 0
   )
-  table $"{rows}StationPick" capacity(zones) = map(
+  table $"{rows}StationPick" capacity(zones) ruleOwned = map(
     range(0, zones),
     z => contains(layout.draws, z) ? 2 : (contains(layout.lifts, z) ? 1 : 0)
   )
@@ -282,15 +347,38 @@ template solitaireStationState(layout, stations) {
     $"{stations[s].id}-{layout.game.rules}-cursor" = 0
     $"{stations[s].id}-{layout.game.rules}-held" = 1
   }
-  table $"{rows}StationSlotOf"[count] capacity(52) bounds(0..(2 * away + 1)) = map(range(0, 52), k => 2 * away)
+  table $"{rows}StationSlotOf"[count] capacity(solitaireCards(layout)) bounds(0..(2 * away + 1)) = map(
+    range(0, solitaireCards(layout)),
+    k => 2 * away
+  )
   table $"{rows}StationCardAtOf"[count] capacity(away + 1) = map(range(0, away + 1), slot => -1)
 
-  cardStationStatusState(game: layout.game, count: count, lines: [layout.title, "DEALING", "SOLVED  -  TAP NEW GAME"])
+  cardStationStatusState(
+    game: layout.game,
+    count: count,
+    lines: [layout.title, "DEALING", "SOLVED  -  TAP NEW GAME", $"{layout.title} IS PLAYING AT ANOTHER TABLE"],
+    limited: solitaireBodies(layout).own
+  )
   holodeckState(
     bodies: flatMap(stations, station => solitaireMarkers(layout, station)),
     pools: map(range(0, count), s => $"{s}"),
     rows: markerRows
   )
+  if solitaireBodies(layout).own {
+    table $"{solitaireBodies(layout).cardOf}"[count] as s capacity(solitaireCards(layout)) {
+      for k in range(0, solitaireCards(layout)) {
+        $"{stations[s].id}-{solitaireBodies(layout).name}{k}" = k
+      }
+    }
+    holodeckState(
+      bodies: flatMap(
+        stations,
+        station => cardStationPool(station, solitaireBodies(layout).faces, solitaireBodies(layout).name)
+      ),
+      pools: map(range(0, count), s => $"{s}"),
+      rows: solitaireBodies(layout).rows
+    )
+  }
 }
 
 // Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile `under` it in the
@@ -298,7 +386,7 @@ template solitaireStationState(layout, stations) {
 // arena's position view of the pile. The slot a card reads at is twice the layout's slot, and one more for a face-down
 // card (`down`). Each read sweeps the pile's family, a station's cards each a binding, and writes the card's slot and the
 // slot's card.
-template solitaireRead(game, turn, base, pile, under, down) {
+template solitaireRead(game, turn, base, pile, under, down, deck = "cardDeck") {
   let slotOf = $"{game.rows}StationSlotOf"
   let cardAt = $"{game.rows}StationCardAtOf"
   let shown = $"{game.rows}Table"
@@ -311,7 +399,7 @@ template solitaireRead(game, turn, base, pile, under, down) {
       mode: Level
       forEach: pile
       slotOf[$member][$each] = slot * 2 + down
-      cardAt[$member][slot] = cardDeck[$each]
+      cardAt[$member][slot] = deck[$each]
     }
   } else {
     rule $"{game.rules}-glass-read-{turn}" {
@@ -320,7 +408,7 @@ template solitaireRead(game, turn, base, pile, under, down) {
       mode: Level
       forEach: pile
       slotOf[$member][$each] = slot * 2 + down
-      cardAt[$member][slot] = cardDeck[$each]
+      cardAt[$member][slot] = deck[$each]
     }
   }
 }
@@ -330,7 +418,7 @@ template solitaireRead(game, turn, base, pile, under, down) {
 // (`forEach: <rows>Table`, `$each` the station's place in the list) and a rule about a station's cards or markers sweeps
 // a family (`$member` the station's place, `$each` the card or marker), so a change at one station wakes and costs that
 // station's bindings alone.
-template solitaireStationRules(layout, row) {
+template solitaireStationRules(layout, row, count = 0) {
   let game = layout.game
   let rows = game.rows
   let shown = $"{rows}Table"
@@ -376,6 +464,14 @@ template solitaireStationRules(layout, row) {
   let wide = columns / 2
   let stockBase = solitaireBases(layout)[layout.stock]
   let stockLayers = solitairePileAt(layout, layout.stock).cap
+  let stockPerLayer = layout.stockPerLayer ?? 1
+  let bodies = solitaireBodies(layout)
+  let bodyOf = bodies.cardOf
+  let bodyLive = bodies.rows.live
+  let bodyAt = bodies.rows.at
+  let bodyShown = bodies.rows.shown
+  let bodySince = bodies.rows.since
+  let deck = solitaireDeck(layout)
   let pileNames = concat(
     map(range(0, zoneCount), z => solitairePileAt(layout, z).pile),
     map(range(0, zoneCount), z => solitairePileAt(layout, z).under)
@@ -383,7 +479,7 @@ template solitaireStationRules(layout, row) {
   let startBand = solitaireOnTop(layout, layout.start) ? 0 : 1
   let startCol = solitaireColumnOf(layout, layout.start)
 
-  cardStationTable(game: game, row: row)
+  cardStationTable(game: game, row: row, limit: (bodies.tables ?? null), count: count)
   cardStationChairs(game: game, seats: 1, computers: false)
   cardStationNewMatch(game: game)
 
@@ -432,20 +528,40 @@ template solitaireStationRules(layout, row) {
       base: solitaireBases(layout)[read.zone],
       pile: read.pile,
       under: read.under,
-      down: read.down
+      down: read.down,
+      deck: deck
     )
+  }
+
+  // A game with cards of its own stands them while the station shows it, and releases them otherwise (the station's
+  // shared cards stand by card-station.puck's `cardStationRules`).
+  if bodies.own {
+    rule $"{game.rules}-cards-shown" {
+      local standing = shown[$member] == 1
+      when bodyShown[$member] != standing
+      mode: Level
+      forEach: gameStationOf
+      holodeckShow(pool: $member, shown: standing, shownRow: bodyShown, since: bodySince)
+    }
   }
 
   // Then, while the game is shown, each of the station's cards (card-station.puck) lies at its slot, face up or face
   // down: posed once it stands, and again whenever the slot or face it should show is not the one it was last posed at.
   rule $"{game.rules}-pose" {
-    local card = cardStationCardOf[$member][$each]
+    local card = bodyOf[$member][$each]
     local stocked = (stock[$member][card] ?? 0) == 1
-    local key = stocked ? ((stockBase + card % stockLayers) * 2 + 1) : slotOf[$member][card]
-    local posed = cardStationMark($member, key)
-    when shown[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
+    local layer = minimum((reduce(position, stock[$member])[card] ?? 0) / stockPerLayer, stockLayers - 1)
+    local key = stocked ? ((stockBase + layer) * 2 + 1) : slotOf[$member][card]
+    local posed = cardStationMark($member, key, bodySince)
+    when shown[$member] == 1 and bodyAt[$each] != posed and holodeckStands(
+        $member,
+        bodyLive,
+        bodyAt,
+        bodyShown,
+        bodySince
+      )
     mode: Level
-    forEach: cardStationCardOf
+    forEach: bodyOf
     if (key & 1) == 1 {
       poseCell(
         key: `placement:$each`,
@@ -465,7 +581,7 @@ template solitaireStationRules(layout, row) {
         frame: `placement:$each`
       )
     }
-    holodeckAt[$each] = posed
+    bodyAt[$each] = posed
   }
 
   // ---- The cursor ------------------------------------------------------------------------------------------------
@@ -547,7 +663,7 @@ template solitaireStationRules(layout, row) {
     local z = gameStationCellZ(pointed)
     local col = toInt((solitaireCentreX + wide * pitch - x) / pitch + 1) - 1
     local top = z >= (solitaireTopRowZ - cardStationHalfTall - 0.01)
-    local fanned = toInt(maximum((solitaireTableauZ + cardStationHalfTall - z) / solitaireFan, 0))
+    local fanned = toInt(solitaireFannedAt(layout, maximum(solitaireTableauZ + cardStationHalfTall - z, 0)))
     local zone = top ? topZone[col] : tableauZone[col]
     local onBoard = (pointed >= 0) and (z >= gameStationBoard.z0) and (z <= gameStationBoard.z1)
     when shown[$each] == 1 and pointed != seatPointer[$each]

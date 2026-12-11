@@ -110,6 +110,18 @@ public enum TransformRefusal : byte {
     [Refusal(door: "state.transform", condition: "a boardDistance's cost or goal board does not lie over the written board's topology, or its declared goal set does not lower at the board's width", kind: RefusalKind.Verdict)]
     BoardDistanceOperands,
 
+    /// <summary>A boardHops addresses no integer board row, or a hop count it writes is refused by the row.</summary>
+    [Refusal(door: "state.transform", condition: "a boardHops addresses no integer board row, or a hop count it writes is refused by the row", kind: RefusalKind.Verdict)]
+    BoardHopsBoard,
+
+    /// <summary>A boardHops's occupancy board does not lie over the written board's topology.</summary>
+    [Refusal(door: "state.transform", condition: "a boardHops's occupancy board does not lie over the written board's topology", kind: RefusalKind.Verdict)]
+    BoardHopsOperands,
+
+    /// <summary>A boardHops's source names no cell of the board's topology.</summary>
+    [Refusal(door: "state.transform", condition: "a boardHops's source names no cell of the board's topology", kind: RefusalKind.Verdict)]
+    BoardHopsOrigin,
+
     /// <summary>An arrange addresses no ordered zone of at most <see cref="StateReader.MaxArrangementTokens"/> tokens
     /// every one of which its domain declares.</summary>
     [Refusal(door: "state.transform", condition: "an arrange addresses no ordered zone of at most 20 tokens every one of which its domain declares", kind: RefusalKind.Verdict)]

@@ -1,0 +1,153 @@
+// The companion's expression (../../standard/companion-expression.puck), each scenario booted in the companion lab:
+// `puck test worlds/debug/labs/companion-tests.puck --jobs 1 --reproduce`. Seat 1's companion is the body inhabiting
+// `companion0`, hovering by her at the course's south end, out of reach of the lab's interests, so with no cue it is
+// content. The claims read what the simulation decides (the mood, its rate, the cues' lapse, the lights' power); how
+// the rig and the materials show it is judged windowed, on the lab's portrait cameras.
+
+schema: "puck.world.definition.v1"
+documentId: "companion-lab"
+
+import "companion" defaults
+
+test "with nothing to show, it is content, its beat running and one light lit" {
+  when {
+    ticks 60
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 0
+    bodyState(placement, companion0, companionRate) == 0.45
+    companionPulse0.beatAt > 60
+    companionGlowPower0.first == 2
+    companionGlowPower0.second == 0
+  }
+}
+
+test "a cue shows its mood at that mood's rate, the lights trading power to it" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionCue0 mood 7
+    ticks 20
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 7
+    bodyState(placement, companion0, companionMoodFrom) == 0
+    bodyState(placement, companion0, companionRate) == 1.3
+    bodyState(placement, companion0, companionAge) > 0
+    companionFace0.light == 1
+    companionGlowPower0.first == 0
+    companionGlowPower0.second == 7
+  }
+}
+
+test "a cue lapses after its seconds, and the companion is content again" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionCue0 seconds 1
+    seat1: world.state.cell.set companionCue0 mood 2
+    ticks 20
+    ticks 40
+  }
+  expect {
+    companionCue0.mood == -1
+    bodyState(placement, companion0, companionMood) == 0
+    bodyState(placement, companion0, companionMoodFrom) == 2
+    companionGlowPower0.first == 2
+    companionGlowPower0.second == 0
+  }
+}
+
+test "a swing at it scares it at once and starts its startle" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionThreat active 1
+    ticks 3
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 6
+    bodyState(placement, companion0, companionStartle) > 0
+  }
+}
+
+test "danger worries it, scares it from 0.72 and keeps it scared until it falls under a half" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionCue0 danger 0.3
+    ticks 15
+    seat1: world.state.cell.set companionCue0 danger 0.8
+    ticks 15
+    seat1: world.state.cell.set companionCue0 danger 0.6
+    ticks 15
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 6
+    bodyState(placement, companion0, companionMoodFrom) == 5
+  }
+}
+
+test "danger under a half lets a scare go back to worry" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionCue0 danger 0.8
+    ticks 15
+    seat1: world.state.cell.set companionCue0 danger 0.4
+    ticks 15
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 5
+    bodyState(placement, companion0, companionMoodFrom) == 6
+  }
+}
+
+test "combat angers it over a cue, and low energy tires it" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionCue0 mood 1
+    seat1: world.state.cell.set companionCue0 combat 1
+    ticks 15
+    seat1: world.state.cell.set companionCue0 combat 0
+    seat1: world.state.cell.set companionCue0 energy 0.1
+    ticks 15
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 9
+    bodyState(placement, companion0, companionMoodFrom) == 7
+  }
+}
+
+test "a guide onto a body focuses it, and a route it leads makes it determined" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionGuiding0 body 1
+    seat1: world.state.cell.set companionGuiding0 mode 1
+    ticks 15
+    seat1: world.state.cell.set companionGuiding0 body -1
+    seat1: world.state.cell.set companionGuiding0 mode 3
+    ticks 15
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 13
+    bodyState(placement, companion0, companionMoodFrom) == 14
+  }
+}
+
+test "it blinks, and waits a rest before the next" {
+  when {
+    ticks 100
+  }
+  expect {
+    companionFace0.blinkAt > 100
+  }
+}
+
+test "each seat's companion keeps its own mood" {
+  when {
+    ticks 30
+    seat1: world.state.cell.set companionCue1 mood 8
+    ticks 20
+  }
+  expect {
+    bodyState(placement, companion0, companionMood) == 0
+    bodyState(placement, companion1, companionMood) == 8
+    companionGlowPower1.second == 3
+  }
+}

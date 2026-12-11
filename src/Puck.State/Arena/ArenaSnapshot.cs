@@ -65,7 +65,7 @@ public sealed partial class StateArena {
         twin.WriteSnapshot(snapshot: snapshot, replacement: twin.AdmitSnapshot(snapshot: snapshot));
         twin.m_poolMutationDepth++;
         try {
-            if (!twin.TryValidateLoad(rows: twin.ExportRows(includePoolRows: true), reason: out reason) || !twin.TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
+            if (!twin.TryValidateLoad(rows: twin.ExportRows(includeGenerated: true), reason: out reason) || !twin.TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
         } finally { twin.m_poolMutationDepth--; }
         WriteSnapshot(snapshot: snapshot, replacement: replacement);
         var change = BeginOutOfScope();

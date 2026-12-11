@@ -111,9 +111,9 @@ GPU legs are the lead's; a lane takes `puck lease heavy` only for a heavy law it
 
 The [lease reference](../../../docs/reference/cli.md#puck-leaseshared-machine-work) owns how leases queue and admit:
 
-- Every World the CLI starts is admitted by one launch path; add no lease or memory check around it.
-- Heavy `puck` verbs (`gate`, `affected`, multi-world `test`, `mesh audit`, `mesh preview`, `mesh scene`, `official engine`, `official build` without `--engine`) admit themselves, wait boundedly and refuse with exit 2; never wrap them in `puck lease heavy`. The browser engine's publish goes through `puck official engine`, never a bare `dotnet publish`.
-- `puck lease heavy --holder <leg> --wait 7200 -- <command...>` is for a command that is not a `puck` verb (a hand build, a CPU-heavy suite), once per run; `--exclusive` for a timing leg. A focused GPU law takes `puck lease gpu --kind Step`.
+- Every World the CLI starts is admitted by one launch path; add no lease around it.
+- Heavy `puck` verbs (`gate`, `affected`, multi-world `test`, `mesh audit`, `mesh preview`, `mesh scene`, `official engine`, `official build` without `--engine`) admit themselves, wait boundedly and refuse with exit 2; never wrap them in `puck lease heavy`.
+- `puck lease heavy --holder <leg> --wait 7200 -- <command...>` is for a command that is not a `puck` verb (a hand build, a CPU-heavy suite), once per run; `--exclusive` for a timing leg. A focused GPU law takes `puck lease gpu`.
 - Without `--wait` a held lease refuses at once; read the exit code and first lines.
 - Timing is the lead's, under `puck lease quiet` or a World started for measurement.
 

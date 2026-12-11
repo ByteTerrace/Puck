@@ -79,6 +79,11 @@ public sealed class WorldSeatViewState {
 
     private float m_pitch;
     private float m_yaw;
+    // Whether the seat frames a fixed view: its rig reaches no orbit op (WorldCameraPrograms.SeatOrbit), so no look
+    // input, follow, crossing or jump turns its look. The live yaw is then the way the rig's own picture faces
+    // (NotePresented), so the frame the seat's movement resolves in is the picture's. Read as the seat's framing is
+    // resolved (ResolveChase).
+    private bool m_fixed;
     private float? m_distance;
     // The authority claim, pose epoch, carry epoch, heading and yaw reference of the body the live yaw last observed
     // (ObserveBody).
@@ -169,7 +174,26 @@ public sealed class WorldSeatViewState {
             m_presentedEye = eye;
             m_presentedTarget = target;
             m_fieldOfView = fieldOfView;
+
+            var facing = (target - eye);
+
+            // A fixed view looks the way its rig points; one looking straight down or up faces no way, and keeps the yaw
+            // it has.
+            if (m_fixed && (((facing.X * facing.X) + (facing.Z * facing.Z)) > FixedFacingFloor)) {
+                var yaw = VectorFunctions.YawOf(facing: facing);
+
+                if ((yaw != m_yaw) || (m_pitch != 0f)) {
+                    (m_yaw, m_pitch, m_tickStartYaw, m_tickStartPitch) = (yaw, 0f, yaw, 0f);
+                    CutTickStep();
+                }
+            }
         }
+    }
+    // The least squared level length, in square metres, of a fixed view's direction that still names a yaw.
+    private const float FixedFacingFloor = 1e-8f;
+    // Turns the live yaw: the one door every turn of the look goes through, which a fixed view refuses.
+    private void TurnTo(float yaw) {
+        if (!m_fixed) { m_yaw = yaw; }
     }
 
     /// <summary>Whether look rotates at the first-person eye and steers the upright body.</summary>
@@ -225,6 +249,7 @@ public sealed class WorldSeatViewState {
         var referenceYaw = WorldSeatCameraResolver.Look(yawReference: views.SeatControl.YawReference, bodyOrientation: bodyOrientation, liveYaw: 0f, livePitch: 0f).Yaw;
 
         lock (m_gate) {
+            if (m_fixed) { return false; }
             m_yaw = VectorFunctions.WrapAngle(radians: (look.Yaw + yawChange - referenceYaw));
             m_pitch = ClampLivePitch(authoredPitch: AuthoredPitch(views: views), control: views.SeatControl, livePitch: (look.Pitch + pitchChange));
             m_tickStartYaw = m_yaw;
@@ -322,7 +347,7 @@ public sealed class WorldSeatViewState {
             var current = VectorFunctions.WrapAngle(radians: m_yaw);
             var delta = VectorFunctions.WrapAngle(radians: (targetYaw - current));
 
-            m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + (delta * fraction)));
+            TurnTo(yaw: VectorFunctions.WrapAngle(radians: (m_yaw + (delta * fraction))));
         }
     }
     /// <summary>Opens a fixed tick's view advance: the look as it stands now is where this tick's step starts. A step
@@ -489,10 +514,13 @@ public sealed class WorldSeatViewState {
             if (firstPerson is { } destination) {
                 var head = subject.Point(local: destination.EyePoint);
                 var probe = clearance.GetValueOrDefault();
-                var room = (m_clearance.AvailableRoom(backward: -forward, eyeRadius: probe.EyeRadius, field: field, head: head, length: authoredLength, retractionSkin: probe.RetractionSkin, scale: scale) / scale);
+                var automatic = m_viewTransition.Automatic(control: control, feel: (feel ?? WorldSeatCameraFeel.Default));
+                // The room is a sweep of the field that only the automatic pull-in reads.
+                var room = (m_viewTransition.ReadsRoom(authored: in destination, automatic: control.AutoFirstPerson, enabled: automatic)
+                    ? (m_clearance.AvailableRoom(backward: -forward, eyeRadius: probe.EyeRadius, field: field, head: head, length: authoredLength, retractionSkin: probe.RetractionSkin, scale: scale) / scale)
+                    : float.NaN);
 
-                m_viewTransition.Advance(destination, control.AutoFirstPerson,
-                    m_viewTransition.Automatic(control: control, feel: (feel ?? WorldSeatCameraFeel.Default)), room, deltaSeconds);
+                m_viewTransition.Advance(destination, control.AutoFirstPerson, automatic, room, deltaSeconds);
                 m_clearance.ApplyView(m_viewTransition, head, forward, (destination.HideRadius * scale));
                 eye = m_clearance.Eye;
             } else {
@@ -582,6 +610,7 @@ public sealed class WorldSeatViewState {
             : 1f));
 
         lock (m_gate) {
+            if (m_fixed) { return 0f; }
             m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + turn));
             m_pitch = ClampLivePitch(
                 authoredPitch: authoredPitch,
@@ -620,7 +649,7 @@ public sealed class WorldSeatViewState {
     // a jump): the live yaw takes the part of the turn its reference does not already ride, and the eased boom, which
     // holds the eye's offset in world axes, turns whole. A cut, so no tick step is interpolated across it.
     private void KeepPlace(float yawTurn, Quaternion boomTurn) {
-        m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + yawTurn));
+        TurnTo(yaw: VectorFunctions.WrapAngle(radians: (m_yaw + yawTurn)));
         m_boom.Rotate(rotation: boomTurn);
         CutTickStep();
     }
@@ -634,7 +663,7 @@ public sealed class WorldSeatViewState {
         ArgumentNullException.ThrowIfNull(argument: views);
 
         lock (m_gate) {
-            m_yaw = BehindYaw(heading: heading, views: views);
+            TurnTo(yaw: BehindYaw(heading: heading, views: views));
             m_pitch = 0f;
             m_distance = null;
             m_boom.Reseed();
@@ -708,14 +737,14 @@ public sealed class WorldSeatViewState {
             if (m_observedRoute == ulong.MaxValue) {
                 // The first body this view frames: the orbit starts behind it, as a recenter leaves it, not at a world
                 // yaw the body's spawn heading has no part in.
-                m_yaw = BehindYaw(heading: heading, yawReference: yawReference);
+                TurnTo(yaw: BehindYaw(heading: heading, yawReference: yawReference));
                 CutTickStep();
             } else if ((m_observedRoute != routeEpoch) || (m_observedPose != poseEpoch)) {
                 jumped = true;
                 // A carried first-person offset would steer the posed body off its posed heading on the next tick, and
                 // a recenter after that tick centres on the turned body, so the offset would outlive every pose.
                 if (m_viewTransition.LookFirstPerson || (control.Jump == WorldSeatJump.Recenter)) {
-                    m_yaw = BehindYaw(heading: heading, yawReference: yawReference);
+                    TurnTo(yaw: BehindYaw(heading: heading, yawReference: yawReference));
                     if (m_viewTransition.LookFirstPerson) { m_pitch = 0f; }
                     m_boom.Reseed();
                     CutTickStep();
@@ -751,7 +780,7 @@ public sealed class WorldSeatViewState {
         ArgumentNullException.ThrowIfNull(argument: views);
 
         lock (m_gate) {
-            m_yaw = BehindYaw(heading: targetYaw, views: views);
+            TurnTo(yaw: BehindYaw(heading: targetYaw, views: views));
         }
     }
     public void Reclamp(WorldViewDefaults views) {
@@ -789,6 +818,10 @@ public sealed class WorldSeatViewState {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: domains);
         ArgumentNullException.ThrowIfNull(argument: views);
+
+        var fixedView = (WorldCameraPrograms.SeatOrbit(views: views) is null);
+
+        lock (m_gate) { m_fixed = fixedView; }
 
         var rig = m_rigCache.Resolve(
             anchors: anchors,

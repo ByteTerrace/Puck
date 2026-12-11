@@ -5,7 +5,8 @@
 //
 // A kind is { kind, id, name, prototype }: `kind` its number, 1 or more (0 is no kind: the companion wears its world's
 // own look); `id` a name for rows and looks; `name` what the menu calls it; `prototype` the creation a companion of
-// that kind wears.
+// that kind wears. A roster companion shows an expression (companion-expression.puck): the roster declares the
+// registers its body keeps its mood in, and each kind's look carries them to its creation's materials as render lanes.
 //
 // What a character keeps is its body's registers, which cross into every world the body enters:
 //
@@ -25,6 +26,8 @@
 //   import "../standard/companion-roster"
 //   companionRoster(kinds: [{ kind: 1, id: "wisp", name: "Wisp", prototype: "wisp" }], granted: [1])
 
+import "companion-expression"
+
 // The most kinds a roster offers: the active register's range.
 let rosterLimit = 255
 
@@ -32,6 +35,8 @@ let rosterLimit = 255
 // one is given it, and the first granted kind becomes its active companion while it has none.
 template companionRoster(kinds, granted = []) {
   let first = (length(granted) > 0) ? granted[0] : 0
+
+  companionExpressionRig()
 
   state {
     body: concat(
@@ -70,6 +75,7 @@ template companionRoster(kinds, granted = []) {
         }
       ]
     }
+    // Each kind's look carries its body's expression to its creation's materials (companion-expression.puck's lanes).
     rows: map(
       kinds,
       k => {
@@ -79,6 +85,12 @@ template companionRoster(kinds, granted = []) {
         motion {
           replayFrames: false
           secondsPerFrame: 0
+          lanes [
+            bodyState($body, companionLaneFace) + bodyState($body, companionSpeech) * 0.5
+            1 - bodyState($body, companionPhase) * bodyState($body, companionRate)
+            (companionAgeSpan - bodyState($body, companionAge)) * bodyState($body, companionRate)
+            clamp((companionAgeSpan - bodyState($body, companionAge)) * bodyState($body, companionFadeRate), 0, 1)
+          ]
         }
       }
     )

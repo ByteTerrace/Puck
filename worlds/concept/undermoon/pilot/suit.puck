@@ -1,0 +1,38 @@
+// Undermoon's pilot in her power suit: the standard's power suit (../../../standard/equipment/power-suit/) worn over the
+// gallery's pilot (../../../gallery/avatars/moth/suit-wearer.puck: her head, her blink and the surfaces of her skin, hair
+// and eyes), so she and the gallery's suited pilot are plainly of one family. The suit's set and colourway are
+// Undermoon's own (outfit.puck). It builds two creations of the one set:
+//
+//   undermoon-pilot        the set with no back item, as she is before she finds the pack
+//   undermoon-pilot-pack   the same set wearing the jet pack, whose thrusters her look lights while she glides
+//
+// A document of prototypes and nothing else: no kit, rule, light, air or floor.
+import "../../../standard/equipment/power-suit/power-suit"
+import "../../../gallery/avatars/moth/suit-wearer" { mothSuitWearer }
+import "contract"
+import "outfit"
+
+// What an importer binds: the creations her looks wear.
+exports {
+  reads [$"undermoon-pilot", $"undermoon-pilot-pack"]
+}
+
+// The wearer: the gallery's pilot, shaded in the cel look (pilot.puck's `pilotStyle` row holds it), with no worn
+// screens (Undermoon has no menu on her arm) and her form's mantle and turn-around seconds for her suit's rig.
+let undermoonWearer = mothSuitWearer(
+  "state.pilotStyle",
+  null,
+  {
+    mantleSeconds: undermoonMantleSeconds
+    turnSeconds: undermoonTurnSeconds
+    footLift: undermoonPilotForm.stepHeight
+  }
+)
+
+powerSuit(
+  id: "undermoon-pilot",
+  set: undermoonPilotSet with { back: null },
+  colourway: undermoonColourway,
+  wearer: undermoonWearer
+)
+powerSuit(id: "undermoon-pilot-pack", set: undermoonPilotSet, colourway: undermoonColourway, wearer: undermoonWearer)

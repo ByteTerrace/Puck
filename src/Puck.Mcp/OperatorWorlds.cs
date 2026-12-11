@@ -79,14 +79,7 @@ public sealed record OperatorWorldRequest(string Checkout, string Document, Puck
 /// <param name="Lease">Holds the World's build in its store and, for a windowed World, the GPU lease; released once the World
 /// has exited.</param>
 /// <param name="Refusal">Why no World started, or <see langword="null"/>.</param>
-public sealed record OperatorWorldStart(Process? Process, string? Build, IDisposable? Lease, string? Refusal) {
-    /// <summary>Gets what reads each line the World writes, with whether it came on standard output, so the launch can mark
-    /// the World ready on its own report of steady state; <see langword="null"/> for none.</summary>
-    public Action<string, bool>? Observe { get; init; }
-    /// <summary>Gets what records what the World has reached, called once while it is still running, just before the adapter
-    /// asks it to quit; <see langword="null"/> for none.</summary>
-    public Action? Settle { get; init; }
-}
+public sealed record OperatorWorldStart(Process? Process, string? Build, IDisposable? Lease, string? Refusal);
 
 /// <summary>
 /// The Worlds the Operator adapter started: <c>puck_world_start</c> boots one from the build of a checkout's current
@@ -189,7 +182,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         public volatile string? StderrLog;
     }
 
-    private sealed class Started(Process process, string document, string checkout, string build, string runDirectory, IDisposable? lease, bool leased, Action? settle) {
+    private sealed class Started(Process process, string document, string checkout, string build, string runDirectory, IDisposable? lease, bool leased) {
         public string? AttachmentId;
 
         public readonly Process Process = process;
@@ -203,7 +196,6 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         public IDisposable? Lease = lease;
         public readonly bool Leased = leased;
         public Task Exited = Task.CompletedTask;
-        public Action? Settle = settle;
     }
 
     /// <summary>Gets whether this adapter started the World a process id names.</summary>
@@ -427,9 +419,9 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         }
 
         var begun = clock.GetTimestamp();
-        var started = new Started(build: start.Build!, checkout: checkout, document: path, lease: start.Lease, leased: windowed, process: process, runDirectory: runDirectory, settle: start.Settle);
+        var started = new Started(build: start.Build!, checkout: checkout, document: path, lease: start.Lease, leased: windowed, process: process, runDirectory: runDirectory);
 
-        started.Exited = WatchAsync(clock: clock, observe: start.Observe, started: started);
+        started.Exited = WatchAsync(clock: clock, started: started);
         m_started[process.Id] = started;
 
         progress.StderrLog = started.StderrLog;
@@ -638,10 +630,10 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             ConfinedDirectory.RemoveTree(path: runDirectory);
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) { }
     }
-    // Copies both streams to the run's log files line by line, showing each line to the launch's readiness, and releases
-    // the lease once the World has exited and both copies have settled through the shared post-exit drain.
-    private static async Task WatchAsync(Started started, Action<string, bool>? observe, TimeProvider clock) {
-        async Task CopyAsync(StreamReader source, string path, bool stdout) {
+    // Copies both streams to the run's log files line by line, and releases the lease once the World has exited and both
+    // copies have settled through the shared post-exit drain.
+    private static async Task WatchAsync(Started started, TimeProvider clock) {
+        async Task CopyAsync(StreamReader source, string path) {
             using var reader = source;
 
             try {
@@ -650,7 +642,6 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
 
                 while (await reader.ReadLineAsync().ConfigureAwait(continueOnCapturedContext: false) is { } line) {
                     await writer.WriteLineAsync(value: line).ConfigureAwait(continueOnCapturedContext: false);
-                    observe?.Invoke(arg1: line, arg2: stdout);
                 }
             } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) { }
         }
@@ -660,8 +651,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         var output = ChildProcess.OpenOutputReader(reader: started.Process.StandardOutput, release: release.Token);
         var errors = ChildProcess.OpenOutputReader(reader: started.Process.StandardError, release: release.Token);
         Task[] pumps = [
-            CopyAsync(path: started.StdoutLog, source: output, stdout: true),
-            CopyAsync(path: started.StderrLog, source: errors, stdout: false),
+            CopyAsync(path: started.StdoutLog, source: output),
+            CopyAsync(path: started.StderrLog, source: errors),
         ];
 
         try {
@@ -676,8 +667,6 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         var killed = false;
 
         if (!started.Process.HasExited) {
-            Interlocked.Exchange(location1: ref started.Settle, value: null)?.Invoke();
-
             try {
                 started.Process.StandardInput.BaseStream.Write(buffer: "quit\n"u8);
                 started.Process.StandardInput.BaseStream.Flush();

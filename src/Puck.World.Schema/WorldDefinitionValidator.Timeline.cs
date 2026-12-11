@@ -479,6 +479,7 @@ public static partial class WorldDefinitionValidator {
                     );
                     RequireKeyColor(errors: errors, path: $"{path}.color", value: disc.Color);
                     RefuseStructure(errors: errors, path: $"{path}.texture", stated: (disc.Texture is not null));
+                    RefuseStructure(errors: errors, path: $"{path}.edge", stated: (disc.Edge is not null));
 
                     break;
                 }

@@ -10,7 +10,7 @@ description: "Maps Puck project policy, CLI wiring, build identity, generated sc
 | Project closure and policy | `ArchitectureModel`, `ArchitectureGraph` and `PuckArchitectureGate`. Use evaluated references when enforcing policy and declared edges for a declared report. |
 | Derived inputs and binary identity | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp` and `MeshBuildIdentity`. Include shared build-task source in the compiler inputs and cache identity. |
 | Candidate bootstrap and generated files | `CandidateCliInstall`, `CliGeneratedSection` and `CliGeneratedFile`. Keep bootstrap I/O separate from the install logic. |
-| Admit work and start a World | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission` and `HostAdmission`. Route heavy verbs through `WorldAdmission.HoldHeavy`. Keep the admission wait within the start deadline. A process-local memory reservation does not cover other processes. |
+| Admit work and start a World | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission` and `HostAdmission`. Route heavy verbs through `WorldAdmission.HoldHeavy`. Keep the admission wait within the start deadline. Admission judges disk, CPU and GPU room, never memory, and `HostIdleness` is the one observer that marks idle starts for every process. |
 | Schema, dependencies or release | `SchemaCommand`, `DepsCommand`, `LockFiles`, `WorldPlayerCommand` and `ReleaseChannelHost`. |
 | Verb behavior | The [CLI reference](../../../docs/reference/cli.md). |
 

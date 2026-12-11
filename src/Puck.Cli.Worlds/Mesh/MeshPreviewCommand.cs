@@ -93,7 +93,7 @@ public static class MeshPreviewCommand {
         var anchor = selected.FirstOrDefault(predicate: static group => group.Dynamic);
         // The bake time it reports leaves out the wait for admission.
         clock.Stop();
-        using var heavy = WorldAdmission.HoldHeavy(kind: MeshCommand.PeakOf(selected: selected), verb: Verb, waitSeconds: wait);
+        using var heavy = WorldAdmission.HoldHeavy(verb: Verb, waitSeconds: wait);
         clock.Start();
         var work = new WorkCounterWindow();
 

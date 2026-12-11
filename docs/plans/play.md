@@ -41,13 +41,13 @@ captured PNG returns from `FrameCaptureRequest.Completion`.
 - **Composed play:** add checkmate/stalemate verdicts to `worlds/standard/games/chess/rules.puck` and prefix its row names so two chess instances (tabletop + text), two solitaire tables, and two-participant poker run concurrently in one world. *Check:* the debug world boots through `puck_world_start` with the shared chess package and the parlor package; their `*-tests.puck` scenarios reproduce; the three compositions run in one world, read through `puck_exec`.
 - **Readable interaction:** see [below](#readable-interaction).
 - **Power-suit equipment as runtime attachments** ([the rulings](../decisions/play.md#power-suits-and-equipment)):
-  colourways already switch at runtime (`powerSuitColourway`); the items do not yet. The blocker is structural: an item
-  today emits whole body parts with the bones they swing on (`heelThrustersShapes` emits the pelvis root and the legs, a
-  chest item the torso and arms), and an attachment may hang only from its base, never from another choice's shapes. The
-  work: split `worlds/standard/equipment/power-suit/` into a base that holds the chassis skeleton every suit shares (the
-  bones with their swings, drivers, IK effectors, worn screens and the wearer's head) and items that hold armour alone,
-  parented to those bones; give the heel jets to the legs item outright (their plumes ride its heel lenses and fire on
-  lane 3, which only flight lights, so a suit without a back item, granting no flight, never fires them), retiring
+  colourways already switch at runtime (`powerSuitColourway`); the items do not yet. The blocker is structural: the
+  chassis library (`chassis.puck`, `chassis-shapes.puck`) defines the bones, but each item emits them itself, whole body
+  parts with the bones they swing on (`heelThrustersShapes` calls `suitPelvis` and `suitLeg`, a chest item `suitTorso`
+  and `suitArm`, a head item `suitHood`), and an attachment may hang only from its base, never from another choice's
+  shapes. The work: make the chassis a base every suit emits once (the bones with their swings, drivers, IK effectors,
+  worn screens and the wearer's head) and items that hold armour alone, parented to those bones; give the heel jets to
+  the legs item outright (their plumes ride its heel lenses and fire on lane 3, which only flight lights, so a suit without a back item, granting no flight, never fires them), retiring
   `hasHeelJets`; make each look one power-suit look with a choice per equipment slot read from one register per slot
   (derived from `equipmentSlots`) plus the colourway choice, so a set becomes the register values a suit swap writes; make
   `wearsJetpack` read the back slot's register; and play a look's `Detach`/`Attach` effects on the pieces an attachment
@@ -75,7 +75,8 @@ state, so the engine can compute the volume a moving part will sweep over the
 next ticks; that volume is the truth a telegraph shows.
 
 **One derivation, two consumers, and the presentation bound stays out of
-simulation.** [Visibility](visibility.md)'s V2 also derives a bound from a
+simulation.** [Visibility](visibility.md)'s V2 (its step V2c, authored motion
+on the GPU, with program-derived bounds) also derives a bound from a
 motion program, and the two are not one mechanism. A predicted sweep here feeds
 contact and grading, so it is simulation: fixed point, on the CPU inside the
 tick, replayed and hashed (rule 4). V2's path is presentation only (a slot no
@@ -114,14 +115,14 @@ Own-body prediction does not cover another body or a rule's write, so a conteste
 
 The owner's ruling: "a new world in the same direction as our RTS work where you prove four player 3D arena combat
 that is modeled after PS, but very puck." The arena is the forcing artifact for this section's steps. It is a world of
-its own, shaped as [Ambertide](../../worlds/ambertide/README.md) is: Power Stone sets how it plays (four fighters in
+its own, shaped as [Ambertide](../../worlds/concept/ambertide/README.md) is: Power Stone sets how it plays (four fighters in
 compact, fully 3D, interactive arenas; props and fighters grabbed and thrown; scenery climbed; weapons that spawn;
 gems, three of which transform a fighter into a powered form until a timer runs out, a gem knocked loose by a hit;
 health and knock-outs over rounds), never its look, names or assets. The Moth leads a cast of the world's own. What
 makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
 that makes a fighter's windup readable (the predicted sweep).
 
-[Lanternfray](../../worlds/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the gems with
+[Lanternfray](../../worlds/concept/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the gems with
 their powered form, the weapon pool and the throwable prop on the standard's `combat/` modules, with the strikes lab's jab
 and swing standing in for the fighting kit's moves until the kit is wired in. Its README names what is open: the kit's
 grab, evade and timed defense, a fighter carrying and throwing the prop, the moving scenery's path drawn from its own
@@ -146,10 +147,12 @@ rollback, lag compensation and lockstep are in [the remote research record](play
 continuation of that body (`WorldOwnBody`, sent to its owner alone) into a private population and steps it with the
 authority's own body step through the batches the authority has not yet taken. It replays from a continuation only
 when a part of the body or a taken batch differs, and that replay is the client's rollback. The strike rides the body's
-motion section, so its clock is predicted; no strike stage, rule, register write or cue runs in the prediction, and
-every other body is drawn between its last two delivered poses. The authority never rewinds. It takes a remote batch on
-the tick it arrives (`WorldTick.ApplyFederatedIntents`), and `WorldInputOwner.TryAdmit` moves any claimed capture time
-older than `inputHistory.maximumLatenessSeconds` (zero unless authored) to that tick. Since a seat stamps its events
+motion section with its serial (a per-body count of strikes started), so its clock is predicted; no strike stage, rule,
+register write or cue runs in the prediction, so it compares the strike without its met set, and every other body is
+drawn between its last two delivered poses. The authority never rewinds. It takes a remote batch on the tick it arrives
+(`WorldTick.ApplyFederatedIntents`), and `WorldInputOwner.TryAdmit` moves any claimed capture time older than
+`inputHistory.maximumLatenessSeconds` (zero unless authored) to that tick; the body's fold reads each press at the time
+the door admitted it (`WorldAdmittedPresses`), and the prediction judges the same (`WorldInputOwner.PredictRemote`). Since a seat stamps its events
 with the tick after the latest delivered one (`WorldRemoteAuthority.NextInputTick`), which has passed by the time they
 arrive, every remote press loses its sub-tick offset today. A cue is made only on the authority and delivered once, in
 its own tick's delivery.
@@ -223,8 +226,6 @@ change. It replaces the stream schedule, whose flags it takes over.
 
 | Step | Lands | Check |
 |---|---|---|
-| 5a. The admitted press time | Step 3's press times, which `WorldAcceptedInput.Fold` lands on the body, come from what `WorldInputOwner.TryAdmit` admitted rather than the packet's claim, so a claim the door moved fires at the admitting tick; the prediction folds a batch its answer shows was moved as the door moved it | A focused law: a remote batch claiming a capture ten ticks old fires its action at the admitting tick's start, and one inside the lateness allowance at its claim |
-| 5b. The strike's serial | A per-body strike serial carried with the strike; the met set left out of the prediction's compared parts, since only the strike stage reads it | Over a bout in which a remote seat lands hits and nothing else diverges, `world.prediction check on` counts no motion-part correction and no replay mismatch |
 | 5c. Stamped input | A seat stamps batches and events with its predicted tick, never going back in an epoch; the authority holds early batches to their tick and answers how long each waited; the prediction takes each batch on its stamp and sizes its lead from the waits | On the `--remote local` pair under `--peer-jitter-ms`, with a lead covering the schedule's stalls, `world.tick.federated-retimed` stays zero and `world.prediction` counts no input correction; the strikes lab reads a remote press's offset through `fired(..., time)` as stamped |
 | 5d. The link conditioner | The conditioned transport and its relay; `Puck.World` and `puck benchmark --remote` take latency, jitter and loss; the stream schedule is deleted | A networking law over the relay: the seeded loss drops the datagrams its stream predicts, and a QUIC connection through 3% loss completes its streams |
 | 5e. Contact cues | A strike's authored contact cue, emitted by the strike stage with its key and delivered to a recipient whose view holds both bodies; the striker's contact probe; the cue ledger, with the authored withdrawal | On the pair at 100 ms and 30 ms of jitter: a landed jab plays one cue on the striker's client, a near miss one predicted cue withdrawn and no confirmed one, a hit the striker did not see one confirmed cue, and the ledger counts no duplicate |
@@ -245,14 +246,14 @@ whether reliable streams hold under loss (the bout replay's count of batches mov
 - **Frames envelope ratification:** one frame document shape (root, sibling, body-parented) with analytic interval proofs over angular speed, min feature size, mass ratio, kit speed envelopes, and symmetric adjacency overlap.
 - **Neighbour tape & ghosts:** hoist neighbour-field derivation to delivery, tape per-tick neighbour records pinned at tick start, add read-only ghosts, and carry per-entity scale on `WorldSnapshot`.
 - *The population's check* (signal widening, frames and the neighbour tape, built against the [engine job system](engine-job-system.md)'s partitions, since a few thousand creatures at the three bars is a sizing input to it): each proof's positive and discriminating legs as `puck sweep` signals; a debug-world run at the acceptance workload with rendered whole-frame cost on each bar; the falsifiers do not fire (density-dependent unbounded perception work, slot reuse inheriting another creature's memories, duplicate hearsay increasing corroboration, checkpoint divergence, incompatible followers borrowing a narrow route, split and replan bursts breaking the frame budget).
-- **Content wave:** port remaining missing experimental capabilities into `worlds/debug` modules (studio prologue, arena spawners/bosses, arcade hearth, plaza/market/dive/kart/jump places) and delete quarantined originals once successor signals exist. *Check:* the forcing artifact's boot check on the debug world; every ported feature runs as a `puck sweep` signal or a `puck_world_start` capture.
+- **Content wave:** [the port packet](open-items.md#port-the-experimental-worlds-missing-features) holds it.
 
 ## Dormant packages (after fundamentals)
 
 - **Finder foundation, parties/matching & admission/release:** durable idempotent operation receipts, unembodied authenticated sessions, row-scoped group authority and consent outside authoring undo, pure bounded matcher over immutable snapshots (`Draft` -> `Active`), multi-source roster admission with `Puck.Attestation` proofs and OBO request-confined OAuth, verified at 1,000 queued participants / 250 active groups. *Checks:* the existing membership, role, mutation-outcome, authority-store, retirement, silo-lifecycle and checkpoint-codec laws hold as regressions with consent, session, durable-result and roster-survival cases added; a real-process `puck sweep` signal covers group authority, recipient consent, reload survival and qualified membership across two authenticated authorities, with dropped replies and a takeover while the old writer keeps running, and every denial has a successful control and an actor distinct from the target. Several authenticated clients form a party without coordinator bodies; last-place races, disconnect grace, voluntary leave and leadership transfer run through normal commands and UI; an independent exhaustive solver checks the matcher on small candidate sets. A real multi-process test with separate sources, lost prepare and commit replies, target and coordinator restarts and delayed stale proofs leaves no duplicate bodies, assignments or leaked capacity, and the load envelope (1,000 queued participants with 250 active groups; 25 accepted operations a second for 30 minutes with 100-a-second bursts; durable results p95 within 1 s and p99 within 3 s; a newly feasible request considered within 2 s; admission reopened within 60 s of a replacement host) is measured on a named SKU.
 - **Federation wave & remainder:** provenance signing, bilateral duel/wager attestations, Orleans silo clustering past `Localhost` (`Puck.World.Silo`), cross-process tape verification, camera-projection portal clicks, per-viewport split-screen sessions, retry-safe cross-document write-back, real-RTT latency equalisation, and the gated ladder (extension-selected renderers, first-class sinks, screen-as-placement-facet, proximity co-location, Native AOT). *Check:* `four-corners-sharded` and its successors green under real separate authorities; the playthrough's replay tape reproduces the run elsewhere.
 - **MCP local & remote surfaces:** add `Participant` profile over `WorldAgentBridge` (closed observe/act unions, per-binding ordered mutations, clean disconnect), dedicated document/recording/rule-cost tools on local MCP; add isolated parity runner jobs, approved source handles, Participant authority bindings and durable delegated mutations on remote HTTP MCP (`Puck.Mcp.Azure`), tested against a live Entra tenant. *Checks:* a Participant cannot reach exec, files, frame or tape by guessing tool names or changing profile arguments; grant and revoke, channel reorder, body reuse, observe denial, cancellation and saturation run against the real host, with the console available throughout. Each remote item is established against the real tenant and the deployed host: owner routing, live consent, reauthentication, durable-job restart, a lost ARM response, binding revocation and replay suppression (the Azure suite runs against scripted services today).
-- **Housekeeping (last):** move `PlayerRoster` live server reads through a remote-default link query, wire real launcher self-update signature verification (`puck publish --sign`), normalize namespaces, and run the manual verification pass. *Check:* a signed release manifest verified by the launcher.
+- **Housekeeping (last):** move `PlayerRoster` live server reads through a remote-default link query, normalize namespaces, and run the manual verification pass.
 
 ---
 

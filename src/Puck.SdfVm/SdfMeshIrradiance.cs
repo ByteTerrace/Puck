@@ -321,6 +321,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind TrianglesBuilt = Registry.Declare(name: "sdf.mesh-gi.triangles-built", unit: "triangles", workClass: WorkClass.Pacing);
     /// <summary>Counts each probe whose hits were traced: its placement and its hit buffer.</summary>
     public static readonly WorkKind Traced = Registry.Declare(name: "sdf.mesh-gi.traced", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts each placement trial traced: an offset origin in a probe's cell whose own trace judges whether the
+    /// probe stands there (<see cref="Traced"/> counts the probes, each one first trace).</summary>
+    public static readonly WorkKind PlacementTrials = Registry.Declare(name: "sdf.mesh-gi.placement-trials", unit: "trials", workClass: WorkClass.Pacing);
     /// <summary>Counts each probe relight: its radiance cubes and light visibility shaded from its cached hits.</summary>
     public static readonly WorkKind Relit = Registry.Declare(name: "sdf.mesh-gi.relit", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts landed traces whose interpolation support lay outside every camera in the selection snapshot.</summary>
@@ -470,15 +473,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Gets the volume's counts: its scene builds, the geometry and entries they built and reused, the prefix
     /// bytes their exports pack, its probe traces and relights, and its behind cycles.</summary>
     public WorkCounterSet Counters { get; } = new(kinds: Kinds, name: SourceName);
-
-    private static readonly Vector3[] PlacementDirections = BuildDirections(count: 32);
-
-    private static Vector3[] BuildDirections(int count) {
-        var directions = new Vector3[count];
-
-        for (var ray = 0; (ray < count); ray++) { directions[ray] = LowDiscrepancy.SphericalFibonacci(count: count, index: ray); }
-        return directions;
-    }
 
     // Each cube axis's cosine-weighted share of the sphere under the hit buffer's quadrature: the normalisation of a cube
     // axis's sky share and radiance.
@@ -750,8 +744,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     // The static-draw key as StaticKey last folded it, and what it read: the list and its journal, the journal serial and
     // list revision, and per draw whether it was static and its own digest. A frame whose journal names only rows that
-    // are and were not static, or that digest as they did, keeps the key without reading the rest of the list.
+    // are and were not static, or that digest as they did, keeps the key without reading the rest of the list. A row's
+    // element reads its look (its trace, mesh and piece), so the key follows the entry journal too (CollectResolved): a
+    // change of look re-keys the rows naming its entries, and a tier swap under one trace keeps each row's element.
     private readonly Puck.Abstractions.Gpu.GpuRowCursor m_keyCursor = new();
+    private readonly Puck.Abstractions.Gpu.GpuRowCursor m_keyEntryCursor = new();
+    private readonly Puck.Abstractions.Gpu.GpuUploadRuns m_keyEntryRuns = new(capacity: Puck.Abstractions.Gpu.GpuRegion.MaxCopyRuns);
 
     private MultisetDigest m_keyValue;
     private int m_keyStatic;
@@ -1248,7 +1246,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // staging lays the era's own out (VolumeChangeOf), and until then the views read nothing.
             if (m_volume.Era != m_era) { return Converging(stage: converging ? SdfMeshConvergenceStage.Refill : SdfMeshConvergenceStage.None); }
             Grant(budget: frame.IndirectBudget);
-            if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(); }
+            if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(cause: "light-check"); }
             var sampleSlots = Math.Max(1, demand.RenderedCount);
             if (m_cameraSamples.Length != sampleSlots) {
                 m_cameraSamples = new CameraSample?[sampleSlots];
@@ -1280,12 +1278,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_demand = demand;
             m_layout = layout;
             if (resizing || relaid) { m_layoutGeneration++; }
+            // A drain lights every probe of the windows, in an order the windows alone set (CompareDrainOrder), so while
+            // its key stands a converging frame whose readers alone moved owes nothing: another drain would make the
+            // same light, a whole volume's relight for each tick a riding camera moves. The guard still follows the
+            // readers, so the next frame is measured against where they now are.
+            if (readersMoved && converging && !m_owed && (m_drained == DrainKey())) {
+                m_readerDemand = demand;
+                readersMoved = false;
+                followed = false;
+            }
 
             if (guardChanged || readersMoved) {
                 m_readerDemand = demand;
                 m_readersFilled = false;
                 m_traceOwed = true;
-                if (!m_owed) { Owe(); }
+                if (!m_owed) { Owe(cause: (guardChanged ? "guard" : "readers")); }
             }
 
             foreach (var level in m_levels) {
@@ -1310,7 +1317,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (moved) {
                 m_windowValid = true;
                 m_readersFilled = false;
-                Owe();
+                Owe(cause: "windows");
                 m_traceOwed = true;
                 OweRefill();
             }
@@ -1436,7 +1443,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_drained = default;
         foreach (var level in m_levels) { level.Published = default; level.Changed.Clear(); }
         m_published = default;
-        Owe();
+        Owe(cause: "publication");
         m_traceOwed = true;
     }
     // Ends the publication a publish step that could not run was accepted under (SdfMeshProbeGpuWork.Lose): the volume
@@ -1694,7 +1701,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // the frame count.
     private void Grant(SdfIndirectBudget budget) {
         budget.Validate();
-        if (budget.Age != m_budget.Age && m_scene is not null) { Owe(); }
+        if (budget.Age != m_budget.Age && m_scene is not null) { Owe(cause: "age-budget"); }
         m_budget = budget;
 
         if (budget.RelightPerFrame > 0) { m_relightCredits = Banked(credits: m_relightCredits, perFrame: budget.RelightPerFrame); }
@@ -1716,12 +1723,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_traceCredits = Math.Max(val1: (m_traceCredits - traces), val2: -DrainBatchProbes);
         }
     }
-    // Owes the worker work; the clock the done line reports starts when the volume leaves its settled state.
-    private void Owe() {
+    // Owes the worker work; the clock the done line reports starts when the volume leaves its settled state, and `cause`
+    // names what took it out of that state, which the done line reports (owed-by): the first cause since it settled.
+    private void Owe(string cause) {
         m_nextLightCheck = 0;
         m_sweepsSince = 0;
         m_unconvergedReported = false;
         if (!m_owed) {
+            m_owedBy = cause;
             m_clock.Restart();
             m_traced = 0;
             m_relit = 0;
@@ -1740,7 +1749,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_changes.Add(item: (m_geometry, changed));
         if (m_changes.Count > MaxChanges) { m_changes.RemoveAt(index: 0); }
         m_changesSnapshot = null;
-        Owe();
+        Owe(cause: "geometry");
         m_traceOwed = true;
     }
     // The hierarchy over the world boxes of the static draws one static draw list holds and the other does not, counted
@@ -2410,8 +2419,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) {
         var draws = frame.DrawRows;
         var region = m_writeTables?.MeshStore;
-        var whole = m_keyCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
-            draws.Revision, m_keyRuns);
+        var whole = draws.CollectResolved(entries: m_keyEntryRuns, entryCursor: m_keyEntryCursor, rowCursor: m_keyCursor, rows: m_keyRuns);
 
         if (whole) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.SceneWhole);
@@ -2442,7 +2450,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (draws.Serial <= m_skipKeyThrough) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.SceneSkipped);
             // Leave this consumer's cursor at its previous endpoint until its history expires.
-        } else { m_keyCursor.Commit(); }
+        } else { m_keyCursor.Commit(); m_keyEntryCursor.Commit(); }
         return (m_keyValue, m_keyStatic);
     }
     // A static row's element of the scene key: what the scene holds for it (TraceDraws), so a row whose drawn mesh moves
@@ -2868,7 +2876,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_versionTimes = m_versionTimes[(MaxVersionTimes / 2)..];
             m_versionBase += (MaxVersionTimes / 2);
         }
-        Owe();
+        Owe(cause: "lighting");
     }
     private long m_lightingMatches;
     /// <summary>Gets how many staged frames the volume's lighting answered: each frame whose lighting it had captured
@@ -3495,7 +3503,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         foreach (var level in m_levels) { probes += level.Cache.Count; }
         m_reported = true;
-        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} owed-by={m_owedBy} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
     }
     // Lists eligible probes, every one for a drain. The shared order puts trace demand first, then the probes the views
     // are owed after a lighting jump (Candidate.Seen), then relight age relative to its bound with view/change weights,
@@ -4292,20 +4300,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if ((change.X > bound.X) || (change.Y > bound.Y) || (change.Z > bound.Z)) { return false; }
         }
         return true;
-    }
-    // Reject a buried candidate with a few local rays before tracing its full hit buffer.
-    private static bool Blocked(Vector3 origin, SdfMeshIrradianceScene scene, float reach) {
-        const int Rays = 32;
-        var backFaces = 0;
-
-        for (var ray = 0; (ray < Rays); ray++) {
-            var direction = PlacementDirections[ray];
-
-            if (!scene.Intersect(direction: direction, distance: out _, material: out _, maximum: reach, normal: out var normal, origin: origin)) { continue; }
-            if (Vector3.Dot(vector1: normal, vector2: direction) > 0f) { backFaces++; }
-        }
-
-        return (backFaces > (SdfMeshIrradianceProbe.InsideShare * Rays));
     }
     // A probe's or a camera sample's hit buffer at full reach, and each cube axis's share of the sky its misses see under
     // the hit buffer's quadrature. `inside` receives the share of the rays that met back faces; the measurement is valid

@@ -46,20 +46,18 @@ public sealed class CliLease : IDisposable {
     /// reservation under the guard. A failed reservation parks the same ticket without serving its lane. The heavy and gpu
     /// leases share their slots (<see cref="LeaseFiles.SharedSlots"/>) only between holders this judgement admits: without one, a hold
     /// is exclusive, since nothing measures whether a second would fit.</param>
-    /// <param name="profile">The profile of the work the hold covers (its kind, and for a windowed World its backend and mesh
-    /// store), recorded beside its holder so every other process's host admission counts the growth the hold still has
-    /// (<see cref="AdmittedHolds"/>); null records none.</param>
-    /// <param name="device">Whether the held work opens a GPU device, recorded beside its holder so another process's device
-    /// admission waits for it from the grant, before its device process appears.</param>
+    /// <param name="device">Whether the held work opens a GPU device, recorded beside its holder with whether an
+    /// <paramref name="admission"/> granted it (<see cref="AdmittedHolds"/>), so another process's device admission waits for it
+    /// from the grant, before its device process appears.</param>
     /// <param name="exclusive">Whether a hold of a lease that shares its slots (gpu, heavy) runs alone: it waits for every slot
     /// to drain and keeps the others empty while it holds, as a timing leg needs.</param>
     /// <returns>The held lease.</returns>
     /// <exception cref="ArgumentException">The name, holder, lane, checkout or wait is invalid.</exception>
     /// <exception cref="TimeoutException">The lease remains held at the deadline.</exception>
     /// <exception cref="LeaseProtocolException">The lease directory records a newer lease protocol than <see cref="Protocol"/>.</exception>
-    public static Task<CliLease> AcquireAsync(string root, string name, string holder, TimeSpan wait, TimeProvider clock, string checkout, CancellationToken cancellationToken = default, Func<int, long, bool>? ancestor = null, string? lane = null, Func<bool, TimeSpan, CancellationToken, Task<bool>>? admission = null, HostStartProfile? profile = null, bool device = false, bool exclusive = false) {
+    public static Task<CliLease> AcquireAsync(string root, string name, string holder, TimeSpan wait, TimeProvider clock, string checkout, CancellationToken cancellationToken = default, Func<int, long, bool>? ancestor = null, string? lane = null, Func<bool, TimeSpan, CancellationToken, Task<bool>>? admission = null, bool device = false, bool exclusive = false) {
         if (name is not ("build" or "gpu" or "heavy")) { throw new ArgumentException(message: "Use AcquireQuietAsync for a measurement reservation.", paramName: nameof(name)); }
-        return AcquireCoreAsync(ancestor: ancestor, cancellationToken: cancellationToken, checkout: checkout, clock: clock, holder: holder, lane: lane, name: name, quiet: null, root: root, wait: wait, admission: admission, hold: new Hold(Device: device, Exclusive: (exclusive || (admission is null)), Profile: profile));
+        return AcquireCoreAsync(ancestor: ancestor, cancellationToken: cancellationToken, checkout: checkout, clock: clock, holder: holder, lane: lane, name: name, quiet: null, root: root, wait: wait, admission: admission, hold: new Hold(Admitted: (admission is not null), Device: device, Exclusive: (exclusive || (admission is null))));
     }
     /// <summary>Queues a priority measurement window, then drains and holds all three resources. One deadline bounds acquisition;
     /// current work is never killed. The returned lease releases the resources before releasing the priority reservation.</summary>
@@ -107,7 +105,7 @@ public sealed class CliLease : IDisposable {
         lane = (lane?.Trim() ?? DefaultLane(holder: holder));
         checkout = Puck.Abstractions.PuckPaths.Slashed(path: Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: checkout)));
         Directory.CreateDirectory(path: root);
-        var request = new Request(Ancestor: Remembered(ancestor: ancestor), Checkout: checkout, Clock: clock, Holder: holder, Lane: lane, Name: name, Quiet: quiet, Root: root, Hold: (hold ?? new Hold(Device: false, Exclusive: true, Profile: null)));
+        var request = new Request(Ancestor: Remembered(ancestor: ancestor), Checkout: checkout, Clock: clock, Holder: holder, Lane: lane, Name: name, Quiet: quiet, Root: root, Hold: (hold ?? new Hold(Admitted: false, Device: false, Exclusive: true)));
         var started = clock.GetTimestamp();
         string? reported = null;
         var reportedAt = started;
@@ -156,9 +154,9 @@ public sealed class CliLease : IDisposable {
 
     /// <summary>What one acquisition asks for, fixed for its whole wait.</summary>
     private sealed record Request(string Root, string Name, string Holder, string Lane, string Checkout, TimeProvider Clock, CliLease? Quiet, Func<int, long, bool>? Ancestor, Hold Hold);
-    /// <summary>What a granted hold records beside its holder for other processes' admission: the profile of its work,
-    /// whether that work opens a device, and whether it runs alone in a lease that shares its slots.</summary>
-    private sealed record Hold(HostStartProfile? Profile, bool Device, bool Exclusive);
+    /// <summary>What a granted hold records beside its holder for other processes' admission: whether host admission granted it,
+    /// whether its work opens a device, and whether it runs alone in a lease that shares its slots.</summary>
+    private sealed record Hold(bool Admitted, bool Device, bool Exclusive);
     /// <summary>A waiter's ticket: its file and the queue directory it was taken in.</summary>
     private sealed record Ticket(string Path, string Queue);
     /// <summary>What one pass through the grant door decided: the lease when granted, the ticket the waiter holds now, and
@@ -235,12 +233,11 @@ public sealed class CliLease : IDisposable {
 
     /// <summary>The lease protocol this CLI speaks. Every CLI copy on a machine shares the lease root, so two copies must agree on
     /// what its files mean: holders, tickets and sidecars, rotation, the quiet reservation, the child layout, the shared
-    /// slots of the heavy and gpu leases and the hold each records for admission (<see cref="AdmittedHolds"/>), readiness and
-    /// profile marks (<see cref="StartProfiles"/>), how host admission classifies the processes it waits on
-    /// (<c>HostProcesses</c>), and the measured peaks it admits by (<c>HostStartTracker.ObservationDirectory</c>). Raise it in
-    /// any change to one of those meanings: a copy built before the change then refuses by name instead of deadlocking
-    /// against, or overcommitting beside, a newer one.</summary>
-    public const int Protocol = 8;
+    /// slots of the heavy and gpu leases and the hold each records for admission (<see cref="AdmittedHolds"/>), the idle marks
+    /// (<see cref="StartIdleness"/>), and how host admission classifies the processes it waits on
+    /// (<c>HostProcesses</c>). Raise it in any change to one of those meanings: a copy built before the change then refuses by
+    /// name instead of deadlocking against a newer one.</summary>
+    public const int Protocol = 9;
 
     private const string ProtocolFile = "protocol";
 
@@ -354,21 +351,20 @@ public sealed class CliLease : IDisposable {
         return new LeaseState(Holders: holders, Queue: tickets);
     }
 
-    /// <summary>A live hold another process's host admission counts: a held gpu lease or heavy slot whose holder recorded the
-    /// profile of its work.</summary>
+    /// <summary>A live hold another process's host admission counts: a held gpu lease or heavy slot that host admission
+    /// granted.</summary>
     /// <param name="Lease">The resource: gpu or heavy.</param>
     /// <param name="Holder">The holder name.</param>
     /// <param name="ProcessId">The holder's process id; the work the hold covers is that process and its descendants.</param>
     /// <param name="StartTicks">The holder process's UTC start ticks, which with <paramref name="ProcessId"/> identify it.</param>
-    /// <param name="Profile">The profile of the work.</param>
     /// <param name="Device">Whether the work opens a GPU device.</param>
     /// <param name="Exclusive">Whether the hold runs alone in its lease.</param>
-    public sealed record AdmittedHold(string Lease, string Holder, int ProcessId, long StartTicks, HostStartProfile Profile, bool Device, bool Exclusive = false) {
-        /// <summary>Gets the expected peak class of the work.</summary>
-        public HostStartKind Kind => Profile.Kind;
+    public sealed record AdmittedHold(string Lease, string Holder, int ProcessId, long StartTicks, bool Device, bool Exclusive = false) {
+        /// <summary>Gets what the hold's work is: a windowed World when it opens a device, else a heavy suite.</summary>
+        public HostStartKind Kind => (Device ? HostStartKind.WindowedWorld : HostStartKind.HeavySuite);
     }
-    /// <summary>Reads the root holds of the gpu and heavy leases whose guard a process holds now and whose holder recorded a
-    /// profile. A child lease beneath a holder is left out: its work is inside its root holder's process tree, which the
+    /// <summary>Reads the root holds of the gpu and heavy leases whose guard a process holds now and which host admission
+    /// granted. A child lease beneath a holder is left out: its work is inside its root holder's process tree, which the
     /// root hold already covers. Reading removes nothing.</summary>
     /// <param name="root">The shared lease directory.</param>
     /// <param name="now">The time the metadata of a process the OS cannot name is judged against.</param>
@@ -378,22 +374,22 @@ public sealed class CliLease : IDisposable {
 
         foreach (var name in new[] { "gpu", "heavy" }) {
             foreach (var slot in SlotsOf(root: root, name: name)) {
-                if ((ReadHolder(directory: slot) is { Length: > 0 } holder) && (Identity(lines: holder) is { } identity) && (HoldOf(owner: holder, slot: slot) is { Profile: { } profile } hold) && GuardHeld(directory: slot, holder: holder, now: now)) {
-                    holds.Add(item: new AdmittedHold(Device: hold.Device, Exclusive: hold.Exclusive, Holder: holder[0], Lease: name, ProcessId: identity.Pid, Profile: profile, StartTicks: identity.Ticks));
+                if ((ReadHolder(directory: slot) is { Length: > 0 } holder) && (Identity(lines: holder) is { } identity) && (HoldOf(owner: holder, slot: slot) is { Admitted: true } hold) && GuardHeld(directory: slot, holder: holder, now: now)) {
+                    holds.Add(item: new AdmittedHold(Device: hold.Device, Exclusive: hold.Exclusive, Holder: holder[0], Lease: name, ProcessId: identity.Pid, StartTicks: identity.Ticks));
                 }
             }
         }
         return holds;
     }
 
-    // A holder's hold is recorded beside it in `<slot>/hold` (its process id and start ticks, then the profile name or `-`,
+    // A holder's hold is recorded beside it in `<slot>/hold` (its process id and start ticks, then `admitted` or `plain`,
     // `device` or `host`, and `exclusive` or `shared`), read only for the holder it names, like the checkout sidecar.
     private const string HoldFile = "hold";
 
-    private static string HoldSidecar(Hold hold, string[] metadata) => Sidecar(metadata: metadata, values: [(hold.Profile?.Name ?? "-"), (hold.Device ? "device" : "host"), (hold.Exclusive ? "exclusive" : "shared")]);
+    private static string HoldSidecar(Hold hold, string[] metadata) => Sidecar(metadata: metadata, values: [(hold.Admitted ? "admitted" : "plain"), (hold.Device ? "device" : "host"), (hold.Exclusive ? "exclusive" : "shared")]);
     private static Hold? HoldOf(string slot, string[] owner) =>
-        ((Owned(owner: owner, sidecar: Path.Combine(path1: slot, path2: HoldFile)) is [var profile, var device, var exclusive])
-            ? new Hold(Device: (device == "device"), Exclusive: (exclusive == "exclusive"), Profile: (HostStartProfile.TryParse(name: profile, profile: out var parsed) ? parsed : null))
+        ((Owned(owner: owner, sidecar: Path.Combine(path1: slot, path2: HoldFile)) is [var admitted, var device, var exclusive])
+            ? new Hold(Admitted: (admitted == "admitted"), Device: (device == "device"), Exclusive: (exclusive == "exclusive"))
             : null);
 
     // The checkout is recorded beside the holder file and each ticket rather than as a metadata line, which keeps a holder or

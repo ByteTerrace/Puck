@@ -413,13 +413,16 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Generation = null
     ) : ActionEffect;
-    /// <summary>Writes one <c>state.body</c> counter of a world-addressed body: the register a kit's own
-    /// <c>setState</c> writes, in the arena's participant lane, settled through the register's envelope. The register
-    /// is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds
-    /// one like any body. Exactly one of <paramref name="Value"/> and <paramref name="Expression"/> is authored. A kit
-    /// writes its own registers with <c>setState</c>, so this arm refuses in a kit.</summary>
+    /// <summary>Writes one <c>state.body</c> register of a world-addressed body: the register a kit's own
+    /// <c>setState</c> or <c>startTimer</c> writes, in the arena's participant lane, settled through the register's
+    /// envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole
+    /// engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops
+    /// it. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an
+    /// anonymous seat holds one like any body. Exactly one of <paramref name="Value"/> and
+    /// <paramref name="Expression"/> is authored. A kit writes its own registers with <c>setState</c>, so this arm
+    /// refuses in a kit.</summary>
     /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
-    /// <param name="State">The <c>state.body</c> counter.</param>
+    /// <param name="State">The <c>state.body</c> register, a counter or a timer.</param>
     /// <param name="Value">The literal value.</param>
     /// <param name="Expression">A bounded fixed-point expression evaluated at fire time.</param>
     public sealed record SetBodyState(
@@ -456,6 +459,9 @@ public static class WorldEffect {
     /// <param name="PitchDegrees">The pitch a teleport stands the body at, about its right axis: a creation authored
     /// standing on its edge (a playing card, whose face looks along its forward axis) is laid flat at 90 or -90. A glide
     /// keeps the body's attitude and ignores it.</param>
+    /// <param name="YawDegrees">The yaw a teleport turns the body to, in degrees relative to the pose's frame (the named
+    /// placement's composed yaw, or the anchored topology's yaw when <paramref name="Frame"/> is null), or
+    /// <see langword="null"/> to keep the body's own yaw. A glide keeps the body's attitude and ignores it.</param>
     /// <param name="Frame">The placement whose composed frame the topology's cells and <paramref name="Offset"/> are
     /// read in, or <see langword="null"/> for the world: the cell centre plus the offset is turned by the frame's yaw,
     /// scaled by its scale and added to its position, so a topology authored beside a group of rows under one root
@@ -471,7 +477,8 @@ public static class WorldEffect {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float PitchDegrees = 0f,
         [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Frame = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Frame = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? YawDegrees = null
     ) : ActionEffect;
     /// <summary>Teleports a world-addressed body to a spawn point or a literal position.</summary>
     public sealed record Pose(
@@ -571,10 +578,13 @@ public readonly record struct WorldGameplayCue(string Name, string? Payload, int
 /// <param name="LatchSeconds">How long a press stays armed waiting for the gate (the jump buffer).</param>
 public sealed record ActionTrigger(IReadOnlyList<ActionEffect> Effects, ActionPredicate? Gate = null, float LatchSeconds = 0f);
 /// <summary>One authored action: what fires on press, on release, and on a body fact's edge.</summary>
-/// <param name="OnPress">The press trigger.</param>
+/// <param name="OnPress">What a press may be, in the order the alternatives outrank one another: while a press is
+/// armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires
+/// at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first).
+/// Each trigger's latch runs from the press, so alternatives may wait different lengths.</param>
 /// <param name="OnRelease">The release trigger.</param>
 /// <param name="OnFact">The fact-edge triggers.</param>
-public sealed record ActionSpec(ActionTrigger? OnPress = null, ActionTrigger? OnRelease = null, IReadOnlyList<ActionFactTrigger>? OnFact = null);
+public sealed record ActionSpec(IReadOnlyList<ActionTrigger>? OnPress = null, ActionTrigger? OnRelease = null, IReadOnlyList<ActionFactTrigger>? OnFact = null);
 /// <summary>A trigger that fires on a body fact, level or edge.</summary>
 /// <param name="Fact">The body fact.</param>
 /// <param name="Effects">The effects applied in order.</param>

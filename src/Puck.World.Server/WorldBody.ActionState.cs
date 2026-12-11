@@ -423,14 +423,21 @@ public sealed partial class WorldBody {
     private ref readonly BodyDurableInputSection DurableInput => ref m_durableInput.Read;
 
     /// <summary>Writes one register a world rule's <c>setBodyState</c> addresses, settled through the register's
-    /// envelope as a kit action's write is. The lane write joins the firing's journal scope, so a rewound firing
-    /// rewinds it.</summary>
+    /// envelope as a kit action's write is. A counter takes the value; a timer takes it as seconds and holds the engine
+    /// ticks they last, rounded up (<see cref="FixedTickConversion.DurationEngineTicks(FixedQ4816)"/>), so it counts
+    /// down from them as a kit action's <c>startTimer</c> does, and a value of zero or less stops it. The lane write
+    /// joins the firing's journal scope, so a rewound firing rewinds it.</summary>
     /// <param name="slot">The register's slot in the world's register file.</param>
-    /// <param name="requested">The requested value, in raw counter bits.</param>
+    /// <param name="requested">The requested value, in raw fixed-point bits: a counter's value, or a timer's
+    /// seconds.</param>
     /// <param name="rule">The firing effect's authored spelling, for the read-back.</param>
     internal void ApplyRuleState(int slot, long requested, string rule) => ApplyRawState(
         reason: rule,
-        requested: requested,
+        requested: ((m_actionStateDefinitions[slot].Kind == ActionStateKind.Timer)
+            ? ((requested > 0L)
+                ? unchecked((long)Math.Min(val1: FixedTickConversion.DurationEngineTicks(seconds: FixedQ4816.FromRawBits(value: requested)), val2: (ulong)long.MaxValue))
+                : 0L)
+            : requested),
         slot: slot,
         writer: "rule"
     );
@@ -808,43 +815,51 @@ public sealed partial class WorldBody {
             }
 
             scratch.Strikes = binding.Strikes;
-            if (binding.OnPress is { } press) {
+            if (binding.OnPress.Length != 0) {
+                // The lane keeps one press clock, which runs for the longest latch among the alternatives.
+                var longest = binding.PressLatchTicks;
                 var latch = (pressed
-                    ? press.LatchTicks
+                    ? longest
                     : Action.LaneLatch[ordinal].SubtractSaturating(right: scratch.StepTicks)
                 );
 
                 if (Action.LaneLatch[ordinal] != latch) { ActionEdit.LaneLatch[ordinal] = latch; }
 
-                // LatchSeconds 0 means THIS TICK ONLY, which is what the field always documented. Demanding a
-                // strictly positive latch made zero structurally dead — a zero-latch press could never fire, however
-                // open its gate was. The press is pending when its latch is still running OR when this very tick is
-                // its edge; consuming it still clears the latch.
-                if (
-                    (pressed || (Action.LaneLatch[ordinal] > 0)) &&
-                    GateOpen(
-                    gate: press.Gate,
-                    intent: in scratch.Intent,
-                    recencyLane: ordinal
-                )
-                ) {
-                    // The action fires at its press's admitted instant: what it starts (a strike) counts from there, and
-                    // the lane keeps the instant for the rules that grade against it.
-                    var (firedTick, fraction, lead) = FiringInstant(ordinal: ordinal, pressed: pressed, stepTicks: scratch.StepTicks);
+                // An alternative is armed on the tick of the press, and afterwards while the clock as this tick began
+                // still reads above what its own shorter latch leaves of the longest, so a latch of zero is that tick
+                // alone and a lone press stays armed for as many ticks as its latch spans. The first armed alternative
+                // whose gate holds fires, and its firing consumes the press for every other.
+                for (var alternative = 0; (alternative < binding.OnPress.Length); alternative++) {
+                    var press = binding.OnPress[alternative];
 
-                    scratch.FiringLead = lead;
-                    var fired = ApplyEffects(
-                        effects: press.Effects,
-                        scratch: ref scratch,
-                        logicalChannel: logicalChannel
-                    );
+                    if (
+                        (pressed || (Action.LaneLatch[ordinal] > (longest - press.LatchTicks))) &&
+                        GateOpen(
+                        gate: press.Gate,
+                        intent: in scratch.Intent,
+                        recencyLane: ordinal
+                    )
+                    ) {
+                        // The action fires at its press's admitted instant: what it starts (a strike) counts from
+                        // there, and the lane keeps the instant for the rules that grade against it.
+                        var (firedTick, fraction, lead) = FiringInstant(ordinal: ordinal, pressed: pressed, stepTicks: scratch.StepTicks);
 
-                    scratch.FiringLead = 0L;
-                    if (fired) {
-                        if (InputEpoch != inputEpoch) { return; }
-                        ActionEdit.LaneLatch[ordinal] = 0;
-                        ActionEdit.LaneFiredTick[ordinal] = (firedTick + 1UL);
-                        ActionEdit.LaneFiredTime[ordinal] = fraction;
+                        scratch.FiringLead = lead;
+                        var fired = ApplyEffects(
+                            effects: press.Effects,
+                            scratch: ref scratch,
+                            logicalChannel: logicalChannel
+                        );
+
+                        scratch.FiringLead = 0L;
+                        if (fired) {
+                            if (InputEpoch != inputEpoch) { return; }
+                            ActionEdit.LaneLatch[ordinal] = 0;
+                            ActionEdit.LaneFiredTick[ordinal] = (firedTick + 1UL);
+                            ActionEdit.LaneFiredTime[ordinal] = fraction;
+                        }
+
+                        break;
                     }
                 }
             }

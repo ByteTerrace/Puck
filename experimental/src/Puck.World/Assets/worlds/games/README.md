@@ -3,9 +3,11 @@
 The three patience games bundled with Windows XP. Klondike, and the collection
 that selects between the games (`solitaire.puck`), now live in `worlds/debug`
 (`klondike.puck`, `solitaire.puck`) behind the card table
-([`cardtable.md`](../../../../../worlds/debug/cardtable.md)); Spider and FreeCell remain here
-as prior art: state rows, patterns and rules with the console as their playing
-surface.
+([`cardtable.md`](../../../../../worlds/debug/cardtable.md)); FreeCell remains here as prior
+art: state rows, patterns and rules with the console as their playing surface.
+Spider and poker are the game station's now
+([`worlds/standard/games/cards/`](../../../../../../worlds/standard/games/cards/)), and their
+sources here are retired; what this page says of them describes the retired versions.
 
 Every game in this directory is authored as `.puck` source, and the directory
 holds sources only. The game's build compiles each one into its own output
@@ -17,7 +19,7 @@ names a game by its document name (`games/poker`), never a file.
 | Table | Module | Options |
 |---|---|---|
 | 1 | Klondike (revived as `worlds/debug/klondike.puck`) | Draw one (`option=1`) or three (`option=3`); unlimited stock passes |
-| 2 | [Spider](spider.puck) | One, two, or four suits (`option=1`, `2`, or `4`) |
+| 2 | Spider (retired; the game station's `spider.puck`) | One, two, or four suits (`option=1`, `2`, or `4`) |
 | 3 | [FreeCell](freecell.puck) | Four free cells and eight columns (`option=1`) |
 
 ## Start and inspect a game
@@ -178,51 +180,23 @@ identify the bundled games; the
 [FreeCell FAQ](https://www.solitairelaboratory.com/fcfaq.html) distinguishes legal
 single-card play from limitations in older automatic multi-card shortcuts.
 
-## Backgammon—the chance-node probe
+## Backgammon
 
-[backgammon.puck](backgammon.puck) is a standalone, self-contained
-document (its own `documentId`, headless `host.presentation: "none"`) rather
-than an importable module: the market's probe for the `search` section's
-`chance` node, run on its own rather than composed into the island. A `points`
-ring topology of 24 cells carries four checkers (`checkerPoint`, keyed `w0`/`w1`
-for white, `b0`/`b1` for black; off the ring at `-1` means on the bar), a
-two-cell `dice` row draws `uniformRange 1..6` on each cell (`world.generate
-dice` rerolls it), and `cube` is a plain, inert row standing in for the
-doubling cube. One `ai` search job supplies both seats: `relocate`
-(`displace: false`—checkers share a point, no hitting) and `drop` (bar entry)
-are its shapes, `depth: 2` with a `chance` node at ply 1 averages the position
-over the 36 dice pairs the search's own next roll might be, and `score` reads
-each side's own pip progress. Four per-checker judge rules (`backgammon-legal-*`) compute legality against a
-shadow `origPoint` row: an ordinary rule, `backgammon-sync-orig`, keeps it
-mirrored to `checkerPoint` on every real tick (a hypothetical candidate's own
-scratch copy never persists past its own judge pass, so `origPoint` still
-reads the real pre-move position inside one). The classic backgammon check—
-no other move while a checker of the same side sits on the bar—reads as
-`origPoint[<other checker>] != -1` in each of the four expressions.
+Backgammon is the game station's now
+([`worlds/standard/games/backgammon/`](../../../../../../worlds/standard/games/backgammon/)),
+with the whole game: hitting, the bar, bearing off, the rule that a turn uses
+as many dice as it can, the doubling cube, gammons and backgammons, and a
+computer opponent. The four-checker probe this section described, written to
+exercise the `search` section's `chance` node, is retired; the chance mechanism
+itself stays proven by
+[ArenaSearchChanceLawTests](../../../../../../tests/Puck.State.Search.Tests/ArenaSearchChanceLawTests.cs).
 
-Two deliberate reductions, stated plainly rather than left to be discovered:
-hitting is not modelled (`displace: false`, no blot/point-ownership check), and
-bearing checkers off the board is not a distinct removal step—a side's
-checkers reaching their own endpoint (23 for white, 0 for black) stands in for
-it. Both are honest simplifications of a probe proving the chance-node
-primitive, not the licensed rules of backgammon. Setting a starting position
-must author it into the document rather than poke a live `checkerPoint`/`dice`
-cell post-boot: those cells are exactly what the four judge rules above watch,
-so an external write crosses the same rules the search's own hypothetical walk
-does and flips `turn` for real before anything else runs.
-
-[ArenaSearchChanceLawTests](../../../../../tests/Puck.State.Search.Tests/ArenaSearchChanceLawTests.cs)
-proves the chance mechanism itself—an expectiminimax value over a two-outcome
-chance equalling the hand-computed average, and a `Method: Tree` job's playout
-drawing from the job's own stream so two independently built runtimes with the
-same seed make the same choice.
-[BackgammonLawTests](../../../../../tests/Puck.World.Games.Tests/BackgammonLawTests.cs)
-proves the document: the bar-occupied refusal (with its control—a checker's
-own bar entry stays legal) and the same position with a clear bar.
 ## Chinese Checkers—physical marbles and jump chains
 
-[chinese-checkers.puck](../../../../../worlds/parlor/chinese-checkers.puck), now
-part of the [Parlor package](../../../../../worlds/parlor/README.md), boots on its own with a wooden
+Chinese checkers is the game station's Sternhalma now
+([`worlds/standard/games/sternhalma/`](../../../../../../worlds/standard/games/sternhalma/)),
+its rules and computer rebuilt in the standard and its marbles posed by the rules.
+What follows describes the retired physical version. It booted on its own with a wooden
 board, 121 recessed holes, and ten physical marbles per player. The default
 three players occupy alternating camps. Change the source's `playerCamps` to
 `[0, 3]` for two players, `[0, 1, 3, 4]` for four, or `[0, 1, 2, 3, 4, 5]` for
@@ -256,17 +230,10 @@ opponent, without deeper tactical search.
 The generic `$board:jumpDistance` query visits each reachable cell once rather
 than enumerating every possible hop sequence. The AI considers at most
 `pieceCount * 121` endpoints per search, under the engine's per-tick work budget.
-Run `puck test worlds/parlor/chinese-checkers.puck` from the repository root
-for physical settling and AI scenarios through the real executable. The CLI
-suite runs these package scenarios automatically.
-[ChineseCheckersLawTests](../../../../../tests/Puck.World.Games.Tests/ChineseCheckersLawTests.cs)
-loads the package source directly and compares its judge with an independent
-endpoint oracle, including physical correction, AI turns and stale answers.
 
-## Reversi and Go
+## Go
 
-Reversi and Go are the debug world's now, played on real tables in its board game room:
-[Reversi](../../../../../../worlds/debug/reversi.md) and [Go](../../../../../../worlds/debug/go.md).
+The [game station](../../../../../../worlds/gallery/game-station.md) plays Go.
 
 ## Tetromino—a staged piece life, a bag, and a full-row pattern
 
@@ -340,68 +307,11 @@ A held move does not repeat, there is one next piece and no longer preview, ther
 is no T-spin or back-to-back bonus, and a turn cannot kick a piece above the top
 of the well.
 
-## Hidden ranks—concealed armies, and what each side has learned
+## Hidden ranks
 
-[hiddenranks.puck](hiddenranks.puck) is a module fragment, not a bootable world: the
-board, the two armies and the rules, over a 10×10 `grid` topology
-(`hiddenRanksField`, cell ordinal = row × 10 + column counting from red's back
-rank). `minimal-hiddenranks-host.puck` under
-[`tests/Puck.World.Fixtures`](../../../../../tests/Puck.World.Fixtures)
-supplies the two local seats and the `attack` channel the module's rules read.
-
-The rule set: ranks 1 Marshal through 10 Spy with a lower
-number winning, 11 Bomb and 12 Flag which never move, one 40-piece army a side,
-two 2×2 lakes, the Spy beating a Marshal it attacks, the Miner defusing a Bomb,
-equal ranks removing each other, and the Flag ending the game.
-
-`hiddenRanksOwner` is the one public board—0 empty, 1 red, 2 blue, 3 lake. Authoring
-the lakes as owner 3 is what makes a ray over that board stop at water exactly as
-it stops at a piece, so the Scout's reach is one `$match:…:distance` read rather
-than a second terrain row. Each side's ranks live on its own board
-(`hiddenRanksRedRank`, `hiddenRanksBlueRank`) whose `visibility` admits that side's
-seat alone, and whose `readersFrom` names `hiddenRanksReveal`, the keyed text row a
-flag capture writes both seats into: the armies are revealed at the end by
-widening the live audience, not by copying the boards.
-
-What a side has learned is a `knowledge` board (`hiddenRanksRedKnows`,
-`hiddenRanksBlueKnows`) over the same topology, each naming the opposing rank board
-as its source and a Bool mask (`hiddenRanksRedSeen`, `hiddenRanksBlueSeen`) as the
-squares it currently sees. A strike raises the one square each side learns about,
-fires `observe` on that side's knowledge board—which folds the source rank in
-with its own observation tick—and lowers the mask again in the same rule, so a
-later strike elsewhere cannot overwrite the memory. A remembered piece keeps its
-value and reads `visible: false` on the next refresh. Knowledge is keyed by the
-stable piece identity and resolves visibility through `hiddenRanksPosition`, so a
-revealed piece carries its remembered rank when it moves.
-
-Captured pieces are removed with `removeStateCell` rather than zeroed, so a
-side's rank board's cell count is its surviving piece count.
-
-Moves arrive through `hiddenRanksFrom`, `hiddenRanksTo` and an incremented
-`hiddenRanksRequest`. `hiddenranks-judge` states the legality of the pending request
-once—ownership, a moveable rank, a target that is neither own nor lake, an
-orthogonal line, and the Scout's own reach—and the six rules after it read that
-verdict. `hiddenRanksResult` is 1 for an accepted move and -1 for a refused one;
-`hiddenRanksApplied` catches up to `hiddenRanksRequest` either way, and a refused move
-does not end the turn. `hiddenRanksOwner` carries `phaseOf: "hiddenRanksTurnGuard"`:
-an external gameplay transform writing the board must present that row's
-generation. Setup ends when both seats hold their own `attack` control, which is
-what `hiddenRanksReady` records.
-
-Deliberate reductions, stated rather than left to be discovered: the two-squares
-and more-squares repetition restrictions are not modelled; a Scout moves any
-distance along an empty line but may only attack an adjacent square, which is the
-original rule rather than the later variant; losing by having no legal move is not
-detected, only the flag capture ends the game; and both armies' opening setups are
-authored in the document rather than chosen by the players, so the setup phase is
-a readiness handshake rather than a placement interface.
-
-`hiddenranks.state.json` under
-[`ShippedWorldStateBaselines`](../../../../../tests/Puck.World.Games.Tests/ShippedWorldStateBaselines)
-records the export after the committed sequence: twelve requests, nine of them
-accepted, three of those nine strikes—one won, one lost, one mutual—and three
-refused outright, a Bomb asked to move, a move into a lake, and a move onto one's
-own piece.
+Hidden ranks is the game station's now
+([`worlds/standard/games/hidden-ranks/`](../../../../../../worlds/standard/games/hidden-ranks/)),
+played in full, and its source here is retired.
 ## Hearts—physical cards, passing and AI
 
 [hearts.puck](../../../../../worlds/parlor/hearts.puck), in the
@@ -521,61 +431,17 @@ bust within six turns. The
 plays to a win through the real `Puck.World` and proves a wrong name loses, and
 [lineup.sequence.json](../../../../../tests/Puck.World.Games.Tests/ShippedWorldStateBaselines/lineup.sequence.json)
 pins the export after a three-question game.
-## Snake—a ring body on a tick-indexed beat
+## Snake and dominoes
 
-[snake.puck](snake.puck) is a module, not a bootable document: it declares the
-state and rules and leaves the seat, the input channels and the population to a
-host. [minimal-snake-host.puck](../../../../../tests/Puck.World.Fixtures/minimal-snake-host.puck)
-is the smallest host that completes it—one local seat on the shared `walk` kit,
-plus the `forward`/`strafe` bipolar channels the four turn presses arrive on.
-
-The rules are the arcade set [Blockade (1976) fixed and the 1997 Nokia handheld
-made universal](https://en.wikipedia.org/wiki/Snake_(video_game_genre)): one
-snake crawls a cell per beat, a turn that reverses straight into the neck is
-refused, eating the food grows the snake and places another, and running into
-the snake's own body ends the run. Two reductions are deliberate: the 8x8 field
-wraps rather than carrying walls, and the cell the tail is about to vacate
-counts as solid.
-
-The body is a `ring`-domain row (`snakeTrail`) that each step pushes the new
-head cell onto; `snakeBoard` is the occupancy the gates read, and the departing
-tail is cleared through the trail age `snakeLength - 1`. The snake is capped at
-six segments because the move rule reads four fixed trail ages and clears the
-tail through one branch per length. `history(row, age)` accepts an expression
-age, so the cap is no longer forced; lifting it is an
-[open item](../../../../../docs/plans/open-items.md). `snakeHeadingLog` is a
-second ring, four deep, written by a `push` statement with the literal heading
-each accepted turn took; `snakeIllegalTurns` counts the reversals the
-same four rules refused. `snakeMeals` is a two-deep `evicts` table keyed by the
-cell each meal was eaten on, so a third meal drops the first.
-
-The beat is two `cycle` cells of `snakeTempo` over the same thirty-step lattice
-rotation: `slow` turns one step a tick and reads zero once every thirty ticks,
-`fast` turns two and reads zero once every fifteen. `snakePace` accumulates one
-a second through `advance` from the last spawn, and the step rule reads `fast`
-instead of `slow` once it passes eight—the beat's period halves as a run goes
-on. A death rebases it and schedules `snakeRespawn` one second out; the spawn
-rule re-seeds the field once `$tick` reaches it.
-
-Turns reach the game two ways, both landing on the same
-`snakeTurnRequest`/`snakeTurnSerial` pair: a `body.press` on the seat's
-`strafe`/`forward` channels, or an ordered console submission—
-
-```text
-world.state.cell.set snakeTurnRequest $value 1
-world.state.cell.set snakeTurnSerial $value 1 add
-world.wait 30
-world.state snakeHead
-world.state snakeHeadingLog
-```
-
-—where the request is the heading (0 east, 1 south, 2 west, 3 north) and the
-serial is what makes it a new submission. The recorded trajectory is
-[snake.sequence.json](../../../../../tests/Puck.World.Games.Tests/ShippedWorldStateBaselines/snake.sequence.json):
-it joins the seat, is refused one reversal, eats four times (the third and fourth
-each evicting a meal), dies on its own body, waits out the deadline, plays a
-second run, and dies again — ending before the second deadline passes, so
-`snakeRespawn` carries an armed deadline tick rather than the boot-time zero.
+Snake and draw dominoes are the game station's now
+([`worlds/standard/games/snake/`](../../../../../../worlds/standard/games/snake/) and
+[`worlds/standard/games/dominoes/`](../../../../../../worlds/standard/games/dominoes/)):
+Snake plays uncapped length for one to four seated players with authored walls or
+wrap, real-time tick beats, sub-tick two-turn ingress and swipe steering;
+dominoes plays the double-six draw game with hidden hands on edge, a face-down
+boneyard and played tiles materialized as rigid bodies on the glass. The
+six-segment Snake prototype (`snake.puck`, `minimal-snake-host.puck`) and the
+standing domino run (`dominoes.puck`) are retired.
 ## Paddleball—a physical court and three interaction latches
 
 [paddleball.puck](paddleball.puck) is a module, not a bootable document: it declares a court,

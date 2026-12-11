@@ -62,7 +62,9 @@ public sealed partial class WorldOutputHub {
         private int m_entriesLength;
         private long[] m_states = [];
         private short[] m_wears = [];
-        private FieldCellDelta[] m_cells = [];
+        private DocumentCellDelta[] m_cells = [];
+        private int m_cellsLength;
+        private readonly WorldFieldChangeBuffer m_fields = new();
         private WorldInputPublication[] m_inputs = [];
         private int m_inputsLength;
         private WorldSolidScale[] m_scales = [];
@@ -92,7 +94,8 @@ public sealed partial class WorldOutputHub {
             m_parent = parent;
             return snapshot with {
                 Entries = ((parent is null) ? HoldEntries(snapshot.Entries) : (parent.Covers(snapshot.Entries) ? snapshot.Entries : parent.m_heldEntries)),
-                FieldCells = (((parent is not null) && parent.Covers(snapshot.FieldCells)) ? snapshot.FieldCells : Hold(snapshot.FieldCells, ref m_cells)),
+                DocumentCells = (((parent is not null) && parent.Covers(snapshot.DocumentCells)) ? snapshot.DocumentCells : HoldReferences(snapshot.DocumentCells, ref m_cells, out m_cellsLength)),
+                Fields = HoldFields(fields: snapshot.Fields, parent: parent),
                 Inputs = HoldReferences(snapshot.Inputs, ref m_inputs, out m_inputsLength),
                 SolidScales = Hold(snapshot.SolidScales, ref m_scales),
                 Cues = HoldReferences(snapshot.Cues, ref m_cues, out m_cuesLength),
@@ -109,7 +112,7 @@ public sealed partial class WorldOutputHub {
             Bytes = 0L;
             m_holders = 1;
             if ((lender is not null) && (snapshot.Entries.IsEmpty
-                ? lender.LendsCells(cells: snapshot.FieldCells)
+                ? lender.LendsCells(snapshot: in snapshot)
                 : lender.Lends(entries: snapshot.Entries))) {
                 m_adopted = lender.Surrender();
                 m_lender = lender;
@@ -123,6 +126,15 @@ public sealed partial class WorldOutputHub {
         public bool Covers<T>(ReadOnlyMemory<T> span) =>
             (m_adopted is { } adopted) && !span.IsEmpty && MemoryMarshal.TryGetArray(memory: span, segment: out var segment) &&
             (ReferenceEquals(objA: segment.Array, objB: adopted.Entries) || ReferenceEquals(objA: segment.Array, objB: adopted.Cells));
+        // Whether a record's lattice runs or document cells live in the storage this loan adopted.
+        public bool CoversCells(in WorldSnapshot snapshot) => (m_adopted is { } adopted) && adopted.HoldsCells(snapshot: in snapshot);
+        // The lattice runs a record keeps: as they are when they live in the parent's adopted storage or carry no run,
+        // and copied here otherwise.
+        private WorldFieldChanges HoldFields(in WorldFieldChanges fields, Loan? parent) {
+            if (fields.IsEmpty || ((parent?.m_adopted is { } adopted) && adopted.Fields.Lends(changes: fields))) { return fields; }
+            Bytes += (((((long)fields.Runs.Length) * 16L) + (((long)fields.Cells.Length) * sizeof(int))) + (((long)fields.Values.Length) * sizeof(long)));
+            return m_fields.CopyOf(changes: in fields);
+        }
         public WorldStateStamp Hold(in WorldStateStamp stamp) {
             Bytes = 0L;
             m_holders = 1;
@@ -133,6 +145,7 @@ public sealed partial class WorldOutputHub {
         public void Unhold(Stack<Loan> free) {
             if (--m_holders != 0) { return; }
             if (m_entriesLength > 0) { m_entries.AsSpan(0, m_entriesLength).Clear(); m_entriesLength = 0; }
+            if (m_cellsLength > 0) { m_cells.AsSpan(0, m_cellsLength).Clear(); m_cellsLength = 0; }
             if (m_inputsLength > 0) { m_inputs.AsSpan(0, m_inputsLength).Clear(); m_inputsLength = 0; }
             if (m_cuesLength > 0) { m_cues.AsSpan(0, m_cuesLength).Clear(); m_cuesLength = 0; }
             if (m_adopted is { } adopted) {
@@ -360,18 +373,18 @@ public sealed partial class WorldOutputHub {
 
         Loan? parent = null;
         var stateOnly = snapshot.Entries.IsEmpty;
-        if ((m_fanOutThread == Environment.CurrentManagedThreadId) && (!stateOnly || !snapshot.FieldCells.IsEmpty)) {
+        if ((m_fanOutThread == Environment.CurrentManagedThreadId) && (!stateOnly || !snapshot.Fields.IsEmpty || !snapshot.DocumentCells.IsEmpty)) {
             foreach (var (entries, shared) in m_fanOutEntries) {
-                // Empty entry spans cannot identify a fan-out over shared storage. The actual cell
-                // span can. Projected cell scratch not owned by the lender is still copied.
+                // Empty entry spans cannot identify a fan-out over shared storage. The actual runs or cell
+                // span can. Projected scratch not owned by the lender is still copied.
                 if (stateOnly
-                    ? shared.Covers(snapshot.FieldCells)
+                    ? shared.CoversCells(in snapshot)
                     : entries.Equals(snapshot.Entries) || shared.Covers(snapshot.Entries)) {
                     parent = shared;
                     break;
                 }
             }
-            if ((parent is null) && (!stateOnly || (m_fanOutLender?.LendsCells(snapshot.FieldCells) == true))) {
+            if ((parent is null) && (!stateOnly || (m_fanOutLender?.LendsCells(in snapshot) == true))) {
                 parent = RentLoan();
                 parent.HoldEntriesOf(in snapshot, m_fanOutLender);
                 bytes += parent.Bytes;

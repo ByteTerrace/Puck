@@ -98,6 +98,7 @@
         <ProjectReference Include="../Puck.World.Transpiler/Puck.World.Transpiler.csproj" />
         <!-- A world's authority, run in the tab for a table world (Engine/BrowserTable.cs): the server's own tick,
              admission, grants and disclosure, with the machine host standing no engines. -->
+        <ProjectReference Include="../Puck.World.Interface/Puck.World.Interface.csproj" />
         <ProjectReference Include="../Puck.World.Machines/Puck.World.Machines.csproj" />
         <ProjectReference Include="../Puck.World.Server/Puck.World.Server.csproj" />
         <!-- The one wiring of every Schema vocabulary hook (Engine/BrowserExtensionVocabulary.cs), as every root installs it. -->

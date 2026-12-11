@@ -35,7 +35,12 @@ public sealed partial class SdfProgram {
     /// two instance ranges claim one instruction.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The glyph stroke or an instance bound is not finite and non-negative, or
     /// a trapezoid's profile slant vanishes in the deterministic field's representation.</exception>
-    public static SdfProgram Of(SdfFieldGraph field, SdfProgram? replaces = null, SdfProgramStorage? storage = null) {
+    public static SdfProgram Of(SdfFieldGraph field, SdfProgram? replaces = null, SdfProgramStorage? storage = null) =>
+        Placed(field: field, placement: null, replaces: replaces, storage: storage);
+
+    // Of, for a field whose segments a composition seated (SdfProgramSegments.Composition.Link): the stream packs each
+    // segment's words at its seats (Seated). A program it replaces is shared only at the same field seats.
+    internal static SdfProgram Placed(SdfFieldGraph field, SdfProgramPlacement? placement, SdfProgram? replaces, SdfProgramStorage? storage) {
         ArgumentNullException.ThrowIfNull(argument: field);
 
         var appearance = field.Appearance;
@@ -44,9 +49,9 @@ public sealed partial class SdfProgram {
         // The claim taken here keeps the replaced program's storage readable through the comparison and the copy, and is
         // the caller's claim when the program is reused whole.
         if ((replaces is not null) && (replaces.OwnsNativeStorage == (storage is not null)) && replaces.TryAcquire()) {
-            if (replaces.FieldInputsMatch(appearance: appearance.Outline, field: field)) {
-                if (replaces.HasAppearance(appearance: appearance)) { return replaces; }
-                try { return replaces.WithAppearance(appearance: appearance); } finally { replaces.Release(); }
+            if (replaces.FieldInputsMatch(appearance: appearance.Outline, field: field, placement: placement)) {
+                if (replaces.HasAppearance(appearance: appearance) && replaces.SeatsAppearanceAs(placement: placement)) { return replaces; }
+                try { return replaces.WithAppearance(appearance: appearance, placement: placement); } finally { replaces.Release(); }
             }
             replaces.Release();
         }
@@ -66,6 +71,7 @@ public sealed partial class SdfProgram {
                 instances: field.Instances,
                 instructions: instructions,
                 paths: field.Paths,
+                placement: placement,
                 reservedPathWords: field.ReservedPathWords,
                 sampledBindings: field.SampledBindings,
                 sweepCurves: field.SweepCurves

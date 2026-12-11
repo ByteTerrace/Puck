@@ -22,6 +22,7 @@ static const uint SdfHistoryPhasesWord = 2u;
 static const uint SdfHistoryWeightShift = 14u;
 static const uint SdfHistoryWeightMask = 0x3Fu;
 static const uint SdfHistoryGenShift = 20u;
+// Holds a draw's reprojection tag, 1..SDF_MESH_SURFACE_TAG_PERIOD (sdfHistoryIdentityGeneration), so it is at least that.
 static const uint SdfHistoryGenMask = 0x1FFu;
 static const uint SdfHistoryTrailBit = (1u << 29u);
 static const uint SdfHistoryRateShift = 30u;

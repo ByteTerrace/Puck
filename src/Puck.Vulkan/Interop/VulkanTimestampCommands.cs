@@ -14,6 +14,8 @@ public sealed unsafe class VulkanTimestampCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, uint, nint, uint, void> CmdWriteTimestamp;
     /// <summary>The vkCmdCopyQueryPoolResults entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, nint, uint, uint, nint, ulong, ulong, uint, void> CmdCopyQueryPoolResults;
+    /// <summary>The vkGetQueryPoolResults entry point.</summary>
+    public readonly delegate* unmanaged[Cdecl]<nint, nint, uint, uint, nuint, void*, ulong, uint, VkResult> GetQueryPoolResults;
 
     /// <summary>Resolves the core timestamp commands from one device.</summary>
     /// <param name="deviceHandle">The device.</param>
@@ -24,5 +26,6 @@ public sealed unsafe class VulkanTimestampCommands {
         CmdResetQueryPool = ((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, void>)procedures.ResolveDeviceProc(deviceHandle: deviceHandle, functionName: "vkCmdResetQueryPool"u8));
         CmdWriteTimestamp = ((delegate* unmanaged[Cdecl]<nint, uint, nint, uint, void>)procedures.ResolveDeviceProc(deviceHandle: deviceHandle, functionName: "vkCmdWriteTimestamp"u8));
         CmdCopyQueryPoolResults = ((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, nint, ulong, ulong, uint, void>)procedures.ResolveDeviceProc(deviceHandle: deviceHandle, functionName: "vkCmdCopyQueryPoolResults"u8));
+        GetQueryPoolResults = ((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, nuint, void*, ulong, uint, VkResult>)procedures.ResolveDeviceProc(deviceHandle: deviceHandle, functionName: "vkGetQueryPoolResults"u8));
     }
 }

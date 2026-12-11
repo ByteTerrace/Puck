@@ -1467,6 +1467,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         m_stateMirror.BeginLifetime();
         CueFrames.Clear();
         m_bodyChangesWhole = true;
+        m_appearanceWhole = true;
     }
     /// <inheritdoc/>
     public void DeliverSessionLever(WorldSessionLever lever) {
@@ -1503,16 +1504,19 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         // Field and document row cells are state the snapshot carries beside the document; the mirror re-reads the
         // rows they moved in the image's one refresh, below.
-        var movedRows = m_stateView.ApplyFieldCells(
-            deltas: snapshot.FieldCells.Span,
+        var movedRows = m_stateView.ApplyCells(
+            cells: snapshot.DocumentCells.Span,
+            fields: snapshot.Fields,
             moved: m_movedRows
         );
 
         // Another authority's snapshot moves every entity's address.
         m_bodyChangesWhole |= (m_authority != snapshot.Authority);
+        m_appearanceWhole |= (m_authority != snapshot.Authority);
 
         foreach (ref readonly var entry in snapshot.Entries.Span) {
             var wasActive = m_poses.IsActive(index: entry.Index);
+            var placementBefore = m_poses.PlacementId(index: entry.Index);
 
             if (!m_poses.TryAdmit(
                 admission: out var admission,
@@ -1539,10 +1543,23 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 _ = m_changedBodies.Add(index: index);
             }
 
+            var wearsMoved = !entry.Wears.Span.SequenceEqual(other: m_wears[index]);
+
+            // Everything a body's drawn creation is resolved from (AppearanceChanges).
+            if (
+                (wasActive != entry.Active) ||
+                (m_look[index] != entry.Look) ||
+                wearsMoved ||
+                (m_generation[index] != entry.Generation) ||
+                !string.Equals(a: placementBefore, b: m_poses.PlacementId(index: index), comparisonType: StringComparison.Ordinal)
+            ) {
+                _ = m_appearanceBodies.Add(index: index);
+            }
+
             m_color[index] = entry.BodyColor;
             m_kit[index] = entry.Kit;
             m_look[index] = entry.Look;
-            if (!entry.Wears.Span.SequenceEqual(other: m_wears[index])) {
+            if (wearsMoved) {
                 m_wears[index] = entry.Wears.ToArray();
                 m_wearsRevision++;
             }
@@ -1604,8 +1621,11 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         m_posesDelivered = true;
         if (m_poses.ActiveChanged) {
             m_activeRevision++;
-            // A body that left is in no snapshot entry, so the set that changed is not named body by body.
-            m_bodyChangesWhole = true;
+            // A body that arrived was named with its entry; one that left is in no entry, so the table names it.
+            foreach (var index in m_poses.Left) {
+                _ = m_changedBodies.Add(index: index);
+                _ = m_appearanceBodies.Add(index: index);
+            }
         }
         m_renderPoseRevision++;
         foreach (var index in m_poses.Seen) {
@@ -2060,8 +2080,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
     /// <inheritdoc/>
     /// <remarks>A journal frame names the bodies whose render pose <see cref="UpdateRenderPoses"/> resolved to another
-    /// value, and those a delivery moved the pose, pose epoch, generation, carries, facts or active flag of. A frame
-    /// that changed which bodies are active, or another authority's first snapshot, owes every body.</remarks>
+    /// value, and those a delivery moved the pose, pose epoch, generation, carries, facts or active flag of, a body that
+    /// left included (<see cref="WorldPoseTable.Left"/>). Another authority's first snapshot, or the end of a span, owes
+    /// every body.</remarks>
     public Puck.Abstractions.Gpu.GpuRowChanges BodyChanges => m_bodyChanges.Reader;
     /// <inheritdoc/>
     /// <remarks>Reading it closes a journal frame over whatever moved since the last read, so the first consumer of a
@@ -2082,6 +2103,38 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             }
 
             return m_bodyChanges.Serial;
+        }
+    }
+
+    // The bodies whose drawn creation may have moved since the appearance journal's last frame, and whether the set
+    // cannot be named body by body.
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_appearanceBodies = new();
+    private bool m_appearanceWhole = true;
+    private readonly Puck.Abstractions.Gpu.GpuChangedRows m_appearanceChanges = new(stableRows: true);
+
+    /// <inheritdoc/>
+    /// <remarks>A journal frame names the bodies a delivery activated, retired, gave another occupant or placement, or
+    /// moved the look or delivered cases of. Another authority's first snapshot, or the end of a span, owes every
+    /// body.</remarks>
+    public Puck.Abstractions.Gpu.GpuRowChanges AppearanceChanges => m_appearanceChanges.Reader;
+    /// <inheritdoc/>
+    /// <remarks>Reading it closes a journal frame over whatever moved since the last read, as
+    /// <see cref="BodyChangesSerial"/> does.</remarks>
+    public long AppearanceChangesSerial {
+        get {
+            if (m_appearanceWhole || (m_appearanceBodies.Count > 0)) {
+                m_appearanceChanges.Begin(everything: m_appearanceWhole, rows: EntityCapacity);
+                if (!m_appearanceWhole) {
+                    foreach (var index in m_appearanceBodies.Members) {
+                        m_appearanceChanges.Owe(count: 1, start: index);
+                    }
+                }
+
+                m_appearanceBodies.Clear();
+                m_appearanceWhole = false;
+            }
+
+            return m_appearanceChanges.Serial;
         }
     }
     /// <inheritdoc/>

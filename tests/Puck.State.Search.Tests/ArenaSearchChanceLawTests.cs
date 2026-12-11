@@ -57,6 +57,8 @@ public sealed class ArenaSearchChanceLawTests {
             )
         ) {
             Scored = true,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
 
     // A chance table that does not hold one run of cell values per weight, or whose weights sum past one word, is
@@ -202,6 +204,8 @@ public sealed class ArenaSearchChanceLawTests {
                 )
             ) {
                 Scored = true,
+                SeatCapacity = SearchFixture.Capacity,
+                TokenCapacity = SearchFixture.Capacity,
             },
             rows: rows,
             rules: [SearchFixture.AcceptEveryCandidate()],
@@ -272,6 +276,8 @@ public sealed class ArenaSearchChanceLawTests {
             )
         ) {
             Scored = true,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
 
     // A reply beneath a chance ply is the opponent's best, not its worst. The score is ten times the piece's cell
@@ -453,6 +459,8 @@ public sealed class ArenaSearchChanceLawTests {
                     )
                 ) {
                     Scored = true,
+                    SeatCapacity = SearchFixture.Capacity,
+                    TokenCapacity = SearchFixture.Capacity,
                 },
                 position: position
             );
@@ -544,6 +552,8 @@ public sealed class ArenaSearchChanceLawTests {
                 Chance: chancePlan
             ) {
                 Scored = true,
+                SeatCapacity = SearchFixture.Capacity,
+                TokenCapacity = SearchFixture.Capacity,
             },
             rows: rows,
             rules: [SearchFixture.AcceptEveryCandidate()],
@@ -605,6 +615,8 @@ public sealed class ArenaSearchChanceLawTests {
             )
         ) {
             Scored = true,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
 
         var posAffine = new Position(rows: rows);

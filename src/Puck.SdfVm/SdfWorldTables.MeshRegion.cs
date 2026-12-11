@@ -7,23 +7,25 @@ using Puck.Abstractions.Memory;
 
 namespace Puck.SdfVm;
 
-// The residency's mesh draws: the frame's draw records (SdfFrame.MeshDraws) in one GpuRegion of the tables' own, created
-// like every other table (SdfWorldTables.Regions.cs) and copied with them in the upload, and the names those records
-// hold in the presentation's one mesh region (SdfMeshRegionStore), where every mesh lies once however many residencies
-// draw it. A frame whose draw list is the one last packed, at the revision and program composability last packed, packs
-// nothing, and any other packs only the records that changed: a body that moves rewrites its record's matrix, and a mesh
-// that lands in the store has the rows naming it staged again, in this residency and every other that names it
-// (NoteStoreChange). A draw whose mesh does not stand in the store keeps its producer row as an absent record until it
-// lands, so a boot or a body crossing into a world with all its meshes at once fills in over several frames from the
-// cameras outward rather than staging every word in one upload. A mesh that replaces one a draw reads is named ahead of
-// the draws (NameMeshesAhead) and lands beside the one it replaces, which the draws read until the new mesh stands
-// (MeshStands), so the swap holds no draw out of a frame. A view's mesh pass reads a draw's record from the draw region
-// and its triangles from the store's.
+// The residency's mesh draws: the frame's draw records in one GpuRegion of the tables' own and the look entries they name
+// in another (SdfWorldTables.MeshEntries.cs), created like every other table (SdfWorldTables.Regions.cs) and copied with
+// them in the upload, and the names the entries hold in the presentation's one mesh region (SdfMeshRegionStore), where
+// every mesh lies once however many residencies draw it. A frame whose draw list is the one last packed, at the revision
+// and program composability last packed, packs nothing, and any other packs only the records and entries that changed: a
+// body that moves rewrites its record's matrix, a change of a group's look rewrites its entries, and a mesh that lands in
+// the store has the entries naming it staged again, in this residency and every other that names it (NoteStoreChange).
+// An entry whose mesh does not stand in the store is absent until it lands, so a boot or a body crossing into a world
+// with all its meshes at once fills in over several frames from the cameras outward rather than staging every word in
+// one upload. A mesh that replaces one a draw reads is named ahead of the draws (NameMeshesAhead) and lands beside the one
+// it replaces, which the draws read until the bake hands them the new mesh, so the swap holds no draw out of a frame. A
+// view's mesh pass reads a draw's record from the draw region, its entry from the entry region and its triangles from the
+// store's.
 //
-// Invariant: a row's record names a mesh's words only while the store answers that the mesh stands (MeshStands), read
-// under the store's gate in the same staging that packs the record. StageMeshDraw is the one place a row is staged live
-// or absent, and StageMeshRegion and StageLandedMeshes are the only doors to it; both hold the store's gate from the
-// row's names to its records, so another residency's plan never moves a mesh between the two.
+// Invariant: a record names a mesh's words only through an entry, and an entry names them only while the store answers
+// that the mesh stands (MeshStands), read under the store's gate in the same staging that packs the entry.
+// StageChangedEntries is the one place an entry is staged live or absent, and StageMeshRegion and StageLandedMeshes are
+// the only doors to it; both hold the store's gate from the entries' names to their words, so another residency's plan
+// never moves a mesh between the two.
 public sealed partial class SdfWorldTables {
     private readonly SdfMeshRegionStore m_meshStore;
     // The names this residency holds ahead of its draws in the store, as it last named them (NameMeshesAhead).
@@ -70,8 +72,14 @@ public sealed partial class SdfWorldTables {
     /// takes until the packing ends: work in flight on the thread pool, which a frame-counted wait waits out in real
     /// time.</summary>
     public bool MeshesPacking => m_meshStore.LandingPacks;
-    /// <summary>Gets whether a producer row is staged absent because its mesh is owed or refused. Read on the frame thread.</summary>
-    public bool DrawsAwaitMeshes => (m_absentRows.Count > 0);
+    /// <summary>Gets whether a staged row draws an entry staged absent because its mesh is owed or refused. Read on the
+    /// frame thread.</summary>
+    public bool DrawsAwaitMeshes {
+        get {
+            foreach (var entry in m_absentEntries) { if (m_rowsByEntry.First(key: entry) >= 0) { return true; } }
+            return false;
+        }
+    }
     /// <summary>Gets whether staged mesh rows have been published and every named mesh stands.</summary>
     public bool MeshesResident => MeshReadiness.Ready;
     /// <summary>Gets whether placement, landing or the row publication fence still owes work.</summary>
@@ -129,41 +137,25 @@ public sealed partial class SdfWorldTables {
 
     // Consumer identity, captured endpoint and bounds are owned by the cursor; landing never changes row indices.
     private readonly GpuRowCursor m_drawCursor = new();
-    private readonly GpuRowIndex<SdfMesh> m_rowsByMesh = new(comparer: ReferenceEqualityComparer.Instance);
-    // The rows whose mesh's standing or address changed in the store since they were last staged (NoteStoreChange),
-    // written and read under the store's gate.
-    private readonly GpuUploadRuns m_landedRows = new(capacity: GpuRegion.MaxCopyRuns);
-    private readonly HashSet<int> m_absentRows = [];
     private readonly GpuUploadRuns m_owedDraws = new(capacity: GpuRegion.MaxCopyRuns);
-    // Whether the store changed a mesh a row names since the draws were last staged: a frame that stands is staged again
-    // then (StageLandedMeshes).
+    // Whether the store changed a mesh an entry names since the draws were last staged: a frame that stands is staged
+    // again then (StageLandedMeshes).
     private volatile bool m_meshLandedSinceStaging;
-    // The rows that name each refused mesh are few; the count of this residency's named meshes the store refuses is
-    // read from the store when asked.
     private int m_meshDrawCapacity;
 
-    /// <summary>Gets the logical array payload retained by this consumer's changed-draw and transform-cut runs.</summary>
-    public long DrawChangeScratchBytes => (((((m_owedDraws.StorageBytes + m_landedRows.StorageBytes) + m_rowsByMesh.StorageBytes) +
+    /// <summary>Gets the logical array payload retained by this consumer's changed-draw, changed-entry and transform-cut
+    /// runs and indexes.</summary>
+    public long DrawChangeScratchBytes => ((((((m_owedDraws.StorageBytes + m_owedEntries.StorageBytes) + m_landedEntries.StorageBytes) + (m_entriesByMesh.StorageBytes + m_rowsByEntry.StorageBytes)) +
         m_meshTransformChanges.StorageBytes) + m_meshTransformReseats.StorageBytes) + m_reseatedDraws.StorageBytes);
 
-    /// <summary>Tells the tables that the store changed the standing or the address of a mesh their rows name (it
-    /// landed, moved, or lost its place): the rows naming it are staged again before the residency next draws. Called
-    /// by the store under its gate, on whichever thread changed it.</summary>
+    /// <summary>Tells the tables that the store changed the standing or the address of a mesh their entries name (it
+    /// landed, moved, or lost its place): the entries naming it are staged again before the residency next draws, and no
+    /// row. Called by the store under its gate, on whichever thread changed it.</summary>
     /// <param name="mesh">The mesh.</param>
-    /// <param name="moved">Whether the mesh's words moved: its rows are packed again though it stood before and
-    /// stands now, since their records hold the words it left.</param>
-    internal void NoteStoreChange(SdfMesh mesh, bool moved) {
-        for (var row = m_rowsByMesh.First(key: mesh); (row >= 0); row = m_rowsByMesh.Next(row: row)) { m_landedRows.Add(length: 1, start: row); }
-        if (moved) { _ = m_meshesMoved.Add(item: mesh); }
+    internal void NoteStoreChange(SdfMesh mesh) {
+        for (var entry = m_entriesByMesh.First(key: mesh); (entry >= 0); entry = m_entriesByMesh.Next(row: entry)) { m_landedEntries.Add(length: 1, start: entry); }
         m_meshLandedSinceStaging = true;
     }
-    // The meshes another residency's plan moved since this one last staged, under the store's gate: a staging packs
-    // their rows again and then forgets them (FinishMeshStaging).
-    private readonly HashSet<SdfMesh> m_meshesMoved = new(comparer: ReferenceEqualityComparer.Instance);
-
-    // Whether a draw record naming a mesh holds words the mesh has left: the plan this staging made moved it, or
-    // another residency's plan did since this one last staged.
-    private bool MeshMoved(SdfMesh mesh) => m_meshesMoved.Contains(item: mesh);
     /// <summary>Tells the tables that the store's region answers another buffer, so every set that binds it is written
     /// again. Called by the store under its gate.</summary>
     internal void NoteStoreBuffer() => Interlocked.Increment(location: ref m_meshStoreBuffers);
@@ -202,8 +194,8 @@ public sealed partial class SdfWorldTables {
         Volatile.Write(location: ref m_meshRegionNamedBytes, value: ((ulong)Math.Max(val1: 0d, val2: (m_meshNamedWords * sizeof(uint)))));
     }
     private double m_meshNamedWords;
-    /// <summary>Measures a mesh's landing priority from this residency's rows naming it: the highest priority among
-    /// them at its demand points, and the first row at it. Called by the store under its gate, from this residency's
+    /// <summary>Measures a mesh's landing priority from this residency's rows naming an entry of it: the highest priority
+    /// among them at its demand points, and the first row at it. Called by the store under its gate, from this residency's
     /// own staging alone, since it reads the residency's draws and transforms.</summary>
     /// <param name="mesh">The mesh.</param>
     /// <param name="best">The highest priority so far, raised by a row that passes it.</param>
@@ -214,16 +206,18 @@ public sealed partial class SdfWorldTables {
         var draws = m_currentDrawRows;
         var rows = 0;
 
-        for (var row = m_rowsByMesh.First(key: mesh); (row >= 0); row = m_rowsByMesh.Next(row: row)) {
-            if (row >= draws.Count) { continue; }
-            var draw = draws[row];
-            var priority = ((demand is null) ? 0f : (SdfMeshDemand.BoxOf(center: out var center, draw: in draw, half: out var half, transforms: m_motionTransforms) ? demand.Priority(center: center, half: half) : float.PositiveInfinity));
+        for (var entry = m_entriesByMesh.First(key: mesh); (entry >= 0); entry = m_entriesByMesh.Next(row: entry)) {
+            for (var row = draws.FirstRowOf(entry: entry); (row >= 0); row = draws.NextRowOf(row: row)) {
+                if (row >= draws.Count) { continue; }
+                var draw = draws[row];
+                var priority = ((demand is null) ? 0f : (SdfMeshDemand.BoxOf(center: out var center, draw: in draw, half: out var half, transforms: m_motionTransforms) ? demand.Priority(center: center, half: half) : float.PositiveInfinity));
 
-            if ((first < 0) || (priority > best) || ((priority == best) && (row < first))) {
-                best = priority;
-                first = row;
+                if ((first < 0) || (priority > best) || ((priority == best) && (row < first))) {
+                    best = priority;
+                    first = row;
+                }
+                rows++;
             }
-            rows++;
         }
         return rows;
     }
@@ -292,6 +286,26 @@ public sealed partial class SdfWorldTables {
         }
     }
 
+    // The one door a staged row's static caster passes, for a change of its record or of its entry: what the static scene
+    // casts changed when a static row's caster (SdfMeshDraw.SameCaster: its world placement, flags and clip, its mesh up to
+    // the tier of one bake group) appeared or changed, or when it lands where a held map may lack it (m_stagedCasterState).
+    // A relocation, an occupancy change, and a tier swap or an eviction of a caster that stood while no pass read the
+    // casters cast the same shadow.
+    private void NoteCaster(int index, bool known, in SdfMeshDraw now, in SdfMeshDraw previous, bool stands) {
+        if (!now.IsStatic && !previous.IsStatic) { return; }
+        ref var state = ref m_stagedCasterState[index];
+
+        if (!known || (now.IsStatic != previous.IsStatic) || !now.SameCaster(other: in previous)) {
+            StaticCasterChanged(was: in previous, now: in now);
+            state = ((now.IsStatic && stands) ? CasterStands : CasterNeverStood);
+        } else if (stands) {
+            if ((state == CasterNeverStood) || ((state >= 0) && (state != m_castersRead))) { StaticCasterChanged(was: in previous, now: in now); }
+            state = CasterStands;
+        } else if (state == CasterStands) {
+            state = m_castersRead;
+        }
+    }
+
     internal SdfMeshRowStamp RowStamp => new(m_currentDrawRows.Rows, m_meshSourceRevision);
 
     // An explicit publication cause, or null to classify each staged row as a hand-over, landing or pose (StagingTally).
@@ -336,8 +350,8 @@ public sealed partial class SdfWorldTables {
             var refused = 0;
 
             lock (m_meshStore.Gate) {
-                foreach (var row in m_absentRows) {
-                    if ((row < m_stagedCount) && (m_stagedDraws[row].Mesh is { } mesh) && m_meshStore.Refuses(mesh: mesh)) { refused++; }
+                foreach (var entry in m_absentEntries) {
+                    if ((StagedLook(entry: entry).Mesh is { } mesh) && m_meshStore.Refuses(mesh: mesh)) { refused++; }
                 }
             }
             return refused;
@@ -349,13 +363,11 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the draws the latest frame's mesh passes rasterize in each view, the glass draws among them.</summary>
     public uint MeshDrawCount => m_meshDrawCount;
     /// <summary>Gets the commands a view's selection can emit past one a staged draw: one for each cluster past the
-    /// first that each staged row's mesh is drawn in (<see cref="SdfMesh.Clusters"/>), which sizes every view's compact
-    /// command lists (<see cref="SdfMeshOcclusion"/>). Kept beside the rows' mesh claims, so it changes exactly where a
-    /// row's mesh does.</summary>
+    /// first that each staged row's entry's mesh is drawn in (<see cref="SdfMesh.Clusters"/>), which sizes every view's
+    /// compact command lists (<see cref="SdfMeshOcclusion"/>). Kept per entry, the rows naming it times its mesh's clusters
+    /// past the first, so it changes exactly where a row's entry or an entry's mesh does.</summary>
     public uint MeshClusterCommands => ((uint)m_clusterCommands);
     private long m_clusterCommands;
-    // The commands past the first a row naming a mesh adds to a view's selection.
-    private static long ClusterCommandsOf(SdfMesh mesh) => (((long)(mesh.Clusters?.Count ?? 1)) - 1L);
     /// <summary>Gets how many of <see cref="MeshDrawCount"/> are glass (<see cref="SdfMeshDraw.Glass"/>): the glass pass
     /// draws them, and the mesh pass and the shadow cascades draw the rest.</summary>
     public uint GlassDrawCount => m_glassDrawCount;
@@ -426,7 +438,7 @@ public sealed partial class SdfWorldTables {
         }
         m_meshDrawCapacity = capacity;
         m_drawsShed = 0;
-        m_meshGrant.Floor(bytes: bytes);
+        m_meshGrant.Floor(bytes: (bytes + (((long)m_entryCapacity) * SdfMeshRegion.EntryBytes)));
         return count;
     }
 
@@ -435,9 +447,10 @@ public sealed partial class SdfWorldTables {
     private int m_drawsShed;
     private long m_drawShedStagings;
 
-    // Packs new draws or a new revision: names the meshes its rows draw in the store, has the store place them, and
-    // packs the records that changed from the store's placements; the upload sends the slot what it owes. The store's
-    // gate is held from the names to the records, so every record is packed from the plan its names made.
+    // Packs new draws or a new revision: names the meshes its entries draw in the store, has the store place them, packs
+    // the entries that changed from the store's placements, then the records that changed; the upload sends the slot what
+    // it owes. The store's gate is held from the names to the records, so every entry is packed from the plan its names
+    // made.
     private void StageMeshRegion(SdfFrame frame) {
         var draws = frame.DrawRows;
         Span<long> marks = stackalloc long[MeshStagingSteps.Length + 1];
@@ -468,6 +481,7 @@ public sealed partial class SdfWorldTables {
         lock (m_meshStore.Gate) {
             marks[2] = Stopwatch.GetTimestamp();
             m_currentDrawRows = draws;
+            var rosterChanged = !ReferenceEquals(objA: m_entrySource, objB: draws.Roster);
             var whole = m_drawCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
                 draws.Revision, m_owedDraws, force: !m_meshStaged);
 
@@ -476,37 +490,25 @@ public sealed partial class SdfWorldTables {
             if (count > m_stagedCount) { m_owedDraws.Add(m_stagedCount, (count - m_stagedCount)); }
             m_meshClaims ??= new SdfMeshClaims();
             for (var row = count; (row < m_stagedCount); row++) { NoteUnnamedRow(row: row); Unname(row: row); }
-            for (var run = 0; (run < m_owedDraws.Count); run++) {
-                var end = Math.Min(val1: count, val2: (m_owedDraws.Start(index: run) + m_owedDraws.Length(index: run)));
+            // The entries name their meshes, the new name taken before the old one goes; a row names no mesh.
+            var entries = NameChangedEntries(draws: draws, rosterChanged: rosterChanged);
 
-                for (var row = m_owedDraws.Start(index: run); (row < end); row++) {
-                    var old = m_stagedDraws[row].Mesh;
-                    var mesh = draws[row].Mesh;
-                    var occupantChanged = ((draws.Occupancy(row: row) != m_stagedOccupancies[row]) ||
-                        ((draws.Rows is not null) && !ReferenceEquals(objA: m_meshCauseSource, objB: draws.Roster)));
-
-                    if (ReferenceEquals(objA: old, objB: mesh) && !occupantChanged) { continue; }
-                    RowChanged(row: row);
-                    if (ReferenceEquals(objA: old, objB: mesh)) { m_meshStore.TouchLanding(mesh: mesh); continue; }
-                    // The new name is taken before the old one goes, so a mesh two rows swap keeps its place. The row's
-                    // staged draw takes the new mesh when its record is packed below, which a changed mesh always is.
-                    if (mesh is not null) { m_meshStore.Name(client: this, mesh: mesh); m_meshClaims.Claim(mesh: mesh); m_rowsByMesh.Set(key: mesh, row: row); m_clusterCommands += ClusterCommandsOf(mesh: mesh); } else { m_rowsByMesh.Remove(row: row); }
-                    if (old is not null) { m_meshStore.Unname(client: this, mesh: old); m_meshClaims.Release(mesh: old); m_clusterCommands -= ClusterCommandsOf(mesh: old); }
-                }
-            }
             marks[3] = Stopwatch.GetTimestamp();
             m_meshStore.Plan(measures: true, planner: this);
-            // The plan may replace the region's buffer, and the records below are packed from its placements: the sets
-            // these records are read through bind the buffer the plan left, never the one before it.
+            // The plan may replace the region's buffer, and the entries below are packed from its placements: the sets
+            // these entries are read through bind the buffer the plan left, never the one before it.
             BindMeshStore();
             marks[4] = Stopwatch.GetTimestamp();
-            m_owedDraws.Append(source: m_landedRows);
+            m_owedEntries.Append(source: m_landedEntries);
+            StageChangedEntries(count: entries, draws: draws);
             var words = (count * SdfMeshRecord.DrawWords);
 
             ArrayCapacity.EnsureLength(ref m_meshDrawWords, words);
             m_stagingCause = (((draws.Serial != m_meshSourceSerial) || !ReferenceEquals(objA: m_meshCauseSource, objB: draws.Roster))
                 ? draws.Cause : null);
             changed = StageChangedDraws(candidates: m_owedDraws, count: count, draws: draws);
+            // A marked row past the extent was unnamed: nothing is left to write for it.
+            m_restagedRecords.Clear();
             marks[5] = Stopwatch.GetTimestamp();
             if (m_meshDrawCount != ((uint)count)) { m_meshRevision++; }
             m_meshDrawCount = ((uint)count);
@@ -526,26 +528,30 @@ public sealed partial class SdfWorldTables {
         LongSteps.Note(marks: marks, steps: MeshStagingSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long meshes", countName: "records-changed", count: changed);
     }
     // The parts of a mesh staging its diagnostic line names, in the order StageMeshRegion runs them: before the store's
-    // gate, waiting for it, naming the changed rows, the store's plan, the changed records, ranking the landing, finishing
-    // and laying posed vertices.
+    // gate, waiting for it, naming the changed entries, the store's plan, the changed entries and records, ranking the
+    // landing, finishing and laying posed vertices.
     private static readonly string[] MeshStagingSteps = ["prepare", "gate", "name", "plan", "records", "rank", "finish", "posed"];
+    // A row past the staged extent: what it fed (its caster, bent box, posed vertices, glass membership and its entry's
+    // row count) goes with it.
     private void Unname(int row) {
-        m_meshPublicationOwed |= m_stagedDraws[row].Mesh is not null;
+        var draw = StagedDraw(row: row);
+
+        m_meshPublicationOwed |= m_stagedDraws[row].NamesEntry;
         RowChanged(row: row);
-        if (m_stagedDraws[row].IsStatic) { StaticCasterChanged(was: in m_stagedDraws[row], now: default); }
-        NoteBentRow(was: in m_stagedDraws[row], now: default);
-        if (m_stagedDraws[row].Mesh is { } mesh) { m_meshStore.Unname(client: this, mesh: mesh); m_meshClaims!.Release(mesh: mesh); m_clusterCommands -= ClusterCommandsOf(mesh: mesh); }
-        m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
+        if (draw.IsStatic) { StaticCasterChanged(was: in draw, now: default); }
+        NoteBentRow(was: in draw, now: default);
+        MoveRowEntry(now: -1, row: row, was: (m_stagedDraws[row].NamesEntry ? m_stagedDraws[row].Entry : -1));
+        m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
         m_stagedDraws[row] = default; m_stagedOccupancies[row] = 0; m_stagedCasterState[row] = CasterNeverStood;
     }
     private void FinishMeshStaging(SdfFrame frame) {
         AccountMeshOwed(frame: true);
         CheckMeshRows(frame: frame);
+        CheckExchangedRows(draws: frame.DrawRows);
         if ((m_skipDrawThrough > 0) && (frame.DrawRows.Serial <= m_skipDrawThrough)) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Skipped);
-        } else { m_drawCursor.Commit(); m_skipDrawThrough = 0; }
-        m_landedRows.Clear();
-        m_meshesMoved.Clear();
+        } else { m_drawCursor.Commit(); m_entryCursor.Commit(); m_skipDrawThrough = 0; }
+        m_landedEntries.Clear();
         m_meshLandedSinceStaging = false;
         CommitMeshTransformCuts(frame: frame);
     }
@@ -577,75 +583,70 @@ public sealed partial class SdfWorldTables {
             var end = ((candidates is null) ? count : Math.Min(val1: count, val2: checked((start + candidates.Length(index: run)))));
 
             for (var index = start; (index < end); index++) {
-                var draw = draws[index];
+                var row = draws.RecordOf(row: index);
 
                 comparedRecords++;
 
                 var sameRoster = (ReferenceEquals(objA: m_meshSource, objB: draws.Roster) && (draws.Occupancy(row: index) == m_stagedOccupancies[index]));
-                var difference = draw.StagedDifference(other: in m_stagedDraws[index]);
+                var difference = row.StagedDifference(other: in m_stagedDraws[index]);
                 // A draw that moved with the slot it rides has the record it had: the kernels pose it from the slot's row,
                 // and the motion scopes judge it as that slot moves (CollectMovedSlots).
                 var recordStands = ((difference == SdfMeshDrawDifference.None) || (difference == SdfMeshDrawDifference.Slot));
+                var restaged = (m_restagedRecords.Remove(item: index) | !sameRoster);
 
-                if (!sameRoster || !recordStands ||
-                    ((draw.Mesh is not null) && (m_absentRows.Contains(item: index) == MeshStands(mesh: draw.Mesh))) || ((draw.Mesh is not null) && MeshMoved(mesh: draw.Mesh)) ||
-                    (m_reseatedDraws.Contains(value: index) && MeshTransformWasReseated(draw: in draw))) {
+                // A candidate whose record stands as staged, on a slot no cut reseated, is done: the journal's coarsened
+                // runs name many such rows beside the ones that changed, and they resolve no look.
+                if (!restaged && (difference == SdfMeshDrawDifference.None) && !m_reseatedDraws.Contains(value: index)) { continue; }
+                // The row's draw and the one staged before, each resolved through its entry as the entries stand now: a
+                // change of look alone was fed to the rows naming its entry as the entries were staged (NoteRowLook).
+                var draw = (row.NamesEntry ? row.WithLook(look: StagedLook(entry: row.Entry)) : row);
+
+                // A row whose look changed how its record's words are written (NoteEntryRows) is written again though its
+                // record compares equal.
+                if (restaged || !recordStands || (m_reseatedDraws.Contains(value: index) && MeshTransformWasReseated(draw: in draw))) {
                     var record = records.Slice(length: SdfMeshRecord.DrawWords, start: (index * SdfMeshRecord.DrawWords));
-                    ref readonly var previous = ref m_stagedDraws[index];
+                    var previous = StagedDraw(row: index);
+                    var entry = (row.NamesEntry ? row.Entry : -1);
+                    var shows = SdfMeshRegion.Shows(entry: EntryWordsOf(entry: entry));
 
-                    // What the static scene casts changed: a static row's caster (SdfMeshDraw.SameCaster: its world
-                    // placement, flags and clip, its mesh up to the tier of one bake group) appeared or changed, or it lands
-                    // where a held map may lack it (m_stagedCasterState). A relocation, an occupancy change, and a tier
-                    // swap or an eviction of a caster that stood while no pass read the casters cast the same shadow.
-                    var stands = ((draw.Mesh is not null) && MeshStands(mesh: draw.Mesh));
-
-                    // An owed mesh's draw that changed may change where its mesh lands in the order.
-                    if (!stands) { m_meshStore.TouchLanding(mesh: draw.Mesh); }
-
-                    if (draw.IsStatic || previous.IsStatic) {
-                        ref var state = ref m_stagedCasterState[index];
-
-                        if ((index >= m_stagedCount) || (draw.IsStatic != previous.IsStatic) || !draw.SameCaster(other: in previous)) {
-                            StaticCasterChanged(was: in previous, now: in draw);
-                            state = ((draw.IsStatic && stands) ? CasterStands : CasterNeverStood);
-                        } else if (stands) {
-                            if ((state == CasterNeverStood) || ((state >= 0) && (state != m_castersRead))) { StaticCasterChanged(was: in previous, now: in draw); }
-                            state = CasterStands;
-                        } else if (state == CasterStands) {
-                            state = m_castersRead;
-                        }
-                    }
+                    if (!shows && (draw.Mesh is not null)) { m_meshStore.TouchLanding(mesh: draw.Mesh); }
+                    NoteCaster(index: index, known: (index < m_stagedCount), now: in draw, previous: in previous, stands: shows);
 
                     var wasLive = ReadStagedSelection(row: index, record: record, box: out var before, glass: out var wasGlass);
-                    var wasAbsent = m_absentRows.Contains(index);
                     var wasCaster = SdfMeshRegion.CastsShadow(record: record);
                     var posed = (sameRoster && (difference == SdfMeshDrawDifference.Matrix) && (index < m_stagedCount));
-                    var mask = StageMeshDraw(draw: in draw, index: index, posed: posed, record: record, tally: ref tally);
-                    m_meshPublicationOwed |= wasAbsent != m_absentRows.Contains(index) || !ReferenceEquals(previous.Mesh, draw.Mesh) ||
-                        (draw.Mesh is not null && MeshMoved(mesh: draw.Mesh));
+                    var mask = StageMeshDraw(draw: in draw, record: row, entry: entry, index: index, posed: posed, words: record, tally: ref tally);
 
-                    NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, record: record);
+                    m_meshPublicationOwed |= (m_stagedDraws[index].Entry != row.Entry) || (index >= m_stagedCount);
+                    MoveRowEntry(now: entry, row: index, was: ((index < m_stagedCount) && m_stagedDraws[index].NamesEntry) ? m_stagedDraws[index].Entry : -1);
+                    if (!ReferenceEquals(objA: previous.Mesh, objB: draw.Mesh) || !sameRoster) { RowChanged(row: index); }
+                    if (draw.Glass && shows) { _ = m_glassIndices.Add(item: index); } else { _ = m_glassIndices.Remove(item: index); }
+                    NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, previous: in previous, record: record,
+                        after: EntryWordsOf(entry: entry));
                     NoteBentRow(was: in previous, now: in draw);
-                    NotePosedRow(row: index, record: record, draw: in draw, recordChanged: (mask != 0UL));
+                    NotePosedRow(row: index, record: record, draw: in draw, live: shows, recordChanged: (mask != 0UL));
                     // A grown region's new bytes are unknown to its host copy, so its zeros are not evidence of device
-                    // zeros: initialize every word of a newly exposed record, including zero placement words.
+                    // zeros: initialize every word of a newly exposed record.
                     if (index >= m_stagedCount) { mask = (ulong.MaxValue >> (64 - SdfMeshRecord.DrawWords)); }
 
                     changedWords += m_meshDrawDifferences.AddMask(mask, start: (index * SdfMeshRecord.DrawWords));
                     changedRecords++;
 
-                    m_stagedDraws[index] = draw;
+                    m_stagedDraws[index] = row;
                     m_stagedOccupancies[index] = draws.Occupancy(row: index);
                 } else if (difference == SdfMeshDrawDifference.Slot) {
                     // A static copy whose pose moved keeps its record, which its root row poses, but casts elsewhere.
-                    if ((draw.IsStatic || m_stagedDraws[index].IsStatic) && !draw.SameCaster(other: in m_stagedDraws[index])) {
-                        StaticCasterChanged(was: in m_stagedDraws[index], now: in draw);
+                    var previous = StagedDraw(row: index);
+
+                    if ((draw.IsStatic || previous.IsStatic) && !draw.SameCaster(other: in previous)) {
+                        StaticCasterChanged(was: in previous, now: in draw);
                     }
-                    NoteBentRow(was: in m_stagedDraws[index], now: in draw);
-                    m_stagedDraws[index] = draw;
+                    NoteBentRow(was: in previous, now: in draw);
+                    m_stagedDraws[index] = row;
                 }
             }
         }
+        m_glassDrawCount = ((uint)m_glassIndices.Count);
         // Every previous-matrix decision above reads the unmodified shadow. Only the exact packed-word delta is
         // copied and owed now; bounded run coarsening may include unchanged words already valid in records.
         if (m_meshDrawDifferences.Count > 0) { _ = m_meshRegion.WriteRuns(runs: m_meshDrawDifferences, words: records); }
@@ -748,17 +749,58 @@ public sealed partial class SdfWorldTables {
     /// <returns><see langword="true"/> when the mesh is named ahead and refused.</returns>
     public bool RefusesAhead(SdfMesh mesh) => m_meshStore.RefusesAhead(mesh: mesh);
 
-    internal bool ReplacesMeshRows(SdfMesh mesh, SdfMeshRows.Run owner, int named) {
+    // Whether the entries naming a mesh in this residency are exactly a run's, as many as the store counts names of it:
+    // the exchange's test that a group's entries alone name a mesh it may reclaim (SdfMeshRegionStore.TryExchange).
+    internal bool ReplacesMeshEntries(SdfMesh mesh, SdfMeshRows.Run owner, int named) {
         var count = 0;
-        for (var row = m_rowsByMesh.First(mesh); row >= 0; row = m_rowsByMesh.Next(row)) {
-            if (row < owner.Start || row - owner.Start >= owner.Count) { return false; }
+        for (var entry = m_entriesByMesh.First(mesh); entry >= 0; entry = m_entriesByMesh.Next(entry)) {
+            if (entry < owner.Start || entry - owner.Start >= owner.Count) { return false; }
             count++;
         }
         return count == named && count != 0;
     }
 
     internal bool TryExchangeMeshes(object previous, object next, IReadOnlyList<SdfMeshRegionStore.ExchangeRelease> releases,
-        IReadOnlyList<SdfMesh> successors) => m_meshStore.TryExchange(this, previous, next, releases, successors, m_meshesAhead);
+        IReadOnlyList<SdfMesh> successors) {
+        if (!m_meshStore.TryExchange(this, previous, next, releases, successors, m_meshesAhead)) { return false; }
+        // The exchange took back the storage of the released meshes only their named entries drew, trusting the next
+        // entries published to replace them; the row checks hold it to that (CheckExchangedRows).
+        foreach (var release in releases) {
+            for (var piece = 0; (piece < release.Mesh.PieceCount); piece++) { m_exchangedMeshes.Add(item: (release.Mesh.Piece(index: piece), m_entryCursor.Serial)); }
+        }
+        return true;
+    }
+    // The pieces of the meshes a committed exchange released, each with the serial of the entries staged when it
+    // committed.
+    private readonly List<(SdfMesh Mesh, long Serial)> m_exchangedMeshes = [];
+
+    // Holds the mesh exchange to its contract at the first staging of entries published after it: a released piece that
+    // no longer stands is named by no entry a staged row names, since such a row would draw absent though its copy is
+    // drawn. Read from the entries' own journal, which a change of look alone moves. Under the store's gate, after the
+    // staging named its entries.
+    private void CheckExchangedRows(SdfMeshDraws draws) {
+        if (m_exchangedMeshes.Count == 0) { return; }
+        var kept = 0;
+
+        for (var index = 0; (index < m_exchangedMeshes.Count); index++) {
+            var (mesh, serial) = m_exchangedMeshes[index];
+
+            if (draws.EntrySerial == serial) {
+                m_exchangedMeshes[kept++] = m_exchangedMeshes[index];
+                continue;
+            }
+            if (!SdfRowChecks.Enabled) { continue; }
+            SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Exchanged);
+            if (MeshStands(mesh: mesh)) { continue; }
+            for (var entry = m_entriesByMesh.First(key: mesh); (entry >= 0); entry = m_entriesByMesh.Next(row: entry)) {
+                if (m_rowsByEntry.First(key: entry) is var row and >= 0) {
+                    RowMismatch(SdfRowChecks.ExchangeMismatch, row, StagedDraw(row: row).Identity, "exchange");
+                    break;
+                }
+            }
+        }
+        m_exchangedMeshes.RemoveRange(index: kept, count: (m_exchangedMeshes.Count - kept));
+    }
     /// <summary>Describes the residency's landing: this residency's part of the bytes its draws name, the bytes of its
     /// draws' meshes the store still owes, the frames and seconds it spent owing them, the draw-record bytes the frame
     /// uploads staged (the latest, the most one staged and at which upload, and their sum), the uploads submitted and the

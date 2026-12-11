@@ -7,7 +7,7 @@
 // The skin (skin.puck) and the on-screen controls (controls.puck: cursor, key hints, binding bar, play
 // wheel) are imported documents, as are the gaming devices (devices.puck) in Wonderland, the room a portal pair of two
 // sizes shrinks the Moth into (wonderland.puck), the whole desktop as a pane and a screen (desktop.puck), the board
-// game room's Go, Reversi and Alchemy tables (go.puck, reversi.puck, alchemy.puck) beside the gallery's game station,
+// game room's Alchemy table (alchemy.puck) beside the gallery's game station,
 // whose holodeck plays chess (gallery/games.puck), the paintings
 // (paintings.puck) and the named places with the `debug.go` console command that reaches them (places.puck), each with
 // notes beside it, and the Moth's suit on/off toggle (suit.puck) under her noclip toggle (noclip.puck, which imports the
@@ -41,14 +41,12 @@ import "launch"
 import "portal-rows"
 // The free camera's body, ahead of the remaining inhabitants (free-camera.puck).
 import "free-camera"
-// The game stations' decks and the board game room's granary board, Alchemy, Go and Reversi tables, ahead of every
-// other population so their cards, cursors, tokens, stones and discs take the population's top slots (shapes.puck's
+// The game stations' decks, the granary board and the Alchemy table stand ahead of every
+// other population so their cards, cursors and tokens take the population's top slots (shapes.puck's
 // cardBodies and boardRoomBodies) and every body below keeps its index.
 import "game-station-deck"
 import "granaries"
 import "alchemy"
-import "go"
-import "reversi"
 import "fuzzer"
 import "traversal"
 import "kinematics-scope"
@@ -185,7 +183,7 @@ spawnPoints [
   { id: "stage", position [0, 0, 0], yawDegrees: 0 }
 ]
 
-// The board game room's Go and Reversi bodies take the top slots (go.puck, reversi.puck); below them the development
+// The board game room's bodies take the top slots. Below them the development
 // fuzzer and traversal bot take bodies 54 and 53 and the companion takes 52. The gallery hall's bodies keep their
 // relative order above the four local-seat and eight visitor slots, and the rate range's six walkers, imported last,
 // take the next slots down (range.puck); below them stand the free slots the game station's holodeck chess pieces take

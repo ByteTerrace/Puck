@@ -225,7 +225,12 @@ public record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, l
 internal readonly record struct CompiledLetSlot(CellKind Kind, CompiledProgram Initializer);
 
 internal sealed record CompiledLet(CompiledProgram Scope, long Work, CompiledLetSlot[] Slots)
-    : CompiledSubprogram(string.Empty, 0, Scope, Work);
+    : CompiledSubprogram(string.Empty, 0, Scope, Work) {
+    internal CompiledCallBinding[]? Parameters { get; init; }
+    internal bool ConsumesAbsence { get; init; }
+}
+
+internal readonly record struct CompiledCallBinding(int Index, int Count, bool HasInt);
 /// <summary>One compiled <see cref="RuleLocal"/>: its ordinal is its slot in the evaluation's bound-value scratch,
 /// and its expression may read only locals with a smaller ordinal.</summary>
 /// <param name="Name">The authored name.</param>
@@ -276,6 +281,10 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
     /// <summary>Gets the most bindings of one sweep that may fire (<see cref="Rule.MaxFirings"/>), or 0 when every
     /// binding the sweep visits may.</summary>
     public int MaxFirings { get; init; }
+    /// <summary>Gets the readers the rule decides for (<see cref="Rule.Audience"/>), resolved against the catalog, or
+    /// <see langword="null"/> for a rule that decides for the authority. Whatever else decides whether the rule runs (a
+    /// rule group's trigger and members) is judged against it where that is compiled.</summary>
+    public RuleAudience? Audience { get; init; }
     /// <summary>Gets, per local in declared order, whether the local is evaluated only once the gate has opened on an
     /// evaluation that fires, because neither the gate nor a zone selection's index (<see cref="ZoneTable.SelectionLocals"/>,
     /// resolved before the gate) reads it, directly or through another local; or
@@ -309,15 +318,16 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
         if (ForEachOrdinal >= 0) {
             into.Add(new CellAccess(Key: default, Reach: CellReach.Members, RowOrdinal: ForEachOrdinal));
         }
+        // A swept member's key set binds that member's bindings and no other's.
         if (ForEachFamily is { } family) {
-            foreach (var member in family.Ordinals()) {
-                into.Add(new CellAccess(Key: default, Reach: CellReach.Members, RowOrdinal: member));
-            }
+            LiveRow.CollectMembers(each: true, family: family, into: into, isSet: false, reach: CellReach.Members);
         }
         if (PoolForEach is { } pool) {
             into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.DomainRowOrdinal));
             into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.GenerationRowOrdinal));
         }
+        // What decides the keys a bounded source binds (an input sweep's owner) decides whether the rule fires at all.
+        Iteration?.CollectReads(into: into);
         RuleEffects.CollectReads(effects: Effects, into: into);
     }
     /// <summary>Enumerates the root effects in every branch the rule or its extension can run.</summary>

@@ -74,7 +74,7 @@ identifier and never reads bare. At the front, `$` still opens a reserved word o
 `$cell:`). A file-backed name uses `~` instead because a shell expands `$` inside a path, while `~` is inert
 in every shell, in a URL, and in a file name.
 
-An author never writes either form, bare or quoted. A declared name carrying `$` anywhere past its first
+An author never writes either form, bare or quoted, but for the instance token below. A declared name carrying `$` anywhere past its first
 character, or `~` anywhere, is refused with PUCK113, and so is a declared world name or a source file name
 carrying `~`. A world document is what the compiler writes, so its JSON admits `$`-joined names in the positions
 the compiler fills. The compiler never writes `~` into a document name, so the loader refuses a document whose
@@ -93,6 +93,36 @@ read alike, and the instance's roster still names its own bodies (`WorldModuleNa
 `worlds/debug/labs/board-games-stress.puck` stands twelve chess tables this way). A document that imports another under an alias (`imports: [{"as": "dive", ...}]`)
 restates or reads that import's names in the same spelling (`dive$diveCourt`); the compiler admits a declaration
 headed by one of the document's own import aliases, and the decompiler prints those names as written.
+
+The instance token `$instance` is the one generated spelling an author writes, and only in a `placements`
+section's names and in a prototype's paints: it stands where an instance's ordinal reads in one definition a
+world stands many times ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
+A placement carrying `instances` (one frame each: `position`, `yawDegrees`, `parent`) is an instanced row, and a
+row whose id spells `$instance` and whose `parent` or `attach` placement names one, or another such row, is its
+member; the load writes one row an instance, every `$instance` any string or map key of the row spells (a literal
+text included) read as the ordinal, and the row's `instance` records it. A name spelling the token must read as an
+author's name once it does (`a$b$instance` is refused as `a$b0` would be), and the load refuses an instanced row with
+no frame and placements standing more than `WorldPlacementInstances.MaxStoodRows` rows. A prototype's palette paint
+colour, ink cell or text template may spell it too (a whole key, `state.gameStationTitle.$instance`, or a family
+member's index ending a row name, `state.goStoneCodeOf$instance.17`), and reads the instance of the still placement
+wearing it; a look or an attachment, which stands for no instance, may not. In a key position the token is written
+bare (`key: $instance`), or computed (`key: $"{index}"` with `index` the text `"$instance"`).
+
+```puck
+placements {
+  placement "table$instance" {
+    prototype: "table"
+    position [0, 0, 0]
+    instances [{ position [0, 0, 0] }, { position [3, 0, 0], yawDegrees: 90 }]
+  }
+  placement "board$instance" {
+    prototype: "blank"
+    parent: "table$instance"
+    position [0, 1, 0]
+    respond [{ when: state(state: shown, key: $instance, comparison: Equal, value: 1), prototypeId: "board" }]
+  }
+}
+```
 
 When a document name reaches a directory, its `$` is spelled `~`: the instance a generated link destination
 `link$west` starts is named for `link~west`. Because no document name carries `~`, that spelling keeps every two
@@ -697,10 +727,10 @@ let positive = apply(abs, -5)          // a builtin passed by name
 ```
 
 Pass a lambda, a declared function or builtin by name, a binding that holds a
-function, or a call that returns a lambda over its arguments. The compiler
-inlines the call in document values, shade programs, rule operands and
-cartridge operands. Each destination applies its own rules to the expanded
-expression. A function can also fill a collection callback, as in
+function, or a call that returns a lambda over its arguments. Document values,
+shades and cartridge operands specialize the body at the call site. A rule
+operand can [share a large function body across calls](state/expressions.md#subprograms-and-calls).
+A function can also fill a collection callback, as in
 `map([-2, 3], abs)`. A call that reaches its own declaration during
 expansion draws PUCK048. Storing, comparing or printing a lambda draws PUCK042; a
 declared function or template is held by its name ([below](#holding-a-function-or-a-template)).
@@ -717,6 +747,11 @@ declaration and reads the parameters before it. In `function f(a, b = a * 2) = a
 regardless of any document `let a`. A function argument that reads live state follows the rule operand's
 [`let … in` binding](#let--in-a-name-for-one-expression). A function argument held in its canonical unit
 (an angle in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
+
+In a rule operand, a member read of a record the compiler knows reads the member's value. With
+`let levels = [{ hold: 20 }, { hold: 40 }]` and `function byLevel(level, read) = (level <= 1) ? read(levels[0]) :
+read(levels[1])`, the operand `byLevel(pilot[f], l => l.hold)` lowers to `(pilot[f] <= 1) ? 20 : 40`: choosing a record at
+run time costs the members read, never the record.
 
 ### Holding a function or a template
 
@@ -798,8 +833,9 @@ so `let c = count in c * c` compiles to what `count * count` does. A
 read whose key is looked up as the rule runs is read once and its answer reused at each later use in the same part of
 the expression (each side of `and`, `or` and `??`, and each branch of a choice, is a part of its own). A binding inside
 a row fold starts fresh for every member. Function parameters in rule operands follow the same rule.
-An authored rule `local` evaluates once, in the rule's binding order before its gate, and its gate and effects
-share that value, even after an effect writes the cell it read. The rule compiler places a *bound read*, one cell of a
+An authored rule `local` evaluates at most once an evaluation, from the cells as the binding found them, and its gate
+and effects share that value, even after an effect writes the cell it read. A Level rule's gate computes a local when
+it first reads it, so a gate that closes before reading it never pays for it. The rule compiler places a *bound read*, one cell of a
 fixed row under a literal key or the binding's own `$each` or `$member` key that no effect of the rule writes (nor a
 board derived from its row, nor a mint into a row that evicts), the same way whether a `local` or a `let` holds it: the
 read is written where it is read, and given one slot read by every use where that costs less (a `$each` read in every

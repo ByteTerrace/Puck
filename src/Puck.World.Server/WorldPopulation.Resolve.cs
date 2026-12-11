@@ -281,6 +281,17 @@ public sealed partial class WorldPopulation {
             m_fieldRegions = definition.FieldRegions.Select(selector: (document, index) => new WorldFieldRegion(document.Name,
                 new FieldLattice(input: CompileFieldLatticeInput(document: document, program: definition.FieldPrograms[index]), worldSeed: (definition.Generation?.WorldSeed ?? 0UL)), document.TravelResistance)).ToArray();
             m_fieldsCompiled = true;
+
+            var addresses = new List<Puck.World.Protocol.WorldFieldAddress>();
+
+            m_fieldLattices = new FieldLattice[m_fieldRegions.Length];
+            for (var index = 0; (index < m_fieldRegions.Length); index++) {
+                var region = m_fieldRegions[index];
+
+                m_fieldLattices[index] = region.Lattice;
+                foreach (var field in region.Lattice.Input.Fields) { addresses.Add(item: new(Region: region.Name, Field: field.Name)); }
+            }
+            FieldCatalog = new Puck.World.Protocol.WorldFieldCatalog(addresses: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: addresses));
         } else {
             for (var index = 0; (index < m_fieldRegions.Length); index++) {
                 var region = m_fieldRegions[index]; var document = definition.FieldRegions[index];
@@ -383,11 +394,13 @@ public sealed partial class WorldPopulation {
             previousDefinition: previousDefinition
         );
     }
-    // The kit name an inhabited placement resolves: its explicit Inhabit.Kit, or the creation's Locomotion token as a
-    // kit name (the creator's rule). Null when neither resolves to a string (the validator already rejected such a row).
+    // The kit name an inhabited placement resolves: its explicit Inhabit.Kit, read now when a Text cell names it (the
+    // definition is bound to the live arena), or the creation's Locomotion token as a kit name (the creator's rule). Null
+    // when neither resolves to a string (the validator already rejected such a row) or the cell holds no value; the caller
+    // admits no body under a name no kit row carries.
     private static string? ResolveInhabitKit(WorldDefinition definition, WorldPlacement placement) {
-        if (placement.Inhabit?.Kit is { Length: > 0 } explicitKit) {
-            return explicitKit;
+        if (placement.Inhabit?.Kit is { } named) {
+            return ((named.TryGetValue(value: out var explicitKit) && (explicitKit.Length > 0)) ? explicitKit : null);
         }
 
         foreach (var creation in definition.Creations) {
@@ -402,11 +415,14 @@ public sealed partial class WorldPopulation {
 
         return null;
     }
-    // The look row an inhabited placement's bodies wear: its Inhabit.Look when it names an authored look, else the
-    // implicit index-derived look (the client renders the creation stamp from the placement's own PrototypeId regardless).
+    // The look row an inhabited placement's bodies wear: its Inhabit.Look when it names an authored look (read now when a
+    // Text cell names it, so each body wears the look its cell named as it was admitted), else the implicit
+    // index-derived look (the client renders the creation stamp from the placement's own PrototypeId regardless).
     private ushort ResolveInhabitLook(WorldPlacement placement) {
         if (
-            (placement.Inhabit?.Look is { Length: > 0 } lookName) &&
+            (placement.Inhabit?.Look is { } named) &&
+            named.TryGetValue(value: out var lookName) &&
+            (lookName.Length > 0) &&
             (ResolveLookOrNull(name: lookName) is { } lookIndex)
         ) {
             return lookIndex;

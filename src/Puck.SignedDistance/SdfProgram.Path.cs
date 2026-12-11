@@ -46,8 +46,13 @@ public sealed partial class SdfProgram {
             }
         }
     }
-    private void PackPaths(Span<uint> words, int offset) {
+    // Writes each path's edge table into the heap seat of the span that owns its shape, two vectors an edge, and the
+    // table's vector into its shape's Data0.x word.
+    private void PackPaths(Span<uint> words, Seats seats, int[] owners) {
         foreach (var path in m_paths) {
+            var offset = seats.Allocate(span: seats.SpanOfInstruction(instruction: path.InstructionIndex, owners: owners), vectors: (2 * path.Edges.Count));
+
+            words[((seats.Layout.DataOffset + (InstructionDataVectors * seats.Row(instruction: path.InstructionIndex))) * WordsPerVector)] = ((uint)offset);
             foreach (var edge in path.Edges) {
                 WriteVector4(words, (offset * WordsPerVector), edge.A.X, edge.A.Y, edge.B.X, edge.B.Y);
                 WriteVector4(words, ((offset + 1) * WordsPerVector), edge.RadiusA, edge.RadiusB, 0f, 0f);

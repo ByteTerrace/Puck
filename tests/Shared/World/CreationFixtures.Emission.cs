@@ -83,8 +83,7 @@ internal static partial class CreationFixtures {
 
         pool.Emit(
             builder: builder,
-            colors: WorldBakedColors.Of(definition: definition),
-            slotBase: 0
+            colors: WorldBakedColors.Of(definition: definition)
         );
 
         return builder.Build();

@@ -21,13 +21,14 @@ public sealed partial class HgdPpu : ISnapshotable {
     public const int Height = 240;
 
     private const int DotsPerLine = 341;
+    private const int LastDot = (DotsPerLine - 1);
     private const int PreRenderLine = 261;
     private const int VblankLine = 241;
     // Toggling rendering takes effect about three to four dots after the CPU's write cycle begins; the write lands as M2
     // falls, two dots before the pipeline sees it. https://www.nesdev.org/wiki/PPU_registers#PPUMASK
     private const int MaskDelayDots = 2;
 
-    private readonly IHgdMapper m_mapper;
+    private readonly HgdBoard m_mapper;
     private readonly bool m_boardTimes;
     private readonly HgdNametableRam m_nametables;
 
@@ -44,6 +45,14 @@ public sealed partial class HgdPpu : ISnapshotable {
     private bool m_oddFrame;
     private long m_frameIndex;
     private ulong m_masterTick;
+    // The frame code of each palette-relative index, palette RAM masked by $2001's greyscale bit with its emphasis bits
+    // above: derived, never serialized. Invariant: it is current whenever m_pixelCodesStale is false; a palette write,
+    // the pipeline's $2001 copy changing, and a restore set the flag, and StepPictureTile rebuilds it.
+    private readonly ushort[] m_pixelCodes = new ushort[32];
+    private bool m_pixelCodesStale = true;
+    // Where the dots fall on the master clock: derived from the machine's clock, never serialized (ResumeDots).
+    private ulong m_nextDotTick = 4UL;
+    private ulong m_dotTicks = 4UL;
 
     private bool m_warmingUp = true;
 
@@ -70,7 +79,7 @@ public sealed partial class HgdPpu : ISnapshotable {
     /// <param name="nametables">The console's nametable RAM, whose pages the board selects.</param>
     /// <exception cref="ArgumentNullException"><paramref name="mapper"/> or <paramref name="nametables"/> is
     /// <see langword="null"/>.</exception>
-    public HgdPpu(IHgdMapper mapper, HgdNametableRam nametables) {
+    public HgdPpu(HgdBoard mapper, HgdNametableRam nametables) {
         ArgumentNullException.ThrowIfNull(argument: mapper);
         ArgumentNullException.ThrowIfNull(argument: nametables);
 
@@ -223,6 +232,7 @@ public sealed partial class HgdPpu : ISnapshotable {
 
                     if (address >= 0x3F00) {
                         m_palette[PaletteIndex(address: address)] = ((byte)(value & 0x3F));
+                        m_pixelCodesStale = true;
                     } else {
                         m_mapper.PpuWrite(
                             address: address,
@@ -244,35 +254,145 @@ public sealed partial class HgdPpu : ISnapshotable {
             register: 4,
             value: value
         );
+    /// <summary>Gets a master tick no later than the next dot that sets or clears the vertical-blank flag, the only dots
+    /// that move <see cref="NmiOutput"/> without a register access. It is one dot early when no dot is skipped on the
+    /// way.</summary>
+    public ulong NextVblankEdgeTick {
+        get {
+            var toSet = DotsTo(line: VblankLine);
+            var toClear = DotsTo(line: PreRenderLine);
+            var dots = Math.Min(val1: toSet, val2: toClear);
+
+            return (m_nextDotTick + (((ulong)Math.Max(val1: 0, val2: (dots - 1))) * m_dotTicks));
+        }
+    }
+
+    /// <summary>Sets where the dots fall on the master clock: the next ends on <paramref name="nextDotTick"/>, and each
+    /// later one <paramref name="dotTicks"/> after the one before. A machine sets it at power-on and after a restore,
+    /// from its clock.</summary>
+    /// <param name="nextDotTick">The master tick the next dot ends on.</param>
+    /// <param name="dotTicks">The master ticks per dot; positive.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="dotTicks"/> is zero.</exception>
+    public void ResumeDots(ulong nextDotTick, int dotTicks) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: dotTicks);
+        m_nextDotTick = nextDotTick;
+        m_dotTicks = ((ulong)dotTicks);
+    }
+    /// <summary>Steps every dot that ends on or before a master tick and has not been stepped, exactly as stepping each
+    /// as its tick ended would: a machine lets the PPU fall behind the CPU between the events that can observe or change
+    /// it, and catches it up before each.</summary>
+    /// <param name="throughTick">The master tick through which every dot has ended.</param>
+    public void CatchUp(ulong throughTick) {
+        if (throughTick < m_nextDotTick) {
+            return;
+        }
+
+        RunDots(count: (((throughTick - m_nextDotTick) / m_dotTicks) + 1));
+    }
     /// <summary>Advances one dot.</summary>
     /// <param name="masterTick">The master tick the dot ends on, forwarded with every address the board observes.</param>
     public void StepDot(ulong masterTick) {
+        m_nextDotTick = (masterTick + m_dotTicks);
+        StepDotAt(masterTick: masterTick);
+    }
+
+    // The dots from the next one to dot 1 of a line, counting no skipped dot: zero when the next dot is that one.
+    private int DotsTo(int line) {
+        var dots = (((line - m_line) * DotsPerLine) + (1 - m_dot));
+
+        return ((dots < 0) ? (dots + DotsPerFrame) : dots);
+    }
+    // Steps the next dots, each on its own master tick: a run of picture dots, or of idle dots after the picture, as one
+    // span, and any other dot through StepDotAt. A span starts only with no $2001 write waiting to land, which is the
+    // one thing StepDotAt does on every dot.
+    private void RunDots(ulong count) {
+        var tick = m_nextDotTick;
+
+        while (count != 0) {
+            var span = 0;
+
+            if (m_maskDelay == 0) {
+                if ((m_line < Height) && RenderingEnabled && (m_dot < LastDot)) {
+                    span = ((int)Math.Min(val1: count, val2: ((ulong)(LastDot - m_dot))));
+                    StepRenderedSpan(
+                        count: span,
+                        tick: tick
+                    );
+                } else if ((m_line >= Height) && (m_line < PreRenderLine)) {
+                    span = SkipIdleDots(count: count);
+                }
+            }
+            if (span == 0) {
+                StepDotAt(masterTick: tick);
+                span = 1;
+            } else {
+                m_masterTick = (tick + (((ulong)(span - 1)) * m_dotTicks));
+            }
+            tick += (((ulong)span) * m_dotTicks);
+            count -= ((ulong)span);
+        }
+        m_nextDotTick = tick;
+    }
+    // Skips up to count dots on the lines after the picture and before the pre-render line, where a dot does nothing but
+    // advance, stopping before dot 1 of the vertical-blank line, which StepDotAt steps. Returns the dots skipped.
+    private int SkipIdleDots(ulong count) {
+        if ((m_line == VblankLine) && (m_dot == 1)) {
+            return 0;
+        }
+
+        var stop =((m_line < VblankLine) || ((m_line == VblankLine) && (m_dot < 1)))
+            ? (((VblankLine - m_line) * DotsPerLine) + (1 - m_dot))
+            : ((PreRenderLine - m_line) * DotsPerLine) - m_dot;
+        var skip = ((int)Math.Min(val1: count, val2: ((ulong)stop)));
+
+        for (var left = skip; (left != 0);) {
+            var rest = (DotsPerLine - m_dot);
+
+            if (left < rest) {
+                m_dot += left;
+
+                break;
+            }
+            left -= rest;
+            m_dot = 0;
+            BeginLine();
+            ++m_line;
+        }
+
+        return skip;
+    }
+    private void StepDotAt(ulong masterTick) {
         if ((m_maskDelay != 0) && (--m_maskDelay == 0)) {
             m_mask = m_maskWritten;
+            m_pixelCodesStale = true;
         }
         m_masterTick = masterTick;
-        if (RenderingLine) {
+
+        var line = m_line;
+
+        if (line < Height) {
             if (RenderingEnabled) {
-                StepRenderingDot();
+                StepVisibleDot();
+            } else if (((uint)(m_dot - 1)) < Width) {
+                EmitBackdrop(x: (m_dot - 1));
             }
-            if ((m_line < Height) && (m_dot >= 1) && (m_dot <= Width)) {
-                EmitPixel(x: (m_dot - 1));
+        } else if (line == PreRenderLine) {
+            if (RenderingEnabled) {
+                StepPreRenderDot();
             }
-        }
-        if (m_dot == 1) {
-            if (m_line == VblankLine) {
-                if (!m_suppressVblank) {
-                    m_vblank = true;
-                }
-                m_suppressVblank = false;
-                m_frame.CopyTo(array: m_completedFrame, index: 0);
-                ++m_frameIndex;
-            } else if (m_line == PreRenderLine) {
+            if (m_dot == 1) {
                 m_vblank = false;
                 m_spriteZeroHit = false;
                 m_spriteOverflow = false;
                 m_warmingUp = false;
             }
+        } else if ((line == VblankLine) && (m_dot == 1)) {
+            if (!m_suppressVblank) {
+                m_vblank = true;
+            }
+            m_suppressVblank = false;
+            m_frame.CopyTo(array: m_completedFrame, index: 0);
+            ++m_frameIndex;
         }
         AdvancePosition();
     }
@@ -299,6 +419,8 @@ public sealed partial class HgdPpu : ISnapshotable {
         ) {
             throw new InvalidDataException(message: "Snapshot PPU position or sprite pipeline is out of range.");
         }
+        BuildSpriteLine();
+        m_pixelCodesStale = true;
     }
 
     private byte PaletteMask => (((m_mask & 1) != 0) ? ((byte)0x30) : ((byte)0x3F));
@@ -341,13 +463,21 @@ public sealed partial class HgdPpu : ISnapshotable {
         }
     }
     private void AdvancePosition() {
+        var dot = (m_dot + 1);
+
+        if (dot < 340) {
+            m_dot = dot;
+
+            return;
+        }
         // The pre-render line's last dot is skipped on odd frames while rendering is enabled; the skip follows the value
         // last written to $2001 rather than the pipeline's delayed copy.
-        if ((m_line == PreRenderLine) && (m_dot == 339) && m_oddFrame && ((m_maskWritten & 0x18) != 0)) {
-            m_dot = 340;
+        if ((dot == 340) && (m_line == PreRenderLine) && m_oddFrame && ((m_maskWritten & 0x18) != 0)) {
+            dot = DotsPerLine;
         }
-        ++m_dot;
-        if (m_dot < DotsPerLine) {
+        if (dot < DotsPerLine) {
+            m_dot = dot;
+
             return;
         }
 

@@ -7,13 +7,15 @@ namespace Puck.SdfVm;
 /// matrix must start at the current matrix. The same generation validates GPU visibility and detail history.</summary>
 /// <param name="Generation">The observed cell generation, never zero and never reused by that cell.</param>
 /// <param name="Seed">Whether this observation starts a new surface incarnation at its index.</param>
-/// <param name="PoseCut">Whether the incarnation's pose history starts over too: a seed for any cause but another
-/// mesh, glass or material frame at the same placement (a tier swap keeps its pose moving continuously). A draw riding
-/// its frame slot takes its previous pose from the slot's previous row, which such a cut seeds.</param>
+/// <param name="PoseCut">Whether the incarnation's pose history starts over too: a seed for any cause but glass or a
+/// material frame at the same placement. A draw riding its frame slot takes its previous pose from the slot's previous
+/// row, which such a cut seeds.</param>
 public readonly record struct SdfMeshObservation(uint Generation, bool Seed, bool PoseCut = false);
-/// <summary>One staged draw table's history owner. Indices are transient addresses; changing an occupant, mesh or
-/// surface frame starts a new nonzero generation. Retirement releases keys and meshes but preserves generations,
-/// so a later grow/reuse cannot adopt the GPU history still stored for a former occupant.</summary>
+/// <summary>One staged draw table's history owner. Indices are transient addresses; changing an occupant or surface
+/// frame starts a new nonzero generation. A change of the surface a row's look shows is its look entry's generation's
+/// (<see cref="SdfMeshRecord.EntryGenerationWord"/>), which every GPU history compares beside this one, so a tier swap
+/// keeps the row's generation and its pose moving continuously. Retirement releases keys but preserves generations, so a
+/// later grow/reuse cannot adopt the GPU history still stored for a former occupant.</summary>
 public sealed class SdfMeshHistory {
     // Declaring a kind is what lists it in ProcessWork: the static properties below initialize in textual order after
     // this field, and ProcessWork reads the closed list last.
@@ -51,8 +53,19 @@ public sealed class SdfMeshHistory {
     public static WorkKind RecordsPacked { get; } = Registry.Declare(name: "sdf.instances.records.packed", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts bytes assigned by full or dependency-aware record packing, not device transfer bytes.</summary>
     public static WorkKind RecordBytesPacked { get; } = Registry.Declare(name: "sdf.instances.record-bytes.packed", unit: "bytes", workClass: WorkClass.Pacing);
-    /// <summary>Counts mesh selection-box derivations, skipped when their geometry, matrix and carry stand unchanged.</summary>
-    public static WorkKind SelectionBoxesComputed { get; } = Registry.Declare(name: "sdf.instances.selection-boxes.computed", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts skinned draws' placed bounds the tables derived as their members moved, the only boxes a staging
+    /// computes: every other draw's box is its look entry's placed by its record (<see cref="SdfMeshRegion.ReadBox"/>).</summary>
+    public static WorkKind SkinBoundsComputed { get; } = Registry.Declare(name: "sdf.instances.skin-bounds.computed", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts look entries a staging wrote: an entry whose look, standing or placement changed.</summary>
+    public static WorkKind EntriesWritten { get; } = Registry.Declare(name: "sdf.instances.entries.written", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts look entries a staging switched to another surface (another mesh, or a return from absent or
+    /// empty): each takes a new generation, which resets every history of every draw naming it with no write to
+    /// those draws.</summary>
+    public static WorkKind EntriesSwitched { get; } = Registry.Declare(name: "sdf.instances.entries.switched", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the rows naming a changed entry that a staging visited for what their look feeds besides the GPU:
+    /// motion scopes, shadow damage, static casters, bent and posed rows. A change of a static look's surface owes its
+    /// damage at every placement, which this bounds.</summary>
+    public static WorkKind EntryRowsVisited { get; } = Registry.Declare(name: "sdf.instances.entries.rows-visited", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts incremental draw comparisons, including records whose packed bytes stand unchanged.</summary>
     public static WorkKind RecordsCompared { get; } = Registry.Declare(name: "sdf.instances.records.compared", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts incremental draws whose pose, host metadata or history cut required packing.</summary>
@@ -83,6 +96,34 @@ public sealed class SdfMeshHistory {
     /// <summary>Counts rigid copies the dresser and the bake read to find the copies that changed: every copy when the
     /// copy journal cannot prove an incremental window, otherwise the journal's changed runs.</summary>
     public static WorkKind DressCopiesVisited { get; } = Registry.Declare(name: "sdf.instances.dress.copies-visited", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts rebuilds of a bake's whole copy index, each of which has its dresser reconcile every group: a frame
+    /// whose template ranges or asset slots moved, whose copy journal lost its window across a change of the count, whose
+    /// program no longer shares the field, or that changed most of its copies.</summary>
+    public static WorkKind DressCopyIndexWhole { get; } = Registry.Declare(name: "sdf.instances.dress.copy-index-whole", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts updates of a bake's copy index confined to the copies the journal named, each of which has its
+    /// dresser reconcile only the groups whose copies changed.</summary>
+    public static WorkKind DressCopyIndexNarrow { get; } = Registry.Declare(name: "sdf.instances.dress.copy-index-narrow", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the look entries a dress wrote because a group's look moved (its mesh, floor, tier, material or
+    /// trace) or its entries were laid out: at most a group's stride a change of look, however many placements it
+    /// has.</summary>
+    public static WorkKind DressEntriesRelooked { get; } = Registry.Declare(name: "sdf.instances.dress.entries-relooked", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound because a group was laid out from empty (new, canonical, adopted from a
+    /// group drawn otherwise, or a group drawn once in pieces whose rows carry each piece's identity): a share of
+    /// <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsLaid { get; } = Registry.Declare(name: "sdf.instances.dress.records-laid", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound because a group's stride changed (it grew to a look with more pieces
+    /// than any before, or shrank after its looks stayed under it): a share of <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsRestrided { get; } = Registry.Declare(name: "sdf.instances.dress.records-restrided", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound because a group's pages were laid again into one (they held more than
+    /// three times its placements): a share of <see cref="DressedRecordsUpdated"/>. A group whose placements grow adds a
+    /// page and binds only the placements that joined.</summary>
+    public static WorkKind DressRecordsRelaid { get; } = Registry.Declare(name: "sdf.instances.dress.records-relaid", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound for the placements a change of a group's copies moved: a share of
+    /// <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsReseated { get; } = Registry.Declare(name: "sdf.instances.dress.records-reseated", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound for copies that draw a mesh of their own: a share of
+    /// <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsOwn { get; } = Registry.Declare(name: "sdf.instances.dress.records-own", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows walked to refresh the staging owner's mesh claims.</summary>
     public static WorkKind StagingClaimRecords { get; } = Registry.Declare(name: "sdf.instances.staging.claim-records", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows submitted to the mesh placement planner.</summary>
@@ -209,8 +250,8 @@ public sealed class SdfMeshHistory {
         public ulong Occupancy;
         public object? Table;
         public object? Key;
-        public SdfMesh? Mesh;
         public uint Generation;
+        public int Entry;
         public int? FrameSlot;
         public bool Dynamic;
         public bool Glass;
@@ -234,24 +275,29 @@ public sealed class SdfMeshHistory {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         if ((index >= m_cells.Length) || (m_cells[index].Key is null)) { return; }
         m_cells[index].Key = null;
-        m_cells[index].Mesh = null;
         m_cells[index].Table = null;
         ProcessWork.Count(kind: Retired);
     }
-    /// <summary>Observes a surface at its staged index. Ordinary matrix motion retains its generation; changes to
-    /// stable motion key, mesh, slot interpretation, clipping/carry or semantic flags, and explicit transform cuts,
-    /// seed both CPU and GPU history.</summary>
+    /// <summary>Observes a surface at its staged index. Ordinary matrix motion and a change of its entry's look retain
+    /// its generation; changes to stable motion key, slot interpretation, clipping/carry or semantic flags, the entry
+    /// index it names, and explicit transform cuts, seed both CPU and GPU history. A seed steps the generation by one,
+    /// and a change of entry index by <paramref name="surfaceShift"/> more.</summary>
     /// <param name="index">The staged draw index.</param>
     /// <param name="draw">The surface, with a stable motion key or a stable picking identity.</param>
     /// <param name="reseat">Whether a root or used skin-member transform starts a new history interpretation, even
     /// when the surface's packed pose and metadata are unchanged.</param>
     /// <param name="occupancy">The row allocation's incarnation, zero for an undressed host list.</param>
     /// <param name="table">The producer table owning the occupancy sequence.</param>
+    /// <param name="surfaceShift">The steps past one a change of the entry index the draw names adds, below
+    /// <see cref="SdfMeshRecord.SurfaceTagPeriod"/>: those that keep the draw's surface generation (its generation plus
+    /// its entry's) one past the one it drew, modulo the period.</param>
     /// <returns>The generation to write into that exact record and its matrix seed decision.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The index is outside the draw representation.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the draw representation, or
+    /// <paramref name="surfaceShift"/> is not below <see cref="SdfMeshRecord.SurfaceTagPeriod"/>.</exception>
     /// <exception cref="ArgumentException">The draw names no identity.</exception>
     /// <exception cref="InvalidOperationException">This cell exhausted its uint generation lifetime.</exception>
-    public SdfMeshObservation Observe(int index, in SdfMeshDraw draw, bool reseat = false, ulong occupancy = 0, object? table = null) {
+    public SdfMeshObservation Observe(int index, in SdfMeshDraw draw, bool reseat = false, ulong occupancy = 0, object? table = null, uint surfaceShift = 0u) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(surfaceShift, SdfMeshRecord.SurfaceTagPeriod);
         if ((index < 0) || (index >= SdfMeshRegion.MaxDraws)) { throw new ArgumentOutOfRangeException(paramName: nameof(index)); }
         var key = ((draw.MotionIdentity ?? draw.Identity) ?? throw new ArgumentException(message: "A mesh draw needs a stable surface identity.", paramName: nameof(draw)));
 
@@ -261,15 +307,19 @@ public sealed class SdfMeshHistory {
             (cell.FrameSlot != draw.FrameSlot) || (cell.Dynamic != draw.IsDynamic) ||
             (cell.Clip != draw.ClipPlane) || (cell.CarryRotation != draw.CarryRotation) ||
             (cell.CarryTranslation != draw.CarryTranslation) || (cell.CarryScale != draw.CarryScale));
-        var seed = (poseCut || !ReferenceEquals(objA: cell.Mesh, objB: draw.Mesh) || (cell.UsesRootMaterialFrame != draw.UsesRootMaterialFrame) || (cell.Glass != draw.Glass));
+        // Another entry index is another surface at this row, though no pose cut: the copy kept its place.
+        var rebound = (cell.Entry != draw.Entry);
+        var seed = (poseCut || rebound || (cell.UsesRootMaterialFrame != draw.UsesRootMaterialFrame) || (cell.Glass != draw.Glass));
 
         if (seed) {
-            if (cell.Generation == uint.MaxValue) { throw new InvalidOperationException(message: "A staged mesh cell exhausted its generation lifetime; its GPU history cannot safely reuse a token."); }
-            cell.Generation++;
+            var step = (1u + (rebound ? surfaceShift : 0u));
+
+            if (cell.Generation > (uint.MaxValue - step)) { throw new InvalidOperationException(message: "A staged mesh cell exhausted its generation lifetime; its GPU history cannot safely reuse a token."); }
+            cell.Generation += step;
+            cell.Entry = draw.Entry;
             cell.Occupancy = occupancy;
             cell.Table = table;
             cell.Key = key;
-            cell.Mesh = draw.Mesh;
             cell.FrameSlot = draw.FrameSlot;
             cell.UsesRootMaterialFrame = draw.UsesRootMaterialFrame;
             cell.Dynamic = draw.IsDynamic;
@@ -297,7 +347,6 @@ public sealed class SdfMeshHistory {
 
             if (cell.Key is null) { continue; }
             cell.Key = null;
-            cell.Mesh = null;
             cell.Table = null;
             retired++;
         }

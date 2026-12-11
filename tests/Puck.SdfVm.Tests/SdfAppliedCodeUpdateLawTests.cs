@@ -122,7 +122,6 @@ public sealed class SdfAppliedCodeUpdateLawTests {
     private sealed class CountingEmitter : ISdfSceneEmitter, ISdfFrameDresser {
         public int Emissions { get; private set; }
         public int RevisionComponentCount => 1;
-        public int DynamicSlotCount => 0;
 
         public void WriteRevision(Span<int> destination) => destination[0] = 7;
         public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {

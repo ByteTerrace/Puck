@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Assets;
 using Puck.Commands;
 using System.Buffers.Binary;
@@ -238,6 +239,103 @@ public static partial class WorldFederationCodec {
     // A cell delta names a state cell image exactly when both its row and cell address a real cell; every other delta
     // (a lattice cell, a row observation, a physical-region count) rides on its address alone.
     private static bool CarriesCellImage(int row, int cell) => ((row >= 0) && (cell >= 0));
+
+    // A snapshot's lattice runs: a flags byte (bit 0 a full image, bit 1 a catalog follows), the catalog when one does
+    // (its count, then each address's region and field), and the runs (their count, then each run's field ordinal, cell
+    // count and a dense flag, then its cells). A dense run spells each value as its zigzag difference from the value
+    // before it in the run, the first from zero; a sparse run spells each cell as its gap after the cell before it (the
+    // first as its index), followed by its value spelled the same way. Smooth fields therefore cost a byte or two a cell.
+    // A document cell spells its row, position and raw value and an observation block's length at least.
+    private const int DocumentCellBytes = (sizeof(int) + sizeof(int) + sizeof(long) + sizeof(int));
+    private const byte FieldsFullFlag = 1;
+    private const byte FieldsCatalogFlag = 2;
+
+    private static void WriteFieldChanges(WireWriter writer, in WorldFieldChanges fields) {
+        writer.WriteByte(value: (byte)((fields.Full ? FieldsFullFlag : 0) | ((fields.Catalog is not null) ? FieldsCatalogFlag : 0)));
+        if (fields.Catalog is { } catalog) {
+            writer.WriteVarCount(value: catalog.Count);
+            foreach (var address in catalog.Addresses) {
+                writer.WriteString(value: address.Region);
+                writer.WriteString(value: address.Field);
+            }
+        }
+
+        var cells = fields.Cells.Span;
+        var values = fields.Values.Span;
+
+        writer.WriteVarCount(value: fields.Runs.Length);
+        foreach (ref readonly var run in fields.Runs.Span) {
+            writer.WriteVarCount(value: run.Field);
+            writer.WriteVarCount(value: run.Count);
+            writer.WriteBoolean(value: run.Dense);
+
+            var previousCell = -1;
+            var previousValue = 0L;
+
+            for (var index = 0; (index < run.Count); index++) {
+                if (!run.Dense) {
+                    var cell = cells[(run.CellStart + index)];
+
+                    writer.WriteVarCount(value: (cell - previousCell - 1));
+                    previousCell = cell;
+                }
+                var value = values[(run.ValueStart + index)];
+
+                writer.WriteZigZag(value: unchecked(value - previousValue));
+                previousValue = value;
+            }
+        }
+    }
+    private static WorldFieldChanges ReadFieldChanges(ref WireReader reader) {
+        var flags = reader.ReadBits(count: 2, field: "snapshot field flags");
+        WorldFieldCatalog? catalog = null;
+
+        if ((flags & FieldsCatalogFlag) != 0) {
+            // Every field is a state row, and each address spells two length-prefixed names.
+            var count = reader.ReadVarCount(field: "snapshot field catalog", maximum: Math.Min(val1: StateCapacity.MaxRows, val2: (reader.Remaining / 4)));
+            var addresses = new WorldFieldAddress[count];
+
+            for (var ordinal = 0; (ordinal < count); ordinal++) {
+                addresses[ordinal] = new WorldFieldAddress(Region: reader.ReadRequiredString(field: "snapshot field region"), Field: reader.ReadRequiredString(field: "snapshot field identity"));
+            }
+            catalog = new WorldFieldCatalog(addresses: addresses);
+        }
+
+        // Each run spells at least three bytes and each cell at least one, so neither count can pass what remains.
+        var runCount = reader.ReadVarCount(field: "snapshot field runs", maximum: (reader.Remaining / 3));
+        var runs = new WorldFieldRun[runCount];
+        int[] cells = [];
+        long[] values = [];
+        var cellCount = 0;
+        var valueCount = 0;
+
+        for (var index = 0; (!reader.Failed && (index < runCount)); index++) {
+            var field = reader.ReadVarCount(field: "snapshot field ordinal", maximum: (StateCapacity.MaxRows - 1));
+            var count = reader.ReadVarCount(field: "snapshot field run cells", maximum: Math.Min(val1: WorldFieldCapacity.MaxCells, val2: reader.Remaining));
+            var dense = reader.ReadBoolean();
+            var previousCell = -1;
+            var previousValue = 0L;
+
+            if (reader.Failed) { break; }
+            runs[index] = new WorldFieldRun(CellStart: (dense ? -1 : cellCount), Count: count, Field: field, ValueStart: valueCount);
+            ArrayCapacity.EnsureLength(ref values, checked(valueCount + count));
+            if (!dense) { ArrayCapacity.EnsureLength(ref cells, checked(cellCount + count)); }
+            for (var at = 0; (!reader.Failed && (at < count)); at++) {
+                if (!dense) {
+                    var cell = ((long)previousCell + 1L + reader.ReadVarCount(field: "snapshot field cell", maximum: WorldFieldCapacity.MaxCells));
+
+                    if (cell >= WorldFieldCapacity.MaxCells) { reader.Fail(detail: "snapshot field cell is outside its capacity", refusal: WireRefusal.PayloadMalformed); break; }
+                    previousCell = (int)cell;
+                    cells[cellCount++] = previousCell;
+                }
+                previousValue = unchecked(previousValue + reader.ReadZigZag());
+                values[valueCount++] = previousValue;
+            }
+        }
+        return reader.Failed
+            ? default
+            : new WorldFieldChanges(Catalog: catalog, Cells: cells.AsMemory(start: 0, length: cellCount), Full: ((flags & FieldsFullFlag) != 0), Runs: runs, Values: values.AsMemory(start: 0, length: valueCount));
+    }
     private static bool Finish(ref WireReader reader, out WireFailure failure) => reader.TryFinish(failure: out failure);
     private static EntitySnapshot ReadEntity(ref WireReader reader, int ordinal) {
         var index = reader.ReadInt32();
@@ -1087,16 +1185,13 @@ public static partial class WorldFederationCodec {
     }
 
     internal static void WriteSnapshotTail(WireWriter writer, in WorldSnapshot snapshot) {
-        writer.WriteBoolean(value: snapshot.FieldsFull);
-        writer.WriteInt32(value: snapshot.FieldCells.Length);
+        WriteFieldChanges(writer: writer, fields: snapshot.Fields);
+        writer.WriteInt32(value: snapshot.DocumentCells.Length);
 
-        foreach (var delta in snapshot.FieldCells.Span) {
-            writer.WriteInt32(value: delta.Cell);
-            writer.WriteByte(value: delta.Field);
-            writer.WriteInt64(value: delta.Raw);
+        foreach (var delta in snapshot.DocumentCells.Span) {
             writer.WriteInt32(value: delta.Row);
-            writer.WriteString(value: delta.Region);
-            writer.WriteString(value: delta.FieldName);
+            writer.WriteInt32(value: delta.Cell);
+            writer.WriteInt64(value: delta.Raw);
             writer.WriteBlock(value: ((delta.Observation is { } observation)
                 ? JsonSerializer.SerializeToUtf8Bytes(new[] { observation }, WorldJsonContext.Default.WorldObservedRowArray) : []));
             if (CarriesCellImage(row: delta.Row, cell: delta.Cell)) {
@@ -1868,14 +1963,14 @@ public static partial class WorldFederationCodec {
             );
         }
 
-        var fieldsFull = reader.ReadBoolean();
+        var fields = ReadFieldChanges(reader: ref reader);
         var deltaCount = reader.ReadCount(
-            field: "snapshot field cell count",
-            maximum: (WorldFieldCapacity.MaxSnapshotBytes / 25),
+            field: "snapshot document cell count",
+            maximum: (WorldFieldCapacity.MaxSnapshotBytes / DocumentCellBytes),
             minimum: 0
         );
 
-        if (!reader.Failed && (deltaCount > (reader.Remaining / 17))) {
+        if (!reader.Failed && (deltaCount > (reader.Remaining / DocumentCellBytes))) {
             reader.Fail(detail: "snapshot cell count exceeds its payload", refusal: WireRefusal.PayloadTruncated);
         }
 
@@ -1888,15 +1983,12 @@ public static partial class WorldFederationCodec {
             );
         }
 
-        var deltas = new FieldCellDelta[deltaCount];
+        var deltas = new DocumentCellDelta[deltaCount];
 
         for (var index = 0; (index < deltaCount); index++) {
-            var cell = reader.ReadInt32();
-            var field = reader.ReadByte();
-            var raw = reader.ReadInt64();
             var row = reader.ReadInt32();
-            var region = reader.ReadString(field: "snapshot physical region");
-            var fieldName = reader.ReadString(field: "snapshot field identity");
+            var cell = reader.ReadInt32();
+            var raw = reader.ReadInt64();
             var observationBytes = reader.ReadBlock(field: "snapshot row observation", maxBytes: WorldFieldCapacity.MaxSnapshotBytes);
             WorldObservedRow? observation = null;
 
@@ -1904,13 +1996,13 @@ public static partial class WorldFederationCodec {
                 try {
                     var observations = JsonSerializer.Deserialize(observationBytes, WorldJsonContext.Untrusted.WorldObservedRowArray);
 
-                    if ((observations is not { Length: 1 }) || (row < 0) || (cell != -1)) { reader.Fail(detail: "invalid snapshot row observation", refusal: WireRefusal.PayloadMalformed); } else { observation = observations[0]; }
+                    if ((observations is not { Length: 1 }) || (cell != -1)) { reader.Fail(detail: "invalid snapshot row observation", refusal: WireRefusal.PayloadMalformed); } else { observation = observations[0]; }
                 } catch (JsonException) { reader.Fail(detail: "invalid snapshot row observation", refusal: WireRefusal.PayloadMalformed); }
             }
             var image = default(ArenaCellImage);
 
-            if ((row < -1) || (row >= StateCapacity.MaxRows) || (cell < -1) ||
-                ((row >= 0) && (cell >= StateCapacity.MaxCellsPerRow)) || ((cell == -1) && ((raw < 0) || (raw > StateCapacity.MaxCellsPerRow)))) {
+            if ((row < 0) || (row >= StateCapacity.MaxRows) || (cell < -1) ||
+                (cell >= StateCapacity.MaxCellsPerRow) || ((cell == -1) && ((raw < 0) || (raw > StateCapacity.MaxCellsPerRow)))) {
                 reader.Fail(detail: "snapshot cell address is outside its capacity", refusal: WireRefusal.PayloadMalformed);
                 break;
             }
@@ -1939,7 +2031,7 @@ public static partial class WorldFederationCodec {
                 }
                 image = new ArenaCellImage(Behavior: behavior, Clock: clock, Key: key, Value: value);
             }
-            deltas[index] = new FieldCellDelta(Cell: cell, Field: field, FieldName: fieldName, Image: image, Observation: observation, Raw: raw, Region: region, Row: row);
+            deltas[index] = new DocumentCellDelta(Cell: cell, Image: image, Observation: observation, Raw: raw, Row: row);
         }
 
         var engineTick = reader.ReadUInt64();
@@ -1975,8 +2067,8 @@ public static partial class WorldFederationCodec {
             Cues: cues,
             EngineTick: engineTick,
             Entries: entries,
-            FieldCells: deltas,
-            FieldsFull: fieldsFull,
+            DocumentCells: deltas,
+            Fields: fields,
             InputAnswers: answers,
             Inputs: inputs,
             OwnBodies: ownBodies,

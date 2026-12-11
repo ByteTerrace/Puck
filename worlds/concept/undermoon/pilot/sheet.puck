@@ -1,0 +1,186 @@
+// The pilot's sheet: a small world of her own to judge her alone, in profile, before she stands in the canyon. A neutral
+// dark-grey floor under a pinned key light and a fixed exposure, with a 1.2 m ledge to mantle onto, a wall to slide down
+// and jump off, and a gap of clear floor to run along at her 7.5 m/s. She is seated through player.puck with the
+// standard's side-on camera, as Undermoon seats her, and its one rule carries the console's pack switch to her `pack`
+// register:
+//
+//   sheet.pack.on    the jet pack is worn (`pack` 1), and the glide answers
+//   sheet.pack.off   the pack comes off (`pack` 0) and the glide stops answering
+//
+// Boot it with `--world worlds/concept/undermoon/pilot/sheet.puck`. She spawns at the left end of the floor, facing right, with
+// 22 m of clear floor ahead of her before the ledge. The camera stands 7 m in front of her lane, so she fills the picture;
+// the game's own camera stands further back.
+
+schema: "puck.world.definition.v1"
+documentId: "undermoon-pilot-sheet"
+
+import "../../../standard/inputs"
+import "../../../standard/quality"
+import "../../../standard/tones"
+import "../../../standard/kits"
+import "../../../standard/collision-policy"
+import "../../../standard/player/player"
+import "../../../standard/player/actions"
+import "../../../standard/side-on"
+import "player"
+
+metadata {
+  title: "Undermoon: the pilot's sheet"
+  description: "Undermoon's pilot alone on a studio floor, seen in profile, with a ledge, a wall and her jet pack on a console switch."
+}
+
+host {
+  backend: auto
+  exitAfterSeconds: 0
+  fullscreen: false
+  width: 1920
+  height: 1080
+  journalDepth: 2000
+  presentMode: Vsync
+  presentation: Windowed
+  surfaceFormat: r8g8b8a8
+  targetHertz: 60
+}
+
+simulation {
+  rateHz: 60
+}
+
+collision: bodyCollision
+
+// A fixed exposure and a key light that never moves, so a pose reads the same in every capture: a soft white key from
+// above and in front of her left shoulder, a faint cool fill from the other side, and an even grey for the air.
+render {
+  ambientOcclusion: true
+  farDistance: 120
+  lighting {
+    lights [
+      directional(
+        name: "key",
+        direction: [-0.45, 0.8, 0.4],
+        color: "#FFF4E2",
+        illuminance: 7000lx,
+        shadow: always,
+        angularRadius: 0.05
+      )
+      directional(
+        name: "fill",
+        direction: [0.6, 0.3, 0.7],
+        color: "#C8D4FF",
+        illuminance: 1600lx,
+        shadow: never,
+        angularRadius: 0.1
+      )
+    ]
+  }
+  sky {
+    layers [
+      gradient(
+        name: "studio",
+        luminance: 30,
+        stops: [{ elevation: -1, color: "#505258" }, { elevation: 1, color: "#505258" }]
+      )
+    ]
+  }
+  exposure {
+    mode: Manual
+    ev100: 8
+  }
+  tone: filmicTone
+}
+
+bodies {
+  capacity: 4
+  localSeats: 1
+  networkPlayers: 0
+  reconnectGraceSeconds: 0
+  seatSpawns [start]
+  sleepAfterSeconds: 0s
+}
+
+spawnPoints [
+  { id: "start", position [-12, 0.1, 0], yawDegrees: -90 }
+  { id: "ledge", position [9, 0.1, 0], yawDegrees: -90 }
+  { id: "wall", position [20, 0.1, 0], yawDegrees: -90 }
+]
+
+commands [
+  {
+    name: "sheet.pack.on"
+    help: "Puts the jet pack on every player's body and lets them glide: sets the world cell sheetPack to 1, which the sheet's rule copies to each body's pack register."
+    lines [
+      "world.state.cell.set sheetPack 0 1"
+    ]
+  }
+  {
+    name: "sheet.pack.off"
+    help: "Takes the jet pack off: sets the world cell sheetPack to 0, and each body's pack register follows."
+    lines [
+      "world.state.cell.set sheetPack 0 0"
+    ]
+  }
+]
+
+state {
+  world {
+    // 1 while the sheet puts the jet pack on: the console's `sheet.pack.on` and `sheet.pack.off` write it.
+    table sheetPack capacity(1) {
+      "0" = 0
+    }
+  }
+}
+
+// A command may call only what a binding may name, and `body.register` is an operator verb, so the sheet's commands write
+// a world cell and this rule carries it to every player's `pack` register, the register Undermoon's own rules write.
+rule "sheet-pack" {
+  when bodyState(each, pack) != sheetPack[0]
+  mode: Level
+  forEach: $players
+  setBodyState(key: $each, state: "pack", expression: sheetPack[0])
+}
+
+sideOnInputs()
+sideOnCamera(distance: 7, height: 1.0)
+bindingOverlays [sideOnControls()]
+
+// The studio: 22 m of clear floor to run along, then a 1.2 m ledge (x 12 to 16) and a holdable wall (x 24 to 25, 9 m tall),
+// each a box that spans the lane's depth, given by its bounds in the lane (x along it, y up). `grip` is whether a body can
+// hold its faces.
+let courseDepth = 2
+let courseBoxes = [
+  { id: "floor", x0: -14, x1: 32, y0: -2, y1: 0, color: "#3C3E43", grip: false }
+  { id: "ledge", x0: 12, x1: 16, y0: 0, y1: 1.2, color: "#505359", grip: false }
+  { id: "wall", x0: 24, x1: 25, y0: 0, y1: 9, color: "#5A5D64", grip: true }
+]
+
+prototypes {
+  for box in courseBoxes {
+    prototype $"sheet-{box.id}" {
+      document {
+        name: $"sheet-{box.id}"
+        schema: "puck.creation.v2"
+        palette [{ color: box.color, roughness: 0.9, specular: 0.03 }]
+        shape Box "block" {
+          material: 0
+          position [0, 0, 0]
+          scale [((box.x1 - box.x0) / 2), ((box.y1 - box.y0) / 2), courseDepth]
+        }
+      }
+    }
+  }
+}
+
+placements {
+  for box in courseBoxes {
+    placement $"sheet-{box.id}" {
+      prototype: $"sheet-{box.id}"
+      position [((box.x0 + box.x1) / 2), ((box.y0 + box.y1) / 2), 0]
+      solid
+      if box.grip {
+        grip {
+          holdable: true
+        }
+      }
+    }
+  }
+}

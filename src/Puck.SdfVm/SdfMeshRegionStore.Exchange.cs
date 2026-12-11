@@ -5,7 +5,9 @@ using Puck.Abstractions.Memory;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshRegionStore {
-    internal readonly record struct ExchangeRelease(SdfMesh Mesh, SdfMeshRows.Run Rows, bool GivesFloor);
+    // A mesh an exchange may reclaim, the run of look entries that alone name it in the client, and whether it is the
+    // floor its group gives up with it.
+    internal readonly record struct ExchangeRelease(SdfMesh Mesh, SdfMeshRows.Run Entries, bool GivesFloor);
 
     private readonly record struct ExchangeKey(SdfWorldTables Client, object Previous, object Next);
 
@@ -36,11 +38,11 @@ public sealed partial class SdfMeshRegionStore {
             m_exchangeLeaving.Clear();
             m_exchangeArriving.Clear();
             m_exchangePages.Clear();
-            foreach (var (previousMesh, rows, givesFloor) in releases) {
+            foreach (var (previousMesh, entries, givesFloor) in releases) {
                 for (var piece = 0; piece < previousMesh.PieceCount; piece++) {
                     var mesh = previousMesh.Piece(piece);
                     if (!StandsOne(mesh) || !m_uses.TryGetValue(mesh, out var use) || use.Count != 1 ||
-                        !ReferenceEquals(use.Clients[0], client) || !client.ReplacesMeshRows(mesh, rows, use.Rows[0])) { continue; }
+                        !ReferenceEquals(use.Clients[0], client) || !client.ReplacesMeshEntries(mesh, entries, use.Names[0])) { continue; }
                     var names = m_arena.AheadNamesOf(mesh);
                     if (names > 0 && !(names == 1 && givesFloor && ahead.Contains((mesh, false)))) { continue; }
                     if (!m_exchangeLeaving.Contains(mesh)) { m_exchangeLeaving.Add(mesh); }
@@ -107,7 +109,7 @@ public sealed partial class SdfMeshRegionStore {
             }
             m_arena.CommitExchange(ranges, m_exchangeLeaving, m_exchangeArriving, m_exchangeOffsets);
             m_version++;
-            ForgetArenaMeshes(planner: client);
+            ForgetArenaMeshes(except: client);
             for (var index = 0; index < m_exchangeArriving.Count; index++) {
                 var mesh = m_exchangeArriving[index];
                 // Keep the new range through the pack that replaces the old rows. The next ahead publication

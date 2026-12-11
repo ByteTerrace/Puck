@@ -74,6 +74,20 @@ public static partial class RuleCompiler {
                     transform: out resolved
                 );
             }
+            // A direct mutation has no rule to compute an argument with: it carries every argument as a literal.
+            if (effect is TransformStateEffect { Integers.Length: > 0 }) {
+                reason = "a direct transform carries every whole-number argument as a literal; only a rule computes one";
+                resolved = null;
+
+                return false;
+            }
+            // Nor a binding to select a live end with: the resolved transform carries no row for one.
+            if (effect is TransformStateEffect { FromRow: not null } or TransformStateEffect { ToRow: not null }) {
+                reason = "a direct transform names each row it addresses; only a rule's binding selects a family member live";
+                resolved = null;
+
+                return false;
+            }
 
             reason = string.Empty;
 
@@ -126,37 +140,45 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: writes);
         ArgumentNullException.ThrowIfNull(argument: context);
 
-        foreach (var (written, writtenMember) in writes) {
-            if (context.FindRowAt(rowOrdinal: written) is not { } target) {
-                continue;
-            }
+        var audiences = new List<(StateRowDeclaration Row, StateVisibility? Policy, int Member)>(capacity: writes.Count);
 
+        foreach (var (written, member) in writes) {
+            if (context.FindRowAt(rowOrdinal: written) is { } target) { audiences.Add(item: (target, target.Visibility, member)); }
+        }
+        if (FirstUnenclosed(context: context, reads: reads, audiences: audiences) is ({ } audience, { } source)) {
+            throw new RuleException(
+                detail: $"it writes '{audience.Row.Name}' ({DescribeAudience(visibility: audience.Policy)}) from '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), so what it writes would show '{source.Name}' to readers it withholds from; give '{audience.Row.Name}' an audience '{source.Name}' encloses, or disclose through a rule's own write",
+                refusal: code,
+                ruleName: ruleName
+            );
+        }
+    }
+    // The first pair of an audience and a read row one firing can reach together whose read policy does not enclose the
+    // audience's policy (StateVisibility.Encloses), or none. A member a binding's own key selects (a non-negative member)
+    // meets only the audience members of the same family index; a named row, or any member, meets them all.
+    private static ((StateRowDeclaration Row, StateVisibility? Policy, int Member)? Audience, StateRowDeclaration? Read) FirstUnenclosed(IReadOnlyList<(int Row, int Member)> reads, IReadOnlyList<(StateRowDeclaration Row, StateVisibility? Policy, int Member)> audiences, RuleCompileContext context) {
+        foreach (var audience in audiences) {
             foreach (var (read, readMember) in reads) {
-                if ((writtenMember >= 0) && (readMember >= 0) && (writtenMember != readMember)) {
+                if ((audience.Member >= 0) && (readMember >= 0) && (audience.Member != readMember)) {
                     continue;
                 }
                 if (context.FindRowAt(rowOrdinal: read) is not { } source) {
                     continue;
                 }
-
-                if (!StateVisibility.Encloses(audience: target.Visibility, policy: source.Visibility)) {
-                    throw new RuleException(
-                        detail: $"it writes '{target.Name}' ({DescribeAudience(visibility: target.Visibility)}) from '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), so what it writes would show '{source.Name}' to readers it withholds from; give '{target.Name}' an audience '{source.Name}' encloses, or disclose through a rule's own write",
-                        refusal: code,
-                        ruleName: ruleName
-                    );
+                if (!StateVisibility.Encloses(audience: audience.Policy, policy: source.Visibility)) {
+                    return (audience, source);
                 }
             }
         }
+        return (null, null);
     }
-
-    // The rows an audience check pairs: each access with the family index its binding's own key selects (-1 for a named
-    // row or any member), and each fixed row as any.
+    // The rows an enclosure check pairs: each access with the family index of the only bindings that make it
+    // (CellAccess.Member, -1 for any binding), and each fixed row as any.
     private static IEnumerable<(int Row, int Member)> MemberScoped(IEnumerable<CellAccess> accesses, IEnumerable<int> rows) =>
-        accesses.Select(selector: static access => (access.RowOrdinal, (access.OwnMember ? access.Member : -1)))
+        accesses.Select(selector: static access => (access.RowOrdinal, access.Member))
             .Concat(second: rows.Select(selector: static row => (row, -1)))
             .Distinct();
-    private static string DescribeAudience(StateVisibility? visibility) {
+    internal static string DescribeAudience(StateVisibility? visibility) {
         if (
             (visibility is null) ||
             visibility.IsPublic
@@ -241,10 +263,31 @@ public static partial class RuleCompiler {
         );
         var reads = new List<int>();
         var writes = new List<int>();
+        var integers = new List<TransformIntegerRef>();
         CompiledCellRef? keyRef = null;
         LiveRow? fromRow = null;
         LiveRow? toRow = null;
         var sourceCost = RuleWork.Zero;
+        // A whole-number argument: a literal the transform keeps, or a value the rule computes, compiled to an address
+        // a firing reads into the argument's place (TransformIntegers). A computed value that folds to a whole number
+        // is the literal it folds to.
+        long Integer(StateInteger argument, int place, string label, out bool literal) {
+            literal = true;
+            if (argument.Computed is not { } program) {
+                return argument.Literal;
+            }
+            if (TryFoldContextFree(expression: program, kind: out var kind, raw: out var raw) && (kind == CellKind.Int)) {
+                return raw;
+            }
+
+            literal = false;
+            integers.Add(item: new TransformIntegerRef(
+                Place: place,
+                Reference: CompileKeyExpression(context: context, expression: program, ruleName: ruleName, where: label)
+            ));
+
+            return 0L;
+        }
 
         resolved = null;
         switch (transform) {
@@ -354,13 +397,15 @@ public static partial class RuleCompiler {
                         );
                         writes.Add(item: Ordinal(name: transferTo));
                     }
+                    // A count the rule computes is judged when the firing reads it, against what the source holds.
+                    var transferCount = Integer(argument: (transfer.Count ?? 1L), label: "transfer 'count'", literal: out var countLiteral, place: 0);
+
                     if (
                         !Enum.IsDefined(value: transfer.Selector) ||
                         ((transfer.Selector is ZoneSelector.Key or ZoneSelector.Slice) != (transfer.Key is not null)) ||
                         ((transfer.Selector == ZoneSelector.Random) != (transfer.Draw is not null)) ||
-                        (transfer.Count < 1) ||
-                        (transfer.Count > StateTransferCapacity.MaxTransferCount) ||
-                        ((transfer.Selector is ZoneSelector.Key or ZoneSelector.Slice) && (transfer.Count != 1))
+                        (countLiteral && ((transferCount < 1) || (transferCount > StateTransferCapacity.MaxTransferCount))) ||
+                        ((transfer.Selector is ZoneSelector.Key or ZoneSelector.Slice) && (!countLiteral || (transferCount != 1)))
                     ) {
                         throw Invalid(message: $"transfer requires selector arguments matching the selector and a count of 1..{StateTransferCapacity.MaxTransferCount} (exactly 1 by key or slice)");
                     }
@@ -431,7 +476,8 @@ public static partial class RuleCompiler {
                     }
 
                     resolved = new ArenaTransform.Transfer(
-                        Count: transfer.Count,
+                        Count: (countLiteral ? ((int)transferCount) : 1),
+                        CountComputed: !countLiteral,
                         DrawRowOrdinal: ((transfer.Draw is { } site)
                         ? Ordinal(name: site.Spelling)
                         : -1),
@@ -853,8 +899,8 @@ public static partial class RuleCompiler {
                     resolved = new ArenaTransform.BoardCombine(
                         Direction: combineDirection,
                         Element: combineElement,
-                        LeftRowOrdinal: (((leftSet is null) && (combine.Left is { } leftChannel))
-                        ? ((fromRow is not null) ? FirstCandidate(row: fromRow) : Ordinal(name: leftChannel.Spelling))
+                        LeftRowOrdinal: (((leftSet is null) && (fromRow is null) && (combine.Left is { } leftChannel))
+                        ? Ordinal(name: leftChannel.Spelling)
                         : -1),
                         LeftSet: leftSet,
                         Operation: combine.Operation,
@@ -862,7 +908,7 @@ public static partial class RuleCompiler {
                         ? Ordinal(name: rightChannel.Spelling)
                         : -1),
                         RightSet: rightSet,
-                        RowOrdinal: combineOrdinal,
+                        RowOrdinal: Fixed(live: toRow, ordinal: combineOrdinal),
                         Value: combineValue
                     );
 
@@ -876,6 +922,18 @@ public static partial class RuleCompiler {
                     reads: reads,
                     ruleName: ruleName,
                     sourceCost: ref sourceCost,
+                    toRow: out toRow,
+                    writes: writes
+                );
+                break;
+            case StateTransform.BoardHops hopField:
+                resolved = ResolveBoardHops(
+                    context: context,
+                    fromRow: out fromRow,
+                    hops: hopField,
+                    keyRef: out keyRef,
+                    reads: reads,
+                    ruleName: ruleName,
                     toRow: out toRow,
                     writes: writes
                 );
@@ -900,8 +958,8 @@ public static partial class RuleCompiler {
                         writes.Add(item: copyIntoOrdinal);
                     }
                     resolved = new ArenaTransform.CopyRow(
-                        FromRowOrdinal: copyFromOrdinal,
-                        RowOrdinal: copyIntoOrdinal
+                        FromRowOrdinal: Fixed(live: fromRow, ordinal: copyFromOrdinal),
+                        RowOrdinal: Fixed(live: toRow, ordinal: copyIntoOrdinal)
                     );
 
                     break;
@@ -965,28 +1023,39 @@ public static partial class RuleCompiler {
             case StateTransform.ClearEnclosed enclosed: {
                     var enclosedRowName = enclosed.Row.Spelling;
                     var enclosedFrom = enclosed.From.Spelling;
-                    var enclosedRow = Row(name: enclosedRowName);
+                    // A family member the binding selects per firing (each member a board over its own copy of one
+                    // grid, so the first candidate answers every member's shape), or the named board.
+                    var enclosedOrdinal = LiveEnd(live: out toRow, name: enclosedRowName, where: "clearEnclosed 'row'");
+                    var enclosedRow = RowAt(name: enclosedRowName, ordinal: enclosedOrdinal);
 
                     if (
                         (enclosedRow.EffectiveDomain is not StateDomain.CellsOf enclosedBoard) ||
                         (context.FindTopology(name: enclosedBoard.Topology) is not { } enclosedTopology) ||
-                        (enclosedRow.Kind != CellKind.Int) ||
-                        (enclosed.Lower > enclosed.Upper) ||
-                        ((enclosedBoard.Empty >= enclosed.Lower) && (enclosedBoard.Empty <= enclosed.Upper))
+                        (enclosedRow.Kind != CellKind.Int)
                     ) {
                         throw Invalid(message: "clearEnclosed requires an integer board and an enclosed range that excludes the board's empty value");
                     }
 
-                    var enclosedOrigin = -1;
-                    var boundaryLower = (enclosed.BoundaryLower ?? enclosedBoard.Empty);
-                    var boundaryUpper = (enclosed.BoundaryUpper ?? enclosedBoard.Empty);
+                    // A bound the rule computes is judged when the firing reads it; a literal pair is judged here.
+                    var lower = Integer(argument: enclosed.Lower, label: "clearEnclosed 'lower'", literal: out var lowerLiteral, place: 0);
+                    var upper = Integer(argument: enclosed.Upper, label: "clearEnclosed 'upper'", literal: out var upperLiteral, place: 1);
+                    var boundaryLower = Integer(argument: (enclosed.BoundaryLower ?? enclosedBoard.Empty), label: "clearEnclosed 'boundaryLower'", literal: out var boundaryLowerLiteral, place: 2);
+                    var boundaryUpper = Integer(argument: (enclosed.BoundaryUpper ?? enclosedBoard.Empty), label: "clearEnclosed 'boundaryUpper'", literal: out var boundaryUpperLiteral, place: 3);
 
-                    if (boundaryLower > boundaryUpper) {
+                    if (lowerLiteral && upperLiteral && ((lower > upper) || ((enclosedBoard.Empty >= lower) && (enclosedBoard.Empty <= upper)))) {
+                        throw Invalid(message: "clearEnclosed requires an integer board and an enclosed range that excludes the board's empty value");
+                    }
+
+                    var enclosedOrigin = -1;
+
+                    if (boundaryLowerLiteral && boundaryUpperLiteral && (boundaryLower > boundaryUpper)) {
                         throw Invalid(message: "clearEnclosed requires an ordered boundary range");
                     }
 
-                    reads.Add(item: Ordinal(name: enclosedRowName));
-                    writes.Add(item: Ordinal(name: enclosedRowName));
+                    if (toRow is null) {
+                        reads.Add(item: enclosedOrdinal);
+                        writes.Add(item: enclosedOrdinal);
+                    }
                     if (TryResolveDynamicKey(
                         cell: out var origin,
                         context: context,
@@ -1006,18 +1075,19 @@ public static partial class RuleCompiler {
                     resolved = new ArenaTransform.ClearEnclosed(
                         BoundaryLower: boundaryLower,
                         BoundaryUpper: boundaryUpper,
+                        BoundsComputed: (integers.Count > 0),
                         From: ((keyRef is null)
                         ? InternKey(
                             context: context,
                             name: enclosedFrom
                         )
                         : default),
-                        Lower: enclosed.Lower,
+                        Lower: lower,
                         Origin: ((keyRef is null)
                         ? enclosedOrigin
                         : -1),
-                        RowOrdinal: Ordinal(name: enclosedRowName),
-                        Upper: enclosed.Upper
+                        RowOrdinal: Fixed(live: toRow, ordinal: enclosedOrdinal),
+                        Upper: upper
                     );
 
                     break;
@@ -1026,6 +1096,12 @@ public static partial class RuleCompiler {
                 throw Invalid(message: "unknown or null state transform");
         }
 
+        // The rows the kernel reads, as the audience check walks them (a transfer's ends, a shuffle's pile and stream, a
+        // sort's zone, an arrangement's row and domain), join the effect's own reads, so every analysis that asks the
+        // effect what it reads (dependencies, an audience) reads the one set the firing's disclosure walk reads.
+        var kernelWrites = new List<int>();
+
+        ArenaTransforms.CollectAccesses(transform: resolved!, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: kernelWrites);
         return new TransformStateEffect(
             arena: resolved!,
             cost: (TransformCost(
@@ -1036,8 +1112,9 @@ public static partial class RuleCompiler {
             ) + sourceCost),
             describe: DescribeTransform(transform: transform),
             fromRow: fromRow,
+            integers: [.. integers],
             keyRef: keyRef,
-            reads: [.. reads],
+            reads: [.. reads.Distinct()],
             toRow: toRow,
             transform: transform,
             writes: [.. writes]
@@ -1176,21 +1253,8 @@ public static partial class RuleCompiler {
             context: context,
             row: context.FindRowAt(rowOrdinal: rowOrdinal)
         ));
-        // A live end can select any row its table or family names; a literal end is its own row.
-        int[] Ends(LiveRow? live, int own) {
-            if (live is null) {
-                return [own];
-            }
-
-            var rows = new List<CellAccess>();
-
-            live.CollectRows(
-                into: rows,
-                isSet: false
-            );
-
-            return [.. rows.Select(selector: static access => access.RowOrdinal).Distinct()];
-        }
+        static int[] Ends(LiveRow? live, int own) => EndRows(live: live, own: own);
+        static long Dearest(int[] rows, Func<int, long> price) => ((rows.Length == 0) ? 0L : rows.Max(selector: price));
 
         var board = TransformWork.BoardWrite;
         var door = TransformWork.Door;
@@ -1217,25 +1281,28 @@ public static partial class RuleCompiler {
                     cells: Math.Min(val1: Cells(rowOrdinal: write.RowOrdinal), val2: 64L),
                     words: 1L
                 ))),
-            ArenaTransform.BoardCombine combine => BoardCombineWork(
+            // A live end prices its dearest candidate: members of one family each stand over their own copy of one grid.
+            ArenaTransform.BoardCombine combine => Dearest(rows: Ends(live: toRow, own: combine.RowOrdinal), price: row => BoardCombineWork(
                 combine: combine,
                 context: context,
-                lefts: Ends(live: fromRow, own: combine.LeftRowOrdinal)
-            ),
-            ArenaTransform.BoardDistance distance => BoardDistanceWork(
+                lefts: Ends(live: fromRow, own: combine.LeftRowOrdinal),
+                rowOrdinal: row
+            )),
+            ArenaTransform.BoardDistance distance => Dearest(rows: Ends(live: toRow, own: distance.RowOrdinal), price: row => BoardDistanceWork(
                 context: context,
                 distance: distance,
-                goals: Ends(live: fromRow, own: distance.GoalsRowOrdinal)
-            ),
-            ArenaTransform.ClearEnclosed enclosed => ClearEnclosedWork(
+                goals: Ends(live: fromRow, own: distance.GoalsRowOrdinal),
+                rowOrdinal: row
+            )),
+            ArenaTransform.BoardHops hopField => Dearest(rows: Ends(live: toRow, own: hopField.RowOrdinal), price: row => BoardHopsWork(context: context, rowOrdinal: row)),
+            ArenaTransform.ClearEnclosed enclosed => Dearest(rows: Ends(live: toRow, own: enclosed.RowOrdinal), price: row => ClearEnclosedWork(
                 context: context,
-                enclosed: enclosed
-            ),
+                enclosed: enclosed,
+                rowOrdinal: row
+            )),
             // A read of every cell the source can hold, and a live store of each into the destination.
-            ArenaTransform.CopyRow copy => (context.RowCapacity(rowOrdinal: copy.FromRowOrdinal) * (door + TransformWork.LiveWrite(
-                context: context,
-                rowOrdinal: copy.RowOrdinal
-            ))),
+            ArenaTransform.CopyRow copy => (Dearest(rows: Ends(live: fromRow, own: copy.FromRowOrdinal), price: context.RowCapacity) *
+                Dearest(rows: Ends(live: toRow, own: copy.RowOrdinal), price: row => (door + TransformWork.LiveWrite(context: context, rowOrdinal: row)))),
             // The rank read, five leases, the domain lookup of every token, the relative order and the unranking (each
             // quadratic in at most twenty tokens), and the reorder.
             ArenaTransform.Arrange arrange => ArrangeWork(
@@ -1331,13 +1398,15 @@ public static partial class RuleCompiler {
     }
     // The flood reads its group and liberty cells from the board's planes (or every cell, for a board that keeps none)
     // and visits each cell at most once over two cell bitsets, then hands the cleared cells to one set write.
-    private static long ClearEnclosedWork(RuleCompileContext context, ArenaTransform.ClearEnclosed enclosed) {
-        var topology = BoardTopology(context: context, rowOrdinal: enclosed.RowOrdinal);
+    private static long ClearEnclosedWork(RuleCompileContext context, ArenaTransform.ClearEnclosed enclosed, int rowOrdinal) {
+        var topology = BoardTopology(context: context, rowOrdinal: rowOrdinal);
         var cells = (topology?.CellCount ?? 0);
         var directions = ((long)(topology?.DirectionCount ?? 0));
         var words = ((long)BitWords.WordsFor(members: cells));
-        var reads = (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.Upper)
-            + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.BoundaryUpper));
+        var reads = (enclosed.BoundsComputed
+            ? (2L * TransformWork.MostBoardRangeRead(cells: cells, context: context, rowOrdinal: rowOrdinal))
+            : (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: rowOrdinal, upper: enclosed.Upper)
+                + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: rowOrdinal, upper: enclosed.BoundaryUpper)));
 
         return ((((directions + (5L * words)) + reads) + (cells * (5L + (3L * directions)))) + TransformWork.BoardCellsWrite(cells: cells, words: words));
     }
@@ -1347,8 +1416,8 @@ public static partial class RuleCompiler {
     // window, then the stores of every cell once; a source that keeps no planes is read and written a cell at a time.
     // A stored value lies inside its row's declared window, since every write is admitted against it, so no cell
     // falls outside a planed source's planes.
-    private static long BoardCombineWork(RuleCompileContext context, ArenaTransform.BoardCombine combine, int[] lefts) {
-        if (BoardTopology(context: context, rowOrdinal: combine.RowOrdinal) is not { } topology) {
+    private static long BoardCombineWork(RuleCompileContext context, ArenaTransform.BoardCombine combine, int rowOrdinal, int[] lefts) {
+        if (BoardTopology(context: context, rowOrdinal: rowOrdinal) is not { } topology) {
             return 0L;
         }
 
@@ -1427,11 +1496,15 @@ public static partial class RuleCompiler {
 
         foreach (var from in froms) {
             var fromMembers = context.RowCapacity(rowOrdinal: from);
+            // A count the rule computes moves at most what the source can hold.
+            var counted = (transfer.CountComputed
+                ? fromMembers
+                : transfer.Count);
             var tokens = Math.Min(
                 val1: fromMembers,
                 val2: (slice
                     ? fromMembers
-                    : transfer.Count)
+                    : counted)
             );
             var reorder = ((2L * fromMembers) + TransformWork.Reorder(
                 context: context,
@@ -1440,7 +1513,7 @@ public static partial class RuleCompiler {
             ));
             var within = (slice
                 ? reorder
-                : (transfer.Count * reorder));
+                : (counted * reorder));
 
             foreach (var to in tos) {
                 var toMembers = context.RowCapacity(rowOrdinal: to);

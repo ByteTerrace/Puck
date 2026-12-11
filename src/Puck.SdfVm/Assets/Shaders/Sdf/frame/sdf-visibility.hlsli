@@ -16,8 +16,7 @@
 // 5: the geometric normal as a 16-bit signed octahedral pair (a zero normal is its own sentinel).
 // 6: curvature and ambient occlusion as halves.
 // 7: K, four eight-bit stable-slot visibilities, 1 where no shadow was rendered. The surface pass writes it for every
-//    pixel; views filters it like the occlusion and lights by it only while shadows are on.
-// The identity and the material are exact; the packed fields round only presentation values.
+//    pixel; views filters it like the occlusion and lights by it only while shadows are on.// The identity and the material are exact; the packed fields round only presentation values.
 //
 // Past every record lies the tint plane, one word a pixel in the records' order (sdfVisibilityTintWord): the key light's
 // transmitted colour beside K's primary visibility (sdfPackShadowTint), white where no coloured glass stands between the
@@ -260,8 +259,8 @@ SdfSurfaceSample sdfLoadSurfaceSample(uint record) {
 }
 
 #if defined(SDF_VISIBILITY_WRITABLE)
-// The whole record of one pixel: a miss carries identity 0, the far distance, no normal, an occlusion of one and full
-// shadow visibility. Writing it counts the pixel as a texel the pass wrote (sdfWorkTexels).
+// What a pixel's record holds besides its lighting (sdfStoreVisibilityLighting): a miss carries identity 0, the far
+// distance and no normal. Writing it counts the pixel as a texel the pass wrote (sdfWorkTexels).
 struct SdfVisibilityRecordValue {
     SdfVisibility visibility;
     uint triangleIndex;
@@ -270,11 +269,6 @@ struct SdfVisibilityRecordValue {
     uint objectKey;
     bool cut;
     float3 normal;
-    float curvature;
-    float ambient;
-    float4 shadows;
-    // The key light's transmitted colour, the tint plane's word.
-    float3 shadowTint;
     // The hit's barycentric weights (sdfMeshSurfaceNormal), the barycentric plane's word; w zero for none.
     float4 barycentric;
     // The hit's displacement since the preceding consumed frame and whether it has one (sdfMeshTriangleMotion), the motion
@@ -282,6 +276,8 @@ struct SdfVisibilityRecordValue {
     float3 motion;
     bool carried;
 };
+// Stores every word of a record but its lighting: its shading, K and tint words, which sdfStoreVisibilityLighting stores
+// once the occlusion and the shadows are known, so the surface pass holds none of the rest through their work.
 void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[record + SdfVisibilityTWord] = asuint(value.visibility.t);
     sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord] = value.visibility.identity;
@@ -290,10 +286,6 @@ void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[record + SdfVisibilityFrameSlotWord] = (((asuint(value.frameSlot + 1) & SdfVisibilityFrameSlotMask) | (value.cut ? SdfVisibilityCut : 0u))
         | ((value.objectKey >> (32u - SDF_VISIBILITY_MATERIAL_BITS)) << (SDF_VISIBILITY_FRAME_SLOT_BITS + 1u)));
     sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] = sdfVisibilityPackNormal(value.normal);
-    sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] =
-        ((f32tof16(clamp(value.curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu) | ((f32tof16(value.ambient) & 0xFFFFu) << 16u));
-    sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfPackShadowVisibility(value.shadows);
-    sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = sdfPackShadowTint(value.shadowTint);
     sdfVisibilityRecordBuffer[sdfVisibilityBarycentricWord(record)] = sdfVisibilityPackBarycentric(value.barycentric);
 
     uint motionWord = sdfVisibilityMotionWord(record);
@@ -302,6 +294,15 @@ void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[motionWord] = motion.x;
     sdfVisibilityRecordBuffer[motionWord + 1u] = motion.y;
     sdfWorkTexels = 1u;
+}
+// Stores a record's lighting: its curvature beside its occlusion, its four shadow slots (sdfPackShadowVisibility, a
+// negative one not queried) and the key light's transmitted colour. A miss carries no curvature, an occlusion of one, full
+// visibility and white.
+void sdfStoreVisibilityLighting(uint record, float curvature, float ambient, float4 shadows, float3 shadowTint) {
+    sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] =
+        ((f32tof16(clamp(curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu) | ((f32tof16(ambient) & 0xFFFFu) << 16u));
+    sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfPackShadowVisibility(shadows);
+    sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = sdfPackShadowTint(shadowTint);
 }
 #endif
 #endif

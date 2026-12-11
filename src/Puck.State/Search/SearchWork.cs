@@ -14,7 +14,10 @@ namespace Puck.State;
 /// <param name="Restart">Discarding a job's progress and reading its tokens again.</param>
 /// <param name="Scopes">The most scopes the job holds open, each replayed as a candidate when a step resumes.</param>
 /// <param name="Prepare">The maximum work to build occupancy and move reach when resolving a candidate.</param>
-public readonly record struct SearchWork(long Allowance, long Judge, long Inspect, long Candidate, long Outcome, long TreeStep, long Restart, int Scopes, long Prepare = 0L) {
+/// <param name="Upkeep">The work units the job costs every tick whether or not it steps: its audience checks and its
+/// input-stamp fold. A job set is admitted only while every job's upkeep together stays inside
+/// <see cref="SearchCapacity.MaxUpkeepUnitsPerTick"/>; zero for a job whose host prices no upkeep.</param>
+public readonly record struct SearchWork(long Allowance, long Judge, long Inspect, long Candidate, long Outcome, long TreeStep, long Restart, int Scopes, long Prepare = 0L, long Upkeep = 0L) {
     /// <summary>The cost of a cursor move that inspects no candidate.</summary>
     public const long Cursor = 1L;
 
@@ -66,10 +69,12 @@ public readonly record struct SearchWork(long Allowance, long Judge, long Inspec
     /// <param name="depth">The plies the job searches ahead.</param>
     /// <param name="chanceCells">The cells a chance outcome writes, or zero for a job with no chance node.</param>
     /// <param name="method">How the job compares plies.</param>
-    /// <param name="keyed">Whether the job keeps a transposition table, whose probe and store fold a position key.</param>
+    /// <param name="keyed">Whether the job keeps a transposition table (<see cref="SearchCapacity.TranspositionEntriesOf"/>),
+    /// whose probe and store fold a position key.</param>
+    /// <param name="upkeep">The work units the job costs every tick whether or not it steps.</param>
     /// <returns>The prices.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="shapes"/> is <see langword="null"/>.</exception>
-    public static SearchWork Price(long allowance, long judge, long score, long position, SearchShapePlan[] shapes, int cellCount, int tokens, int seats, int depth, int chanceCells, SearchMethod method, bool keyed) {
+    public static SearchWork Price(long allowance, long judge, long score, long position, SearchShapePlan[] shapes, int cellCount, int tokens, int seats, int depth, int chanceCells, SearchMethod method, bool keyed, long upkeep) {
         ArgumentNullException.ThrowIfNull(argument: shapes);
 
         var candidates = 0L;
@@ -171,7 +176,8 @@ public readonly record struct SearchWork(long Allowance, long Judge, long Inspec
             Scopes: ((method == SearchMethod.MonteCarlo)
                 ? ((2 * depth) + 2)
                 : (depth + 1)),
-            TreeStep: tree
+            TreeStep: tree,
+            Upkeep: upkeep
         );
     }
     /// <summary>Returns what reopening a suspended job's scopes costs.</summary>

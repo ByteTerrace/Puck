@@ -68,39 +68,19 @@ relit.
 
 ## Gaps known to cost a sweep
 
-- Hardware-ray probe hits read material 0 from released mesh words, which
-  tints interiors orange (open items, Lighting and GI). The fix is in
-  progress.
 - Glossy floors reflect the room through the screen-space `views-reflections`
   pass, with the probes behind it. It is over its frame-budget share
-  ([the frame budget](../frame-budget.md), step 5) and is being optimized
+  ([the frame budget](../frame-budget.md), steps 7 and 2) and is being optimized
   rather than trimmed: the owner's ruling is that it must perform well, with
   no corners cut.
 - The gallery root has no valley around it, so its windows show white. View-out
   judgements happen in the debug world.
+- **A static view is never still.** With the camera, lighting and exposure
+  held, the first live session saw a large share of pixels change every frame,
+  which makes small edits harder to judge by comparing frames
+  ([temporal shimmer](../open-items.md#temporal-shimmer-and-cadence-flicker)).
 
-## Gaps found in the first live session
-
-Measured on the gallery root, warm, with `world.watch on` (`world.iteration` per reload):
-
-- **A palette colour edit is not consistently a presentation-only install.** The first edit to the plinth's screen
-  colour took 5.9 s to its first frame and 6.8 s to meshes, as if the creations rebaked. Later edits of the same
-  value reached their first frame in 0.54 to 0.55 s. Find what the first reload rebuilt.
-- **An emissive edit relights the whole volume.** `lit` trailed by about 40 s after the screen's emissive changed,
-  so lighting can't be judged until the volume settles.
-- **An exposure pin and a named camera across a reload, unconfirmed live.** In the first session the exposure pin was
-  gone after a reload (the hall washed out) and an active `view.override camera <name>` kept its old rig until
-  re-selected. The `world.exposure pin` lever and the composition overrides live outside the document and a reload
-  does not touch them; a named camera's rig compiles again when its `cameras` row moves
-  (`WorldCameraRigCompiler.Cache.Resolve`). A headless reload keeps the free camera, a held clock and a seat's pose.
-  Still owed: a windowed check of both. If the pin was the gallery's inspection lever (`gallery.inspect`, whose
-  `galleryFill.hold` cell drives `render.exposure.hold`), a reload that changes any cell of `galleryFill` re-seeds the
-  whole row (`WorldDocument.NameReloadEdit` works by row), so carrying the live value of each cell whose seed did not
-  change is the fix.
-- **A static view is never still.** With the camera, lighting and exposure held, about 9% of pixels change every
-  frame (peaks of 184 levels), which makes small edits harder to judge by comparing frames.
-- **A C# edit costs a full restart:** a build of `Puck.World`, a boot, and the bakes settling (about 17 s from boot
-  on a warm store). There's no hot path for engine code yet.
-- **Duplicated look values defeat edits.** The display screen's colour was written twice (the plinth kit and the
-  screen overlay in `shapes.puck`), so editing the kit changed nothing on screen. The overlay now reads the kit's
-  material.
+The edit-loop gaps the first live session found (the first palette edit
+rebuilding more than later ones, an emissive edit relighting the whole volume,
+and the exposure pin and a named camera across a reload) are
+[iteration's live look gaps](../iteration.md#2-live-look--gallery-reload-gaps).

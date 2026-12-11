@@ -12,13 +12,17 @@
 //   frames         the wearer's creation timeline frames (a blink), listed in the document's `frames`
 //   palette        the surfaces of the wearer's palette roles: skin, hair, eyeWhite, lip, iris, pupil and catchlight
 //   styleState     the state row (`"state.<row>"`) the palette's live look switch reads (`suitStyles`)
-//   screenKinds    the kinds the worn screen's glass lists (worn-screen.puck's `wornScreenGlass`)
+//   screenKinds    the kinds the worn screen's glass lists (worn-screen.puck's `wornScreenGlass`), or null for a suit
+//                  that wears no worn screens (a world with no menu): its forearms then carry none, and its rig reads
+//                  none of the menu's rows
 //   moves          how the avatar's moves play: `mantleSeconds`, `turnSeconds` and `footLift`, how far above a boot
 //                  its ground probe starts
 //
 // The drivers read the power suit's stride (`powerSuitCurves`) and the standard rig's travel, gait, mantle and turn-around
 // curves (../../rig.puck's `travelCurves`, `gaitCurves`, `mantleCurves` and `turnAroundCurves`), which the wearer's avatar
-// document lists in its `curves` once, however many power suits it builds.
+// document lists in its `curves` once, however many power suits it builds. They also read rows of body state the
+// wearer's world declares and its rules write: `airPose` (the flight pose), `airWings` (the back item deployed) and
+// `dashPose` (the dash's lean and burn), each keyed by body and 0 at rest.
 //
 // Pure library: emits no document.
 import "../../styles"
@@ -108,8 +112,8 @@ let matPlainSecondary = 17 // secondary sculpted shells (thighs, kneecaps, brow,
 let matGreave = 18 // primary lathed bell greaves
 let matGunmetal = 19 // #3E424C dark brushed gunmetal housings & inner sleeves
 let matSteel = 20 // #9AA0AE bright brushed metallic rocket bells & oblong heel rims
-let matThrusterGlow = 21 // #D8FDFF back-pod thruster core (lane 2)
-let matThrusterCyan = 22 // #1F9BAE back-pod thruster lens (lane 2)
+let matThrusterCore = 21 // the colourway's lightCore: the back item's thruster core (lane 2)
+let matThrusterLens = 22 // the colourway's light: the back item's thruster lens (lane 2)
 let matGauntletLeft = 23 // left secondary gauntlet
 let matGauntletRight = 24 // right secondary gauntlet
 let matBootCyan = 25 // #28D0EC cyan wingtip slits & heel thruster idle glow
@@ -148,6 +152,8 @@ let suitScreenShape = {
   cover { half [0.001, 0.017, 0.019], rounding: 0.001, out: 0.001, open: -1.9 }
 }
 let suitScreenSlots = { left: 29, right: 30 }
+// The glass slots of a suit that wears no worn screens, which no shape of it wears.
+let suitUnwornSlot = { color: "#24252F", roughness: 0.72, specular: 0.015 }
 
 // ---- Cel / Plain live style switch ----
 let suitCelStyle = celStyle with {
@@ -180,8 +186,35 @@ function suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 
   paints: paints
 }
 
-// A suit's running lights: lit at all times, in the accent slot of a suit whose parts ask for it (`lights`).
-let suitLightSlot = { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissive: 1050, coat: 0 }
+// The suit's fittings, alike in every colourway: the charcoal of the undersuit and joints, the brushed gunmetal of the
+// housings and the bright steel of the rocket bells and heel rims. A creation showing an item off its wearer dresses
+// the item's slots in these.
+let suitCharcoalSurface = { color: "#24252F", roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
+let suitGunmetalSurface = { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, emissive: 0, coat: 0.18 }
+let suitSteelSurface = { color: "#7B8292", roughness: 0.24, specular: 0.48, metal: 0.9, emissive: 0, coat: 0.24 }
+
+// A back item's thruster core in a colourway's `lightCore`, lit by render lane 2.
+function suitThrusterCoreSlot(colourway) = {
+  color: colourway.lightCore
+  roughness: 0.2
+  specular: 0.04
+  emissive: 4500
+  emissiveLane: 2
+  coat: 0
+}
+// A back item's thruster lens, round its core, in a colourway's `light`, lit by render lane 2.
+function suitThrusterLensSlot(colourway) = {
+  color: colourway.light
+  roughness: 0.25
+  specular: 0.04
+  emissive: 3600
+  emissiveLane: 2
+  coat: 0
+}
+
+// A suit's running lights in a colourway's `light`: lit at all times, in the accent slot of a suit whose parts ask for
+// it (`lights`).
+function suitLightSlot(colourway) = { color: colourway.light, roughness: 0.25, specular: 0.04, emissive: 1050, coat: 0 }
 
 // What an equipment item adds to the palette's slots: the paints on each plate slot, by the slot's role, and whether the
 // item wants the accent slot as running lights. An item writes `suitNoPaints with { ... }` for the roles it paints; every
@@ -243,7 +276,7 @@ function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer
   // 1: matPrimary
   suitPrimarySlot(styles, colourway, p.primary)
   // 2: matCharcoal
-  { color: "#24252F", styleSelect: styles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
+  suitCharcoalSurface with { styleSelect: styles }
   // 3: matSkin
   wearer.palette.skin
   // 4: matHair
@@ -294,13 +327,13 @@ function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer
   // 18: matGreave
   suitPrimarySlot(styles, colourway, p.greave)
   // 19: matGunmetal
-  { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, emissive: 0, coat: 0.18, paints: p.gunmetal }
+  suitGunmetalSurface with { paints: p.gunmetal }
   // 20: matSteel (crisp metallic pewter-titanium rocket bells & heel rims)
-  { color: "#7B8292", roughness: 0.24, specular: 0.48, metal: 0.9, emissive: 0, coat: 0.24 }
-  // 21: matThrusterGlow
-  { color: "#D8FDFF", roughness: 0.2, specular: 0.04, emissive: 4500, emissiveLane: 2, coat: 0 }
-  // 22: matThrusterCyan
-  { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissive: 3600, emissiveLane: 2, coat: 0 }
+  suitSteelSurface
+  // 21: matThrusterCore
+  suitThrusterCoreSlot(colourway)
+  // 22: matThrusterLens
+  suitThrusterLensSlot(colourway)
   // 23: matGauntletLeft
   suitSecondarySlot(styles, colourway, p.gauntletLeft)
   // 24: matGauntletRight
@@ -310,13 +343,19 @@ function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer
   // 26: matBootGlow
   { color: "#0E121A", roughness: 0.28, specular: 0, emissive: 30000, emissiveLane: 3, coat: 0 }
   // 27: matAccent
-  p.lights ? suitLightSlot : suitPlateSlot(styles, colourway.accent, roughness: 0.34, coat: 0.24, paints: p.accent)
+  p.lights ? suitLightSlot(colourway) : suitPlateSlot(
+    styles,
+    colourway.accent,
+    roughness: 0.34,
+    coat: 0.24,
+    paints: p.accent
+  )
   // 28: matTorsoSuit
   { color: "#1C1D24", styleSelect: styles, roughness: 0.62, specular: 0.05 }
   // 29: matWornScreenLeft
-  wornScreenGlass("left", wearer.screenKinds, suitScreenShape)
+  (wearer.screenKinds == null) ? suitUnwornSlot : wornScreenGlass("left", wearer.screenKinds, suitScreenShape)
   // 30: matWornScreenRight
-  wornScreenGlass("right", wearer.screenKinds, suitScreenShape)
+  (wearer.screenKinds == null) ? suitUnwornSlot : wornScreenGlass("right", wearer.screenKinds, suitScreenShape)
   // 31: matHoodLining
   { color: "#19171E", roughness: 0.86, specular: 0.025 }
 ]
@@ -378,7 +417,7 @@ let suitHelmetSwings = concat(
   ]
 )
 
-function suitUpperArmSwings(side, isRight) = concat(
+function suitUpperArmSwings(side, isRight, screens) = concat(
   [
     swing("swim", [-1, 0, 0], 0.55, mirrorX(isRight, [-0.228, 1.455, 0])) with {
       wave: "sine"
@@ -419,10 +458,10 @@ function suitUpperArmSwings(side, isRight) = concat(
       wave: "curve:turn-arms"
     }
   ],
-  wornScreenSwings("upper", suitWristMount, side, isRight)
+  screens ? wornScreenSwings("upper", suitWristMount, side, isRight) : []
 )
 
-function suitForearmSwings(side, isRight) = concat(
+function suitForearmSwings(side, isRight, screens) = concat(
   [
     swing(
       "run",
@@ -486,7 +525,7 @@ function suitForearmSwings(side, isRight) = concat(
       wave: "curve:mantle-elbow"
     }
   ],
-  wornScreenSwings("fore", suitWristMount, side, isRight)
+  screens ? wornScreenSwings("fore", suitWristMount, side, isRight) : []
 )
 
 // The thigh sweeps along the wearer's travel: forward, back, or out and in for a sidestep. A sidestep also opens the stance by
@@ -558,8 +597,8 @@ function suitPodSwings(isRight) = [
 
 // ---- Shared drivers & IK effectors ----
 // The suit's drivers; `moves` is the wearer's (`mantleSeconds` and `turnSeconds`, the spans the mantle and turn move
-// layers play over).
-function suitDrivers(moves) = concat(
+// layers play over), and `screens` whether the suit wears worn screens, whose raise its arms ride.
+function suitDrivers(moves, screens) = concat(
   [
     { name: "swim", signal: "time", cadence: 3.2, blendInSeconds: 0.3, blendOutSeconds: 0.2, when ["InMedium"] }
     {
@@ -573,7 +612,7 @@ function suitDrivers(moves) = concat(
     { name: "climb", signal: "travel", cadence: 4.2, when ["HoldingUnwalkable", "moving"] }
     { name: "dash", signal: "state.dashPose.$body", cadence: 1, blendInSeconds: 0, blendOutSeconds: 0, when ["always"] }
   ],
-  wornScreenDrivers,
+  screens ? wornScreenDrivers : [],
   [
     { name: "pace", cadence: 1, signal: "speed", dynamics: "gait-pace", when ["always"] }
     // The travel's angle from the wearer's facing, positive to its left, which shortens the stride for a sidestep and weights
@@ -757,15 +796,9 @@ template suitEffectors(footLift) {
   ]
 }
 
-let suitExhaustRamp = [
-  { density: 0, color: "#134D8B" }
-  { density: 0.3, color: "#238EDB" }
-  { density: 0.65, color: "#57DCEE" }
-  { density: 1, color: "#DCFCFF" }
-]
-
 // A heel thruster's exhaust, fired by the boot's heel lens (`heelLight-<side>`, lit by lane 3) straight back along the
-// lens's axis. A suit's legs part sets the plume's size to its nozzle's.
+// lens's axis. A suit's legs part sets the plume's size to its nozzle's. Its ramp is the colourway's exhaust, which the
+// assembler sets.
 function suitHeelExhaust(side, seed) = {
   kind: "flow"
   parent: $"heelLight-{side}"
@@ -786,5 +819,4 @@ function suitHeelExhaust(side, seed) = {
   pulseAmplitude: 0.06
   pulseFrequency: 18
   intensityLane: 3
-  ramp: suitExhaustRamp
 }

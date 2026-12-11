@@ -54,6 +54,49 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     };
 
     private string? m_identityNamespace;
+    // The catalog ordinals of the rows the world's rules write, once the price sheet has told the context which rules
+    // run (LearnRuleWrites); null until then, when every row may change.
+    private HashSet<int>? m_ruleWritten;
+    // The rows a search job writes its answer into.
+    private HashSet<string>? m_searchWritten;
+
+    /// <summary>Learns which rows the world's rules write, so a rule-owned row that no rule writes, no search answers
+    /// into and no other world's row feeds is one play cannot change (<see cref="RowChangesInPlay"/>).</summary>
+    /// <param name="rules">Every rule and interaction the world runs.</param>
+    public void LearnRuleWrites(IEnumerable<Puck.State.Rules.CompiledRule> rules) {
+        ArgumentNullException.ThrowIfNull(argument: rules);
+
+        var written = new HashSet<int>();
+        var writes = new List<Puck.State.CellAccess>();
+
+        foreach (var rule in rules) {
+            writes.Clear();
+            rule.CollectWrites(into: writes);
+            foreach (var write in writes) {
+                _ = written.Add(item: write.RowOrdinal);
+            }
+        }
+        m_ruleWritten = written;
+    }
+    /// <inheritdoc/>
+    /// <remarks>A rule-owned row refuses every write from outside the rules (a player's, the console's, a door's
+    /// mutation), so once the rules are known, such a row no rule writes, no search answers into and no follow feeds
+    /// cannot change in play.</remarks>
+    public override bool RowChangesInPlay(int rowOrdinal) {
+        if ((m_ruleWritten is not { } written) || written.Contains(item: rowOrdinal)) {
+            return true;
+        }
+        if (
+            (FindRowAt(rowOrdinal: rowOrdinal) is not { } declaration) ||
+            (WorldDefinitionRows.FindStateRow(rows: Definition.State, name: declaration.Name.Value) is not { RuleOwned: true, Follows: null, HostOwned: false } row)
+        ) {
+            return true;
+        }
+
+        m_searchWritten ??= [.. (Definition.SearchRaw?.Jobs ?? []).Select(selector: static job => job.Best).OfType<string>()];
+
+        return m_searchWritten.Contains(item: row.Name.Value);
+    }
 
     /// <inheritdoc/>
     public override bool AdmitsPublication(string name) =>

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Puck.Maths;
 
 namespace Puck.HumbleGamingDeck;
@@ -23,6 +24,12 @@ public sealed class HgdAudioOutput {
     private int m_sampleRate;
     private double m_sum;
     private int m_count;
+    // Invariant: m_mix is the mix of the APU's levels whenever HgdApu.LevelsChanged is false; this stage is the only one
+    // that clears the flag, and it recomputes m_mix when it does.
+    private float m_mix;
+    // The cycles at m_mix not yet folded into m_sum, after the m_count cycles that are.
+    private int m_run;
+    private long m_untilDue;
     private double m_highPassCoefficient;
     private double m_previousInput;
     private double m_previousOutput;
@@ -40,6 +47,7 @@ public sealed class HgdAudioOutput {
         m_phase.Reset();
         m_sum = 0;
         m_count = 0;
+        m_run = 0;
         m_previousInput = 0;
         m_previousOutput = 0;
         if (sampleRate == 0) {
@@ -48,32 +56,66 @@ public sealed class HgdAudioOutput {
             return;
         }
 
+        m_untilDue = (m_phase.QuietSteps(period: CpuCyclesPerElevenSeconds, weight: (11L * sampleRate)) + 1);
         m_ring.Configure(capacityFrames: (sampleRate / 2));
         m_highPassCoefficient = Math.Exp(d: (((-2.0 * Math.PI) * HighPassHertz) / sampleRate));
     }
     /// <summary>Mixes one CPU cycle's channel levels and emits any output sample that falls due.</summary>
     /// <param name="apu">The APU whose levels to mix.</param>
+    /// <remarks>The mix is recomputed only when <see cref="HgdApu.LevelsChanged"/> reports a level may have moved, and a
+    /// run of cycles at one mix is added as one product: every mix is a single-precision multiple of 2^-31 below 1, and a
+    /// sample spans at most one emulated second of CPU cycles (under 2^21), so every partial sum is exact in double
+    /// precision and neither the grouping nor the order of the additions can change it. The rate phase advances by the quiet steps it skipped when a sample falls due.</remarks>
+    [MethodImpl(methodImplOptions: MethodImplOptions.AggressiveInlining)]
     public void Sample(HgdApu apu) {
         if (m_sampleRate == 0) {
             return;
         }
+        if (apu.LevelsChanged) {
+            Remix(apu: apu);
+        }
+        ++m_run;
+        if (--m_untilDue == 0) {
+            Emit();
+        }
+    }
+    /// <summary>Drains queued interleaved stereo samples.</summary>
+    /// <param name="destination">The buffer to fill; its length should be a multiple of two.</param>
+    /// <returns>The number of samples written, left and right counted separately.</returns>
+    public int Read(Span<short> destination) =>
+        m_ring.Read(destination: destination);
+    /// <summary>Discards queued samples without changing the configured rate.</summary>
+    public void Clear() =>
+        m_ring.Clear();
 
-        m_sum += (PulseTable[(apu.PulseOneLevel + apu.PulseTwoLevel)] +
+    // Folds the run at the old mix into the sum and mixes the APU's current levels.
+    private void Remix(HgdApu apu) {
+        apu.LevelsChanged = false;
+        m_sum += (((double)m_mix) * m_run);
+        m_count += m_run;
+        m_run = 0;
+        m_mix = (PulseTable[(apu.PulseOneLevel + apu.PulseTwoLevel)] +
             TndTable[(((3 * apu.TriangleLevel) + (2 * apu.NoiseLevel)) + apu.DmcLevel)]);
-        ++m_count;
+    }
+    // Emits the samples due on this cycle from the average of the cycles since the last, advancing the rate phase by the
+    // quiet steps it skipped.
+    private void Emit() {
+        var count = (m_count + m_run);
+        var weight = (11L * m_sampleRate);
+
+        m_phase.Skip(weight: (weight * (count - 1)));
 
         var due = m_phase.Advance(
             period: CpuCyclesPerElevenSeconds,
-            weight: (11L * m_sampleRate)
+            weight: weight
         );
 
-        if (due == 0) {
-            return;
-        }
+        m_untilDue = (m_phase.QuietSteps(period: CpuCyclesPerElevenSeconds, weight: weight) + 1);
 
-        var input = (m_sum / m_count);
+        var input = ((m_sum + (((double)m_mix) * m_run)) / count);
 
         m_sum = 0;
+        m_run = 0;
         m_count = 0;
         for (; (due > 0); --due) {
             var output = (m_highPassCoefficient * ((m_previousOutput + input) - m_previousInput));
@@ -91,15 +133,6 @@ public sealed class HgdAudioOutput {
             );
         }
     }
-    /// <summary>Drains queued interleaved stereo samples.</summary>
-    /// <param name="destination">The buffer to fill; its length should be a multiple of two.</param>
-    /// <returns>The number of samples written, left and right counted separately.</returns>
-    public int Read(Span<short> destination) =>
-        m_ring.Read(destination: destination);
-    /// <summary>Discards queued samples without changing the configured rate.</summary>
-    public void Clear() =>
-        m_ring.Clear();
-
     private static float[] CreatePulseTable() {
         var table = new float[31];
 

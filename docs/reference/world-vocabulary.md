@@ -343,7 +343,7 @@ Printed back as `roles`; otherwise the generic value path. Every field of the no
 ### `rule`
 
 ```puck
-rule "name" { [local …]* [when Gate] [mode: …] [forEach: …] [maxFirings: N] [decision { … }] <effect>* }
+rule "name" { [local …]* [when Gate] [mode: …] [forEach: …] [maxFirings: N] [audience: row] [decision { … }] <effect>* }
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
@@ -352,6 +352,7 @@ rule "name" { [local …]* [when Gate] [mode: …] [forEach: …] [maxFirings: N
 | `mode:` | property | enumeration (`Edge`, `Level`) | — | `mode` | — | Whether the rule fires on the gate becoming true or on every tick it is true. |
 | `forEach:` | property | reference | — | `forEach` | — | What the rule iterates, one evaluation per binding of `$each`: a keyed row's live keys, `$zones` for its zone table's entries, `$bodies` for every live body in ascending index order, `$players` for every body a player occupies (a local seat's or an admitted visitor's) in ascending index order, `region(placement)` for the bodies inside a placement's region, `inputEvents(owner)` for the input events a step admitted, `strikes()` for the tick's strike meetings in striker, strike, struck order, read with `strike(each, striker|struck|tick|time|angle|speed)` or `strike(each, name, <strike>)` and named in a body reference as `strike:striker` or `strike:struck`, or `contacts(surface)` for the tick's finger, pen and mouse-click contacts whose ray lands on a Simulation screen or a placement's pointer surface, read with `contact(each, seat|device|id|phase|x|y|region <id>|row <id>)`, or on a tabletop (a placement carrying a board and no pointer surface), read with `contact(each, seat|device|id|phase|cell)`, where `side` reads the chair the contact's player holds there. A sweep written as a call names its reserved channel by its arguments, as a gate's fact does. |
 | `maxFirings:` | property | number | — | `maxFirings` | — | The most bindings of one iterating sweep that may fire in a tick; the sweep stops there, the rest wait for a later tick, and the work sheet prices the rule's firings at this number instead of the iterated row's capacity. |
+| `audience:` | property | reference | — | `audience` | — | The row whose readers the rule decides for, such as a seat's audience row for a computer playing that seat: the compiler refuses any read of a row that withholds from a reader the named row admits. A family name pairs each member with the members the rule's binding selects by its own key, so a sweep over every table decides for each table's seat alone. |
 | `effects` (required) | body | statements | — | `effects` | — | The effect statements the rule fires, in written order; merges in written order with an explicit `effects` array; a rule with none is refused. |
 
 Printed back as `rule` when the node carries `effects`, `name`, and every predicate and effect target in it has a sugar spelling that reparses to the same tree; otherwise the generic value path, for the whole `rules` array. Every field of the node the description does not name prints as an ordinary property.
@@ -709,7 +710,7 @@ local name = <operand>
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `name` | — | The local's lexical name, read bare in later expressions and bracket indices. Function names are functions only in calls. |
-| `expression` (required) | header | operand | — | `expression` | — | What the local evaluates to, in declaration order: before the gate when the gate reads it, and otherwise only when the rule fires. |
+| `expression` (required) | header | operand | — | `expression` | — | What the local evaluates to, from the locals declared above it: when the gate first reads it (before an Edge gate), and otherwise only when the rule fires. |
 
 Printed back as `local` when the node carries `expression`, `name`; otherwise the explicit `locals` array. Every field of the node the description does not name prints as an ordinary property.
 
@@ -1017,7 +1018,7 @@ Printed back as `slot` when the node carries `name`, and it carries no key outsi
 ### `table`
 
 ```puck
-table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }
+table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [paced] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
@@ -1029,6 +1030,7 @@ table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maxi
 | `bounds(…)` | modifier | value | `Int`, `Fixed` | `min`, `max`, `overflow` | — | The row's range and what a write past it does; only where the row's kind is Int or Fixed. |
 | `advance(…)` | modifier | rate | `Int`, `Fixed` | `advance` | — | Per-second continuous accumulation (`perSecond:` or exact `perSecondNumerator:`/`perSecondDenominator:`), its sign carrying the direction; only where the row's kind is Int or Fixed. |
 | `evicts(…)` | modifier | flag | — | `evicts` | — | Drops the oldest cell instead of refusing a write at capacity. |
+| `paced(…)` | modifier | flag | — | `paced` | — | Holds paced answers: each cell is where an `argmax(…, perTick: n)` write lands, absent while its walk is in flight. |
 | `ruleOwned(…)` | modifier | flag | — | `ruleOwned` | — | Reserves writes to rules rather than external mutations. |
 | `gatesDrive(…)` | modifier | flag | — | `gatesDrive` | — | Refuses a body's drive and action intents while its cell reads nonzero. |
 | `cellVisibility(…)` | modifier | flag | — | `cellVisibility` | — | Reserves per-cell audience policies even when no seeded cell declares one. |
@@ -1058,7 +1060,7 @@ table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maxi
 | `visibility` | cell | value | — | `visibility` | — | This cell's own audience policy, intersected with the row's. |
 | `observation` | cell | value | — | `observation` | — | Records when a remembered token cell was last seen and whether the latest refresh saw it. |
 
-Printed back as `table` when the node carries `name`, and it carries no key outside `advance`, `capacity`, `cellVisibility`, `cells`, `cycle`, `domain`, `draw`, `dynamics`, `enum`, `evicts`, `field`, `follows`, `gatesDrive`, `inverse`, `kind`, `knowledge`, `max`, `min`, `name`, `overflow`, `phase`, `phaseOf`, `ruleOwned`, `space`, `valuesFrom`, `verdict`, `visibility`, `witness`, and its name is a bare identifier, its kind is a cell kind, every bound and cell value is a literal of the row's kind, and every declared modifier is representable in declaration form; otherwise `row { }`, the explicit form.
+Printed back as `table` when the node carries `name`, and it carries no key outside `advance`, `capacity`, `cellVisibility`, `cells`, `cycle`, `domain`, `draw`, `dynamics`, `enum`, `evicts`, `field`, `follows`, `gatesDrive`, `inverse`, `kind`, `knowledge`, `max`, `min`, `name`, `overflow`, `paced`, `phase`, `phaseOf`, `ruleOwned`, `space`, `valuesFrom`, `verdict`, `visibility`, `witness`, and its name is a bare identifier, its kind is a cell kind, every bound and cell value is a literal of the row's kind, and every declared modifier is representable in declaration form; otherwise `row { }`, the explicit form.
 
 One body entry carries `advance`, `behavior`, `cycle`, `dynamics`, `key`, `observation`, `value`, `visibility` and nothing else.
 

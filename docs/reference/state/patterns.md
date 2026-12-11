@@ -281,8 +281,8 @@ matches.
 
 Two state transforms walk a pattern outward from an origin and change what they
 find. `setRay` replaces the longest outward run a pattern accepts, excluding the
-origin, and refuses when the accepted prefix is empty; Reversi uses it to flip
-bracketed discs. `pushRay` moves a live pool token and the tokens ahead of it
+origin, and refuses when the accepted prefix is empty, as a capture that flips
+the opponent's discs between two of the mover's would. `pushRay` moves a live pool token and the tokens ahead of it
 one cell, using a `pushPattern` to select occupants that join the moving run, a
 `stopPattern` to block it, and an overall `pattern` that must accept the mover,
 the pushed occupants, and what they stop against. Both are described in

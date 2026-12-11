@@ -127,6 +127,7 @@ transform: it's the `pushState` effect, spelled `push row = value` (see
 | `writeSet` | `transform writeSet(…)` | Write one value into the board cells a 64-bit mask or a declared set selects. |
 | `boardCombine` | `transform boardCombine(…)` | Rewrite a board from set operations over boards and declared sets. |
 | `boardDistance` | `transform boardDistance(row:, cost:, goals:, …)` | Write every cell's cheapest path cost to the nearest goal: a flow field, an influence map or a nearest-goal field. |
+| `boardHops` | `transform boardHops(row:, board:, from:, …)` | Write every cell's fewest hops from one source: every destination a chain of jumps reaches, as halma, Sternhalma or a checkers jump chain moves. |
 | `setRay` | `transform setRay(…)` | Write over the longest run a pattern accepts along a ray. |
 | `clearEnclosed` | `transform clearEnclosed(…)` | Clear groups of cells with no liberty in the boundary range. |
 | `pushRay` | `transform pushRay(…)` | Move a pool token and the tokens ahead of it one cell. |
@@ -163,6 +164,11 @@ The `selector` (a `ZoneSelector`) chooses the tokens:
 
 - `count` moves 1 to 4,096 tokens in one transfer, each selected afresh from
   what remains. `Key` and `Slice` move one selection, so their count is 1.
+  The count may be a value the rule computes, such as a cell, a local or an
+  expression (`deal want from deck to hand`, `count: more - 1`): the firing
+  reads it as a whole number and refuses it as it would a literal out of range
+  or larger than the source holds, and the transfer is priced as moving the
+  source's whole capacity.
 - A literal `key` must name a token when the source's token domain is full (its
   seeded cells fill its capacity, so it never gains a key): the world refuses
   to compile otherwise, since the transfer could only be refused when it runs.
@@ -590,6 +596,43 @@ and an arena store of every cell, since a first firing writes them all. One
 firing over a 48 by 48 grid with diagonals and costs bounded `-1..9` is priced
 at about 45,000 units.
 
+### boardHops
+
+`boardHops` writes into an `Int` board every cell's fewest hops from one
+source cell, in one firing. It's the whole-board form of the `jumpDistance`
+query: where `board(jumpDistance, …)` answers one destination, one `boardHops`
+firing answers every destination at once, so a game can light every hole a
+selected piece can reach, or weigh every destination of a piece, without a
+search per destination. Sternhalma's door and its computer read their hops this
+way (`worlds/standard/games/sternhalma/rules.puck`).
+
+```puck
+rule "reach" {
+  forEach: tables
+  transform boardHops(row: reach[$member], board: marbles[$member], from: picked[$member])
+}
+```
+
+| Member | Needs | Meaning |
+|---|---|---|
+| `row` | required | The `Int` board written. It may be a live row (a family member the binding selects). |
+| `board` | required | The board read for occupancy, over the same lattice: a cell is occupied when its value differs from the board's empty value. It may be a live row too. |
+| `from` | required | The source cell: a cell of the topology, or a dynamic key naming one, as `clearEnclosed`'s `from` is. |
+| `unreached` | optional, default `-1` | What a cell no chain of hops reaches reads. |
+
+The hop is `jumpDistance`'s, so a field and a query never disagree: a hop
+follows one direction twice, over an occupied cell onto an empty cell beyond
+it, a chain may change direction, and the source counts as vacated throughout.
+The source reads 0 and every cell a chain reaches its fewest hops. A step to a
+neighbour is no hop; a game that allows steps marks them itself. Every row the
+transform can write must admit 0 and the `unreached` value, which must be
+negative, since a hop count may run up to the row's upper bound and a count the
+row can't hold reads `unreached`. The search is one breadth-first pass from the
+source (`BoardJumpDistanceQuery.Hops`, which the query shares), and the firing
+writes, journals and wakes readers only for the cells whose value changes. Its
+price is the search's, each cell queued once and both neighbours along every
+direction read from it, with the board's read and a store of every cell.
+
 ### setRay
 
 `setRay` walks outward from an origin cell along one direction, excluding the
@@ -626,7 +669,14 @@ transform clearEnclosed(row: board, from: cell(moveCell, $value), lower: 2, uppe
 ```
 
 The board must be an `Int` board, and the range can't contain its empty value.
-The origin can be a literal cell or a dynamic key.
+The origin can be a literal cell or a dynamic key. The row can be a family member a
+sweep binds, such as `goBoard[$member]`, each member a board over its own copy of one
+grid, as `boardCombine`'s can. Each bound may be a value the rule computes, so one
+rule clears whichever side was captured (`lower: foe, upper: foe` with
+`local foe = 3 - mark`); a firing whose computed group range takes in the empty
+value, or whose computed boundary range is reversed, is refused
+(`ClearEnclosedRange`), and the transform is priced for the costliest ranges its
+board's planes can read.
 
 ## Move pool tokens along a ray with pushRay
 

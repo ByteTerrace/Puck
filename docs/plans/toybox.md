@@ -28,7 +28,7 @@ Level 1 of `worlds/gallery`: a colourful gaming floor where stairs and the lift 
 
 ## Proposed: the flaw remembers your size
 
-A proposal for the full-size puzzle, for the owner to judge. It uses only mechanics a player has already met.
+A proposal for the full-size puzzle. The owner kept it tabled: the flaw stays tabled and the level-3 wonder key stays free ([for the owner](owner.md#deferred)). It uses only mechanics a player has already met.
 
 1. **The flaw imprints the size of whoever touches it.** Touching the flaw anywhere stores your current size in
    it, shown in its light as a glowing silhouette of you at that size, which follows you along the tube for a
@@ -46,14 +46,16 @@ A proposal for the full-size puzzle, for the owner to judge. It uses only mechan
 ## Open work
 
 - **Spiral stairs shrinking flights:** switchbacks walk end to end, but a body stalled ~1.1 m up the south-east spiral at size 0.65; walk it tangentially and fix the cause.
-- **Rental stalls (`worlds/gallery/building/rentals.puck`):** defer `WorldMachineHost.CreateRunning` until `runsWhen` first holds instead of creating all 48 runtimes at install; gate rental rules on body size (like `worlds/standard/contexts/terminal.puck`'s `needs`) so small bodies cannot rent.
+- **Rental stalls (`worlds/gallery/building/rentals.puck`):** defer `WorldMachineHost.CreateRunning` until `runsWhen` first holds instead of creating all 48 runtimes at install; gate rental rules on body size (like `worlds/standard/contexts/terminal.puck`'s `needs`) so small bodies cannot rent. The handheld rental kiosk on level 1 (`rental-counter`) is plain and badly placed: move it closer to the stairs and give it character.
 - **Cartridge library & rack:**
   - Add a presentation-side title label filled from the machine host's library (so titles past shipped defaults show filenames rather than slot numbers without putting filenames in state/document).
   - Extend rack slots and handheld insertion to HGB/AGB (`cgb`/`dmg`/`agb` and `roms/hgb`, `roms/agb`) via per-body `contentBy`.
   - Add an on-screen library picker/eject menu on television sets using the presentation-side title list.
   - Review rack (bay 9) and console (0.9 m `+x`) placements on a walk/captures; show a blank label or refusal tone when a cartridge title is missing locally.
-- **The flaw & full-size entry puzzle (awaiting owner approval of proposal):** build the hollow interior, tiny-body openings, exits and size-imprint mechanic (touching the flaw imprints your current size as a silhouette; entering tiny and leaving via an exit restores the imprinted full size inside level 1) to replace the free level-3 wonder key.
-- **Barrier & wonder key look pass:** inspect key chest offset/scale across body sizes, barrier glass from both sides, and off-state readability.
+  - A World booted from a worktree finds only shipped homebrew, because `toyboxLibrary` reads the checkout's untracked `roms/`: make the local content folder one per-user setting every checkout reads.
+- **The flaw & full-size entry puzzle (tabled by the owner, with the wonder key staying free):** build the hollow interior, tiny-body openings, exits and size-imprint mechanic (touching the flaw imprints your current size as a silhouette; entering tiny and leaving via an exit restores the imprinted full size inside level 1) to replace the free level-3 wonder key. The flaw itself is tabled (the owner's call): no floor in `worlds/gallery/building/layout.puck` enables the `flaw` module, and its route (`flawRoute`) and look stay authored. Picking it up: name `flaw` on a floor, judge it at night, and take the owner's direction on the route.
+- [low] **Draw the carried wonder key again:** the owner removed it because it got in the way of shots and wants it back later, on a cord at the chest, lit (`rental-key-lit`) while on and dull (`rental-key`) while off, a body-attached placement per seat in `galleryRentals` (`worlds/gallery/building/rentals.puck`); git history holds the rows.
+- **Barrier & wonder key look pass:** once the key is drawn again, inspect key chest offset/scale across body sizes, barrier glass from both sides, and off-state readability.
 - **Central tree look & physics:** break up conical trunk grain into twisting streaks, give crown clusters leaf-level breakup/skylight, fix fork sweep offsets so leaf sprays connect cleanly, taper balcony branch tips, and diagnose why a body pressed against trunk bark fails to step up bark shelves.
 - **Climbing.** The hold system and `climbAction` (`WorldBody.CommandOnFace`, `GuardHeldFace`, `HoldOwnsHeading`, `worlds/standard/player/actions.puck`) resolve climbability by precedence ([decision](../decisions/play.md#decided-here)), climbing a face so a route's holds guide the eye and hands rather than gate the climb ([the lab book](../../worlds/debug/labs/README.md#climbing)). Open:
   - A look pass on her climb and its camera: the `cling` pose, the hand and toe effectors and `wallFraming` (`worlds/standard/camera.puck`) are authored blind; her legs keep the air pose's tuck under the toe effectors; a mantle pose can read the `mantling` timer through a mirrored row; a wrap has no pose of its own.

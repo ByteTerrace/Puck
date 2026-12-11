@@ -37,6 +37,16 @@ public interface IWorldStampSource : IWorldCarriers {
     /// <summary>Gets the serial of the latest frame <see cref="BodyChanges"/> holds, which a consumer collects
     /// through; zero for a source that keeps no journal.</summary>
     long BodyChangesSerial => 0L;
+    /// <summary>Gets the journal of the entities whose drawn creation may have moved, a frame at a time, its rows the
+    /// entity indices: an entity's <see cref="IsActive"/>, <see cref="Look"/>, <see cref="Wears"/>,
+    /// <see cref="PlacementId"/> or occupant (<see cref="EntityAddress"/>'s generation) answers differently only on a
+    /// frame that names it, so a consumer resolving what each body wears asks again only for the bodies it names.
+    /// <see langword="null"/>, the default, for a source that keeps none: its consumer resolves every body whenever any
+    /// may have moved.</summary>
+    Puck.Abstractions.Gpu.GpuRowChanges? AppearanceChanges => null;
+    /// <summary>Gets the serial of the latest frame <see cref="AppearanceChanges"/> holds, which a consumer collects
+    /// through; zero for a source that keeps no journal.</summary>
+    long AppearanceChangesSerial => 0L;
     /// <summary>Gets the number of entity slots the source holds: the highest body a delivery named, rounded up as the
     /// source grows with its world. An entity past it is inactive.</summary>
     int EntityCapacity { get; }

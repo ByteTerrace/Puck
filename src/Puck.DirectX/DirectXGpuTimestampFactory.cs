@@ -21,16 +21,24 @@ public sealed unsafe class DirectXGpuTimestampFactory(DirectXDeviceContext devic
             queue: queue, count: count, frequency: out var frequency);
 
         if (heap is null) { return null; }
+
+        IGpuReadbackBuffer? values = null;
+
         try {
             deviceContext.Services.Naming.Name(handle: ((nint)heap), kind: GpuObjectKind.TimestampPool, name: in name);
+            // A readback heap stays in COPY_DEST for its life, so the host reads what a resolve wrote once its fence signals
+            // with no barrier between.
+            values = new DirectXGpuBufferFactory(deviceContext: deviceContext).CreateReadback(name: in name, sizeBytes: (count * ((ulong)sizeof(ulong))));
         } catch {
+            values?.Dispose();
             _ = heap->Release();
             throw;
         }
-        return new Pool(frequency: frequency, handle: ((nint)heap));
+        return new Pool(frequency: frequency, handle: ((nint)heap), values: values);
     }
 
-    private sealed class Pool(nint handle, ulong frequency) : IGpuTimestampPool {
+    // The query heap and the readback memory its queries resolve into, query i at byte 8i.
+    private sealed class Pool(nint handle, ulong frequency, IGpuReadbackBuffer values) : IGpuTimestampPool {
         private nint m_handle = handle;
 
         public double NanosecondsPerTick => (1_000_000_000.0 / frequency);
@@ -38,13 +46,18 @@ public sealed unsafe class DirectXGpuTimestampFactory(DirectXDeviceContext devic
 
         public void Reset(nint command, uint first, uint count) { }
         public void Write(nint command, uint index) => List(command: command)->EndQuery(Index: index, Type: D3D12_QUERY_TYPE.D3D12_QUERY_TYPE_TIMESTAMP, pQueryHeap: ((ID3D12QueryHeap*)m_handle));
-        public void Resolve(nint command, uint first, uint count, nint destination, ulong offset) =>
-            List(command: command)->ResolveQueryData(AlignedDestinationBufferOffset: offset, NumQueries: count, StartIndex: first, Type: D3D12_QUERY_TYPE.D3D12_QUERY_TYPE_TIMESTAMP, pDestinationBuffer: ((ID3D12Resource*)destination), pQueryHeap: ((ID3D12QueryHeap*)m_handle));
+        public void Resolve(nint command, uint first, uint count) =>
+            List(command: command)->ResolveQueryData(AlignedDestinationBufferOffset: (first * ((ulong)sizeof(ulong))), NumQueries: count, StartIndex: first, Type: D3D12_QUERY_TYPE.D3D12_QUERY_TYPE_TIMESTAMP, pDestinationBuffer: ((ID3D12Resource*)values.BufferHandle), pQueryHeap: ((ID3D12QueryHeap*)m_handle));
+        public bool TryRead(uint first, Span<ulong> destination) {
+            values.Read(destination: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: destination), sourceOffsetBytes: (first * ((ulong)sizeof(ulong))));
+            return true;
+        }
 
         private static ID3D12GraphicsCommandList* List(nint command) => ((ID3D12GraphicsCommandList*)DirectXCommandBufferState.Decode(commandBufferHandle: command).CommandList);
 
         public void Dispose() {
             if (m_handle != 0) { _ = ((IUnknown*)m_handle)->Release(); m_handle = 0; }
+            values.Dispose();
         }
     }
 }

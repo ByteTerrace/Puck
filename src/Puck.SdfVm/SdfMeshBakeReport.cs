@@ -100,14 +100,34 @@ internal static class SdfMeshBakeReport {
     /// <param name="Outcome">Why it holds no mesh, when it does not.</param>
     public readonly record struct Finished(int Selector, SdfMesh? Mesh, string? Outcome);
     /// <summary>Where one stage began on its thread: the wall clock, the thread's CPU time (<see cref="ThreadCycles"/>) and
-    /// the managed bytes the thread had allocated, which <see cref="Accounts.Add"/> subtracts from the stage's end.</summary>
+    /// the managed bytes the thread had allocated, which <see cref="Accounts.Add"/> subtracts from the stage's end, and
+    /// what the stages accounted on the thread had taken so far (<see cref="Nested"/>), so a stage accounted inside
+    /// another (a final lattice's plan, which its last slab's answer runs) is counted once, in its own stage.</summary>
     /// <param name="Wall">The <see cref="Stopwatch"/> timestamp.</param>
     /// <param name="Cpu">The thread's CPU time so far, or null when unavailable.</param>
     /// <param name="Allocated">The managed bytes the thread had allocated (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).</param>
-    public readonly record struct StageStart(long Wall, TimeSpan? Cpu, long Allocated = 0L) {
+    /// <param name="Nested">The thread's accounted stages' totals when the stage began.</param>
+    public readonly record struct StageStart(long Wall, TimeSpan? Cpu, long Allocated = 0L, StageTotals Nested = default) {
         /// <summary>Returns where a stage beginning now on the calling thread begins.</summary>
         /// <returns>The start.</returns>
-        public static StageStart Now() => new(Wall: Stopwatch.GetTimestamp(), Cpu: ThreadCycles.CpuTime(), Allocated: GC.GetAllocatedBytesForCurrentThread());
+        public static StageStart Now() => new(Wall: Stopwatch.GetTimestamp(), Cpu: ThreadCycles.CpuTime(), Allocated: GC.GetAllocatedBytesForCurrentThread(), Nested: StageTotals.Thread);
+    }
+    /// <summary>What the stages accounted on one thread took, summed: an enclosing stage subtracts the part of it that fell
+    /// within its own span (<see cref="Accounts.Add"/>).</summary>
+    /// <param name="Wall">The Stopwatch ticks.</param>
+    /// <param name="Cpu">The thread's CPU time, in ticks of <see cref="TimeSpan"/>.</param>
+    /// <param name="Allocated">The managed bytes.</param>
+    public readonly record struct StageTotals(long Wall, long Cpu, long Allocated) {
+        [ThreadStatic] private static StageTotals ThreadTotals;
+
+        /// <summary>Gets the calling thread's totals.</summary>
+        public static StageTotals Thread => ThreadTotals;
+
+        /// <summary>Adds a stage's measure to the calling thread's totals.</summary>
+        /// <param name="wall">The stage's Stopwatch ticks.</param>
+        /// <param name="cpu">The stage's CPU ticks.</param>
+        /// <param name="allocated">The stage's managed bytes.</param>
+        public static void Add(long wall, long cpu, long allocated) => ThreadTotals = new(Wall: (ThreadTotals.Wall + wall), Cpu: (ThreadTotals.Cpu + cpu), Allocated: (ThreadTotals.Allocated + allocated));
     }
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
@@ -253,6 +273,9 @@ internal static class SdfMeshBakeReport {
         public long FrameGateWaitMax;
         public long FrameGateWaitsSlow;
         public long FrameGateWaitTotal;
+        // The frame-thread takes that found the gate held and deferred to a later pump rather than wait
+        // (SdfMeshPathBake.TryEnterFrameGate); counted outside the gate.
+        public long FrameGateDeferrals;
         public long IdleTakes;
         public long Loaded;
         public long Merged;
@@ -335,6 +358,7 @@ internal static class SdfMeshBakeReport {
             lock (m_overrunGate) { (m_overrunStages, m_worstOverrun, m_contourCrossings, m_contourHeld, m_contourWorst) = (0L, default, 0L, 0L, default); }
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
+            _ = Interlocked.Exchange(location1: ref FrameGateDeferrals, value: 0);
             Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = FineGap = CutEdges = Softened = Merged = Loaded = 0;
             NearMeasured = NearInterpolated = NearMissed = 0;
             Joined = JoinedLanded = JoinedAbandoned = SamplesSaved = 0;
@@ -384,6 +408,8 @@ internal static class SdfMeshBakeReport {
             FrameGateWaitMax = Math.Max(val1: FrameGateWaitMax, val2: waited);
             FrameGateWaitsSlow += ((waited > (Stopwatch.Frequency / 1000)) ? 1 : 0);
         }
+        /// <summary>Counts one frame-thread take that found the bake's gate held and deferred rather than wait.</summary>
+        public void FrameGateDeferred() => _ = Interlocked.Increment(location: ref FrameGateDeferrals);
         private readonly Lock m_overrunGate = new();
         private long m_overrunStages;
         private (long Bytes, int Selector, Stage Stage) m_worstOverrun;
@@ -428,23 +454,27 @@ internal static class SdfMeshBakeReport {
             }
         }
         /// <summary>Adds a stage that began on the calling thread to its account: the wall time and the thread's work since
-        /// it began.</summary>
+        /// it began, less what the stages accounted on the thread within it took, which their own accounts hold.</summary>
         /// <param name="stage">The stage.</param>
         /// <param name="since">Where the stage began, on this thread.</param>
-        /// <returns>The Stopwatch ticks the stage took.</returns>
+        /// <returns>The Stopwatch ticks the stage took, its nested stages' included.</returns>
         public long Add(Stage stage, StageStart since) {
             var cpu = (ThreadCycles.CpuTime() - since.Cpu);
             var ticks = (Stopwatch.GetTimestamp() - since.Wall);
+            var allocated = Math.Max(val1: 0L, val2: (GC.GetAllocatedBytesForCurrentThread() - since.Allocated));
+            var nested = StageTotals.Thread;
             var index = (int)stage;
 
             if (cpu is { } elapsed) {
-                _ = Interlocked.Add(location1: ref m_stageCpuTicks[index], value: elapsed.Ticks);
+                _ = Interlocked.Add(location1: ref m_stageCpuTicks[index], value: Math.Max(val1: 0L, val2: (elapsed.Ticks - (nested.Cpu - since.Nested.Cpu))));
             } else {
                 Volatile.Write(location: ref m_stageCpuUnavailable[index], value: true);
             }
-            _ = Interlocked.Add(location1: ref StageTicks[index], value: ticks);
-            _ = Interlocked.Add(location1: ref m_stageAllocated[index], value: Math.Max(val1: 0L, val2: (GC.GetAllocatedBytesForCurrentThread() - since.Allocated)));
+            _ = Interlocked.Add(location1: ref StageTicks[index], value: Math.Max(val1: 0L, val2: (ticks - (nested.Wall - since.Nested.Wall))));
+            _ = Interlocked.Add(location1: ref m_stageAllocated[index], value: Math.Max(val1: 0L, val2: (allocated - (nested.Allocated - since.Nested.Allocated))));
             _ = Interlocked.Increment(location: ref m_stageRuns[index]);
+            // The thread's totals take the stage whole: an enclosing stage subtracts it, nested stages and all.
+            StageTotals.Add(allocated: allocated, cpu: ((cpu is { } whole) ? whole.Ticks : 0L), wall: ticks);
 
             return ticks;
         }
@@ -467,7 +497,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},deferred:{Deferrals},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] {DescribeOverrun()} per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},deferred:{Deferrals},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] {DescribeOverrun()} per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow},deferred:{Interlocked.Read(location: ref FrameGateDeferrals)}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
         // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'

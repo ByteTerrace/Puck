@@ -1,0 +1,52 @@
+// Hidden ranks on a game station (../standard/games/hidden-ranks/station.puck) as a fixture of the noninterference
+// harness: `puck disclosure worlds/debug/hidden-ranks-disclosure.puck` boots one world per variant of
+// hidden-ranks-disclosure.disclosure.json beside it. Seat 1 sits at the near chair (red) and seat 2 at the far chair
+// (blue), and both armies are dealt the same seeded arrangement in every world, every piece standing on the glass as a
+// body with its faces; the variants then change what only red's holder and the world know (the ranks of red's pieces,
+// and so which face each red piece's owner-side face shows), keeping every public cell. Seat 2 reads the table, the
+// pieces and their faces' placements, and a replica, a presentation session and an editor read it too, the same way in
+// each world. The red pieces' faces respond to red's ranks, so seat 2 must be handed every one of them without its
+// holding bit.
+
+schema: "puck.world.definition.v1"
+documentId: "hidden-ranks-disclosure"
+import "stage" defaults
+import "../gallery/game-stations"
+import "disclosure-sessions"
+
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, Eager, Eager],
+  start: 0,
+  games: gameStationGames(["hidden-ranks"])
+)
+
+// The editor session may also write the game's and the station's restricted rows.
+admission: disclosureSessions(
+  [
+    "hiddenRanksRank1Of0"
+    "hiddenRanksArmy1Of0"
+    "hiddenRanksPicked1Of0"
+    "hiddenRanksLit1Of0"
+    "hiddenRanksThink1Of0"
+    "hiddenRanksSwap1Of0"
+    "hiddenRanksReach1Of0"
+    "hiddenRanksMarkAt1Of0"
+  ]
+)
+
+schedule {
+  settleTicks: 4
+  rows [
+    { tick: 5, principal: "seat1", command: "body.press interact" }
+    { tick: 5, principal: "seat2", command: "body.press interact 1 0.2 1" }
+    { tick: 10, principal: "seat1", command: "source.pointer.direction 0 -1 0" }
+    { tick: 10, principal: "seat1", command: "source.pointer.origin -0.675 3 -0.225" }
+    { tick: 12, principal: "seat1", command: "body.press confirm" }
+    { tick: 120, principal: "seat2", command: "world.state hiddenRanksRank1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state hiddenRanksPicked1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state hiddenRanksLit1Of0" }
+    { tick: 120, principal: "seat2", command: "world.state hiddenRanksShownOf0" }
+    { tick: 150, principal: "seat2", command: "world.state hiddenRanksRank1Of0" }
+  ]
+}

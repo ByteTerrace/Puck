@@ -13,6 +13,11 @@ public sealed partial class HgdPpu {
     private readonly byte[] m_nextSpriteHigh = new byte[8];
     private readonly byte[] m_nextSpriteAttributes = new byte[8];
     private readonly byte[] m_nextSpriteX = new byte[8];
+    // Derived from the line's slots, never serialized: see BuildSpriteLine.
+    private readonly byte[] m_spriteLine = new byte[Width];
+    private bool m_spriteLineUsed = true;
+    private const int SpriteBehind = 0x20;
+    private const int SpriteZero = 0x40;
 
     private int m_spriteCount;
     private bool m_spriteZeroOnLine;
@@ -51,39 +56,20 @@ public sealed partial class HgdPpu {
         m_oam[m_oamAddress] = (((m_oamAddress & 3) == 2) ? ((byte)(value & 0xE3)) : value);
         ++m_oamAddress;
     }
-    private void StepSprites() {
-        var dot = m_dot;
-
-        if (m_line < Height) {
-            if ((dot >= 1) && (dot <= 64)) {
-                m_oamBus = 0xFF;
-                if ((dot & 1) == 0) {
-                    m_secondaryOam[((dot >> 1) - 1)] = 0xFF;
-                }
-                if (dot == 64) {
-                    m_secondaryIndex = 0;
-                    m_copyRemaining = 0;
-                    m_spritesFound = 0;
-                    m_evaluationDone = false;
-                    m_firstEvaluation = true;
-                    m_nextSpriteZero = false;
-                }
-            } else if ((dot >= 65) && (dot <= 256)) {
-                if ((dot & 1) != 0) {
-                    m_oamBus = m_oam[m_oamAddress];
-                } else {
-                    EvaluateSprites();
-                }
-            }
+    // Dots 1-64 of a visible line clear secondary object memory, one byte every other dot, with $FF on the object bus;
+    // the last readies evaluation.
+    private void ClearSecondaryDot(int dot) {
+        m_oamBus = 0xFF;
+        if ((dot & 1) == 0) {
+            m_secondaryOam[((dot >> 1) - 1)] = 0xFF;
         }
-        if ((dot >= 257) && (dot <= 320)) {
-            if (dot == 257) {
-                m_nextSpriteCount = ((m_line < Height) ? m_spritesFound : 0);
-            }
-            m_oamAddress = 0;
-            FetchSprites(dot: dot);
-        } else if ((dot == 0) || (dot >= 321)) {
-            m_oamBus = m_secondaryOam[0];
+        if (dot == 64) {
+            m_secondaryIndex = 0;
+            m_copyRemaining = 0;
+            m_spritesFound = 0;
+            m_evaluationDone = false;
+            m_firstEvaluation = true;
+            m_nextSpriteZero = false;
         }
     }
     private bool InRange(byte y) {
@@ -245,40 +231,63 @@ public sealed partial class HgdPpu {
         m_spriteZeroOnLine = m_nextSpriteZero;
         m_nextSpriteCount = 0;
         m_nextSpriteZero = false;
+        BuildSpriteLine();
+    }
+    // Lays the line's sprites out by x into m_spriteLine: at each x, the first slot with an opaque pixel there. An entry
+    // is the pixel's sprite-palette index (bit 4 set, so zero means no sprite), SpriteBehind when the sprite yields to an
+    // opaque background, and SpriteZero when it is sprite 0 on a line where sprite 0 was found. Invariant: the layout is
+    // what the line's slots (m_spriteLow, m_spriteHigh, m_spriteAttributes, m_spriteX, m_spriteCount, m_spriteZeroOnLine)
+    // hold; BeginLine, their only writer, and LoadState rebuild it.
+    private void BuildSpriteLine() {
+        var line = m_spriteLine.AsSpan();
+
+        if (m_spriteLineUsed) {
+            line.Clear();
+            m_spriteLineUsed = false;
+        }
+        // Later slots first, so an earlier slot's opaque pixel overwrites them.
+        for (var slot = (m_spriteCount - 1); (slot >= 0); --slot) {
+            var low = m_spriteLow[slot];
+            var high = m_spriteHigh[slot];
+
+            if ((low | high) == 0) {
+                continue;
+            }
+
+            var attributes = m_spriteAttributes[slot];
+            var entry = (0x10 | ((attributes & 3) << 2) | (((attributes & 0x20) != 0) ? SpriteBehind : 0) |
+                (((slot == 0) && m_spriteZeroOnLine) ? SpriteZero : 0));
+            var x = m_spriteX[slot];
+
+            for (var offset = 0; ((offset < 8) && ((x + offset) < Width)); ++offset) {
+                var bit = (7 - offset);
+                var pattern = ((low >> bit) & 1) | (((high >> bit) & 1) << 1);
+
+                if (pattern != 0) {
+                    line[(x + offset)] = ((byte)(entry | pattern));
+                }
+            }
+            m_spriteLineUsed = true;
+        }
     }
     // The sprite-palette index of the first opaque sprite at x, or zero when there is none or the background wins its
     // priority; sprite 0 hit sets here, on an opaque sprite 0 pixel over an opaque background pixel anywhere but x 255.
     private int SpritePixel(int background, int x) {
-        if (((m_mask & 0x10) == 0) || ((x < 8) && ((m_mask & 0x04) == 0))) {
+        var entry = m_spriteLine[x];
+
+        if ((entry == 0) || ((m_mask & 0x10) == 0) || ((x < 8) && ((m_mask & 0x04) == 0))) {
             return 0;
         }
-        for (var slot = 0; (slot < m_spriteCount); ++slot) {
-            var offset = (x - m_spriteX[slot]);
-
-            if ((offset < 0) || (offset > 7)) {
-                continue;
-            }
-
-            var bit = (7 - offset);
-            var pattern = ((m_spriteLow[slot] >> bit) & 1) | (((m_spriteHigh[slot] >> bit) & 1) << 1);
-
-            if (pattern == 0) {
-                continue;
-            }
-
-            var backgroundOpaque = ((background & 3) != 0);
-
-            if ((slot == 0) && m_spriteZeroOnLine && backgroundOpaque && (x != 255)) {
+        if (background != 0) {
+            if (((entry & SpriteZero) != 0) && (x != 255)) {
                 m_spriteZeroHit = true;
             }
-            if (backgroundOpaque && ((m_spriteAttributes[slot] & 0x20) != 0)) {
+            if ((entry & SpriteBehind) != 0) {
                 return 0;
             }
-
-            return 0x10 | ((m_spriteAttributes[slot] & 3) << 2) | pattern;
         }
 
-        return 0;
+        return entry & 0x1F;
     }
     private void TransferSpriteState<TTransfer>(TTransfer transfer) where TTransfer : struct, IStateTransfer {
         transfer.Block(values: m_spriteLow.AsSpan());

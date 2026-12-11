@@ -10,7 +10,7 @@ documentId: "checkers-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 6)
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["checkers"]))
 
 // The station stands each man on its square, and no crown while no man is a king.
 test "the men stand on their squares" {
@@ -20,10 +20,10 @@ test "the men stand on their squares" {
   expect {
     checkersTable[0] == 1
     checkersShown["0"] == 1
-    checkersLive["station-checker0"] == 1
-    checkersLive["station-checker23"] == 1
-    checkersLive["station-crown0"] == 0
-    checkersAt["station-checker8"] >= 0
+    checkersLive["station0-checker0"] == 1
+    checkersLive["station0-checker23"] == 1
+    checkersLive["station0-crown0"] == 0
+    checkersAt["station0-checker8"] >= 0
     gameStationStatus[0] == "CREAM TO MOVE"
   }
 }
@@ -39,7 +39,7 @@ test "a tap selects a man" {
     ticks 3
   }
   expect {
-    checkersStationPickedOf0.near == 17
+    checkersPickedOf0.near == 17
     checkersStationRingCodeOf0["17"] == 3
   }
 }
@@ -60,7 +60,7 @@ test "a tap on a man and then a square moves it" {
   }
   expect {
     checkersCellOf0[26] == 8
-    checkersStationPickedOf0.near == -1
+    checkersPickedOf0.near == -1
     checkersMoves[0] == 2
     checkersTurn[0] == 1
   }
@@ -104,8 +104,8 @@ test "a crowned man stands its crown" {
   }
   expect {
     checkersKingOf0[8] == 1
-    checkersLive["station-crown8"] == 1
-    checkersLive["station-checker17"] == 0
+    checkersLive["station0-crown8"] == 1
+    checkersLive["station0-checker17"] == 0
   }
 }
 

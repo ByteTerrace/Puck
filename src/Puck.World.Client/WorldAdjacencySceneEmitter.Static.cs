@@ -4,9 +4,10 @@ using Puck.World.Server;
 namespace Puck.World.Client;
 
 public sealed partial class WorldAdjacencySceneEmitter {
-    private sealed class StaticProjection {
-        // A neighbour's copies drawn here are incidental to this world (SdfMeshInstance.Incidental).
-        public readonly WorldRigidAssets Assets = new() { Incidental = true };
+    private sealed class StaticProjection(SdfSlotSeats seats) {
+        // A neighbour's copies drawn here are incidental to this world (SdfMeshInstance.Incidental). Its templates take
+        // their rows from the emitter's seat space and give them back as the projection retires.
+        public readonly WorldRigidAssets Assets = new(seats: seats) { Incidental = true };
         public readonly WorldPickMapBuilder Picks = new();
         public WorldDefinition? Source;
         public WorldDefinition? Image;
@@ -35,7 +36,7 @@ public sealed partial class WorldAdjacencySceneEmitter {
             var projection = projections[band];
             var image = projection.Neighbour.Definition;
             if (!m_staticProjections.TryGetValue(projection.Name, out var prepared)) {
-                prepared = new StaticProjection();
+                prepared = new StaticProjection(seats: m_seats);
                 m_staticProjections.Add(projection.Name, prepared);
             }
             m_staticNames.Add(projection.Name);
@@ -56,13 +57,15 @@ public sealed partial class WorldAdjacencySceneEmitter {
                 prepared.Rows = selected.Select(placement => MapIntoSource(placement, projection.Path, image)).ToArray();
                 prepared.Image = (image with { PlacementRowsRaw = prepared.Rows });
                 prepared.Assets.ReconcileStatic(prepared.Image, prepared.Rows, projection.Name);
-                prepared.Assets.Reconcile(image.Creations, [], null, prepared.Rows);
+                _ = prepared.Assets.ReconcileAssets(creations: image.Creations, looks: null, placements: prepared.Rows);
             }
             m_preparedStatic.Add(prepared);
         }
         m_staticRetired.Clear();
         foreach (var name in m_staticProjections.Keys) { if (!m_staticNames.Contains(name)) { m_staticRetired.Add(name); } }
-        foreach (var name in m_staticRetired) { m_staticProjections.Remove(name); }
+        foreach (var name in m_staticRetired) {
+            if (m_staticProjections.Remove(name, out var retired)) { retired.Assets.ReleaseSeats(); }
+        }
         PublishStaticCopies();
     }
     private void PublishStaticCopies() {

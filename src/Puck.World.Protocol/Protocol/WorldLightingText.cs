@@ -129,6 +129,7 @@ public static class WorldLightingText {
                         key: "intensity",
                         value: Describe(value: disc.Intensity, change: change)
                     )
+                        .Field(key: "edge", value: Describe(value: disc.Edge))
                         .Field(key: "texture", value: ((disc.Texture is { } texture) ? Describe(value: texture.Screen) : "none"));
                 }
             case WorldRenderSkyLayer.Stars stars: {

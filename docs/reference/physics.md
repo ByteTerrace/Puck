@@ -195,9 +195,12 @@ every body's path for candidates. A strike meets each body once over its whole
 window and meets every body it reaches: its met set is a bitset over population
 slots (`WorldBodyStrike.MetWords`), and the tick's meetings
 (`WorldPopulation.StrikeWitnesses`), at most the strikers times the bodies, are in
-the total order striker, strike, struck body. The stage is the one writer of the
-meetings and the met sets; the strike and its met set ride the body's motion
-section, so a checkpoint and a replay carry them. Rules read the meetings
+the total order striker, strike, struck body. The stage is the one writer and
+reader of the met sets; the strike, its met set and its serial (a count of the
+strikes the body has started, `WorldBodyStrike.Serial`, which names one strike by
+its striker and serial alone) ride the body's motion section, so a checkpoint and
+a replay carry them. A client's prediction of its own body runs no strike stage,
+so it compares the strike without its met set. Rules read the meetings
 ([state in worlds](state/worlds.md)).
 
 A surface hold tracks its current collider by default. A positive `trackDegrees`
@@ -1071,8 +1074,9 @@ unvalidated.
 `UnionField` composes it with another field
 (a world's authored solids) by nearest distance, so a glacier or a filled pond
 is real geometry a body's contact resolve reaches through the ordinary field
-seam. `Checkpoint`/`Capture`/`Restore`/`AppendStateHash` and the delta stream
-(`TakeDeltas`) are the host's checkpoint/snapshot/hash boundary; `CanInstallInput`/
+seam. `Checkpoint`/`Capture`/`Restore`/`AppendStateHash` and the change take
+(`ChangedCellCount`, `CopyChangedCells` and `SettleChanges`, a bit a written cell
+read in cell order) are the host's checkpoint/snapshot/hash boundary; `CanInstallInput`/
 `InstallInput` let a compatible reaction-only, colour, or paint edit replace
 the live plan without migrating cells—a topology, cadence, or field-envelope
 change refuses and asks for a host restart.

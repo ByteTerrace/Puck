@@ -26,15 +26,17 @@ public sealed partial class SdfProgram {
     /// reservations requested by SdfProgramBuilder.ReservePathTables without allocating dummy tables.</summary>
     public int PartCompilationWordCapacity { get; }
 
-    // A part is one complete hard-union field scope. Its direct leaf program is shared by geometry identity;
-    // poses/materials stay in a separate binding run per placement. Original instructions remain the CPU/dual
-    // reference and supply canonical primitive payloads, including the packed polygon profile pointer.
-    // KEEP IN SYNC with sdfPartLeafPoint in field/sdf-parts.hlsli, mapCore's part phase and the instance-header .y
-    // pointer mapCore reads.
-    private PartProgramPlan CompilePartPrograms() {
+    // A part is one complete hard-union field scope. Its direct leaf program is shared by geometry identity among the
+    // instances of one span (the whole program's at its own counts, one linked segment's at a placement), so a segment's
+    // records stand in its own heap seat and name only its own rows; poses/materials stay in a separate binding run per
+    // placement. Original instructions remain the CPU/dual reference and supply canonical primitive payloads, including
+    // the packed polygon profile pointer. KEEP IN SYNC with sdfPartLeafPoint in field/sdf-parts.hlsli, mapCore's part
+    // phase and the instance-header .y pointer mapCore reads.
+    private PartProgramPlan CompilePartPrograms(Seats? seats) {
         var assets = new List<PartLeafPlan[]>();
         var instances = new PartInstancePlan?[m_instances.Length];
         var keys = new Dictionary<uint[], int>(comparer: SequenceEqualityComparer<uint>.Instance);
+        var keysSpan = -1;
         var polygons = m_convexPolygonProfiles.ToDictionary(
             elementSelector: item => item.Vertices,
             keySelector: item => item.InstructionIndex
@@ -55,7 +57,13 @@ public sealed partial class SdfProgram {
             )) {
                 continue;
             }
+            // A span's instances are consecutive ordinals, so its sharing starts where its first compiled instance is met.
+            var span = (seats?.SpanOfInstance(instance: index) ?? 0);
 
+            if (span != keysSpan) {
+                keys.Clear();
+                keysSpan = span;
+            }
             if (!keys.TryGetValue(
                 key: key,
                 value: out var asset
@@ -264,32 +272,28 @@ public sealed partial class SdfProgram {
 
         return (depth == 0);
     }
-    private void PackPartPrograms(Span<uint> words, int offset, int instanceOffset, PartProgramPlan plan) {
-        if (plan.CompiledCount == 0) {
-            return;
-        }
-        words[((instanceOffset * WordsPerVector) + InstancePartProgramsLane)] = ((uint)offset);
+    // The part table stands at the layout's part offset, a header and then an entry per instance row, and is named by the
+    // instance header only while some part compiled, as the walk takes no part phase without it; the entries' gains are
+    // written either way, so a program whose first part compiles or whose last leaves changes the header's two vectors
+    // and no entry. Each instance's shared leaves (at its asset's first instance) and its bindings stand in its span's
+    // heap seat; a leaf and a binding name their shape and domain instructions by row.
+    private void PackPartPrograms(Span<uint> words, Seats seats, PartProgramPlan plan) {
+        var offset = seats.Layout.PartProgramOffset;
         var header = (offset * WordsPerVector);
 
-        words[header] = ((uint)plan.CompiledCount) | (InstancesComposable
-            ? IndependentPartTracingFlag
-            : 0u
-        );
-        words[(header + 1)] = ((uint)plan.Assets.Count);
-        words[(header + 2)] = ((uint)plan.LeafCount);
-        words[(header + 3)] = ((uint)plan.BindingCount);
-        var cursor = ((offset + 1) + plan.Instances.Length);
+        if (plan.CompiledCount > 0) {
+            words[((seats.Layout.InstanceOffset * WordsPerVector) + InstancePartProgramsLane)] = ((uint)offset);
+            words[header] = ((uint)plan.CompiledCount) | (InstancesComposable
+                ? IndependentPartTracingFlag
+                : 0u
+            );
+            words[(header + 1)] = ((uint)plan.Assets.Count);
+            words[(header + 2)] = ((uint)plan.LeafCount);
+            words[(header + 3)] = ((uint)plan.BindingCount);
+        }
         var assetOffsets = new int[plan.Assets.Count];
 
-        for (var asset = 0; (asset < plan.Assets.Count); asset++) {
-            assetOffsets[asset] = cursor;
-            foreach (var leaf in plan.Assets[asset]) {
-                words[(cursor * WordsPerVector)] = ((uint)leaf.ShapeInstruction);
-                words[((cursor * WordsPerVector) + 1)] = ((uint)(leaf.DomainInstruction + 1));
-                cursor++;
-            }
-        }
-
+        Array.Fill(array: assetOffsets, value: -1);
         for (var index = 0; (index < plan.Instances.Length); index++) {
             var entry = (((offset + 1) + index) * WordsPerVector);
             // mapCore's whole-instance skip (sdfInstanceCannotWin) rejects an instance against its packed bound at this
@@ -307,6 +311,21 @@ public sealed partial class SdfProgram {
                 throw new InvalidOperationException(message: $"A compiled part holds at most {PartLeafCountMask} leaves; instance {index} has {placement.Bindings.Length}.");
             }
 
+            var span = seats.SpanOfInstance(instance: index);
+
+            if (assetOffsets[placement.Asset] < 0) {
+                var leaves = plan.Assets[placement.Asset];
+                var leafCursor = seats.Allocate(span: span, vectors: leaves.Length);
+
+                assetOffsets[placement.Asset] = leafCursor;
+                foreach (var leaf in leaves) {
+                    words[(leafCursor * WordsPerVector)] = ((uint)seats.Row(instruction: leaf.ShapeInstruction));
+                    words[((leafCursor * WordsPerVector) + 1)] = ((leaf.DomainInstruction < 0) ? 0u : ((uint)(seats.Row(instruction: leaf.DomainInstruction) + 1)));
+                    leafCursor++;
+                }
+            }
+            var cursor = seats.Allocate(span: span, vectors: placement.Bindings.Length);
+
             words[entry] = ((uint)assetOffsets[placement.Asset]);
             words[(entry + 1)] = ((uint)cursor);
             // A non-world shader without pose bindings must leave a dynamic part on its existing fallback path.
@@ -319,7 +338,7 @@ public sealed partial class SdfProgram {
             foreach (var binding in placement.Bindings) {
                 words[(cursor * WordsPerVector)] = PackTransformSlot(slot: binding.DynamicSlot);
                 words[((cursor * WordsPerVector) + 1)] = binding.Material;
-                words[((cursor * WordsPerVector) + 2)] = ((uint)binding.ShapeInstruction);
+                words[((cursor * WordsPerVector) + 2)] = ((uint)seats.Row(instruction: binding.ShapeInstruction));
                 cursor++;
             }
         }
@@ -330,9 +349,7 @@ public sealed partial class SdfProgram {
     private sealed record PartInstancePlan(int Asset, PartBinding[] Bindings, float Scale);
     private sealed record PartProgramPlan(List<PartLeafPlan[]> Assets, PartInstancePlan?[] Instances,
         int LeafCount, int BindingCount, int CompiledCount) {
-        public int VectorCount => ((CompiledCount == 0)
-            ? 0
-            : (((1 + Instances.Length) + LeafCount) + BindingCount)
-        );
+        // The heap vectors the plan's shared leaves and bindings take; the part table itself is the layout's.
+        public int HeapVectors => checked((LeafCount + BindingCount));
     }
 }

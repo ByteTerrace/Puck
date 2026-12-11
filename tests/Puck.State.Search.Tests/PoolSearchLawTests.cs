@@ -35,7 +35,10 @@ public sealed class PoolSearchLawTests {
         )],
         Counts: "counts",
         Legal: "legal"
-    );
+    ) {
+        SeatCapacity = SearchFixture.Capacity,
+        TokenCapacity = SearchFixture.Capacity,
+    };
 
     [Fact]
     public void RuleJudgeDataflowIncludesPoolGenerationAndFieldWrites() {

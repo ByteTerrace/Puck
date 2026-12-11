@@ -3,6 +3,7 @@ using System.Numerics;
 using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
+using Puck.SignedDistance.Baking;
 using Puck.SignedDistance.Queries;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
@@ -16,9 +17,10 @@ namespace Puck.SdfVm;
 // of blocks (SdfFieldEvaluator.TryDistanceBounds, in its interval reading and, where that is loose, its affine one),
 // splitting the box where the enclosure straddles the band, down to one block, so the coarse boxes far from the surface
 // settle whole and only the boxes near it refine. A block whose enclosure lies wholly past the band, outside or inside,
-// is never sampled: the host writes each of
-// its samples the enclosure's nearer end, which keeps the sample's sign and holds it at least the band from zero. Every
-// other block is sampled as a block lattice (SdfMeshBakeRequest.Blocks).
+// is never sampled: each of its samples reads the enclosure's nearer end, which keeps the sample's sign and holds it at
+// least the band from zero. Every other block is sampled as a block lattice (SdfMeshBakeRequest.Blocks). A final lattice
+// stores only what that leaves to store (SdfLatticeBand, LatticeBlocks.Band): a skipped block keeps its one value, and
+// the sampled blocks, with any skipped block a neighbour's pulled-back answer overlaps, hold their samples.
 //
 // Invariant: no lattice cell with a corner in a skipped block holds a zero, and every skipped sample reads at least the
 // band from zero with its true sign. Every reader of a lattice judges a sample near the surface only by a small value or
@@ -31,8 +33,8 @@ namespace Puck.SdfVm;
 // Where it stops: a group whose GPU field the CPU cannot read (glyph thickening, a sampled snapshot, slot lanes, an op
 // the render reading refuses) samples every block, and the band absorbs the two readers' arithmetic rounding apart.
 public sealed partial class SdfMeshPathBake {
-    // A block's edge, in samples.
-    private const int BoundBlock = 4;
+    // A block's edge, in samples: the band's own, so a bounds block below the last along an axis is a band block.
+    private const int BoundBlock = SdfLatticeBand.Edge;
     // A lattice of fewer samples is sampled whole: its bounds would cost more walks than the samples they save.
     private const int BoundLeastSamples = 4096;
     // The band, in cell diagonals, a sampled block's samples may lie within of the surface: the crossed cells' corners lie
@@ -79,7 +81,7 @@ public sealed partial class SdfMeshPathBake {
 
         private static int Blocks(int samples) => ((samples + BoundBlock - 1) / BoundBlock);
 
-        public int Index(int x, int y, int z) => (x + (Count.X * (y + (Count.Y * z))));
+        public int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: Count.X, height: Count.Y);
 
         // A block's low corner along an axis: its multiple of the block edge, the last pulled back to end on the last sample.
         public static int Corner(int block, int size, int samples) => Math.Min(val1: (block * BoundBlock), val2: (samples - size));
@@ -117,10 +119,10 @@ public sealed partial class SdfMeshPathBake {
             return lattice with { Dims = (Size.X, Size.Y, (Size.Z * rows.Length)), Blocks = rows, BlockFill = this };
         }
 
-        // Writes a block lattice's answer into the whole lattice's values (and materials, when given): first the skipped
-        // blocks of layers [first, end), each sample its block's fill and material zero, then every sampled block's samples
-        // over them, so a sample two blocks share takes its measure.
-        public void Expand(in SdfMeshBakeRequest request, ReadOnlySpan<int> words, int first, int end, Span<float> values, Span<int> materials) {
+        // Writes a coarse search's block lattice answer into the whole lattice's values: first the skipped blocks of layers
+        // [first, end), each sample its block's fill, then every sampled block's samples over them, so a sample two blocks
+        // share takes its measure.
+        public void ExpandWhole(in SdfMeshBakeRequest request, ReadOnlySpan<int> words, int first, int end, Span<float> values) {
             var (dx, dy, dz) = Dims;
 
             for (var bz = first; (bz < end); bz++) {
@@ -138,10 +140,7 @@ public sealed partial class SdfMeshPathBake {
 
                         for (var z = 0; (z < Size.Z); z++) {
                             for (var y = 0; (y < Size.Y); y++) {
-                                var row = (cx + (dx * ((cy + y) + (dy * (cz + z)))));
-
-                                values.Slice(start: row, length: Size.X).Fill(value: fill);
-                                if (!materials.IsEmpty) { materials.Slice(start: row, length: Size.X).Clear(); }
+                                values.Slice(start: (cx + (dx * ((cy + y) + (dy * (cz + z))))), length: Size.X).Fill(value: fill);
                             }
                         }
                     }
@@ -154,11 +153,111 @@ public sealed partial class SdfMeshPathBake {
             for (var local = 0; (local < count); local++) {
                 var (block, x, y, z) = request.BlockSample(local: local);
                 var corner = corners[block];
-                var index = (((int)corner.X + x) + (dx * (((int)corner.Y + y) + (dy * ((int)corner.Z + z)))));
 
-                values[index] = BitConverter.Int32BitsToSingle(value: words[local]);
-                if (!materials.IsEmpty) { materials[index] = words[count + local]; }
+                values[(((int)corner.X + x) + (dx * (((int)corner.Y + y) + (dy * ((int)corner.Z + z)))))] = BitConverter.Int32BitsToSingle(value: words[local]);
             }
+        }
+
+        // The band of a final lattice these blocks bound (SdfLatticeBand): its blocks are these, aligned, so band block b
+        // is bounds block b, the last along an axis holding the samples past its predecessor that the pulled-back bounds
+        // block reaches. A band block is skipped where its bounds block is; it stores its samples where its bounds block
+        // was sampled, or where a bounds block whose samples overlap it (the pulled-back last, over the block before it)
+        // answers a value of its own, so every sample reads what a whole lattice expanded slab by slab would hold (Expand).
+        public SdfLatticeBand Band() {
+            var count = Fill.Length;
+            var stored = new bool[count];
+
+            for (var bz = 0; (bz < Count.Z); bz++) {
+                for (var by = 0; (by < Count.Y); by++) {
+                    for (var bx = 0; (bx < Count.X); bx++) {
+                        var block = Index(x: bx, y: by, z: bz);
+                        var fill = Fill[block];
+
+                        stored[block] = (float.IsNaN(f: fill) || OverlapDiffers(bx: bx, by: by, bz: bz, fill: fill));
+                    }
+                }
+            }
+            return new SdfLatticeBand(fill: Fill, samples: Dims, stored: stored);
+        }
+
+        // Whether a bounds block other than band block (bx, by, bz)'s own overlaps its samples with another fill or a
+        // sample: only the pulled-back last block along an axis overlaps, and only the block before it.
+        private bool OverlapDiffers(int bx, int by, int bz, float fill) {
+            var (ox, oy, oz) = (Overlapping(block: bx, count: Count.X, samples: Dims.X), Overlapping(block: by, count: Count.Y, samples: Dims.Y), Overlapping(block: bz, count: Count.Z, samples: Dims.Z));
+
+            if ((ox < 0) && (oy < 0) && (oz < 0)) { return false; }
+            foreach (var z in (ReadOnlySpan<int>)[bz, oz]) {
+                if (z < 0) { continue; }
+                foreach (var y in (ReadOnlySpan<int>)[by, oy]) {
+                    if (y < 0) { continue; }
+                    foreach (var x in (ReadOnlySpan<int>)[bx, ox]) {
+                        if ((x >= 0) && (BitConverter.SingleToInt32Bits(value: Fill[Index(x: x, y: y, z: z)]) != BitConverter.SingleToInt32Bits(value: fill))) { return true; }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // The pulled-back last block along an axis whose samples overlap band block `block`, or -1.
+        private static int Overlapping(int block, int count, int samples) => (((count >= 2) && (block == (count - 2)) && ((samples % BoundBlock) != 0)) ? (count - 1) : -1);
+
+        // Writes a final lattice's block slab answer into its band's samples, as a whole lattice would take it slab by
+        // slab: first the skipped bounds blocks of layers [first, end), each sample its block's fill and material zero,
+        // then every sampled block's samples over them. A band block that stores no samples reads its fill already, so
+        // only a skipped bounds block overlapping a stored band block is written, and only there: no skipped sample is
+        // written anywhere else.
+        public void Expand(in SdfMeshBakeRequest request, ReadOnlySpan<int> words, int first, int end, SdfLatticeSamples samples) {
+            var band = samples.Band;
+            var (dx, dy, dz) = Dims;
+
+            for (var bz = first; (bz < end); bz++) {
+                for (var by = 0; (by < Count.Y); by++) {
+                    for (var bx = 0; (bx < Count.X); bx++) {
+                        var fill = Fill[Index(x: bx, y: by, z: bz)];
+
+                        if (float.IsNaN(f: fill) || !OverlapsStored(band: band, bx: bx, by: by, bz: bz)) { continue; }
+
+                        var (cx, cy, cz) = (Corner(block: bx, samples: dx, size: Size.X), Corner(block: by, samples: dy, size: Size.Y), Corner(block: bz, samples: dz, size: Size.Z));
+
+                        for (var z = cz; (z < (cz + Size.Z)); z++) {
+                            for (var y = cy; (y < (cy + Size.Y)); y++) {
+                                for (var x = cx; (x < (cx + Size.X)); x++) {
+                                    if (samples.StoresAt(x: x, y: y, z: z)) { samples.Write(material: 0, value: fill, x: x, y: y, z: z); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            var count = request.Samples;
+            var corners = request.Blocks.Span;
+
+            for (var local = 0; (local < count); local++) {
+                var (block, x, y, z) = request.BlockSample(local: local);
+                var corner = corners[block];
+
+                samples.Write(material: words[count + local], value: BitConverter.Int32BitsToSingle(value: words[local]), x: ((int)corner.X + x), y: ((int)corner.Y + y), z: ((int)corner.Z + z));
+            }
+        }
+
+        // Whether bounds block (bx, by, bz)'s samples reach a band block that stores its samples: its own, or, for the
+        // pulled-back last along an axis, the one before it.
+        private static bool OverlapsStored(SdfLatticeBand band, int bx, int by, int bz) {
+            var (ox, oy, oz) = (Before(block: bx, count: band.Blocks.X, samples: band.Samples.X), Before(block: by, count: band.Blocks.Y, samples: band.Samples.Y), Before(block: bz, count: band.Blocks.Z, samples: band.Samples.Z));
+
+            foreach (var z in (ReadOnlySpan<int>)[bz, oz]) {
+                if (z < 0) { continue; }
+                foreach (var y in (ReadOnlySpan<int>)[by, oy]) {
+                    if (y < 0) { continue; }
+                    foreach (var x in (ReadOnlySpan<int>)[bx, ox]) {
+                        if ((x >= 0) && band.Stored(block: band.Block(bx: x, by: y, bz: z))) { return true; }
+                    }
+                }
+            }
+            return false;
+
+            static int Before(int block, int count, int samples) => (((count >= 2) && (block == (count - 1)) && ((samples % BoundBlock) != 0)) ? (count - 2) : -1);
         }
     }
 
@@ -196,7 +295,7 @@ public sealed partial class SdfMeshPathBake {
         }
         if (!group.QueueWork()) { return true; }
 
-        var field = Volatile.Read(location: ref m_field);
+        var field = group.FieldCount;
         var request = next;
 
         group.Contouring = true;
@@ -243,14 +342,15 @@ public sealed partial class SdfMeshPathBake {
 
     // On the pool, holding the group: classifies the lattice's blocks and gives the group the lattice it samples next (the
     // coarse lattice's blocks, or the final lattice's first slab), or finishes the group as empty when no block can hold the
-    // surface. The program is read under a claim of the job's own, and only while the bake still meshes the field the job
-    // was queued for; a field adopted since leaves the lattice unbounded, as a moved field does below.
+    // surface. The program is read under a claim of the job's own, and only while the group's instructions still stand
+    // where they stood when the job was queued (Group.FieldCount); a program that moved them since leaves the lattice
+    // unbounded, as a moved field does below.
     private void Bound(Group group, FinalLattice? final, in SdfMeshBakeRequest request, long field) {
         var started = SdfMeshBakeReport.StageStart.Now();
         SdfFieldEvaluator? evaluator = null;
 
         if (!group.TryGetProjectedEvaluator(field: field, evaluator: out evaluator)) {
-            if (ClaimProgram(field: field) is { } program) {
+            if (ClaimProgram(field: field, group: group) is { } program) {
                 try { evaluator = ProjectFieldEvaluator(field: field, group: group, program: program); } finally { program.Release(); }
             } else {
                 group.ReleaseProjectedField();
@@ -307,14 +407,14 @@ public sealed partial class SdfMeshPathBake {
         // Only the group's one running job reads or writes its trial.
         group.AffineTrial = ((group.AffineTrial.Walks + affineWalks), (group.AffineTrial.Settled + affineSettled));
 
-        if (empty && (Volatile.Read(location: ref m_field) == field)) { StoreEmpty(group); }
+        if (empty && group.Stands(field: field)) { StoreEmpty(group); }
 
         FinalLattice? emptied = null;
 
         using (EnterGate(site: BakeGate.Slab)) {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
-            var current = (Volatile.Read(location: ref m_field) == field);
+            var current = group.Stands(field: field);
             if (firstBox && current) {
                 group.BoxSign = sign;
                 m_accounts.SurfaceBox(sign, heightFunction);
@@ -578,16 +678,15 @@ public sealed partial class SdfMeshPathBake {
         };
     }
 
-    // Copies a block slab's answer into its final lattice's layers.
+    // Copies a block slab's answer into its final lattice's band.
     private static void DecodeBlocks(FinalLattice final, in SdfMeshBakeRequest request, ReadOnlySpan<int> words) {
         var blocks = request.BlockFill!;
 
         blocks.Expand(
             end: Math.Min(val1: blocks.Count.Z, val2: ((request.Slab + request.SlabPlanes + BoundBlock - 1) / BoundBlock)),
             first: (request.Slab / BoundBlock),
-            materials: final.Materials,
             request: in request,
-            values: final.Values,
+            samples: final.Samples!,
             words: words
         );
     }
@@ -599,7 +698,7 @@ public sealed partial class SdfMeshPathBake {
         var values = ArrayPool<float>.Shared.Rent(minimumLength: whole.Samples);
 
         try {
-            blocks.Expand(end: blocks.Count.Z, first: 0, materials: default, request: in request, values: values, words: System.Runtime.InteropServices.MemoryMarshal.Cast<float, int>(answered));
+            blocks.ExpandWhole(end: blocks.Count.Z, first: 0, request: in request, values: values, words: System.Runtime.InteropServices.MemoryMarshal.Cast<float, int>(answered));
             Refine(dispatched: request.Samples, group: group, request: in whole, values: values.AsSpan(start: 0, length: whole.Samples));
         } finally {
             ArrayPool<float>.Shared.Return(array: values);

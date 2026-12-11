@@ -77,7 +77,13 @@ public static partial class ExpressionSpelling {
         _ => ExpressionOp.Sum,
     };
 
-    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null, string? LetPrefix = null);
+    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null, string? LetPrefix = null,
+        FunctionPrinter? Functions = null);
+
+    internal sealed class FunctionPrinter {
+        internal readonly Dictionary<Subprogram, SharedFunction> Definitions = new(ReferenceEqualityComparer.Instance);
+        internal readonly HashSet<Subprogram> Active = new(ReferenceEqualityComparer.Instance);
+    }
 
     private static bool IsReduceSugar(string name) => (name is "count" or "sum" or "max" or "min");
     // A channel argument prints bare when the lexer reads it back as one word or one number.
@@ -332,6 +338,8 @@ public static partial class ExpressionSpelling {
         switch (instruction) {
             case { Payload: InstructionPayload.LetRead read } when read.Index >= 0:
                 return new BoundLetRead(read.Index);
+            case { Payload: InstructionPayload.Call { Bindings: { } } call }:
+                return LowerCall(call, subprograms, context);
             case { Payload: InstructionPayload.Let let } when let.Index >= 0 &&
                     (uint)let.Value < (uint)subprograms.Count && (uint)let.Body < (uint)subprograms.Count &&
                     let.Value < let.Body:
@@ -414,15 +422,15 @@ public static partial class ExpressionSpelling {
                         Binder: fold.Binder,
                         Body: body,
                         Family: fold.Family,
-                        Name: foldName
+                        Name: foldName,
+                        PerTick: fold.PerTick
                     )
                     : null
                 );
+            // Outside its fold's binder (a computed key's own program printed alone) the member spells as the reserved
+            // `$fold`, which the parser reads back as the member.
             case { Operation: ExpressionOp.Member }:
-                return ((context.Binder is { } bound)
-                    ? new Member(Name: bound)
-                    : null
-                );
+                return new Member(Name: (context.Binder ?? RuleFacts.FoldMemberKey));
             case { Operation: ExpressionOp.Select }:
                 return ((Pop(
                     count: 3,
@@ -481,6 +489,33 @@ public static partial class ExpressionSpelling {
             );
         }
         return null;
+    }
+
+    private static BoundCall? LowerCall(InstructionPayload.Call call, IReadOnlyList<Subprogram> subprograms, PrintContext context) {
+        var bindings = call.Bindings!;
+        if (context.Functions is not { } functions || (uint)call.Subprogram >= (uint)subprograms.Count ||
+            bindings.Count == 0 || subprograms[call.Subprogram] is not { Arity: 0 } declaration || !IsBinderName(declaration.Name)) {
+            return null;
+        }
+        if (!functions.Definitions.TryGetValue(declaration, out var function)) {
+            if (!functions.Active.Add(declaration)) { return null; }
+            var body = LowerBody(declaration, context with { Binder = null }, subprograms);
+            functions.Active.Remove(declaration);
+            if (body is null) { return null; }
+            function = new(declaration.Name, [.. bindings.Select(static binding => new BoundLetRead(binding.Index))], body);
+            functions.Definitions.Add(declaration, function);
+        }
+        var arguments = new SyntaxNode[bindings.Count];
+        for (var index = 0; index < arguments.Length; index++) {
+            var binding = bindings[index];
+            if (binding.Index < 0 || index >= function.Parameters.Count || function.Parameters[index].Index != binding.Index ||
+                (uint)binding.Initializer >= (uint)subprograms.Count ||
+                LowerBody(subprograms[binding.Initializer], context, subprograms.Take(binding.Initializer).ToArray()) is not { } argument) {
+                return null;
+            }
+            arguments[index] = argument;
+        }
+        return new(function, arguments);
     }
     // A fold body is a whole program of its own, so it lowers through the same walk against a fresh stack.
     private static SyntaxNode? LowerBody(Subprogram body, PrintContext context, IReadOnlyList<Subprogram> subprograms) {
@@ -1074,13 +1109,13 @@ public static partial class ExpressionSpelling {
             return false;
         }
     }
-    /// <summary>Renders a program in the infix spelling <see cref="TryParse(string?, out ExpressionProgram, out string)"/> reads back to the same program, with
-    /// only the parentheses precedence requires.</summary>
+    /// <summary>Renders a program in infix spelling with the parentheses its precedence requires.
+    /// Authored lexical functions use the same source spelling as <see cref="TryPrintSource(ExpressionProgram, out string)"/>.</summary>
     /// <param name="program">The program.</param>
     /// <param name="text">The spelling, when the program is well-formed.</param>
     /// <returns><see langword="false"/> when the program underflows, leaves more than one value, or carries an
-    /// instruction the infix grammar does not spell — a <see cref="ExpressionOp.Call"/> into a shared subprogram,
-    /// which only the IR form spells.</returns>
+    /// instruction the infix grammar does not spell, such as a stack-operand <see cref="ExpressionOp.Call"/>.
+    /// An authored function prints as a local lambda and its invocations.</returns>
     public static bool TryPrint(ExpressionProgram program, out string text) =>
         TryPrint(
             parentLevel: 0,
@@ -1102,8 +1137,9 @@ public static partial class ExpressionSpelling {
     private static bool TryPrint(ExpressionProgram program, int parentLevel, out string text, PrintContext context = default) {
         ArgumentNullException.ThrowIfNull(program);
 
+        context = context with { Functions = HasCall(program.Instructions) || program.Subprograms.Any(static body => HasCall(body.Instructions)) ? new() : null };
         if (context.LetPrefix is null && (HasLet(program.Instructions) ||
-            program.Subprograms.Any(static body => HasLet(body.Instructions)))) {
+            program.Subprograms.Any(static body => HasLet(body.Instructions)) || context.Functions is not null)) {
             var prefix = LetNamePrefix;
             while (NamesStartWith(program, prefix) ||
                 context.Binder?.StartsWith(prefix, StringComparison.Ordinal) == true ||
@@ -1134,14 +1170,33 @@ public static partial class ExpressionSpelling {
         }
         var builder = new StringBuilder();
 
+        var definitions = context.Functions?.Definitions;
+        var declaresFunctions = definitions is { Count: > 0 };
+        if (declaresFunctions) {
+            if (parentLevel != 0) { builder.Append('('); }
+            foreach (var function in definitions!.Values) {
+                builder.Append("let ").Append(function.Name).Append(" = (");
+                for (var index = 0; index < function.Parameters.Count; index++) {
+                    if (index > 0) { builder.Append(", "); }
+                    builder.Append(function.Parameters[index].PrintedName(context));
+                }
+                builder.Append(") => ");
+                function.Body.Print(builder, 0, false, context);
+                builder.Append(" in ");
+            }
+        }
         stack.Pop().Print(
             into: builder,
-            parentLevel: parentLevel,
+            parentLevel: declaresFunctions ? 0 : parentLevel,
             rightOperand: false,
             context: context
         );
+        if (declaresFunctions && parentLevel != 0) { builder.Append(')'); }
         text = builder.ToString();
         return true;
+
+        static bool HasCall(IReadOnlyList<Instruction> instructions) =>
+            instructions.Any(static instruction => instruction?.Payload is InstructionPayload.Call { Bindings: not null });
 
         static bool HasLet(IReadOnlyList<Instruction> instructions) =>
             instructions.Any(static instruction => instruction?.Operation == ExpressionOp.Let);
@@ -1189,6 +1244,7 @@ public static partial class ExpressionSpelling {
         private Dictionary<List<Instruction>, List<object?>>? m_origins;
 
         public List<Subprogram> Subprograms { get; } = [];
+        public Dictionary<SharedFunction, int> Functions { get; } = new(ReferenceEqualityComparer.Instance);
 
         public int Add(string name, int arity, List<Instruction> instructions) {
             Subprograms.Add(item: new Subprogram(
@@ -1228,6 +1284,43 @@ public static partial class ExpressionSpelling {
                     if (marks[index] is { } origin) { origins.Add(item: new InstructionOrigin(Instruction: index, Origin: origin, Subprogram: subprogram)); }
                 }
             }
+        }
+    }
+
+    /// <summary>A rule function's bound declaration, held by all calls of it in the operand.</summary>
+    /// <param name="Name">The function's authored name.</param>
+    /// <param name="Parameters">The lexical identities its body reads.</param>
+    /// <param name="Body">The body in the declaring scope.</param>
+    public sealed record SharedFunction(string Name, IReadOnlyList<BoundLetRead> Parameters, SyntaxNode Body);
+
+    /// <summary>A call of a rule function with lazy initializers from the calling scope.</summary>
+    /// <param name="Function">The shared declaration.</param>
+    /// <param name="Arguments">The argument initializers in parameter order.</param>
+    public sealed record BoundCall(SharedFunction Function, IReadOnlyList<SyntaxNode> Arguments) : SyntaxNode {
+        internal override int Level => PrimaryLevel;
+
+        internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
+            if (!builder.Functions.TryGetValue(Function, out var body)) {
+                var instructions = new List<Instruction>();
+                Function.Body.Emit(instructions, builder);
+                builder.Functions.Add(Function, body = builder.Add(Function.Name, 0, instructions));
+            }
+            var bindings = new CallBinding[Arguments.Count];
+            for (var index = 0; index < bindings.Length; index++) {
+                var instructions = new List<Instruction>();
+                Arguments[index].Emit(instructions, builder);
+                bindings[index] = new(Function.Parameters[index].Index, builder.Add(string.Empty, 0, instructions));
+            }
+            into.Add(new Instruction(ExpressionOp.Call, new InstructionPayload.Call(body, bindings)));
+        }
+
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
+            into.Append(Function.Name).Append('(');
+            for (var index = 0; index < Arguments.Count; index++) {
+                if (index > 0) { into.Append(", "); }
+                Arguments[index].Print(into, 0, false, context);
+            }
+            into.Append(')');
         }
     }
 
@@ -1644,7 +1737,9 @@ public static partial class ExpressionSpelling {
         internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Of(operation: ExpressionOp.Member));
         internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(value: Name);
     }
-    private sealed record FoldCall(string Name, string Family, string Binder, SyntaxNode Body) : SyntaxNode {
+    // `PerTick` is a paced arg fold's members a tick (`argmax(row, x -> score, perTick: 8)`), zero for a fold weighed
+    // at once.
+    private sealed record FoldCall(string Name, string Family, string Binder, SyntaxNode Body, int PerTick = 0) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
         internal override void EmitCore(List<Instruction> into, ProgramBuilder builder) {
@@ -1658,6 +1753,7 @@ public static partial class ExpressionSpelling {
                 binder: Binder,
                 family: Family,
                 operation: FoldOperation(name: Name),
+                perTick: PerTick,
                 subprogram: builder.Add(
                     arity: 0,
                     instructions: body,
@@ -1669,8 +1765,21 @@ public static partial class ExpressionSpelling {
             into.Append(value: Name).Append(value: '(').Append(value: PrintName(name: Family)).Append(value: ", ").Append(value: Binder).Append(value: " -> ");
 
             Body.Print(into, 0, rightOperand: false, context with { Binder = Binder });
+            if (PerTick != 0) {
+                into.Append(value: ", ").Append(value: PerTickOption).Append(value: ": ").Append(value: PerTick.ToString(provider: CultureInfo.InvariantCulture));
+            }
             into.Append(value: ')');
         }
+    }
+    // The named option that paces an arg fold, and the one check every front end reads its value through: a positive
+    // whole number of members a tick, on argmin or argmax alone.
+    private const string PerTickOption = "perTick";
+    private static int PacedMembers(string name, decimal value) {
+        if ((name is not ("argmin" or "argmax")) || (value != decimal.Truncate(d: value)) || (value < 1m) || (value > int.MaxValue)) {
+            throw new SyntaxException(message: $"'{PerTickOption}' paces argmin or argmax by a whole number of members a tick, from 1, not '{name}' by {value.ToString(provider: CultureInfo.InvariantCulture)}");
+        }
+
+        return ((int)value);
     }
 
     private static VectorOperand ConvertToVectorOperand(SyntaxNode node) => node switch {
@@ -2027,12 +2136,30 @@ public static partial class ExpressionSpelling {
             } finally {
                 m_binder = null;
             }
+
+            var perTick = 0;
+
+            if (Accept(punctuation: ",")) {
+                Prime();
+                if ((m_kind != Lexeme.Name) || (m_value != PerTickOption)) {
+                    throw Fail(message: $"'{name}' takes '{PerTickOption}:' after its body here{Found()}");
+                }
+                Advance();
+                Expect(punctuation: ":");
+                Prime();
+                if (m_kind != Lexeme.Number) {
+                    throw Fail(message: $"'{PerTickOption}:' takes a whole number of members here{Found()}");
+                }
+                perTick = PacedMembers(name: name, value: ParseNumber(lexeme: m_value, start: m_start));
+                Advance();
+            }
             Expect(punctuation: ")");
             return new FoldCall(
                 Binder: binder,
                 Body: body,
                 Family: family,
-                Name: name
+                Name: name,
+                PerTick: perTick
             );
         }
         // Whether what follows the comma in hand is a reduction's option rather than a fold's binder.
@@ -2095,7 +2222,8 @@ public static partial class ExpressionSpelling {
                 do {
                     if (ChannelSpelling.TakesExpressionAt(
                         channel: name,
-                        index: arguments.Count
+                        index: arguments.Count,
+                        operation: ((arguments is [ChannelArgument.Word first, ..]) ? first.Text : null)
                     )) {
                         var node = ParseExpression();
                         var builder = new ProgramBuilder();
@@ -2325,13 +2453,15 @@ public static partial class ExpressionSpelling {
                             : null
                         );
 
+                        // The binder reads the member, and so does the reserved `$fold`, the member's spelling in a computed
+                        // key's program printed apart from its fold.
                         if (
                             !quoted &&
-                            string.Equals(
+                            (string.Equals(
                             a: name,
                             b: m_binder,
                             comparisonType: StringComparison.Ordinal
-                        )
+                        ) || ((channel is null) && string.Equals(a: name, b: RuleFacts.FoldMemberKey, comparisonType: StringComparison.Ordinal)))
                         ) {
                             return new Member(Name: name);
                         }
@@ -2609,9 +2739,8 @@ public static partial class ExpressionSpelling {
                 builder: builder,
                 into: instructions
             );
-            if (instructions.Exists(match: static instruction => (instruction.Operation == ExpressionOp.Member))) {
-                throw Fail(message: $"a key computes from the fold member '{m_binder}'; a key reads the member only bare, as [{m_binder}]");
-            }
+            // A key computing from the member prints it as `$fold`, read back as the member when the key is compiled
+            // in its fold's body.
             return $"{RuleFacts.ExpressionKeyPrefix}{Print(program: new ExpressionProgram(Instructions: instructions) { Subprograms = builder.Subprograms })}";
         }
     }

@@ -32,7 +32,9 @@ Every lab on a floor is built on the labs' stage (`import "stage" defaults`,
 Moth through the standard player module at its centre spawn `stage`), and a lab
 standing its own site (the tree's) or seating another character (the avatar
 lab's home, which seats the standard's walker) on the set itself
-(`import "../set" defaults`), which seats no one, composing its own player. A lab
+(`import "../set" defaults`), which seats no one, composing its own player. The
+minimal lab is the one exception: its subject is the standard alone, so it
+imports nothing else (below). A lab
 that declares a spawn point names where its seats boot (`bodies.seatSpawns`),
 or composition refuses it, and `puck reach` checks every lab's spawns and route
 points stand on ground and are walked to
@@ -56,8 +58,7 @@ A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
   avatar imports noclip ahead of its player, as the stage does, so noclip's kit
   selector reads before the suits'.
 - **A sky mode** ([lab-time.puck](lab-time.puck)): `day`, `night` or `active`,
-  booting in `day`. A lab's sky is never the debug world's 24-minute cycle by
-  default. Day holds the sky clock at noon and night at midnight, so a look or a
+  booting in `day`. A lab's sky never runs a day cycle by default. Day holds the sky clock at noon and night at midnight, so a look or a
   timing reading is judged under a pinned sky; active lets the lab's day cycle
   run from where it stands.
 
@@ -95,6 +96,19 @@ camera sees before naming anything in a frame (`world.view.camera`,
 `world.view.pick`).
 
 ## The labs
+
+### Minimal
+
+[minimal.puck](minimal.puck): the standard's plain walker
+([walker.puck](../../standard/walker.puck)) on an 18 m floor under the engine's
+default sky, with one seat at `start`. It imports the standard and nothing
+else: no lab-standard, no stage and no gallery module. That makes it the worked
+example an author starts a world from, since everything it seats, frames, binds
+and builds with is the standard's and it declares only its floor, its spawn
+point, its seats and a route. It is also the smallest world that boots, so it
+hosts the benchmark's `walk` route, the remote pair
+(`puck benchmark --world worlds/debug/labs/minimal.puck --route walk --remote local`)
+and the four-seat run. Its body capacity of 8 leaves room for those seats.
 
 ### Climbing
 
@@ -462,6 +476,46 @@ that index:
   `world.view.pick` or a presented burst shows it facing its travel, turning
   through a heading change over a few tenths of a second, never snapping; while
   it hovers it keeps the heading it last flew on.
+- **The expression.** Each companion wears its roster kind's creation
+  ([Mintstitch](../../standard/companions/mintstitch.puck) and
+  [Tangerine](../../standard/companions/tangerine.puck), built to
+  [the build specification](../../../docs/game/art/companion-concept-pack/build-spec.md)),
+  and shows its mood in its eye, its pose and its light
+  ([companion-expression.puck](../../standard/companion-expression.puck)).
+  `companion.mood <owner> <mood> <seconds>` cues a mood by its position in
+  `companionMoods` (0 content to 14 focused) and `companion.mood.clear <owner>`
+  drops it; `body.state <body>` reads `companionMood`, and `body.rig <body> lid`
+  the lid's turn. The cameras `companion-portrait` and `companion-portrait-2`
+  ride before each companion's face (`view.override camera companion-portrait`).
+  Windowed, in presented bursts: its wings or flippers beat as it hovers, its
+  eye follows what it attends to and blinks, `lab.swing` startles and scares
+  seat 1's companion, a noticed interest delights it and then holds its
+  curiosity, a lock focuses it and the guided flight makes it determined, and
+  each cued mood lights the regions the build specification names in that
+  mood's tint. A change of mood cross-fades the two moods' light, with no dark
+  frame between them (pause a few ticks after a cue to hold one), and the
+  beat, the blink and the startle move at the display's rate between ticks.
+  `lab.sky.night` shows the light as a glow, and `world.lighting` lists the
+  two lights each companion carries (`companion0-glow`), which trade power
+  and tint through a change (`world.state companionGlowPower0`).
+  `view.override layout companion-portraits` shows both portraits side by
+  side. Mintstitch's antennae lean by mood, trail its acceleration and ring;
+  each mood arrives with a kick (delight springs open, a scare recoils); and
+  the hover beat quickens with a lively mood and with speed.
+  [companion-tests.puck](companion-tests.puck) reads what the simulation
+  decides headless (`puck test worlds/debug/labs/companion-tests.puck --jobs 1
+  --reproduce`): the mood each cue and sense asks for, a cue's lapse, danger's
+  hold, the startle, the blink's rest and the lights' power.
+  [companion-motion.scenarios.json](companion-motion.scenarios.json) is the
+  companions' motion judged on pinned ticks (`puck motion --world
+  worlds/debug/labs/companion.puck --scenarios
+  worlds/debug/labs/companion-motion.scenarios.json`): the hover, the blink,
+  the startle, each of the fifteen moods as it arrives and as it holds, and a
+  dart and a walk beside its owner for each kind, on the `companion-motion`
+  layout (both portraits, seat 1's companion from its side, and the chase).
+  Each scenario's note says what its sheet should show. `lab.feed.off` hides
+  the window's feed of the companion's eye, which otherwise covers a corner
+  of every capture; the scenarios switch it off themselves.
 - **The guided flight.** Windowed on `companion-chase`, both laps play in one
   unbroken shot from behind her companion as it leads her, turning toward each point
   as she nears the last, through the tower's pylons and back over the start,
@@ -687,6 +741,37 @@ replays every tick with the schedule off and compares the states): the crates st
 roll the ramp down and give up their height, a walker run into a stack moves its first crate, a walker run at the walls
 stops at the first, and a walker steps up the low flight of stairs.
 
+### Platforming
+
+[platforming.puck](platforming.puck): the motion a side-on game is made of, at 60 ticks a second. A capsule runner is
+seated through the standard's side-on seat ([side-on.puck](../../standard/side-on.puck)): the player module with its
+chase camera left out, the side-on camera, a fixed view that frames a focus the rules keep ahead of the body, and
+controls that bind only the run along the lane. The runner's moves are the standard's player actions
+([actions.puck](../../standard/player/actions.puck)): a jump with a buffer and a grace off a ledge
+(`jumpAction`'s `buffer` and `coyote`), a wall slide (`wallSlideAction`), a wall jump (`wallJump`), a drop through a
+platform (`dropThrough`) and a glide (`glideAction`). Its motion is held to the lane's plane
+(`motion: { plane: sideOnPlane() }`), so a body posed off the lane stands on it again from its next move.
+
+The course runs along world X, left to right: two steps (1 m and 2.5 m), a ledge 3.5 m up, two walls 4 m apart whose
+faces a body can hold, and three shelves a jump apart, each a solid met from above only
+(`solid { from [0, 1, 0] passes ["dropping"] }`).
+
+Places: `start`, `walls` and `shelves`; `debug.go <place>` poses a body there.
+What decides each, read with `body.where 0` after scripted presses (`body.press strafe 1 1`, `body.press jump 1 0.3`):
+
+- **The run.** A held `strafe` reaches 8 m/s inside a tenth of a second and stops as fast, the body facing along X and
+  its Z staying 0.
+- **The jump.** A held jump tops out about 3.2 m up after a third of a second; a tap is a hop. A press up to a tenth
+  of a second before landing jumps on landing, and one up to a tenth of a second after running off an edge still
+  jumps.
+- **The walls.** Driven into a wall in the air the body holds it (`facts=…holdingunwalkable`) and slides at 3 m/s. A
+  jump key still held from the ground does not jump off it; a fresh press does, and its `wallJumping` timer runs.
+- **The shelves.** A jump from under a shelf passes through it and lands on its top. `body.press down 1 0.3` then a
+  jump press drops through to the shelf below, which catches the body.
+- **The glide.** A `glide` press in the air, held, holds the fall at 2.5 m/s; letting go falls again.
+- **The view.** `world.view.camera` reads an eye 14 m in front of the lane looking down -Z whatever way the body
+  spawns or turns, and the picture stops at the course's ends.
+
 ### Shapes
 
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as
@@ -746,11 +831,10 @@ Places: `hero` on the floor and `figure` just before the figure.
 
 ### Board games
 
-[board-games.puck](board-games.puck): the physical chess table beside a game
-station playing chess, Klondike and FreeCell; its header says what it holds and
-why the Go and Reversi tables are not there yet. The station's two chairs each
+[board-games.puck](board-games.puck) holds one game station playing every game
+of the gallery's catalog; its header says what it holds. Its four chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
-station-table` lists who holds which;
+station0-table` lists who holds which;
 `WorldEngagement` is the engine's chair contract),
 and its admission lets a remote player sit too: `puck benchmark serve --world
 worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`

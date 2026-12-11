@@ -84,10 +84,27 @@ public static partial class ExpressionSpelling {
 
     private static SyntaxNode NumberBindings(SyntaxNode syntax) {
         Dictionary<BoundLetRead, int>? active = null;
+        Dictionary<SharedFunction, SharedFunction>? functions = null;
         var next = 0;
         return Number(syntax);
 
         SyntaxNode Number(SyntaxNode node) {
+            if (node is BoundCall call) {
+                functions ??= new(ReferenceEqualityComparer.Instance);
+                if (!functions.TryGetValue(call.Function, out var function)) {
+                    var parameters = new BoundLetRead[call.Function.Parameters.Count];
+                    active ??= new(ReferenceEqualityComparer.Instance);
+                    for (var index = 0; index < parameters.Length; index++) {
+                        var parameter = call.Function.Parameters[index];
+                        active.Add(parameter, next);
+                        parameters[index] = parameter with { Index = next++ };
+                    }
+                    var body = ResolveSyntax(Number(call.Function.Body), binder: null);
+                    foreach (var parameter in call.Function.Parameters) { active.Remove(parameter); }
+                    functions.Add(call.Function, function = call.Function with { Parameters = parameters, Body = body });
+                }
+                return call with { Function = function, Arguments = [.. call.Arguments.Select(Number)] };
+            }
             if (node is BoundLet let) {
                 var index = next++;
                 var value = Number(let.Value);
@@ -214,7 +231,9 @@ public static partial class ExpressionSpelling {
                 return StateChannelRef.Parse(name.Name);
             case SourceIndex { Target: SourceName { Quoted: false } row } index:
                 var inner = ResolveSyntaxKey(index.Index, binder);
-                if (inner.Call?.Channel != "expr") {
+                // A cell indirection names a fixed or bound inner key; one keyed by the fold member is a computed key,
+                // whose program reads the member in the body.
+                if ((inner.Call?.Channel != "expr") && (inner.Spelling != RuleFacts.FoldMemberKey)) {
                     return StateChannelRef.OfCall(new ChannelCall("cell", [ChannelSpelling.Argument(row.Name), .. KeyWords(inner)]));
                 }
                 break;
@@ -229,11 +248,9 @@ public static partial class ExpressionSpelling {
                 return read.Reference;
             }
         }
-        var program = EmitProgram(resolved);
-        if (program.Instructions.Any(static instruction => instruction.Operation == ExpressionOp.Member)) {
-            throw new SyntaxException($"a key computes from the fold member '{binder}'; a key reads the member only bare, as [{binder}]");
-        }
-        return ComputedKey(program);
+        // A key may compute from the fold member: its program runs in the body in front of the read, as the bare
+        // member's one token does.
+        return ComputedKey(EmitProgram(resolved));
     }
 
     /// <summary>Returns the key a computed program names: the rule local the program reads, when it is one bare read
@@ -261,7 +278,7 @@ public static partial class ExpressionSpelling {
 
     private static string FamilySelection(SourceName name, SyntaxNode index) => $"{name.Name}[{PrintSyntax(index, static _ => throw new SyntaxException("an unresolved atom cannot select a family member"))}]";
 
-    private static bool ContainsLexicalSyntax(SyntaxNode node) => SourceAny(match: static current => (current is BoundLetRead or BoundLet), node: node);
+    private static bool ContainsLexicalSyntax(SyntaxNode node) => SourceAny(match: static current => (current is BoundLetRead or BoundLet or BoundCall), node: node);
 
     private static SyntaxNode ResolveSyntaxCall(SourceCall call, string? binder) {
         var name = ExpressionVocabulary.Canonical(call.Name);
@@ -273,11 +290,17 @@ public static partial class ExpressionSpelling {
             (arguments.Count == 1 || arguments[1].Name == "space")) {
             return new EmbedLiteral(embed.Value, arguments.Count == 2 ? ArgumentWord(arguments[1].Value) : null);
         }
-        if (IsFoldName(name) && arguments is [{ Name: null, Value: SourceName family }, { Name: null, Value: SourceLambda lambda }]) {
+        if (IsFoldName(name) && arguments is [{ Name: null, Value: SourceName family }, { Name: null, Value: SourceLambda lambda }, ..] &&
+            ((arguments.Count == 2) || ((arguments.Count == 3) && (arguments[2].Name == PerTickOption)))) {
             if (binder is not null || lambda.AdditionalParameters.Count != 0 || !IsBinderName(lambda.Binder)) {
                 throw new SyntaxException($"'{name}' binds one member and nests at most once");
             }
-            return new FoldCall(name, family.Name, lambda.Binder, ResolveSyntax(lambda.Body, lambda.Binder));
+            var perTick = ((arguments.Count == 3)
+                ? ((Ungrouped(arguments[2].Value) is Literal { Value: var members })
+                    ? PacedMembers(name: name, value: members)
+                    : throw new SyntaxException($"'{PerTickOption}:' takes a whole number of members, written as a number or a name bound to one"))
+                : 0);
+            return new FoldCall(name, family.Name, lambda.Binder, ResolveSyntax(lambda.Body, lambda.Binder), perTick);
         }
         if (IsReduceSugar(name) && arguments.Count >= 1) {
             return ResolveSyntaxReduction(name, arguments, binder);
@@ -303,9 +326,10 @@ public static partial class ExpressionSpelling {
             throw new SyntaxException($"'{call.Name}' takes positional channel arguments");
         }
         var bound = new List<ChannelArgument>(arguments.Count);
+        var channelOperation = (arguments is [{ Value: SourceName first }, ..]) ? first.Name : null;
         for (var index = 0; index < arguments.Count; index++) {
             var argument = arguments[index].Value;
-            if (ChannelSpelling.TakesExpressionAt(call.Name, index)) {
+            if (ChannelSpelling.TakesExpressionAt(call.Name, index, channelOperation)) {
                 bound.Add(ChannelSpelling.ExpressionArgument(EmitProgram(ResolveSyntax(argument, binder))));
             } else if (ZoneArgument(argument, binder) is { } zone) {
                 bound.Add(zone);

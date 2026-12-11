@@ -49,11 +49,13 @@ function steppedPlatesPaints(colourway) = suitNoPaints with {
   lights: true
 }
 
-template steppedPlatesShapes() {
+// Emits the stepped plates over the chassis's torso and arms, whose forearms carry worn screens while `wornScreens`
+// holds.
+template steppedPlatesShapes(wornScreens) {
   suitTorso()
 
   for (side, isRight) in ["left", "right"] {
-    suitArm(side: side, isRight: isRight)
+    suitArm(side: side, isRight: isRight, screens: wornScreens)
   }
 
   // ---- The chest plate, its neck cut and the three waist plates riding it ----

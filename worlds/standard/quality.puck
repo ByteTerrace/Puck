@@ -369,8 +369,16 @@ render {
     // Machine (RADV NAVI33)", 8 GiB of its own memory) on a 16 GiB host, so, unlike the Deck, its host and device bars
     // are separate. Both are play budgets: three quarters of the card (6 GiB of 8, the share the 2060 takes of its
     // 6 GiB) leaves the compositor, the Steam overlay and the driver their room, and half the host (8 GiB of 16) leaves
-    // the system, Steam and the baking a player's process draws on beside play. Its frame bar is the 2060's, and it runs
-    // the high tier's preset until a table of its own is authored for its path.
+    // the system, Steam and the baking a player's process draws on beside play. Its frame bar is the 2060's.
+    //
+    // Its table is the `high` look along its own path. At the full preset a night scene of a dozen point lights ran its
+    // views, surface and filter passes about a tenth over the 60 Hz budget, so its views shade the medium tier's share
+    // of the display's width and height (about 0.87, three quarters of the pixels) and reconstruct the rest over time,
+    // as the 2060's do at three quarters; and its screen-space reflections are the medium tier's, whose rays answer
+    // with the irradiance volume sooner. That share is its ceiling: its views' grid follows the GPU's frame time
+    // beneath it, so a place whose frame would pass the period shades fewer pixels instead, down to the high tier's
+    // floor (`Quarter`: a quarter of the pixels, half the display's width and height). Everything else is the high
+    // tier's.
     {
       name: "steam-machine"
       match: "Steam Machine"
@@ -378,6 +386,11 @@ render {
       deviceMemoryMiB: 6144
       hostMemoryMiB: 8192
       frameBar { width: 1920, height: 1080, hertz: 60 }
+      table: qualityTiers.high with {
+        reflections: qualityTiers.medium.reflections
+        renderScale: qualityTiers.medium.renderScale
+        dynamicResolution: true
+      }
     }
   ]
   // What a nested view (a window, a portal, a filmed camera's screen, a session's screen) gives up at each share of the

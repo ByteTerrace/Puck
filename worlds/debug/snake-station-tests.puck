@@ -1,0 +1,122 @@
+// Snake on a game station of its own (game-stations.puck's gameStationRoom, the standard's Snake station over its game,
+// ../standard/games/snake/station.puck): `puck test worlds/debug/snake-station-tests.puck --reproduce`.
+// Tests solo start when seat 1 sits, sub-tick double turn inside a single tick (`player.signal ... at:0.001 / at:0.002`),
+// touch swipe steering, two-player versus when seat 1 and seat 2 both sit, NEW GAME and GAMES.
+
+schema: "puck.world.definition.v1"
+documentId: "snake-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(
+  stations: [rootStation],
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["snake"])
+)
+
+// Idle station waits quietly until a player sits down; sitting at the near chair starts a solo run for snake 1.
+test "sitting down starts a solo run for the seated chair" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    ticks 5
+    seat1: body.press interact
+    ticks 8
+  }
+  expect {
+    snakeTable[0] == 1
+    snakeStage[0] == 1
+    snakeSolo[0] == 1
+    snakeAlive1[0] == 1
+    snakeAlive3[0] == 0
+    snakeFoodPlaced[0] == 1
+    gameStationStatus[0] == "SOLO RUN  -  STEER WITH KEYS, STICK OR SWIPE"
+  }
+}
+
+// Two quick turns pressed inside the SAME tick (sub-tick ingress: W at 0.001s then A at 0.002s from the near chair,
+// turning ahead (+Z) then left (+X) into a crisp U-turn from heading -X) are both preserved and executed over two beats.
+test "two quick turns inside one tick are both preserved through sub-tick ingress" {
+  given {
+    gameStationGame[0] = 0
+    snakeStartPeriod[0] = 6
+  }
+  when {
+    seat1: body.press interact
+    ticks 6
+    seat1: player.signal keyboard.w press at:0.001
+    seat1: player.signal keyboard.a press at:0.002
+    ticks 14
+  }
+  expect {
+    snakeAlive1[0] == 1
+    snakeHeading1[0] == 0
+    snakeHead1[0] >= 64
+  }
+}
+
+// A touch swipe across the glass steers snake 1 in the swipe direction (+Z).
+test "a touch swipe across the glass steers the snake" {
+  given {
+    gameStationGame[0] = 0
+    snakeStartPeriod[0] = 6
+  }
+  when {
+    seat1: body.press interact
+    ticks 6
+    seat1: source.contact 1 down 0 3 -0.2 0 -1 0
+    ticks 1
+    seat1: source.contact 1 up 0 3 0.25 0 -1 0
+    ticks 8
+  }
+  expect {
+    snakeAlive1[0] == 1
+    snakeHeading1[0] == 1
+  }
+}
+
+// Two seated players (near and far chairs) spawn two snakes in versus mode on NEW GAME.
+test "two seated players play versus with two snakes" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    seat2: body.press interact 1 0.2 1
+    ticks 6
+    seat1: source.contact 1 down -0.67 3 -0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up -0.67 3 -0.91 0 -1 0
+    ticks 6
+  }
+  expect {
+    snakeStage[0] == 1
+    snakeSolo[0] == 0
+    snakeAlive1[0] == 1
+    snakeAlive3[0] == 1
+    snakeAlive2[0] == 0
+    snakeAlive4[0] == 0
+    gameStationStatus[0] == "ARENA LIVE  -  LAST SNAKE MOVING WINS"
+  }
+}
+
+// GAMES returns to the chooser and pauses Snake.
+test "GAMES pauses Snake and returns to choosing" {
+  given {
+    gameStationGame[0] = 0
+  }
+  when {
+    seat1: body.press interact
+    ticks 8
+    seat1: source.contact 1 down 0.67 3 -0.91 0 -1 0
+    ticks 2
+    seat1: source.contact 1 up 0.67 3 -0.91 0 -1 0
+    ticks 6
+  }
+  expect {
+    gameStationGame[0] == -1
+    snakeTable[0] == 0
+  }
+}

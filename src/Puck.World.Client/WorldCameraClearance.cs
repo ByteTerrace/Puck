@@ -303,11 +303,12 @@ public sealed class WorldCameraClearance {
         return (room >= probe.KeepOut(direction: direction));
     }
     // Where the eye belongs this frame before easing: the lowest rise at which it fits, and how far out it stands there.
-    private static (WorldCameraClearanceMode Mode, float Rise, float Length) Goal(in Probe probe, Vector3 direction, Vector3 level, Vector3 up, float elevation, float maxRise, bool crowds) {
+    // The first fit asks through the held answer of firstQuestion.
+    private static (WorldCameraClearanceMode Mode, float Rise, float Length) Goal(in Probe probe, Vector3 direction, Vector3 level, Vector3 up, float elevation, float maxRise, bool crowds, int firstQuestion) {
         var fits = Fits(
             direction: direction,
             probe: in probe,
-            question: GoalQuestion,
+            question: firstQuestion,
             room: out var room
         );
 
@@ -479,6 +480,10 @@ public sealed class WorldCameraClearance {
             : Vector3.Zero
         );
 
+        var targetObstructed = ((clearance.ObstructedTargetSkin > 0f) && (field is not null) && field.Overlap(
+            center: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: target)),
+            radius: FixedQ4816.FromDouble(value: eyeRadius)
+        ));
         var probe = new Probe(
             answers: m_answers,
             scale: scale,
@@ -487,12 +492,13 @@ public sealed class WorldCameraClearance {
             subject: in subject,
             target: target,
             clearance: in clearance,
-            targetObstructed: ((clearance.ObstructedTargetSkin > 0f) && (field is not null) && field.Overlap(
-                center: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: target)),
-                radius: FixedQ4816.FromDouble(value: eyeRadius)
-            ))
+            targetObstructed: targetObstructed
         );
-        var (mode, goalRise, goalLength) = Goal(crowds: cutaway, direction: direction, elevation: elevation, level: level, maxRise: maxRise, probe: in probe, up: upAxis);
+        // With the target unshifted and unobstructed, the goal's first fit asks the rest probe's question itself (the same
+        // target, direction, radius, length and skins), so it reads the answer the rest probe holds rather than sweeping
+        // the same path a second time into its own.
+        var goalFirst = (((displacement == Vector3.Zero) && !targetObstructed) ? RestQuestion : GoalQuestion);
+        var (mode, goalRise, goalLength) = Goal(crowds: cutaway, direction: direction, elevation: elevation, firstQuestion: goalFirst, level: level, maxRise: maxRise, probe: in probe, up: upAxis);
         var eased = Ease(
             follower: ref m_arm,
             deltaSeconds: deltaSeconds,

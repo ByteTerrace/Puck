@@ -382,16 +382,37 @@ public sealed partial class WorldInputRuntime {
         if (answered != 0U) { owner.Answer = new WorldInputAnswer(Epoch: batch.Epoch, Owner: principal, Sequence: answered, Tick: Interval.Tick); }
     }
     /// <summary>Accepts a timing-bearing batch only for its admitted identity and current authoritative tuple.</summary>
-    public bool TryAdmit(Principal principal, in WorldInputBatch batch, out string reason, int? bodyIndex = null, bool retime = false) {
+    /// <param name="principal">The input owner the batch was sent as.</param>
+    /// <param name="batch">The batch.</param>
+    /// <param name="reason">The named refusal, on failure.</param>
+    /// <param name="presses">The batch's presses at the times the owner's door admitted them
+    /// (<see cref="WorldInputOwner.TryAdmit(in WorldInputBatch, WorldInputInterval, ReadOnlySpan{WorldInputInterval}, out string, out WorldAdmittedPresses, ReadOnlySpan{int}, bool)"/>),
+    /// when this returns <see langword="true"/>.</param>
+    /// <param name="bodyIndex">The body the batch targets, or <see langword="null"/> for the owner's route.</param>
+    /// <param name="retime">Whether a claim the door cannot honour is moved to the admitting interval.</param>
+    /// <returns><see langword="true"/> when the batch was admitted.</returns>
+    public bool TryAdmit(Principal principal, in WorldInputBatch batch, out string reason, out WorldAdmittedPresses presses, int? bodyIndex = null, bool retime = false) {
+        presses = default;
         if (!m_owners.TryGetValue(key: principal, value: out var owner)) { reason = "input.owner: no admitted source profile"; return false; }
         if ((bodyIndex is { } body) && (body != owner.Body)) { reason = "input.owner: the submitted target differs from the admitted route"; return false; }
         if (!TrySynchronize(activation: 0, owner: owner, reason: out reason)) { return false; }
-        return TryAdmitSynchronized(batch: in batch, owner: owner, reason: out reason, retime: retime);
+        return TryAdmitSynchronized(batch: in batch, owner: owner, presses: out presses, reason: out reason, retime: retime);
     }
+    /// <summary>Accepts a batch whose presses the caller folds onto no body
+    /// (<see cref="TryAdmit(Principal, in WorldInputBatch, out string, out WorldAdmittedPresses, int?, bool)"/>).</summary>
+    /// <param name="principal">The input owner the batch was sent as.</param>
+    /// <param name="batch">The batch.</param>
+    /// <param name="reason">The named refusal, on failure.</param>
+    /// <param name="bodyIndex">The body the batch targets, or <see langword="null"/> for the owner's route.</param>
+    /// <param name="retime">Whether a claim the door cannot honour is moved to the admitting interval.</param>
+    /// <returns><see langword="true"/> when the batch was admitted.</returns>
+    public bool TryAdmit(Principal principal, in WorldInputBatch batch, out string reason, int? bodyIndex = null, bool retime = false) =>
+        TryAdmit(batch: in batch, bodyIndex: bodyIndex, presses: out _, principal: principal, reason: out reason, retime: retime);
 
-    private bool TryAdmitSynchronized(Owner owner, in WorldInputBatch batch, out string reason, bool retime = false, bool alreadyPermitted = false) {
+    private bool TryAdmitSynchronized(Owner owner, in WorldInputBatch batch, out string reason, out WorldAdmittedPresses presses, bool retime = false, bool alreadyPermitted = false) {
         WorldChannelSelection? reach = null;
 
+        presses = default;
         if (!alreadyPermitted && !Permitted(owner: owner, reach: out reach)) { reason = "input.permission: the owner no longer holds Drive over its route"; return false; }
         if (reach is { } selected) {
             var channels = m_host.Population.InputCatalog.Channels;
@@ -413,7 +434,7 @@ public sealed partial class WorldInputRuntime {
         var priorMapping = owner.Input.Mapping;
 
         if (!batch.Events.IsEmpty) { RefreshFacing(owner: owner); }
-        var admitted = owner.Input.TryAdmit(batch, Interval, m_intervals.AsSpan(length: m_intervalCount, start: 0), out reason, owner.Facing, retime);
+        var admitted = owner.Input.TryAdmit(admission: Interval, batch: in batch, captureIntervals: m_intervals.AsSpan(length: m_intervalCount, start: 0), facing: owner.Facing, presses: out presses, reason: out reason, retime: retime);
 
         if (owner.Input.Epoch != priorEpoch) {
             InstallBodyMapping(owner, priorMapping, reset: true);

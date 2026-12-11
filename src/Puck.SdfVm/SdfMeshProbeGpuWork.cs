@@ -765,8 +765,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 // rewritten only once the job that last staged through it completed. The region keeps no host copy: each
                 // relight job hands it its own updates (Record).
                 GpuRegion replacement;
+                // The take runs on the frame thread, which never makes a device memory block: one not made yet refuses as
+                // deferred, and the take asks again after the deferral's retry.
                 try {
-                    replacement = tables.CreateProbeRegion("probe-feedback", checked((int)FeedbackBytes(volumeWords: pending.VolumeWords)), SdfGpuWork.SlotCount, hostCopyBytes: 0);
+                    using (GpuMemoryProvisioning.Defer()) {
+                        replacement = tables.CreateProbeRegion("probe-feedback", checked((int)FeedbackBytes(volumeWords: pending.VolumeWords)), SdfGpuWork.SlotCount, hostCopyBytes: 0);
+                    }
                 } catch (GpuMemoryRefusedException) {
                     m_feedbackRefusedAt = m_volume.Time.GetTimestamp();
                     return Refused(reason: "feedback-refused");

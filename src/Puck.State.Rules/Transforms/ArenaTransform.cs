@@ -63,9 +63,10 @@ public abstract record ArenaTransform {
     public sealed record Arrange(int RowOrdinal, int DomainRowOrdinal, int FromRowOrdinal, CellKey FromKey) : ArenaTransform;
     /// <summary>Rewrites a board from one or two sources over the same topology, cell by cell. A source is a board
     /// row or a declared cell set.</summary>
-    /// <param name="RowOrdinal">The board written.</param>
+    /// <param name="RowOrdinal">The board written, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="Operation">What is written.</param>
-    /// <param name="LeftRowOrdinal">The first source board's catalog ordinal, or <c>-1</c>.</param>
+    /// <param name="LeftRowOrdinal">The first source board's catalog ordinal, or <c>-1</c> when there is none or a live end
+    /// supplies it.</param>
     /// <param name="RightRowOrdinal">The second source board's catalog ordinal, or <c>-1</c>.</param>
     /// <param name="Direction">The validated direction ordinal for a shift, or <c>-1</c>.</param>
     /// <param name="Element">The validated point-group element for an image, or <c>-1</c>.</param>
@@ -78,18 +79,26 @@ public abstract record ArenaTransform {
         CellSetRow? LeftSet = null, CellSetRow? RightSet = null) : ArenaTransform;
     /// <summary>Writes into an integer board every cell's cheapest path cost to the nearest goal
     /// (<see cref="StateTransform.BoardDistance"/>).</summary>
-    /// <param name="RowOrdinal">The integer board written.</param>
+    /// <param name="RowOrdinal">The integer board written, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="CostRowOrdinal">The integer board of entry costs.</param>
     /// <param name="GoalsRowOrdinal">The board whose members are the goals, or <c>-1</c> when
-    /// <paramref name="GoalsSet"/> names them.</param>
+    /// <paramref name="GoalsSet"/> names them or a live end supplies it.</param>
     /// <param name="Limit">The authored greatest distance, or <see cref="long.MaxValue"/> for none; the written row's
     /// declared upper bound limits it further.</param>
     /// <param name="Unreached">The value a cell with no goal within the limit reads.</param>
     /// <param name="GoalsSet">The goals when they are a declared cell set; <see langword="null"/> otherwise.</param>
     public sealed record BoardDistance(int RowOrdinal, int CostRowOrdinal, int GoalsRowOrdinal, long Limit, long Unreached, CellSetRow? GoalsSet = null) : ArenaTransform;
+    /// <summary>Writes into an integer board every cell's fewest hops from one source cell
+    /// (<see cref="StateTransform.BoardHops"/>).</summary>
+    /// <param name="RowOrdinal">The integer board written, or <c>-1</c> when a live end supplies it.</param>
+    /// <param name="BoardRowOrdinal">The board read for occupancy, or <c>-1</c> when a live end supplies it.</param>
+    /// <param name="From">The source cell's interned key when it is literal; the default when a dynamic key supplies it.</param>
+    /// <param name="Origin">The literal source cell's ordinal, or <c>-1</c> when a dynamic key supplies it.</param>
+    /// <param name="Unreached">The value a cell no chain reaches reads.</param>
+    public sealed record BoardHops(int RowOrdinal, int BoardRowOrdinal, CellKey From, int Origin, long Unreached) : ArenaTransform;
     /// <summary>Clears every enclosed group beside one board cell, writing the board's empty value over its
     /// members.</summary>
-    /// <param name="RowOrdinal">The board's catalog ordinal.</param>
+    /// <param name="RowOrdinal">The board's catalog ordinal, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="From">The placed value's cell key; a dynamic key arrives in the binding instead.</param>
     /// <param name="Origin">The placed value's topology cell ordinal, or <c>-1</c> when a dynamic key supplies
     /// it.</param>
@@ -97,7 +106,9 @@ public abstract record ArenaTransform {
     /// <param name="Upper">The enclosed range's inclusive high end.</param>
     /// <param name="BoundaryLower">The inclusive low end of the liberty range.</param>
     /// <param name="BoundaryUpper">The inclusive high end of the liberty range.</param>
-    public sealed record ClearEnclosed(int RowOrdinal, CellKey From, int Origin, long Lower, long Upper, long BoundaryLower, long BoundaryUpper) : ArenaTransform;
+    /// <param name="BoundsComputed">Whether the rule computes some bound, which a firing's binding then supplies
+    /// (<see cref="TransformIntegers"/>); the transform is priced for the costliest range.</param>
+    public sealed record ClearEnclosed(int RowOrdinal, CellKey From, int Origin, long Lower, long Upper, long BoundaryLower, long BoundaryUpper, bool BoundsComputed = false) : ArenaTransform;
     /// <summary>Writes the normalized mean of a vector table's admitted rows.</summary>
     /// <param name="IntoRowOrdinal">The destination row's catalog ordinal.</param>
     /// <param name="IntoKey">The destination cell key.</param>
@@ -163,8 +174,8 @@ public abstract record ArenaTransform {
     /// <param name="Descending">Whether the greatest value comes first.</param>
     public sealed record SortKeyed(int RowOrdinal, bool Descending) : ArenaTransform;
     /// <summary>Writes every cell of a keyed numeric row into the same key of another row of its kind.</summary>
-    /// <param name="RowOrdinal">The written row's catalog ordinal.</param>
-    /// <param name="FromRowOrdinal">The read row's catalog ordinal.</param>
+    /// <param name="RowOrdinal">The written row's catalog ordinal, or <c>-1</c> when a live end supplies it.</param>
+    /// <param name="FromRowOrdinal">The read row's catalog ordinal, or <c>-1</c> when a live end supplies it.</param>
     public sealed record CopyRow(int RowOrdinal, int FromRowOrdinal) : ArenaTransform;
     /// <summary>Publishes a graph's connected components (<see cref="StateTransform.Components"/>) with its rows
     /// resolved; an optional row's ordinal is -1.</summary>
@@ -202,7 +213,9 @@ public abstract record ArenaTransform {
     /// <param name="InsertFirst">Whether the tokens enter the destination at its head.</param>
     /// <param name="DrawRowOrdinal">The stream-draw site for random selection, or <c>-1</c>.</param>
     /// <param name="Count">How many tokens move, each selected afresh from what remains.</param>
-    public sealed record Transfer(int FromRowOrdinal, int ToRowOrdinal, ZoneSelector Selector, CellKey Key, bool InsertFirst, int DrawRowOrdinal, int Count) : ArenaTransform;
+    /// <param name="CountComputed">Whether the rule computes the count, which a firing's binding then supplies
+    /// (<see cref="TransformIntegers"/>); the transfer is priced for its source's whole capacity.</param>
+    public sealed record Transfer(int FromRowOrdinal, int ToRowOrdinal, ZoneSelector Selector, CellKey Key, bool InsertFirst, int DrawRowOrdinal, int Count, bool CountComputed = false) : ArenaTransform;
     /// <summary>Writes one value into every board cell of a cell set: the bits of a mask read from a cell, or the
     /// members of a declared cell set.</summary>
     /// <param name="RowOrdinal">The board row's catalog ordinal; over a topology of at most 64 cells when the set is a
@@ -232,11 +245,13 @@ public readonly record struct ArenaTransformBinding {
     /// <param name="instance">The live pool mover.</param>
     /// <param name="each">The integer the firing's <c>$each</c> key spells, or <see langword="null"/> when the firing binds
     /// none or its key spells no integer.</param>
-    public ArenaTransformBinding(bool bindsKey = false, CellKey key = default, int fromRowOrdinal = -1, int toRowOrdinal = -1, bool bindsInstance = false, StateInstanceHandle instance = default, long? each = null) {
+    /// <param name="integers">The whole numbers the firing computed for the transform's arguments.</param>
+    public ArenaTransformBinding(bool bindsKey = false, CellKey key = default, int fromRowOrdinal = -1, int toRowOrdinal = -1, bool bindsInstance = false, StateInstanceHandle instance = default, long? each = null, TransformIntegers integers = default) {
         BindsKey = bindsKey;
         BindsInstance = bindsInstance;
         Each = each;
         Instance = instance;
+        Integers = integers;
         Key = key;
         m_from = Math.Max(
             val1: 0,
@@ -259,6 +274,8 @@ public readonly record struct ArenaTransformBinding {
     public long? Each { get; }
     /// <summary>Gets the live pool mover.</summary>
     public StateInstanceHandle Instance { get; }
+    /// <summary>Gets the whole numbers the firing computed for the transform's arguments.</summary>
+    public TransformIntegers Integers { get; }
     /// <summary>Gets the resolved source row's catalog ordinal, or <c>-1</c>.</summary>
     public int FromRowOrdinal => (m_from - 1);
     /// <summary>Gets the resolved key; the invalid default names no cell.</summary>
@@ -288,3 +305,55 @@ public readonly record struct ArenaTransformBinding {
         : own
     );
 }
+/// <summary>The whole numbers a firing computed for a transform's arguments, by each argument's place among the
+/// ones its transform reads (a transfer's count is place 0; a <c>clearEnclosed</c>'s bounds are places 0 to 3, low and
+/// high end, then the boundary's); a place the firing did not compute keeps the transform's own value.</summary>
+/// <remarks>A value, so a firing substitutes its arguments without rebuilding the transform.</remarks>
+public readonly record struct TransformIntegers {
+    /// <summary>The most arguments one transform computes.</summary>
+    public const int MaxPlaces = 4;
+
+    private readonly byte m_computed;
+    private readonly long m_first;
+    private readonly long m_second;
+    private readonly long m_third;
+    private readonly long m_fourth;
+
+    private TransformIntegers(byte computed, long first, long second, long third, long fourth) {
+        m_computed = computed;
+        m_first = first;
+        m_second = second;
+        m_third = third;
+        m_fourth = fourth;
+    }
+
+    /// <summary>Returns these integers with the one at <paramref name="place"/> computed as <paramref name="value"/>.</summary>
+    /// <param name="place">The argument's place, 0 to <see cref="MaxPlaces"/> - 1.</param>
+    /// <param name="value">The computed value.</param>
+    /// <returns>The integers.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> is outside 0 to <see cref="MaxPlaces"/> - 1.</exception>
+    public TransformIntegers With(int place, long value) => place switch {
+        0 => new(computed: (byte)(m_computed | 1), first: value, second: m_second, third: m_third, fourth: m_fourth),
+        1 => new(computed: (byte)(m_computed | 2), first: m_first, second: value, third: m_third, fourth: m_fourth),
+        2 => new(computed: (byte)(m_computed | 4), first: m_first, second: m_second, third: value, fourth: m_fourth),
+        3 => new(computed: (byte)(m_computed | 8), first: m_first, second: m_second, third: m_third, fourth: value),
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(place), actualValue: place, message: $"a transform computes at most {MaxPlaces} arguments"),
+    };
+    /// <summary>Returns the value computed at <paramref name="place"/>, or the transform's own.</summary>
+    /// <param name="place">The argument's place.</param>
+    /// <param name="own">The transform's own value.</param>
+    /// <returns>The value to use.</returns>
+    public long Or(int place, long own) => (((m_computed >> place) & 1) == 0)
+        ? own
+        : place switch {
+            0 => m_first,
+            1 => m_second,
+            2 => m_third,
+            _ => m_fourth,
+        };
+}
+/// <summary>A transform argument its rule computes: the argument's place (<see cref="TransformIntegers"/>) and the
+/// address a firing reads it through as a whole number.</summary>
+/// <param name="Place">The argument's place.</param>
+/// <param name="Reference">The address the value resolves through.</param>
+public readonly record struct TransformIntegerRef(int Place, CompiledCellRef Reference);

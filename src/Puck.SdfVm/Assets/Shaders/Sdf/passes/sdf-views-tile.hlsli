@@ -33,13 +33,13 @@
 #error The edge search's seeding gives each lane a whole run of one column's entries.
 #endif
 
-// The filter's window: a position and occlusion word (four words) and a normal (three words) an entry, then its K and
-// tint words side by side (sdfViewsFilterLoad).
+// The filter's window: a position and occlusion word (four words) an entry, then its decoded normal and shadows (five
+// words) (sdfViewsFilterLoad).
 #define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 3u)
 #define SDF_VIEWS_FILTER_WINDOW_ENTRIES (SDF_VIEWS_FILTER_WINDOW_EDGE * SDF_VIEWS_FILTER_WINDOW_EDGE)
-#define SDF_VIEWS_FILTER_NORMAL_BASE (4u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
-#define SDF_VIEWS_FILTER_SHADOW_BASE (7u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
-#define SDF_VIEWS_FILTER_PHASE_WORDS (9u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_REST_BASE (4u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_REST_WORDS 5u
+#define SDF_VIEWS_FILTER_PHASE_WORDS ((4u + SDF_VIEWS_FILTER_REST_WORDS) * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
 
 // The light lists: the near list, then the far list.
 #define SDF_VIEWS_LIGHT_PHASE_WORDS (2u * SDF_MAX_CLUSTER_LIGHTS)

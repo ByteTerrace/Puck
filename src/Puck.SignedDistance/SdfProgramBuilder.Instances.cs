@@ -28,7 +28,7 @@ public sealed partial class SdfProgramBuilder {
     private const int GlyphFramesMixed = -2;
 
     /// <summary>Reads a registered material while composing local material frames.</summary>
-    public SdfMaterial MaterialAt(int index) => m_materials[index];
+    public SdfMaterial MaterialAt(int index) => m_materials[(index - m_materialBase)];
     /// <summary>Adds a material to the program palette.</summary>
     /// <param name="material">The material to add.</param>
     /// <returns>The zero-based material identifier used by shape instructions.</returns>
@@ -49,7 +49,7 @@ public sealed partial class SdfProgramBuilder {
         // index at or past ScreenMaterialId — silently reinterpreted downstream as a screen-surface reference instead
         // of refused as out-of-range. Refuse the growth HERE, at the one place that assigns the composed index, naming
         // the ceiling, rather than let a document's palette-local ordinal reach another host table.
-        if (m_materials.Count >= ScreenMaterialId) {
+        if (MaterialEnd >= ScreenMaterialId) {
             throw new SdfProgramCapacityException(
                 capacity: "materials",
                 limit: ScreenMaterialId,
@@ -59,16 +59,16 @@ public sealed partial class SdfProgramBuilder {
 
         m_materials.Add(item: material);
 
-        return (m_materials.Count - 1);
+        return (MaterialEnd - 1);
     }
 
     /// <summary>Gets the number of instances closed so far — the count <see cref="Build"/> would report in
     /// <see cref="SdfProgram.Instances"/>; an instance still open (see <see cref="BeginInstance"/>) is not
     /// counted until <see cref="EndInstance"/> closes it.</summary>
-    public int InstanceCount => m_instances.Count;
+    public int InstanceCount => (m_instanceBase + m_instances.Count);
     /// <summary>Gets the number of materials registered so far — the count <see cref="Build"/> would report in
     /// <see cref="SdfProgram.MaterialCount"/>.</summary>
-    public int MaterialCount => m_materials.Count;
+    public int MaterialCount => MaterialEnd;
     /// <summary>Gets the number of instructions emitted so far, before <see cref="Build"/> shares or compiles any.</summary>
     public int InstructionCount => m_instructions.Count;
     /// <summary>Gets the number of convex-polygon profiles emitted so far.</summary>
@@ -181,7 +181,7 @@ public sealed partial class SdfProgramBuilder {
     public SdfMaterialScope BeginMaterialScope() {
         var scope = new SdfMaterialScope(
             builder: this,
-            materialBase: m_materials.Count
+            materialBase: MaterialEnd
         );
 
         m_materialScopes.Add(item: scope);
@@ -243,7 +243,7 @@ public sealed partial class SdfProgramBuilder {
             throw new InvalidOperationException(message: "EndInstance was called with a field scope still open (PushField without its PopField). Close every scope opened inside the instance before EndInstance.");
         }
 
-        if (m_instances.Count >= MaxInstances) {
+        if ((m_instanceBase + m_instances.Count) >= MaxInstances) {
             throw new SdfProgramCapacityException(
                 capacity: "instances",
                 limit: MaxInstances,

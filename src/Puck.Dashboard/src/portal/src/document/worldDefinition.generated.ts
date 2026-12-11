@@ -88,7 +88,7 @@ export type WorldDefinition = {
    */
   prototypes?: (WorldPrototype | null)[] | null;
   /**
-   * The placed creation instances and the policy for growing and moving them live.
+   * The placed creation instances and the policy for growing and moving them live. An authored document's instanced rows stand once an instance before any reader meets them (TryStand, run by the authored parse).
    */
   placements?: WorldPlacementsSection | null;
   /**
@@ -143,6 +143,10 @@ export type WorldDefinition = {
    * The icon repertoire the HUD and bindings draw from.
    */
   icons?: WorldIconographySection | null;
+  /**
+   * The interface surfaces: retained UI trees a host lays out for each reader.
+   */
+  interface?: WorldInterfaceSection | null;
   /**
    * The world's state: its rows and cells, body and identity state, lattices, spaces, enums, families, records and pools.
    */
@@ -794,9 +798,9 @@ export type ActionPredicateNullable2 = ActionPredicateCompareState | ActionPredi
 
 export type ActionSpec = {
   /**
-   * The press trigger.
+   * What a press may be, in the order the alternatives outrank one another: while a press is armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first). Each trigger's latch runs from the press, so alternatives may wait different lengths.
    */
-  onPress?: ActionTrigger | null;
+  onPress?: (ActionTrigger | null)[] | null;
   /**
    * The release trigger.
    */
@@ -1715,6 +1719,10 @@ export type CreationDocument = {
    * The creation's named colours (null = none), each a name and a colour (see CreationColorDocument). A palette colour, fill, bleed, glass scatter, surface, radial stop, paint colour or paint tone written @<name> takes the named colour when the creation is normalized (CreationColors). An attachment's colours replace its base's colours of the same names, so an attachment that carries only colours recolours every surface and paint naming them.
    */
   colors?: (CreationColorDocument | null)[] | null;
+  /**
+   * The finest spacing, in metres at the creation's drawn size, its bake contours a small feature at (null = DefaultFinestDetail): a rounding, a thin plate or a small round shape asks for a spacing its size implies, and bakes no finer than this. A palm-sized creation seen at palm scale authors a finer one so its rivets and stalks contour round; a view too far to resolve the spacing never bakes it. Between MinFinestDetail and MaxFinestDetail.
+   */
+  finestDetail?: number | null;
   [k: string]: unknown;
 };
 
@@ -2110,11 +2118,11 @@ export type ExpressionProgram = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable32[];
+  instructions: ShapeNonNullable33[];
   /**
    * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable33[];
+  subprograms?: ShapeNonNullable34[];
   [k: string]: unknown;
 };
 
@@ -2125,11 +2133,11 @@ export type ExpressionProgramNonNullable = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable42[];
+  instructions: ShapeNonNullable43[];
   /**
    * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable43[];
+  subprograms?: ShapeNonNullable44[];
   [k: string]: unknown;
 };
 
@@ -2140,11 +2148,11 @@ export type ExpressionProgramNonNullable2 = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable52[];
+  instructions: ShapeNonNullable53[];
   /**
    * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable53[];
+  subprograms?: ShapeNonNullable54[];
   [k: string]: unknown;
 };
 
@@ -3286,6 +3294,10 @@ export type PalettePaintDocument = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Gets the inks the paint's colour chooses from, or null. The list is owned.
+   */
+  inks?: (string | null)[] | null;
 };
 
 export type PalettePaintDocumentVariant2 = {
@@ -3357,6 +3369,10 @@ export type PalettePaintDocumentVariant2 = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Gets the inks the paint's colour chooses from, or null. The list is owned.
+   */
+  inks?: string[] | null;
 };
 
 /**
@@ -4979,23 +4995,22 @@ export type ShapeNonNullable15 = {
 };
 
 export type ShapeNonNullable16 = {
-  op: "Call";
-  subprogram: number;
+  index: number;
+  initializer: number;
 };
 
 export type ShapeNonNullable17 = {
+  op: "Call";
+  subprogram: number;
+  bindings?: ShapeNonNullable16[];
+};
+
+export type ShapeNonNullable18 = {
   op: "Constant";
   value: number;
 };
 
-export type ShapeNonNullable18 = "All" | "Any" | "Count" | "Sum" | "ArgMinimum" | "ArgMaximum";
-
-export type ShapeNonNullable19 = {
-  op: ShapeNonNullable18;
-  family: string;
-  binder: string;
-  subprogram: number;
-};
+export type ShapeNonNullable19 = "All" | "Any" | "Count" | "Sum" | "ArgMinimum" | "ArgMaximum";
 
 export type ShapeNonNullable2 = {
   at: number;
@@ -5004,52 +5019,54 @@ export type ShapeNonNullable2 = {
 };
 
 export type ShapeNonNullable20 = {
-  zone: unknown;
+  op: ShapeNonNullable19;
+  family: string;
+  binder: string;
+  subprogram: number;
+  perTick?: number;
 };
 
 export type ShapeNonNullable21 = {
+  zone: unknown;
+};
+
+export type ShapeNonNullable22 = {
   expression: unknown;
 };
 
-export type ShapeNonNullable22 = string | number | ShapeNonNullable20 | ShapeNonNullable21;
-
-export type ShapeNonNullable23 = {
-  channel: string;
-  arguments?: ShapeNonNullable22[];
-};
+export type ShapeNonNullable23 = string | number | ShapeNonNullable21 | ShapeNonNullable22;
 
 export type ShapeNonNullable24 = {
+  channel: string;
+  arguments?: ShapeNonNullable23[];
+};
+
+export type ShapeNonNullable25 = {
   binding: string;
   field: string;
 };
 
-export type ShapeNonNullable25 = {
+export type ShapeNonNullable26 = {
   pool: string;
   slot: number;
   field: string;
 };
 
-export type ShapeNonNullable26 = {
+export type ShapeNonNullable27 = {
   op: "Operand";
   name: StateChannelRef;
   key?: StateChannelRef;
 };
 
-export type ShapeNonNullable27 = {
+export type ShapeNonNullable28 = {
   $type: "cell";
   name: StateChannelRef;
   key?: StateChannelRef;
 };
 
-export type ShapeNonNullable28 = {
+export type ShapeNonNullable29 = {
   $type: "literal";
   value: string;
-};
-
-export type ShapeNonNullable29 = {
-  $type: "embed";
-  text: string;
-  space?: string;
 };
 
 export type ShapeNonNullable3 = {
@@ -5057,45 +5074,45 @@ export type ShapeNonNullable3 = {
   keys: ShapeNonNullable2[];
 };
 
-export type ShapeNonNullable30 = ShapeNonNullable27 | ShapeNonNullable28 | ShapeNonNullable29 | null;
+export type ShapeNonNullable30 = {
+  $type: "embed";
+  text: string;
+  space?: string;
+};
 
-export type ShapeNonNullable31 = {
+export type ShapeNonNullable31 = ShapeNonNullable28 | ShapeNonNullable29 | ShapeNonNullable30 | null;
+
+export type ShapeNonNullable32 = {
   op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable30;
-  right: ShapeNonNullable30;
+  left: ShapeNonNullable31;
+  right: ShapeNonNullable31;
 };
 
-export type ShapeNonNullable32 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable26 | ShapeNonNullable31 | null;
-
-export type ShapeNonNullable33 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable32[];
-};
+export type ShapeNonNullable33 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable18 | ShapeNonNullable20 | ShapeNonNullable27 | ShapeNonNullable32 | null;
 
 export type ShapeNonNullable34 = {
-  zone: ExpressionProgram;
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable33[];
 };
 
 export type ShapeNonNullable35 = {
+  zone: ExpressionProgram;
+};
+
+export type ShapeNonNullable36 = {
   expression: ExpressionProgram;
 };
 
-export type ShapeNonNullable36 = string | number | ShapeNonNullable34 | ShapeNonNullable35;
-
-export type ShapeNonNullable37 = {
-  channel: string;
-  arguments?: ShapeNonNullable36[];
-};
+export type ShapeNonNullable37 = string | number | ShapeNonNullable35 | ShapeNonNullable36;
 
 export type ShapeNonNullable38 = {
-  op: "Operand";
-  name: unknown;
-  key?: unknown;
+  channel: string;
+  arguments?: ShapeNonNullable37[];
 };
 
 export type ShapeNonNullable39 = {
-  $type: "cell";
+  op: "Operand";
   name: unknown;
   key?: unknown;
 };
@@ -5108,45 +5125,45 @@ export type ShapeNonNullable4 = {
   ease?: "Linear" | "Smooth" | "Step";
 };
 
-export type ShapeNonNullable40 = ShapeNonNullable39 | ShapeNonNullable28 | ShapeNonNullable29 | null;
+export type ShapeNonNullable40 = {
+  $type: "cell";
+  name: unknown;
+  key?: unknown;
+};
 
-export type ShapeNonNullable41 = {
+export type ShapeNonNullable41 = ShapeNonNullable40 | ShapeNonNullable29 | ShapeNonNullable30 | null;
+
+export type ShapeNonNullable42 = {
   op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable40;
-  right: ShapeNonNullable40;
+  left: ShapeNonNullable41;
+  right: ShapeNonNullable41;
 };
 
-export type ShapeNonNullable42 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable38 | ShapeNonNullable41 | null;
-
-export type ShapeNonNullable43 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable42[];
-};
+export type ShapeNonNullable43 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable18 | ShapeNonNullable20 | ShapeNonNullable39 | ShapeNonNullable42 | null;
 
 export type ShapeNonNullable44 = {
-  zone: ExpressionProgramNonNullable;
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable43[];
 };
 
 export type ShapeNonNullable45 = {
+  zone: ExpressionProgramNonNullable;
+};
+
+export type ShapeNonNullable46 = {
   expression: ExpressionProgramNonNullable;
 };
 
-export type ShapeNonNullable46 = string | number | ShapeNonNullable44 | ShapeNonNullable45;
-
-export type ShapeNonNullable47 = {
-  channel: string;
-  arguments?: ShapeNonNullable46[];
-};
+export type ShapeNonNullable47 = string | number | ShapeNonNullable45 | ShapeNonNullable46;
 
 export type ShapeNonNullable48 = {
-  op: "Operand";
-  name: StateChannelRefNonNullable2;
-  key?: StateChannelRefNonNullable2;
+  channel: string;
+  arguments?: ShapeNonNullable47[];
 };
 
 export type ShapeNonNullable49 = {
-  $type: "cell";
+  op: "Operand";
   name: StateChannelRefNonNullable2;
   key?: StateChannelRefNonNullable2;
 };
@@ -5156,25 +5173,31 @@ export type ShapeNonNullable5 = {
   keys: ShapeNonNullable4[];
 };
 
-export type ShapeNonNullable50 = ShapeNonNullable49 | ShapeNonNullable28 | ShapeNonNullable29 | null;
-
-export type ShapeNonNullable51 = {
-  op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable50;
-  right: ShapeNonNullable50;
+export type ShapeNonNullable50 = {
+  $type: "cell";
+  name: StateChannelRefNonNullable2;
+  key?: StateChannelRefNonNullable2;
 };
 
-export type ShapeNonNullable52 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable48 | ShapeNonNullable51 | null;
+export type ShapeNonNullable51 = ShapeNonNullable50 | ShapeNonNullable29 | ShapeNonNullable30 | null;
 
-export type ShapeNonNullable53 = {
+export type ShapeNonNullable52 = {
+  op: "Dot" | "Similarity" | "Identical";
+  left: ShapeNonNullable51;
+  right: ShapeNonNullable51;
+};
+
+export type ShapeNonNullable53 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable18 | ShapeNonNullable20 | ShapeNonNullable49 | ShapeNonNullable52 | null;
+
+export type ShapeNonNullable54 = {
   name?: string;
   arity?: number;
-  instructions: ShapeNonNullable52[];
+  instructions: ShapeNonNullable53[];
 };
 
-export type ShapeNonNullable54 = number | string | boolean;
+export type ShapeNonNullable55 = number | string | boolean;
 
-export type ShapeNonNullable55 = {
+export type ShapeNonNullable56 = {
   epochTick?: number;
   epochEngineTick?: number;
   y0?: string;
@@ -5435,17 +5458,17 @@ export type StateCellClock = {
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRef = string | ShapeNonNullable23 | ShapeNonNullable24 | ShapeNonNullable25;
+export type StateChannelRef = string | ShapeNonNullable24 | ShapeNonNullable25 | ShapeNonNullable26;
 
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRefNonNullable = string | ShapeNonNullable37 | ShapeNonNullable24 | ShapeNonNullable25;
+export type StateChannelRefNonNullable = string | ShapeNonNullable38 | ShapeNonNullable25 | ShapeNonNullable26;
 
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRefNonNullable2 = string | ShapeNonNullable47 | ShapeNonNullable24 | ShapeNonNullable25;
+export type StateChannelRefNonNullable2 = string | ShapeNonNullable48 | ShapeNonNullable25 | ShapeNonNullable26;
 
 /**
  * A row's or cell's tick-indexed rotation trait: the value is a pure function of the server tick through a generator of the symmetry lattice's reflection group — Puck.Maths.SymmetryWord, the lattice's own thirty-step cycle when no Word is authored — raised to Power once per step. The generator's order is the loop's period, derived from the word rather than authored: a word of order twelve is a twelve-position dial, one of order twenty-four a day. Nothing accumulates and nothing is rebased: the mapping is tick-absolute for a fixed epoch/substep pair, so a replay, a reconnect, or a fresh read at any tick lands on the same bits.
@@ -5686,6 +5709,8 @@ export type StateGeneratorVariant2 = {
   extended?: GeneratorExtended | null;
 };
 
+export type StateInteger = number | string | ExpressionProgram;
+
 export type StateOverflow = "Refuse" | "Saturate";
 
 export type StatePairPool = {
@@ -5834,7 +5859,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformBoardDistance | StateTransformBoardHops | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5918,6 +5943,29 @@ export type StateTransformBoardDistance = {
 };
 
 /**
+ * Writes into an integer board every cell's fewest hops from one source cell, in one firing: the field the jumpDistance board query answers for one destination, for every destination at once, as a halma or Chinese checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of Board that is occupied (its value differs from that board's empty value) onto an empty cell beyond it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a chain reaches its fewest hops, and every other cell Unreached. Only cells whose value changes are written.
+ */
+export type StateTransformBoardHops = {
+  $type?: "boardHops";
+  /**
+   * The integer board written. It admits 0 and Unreached, and its declared upper bound limits the hops it holds: a cell farther reads unreached.
+   */
+  row: StateChannelRefNonNullable;
+  /**
+   * The board read for occupancy, over the same topology.
+   */
+  board: StateChannelRefNonNullable;
+  /**
+   * The source cell: a cell of the topology, or a dynamic key naming one.
+   */
+  from: StateChannelRefNonNullable;
+  /**
+   * The value a cell no chain reaches reads: negative, or greater than the most hops the row holds, so no hop count reads as it.
+   */
+  unreached?: number;
+};
+
+/**
  * Clears every group of cells valued Lower..Upper beside the cell From names that has no liberty in the boundary range, writing the board's empty value over its members. The write-path twin of $board:enclosedAt, applied after the value lands.
  */
 export type StateTransformClearEnclosed = {
@@ -5933,19 +5981,19 @@ export type StateTransformClearEnclosed = {
   /**
    * The enclosed range's inclusive low end; the board's empty value lies outside it.
    */
-  lower: number;
+  lower: StateInteger;
   /**
    * The enclosed range's inclusive high end.
    */
-  upper: number;
+  upper: StateInteger;
   /**
    * The liberty range's inclusive low end. Defaults to the board's empty value.
    */
-  boundaryLower?: number | null;
+  boundaryLower?: StateInteger;
   /**
    * The liberty range's inclusive high end. Defaults to the board's empty value.
    */
-  boundaryUpper?: number | null;
+  boundaryUpper?: StateInteger;
 };
 
 /**
@@ -6278,9 +6326,9 @@ export type StateTransformTransfer = {
    */
   draw?: StateChannelRefNonNullable;
   /**
-   * How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token's whole tail (its count is 1).
+   * How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token's whole tail (its count is 1). Absent, one token moves. In an authored rule it may be a value the rule computes, read every firing and refused when the source holds fewer tokens.
    */
-  count?: number;
+  count?: StateInteger;
 };
 
 /**
@@ -9139,6 +9187,10 @@ export type WorldEffectPoseCell = {
    * The placement whose composed frame the topology's cells and Offset are read in, or null for the world: the cell centre plus the offset is turned by the frame's yaw, scaled by its scale and added to its position, so a topology authored beside a group of rows under one root placement moves and turns with that root. placement:$each names the placement whose id is the swept key, read when the effect fires, so one topology authored in a placement's own frame poses every swept body about the row that placed it (each station's cards about their own station).
    */
   frame?: string | null;
+  /**
+   * The yaw a teleport turns the body to, in degrees relative to the pose's frame (the named placement's composed yaw, or the anchored topology's yaw when Frame is null), or null to keep the body's own yaw. A glide keeps the body's attitude and ignores it.
+   */
+  yawDegrees?: number | null;
 };
 
 /**
@@ -9237,7 +9289,7 @@ export type WorldEffectScaleVerticalVelocity = {
 };
 
 /**
- * Writes one state.body counter of a world-addressed body: the register a kit's own setState writes, in the arena's participant lane, settled through the register's envelope. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.
+ * Writes one state.body register of a world-addressed body: the register a kit's own setState or startTimer writes, in the arena's participant lane, settled through the register's envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops it. The register is the body's, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.
  */
 export type WorldEffectSetBodyState = {
   $type?: "setBodyState";
@@ -9246,7 +9298,7 @@ export type WorldEffectSetBodyState = {
    */
   key: StateChannelRefNonNullable;
   /**
-   * The state.body counter.
+   * The state.body register, a counter or a timer.
    */
   state: string;
   /**
@@ -11371,6 +11423,180 @@ export type WorldInteractionsSection = {
   interactions: (WorldInteraction | null)[];
 };
 
+/**
+ * Where a parent places its children along an axis when they leave room over.
+ */
+export type WorldInterfaceAlignment = "Start" | "Center" | "End" | "Spread";
+
+export type WorldInterfaceList = {
+  /**
+   * The list's name, unique within its surface.
+   */
+  id: string;
+  /**
+   * The words, indexed from 0.
+   */
+  items: (string | null)[];
+};
+
+/**
+ * One node of an interface surface's tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.
+ */
+export type WorldInterfaceNode = {
+  /**
+   * The node's id, unique among its siblings: a node's instance id is the path of ids from its surface's root, a collection's instance adding its cell's key, or a back's place.
+   */
+  id: string;
+  /**
+   * What the node is.
+   */
+  kind: WorldInterfaceNodeKind;
+  /**
+   * The node's width, or null to fit its content.
+   */
+  width?: WorldInterfaceSize | null;
+  /**
+   * The node's height, or null to fit its content.
+   */
+  height?: WorldInterfaceSize | null;
+  /**
+   * The room inside the node's edges before its children, in logical units.
+   */
+  padding?: number;
+  /**
+   * The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.
+   */
+  gap?: number;
+  /**
+   * Where the children sit along the main axis when they leave room over.
+   */
+  justify?: WorldInterfaceAlignment;
+  /**
+   * Where each child sits across the axis when it does not fill it.
+   */
+  align?: WorldInterfaceAlignment;
+  /**
+   * Whether a collection lays its instances out left to right (true) or top to bottom.
+   */
+  across?: boolean;
+  /**
+   * The row a collection repeats its child over, as its reader reads it.
+   */
+  row?: string | null;
+  /**
+   * How many of a collection's cells it shows, counted back from the row's last (a pile's top cards), or 0 for every cell.
+   */
+  last?: number;
+  /**
+   * A text node's template, read as WorldInterfaceTemplate reads every template.
+   */
+  template?: string | null;
+  /**
+   * A text node's em, in logical units.
+   */
+  fontSize?: number;
+  /**
+   * A text node's colour, or a box's fill: a literal colour or a state.row.key reference to a text cell holding one.
+   */
+  ink?: string | null;
+  /**
+   * An image node's creation name, a template ({faces[$key]} picks a card's face from a surface list); a node whose name fills empty draws nothing.
+   */
+  image?: string | null;
+  /**
+   * A box's outline colour, or null for none.
+   */
+  stroke?: string | null;
+  /**
+   * A box's outline width, in logical units.
+   */
+  strokeWidth?: number;
+  /**
+   * A box's corner radius, in logical units.
+   */
+  radius?: number;
+  /**
+   * A button's cell write.
+   */
+  write?: WorldInterfaceWrite | null;
+  /**
+   * The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.
+   */
+  label?: string | null;
+  /**
+   * The condition the node shows under, or null for always.
+   */
+  when?: WorldPlacementResponseCondition | null;
+  children?: WorldInterfaceNodeList | null;
+};
+
+/**
+ * What a WorldInterfaceNode is: how it lays its children out, or what it draws.
+ */
+export type WorldInterfaceNodeKind = "Column" | "Row" | "Stack" | "Collection" | "Text" | "Image" | "Box" | "Button";
+
+export type WorldInterfaceNodeList = (WorldInterfaceNode | null)[];
+
+export type WorldInterfaceSection = {
+  /**
+   * Gets the authored surfaces, coalesced in the accessor as Elements is.
+   */
+  surfaces?: (WorldInterfaceSurface | null)[] | null;
+};
+
+export type WorldInterfaceSize = {
+  /**
+   * How the node takes up the axis.
+   */
+  sizing?: WorldInterfaceSizing;
+  /**
+   * The length in logical units for Fixed, which requires it; the weight for Fill, 1 when absent; refused for Fit.
+   */
+  value?: number | null;
+};
+
+/**
+ * How a node takes up its parent's main axis or its cross axis.
+ */
+export type WorldInterfaceSizing = "Fit" | "Fill" | "Fixed";
+
+export type WorldInterfaceSurface = {
+  /**
+   * The surface's id, unique within the section; a host asks for a surface by it.
+   */
+  id: string;
+  /**
+   * The tree's root node.
+   */
+  root: WorldInterfaceNode;
+  /**
+   * The surface's design width in logical units: a host scales the tree so this many units span its viewport's width, and lays it out to the viewport's height at that scale.
+   */
+  width?: number;
+  /**
+   * Gets the surface's lists, coalesced in the accessor as Elements is.
+   */
+  lists?: (WorldInterfaceList | null)[] | null;
+};
+
+/**
+ * The cell write a Button dispatches when its reader taps it, the write a seat makes from the console: each member a template its bindings fill ({$key}, {state.row.key}).
+ */
+export type WorldInterfaceWrite = {
+  /**
+   * The row's name.
+   */
+  row: string;
+  /**
+   * The cell's key.
+   */
+  key: string;
+  /**
+   * The value, in the row's console spelling.
+   */
+  value: string;
+};
+
 export type WorldKeyLightRow = {
   /**
    * The row's stable id, unique within the section.
@@ -12229,6 +12455,10 @@ export type WorldMotion = {
    * How a grade changes a grounded walk's speed — see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.
    */
   slope?: WorldSlope | null;
+  /**
+   * The plane a body of this kit moves in — see WorldMotionPlane. Omitted (null), nothing holds it to one.
+   */
+  plane?: WorldMotionPlane | null;
 };
 
 export type WorldMotionDefaults = {
@@ -12253,6 +12483,17 @@ export type WorldMotionFactors = {
   caps?: string | null;
   medium?: string | null;
   reach?: string | null;
+};
+
+export type WorldMotionPlane = {
+  /**
+   * The plane's normal in the world's frame, finite and nonzero; its length is not read.
+   */
+  normal: DocumentVector3;
+  /**
+   * Where the plane stands along its unit normal from the world's origin, in metres. Zero, the default, passes through the origin.
+   */
+  offset?: number;
 };
 
 export type WorldMount = {
@@ -12785,6 +13026,14 @@ export type WorldPlacement = {
    * The row's tilt about its own +Z after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.
    */
   rollDegrees?: number;
+  /**
+   * The frames the row stands at, one an instance, or null for a row that stands once: an instanced row and every row whose id spells Token and reaches it through its Parent or Attach placement are one definition the document carries once and the world stands once an instance (WorldPlacementInstances). Every Token a member spells reads as the instance's ordinal, and instance k of the instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the instances only, so no reader past the load meets this member.
+   */
+  instances?: WorldPlacementInstanceList | null;
+  /**
+   * The ordinal of the instance this row stands for (WorldPlacementInstances), which every Token a prototype it shows spells reads as, so one prototype draws each instance's own state; null for a row that stands for none, whose prototypes spell no token.
+   */
+  instance?: number | null;
 };
 
 /**
@@ -13000,13 +13249,13 @@ export type WorldPlacementGrip = {
  */
 export type WorldPlacementInhabit = {
   /**
-   * The Name the bodies move under. Null resolves the creation's own Locomotion token AS a kit name — a creation declaring "swim" inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world declares.
+   * The Name the bodies move under, authored literally or through a Text state cell (state.<row>.<key>), which is read as each body is admitted, so a pool shared by several games stands each body under the kit its game names. Null resolves the creation's own Locomotion token AS a kit name — a creation declaring "swim" inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world declares; a cell naming no kit when a body is admitted admits no body.
    */
-  kit: string | null;
+  kit: DocumentIdentifier;
   /**
-   * The Name the bodies wear, or null to wear an implicit creation look on this placement's own PrototypeId.
+   * The Name the bodies wear, authored literally or through a Text state cell read as each body is admitted, as Kit is; or null to wear an implicit creation look on this placement's own PrototypeId.
    */
-  look: string | null;
+  look: DocumentIdentifier;
   /**
    * The live, idle, or named producer source the bodies wake on.
    */
@@ -13036,6 +13285,26 @@ export type WorldPlacementInhabit = {
 export type WorldPlacementInhabitCount = number | {
   [k: string]: unknown;
 };
+
+/**
+ * One frame an instanced placement stands at (Instances): instance k of the row stands here in place of the row's own position, yaw and parent.
+ */
+export type WorldPlacementInstance = {
+  /**
+   * The instance's local offset, in its Parent's frame or the world's.
+   */
+  position: WorldPlacementTranslation;
+  /**
+   * The instance's yaw about +Y, degrees, added to its parent's.
+   */
+  yawDegrees?: number;
+  /**
+   * The placement the instance's frame composes over, or null for a world-space instance.
+   */
+  parent?: string | null;
+};
+
+export type WorldPlacementInstanceList = (WorldPlacementInstance | null)[];
 
 /**
  * A reflection plane in a placement's local frame.
@@ -15558,7 +15827,7 @@ export type WorldRenderSkyLayerClouds = {
 };
 
 /**
- * The visible disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
+ * The visible disc about one directional light's direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.
  */
 export type WorldRenderSkyLayerDisc = {
   $type?: "skyDisc";
@@ -15590,6 +15859,10 @@ export type WorldRenderSkyLayerDisc = {
    * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
    */
   follows?: string | null;
+  /**
+   * The share of the disc's radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image's rim. Absent is the glow, and a textured disc's rim of a fiftieth of the radius. A structural value: a key never states it.
+   */
+  edge?: number | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
@@ -16658,6 +16931,10 @@ export type WorldRule = {
    * The most bindings of one sweep that may fire, or null for every binding the sweep visits. Only an iterating rule (ForEach or PoolForEach) takes it. Once that many bindings have fired (or been refused) in a tick, the sweep stops: the bindings after it keep their latches and wait for a later tick, exactly as if the sweep had not reached them. The work sheet prices the rule's firings, and the writes they count against exclusive cells, at this number rather than at the iterated row's capacity, so a rule whose gate already admits only a few bindings at a time (a batch window over an ordinal, a key matching one cell) states what it runs and is priced by it.
    */
   maxFirings?: number | null;
+  /**
+   * The row listing the readers the rule decides for (a seat's audience row, which private rows name as their readersFrom), or null for a rule that decides for the authority. A rule that plays a seat's part (a computer at an empty chair) names that seat's row, and the compiler refuses any read whose row withholds from a reader the named row lists (ReadsPastAudience): a public row and a row private to the same readers are read, a row private to anyone else is not. A family name pairs each binding of a sweep over a row family with the member at its family index, so a sweep over every table reads each table's private rows for that table's seat alone.
+   */
+  audience?: string | null;
 };
 
 /**
@@ -17930,6 +18207,10 @@ export type WorldSolid = {
    * Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row's colliders, and every other body meets them all. The authority decides it from the moving body's own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle's reward) is the predicate. null or empty: every body meets the row.
    */
   passes?: StringListNullable | null;
+  /**
+   * The side the row is met from, a direction in the row's own frame, of any length: a body meets the row's colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body's pose at the start of each of its steps. null: the row is met from every side.
+   */
+  from?: DocumentVector3;
 };
 
 /**
@@ -18198,13 +18479,13 @@ export type WorldStateRow = {
    * The closed set of cell value kinds a state row declares, shared by every cell the row carries. Carries no float kind: simulation state is float-free by the determinism contract (see Fixed for how a fractional value still rides here). A counter is represented as Fixed; a timer is Int declaring min zero.
    */
   kind: "Int" | "Fixed" | "Bool" | "Text" | "Vector";
-  value?: ShapeNonNullable54;
+  value?: ShapeNonNullable55;
   /**
    * The row's current cells (default empty). Refused past its effective capacity, and on a duplicate key, by name — unless Evicts is set, in which case a write that would grow past capacity evicts the oldest cell instead of refusing (see Evicts). A slot-shaped row (see IsSlot) holds exactly one cell keyed SlotKey; a keyed row may hold any author-chosen keys except SlotKey itself, which is reserved for the value sugar and refused as an authored cell key.
    */
   cells?: {
     key: string;
-    value: ShapeNonNullable54;
+    value: ShapeNonNullable55;
     advance?: StateAdvance;
     dynamics?: StateDynamics;
     cycle?: StateCycle;
@@ -18212,7 +18493,7 @@ export type WorldStateRow = {
      * Whether a cell's effective value-over-time behavior is its carrying row's own default, or an explicit opt-out — see Behavior and Resolve.
      */
     behavior?: "Inherit" | "None";
-    clock?: ShapeNonNullable55;
+    clock?: ShapeNonNullable56;
     visibility?: StateVisibility;
     /**
      * When a stored token property was last seen and whether the latest observation still sees it.
@@ -18256,6 +18537,10 @@ export type WorldStateRow = {
    * Whether growth at capacity evicts the oldest member.
    */
   evicts?: boolean;
+  /**
+   * Gets a value indicating whether the row holds paced answers: each of its cells is where a paced arg fold (argmax(row, x -> score, perTick: n)) lands, and the catalog generates the walk's state beside it (StatePace), one generated row a field keyed as this row is, so the walk rewinds, hashes and checkpoints as the cells do. Only a numeric keyed row with no value-over-time trait is paced.
+   */
+  paced?: boolean;
   advance?: StateAdvance;
   /**
    * The AUTHORED-RANDOMNESS facet: the declaration that a SITE's value is DRAWN rather than literal. One facet, one source family, one engine — an NPC-bark text site, a loot cell, a random census, and a drawn host backend are the SAME mechanism pointed at different sites.
@@ -18352,7 +18637,7 @@ export type WorldStateRow = {
   };
   dynamics?: StateDynamics;
   cycle?: StateCycle;
-  clock?: ShapeNonNullable55;
+  clock?: ShapeNonNullable56;
   /**
    * The vector space name.
    */

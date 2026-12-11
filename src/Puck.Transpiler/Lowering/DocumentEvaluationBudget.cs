@@ -29,8 +29,8 @@ public sealed class DocumentEvaluationBudget {
     public const int TextLimit = 4_000_000;
     /// <summary>The maximum evaluated nodes and generated collection elements in one compilation. A world composed of
     /// modules expands them in one compilation, where the same content split into documents would compile in several,
-    /// so the limit holds a whole building of modules (the debug world's gallery spends about half of it) and stops only a
-    /// runaway generation.</summary>
+    /// so the limit holds a whole building of modules (the gallery, its rooms of game stations each one definition every
+    /// station stands) and stops only a runaway generation.</summary>
     public const int WorkLimit = 64_000_000;
 
     // Each charged level can cross lowering, binding and proof frames before the next budget check.

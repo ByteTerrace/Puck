@@ -46,7 +46,7 @@ public sealed partial class WorldBody {
         target.m_resting = false;
         target.m_restingHoldTicks = 0UL;
         // A carried body takes no step, so a strike it held would hang in the air with its clock stopped: the carry ends it.
-        target.m_strike = default;
+        target.m_strike = target.m_strike.Ended();
         return true;
     }
     /// <summary>Returns whether this body could begin carrying <paramref name="target"/>, changing nothing: this body's

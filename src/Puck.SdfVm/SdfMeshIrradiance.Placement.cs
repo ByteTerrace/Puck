@@ -10,10 +10,12 @@ public sealed partial class SdfMeshIrradiance {
     private const int FirstPlacementTrials = 4;
     private const int MostPlacementTrials = 32;
 
-    // One placement algorithm for the CPU reference and GPU runtime. A probe that its first trace leaves inside geometry
-    // or near a surface tries the offsets in order (the pushed one, then Candidates), skipping those the host's filters
-    // refuse, and keeps the first whose trace leaves it outside. Each round traces every unresolved probe's next trials
-    // together, and the coordinator waits once per round, never once per ray, trial or worker thread. A probe's trials
+    // One placement algorithm for the CPU reference and GPU runtime. An origin stands clear when its own trace says so
+    // (StandsClear): the trace that lights a probe is the one measurement of where it stands, so no second query of the
+    // geometry judges a trial. A probe its first trace leaves unclear tries the offsets in order (the pushed one, then
+    // Candidates), skipping those outside its cell and the lattice trials its centre's ray toward them finds closed
+    // (SdfMeshProbeDepth.OpenToward), and keeps the first whose trace leaves it clear. Each round traces every unresolved
+    // probe's next trials together, and the coordinator waits once per round, never once per ray, trial or worker thread. A probe's trials
     // after the one it keeps are traced and discarded, so the offset kept does not depend on how many a round traces.
     // On the GPU each placed probe's traces also land in the device hit cache: its first trace in one fresh slot, each
     // trial in a slot of its own. `fresh` receives the slot holding the hits the probe keeps, which also rides its
@@ -31,7 +33,6 @@ public sealed partial class SdfMeshIrradiance {
         var spacings = scratch.Spacings;
         var pushed = scratch.Pushed;
         var offsets = scratch.Offsets;
-        var near = scratch.Near;
         var pending = scratch.Pending;
         var valid = scratch.Valid;
         var inside = scratch.Inside;
@@ -68,10 +69,10 @@ public sealed partial class SdfMeshIrradiance {
         } catch {
             if (trace is not null) {
                 for (var i = 0; i < count; i++) {
-                    if (fresh[i] != NoGpuHits) { m_hitSlots.Free(start: fresh[i]); }
-                    if (trialSlots[i] != NoGpuHits) { m_hitSlots.Free(start: trialSlots[i]); }
+                    if (fresh[i] != NoGpuHits) { m_hitSlots.Free(slot: (int)fresh[i]); }
+                    if (trialSlots[i] != NoGpuHits) { m_hitSlots.Free(slot: (int)trialSlots[i]); }
                 }
-                foreach (var slot in roundSlots) { m_hitSlots.Free(start: slot); }
+                foreach (var slot in roundSlots) { m_hitSlots.Free(slot: (int)slot); }
                 Array.Fill(fresh, NoGpuHits, 0, count);
             }
             throw;
@@ -85,7 +86,7 @@ public sealed partial class SdfMeshIrradiance {
             }
             // A probe valid after a trial keeps its trial's slot; any other keeps its first trace's.
             if (trialSlots[i] != NoGpuHits) {
-                m_hitSlots.Free(start: fresh[i]);
+                m_hitSlots.Free(slot: (int)fresh[i]);
                 fresh[i] = trialSlots[i];
             }
             result[i] = new ProbeData(Geometry: geometry, HitsBlock: block.Index, HitIndex: i, Inside: inside[i], Invalid: !valid[i], Offset: offsets[i],
@@ -93,36 +94,44 @@ public sealed partial class SdfMeshIrradiance {
         }
         return result;
 
+        // A probe whose own trace leaves it clear stays at its centre. Any other asks the hierarchy once for the
+        // nearest surface within its cell's reach, which places its pushed trial past that surface by the clearance and
+        // says whether any trial could free it; probes are independent, so they ask in parallel.
         void Place() {
-            foreach (var i in indices) {
-                block.Hits(i).CopyTo(savedHits.GetSpan().Slice(i * SdfMeshProbeDepth.HitWords));
-                near[i] = scene.TryNearestSurface(centres[i], clearance, out var surface, out var normal, out _);
-                valid[i] = inside[i] <= SdfMeshIrradianceProbe.InsideShare && !near[i];
-                if (valid[i]) { continue; }
-                pending[i] = near[i] || scene.TryNearestSurface(centres[i], (0.5f * spacings[i]).Length() + clearance, out surface, out normal, out _);
+            _ = Parallel.For(fromInclusive: 0, toExclusive: indices.Count, parallelOptions: parallel, body: j => {
+                var i = indices[j];
+                var hits = block.Hits(i);
+
+                hits.CopyTo(savedHits.GetSpan().Slice(i * SdfMeshProbeDepth.HitWords));
+                valid[i] = StandsClear(hits: hits, inside: inside[i]);
+                if (valid[i]) { return; }
+                pending[i] = scene.TryNearestSurface(centres[i], (0.5f * spacings[i]).Length() + clearance, out var surface, out var normal, out _);
                 pushed[i] = surface + normal * (1.25f * clearance) - centres[i];
-            }
+            });
             for (var trials = ((trace is null) ? 1 : FirstPlacementTrials); ; trials = Math.Min(val1: (2 * trials), val2: MostPlacementTrials)) {
                 trialProbes.Clear();
                 trialOffsets.Clear();
                 // Each round's trials hold cache slots until it lands, so a round takes no more than the cache has free, and
                 // at least one, whose slot AllocateGpuHits finds by trimming as any trace's.
-                var room = (trace is null) ? int.MaxValue : (int)Math.Clamp(value: m_hitSlots.FreeCount, min: 1UL, max: (ulong)int.MaxValue);
+                var room = (trace is null) ? int.MaxValue : Math.Max(val1: m_hitSlots.FreeCount, val2: 1);
                 for (var i = 0; i < count; i++) {
                     if (!pending[i] || valid[i]) { continue; }
+                    var centreHits = savedHits.GetSpan().Slice(start: (i * SdfMeshProbeDepth.HitWords), length: SdfMeshProbeDepth.HitWords);
+
                     for (var taken = 0; (taken < trials) && (trialProbes.Count < room) && (next[i] < Candidates.Length); next[i]++) {
                         var trial = next[i] < 0 ? pushed[i] : Candidates[next[i]] * spacings[i];
                         var reach = 0.5f * spacings[i];
                         if (MathF.Abs(trial.X) > reach.X || MathF.Abs(trial.Y) > reach.Y || MathF.Abs(trial.Z) > reach.Z) { continue; }
-                        var origin = centres[i] + trial;
-                        if (scene.TryNearestSurface(origin, clearance, out _, out _, out _)) { continue; }
-                        if (Blocked(origin, scene, MathF.Max(spacings[i].X, MathF.Max(spacings[i].Y, spacings[i].Z)))) { continue; }
+                        // The pushed trial stands where the exact nearest surface puts it; a lattice trial is traced only
+                        // where the centre's own ray toward it finds open air, so a buried or hugging one costs no trace.
+                        if ((next[i] >= 0) && !SdfMeshProbeDepth.OpenToward(clearance: clearance, hits: centreHits, offset: trial)) { continue; }
                         trialProbes.Add(i);
                         trialOffsets.Add(trial);
                         taken++;
                     }
                 }
                 if (trialProbes.Count == 0) { return; }
+                Counters.Add(amount: trialProbes.Count, kind: PlacementTrials);
                 TraceTrials();
             }
         }
@@ -162,7 +171,7 @@ public sealed partial class SdfMeshIrradiance {
                     offsets[i] = trialOffsets[j];
                     TraceHits(centres[i] + offsets[i], layout, scene, block.Hits(i), block.Sky(i), out inside[i]);
                 });
-                foreach (var i in trialProbes) { valid[i] = inside[i] <= SdfMeshIrradianceProbe.InsideShare; }
+                foreach (var i in trialProbes) { valid[i] = StandsClear(hits: block.Hits(i), inside: inside[i]); }
                 return;
             }
             var round = trialProbes.Count;
@@ -184,7 +193,7 @@ public sealed partial class SdfMeshIrradiance {
                 var answer = hits.Slice(j * SdfMeshProbeDepth.HitWords, SdfMeshProbeDepth.HitWords);
                 if (!valid[i]) {
                     _ = SummarizeHits(answer, trialSky, out var trialInside);
-                    if (trialInside <= SdfMeshIrradianceProbe.InsideShare) {
+                    if (StandsClear(hits: answer, inside: trialInside)) {
                         answer.CopyTo(block.Hits(i));
                         SummarizeHits(block.Hits(i), block.Sky(i), out inside[i]);
                         offsets[i] = trialOffsets[j];
@@ -193,11 +202,16 @@ public sealed partial class SdfMeshIrradiance {
                         continue;
                     }
                 }
-                m_hitSlots.Free(start: roundSlots[j]);
+                m_hitSlots.Free(slot: (int)roundSlots[j]);
             }
             roundSlots.Clear();
         }
     }
+
+    // Whether an origin's own trace leaves it in the open: at most InsideShare of its rays met back faces, and no ray met
+    // a surface within Clearance of it. The one test for a centre and every trial, on the CPU and the GPU alike.
+    private static bool StandsClear(ReadOnlySpan<uint> hits, float inside) =>
+        ((inside <= SdfMeshIrradianceProbe.InsideShare) && (SdfMeshProbeDepth.NearestHit(hits: hits) >= SdfMeshIrradianceProbe.Clearance));
 
     // The worker's placement scratch, kept from batch to batch as m_gpuFresh is: PlaceBatch runs on the volume's one
     // worker, one batch at a time.
@@ -210,7 +224,6 @@ public sealed partial class SdfMeshIrradiance {
         public Vector3[] Spacings = [];
         public Vector3[] Pushed = [];
         public Vector3[] Offsets = [];
-        public bool[] Near = [];
         public bool[] Pending = [];
         public bool[] Valid = [];
         public float[] Inside = [];
@@ -230,7 +243,6 @@ public sealed partial class SdfMeshIrradiance {
             Cleared(array: ref Spacings, count: count);
             Cleared(array: ref Pushed, count: count);
             Cleared(array: ref Offsets, count: count);
-            Cleared(array: ref Near, count: count);
             Cleared(array: ref Pending, count: count);
             Cleared(array: ref Valid, count: count);
             Cleared(array: ref Inside, count: count);

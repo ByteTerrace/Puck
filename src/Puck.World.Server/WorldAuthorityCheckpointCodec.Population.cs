@@ -179,11 +179,11 @@ public static partial class WorldAuthorityCheckpointCodec {
         WorldPopulationEntryCheckpoint.Walk(value: ref entry, visitor: ref sections);
         WorldPopulationEntryTail.MemberDigests(scratch: writer, value: in entry.Tail, digests: parts[SectionKindCount..]);
     }
-    // Digests each folded section into its kind's place.
+    // Digests each folded section, as a prediction compares it (IContinuationSection.Predicted), into its kind's place.
     private ref struct SectionPartDigester(Span<ulong> parts, WireWriter writer) : IContinuationSectionVisitor {
         private readonly Span<ulong> m_parts = parts;
 
         public readonly void Visit<TSection>(ref TSection section) where TSection : struct, IContinuationSection<TSection> =>
-            m_parts[(int)TSection.Section] = (TSection.Folded ? TSection.Digest(scratch: writer, value: in section) : 0UL);
+            m_parts[(int)TSection.Section] = (TSection.Folded ? TSection.Digest(scratch: writer, value: TSection.Predicted(value: in section)) : 0UL);
     }
 }

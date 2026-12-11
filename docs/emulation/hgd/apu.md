@@ -55,10 +55,13 @@ combines the APU's two interrupts with the cartridge's.
 ## From levels to sound
 
 `HgdAudioOutput` is the presentation stage. While a host has configured an
-output rate, it mixes the five levels every CPU cycle through the APU's
+output rate, it mixes the five levels of every CPU cycle through the APU's
 nonlinear mixer, which the
 [NESdev mixer page](https://www.nesdev.org/wiki/APU_Mixer) gives as two lookup
-tables. It averages the mix over each output sample's span of CPU cycles, keeping
+tables. It mixes again only when a level may have moved (`HgdApu.LevelsChanged`)
+and adds a run of cycles at one mix as one product, which is exact: every mix is
+a single-precision multiple of 2^-31 below 1, so no partial sum rounds. It
+averages the mix over each output sample's span of CPU cycles, keeping
 the exact rational ratio between the 19,687,500/11 Hz CPU clock and the output
 rate, and removes the DC offset with a 90 Hz high-pass like the console's. It
 queues interleaved stereo samples for the host to drain. With no rate

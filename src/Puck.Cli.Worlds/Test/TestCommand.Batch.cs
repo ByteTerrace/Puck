@@ -38,7 +38,7 @@ public static partial class TestCommand {
     }
     // Writes the legs to `batch` and runs them in one worker process, its streams beside the batch file. A worker that
     // stops advancing (no leg begun or tick reported within the budgets) is cancelled. Each worker process is admitted by
-    // the host before it starts, so the replicas of a --workers or --reproduce run never start into another lane's peak.
+    // the host before it starts, so the replicas of a --workers or --reproduce run wait for the same disk and CPU room.
     private static bool RunWorker(string artifact, string batch, bool heavy, IReadOnlyList<object> legs) {
         File.WriteAllText(path: batch, contents: JsonSerializer.Serialize(value: legs));
         WorldLaunch launch;

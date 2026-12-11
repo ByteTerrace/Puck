@@ -67,6 +67,13 @@ public interface IContinuationSection<TSelf> : IVersionedSection, IWireDeltaReco
     /// <summary>Gets a value indicating whether a slot's continuation digest folds this section. A section that is
     /// captured and restored without being simulation state (the rendered look) answers <see langword="false"/>.</summary>
     static virtual bool Folded => true;
+    /// <summary>Returns the section as a client's prediction of a body compares it
+    /// (<see cref="WorldPopulation.PredictedBodyParts(int, ReadOnlySpan{int}, Span{ulong})"/>): without the state that only
+    /// an authority stage the prediction does not run reads and writes, so a prediction that agrees on everything its
+    /// step reads compares equal.</summary>
+    /// <param name="value">The section.</param>
+    /// <returns>The section as compared; <paramref name="value"/> for a section the prediction steps whole.</returns>
+    static virtual TSelf Predicted(in TSelf value) => value;
 }
 /// <summary>A continuation section that is one table and nothing else, so a body may keep the table itself behind a
 /// table holder (<see cref="VersionedArray{T}"/>) and digest it without building the section.</summary>

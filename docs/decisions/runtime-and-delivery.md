@@ -97,7 +97,7 @@ a generic name removes the trademark but not the likeness.
 the same treatment.** A game keeps its mechanics, takes a generic name, and is
 re-themed wherever it still resembles the product. Five games ship under
 generic names: `tetromino`, `rulepush` (its player is an imp, and its levels
-and word tiles are Puck's own), `hiddenranks`, `wordspy` (with Puck's own
+and word tiles are Puck's own), `hidden-ranks`, `wordspy` (with Puck's own
 board words), and `paddleball`. A game with a generic name, such as chess, Go,
 Reversi, Hearts or Snake, keeps it. A citation of a real product as prior art,
 such as an emulator reference or a game named for its feel, is not a shipped
@@ -505,7 +505,7 @@ all three as a player's does, so the fill stays a boot. Its cost is the bake's,
 not the visits': in a Vulkan fill of the debug world the spawn's whole-world
 ladder took nearly all of the boot and the places after it a few minutes,
 so a smaller fill comes from fewer tiers or fewer sets, not fewer places
-([open items](../plans/open-items.md#the-player-builds-cache-sets)).
+([runtime and delivery](../plans/runtime-and-delivery.md#the-cache-sets)).
 
 **Complete means checked as a player runs it.** `puck world player` boots each
 backend and target under the stored policy on the target's device profile,

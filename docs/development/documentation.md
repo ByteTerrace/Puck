@@ -159,5 +159,6 @@ When an eval is worth running:
 - Use full model IDs (`claude-sonnet-5-5`, never `sonnet`) and a judge at least as strong as the model.
 - A preloaded skill (`delegate` in every writing lane) is measured with `--preload --ablation none`, since a with-arm run that never invoked it measures the rules alone.
 - Write each grader as one fact the reply should contain, graded on behaviour, never on the skill's wording. Prefer a deterministic `regex` bound to the command or statement it grades; use `llm` only where meaning needs judging, with a `PASS if` and a `FAIL if` example. A sandboxed agent only advises, so a rubric says what the reply proposes.
+- Cases may be cut from real lane transcripts, which come closer to real behaviour than hand-written ones (the owner's ruling). Review a transcript for sensitive content first, and inline only what the case needs.
 - Read at least one passing trace before trusting a score.
 - The sandbox is an empty workspace; a case inlines the source it needs and says no checkout is reachable. Add or remove no worktree while a suite runs.

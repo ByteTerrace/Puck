@@ -29,8 +29,6 @@ enough per call that no async plumbing is warranted.
 
 ```csharp
 public interface IWorldQuery {
-    QueryCapabilities Capabilities { get; }
-
     bool Raycast(FixedPosition origin, FixedVector3 dir, FixedQ4816 maxDist, out RayHit hit);
     bool SphereCast(FixedPosition origin, FixedVector3 dir, FixedQ4816 radius, FixedQ4816 maxDist, out RayHit hit);
     bool Overlap(FixedPosition center, FixedQ4816 radius);
@@ -52,19 +50,14 @@ public interface IWorldQuery {
   The building block for "can this unit see that unit."
 
 Every direction argument is normalized internally, so a caller never has to
-remember to do it. `Capabilities`—a small struct of booleans
-(`HasHeightfield`/`HasBlocked`/`HasOccupancy`)—is meant to be checked once
-at startup, not per call: a provider that lacks a layer degrades gracefully
-(a raycast without an occupancy grid falls back to the flat heightfield)
-rather than throwing per query. A layer counts as present only when it
-carries content—an allocated but entirely empty layer reports absent, so
-"present" really does mean "this one can answer."
+remember to do it. Every provider answers every verb from the live field, in
+three dimensions, so a caller has nothing to check before it asks.
 
 Every answer is tagged with a `WorldQueryConfidence`:
 
 ```csharp
 public enum WorldQueryConfidence {
-    Bounded = 0,  // a conservative baked answer, or a live march that could not complete a safe proof
+    Bounded = 0,  // a live march that could not complete a safe proof and resolved conservatively
     Exact = 1,    // a live evaluator whose query converged against the actual program
 }
 ```
@@ -75,56 +68,17 @@ they answer is "how much should the caller trust the precision of this
 particular number." An RTS unit snapping to the ground can live with
 `Bounded`; a competitive hitscan probably wants `Exact`.
 
-## Two providers, two philosophies
+## The providers
 
-**`BakedWorldQuery`** wraps a `WorldQueryArtifact`—a heightfield plus a
-blocked-cell bitmap, baked once, ahead of time, from float-authored
-rectangles. The baking discipline is the same one the walk-grid system
-uses: every rectangle edge snaps to a raw fixed-point value exactly once,
-and every per-cell decision after that is pure integer arithmetic—the
-float-to-fixed conversion happens at the edges of authoring, never inside
-the per-tick query path. This provider is cheap, coarse by construction (a
-cell's answer is only as precise as the cell), and never sub-cell-exact —
-hence `Bounded`.
+Every provider answers from the live field. There is no baked query
+artifact: a quantized second answer beside the field would make which
+provider a tick consulted part of the determinism mapping, and it could not
+represent an overhang, a second floor or a body in space. Where open-air
+reads must be cheap, a certified grid over the same field serves them (see
+`SdfDistanceGrid` below), and if a server ever needs that grid warm at boot,
+its blocks are a cache keyed by the field's identity, not a second query type.
 
-Coarse is not the same as sloppy, and the difference is worth being precise
-about. `Bounded` means *quantized and conservatively dilated*, not
-*approximate*: a cast enumerates every cell its swept volume can reach and
-intersects the segment with that cell's box analytically, so "clear" means
-no cell in the artifact can be reached—never that no probe happened to
-land on one. Where the answer is deliberately loose it is loose in the safe
-direction: a swept sphere is tested against each cell box dilated by the
-radius on each axis, which contains the true rounded-rectangle sweep, so
-contact can be reported slightly early at a box corner but never late.
-`Overlap` uses the exact clamp-to-solid test and is the tighter of the two.
-The two layers also resolve Y differently, because they carry different
-information: a blocked cell is authored as a footprint with no height and
-so blocks at every Y, while the heightfield blocks where the query volume's
-lowest point reaches its authored ground. Both layers answer every verb,
-which is why an artifact carrying only one layer still answers all five.
-
-Two contracts sit at this provider's edges rather than inside its math. The
-grid's origin is a world coordinate, so every position argument is rebased
-against the world origin before it reaches a cell index—the same rebase
-the evaluator applies, and for the same reason: a position's raw local
-offset repeats once per hierarchy cell, so reading it would answer for
-whichever copy of the grid the caller happened to be standing in. And a
-radius is body-scale by contract: both radius-taking verbs walk every cell
-the radius reaches, so a radius wider than `MaxRadiusCells` of the
-artifact's own cells is refused by name rather than paid for quietly.
-Nothing here indexes occupancy hierarchically, and the refusal is how a
-consumer that genuinely needs one says so.
-
-The bake itself has a separate allocation ceiling. The default is
-`WorldQueryBaker.DefaultMaxCellCount` (4,194,304 cells), enough for a 512 by 512
-world-unit square at the default quarter-unit resolution and about 32.5 MiB of
-retained height/blocked storage. A larger bake must pass an explicit
-`maxCellCount`; either way, the dimensions are checked before either per-cell
-array is allocated. The artifact also rejects any origin, dimension, and cell
-size combination whose far edge would leave signed Q48.16, so later cell-edge
-arithmetic stays representable.
-
-**`SdfFieldEvaluator`** is a second, independent interpreter of the *same*
+**`SdfFieldEvaluator`** is an independent interpreter of the *same*
 instruction stream the GPU's `mapCore` walks—not a codegen of the shader,
 a deliberate hand-written twin, the same relationship the program's own
 host-side bounds/Lipschitz analysis passes already have to the shader. It
@@ -169,9 +123,10 @@ its wrong answers would look exactly like right ones.
 definition of what each reading admits.
 
 A sim binds only `IWorldQuery` itself; nothing downstream needs to know or care
-which provider answered.
+which provider answered. `FieldWorldQuery` marches any `IFieldEvaluator`
+composition with the same march.
 
-A third reading sits between the two. `SdfDistanceGrid` keeps the live
+A cheaper reading sits beside the evaluator. `SdfDistanceGrid` keeps the live
 evaluator's exact values at the corners of world-space cells, and because the
 field cannot change faster than its Lipschitz bound, the nearest corner's value
 less a slack is a lower bound anywhere in the cell. `SdfBandedFieldEvaluator`
@@ -469,6 +424,20 @@ random fields of turned, scaled and mirrored shapes.
 positions reach the carrier's ends, and holds every point answer inside its
 bounds or both refusing.
 
+### Contact on a relieved or blended solid
+
+One field serves drawing and contact. A solid placement whose creation carries
+relief, or whose shapes meet by a smooth or carving blend, compiles a field
+collider whose surface is the creation's fixed-point program (its contact
+shapes, their blends and any relief over their union), not its primitives
+(`WorldColliderSet.ReliefCollider`). `WorldColliderSet` keeps its grid and
+bounds cull, everything else stays analytic, and there is no world-wide switch
+to field contact. A body advances by the certified field bound: the solid
+field's solvers carry a `CertifiedFieldSweep` over the contact bounds, spending
+at most `FixedFieldContactSolver.DefaultSweepBoundsQueryBudget` bound queries
+(`WorldSolidField`). Grounding and the slope test read the field's normal, so
+the walkable slope is the drawn slope.
+
 ### Region tapes
 
 A point query's skips are decided again at every sample, over the whole
@@ -642,11 +611,7 @@ always be true. The gates—hash comparisons and golden replays—are the eviden
 evidence gets re-measured, not treated as sacred. A design is never watered
 down just to keep a gate green; if a change legitimately alters measured
 behavior, the gate's expectation gets re-captured against the new reality,
-not the other way around. This is why the query system's own verification
-instrument—the drift check that compares the evaluator's answers against
-an independent GPU render and against the baked provider—is a *measured*
-tolerance, frozen at what it actually observed, rather than an aspirational
-number tightened until something breaks.
+not the other way around.
 
 The evaluator's own guarantee is itself evidence of the contract rather than a
 substitute for it: three independently constructed evaluators over the same
@@ -719,4 +684,5 @@ means, the same way it would for any other geometric query.
 - Source: `src/Puck.Maths/FixedPoint/IWorldQuery.cs`,
   `src/Puck.Maths/FixedPoint/IFieldEvaluator.cs`,
   `src/Puck.SignedDistance/Queries/SdfFieldEvaluator.cs`,
-  `src/Puck.SignedDistance/Queries/BakedWorldQuery.cs`.
+  `src/Puck.SignedDistance/Queries/FieldWorldQuery.cs`,
+  `src/Puck.SignedDistance/Queries/SdfDistanceGrid.cs`.

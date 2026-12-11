@@ -59,8 +59,10 @@ public sealed class WorldFieldRegionLawTests {
         Assert.True(condition: WorldProjection.TryToDefinition(projection, out var hydrated, out var reason), userMessage: reason);
         var view = new Puck.World.Client.WorldDocumentStateView(definition: () => hydrated!);
         var moved = new int[StateCapacity.MaxRows];
-        // The visible row's authority ordinal is 1; its disclosed region contains only that row at ordinal 0.
-        Assert.Equal(1, view.ApplyFieldCells(deltas: [new FieldCellDelta(Cell: 0, Field: 1, Raw: 123, Region: "first", FieldName: "visibleValue")], moved: moved));
+        // The visible row stands second in the authority's catalog; its disclosed region contains only that row.
+        var catalog = new WorldFieldCatalog(addresses: [new WorldFieldAddress(Region: "first", Field: "hiddenValue"), new WorldFieldAddress(Region: "first", Field: "visibleValue")]);
+        var fields = new WorldFieldChanges(Catalog: catalog, Cells: new[] { 0 }, Runs: new[] { new WorldFieldRun(CellStart: 0, Count: 1, Field: 1, ValueStart: 0) }, Values: new[] { 123L });
+        Assert.Equal(1, view.ApplyCells(cells: [], fields: fields, moved: moved));
         Assert.True(condition: view.TryResolveRow(ordinal: out var ordinal, rowName: "visibleValue"));
         Assert.True(condition: view.TryRead(engineTick: 0, key: "0", ordinal: ordinal, sample: out var sample, target: false, tick: 0));
         Assert.Equal(123L, sample.Value.Raw);

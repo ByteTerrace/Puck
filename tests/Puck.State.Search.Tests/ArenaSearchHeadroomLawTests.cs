@@ -41,7 +41,10 @@ public sealed class ArenaSearchHeadroomLawTests {
         )],
         Counts: counts,
         Legal: legal
-    );
+    ) {
+        SeatCapacity = SearchFixture.Capacity,
+        TokenCapacity = SearchFixture.Capacity,
+    };
     // Accepts every candidate and, inside the candidate's scope, mints a cell the ledger does not hold: a mint the
     // arena's ceilings decide, rewound with the candidate.
     private static DelegateJudge Scribe(Position position) {

@@ -127,6 +127,7 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_volumeRegion.Buffer(slot: slot), member: SdfWorldPackage.Volumes, set: set);
         WriteWorldBuffer(buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);
         WriteWorldBuffer(buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);
+        WriteWorldBuffer(buffer: m_entryRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshEntries, set: set);
         WriteWorldBuffer(buffer: m_dummyBuffer, member: SdfWorldPackage.MeshBakePoints, set: set);
         WriteWorldBuffer(buffer: m_meshIrradiance ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradiance, set: set);
         WriteWorldBuffer(buffer: m_meshIrradianceLights ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradianceLights, set: set);
@@ -179,10 +180,11 @@ public sealed partial class SdfWorldTables {
     internal const int MeshSetPreviousTransforms = 12;
     internal const int MeshSetPreviousMeshTransforms = 13;
     internal const int MeshSetStillWritten = 14;
-    internal const int MeshSetBuffers = 15;
+    internal const int MeshSetEntries = 15;
+    internal const int MeshSetBuffers = 16;
     internal const int MeshSetOcclusionBuffers = 6;
 
-    // Writes the presentation's mesh region, a ring slot's draw records, the dynamic transforms the vertices of a mesh
+    // Writes the presentation's mesh region, a ring slot's draw records and look entries, the dynamic transforms the vertices of a mesh
     // with members ride, the sampled table a height field's draw is displaced by, the pose table and the slot's posed
     // vertices into a mesh pass set of the mesh interface, each only when the set does not already bind that buffer. A
     // raster or selection set binds the posed vertices it reads and the dummy at their writable binding; the pose
@@ -197,6 +199,7 @@ public sealed partial class SdfWorldTables {
 
         WriteMeshBuffer(bound: ref bound[MeshSetRegion], buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);
         WriteMeshBuffer(bound: ref bound[MeshSetDraws], buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetEntries], buffer: m_entryRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshEntries, set: set);
         WriteMeshBuffer(bound: ref bound[MeshSetTransforms], buffer: m_dynamicTransformRegion.Buffer(slot: slot), member: SdfWorldPackage.DynamicTransforms, set: set);
         WriteMeshBuffer(bound: ref bound[MeshSetProgram], buffer: m_programRegion.Buffer(slot: slot), member: SdfWorldPackage.ProgramWords, set: set);
         WriteMeshBuffer(bound: ref bound[MeshSetSampled], buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);

@@ -78,10 +78,13 @@ public sealed partial class SdfFieldEvaluator {
     public static WorkKind RegionTapeInstructions { get; } = new(name: "sdf.regions.tape-instructions", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the times an index reached its limit and dropped its regions.</summary>
     public static WorkKind RegionResets { get; } = new(name: "sdf.regions.resets", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the point samples a march's cursor answered from the region it held, with no
+    /// lookup (<see cref="RegionCursor"/>).</summary>
+    public static WorkKind RegionCursorKept { get; } = new(name: "sdf.regions.cursor-kept", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the process-wide work of every regional evaluator's index. A monotonic total; a reader takes a
     /// window by reading twice. The point walks over the tapes count in <see cref="PointWork"/>. Every point walk over a
     /// tape counts here, from whichever thread reads the field, so the counts are sharded per thread.</summary>
-    public static ShardedWorkCounterSet RegionWork { get; } = new(name: "sdf.regions", kinds: [RegionsBuilt, RegionBuildInstructions, RegionTapeInstructions, RegionResets]);
+    public static ShardedWorkCounterSet RegionWork { get; } = new(name: "sdf.regions", kinds: [RegionsBuilt, RegionBuildInstructions, RegionTapeInstructions, RegionResets, RegionCursorKept]);
 
     /// <summary>Gets whether the evaluator indexes its program by region: a point query walks the chains that can
     /// change the field in the region its point lies in, in place of the whole program, to the same answer, and a box
@@ -109,11 +112,63 @@ public sealed partial class SdfFieldEvaluator {
     // which reads the region around it (the whole stream, for a root): a point no later walk comes near costs one walk,
     // and an index that drops its regions loses only those walks came back to.
     private bool TryRegionTape(FixedVector3 point, out ReadOnlySpan<int> tape) {
-        var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: point.X.Value, y: point.Y.Value, z: point.Z.Value);
+        var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: point.X.Value, y: point.Y.Value, z: point.Z.Value, edge: out _, settled: out _);
 
         tape = ((region is null) ? default : region.Tape);
 
         return (region is not null);
+    }
+    // TryRegionTape through a cursor: a point inside the cube of the settled region the cursor holds reads that region's
+    // tape with no lookup; any other point looks its region up and leaves the cursor on it when it is settled.
+    private bool TryRegionTape(FixedVector3 point, ref RegionCursor cursor, out ReadOnlySpan<int> tape) {
+        var (x, y, z) = (point.X.Value, point.Y.Value, point.Z.Value);
+
+        if (cursor.TryHeld(index: m_regions!, x: x, y: y, z: z, node: out var held)) {
+            RegionWork.Count(kind: RegionCursorKept);
+            tape = held.Tape;
+
+            return true;
+        }
+
+        var region = RegionAt(least: RegionLeafShift, record: !m_marksRegions, x: x, y: y, z: z, edge: out var edge, settled: out var settled);
+
+        cursor = (((region is not null) && settled) ? new RegionCursor(index: m_regions!, node: region, edge: edge, x: x, y: y, z: z) : default);
+        tape = ((region is null) ? default : region.Tape);
+
+        return (region is not null);
+    }
+    /// <summary>A march's memory of the region its latest sample read (<see cref="TryDistance(FixedPosition, ref RegionCursor, out FixedQ4816, out int)"/>):
+    /// consecutive samples of one march mostly stand in one region, and a sample inside the cube of the region the cursor
+    /// holds reads that region's tape without looking it up again. The answer is the one a lookup gives, to the bit:
+    /// the invariant is the region index's own, that at every point of a region's cube a point walk over the region's
+    /// tape answers what a walk over the whole stream answers. A region is immutable once published, and one the index
+    /// has since dropped still answers its cube, so a held region never goes stale. The cursor holds only a settled region
+    /// (one that does not divide further at the least edge a point asks for), so it never keeps a sample from a smaller
+    /// region a later walk records. The default cursor holds nothing. One cursor serves one evaluator; it is refused by any
+    /// other.</summary>
+    public readonly struct RegionCursor {
+        private readonly RegionIndex? m_index;
+        private readonly RegionNode? m_node;
+        private readonly int m_edge;
+        private readonly long m_x;
+        private readonly long m_y;
+        private readonly long m_z;
+
+        internal RegionCursor(RegionIndex index, RegionNode node, int edge, long x, long y, long z) {
+            m_index = index;
+            m_node = node;
+            m_edge = edge;
+            m_x = (x >> edge);
+            m_y = (y >> edge);
+            m_z = (z >> edge);
+        }
+
+        // Whether a raw point lies in the cube of the region held for the index asked for, and that region.
+        internal bool TryHeld(RegionIndex index, long x, long y, long z, out RegionNode node) {
+            node = m_node!;
+
+            return (ReferenceEquals(objA: m_index, objB: index) && ((x >> m_edge) == m_x) && ((y >> m_edge) == m_y) && ((z >> m_edge) == m_z));
+        }
     }
     // The region a raw point of the frame lies in whose edge is no less than the least asked for: the smallest such
     // region that does not divide further. A walk that does not record marks a region no walk has reached and stops
@@ -121,11 +176,16 @@ public sealed partial class SdfFieldEvaluator {
     // walk that records does so for every region on its way and never stops at a mark. A box query records and a point
     // query does not: a point answer is the same over any tape, but a box's interval is the tape's own, so the region a
     // box reads has to be a function of the program and the point alone, whatever walks came before and whenever the
-    // index last dropped its regions.
-    private RegionNode? RegionAt(long x, long y, long z, int least, bool record) {
+    // index last dropped its regions. The edge is the found region's, as a shift of a raw coordinate, and it is settled when
+    // it divides no further at the least edge asked for: neither a walk that records nor one that marks would stop
+    // anywhere else for a point of its cube.
+    private RegionNode? RegionAt(long x, long y, long z, int least, bool record, out int edge, out bool settled) {
         var regions = m_regions!;
         var shift = RegionRootShift;
         var key = new RegionKey(X: (x >> shift), Y: (y >> shift), Z: (z >> shift));
+
+        edge = shift;
+        settled = false;
 
         // A walk that loses a race, or finds the index dropped, reads the region it recorded itself: the same tape.
         if (!regions.Roots.TryGetValue(key: key, value: out var node)) {
@@ -167,7 +227,10 @@ public sealed partial class SdfFieldEvaluator {
             }
 
             node = child;
+            edge = shift;
         }
+
+        settled = ((edge <= least) || (node.Instructions <= RegionShortTape));
 
         return node;
     }
@@ -210,7 +273,7 @@ public sealed partial class SdfFieldEvaluator {
                         Y: CellSide(cell: y, least: world.Y.Lower.Value, most: world.Y.Upper.Value, pad: 0L, shift: shift),
                         Z: CellSide(cell: z, least: world.Z.Lower.Value, most: world.Z.Upper.Value, pad: 0L, shift: shift)
                     );
-                    var region = RegionAt(least: shift, record: true, x: part.X.Lower.Value, y: part.Y.Lower.Value, z: part.Z.Lower.Value)!;
+                    var region = RegionAt(least: shift, record: true, x: part.X.Lower.Value, y: part.Y.Lower.Value, z: part.Z.Lower.Value, edge: out _, settled: out _)!;
                     var query = new BoxQuery(box: part);
                     var primer = BoxPrimer.None;
                     // Only a region whose tape is long keeps the instances it holds; a short tape's walk tests none.
@@ -700,7 +763,7 @@ public sealed partial class SdfFieldEvaluator {
     }
 
     // The regions a regional evaluator has recorded: its root regions by cell, each the head of its own octree.
-    private sealed class RegionIndex {
+    internal sealed class RegionIndex {
         public readonly ConcurrentDictionary<RegionKey, RegionNode> Roots = new();
 
         private int m_count;
@@ -720,7 +783,7 @@ public sealed partial class SdfFieldEvaluator {
     // One region: its tape as pairs of a range's first instruction and the one after its last, the cullable instances
     // the tape holds (of a region whose tape is long), the instructions it holds, and its eight children by the low bit of
     // each axis's cell, each null until a walk reaches it and Reached until a second walk records it.
-    private sealed class RegionNode(int[] tape, int[] bounds, int instructions) {
+    internal sealed class RegionNode(int[] tape, int[] bounds, int instructions) {
         // The mark of a region one walk has reached and none has recorded.
         public static readonly RegionNode Reached = new(bounds: [], instructions: 0, tape: EmptyTape);
 
@@ -731,5 +794,5 @@ public sealed partial class SdfFieldEvaluator {
         public RegionNode?[]? Children;
     }
     // A root region's cell on each axis: the raw coordinate shifted down by RegionRootShift.
-    private readonly record struct RegionKey(long X, long Y, long Z);
+    internal readonly record struct RegionKey(long X, long Y, long Z);
 }

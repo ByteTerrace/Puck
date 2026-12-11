@@ -314,14 +314,15 @@ public sealed class LiveRow : IEquatable<LiveRow> {
         CollectReads(into: into);
     }
     /// <summary>Appends every member row of a family, as any cell of it. A member the binding's own key selects is
-    /// tagged with the family index that selects it (<see cref="CellReach.Member"/>), so a due list wakes the bindings
+    /// tagged with the family index that selects it (<see cref="CellAccess.Member"/>), so a due list wakes the bindings
     /// whose own key spells it.</summary>
     /// <param name="family">The family.</param>
     /// <param name="each">Whether the binding's own key selects the member.</param>
     /// <param name="into">The access set being collected.</param>
     /// <param name="isSet">Whether the access replaces the row's contents.</param>
-    /// <param name="reach">How a member the binding's own key selects is reached: whole (<see cref="CellReach.Member"/>), or
-    /// at the cell under its <c>$each</c> key (<see cref="CellReach.MemberEach"/>).</param>
+    /// <param name="reach">How a member the binding's own key selects is reached: whole (<see cref="CellReach.Member"/>),
+    /// at the cell under its <c>$each</c> key (<see cref="CellReach.MemberEach"/>), or by its key set alone, as a sweep over
+    /// the family binds it (<see cref="CellReach.Members"/>).</param>
     internal static void CollectMembers(RowFamily family, bool each, List<CellAccess> into, bool isSet, CellReach reach = CellReach.Member) {
         var slots = family.Slots;
         var count = ((slots is null) ? family.Count : slots.Length);

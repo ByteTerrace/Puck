@@ -90,12 +90,61 @@ public sealed partial class SdfMeshPathBake {
     // a section that publishes a group's step names where it holds the gate.
     private GateScope EnterGate(SdfMeshBakeReport.Gate site) {
         var asked = Stopwatch.GetTimestamp();
-        var scope = m_gate.EnterScope();
+
+        m_gate.Enter();
+
         var waited = (Stopwatch.GetTimestamp() - asked);
 
         if ((waited >= LongGateWait) && (m_gateDepth == 0)) { NoteGateWait(asked: asked, site: site, waited: waited); }
-        return new GateScope(owner: this, scope: scope, site: site, waited: waited);
+        return new GateScope(owner: this, site: site, waited: waited);
     }
+    // Takes the gate on the frame thread only when no other thread holds it, never waiting: false leaves the caller's
+    // work for a later frame. A refused entry is owed back: the holder that releases the gate next offers the bake's work
+    // again (Offered, m_deferredEntry), so a take the frame deferred is asked for again however the pump is woken.
+    private bool TryEnterFrameGate(SdfMeshBakeReport.Gate site, out GateScope scope) {
+        if (!m_gate.TryEnter()) {
+            Volatile.Write(location: ref m_deferredEntry, value: 1);
+            // The holder may have released between the refusal and the mark, and then owes nothing: the mark is taken
+            // back here when the gate is free again, and the caller defers to the next pump all the same.
+            if (m_gate.TryEnter()) {
+                scope = new GateScope(owner: this, site: site, waited: 0L);
+                return true;
+            }
+            m_accounts.FrameGateDeferred();
+            scope = default;
+            return false;
+        }
+        scope = new GateScope(owner: this, site: site, waited: 0L);
+        return true;
+    }
+    // Whether a frame-thread entry found the gate held since its last release (TryEnterFrameGate), so the release owes the
+    // bake's work an offer.
+    private int m_deferredEntry;
+
+    // Takes the gate for a frame's step that a later frame may do in its place (ObserveResidency, ExchangeAhead): at once
+    // when no other thread holds it; otherwise false, deferring the step, unless the step has been deferred MostDeferred
+    // frames in a row, when it waits for the gate. So the frame waits behind a worker's hold at most one frame in
+    // MostDeferred + 1 for each such step, and the step is never put off for good.
+    private bool EnterGateOrDefer(SdfMeshBakeReport.Gate site, ref int deferred, out GateScope scope) {
+        if (TryEnterGateNow(scope: out scope, site: site)) {
+            deferred = 0;
+            return true;
+        }
+        if (deferred < MostDeferred) {
+            deferred++;
+            m_accounts.FrameGateDeferred();
+            return false;
+        }
+        deferred = 0;
+        scope = EnterGate(site: site);
+        return true;
+    }
+    // The frames in a row a frame's step may defer for a held gate (EnterGateOrDefer).
+    private const int MostDeferred = 3;
+    // The frames in a row ObserveResidency and ExchangeAhead have deferred. Read and written on the thread that runs the
+    // step, one at a time.
+    private int m_observeDeferred;
+    private int m_exchangeDeferred;
 
     // The outermost holds of the gate most lately released, each with the site it ended at, its thread and its span.
     // A hold writes its own as it leaves and an entry that waited reads them as it enters, both under the gate, so a
@@ -125,11 +174,10 @@ public sealed partial class SdfMeshPathBake {
         private SdfMeshBakeReport.Gate m_site;
         private long m_entered;
         private long m_nested;
-        private Lock.Scope m_scope;
 
-        public GateScope(SdfMeshPathBake owner, Lock.Scope scope, SdfMeshBakeReport.Gate site, long waited) {
+        // Holds the gate its caller has entered.
+        public GateScope(SdfMeshPathBake owner, SdfMeshBakeReport.Gate site, long waited) {
             m_owner = owner;
-            m_scope = scope;
             m_site = site;
             m_entered = Stopwatch.GetTimestamp();
             m_nested = owner.m_accounts.GateNestedTicks;
@@ -159,8 +207,13 @@ public sealed partial class SdfMeshPathBake {
                 m_owner.m_gateHolds[m_owner.m_gateHoldNext] = (m_site, (Thread.CurrentThread.Name ?? "unnamed"), m_owner.m_gateHeldSince, Stopwatch.GetTimestamp());
                 m_owner.m_gateHoldNext = ((m_owner.m_gateHoldNext + 1) % m_owner.m_gateHolds.Length);
             }
-            m_scope.Dispose();
+
+            var outermost = (m_owner.m_gateDepth == 0);
+
+            m_owner.m_gate.Exit();
             SdfMeshBakeReport.GateLeft();
+            // A frame-thread entry this hold refused is owed its offer, made outside the gate as every offer is.
+            if (outermost && (Interlocked.Exchange(location1: ref m_owner.m_deferredEntry, value: 0) != 0)) { m_owner.Offered?.Invoke(); }
         }
         // The ticks held by `now`, less the sections counted under a site of their own meanwhile (a new bake's accounts
         // start at none, which leaves nothing to take out).
@@ -196,16 +249,31 @@ public sealed partial class SdfMeshPathBake {
     // the bake's owed takes read (OwedGroups), and of those still bringing a first mesh (m_unshown), by the visits.
     private void Prioritize(bool whole = false) {
         // With every group done there is nothing to order: the done cursor makes this check constant once the bake ends.
-        using (EnterGate(site: BakeGate.Prioritize)) {
-            while ((m_doneThrough < m_groups.Count) && m_groups[m_doneThrough].Done) { m_doneThrough++; }
-            if (m_doneThrough >= m_groups.Count) {
-                m_holeEpoch++;
-                Volatile.Write(location: ref m_owedGroups, value: 0);
-                Volatile.Write(location: ref m_unshown, value: 0);
-                Volatile.Write(location: ref m_finishedOnce, value: true);
-                EndAwaited();
-                return;
-            }
+        // The frame's share runs on the measure's lane while the frame dresses under the gate, and the next frame joins
+        // the measure before it prepares: a share that waited for the gate here would have that frame wait for its own
+        // dress. So a share finding the gate held skips the check and orders the groups as a share that found some not
+        // done does, with the gate open; the next share checks again. A restart's whole measure takes the gate.
+        var gated = false;
+        GateScope scope = default;
+
+        if (whole) {
+            scope = EnterGate(site: BakeGate.Prioritize);
+            gated = true;
+        } else {
+            gated = TryEnterGateNow(scope: out scope, site: BakeGate.Prioritize);
+        }
+        if (gated) {
+            try {
+                while ((m_doneThrough < m_groups.Count) && m_groups[m_doneThrough].Done) { m_doneThrough++; }
+                if (m_doneThrough >= m_groups.Count) {
+                    m_holeEpoch++;
+                    Volatile.Write(location: ref m_owedGroups, value: 0);
+                    Volatile.Write(location: ref m_unshown, value: 0);
+                    Volatile.Write(location: ref m_finishedOnce, value: true);
+                    EndAwaited();
+                    return;
+                }
+            } finally { scope.Dispose(); }
         }
 
         var count = m_groups.Count;
@@ -254,7 +322,7 @@ public sealed partial class SdfMeshPathBake {
                 for (var at = 0; (at < followers.Count); at++) {
                     var follower = followers[at];
 
-                    if (follower.Done || !ReferenceEquals(objA: follower.Leader, objB: group)) { continue; }
+                    if (!follower.Follows(leader: group)) { continue; }
                     priority = MathF.Max(x: priority, y: follower.Priority);
                     inView |= follower.InView;
                 }
@@ -306,7 +374,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // Finishes one follower of a leader that is done, unless it no longer waits on that leader.
     private void FollowDone(Group group, Group leader) {
-        if (group.Done || !ReferenceEquals(objA: group.Leader, objB: leader)) { return; }
+        if (!group.Follows(leader: leader)) { return; }
         group.Leader = null;
         if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
             CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
@@ -318,20 +386,25 @@ public sealed partial class SdfMeshPathBake {
         ScheduleFollowed(group: group);
     }
     // The closure lives here so that Follow's visit of a follower allocates none unless it schedules.
-    private void ScheduleFollowed(Group group) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: null));
+    private void ScheduleFollowed(Group group, bool form = false) => ScheduleStage(group: group, work: () => TakeLanded(form: form, group: group, share: null));
     // Queues the take of a waiter whose share resolved, on the pool, off the leader's gate; false for a waiter retired since.
     private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: share));
     // Takes the mesh another group of the group's geometry landed, renumbered for the group's materials, or the empty
     // result it found: a follower's leader in this bake (no share), or the leader of the share the group waits on. A group
     // whose leader left nothing in the library (it retired or failed, or the library let its mesh go) starts its geometry
-    // again (Start), waiting on another group that started it meanwhile or leading it itself. On the pool.
-    private void TakeLanded(Group group, SdfMeshBakeShare? share) {
-        var taken = Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refused: out var refused);
+    // again (Start), waiting on another group that started it meanwhile or leading it itself. With `form` it takes the
+    // latest mesh of the group's form, as the frame's own take found the library to hold it (TakeFor). On the pool.
+    private void TakeLanded(Group group, SdfMeshBakeShare? share, bool form = false) {
+        SdfMesh? mesh;
+        Puck.Abstractions.Memory.HostMemoryRefusedException? refused;
+        var taken = (form
+            ? Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused)
+            : Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused));
 
         // A take that renumbers the leader's mesh copies its materials into the library under the account; one it has no
         // room for waits parked rather than baking the geometry again (Park).
         if (refused is not null) {
-            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(group: group, share: share));
+            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(form: form, group: group, share: share));
             return;
         }
 
@@ -539,8 +612,9 @@ public sealed partial class SdfMeshPathBake {
     public void ObserveResidency(SdfWorldTables tables) {
         ArgumentNullException.ThrowIfNull(argument: tables);
 
-        // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue).
-        var scope = EnterGate(site: BakeGate.Observe);
+        // A mutable local, not a using variable, which reads each part of the hold under its own site (Continue). A gate a
+        // worker holds defers the observation to a later frame rather than hold the frame behind the worker.
+        if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_observeDeferred, scope: out var scope)) { return; }
 
         try {
             if (!ReferenceEquals(m_observedTables, tables)) {
@@ -639,18 +713,20 @@ public sealed partial class SdfMeshPathBake {
     internal void JoinDemandMeasure() => m_measure.JoinMeasure();
 
     internal bool ExchangeAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
-        using (EnterGate(site: BakeGate.Observe)) {
+        // A gate a worker holds defers the exchange to a later frame, which then dresses it.
+        if (!EnterGateOrDefer(site: BakeGate.Observe, deferred: ref m_exchangeDeferred, scope: out var entered)) { return false; }
+        using (entered) {
             foreach (var group in m_ahead) {
                 if (!group.Done || !group.Listed || group.Retired || !group.Ahead || group.RetryPending ||
                     group.Shown is not { } previous || group.Mesh is not { } next ||
                     PlacementOf(tables, next) != AheadState.Refused) { continue; }
 
-                var rows = dresser.RowsFor(group, previous);
-                if (rows.Count == 0) { continue; }
+                var entries = dresser.EntriesFor(group, previous);
+                if (entries.Count == 0) { continue; }
                 var givesFloor = ReferenceEquals(group.KeptFloor, previous) &&
                     !m_groups.Any(other => !ReferenceEquals(other, group) && other.Listed && !other.Retired &&
                         ReferenceEquals(other.KeptFloor, previous));
-                m_exchangeReleases.Add(new(previous, rows, givesFloor));
+                m_exchangeReleases.Add(new(previous, entries, givesFloor));
                 m_exchangeSuccessors.Add(next);
                 if (!TryExchange(tables, group, next)) { continue; }
                 if (givesFloor) { group.ReleaseKeptFloor(); }
@@ -761,7 +837,7 @@ public sealed partial class SdfMeshPathBake {
     private void ServeAhead(SdfWorldTables tables) {
         var floorsMoved = (m_floorsNamed != m_floorRevision);
         var dormantMoved = DormantNamesMoved();
-        var standInsMoved = m_standInsNamed != m_copyLayoutRevision ||
+        var standInsMoved = m_standInsNamed != m_standInsRevision ||
             (m_awaitedInstances.Count > 0 && m_awaitedNamedProduct != m_productRevision);
 
         if ((m_ahead.Count == 0) && !floorsMoved && !dormantMoved && !standInsMoved && (m_aheadNamed == m_aheadRevision) && ReferenceEquals(objA: tables, objB: m_aheadTables)) { return; }
@@ -792,7 +868,7 @@ public sealed partial class SdfMeshPathBake {
             NameAwaitedMeshes(m_heldSlots, dynamic: true, m_aheadMeshes);
             NameAwaitedMeshes(m_awaitedInstances, dynamic: false, m_aheadMeshes);
             m_dormantNamed = m_dormantRevision;
-            m_standInsNamed = m_copyLayoutRevision;
+            m_standInsNamed = m_standInsRevision;
             m_awaitedNamedProduct = m_productRevision;
             var products = m_aheadMeshes.Count;
             var kept = 0;
@@ -1080,7 +1156,7 @@ public sealed partial class SdfMeshPathBake {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-last={lastNear.Selector}{(lastNear.Dynamic ? "/dynamic" : ((lastNear.Instances > 1) ? $"/union{lastNear.Instances}" : "/static"))}/{(lastNear.Mesh?.TriangleCount ?? 0)}tri");
             }
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" bake-age={((start == 0) ? 0d : Stopwatch.GetElapsedTime(startingTimestamp: start).TotalSeconds):0.000}s loads={m_loadsDone}/{m_loadsQueued} load-span={loadSpan:0.000}s plan-ms={m_planMilliseconds:0.0} restart-ms={m_restartMilliseconds:0.0}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} exchanged={m_exchanged}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} adoptions={m_adoptions} adopt-placed={m_adoptPlaced} adopt-kept={m_adoptKept} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} exchanged={m_exchanged}");
             DescribeForms(line: line);
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" vertex-bytes={vertexBytes}");
             for (var level = 0; (level < levelTriangles.Length); level++) {

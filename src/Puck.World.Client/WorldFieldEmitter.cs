@@ -146,7 +146,7 @@ public sealed class WorldFieldEmitter : ISdfSceneEmitter {
                 entry: row.Material,
                 colors: m_colors,
                 albedo: m_colors.Resolve(fallback: Vector3.One, value: (row.Material?.Color ?? row.Color)),
-                paints: row.Material?.Paints?.Select(paint => paint.ToPaint(resolve: m_colors.LayerColor)).ToArray()
+                paints: row.Material?.Paints?.Select(paint => paint.ToPaint(resolve: m_colors.LayerColor, whole: m_colors.Whole)).ToArray()
             ));
 
             // Each surface owns a bake range: mixing it into the unowned world range would classify glass alongside

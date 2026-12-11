@@ -233,9 +233,8 @@ than writing a boot line:
   `lane`s: the holder's first word, or the checkout's directory name when a start
   names neither) and holds it until the World exits, waiting for it as long as the CLI's lease wait
   allows. Every start, windowed or headless, then waits for the host admission
-  (`puck lease` and the gate wait on the same one): free memory, a commit charge under
-  its share of the commit limit, commit headroom that covers the World's expected peak
-  (the start's own measured peak by profile: kind, backend, warm or cold mesh store; before a measurement windowed 18 GB, cold windowed 22 GB, headless 6 GB) plus what admitted starts still have to grow, free disk and, for a windowed start beside a working one, a GPU whose video memory is not full. The
+  (`puck lease` and the gate wait on the same one): free disk and, for a windowed start beside a working one,
+  a GPU whose video memory is not full. Memory never holds a start back: a World's own memory account paces what it uses. The
   wait is the start's `host-admission` stage, and a start the admission refuses
   launches nothing and releases its leases. `timeoutSeconds` (1–7200, default 900)
   bounds the whole admitted start: build, lease and admission waits and the World's
@@ -251,8 +250,7 @@ than writing a boot line:
   repeating the start would admit another World. A pending answer carries
   `stage` (`building` while the World build of the checkout's sources resolves,
   `gpu-lease` while a windowed start waits for the lease, `host-admission` or
-  `waiting for <what holds it back>` (for example `waiting for memory headroom: commit
-  82% of limit`) while the host admission (`OperatorWorldLaunch.Admit`) holds the start
+  `waiting for <what holds it back>` (for example `waiting for the GPU, held by Puck.World 4120`) while the host admission (`WorldLaunch.AdmitAsync`) holds the start
   back, `booting` once the
   process exists, with its last stderr line in `output`) and `elapsedSeconds`
   since admission. `started` returns the World

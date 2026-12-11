@@ -683,6 +683,11 @@ the world's attached solid poses and delivers them to that body's owner alone
 continuation into a private population of the delivered document and replays
 the batches the authority had not yet taken, through the fold and owner-input
 write the authority uses (`WorldAcceptedInput.Fold`, `WorldBody.TakeOwnerInput`).
+The fold reads a press's time only from what an input owner's door admitted
+(`WorldAdmittedPresses`, from `WorldInputOwner.TryAdmit`), never from the time a
+batch claims, so a claim the authority moved fires where it moved it; the
+prediction judges each batch by the door's own retime rule
+(`WorldInputOwner.PredictRemote`).
 Equal continuations and equal input give equal bodies, so a correction is a real
 divergence. The prediction stops at what lies outside the body after the
 continuation's tick (other bodies, a moving solid's later motion, a rule's
@@ -692,8 +697,11 @@ it. The client project cannot name the step, so the only prediction runs
 behind `IWorldSeatPrediction` in the composition root, from the client's own
 copy of the document (the presentation tier withholds the step's content), and
 stops before any step through a portal door. Each seat's predicted body is kept
-as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`)
-and replayed from a continuation only when a part or a taken batch differs;
+as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`),
+each part as the step writes it (a strike is compared without the bodies it met,
+which only the authority's strike stage reads and writes:
+`BodyMotionSection.Predicted`), and replayed from a continuation only when a part
+or a taken batch differs;
 `world.prediction check on` replays every continued prediction and counts the
 tips that differ. A seat's prediction is bound to the delivery span of its
 authority's mirror and the incarnation of its body: a restore, a cut or a new
@@ -741,7 +749,7 @@ count and sizes are functions of its own view.
 
 **Evidence.** [Replication and the wire, decision 3](../plans/replication.md#decision-3-the-transport-lane)
 and [decision 4](../plans/replication.md#decision-4-what-a-delta-is-a-difference-against),
-with the sources read for them; [disclosure, decision 5](../plans/disclosure.md#5-a-delta-is-a-difference-of-views-owned-by-the-stream).
+with the sources read for them; [disclosure's delta decision](state-and-language.md#a-delta-is-a-difference-of-views-owned-by-the-stream).
 
 ## Reading and acting across worlds
 
@@ -1476,7 +1484,7 @@ boundary-less replay's ledger equal to the live world's on every tick,
 `ForwardedRouteRecoveryLawTests` drops a route to a traveler a neighbour retired
 after a restore, and `FederationTravelerWordLawTests` carries absence and
 retirement across a socket. What the design leaves unbuilt or unshown is in
-[a hosted world on a client](../plans/open-items.md#a-hosted-world-on-a-client).
+[a hosted world on a client](../plans/remote-content.md).
 
 ## A remote seat plays as it plays locally
 
@@ -1586,8 +1594,8 @@ a fresh install, and treats a client's boot launchpad as a federated world.
 Three questions stay the owner's, deferred until the systems they depend on
 mature. Nothing in the order of work waits on them: the engine builds each
 option as a mechanism, and an answer picks the standard package's values or
-funds a bounded prototype. [Owner decisions](../plans/open-items.md#owner-decisions)
-lists them with the condition that brings each back.
+funds a bounded prototype. [For the owner](../plans/owner.md#deferred)
+lists them; each returns under the condition given below.
 
 1. **The casino product**: table-local score, earned chips, purchased chips,
    tradeable stakes or real money, for which territories and ages, a business

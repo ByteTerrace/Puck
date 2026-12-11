@@ -13,7 +13,9 @@ namespace Puck.World.Client;
 /// instances. It owns what geometry
 /// exists; <see cref="WorldFramePresenter"/> owns how a frame presents it (views, cameras, gizmos, audio).
 /// </summary>
-/// <remarks>Articulated creation slots precede shared asset templates. Composition appends rigid-copy roots. Every anchor resolves through the published slot mapping.</remarks>
+/// <remarks>Every slot the scene uses (an articulated registration's, a rigid template's, the guess layer's, a screen's)
+/// is a seat of the stamp pool's seat space (<see cref="Seats"/>), which the composition seats its rigid copies' roots in
+/// too. Every anchor resolves through the published slot mapping.</remarks>
 public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // The static placements' palettes, reused across rebuilds (WorldPlacementStamper.EmitStatic).
     private readonly WorldStaticPalettes m_palettes = new();
@@ -88,12 +90,14 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     private long m_staticVolumesRevision;
 
-    private readonly WorldScreenSlots m_screenSlots = new();
+    private readonly WorldScreenSlots m_screenSlots;
 
-    private void Compose(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, int slotBase) {
+    // The scene's own part of the program: its screens and its static placements, with everything kept beside them (the
+    // static volumes, mesh draws and their picks), which it writes anew each time.
+    private void EmitScene(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations) {
         var client = m_client;
 
-        m_picks.Clear();
+        m_picks.ClearMeshes();
         // The diegetic screens: each a sampled ScreenSlab whose lit face samples its bound source (or shades as dark
         // glass when unbound). STATIC data — emitted every build (probe and live), so the
         // capacity floors cover them by construction (no probe-only branch). The sampled overload takes the explicit
@@ -109,7 +113,6 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         // reserved band), so emitting them back-to-back cannot double-declare a screen index.
         WorldStaticSceneEmit.Emit(
             builder: builder,
-            slotBase: (slotBase + m_animator.DynamicSlotCount),
             slots: m_screenSlots,
             carried: CarriedRow,
             derivedFaces: derivedFaces,
@@ -126,16 +129,97 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             displacementFor: m_netDisplacement, volumeOwners: m_staticVolumeOwners);
         m_staticVolumesRevision++;
         m_meshDraws.Static = meshDraws;
+    }
+    // The segment key of the scene's screens and static placements (EmitScene); the pool's keys are its own
+    // (WorldCreationInstances.EmitSegments).
+    private const long SceneSegment = -2L;
+    // The revision components by what reads them (WriteRevision writes them in this order). The pool's forms alone move
+    // the pool's and the forms': a form admitted, released or restyled, and a reconcile the forms asked for. The seat
+    // routes, the placements' responses, the continuum's presentation and the rows the screens ride are read by the scene
+    // segment alone. The holdings and the static templates are read by the rigid templates, and by the static placements,
+    // which leave out what a template draws. Every other component (the definition, the baked colours, the isolation, the
+    // carried screens) is read by every segment.
+    private const int PoolComponent = 0;
+    private const int RouteComponent = 1;
+    private const int ResponseComponent = 3;
+    private const int ContinuumComponent = (WorldClient.RevisionComponentCount + 1);
+    private const int HoldingComponent = (WorldClient.RevisionComponentCount + 4);
+    private const int TemplateComponent = (WorldClient.RevisionComponentCount + 5);
+    private const int FormsComponent = (WorldClient.RevisionComponentCount + 6);
+    private const int ScreenSlotsComponent = (WorldClient.RevisionComponentCount + 7);
 
-        m_animator.Emit(
-            builder: builder,
-            colors: m_bakedColors,
-            slotBase: slotBase,
-            picks: m_picks,
-            textCatalog: m_text.Catalog,
-            screens: screens
+    // The components WriteRevision last wrote and the ones the segments were last emitted from; the count of emissions
+    // that read other inputs every segment reads than the one before, and of those that read other holdings or
+    // templates; and the stamp of the scene segment.
+    private readonly int[] m_writtenRevision = new int[(WorldClient.RevisionComponentCount + 8)];
+    private readonly int[] m_emittedRevision = new int[(WorldClient.RevisionComponentCount + 8)];
+    private int m_sceneRevision;
+    private int m_templateRevision;
+    private long m_sceneStamp;
+
+    /// <inheritdoc/>
+    /// <remarks>The scene's screens and static placements are one segment, each stamp-pool registration one, and the
+    /// rigid catalogue's templates one, and each is emitted when a component it reads moved. A body's form coming, going
+    /// or restyling emits that form's segment and nothing else. A placement's response, a seat's route or the continuum's
+    /// presentation emits the static placements; a holding or a static template those and the rigid templates. The
+    /// definition, the isolation, the baked colours and the carried screens are read by every segment, so each is emitted
+    /// again.</remarks>
+    public void EmitSegments(SdfProgramSegments segments, in SdfEmitContext context) {
+        ArgumentNullException.ThrowIfNull(argument: segments);
+
+        var everything = segments.Invalidated;
+        var statics = false;
+        var templates = false;
+
+        for (var component = 0; (component < m_writtenRevision.Length); component++) {
+            if (m_writtenRevision[component] == m_emittedRevision[component]) { continue; }
+            switch (component) {
+                case PoolComponent:
+                case FormsComponent:
+                    break;
+                case RouteComponent:
+                case ResponseComponent:
+                case ContinuumComponent:
+                case ScreenSlotsComponent:
+                    statics = true;
+                    break;
+                case HoldingComponent:
+                case TemplateComponent:
+                    statics = true;
+                    templates = true;
+                    break;
+                default:
+                    everything = true;
+                    break;
+            }
+        }
+        m_writtenRevision.AsSpan().CopyTo(destination: m_emittedRevision);
+        if (everything) {
+            m_sceneRevision++;
+            m_picks.Clear();
+            m_bakedColors.Begin();
+        }
+        if (templates) { m_templateRevision++; }
+        var definition = m_client.PresentationDefinition;
+        if (everything || statics) {
+            m_sceneStamp++;
+        }
+        _ = segments.Emit(
+            emit: static (builder, state) => state.Emitter.EmitScene(builder: builder, creations: state.Definition.Creations, derivedFaces: state.Emitter.m_derivedFaceRows,
+                placements: state.Definition.Placements, screens: state.Definition.ScreenFrames),
+            key: SceneSegment,
+            revision: m_sceneStamp,
+            state: (Emitter: this, Definition: definition)
         );
-
+        m_animator.EmitSegments(
+            colors: m_bakedColors,
+            picks: m_picks,
+            scene: m_sceneRevision,
+            screens: definition.ScreenFrames,
+            segments: segments,
+            templates: m_templateRevision,
+            textCatalog: m_text.Catalog
+        );
     }
     // A seat presented elsewhere (WorldContinuum.PresentedElsewhere) is drawn by the scene of the world it is presented
     // in, never at foreign coordinates in this one.
@@ -166,13 +250,20 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         var definition = m_client.PresentationDefinition;
 
         m_bakedColors.Begin();
-        Compose(
+        m_picks.Clear();
+        EmitScene(
             builder: builder,
             screens: definition.ScreenFrames,
             derivedFaces: m_derivedFaceRows,
             placements: definition.Placements,
-            creations: definition.Creations,
-            slotBase: context.SlotBase
+            creations: definition.Creations
+        );
+        m_animator.Emit(
+            builder: builder,
+            colors: m_bakedColors,
+            picks: m_picks,
+            textCatalog: m_text.Catalog,
+            screens: definition.ScreenFrames
         );
     }
 
@@ -210,8 +301,10 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     // The steps a long preparation's diagnostic line names, in the order PrepareFrame runs them.
     private static readonly string[] PrepareSteps = ["screens", "registrations", "scatter", "previews", "nets"];
-    // The steps a long reconcile's diagnostic line names, in the order ReconcileStamps runs them.
+    // The steps a long reconcile's diagnostic line names, in the order ReconcileStamps runs them, and a long reconcile of
+    // named bodies', in the order ReconcileNamedBodies runs them.
     private static readonly string[] ReconcileSteps = ["census", "static", "animator"];
+    private static readonly string[] BodySteps = ["census", "bodies"];
 
     internal void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_animator.Rigid.NoteScatterViewers(viewers: viewers);
     // The previews the seats' views show from the next frame on, and the root slot a seat's preview was last seated at
@@ -222,39 +315,115 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // The preview assets the latest reconcile admitted (WorldRigidAssets.PreviewAssetsVersion).
     private long m_preparedPreviews;
 
+    // What moved since the last reconcile decides how much it visits. The document's components (the definition, its
+    // frames, a placement's response, the code, a preview's template, the overlays) reconcile everything. The bodies'
+    // components (the roster, the authority's declared set, the census's scales, cases and preparations, the forms' drawn
+    // state, the continuum's presentation) reconcile only the bodies the journals name (ReconcileNamedBodies). Holdings
+    // alone move the copies that present them.
     private void PrepareRegistrations() {
         Span<int> revision = stackalloc int[WorldClient.RevisionComponentCount];
 
         m_client.WriteRevision(destination: revision);
         // Read every frame: it also wakes the forms whose drawn flag the bake moved.
-        var formsMoved = m_animator.TryTakeFormsMove();
+        m_formsBodies.Clear();
+        var formsMoved = m_animator.TryTakeFormsMove(bodies: m_formsBodies);
 
         if (formsMoved) { m_formsRevision++; }
+        // Read every frame, so each move it finds is named to the reconcile that answers it.
+        var censusMoved = m_census.TryTakeMove();
         var frames = m_client.PresentationDefinition.PlacementFrames;
-        var standing = (ReferenceEquals(objA: frames, objB: m_preparedFrames) && m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
-
+        var firstPrepare = !m_prepared;
+        var framesMoved = !ReferenceEquals(objA: frames, objB: m_preparedFrames);
+        var presentationMoved = (revision[2] != m_preparedRevision[2]);
+        var responseMoved = (revision[3] != m_preparedRevision[3]);
+        var codeMoved = (m_preparedCode != Puck.Abstractions.CodeRevision.Current);
+        var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);
         // A preview of a creation with no template yet reconciles the stamps, which admits it.
-        if (m_preparedPreviews != m_animator.Rigid.PreviewAssetsVersion) {
-            m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
-            standing = false;
-        }
+        var previewsMoved = (m_preparedPreviews != m_animator.Rigid.PreviewAssetsVersion);
+        var definitionMoved = (firstPrepare || framesMoved || presentationMoved || responseMoved || codeMoved || overlaysMoved || previewsMoved);
+        var seatsMoved = ((revision[0] != m_preparedRevision[0]) || (m_preparedPresentation != m_continuum.PresentationRevision));
+        // The appearance journal names a body whose activity moved with the disclosure alone, which moves no revision.
+        var appearance = m_client.AppearanceChangesSerial;
+        var bodiesMoved = (formsMoved || censusMoved || seatsMoved || (revision[1] != m_preparedRevision[1]) || (appearance != m_preparedAppearance));
+
+        m_preparedAppearance = appearance;
         var holdingMoved = (m_preparedHolding != m_client.HoldingRevision);
 
-        var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);
-
-        if (standing && !holdingMoved && !overlaysMoved) { return; }
+        if (!definitionMoved && !bodiesMoved && !holdingMoved) { return; }
         revision.CopyTo(destination: m_preparedRevision);
         m_preparedFrames = frames;
         m_prepared = true;
         m_preparedHolding = m_client.HoldingRevision;
         m_preparedOverlays = m_overlaysRevision;
-        standing &= !overlaysMoved;
         m_preparedPresentation = m_continuum.PresentationRevision;
         m_preparedCode = Puck.Abstractions.CodeRevision.Current;
-        // A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
-        if (standing && m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) { return; }
-        ReconcileStamps();
-        m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
+        m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
+        // What makes this a whole reconcile, which its long line names: the first document component that moved, in the
+        // order they are compared, else holdings the rigid catalog cannot present alone, else bodies the census cannot
+        // name. A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
+        var cause = (!definitionMoved ? null : firstPrepare ? "first" : framesMoved ? "frames" : presentationMoved ? "presentation"
+            : responseMoved ? "response" : codeMoved ? "code" : overlaysMoved ? "overlays" : "previews");
+
+        // Overlays reach the static copies alone (WorldRigidAssets.PresentOverlays), so a change of them and of no other
+        // document component reconciles those copies and leaves the bodies and the pool's registrations standing.
+        if ((cause == "overlays") && !previewsMoved) {
+            m_animator.Rigid.PresentOverlays(definition: m_client.PresentationDefinition, overlays: PresentedOverlays());
+            WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.ReconcilesOverlays);
+            cause = null;
+        }
+        if ((cause is null) && holdingMoved && !m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) { cause = "holdings"; }
+        if ((cause is null) && bodiesMoved && !ReconcileNamedBodies(seats: seatsMoved)) { cause = "bodies-unnamed"; }
+        if (cause is not null) {
+            ReconcileStamps(cause: cause);
+            m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
+        }
+    }
+
+    // The bodies whose forms the pool asked to reconcile this frame, the bodies a reconcile of named bodies names, and the
+    // changes it hands the pool.
+    private readonly List<int> m_formsBodies = [];
+    private readonly List<int> m_namedBodies = [];
+    // The appearance journal's serial the latest preparation read.
+    private long m_preparedAppearance;
+    private readonly List<WorldCreationInstances.BodyChange> m_bodyChanges = [];
+
+    // Reconciles only the bodies something named: those the census refreshed to another stamp, those whose forms the pool
+    // asked for, and the local seats when the roster or the continuum's presentation moved (a seat presented elsewhere is
+    // drawn there, not here). Returns false, having read nothing, when the census cannot name its bodies; the caller then
+    // reconciles every body.
+    private bool ReconcileNamedBodies(bool seats) {
+        Span<long> marks = stackalloc long[(BodySteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        m_namedBodies.Clear();
+        if (!m_census.TryRefreshChanged(changed: m_namedBodies, source: m_client)) { return false; }
+        m_animator.CountReconcile(amount: m_census.BodiesRead, kind: WorldCreationWork.ReconciledBodies);
+        m_namedBodies.AddRange(collection: m_formsBodies);
+        if (seats) {
+            for (var seat = 0; (seat < WorldBodiesLimits.LocalSeatCount); seat++) { m_namedBodies.Add(item: seat); }
+        }
+        m_namedBodies.Sort();
+        m_bodyChanges.Clear();
+        for (var at = 0; (at < m_namedBodies.Count); at++) {
+            var body = m_namedBodies[at];
+
+            if ((at > 0) && (m_namedBodies[(at - 1)] == body)) { continue; }
+            m_bodyChanges.Add(item: new WorldCreationInstances.BodyChange(Body: body, Stamp: (IsPresentedElsewhere(index: body) ? null : m_census.StampOf(body: body))));
+        }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        var definition = m_client.PresentationDefinition;
+
+        m_animator.ReconcileBodies(
+            changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_bodyChanges),
+            creations: definition.Creations,
+            dynamics: definition.Dynamics,
+            looks: definition.Looks,
+            lookAssignment: definition.LookAssignment
+        );
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: BodySteps, source: "Puck.World.Client", tag: "[world.scene] long body reconcile", countName: "bodies", count: m_bodyChanges.Count);
+        return true;
     }
 
     // The holding revision the latest reconcile read (WorldClient.HoldingRevision).
@@ -293,12 +462,21 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// <returns>Whether a copy carries it.</returns>
     public bool CarriesAudience(byte viewAudience) => m_animator.Rigid.CarriesAudience(viewAudience: viewAudience);
 
-    private void ReconcileStamps() {
+    // The audience overlays with each document in the presentation's frames, as the static copies place them.
+    private WorldAudienceOverlay[] PresentedOverlays() => ((m_overlays.Length == 0)
+        ? m_overlays
+        : Array.ConvertAll(array: m_overlays, converter: overlay => overlay with { Definition = m_client.PresentationFrames.Of(document: overlay.Definition) }));
+
+    // Reconciles every placement, body and registration; a scene being built before its first frame prepares what its
+    // bodies wear on the calling thread (WorldBodyStampCensus.Refresh), so its capacity probe sees them. The cause names
+    // what moved, for a long reconcile's line.
+    private void ReconcileStamps(bool prepareNow = false, string cause = "build") {
         var definition = m_client.PresentationDefinition;
         Span<long> marks = stackalloc long[(ReconcileSteps.Length + 1)];
 
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
-        m_census.Refresh(source: m_client);
+        m_census.Refresh(prepareNow: prepareNow, source: m_client);
+        m_animator.CountReconcile(amount: m_census.BodiesRead, kind: WorldCreationWork.ReconciledBodies);
         m_presentedStamps.Clear();
         foreach (var stamp in m_census.Stamps) {
             if (!IsPresentedElsewhere(index: stamp.BodyIndex)) {
@@ -306,7 +484,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             }
         }
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
-        m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: ((m_overlays.Length == 0) ? m_overlays : Array.ConvertAll(array: m_overlays, converter: overlay => overlay with { Definition = m_client.PresentationFrames.Of(document: overlay.Definition) })));
+        m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: PresentedOverlays());
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_animator.Reconcile(
             placementFrames: definition.PlacementFrames,
@@ -318,7 +496,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             lookAssignment: definition.LookAssignment
         );
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        LongSteps.Note(marks: marks, steps: ReconcileSteps, source: "Puck.World.Client", tag: "[world.scene] long reconcile", countName: "placements", count: definition.Placements.Count);
+        LongSteps.Note(marks: marks, steps: ReconcileSteps, source: "Puck.World.Client", tag: "[world.scene] long reconcile", countName: "placements", count: definition.Placements.Count, cause: cause);
     }
 
     public IReadOnlyList<int> MeshAssetSlots => m_animator.Rigid.Slots;
@@ -351,13 +529,12 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
     /// <inheritdoc/>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
-        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved, (context.SlotBase + m_animator.DynamicSlotCount));
+        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved);
         m_animator.PresentCues(feed: m_client.CueFrames, source: m_client);
         m_animator.PackTransforms(
             transforms: slots,
             client: m_client,
             moved: moved,
-            slotBase: context.SlotBase,
             parkPosition: context.ParkPosition
         );
     }
@@ -409,6 +586,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         destination[(WorldClient.RevisionComponentCount + 4)] = m_animator.Rigid.HoldingComposeRevision;
         destination[(WorldClient.RevisionComponentCount + 5)] = m_animator.Rigid.StaticTemplateRevision;
         destination[(WorldClient.RevisionComponentCount + 6)] = m_formsRevision;
+        destination[ScreenSlotsComponent] = m_screenSlots.Revision;
+        destination[..m_writtenRevision.Length].CopyTo(destination: m_writtenRevision);
     }
 
     private void RefreshCarryableScreens() {
@@ -493,6 +672,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_bakedColors = new WorldBakedColors(mirror: client.StateMirror);
         m_continuum = continuum;
         m_animator = animator;
+        m_screenSlots = new WorldScreenSlots(seats: animator.Seats);
         m_meshDraws = new WorldSceneMeshDraws(pool: animator);
         m_text = text;
 
@@ -523,12 +703,15 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_preparedOverlays = m_overlaysRevision;
         m_preparedPresentation = m_continuum.PresentationRevision;
         m_preparedCode = Puck.Abstractions.CodeRevision.Current;
-        ReconcileStamps();
+        m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
+        ReconcileStamps(prepareNow: true);
         m_animator.Rigid.PresentHoldings(placements: definition.Placements);
     }
 
-    /// <summary>The transform slots occupied by the creation pool.</summary>
-    public int DynamicSlotCount => (m_animator.DynamicSlotCount + m_screenSlots.Count);
+    /// <inheritdoc/>
+    /// <remarks>The stamp pool's (<see cref="WorldCreationInstances.Seats"/>), which the scene's screens take their rows
+    /// from too.</remarks>
+    public SdfSlotSeats Seats => m_animator.Seats;
     /// <summary>Always <see langword="true"/>: this emitter's material palette is its own. Sole tenancy makes this
     /// true; the scope makes it structural, so a positional stride this
     /// scene grows later (a wallpaper fold or polar repeat over a sculpted creation) can only ever recolor materials
@@ -536,7 +719,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// composed words are byte-identical to the unscoped build.</summary>
     public bool OwnsMaterialScope => true;
     /// <inheritdoc/>
-    public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 7);
+    public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 8);
     /// <summary>Gets the bounded volumes the latest live build's static placements baked into world space.</summary>
     public IReadOnlyList<SdfVolume> StaticVolumes => m_staticVolumes;
     /// <summary>Gets the placement each of <see cref="StaticVolumes"/> stands for, index for index.</summary>

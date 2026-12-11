@@ -959,17 +959,22 @@ public sealed partial class SdfMeshPathBake {
         }
         group.Identity = Identity.Value;
         var baked = floor;
-        // A mesh the library holds for these materials is taken here. One it holds under other material ids is renumbered,
-        // which copies arrays as large as the mesh, so outside an eviction that take runs on the workers (TakeLanded,
-        // as a follower's does) and the replacement lands from there.
+        // A mesh the library holds for these materials, or under ids an offset carries onto them, is taken here. One it
+        // holds under other material ids is renumbered, which copies arrays as large as the mesh, so outside an eviction
+        // that take runs on the workers (TakeLanded, as a follower's does) and the replacement lands from there.
         var renumbers = false;
-        var resident = baked is not null || Library.TryTakeHeld(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked, renumbers: out renumbers);
+        var takesForm = false;
+        SdfMeshNumbering? numbering = null;
+        var resident = baked is not null;
 
-        if (!resident && renumbers && eviction) {
-            resident = Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked);
-            renumbers = false;
+        if (!resident) {
+            resident = TakeFor(copies: eviction, form: false, group: group, identity: group.Identity, mesh: out baked, numbering: out var carried, renumbers: out renumbers);
+            if (!resident && !renumbers && group.Dynamic) {
+                resident = TakeFor(copies: eviction, form: true, group: group, identity: group.Identity, mesh: out baked, numbering: out carried, renumbers: out renumbers);
+                takesForm = renumbers;
+            }
+            if (resident) { numbering = carried; }
         }
-        if (!resident && !renumbers && group.Dynamic) { resident = Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked); }
         // An owed far product reads a group at its far tier whether or not a view does (FarDemand).
         var outside = (float.IsPositiveInfinity(old.DemandPixel) && !FarReads(group: group));
         if (outside && !resident && !renumbers && !eviction && !fill && !retry) {
@@ -995,14 +1000,14 @@ public sealed partial class SdfMeshPathBake {
         // The mesh of the geometry, or for a dynamic group the latest of its form, baked at another pose, as an
         // arriving group takes one (Place).
         if (resident) {
-            CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: eviction ? m_observedTables : null);
+            CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: eviction ? m_observedTables : null, numbering: numbering);
             group.Stored = true;
             group.Took = true;
             return TierStart.Landed;
         }
         if (renumbers) {
             group.Contouring = true;
-            ScheduleFollowed(group: group);
+            ScheduleFollowed(form: takesForm, group: group);
             return TierStart.Baking;
         }
 

@@ -1,17 +1,9 @@
 // Hearts on a game station's glass (../../game-station.puck): the standard's game (hearts.puck) at the station's four
 // places, SOUTH at the near place, WEST on its left, NORTH at the far place and EAST on its right, play passing south,
 // west, north, east. A module library over the game and what every card game's station shares (card-station.puck):
-// what the world holds per station and the one set of rules every station plays, beside the deck's own:
-//
-//   import "../standard/games/cards/hearts-station"
-//   heartsStationSet(stations)                          // each station's racks, once a world
-//   state { heartsSlotsGraph()  world { heartsStationState(stations) } }
-//   heartsGame()  heartsComputer()
-//   heartsStationRules(game: 7)                         // after the stations' own rules; `game` is the catalog row
-//   commands: heartsCommands(stations)
-//
-// and adds `heartsStationPaints(station, index)` to the paints of the station's board panels (gameStationBoardPanels).
-// Station `index` (its place in the world's list) plays table `index` of the game.
+// what the world holds per station and the one set of rules every station plays, beside the deck's own, which a room of
+// stations takes by listing `heartsStationGame` (../../game-station-set.puck), its score lines among the paints of the
+// station's board panels. Station `index` (its place in the world's list) plays table `index` of the game.
 //
 // Who plays: whoever holds a place's chair plays its seat, each hand read by its holder alone, since the station writes
 // the holder's principal (`chairPrincipal`) into the seat's audience row; the computer plays every seat whose chair
@@ -110,19 +102,18 @@ template heartsStationSet(stations) {
   prototypes {
     heartsStationEmblem()
   }
+  // Written once against the station template (game-station.puck): every station stands them.
   placements {
-    for (station, index) in stations {
-      cardStationHandsPlacements(game: heartsNames, station: station, index: index, seats: 4)
-      cardRackPlacements(
-        game: heartsNames,
-        rack: heartsPassRack,
-        station: station,
-        index: index,
-        seats: 4,
-        out: heartsPassOut,
-        lifted: true
-      )
-    }
+    cardStationHandsPlacements(game: heartsNames, station: gameStationTemplate, index: gameStationInstance, seats: 4)
+    cardRackPlacements(
+      game: heartsNames,
+      rack: heartsPassRack,
+      station: gameStationTemplate,
+      index: gameStationInstance,
+      seats: 4,
+      out: heartsPassOut,
+      lifted: true
+    )
   }
 }
 
@@ -359,11 +350,11 @@ template heartsStationRules(game) {
   for place in gameStationPlaces {
     let s = place.side + 1
     rule $"hearts-take-back-{place.name}" {
-      when (heartsTable[$member] == 1 and
-        heartsStage[$member] == 3 and
-        (gameStationEdgesOf[$member][place.name] & gameStationBits.pick) != 0 and
-        heartsPlacesOf[$member][$"{place.name}Middle"] > 0 and
-        reduce(position, $"heartsPass{s}Of"[$member])[$each] == (heartsPlacesOf[$member][$"{place.name}Middle"] - 1))
+      when heartsTable[$member] == 1 and heartsStage[$member] == 3 and (
+          gameStationEdgesOf[$member][place.name] & gameStationBits.pick
+        ) != 0 and heartsPlacesOf[$member][$"{place.name}Middle"] > 0 and reduce(position, $"heartsPass{s}Of"[$member])[$each] == (
+          heartsPlacesOf[$member][$"{place.name}Middle"] - 1
+        )
       mode: Level
       forEach: $"heartsPass{s}Of"
       $"heartsAct{s}Of"[$member].pass = cardDeck[$each]
@@ -383,3 +374,39 @@ function heartsStatusCode(t) = let stage = heartsStage[t] in
   4 * (heartsTurn[t] - 1) +
   clamp(heartsLedSuit[t], 0, 3)))) : ((stage == 5) ? ((heartsMoon[t] > 0) ? (27 + heartsMoon[t]) : 32) : (32 +
   heartsWinners[t]))))
+
+// Hearts in a room of stations (../../game-station-set.puck): each station's racks, its slots and its table's state, the
+// game's rules and its computer's, and the station's own rules after the stations'.
+template heartsStationWorld(stations, row, game, options) {
+  heartsStationSet(stations: stations)
+  state {
+    heartsSlotsGraph()
+    world {
+      heartsStationState(stations: stations)
+    }
+  }
+}
+template heartsStationGameRules(stations, row, game, options) {
+  heartsGame()
+  heartsComputer()
+}
+template heartsStationGamePlay(stations, row, game, options) {
+  heartsStationRules(game: row)
+}
+function heartsStationBodies(station) = cardStationPool(station)
+let heartsStationGame = gameStationGameOf(
+  {
+    id: "hearts"
+    title: "HEARTS"
+    description: "Pass three cards, then follow suit and duck the tricks that hold hearts\nand the queen of spades. The lowest score wins."
+    emblem: "heartsEmblem"
+    bodies: heartsStationBodies
+    kits [cardStationKit]
+    deck: true
+    paints: heartsStationPaints
+    world: heartsStationWorld
+    rules: heartsStationGameRules
+    play: heartsStationGamePlay
+    commands: heartsCommands
+  }
+)

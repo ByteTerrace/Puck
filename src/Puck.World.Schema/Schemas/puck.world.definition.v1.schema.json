@@ -114,6 +114,9 @@
     "icons": {
       "$ref": "./schema/icons.schema.json"
     },
+    "interface": {
+      "$ref": "./schema/interface.schema.json"
+    },
     "state": {
       "$ref": "./schema/state.schema.json"
     },

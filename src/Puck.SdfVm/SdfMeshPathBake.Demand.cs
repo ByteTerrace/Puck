@@ -25,7 +25,8 @@ namespace Puck.SdfVm;
 //     that measurement. The same bound covers a moving group's box. This uses fixed storage per group.
 //   - the groups a new or removed demand point could reach, from the bounded history of changes;
 //   - and every group once, spread over SdfMeshTier.MeasureFrames frames, only when the points' changes overflowed their
-//     list or before the first observation. A change of the bias recomputes every band from the pixels it holds, a lost
+//     list, before the first observation, or when an adopted program's solid cores moved (SdfMeshDemand.Hide), which a
+//     box's read against every point takes. A change of the bias recomputes every band from the pixels it holds, a lost
 //     transform window reads every dynamic group's drift, and a lost copy window or a new copy layout measures the
 //     shared geometries; none measures the rest.
 // Invariant: a listed group's DemandPixel names the tier it stands at under the bias as of the frame's demand, except
@@ -86,8 +87,11 @@ public sealed partial class SdfMeshPathBake {
     private readonly long[] m_demandEpochs = new long[DemandClocks];
     // The bias the watch measured under.
     private int m_demandBias = -1;
-    // Whether a new copy layout asks the shared geometries to be measured again (IndexCopies).
+    // Whether a copy index rebuilt whole asks every shared geometry to be measured again (IndexCopiesWhole), and the keys
+    // whose copies a narrow change moved (TouchCopyKey), whose groups are measured where their copies now stand. Written
+    // under the gate on the frame's thread before the measure is posted, read and emptied by the measure.
     private bool m_demandCopyLayout;
+    private readonly HashSet<(bool Dynamic, int Key)> m_demandCopyKeys = [];
     // How many groups the reset sweep still owes, where it stands, and the prepared frame the latest reset began at,
     // since which a group another route measured needs no measure from the sweep.
     private int m_demandSweepLeft;
@@ -100,10 +104,18 @@ public sealed partial class SdfMeshPathBake {
     private bool m_demandSlotsWhole;
     // What the measure and the bake's other demand reads take of the frame, in storage of the bake's own, since the
     // source rewrites the frame's at its next capture while the measure may still run: every dynamic slot's transform,
-    // each copy's root matrix and frame slot (beside its layout, m_copyLayout), and the first copy's root slot.
+    // each copy's root matrix and frame slot (beside its layout, m_copyLayout), and the copy each root slot holds.
     private DynamicTransform[] m_slotPoses = [];
     private CopyPose[] m_copyPoses = [];
-    private int m_firstCopyRoot = int.MaxValue;
+    // The copy whose root slot each table slot is, plus one (zero for none), by slot: the inverse of m_copyPoses'
+    // FrameSlot, which a moved slot finds its copy through. The composition seats roots in chunks the seat space places
+    // anywhere (SdfCompositionFrameSource.RootOf), so no arithmetic on slots names a copy.
+    //
+    // Invariant: an entry is set exactly while the copy it names holds that slot in m_copyPoses. Enforced by SetCopyPose,
+    // the one writer of both, which every pose copy goes through, and by DropCopyPoses for the copies past a smaller count.
+    // Complete because a copy's root slot changes only where the copy journal names the copy (ReadCopy owes a copy whose
+    // FrameSlot is not its root), so every copy whose slot moved is copied again before a moved slot is looked up.
+    private int[] m_copyAtSlot = [];
 
     private readonly record struct CopyPose(Matrix4x4 Matrix, int FrameSlot);
 
@@ -254,28 +266,39 @@ public sealed partial class SdfMeshPathBake {
 
         var copies = frame.MeshInstances;
         var count = copies.Count;
-        var copiesWhole = (reindexed || m_copiesWhole || (m_copyPoses.Length != count));
+        // The journal's rows are stable across a change of the count (SdfFrame.MeshCopyChanges): a position it names
+        // nothing at keeps its pose, the positions the list grew into are named, and those past it are dropped.
+        var copiesWhole = (reindexed || m_copiesWhole);
 
-        if (m_copyPoses.Length != count) { m_copyPoses = ((count == 0) ? [] : new CopyPose[count]); }
-        m_firstCopyRoot = ((count > 0) ? copies[0].FrameSlot : int.MaxValue);
-        if (count == 0) { return; }
         if (copiesWhole) {
+            // Every pose is written again, so the inverse starts empty and a held pose's slot unmaps nothing.
+            Array.Clear(array: m_copyAtSlot);
+            if (m_copyPoses.Length != count) { m_copyPoses = ((count == 0) ? [] : new CopyPose[count]); }
             CopyCopies(start: 0, end: count);
             return;
         }
+        if (count < m_copyPoses.Length) { DropCopyPoses(count: count); }
+        // The positions the list grew into hold no pose until the journal's runs, which name them, copy theirs; a default
+        // pose names no slot of the inverse (SetCopyPose unmaps only a slot that names its copy).
+        if (m_copyPoses.Length != count) { Array.Resize(array: ref m_copyPoses, newSize: count); }
+        if (count == 0) { return; }
         for (var run = 0; (run < m_copyRuns.Count); run++) {
             CopyCopies(start: m_copyRuns.Start(index: run), end: Math.Min(val1: count, val2: (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run))));
         }
-        // A moving copy's pose moves its root slot and no revision, so the copy journal never names it.
+        // A moving copy's pose moves its root slot and no revision, so the copy journal never names it: a moved slot finds
+        // the copy rooted there through the inverse, which the runs above brought to every copy whose slot changed.
         if (slotsWhole) {
             CopyCopies(start: 0, end: count);
             return;
         }
         for (var run = 0; (run < m_demandSlots.Count); run++) {
-            var first = Math.Max(val1: m_demandSlots.Start(index: run), val2: m_firstCopyRoot);
-            var end = Math.Min(val1: (m_demandSlots.Start(index: run) + m_demandSlots.Length(index: run)), val2: (m_firstCopyRoot + count));
+            var end = Math.Min(val1: (m_demandSlots.Start(index: run) + m_demandSlots.Length(index: run)), val2: m_copyAtSlot.Length);
 
-            CopyCopies(start: (first - m_firstCopyRoot), end: (end - m_firstCopyRoot));
+            for (var slot = m_demandSlots.Start(index: run); (slot < end); slot++) {
+                var copy = (m_copyAtSlot[slot] - 1);
+
+                if ((copy >= 0) && (copy < count)) { CopyCopies(start: copy, end: (copy + 1)); }
+            }
         }
 
         void CopySlots(int start, int end) {
@@ -290,10 +313,32 @@ public sealed partial class SdfMeshPathBake {
             for (var copy = start; (copy < end); copy++) {
                 var instance = copies[copy];
 
-                m_copyPoses[copy] = new CopyPose(FrameSlot: instance.FrameSlot, Matrix: instance.Matrix);
+                SetCopyPose(copy: copy, pose: new CopyPose(FrameSlot: instance.FrameSlot, Matrix: instance.Matrix));
             }
         }
     }
+    // Writes a copy's pose and moves its entry in the slot inverse (m_copyAtSlot) to the slot the pose names. The old slot
+    // is let go only where it still names this copy: another copy the same frame rooted there keeps it, whichever of the
+    // two is copied first.
+    private void SetCopyPose(int copy, CopyPose pose) {
+        var old = m_copyPoses[copy].FrameSlot;
+
+        if ((old >= 0) && (old < m_copyAtSlot.Length) && (m_copyAtSlot[old] == (copy + 1))) { m_copyAtSlot[old] = 0; }
+        m_copyPoses[copy] = pose;
+        if (pose.FrameSlot < 0) { return; }
+        if (pose.FrameSlot >= m_copyAtSlot.Length) { Array.Resize(array: ref m_copyAtSlot, newSize: ArrayCapacity.Grown(m_copyAtSlot.Length, (pose.FrameSlot + 1))); }
+        m_copyAtSlot[pose.FrameSlot] = (copy + 1);
+    }
+    // Lets go of the slots the copies from `count` on held in the inverse, before the poses are cut to `count`.
+    private void DropCopyPoses(int count) {
+        for (var copy = count; (copy < m_copyPoses.Length); copy++) {
+            var slot = m_copyPoses[copy].FrameSlot;
+
+            if ((slot >= 0) && (slot < m_copyAtSlot.Length) && (m_copyAtSlot[slot] == (copy + 1))) { m_copyAtSlot[slot] = 0; }
+        }
+    }
+    // The copy rooted at a table slot, or -1 for none.
+    private int CopyAtSlot(int slot) => (((slot >= 0) && (slot < m_copyAtSlot.Length)) ? (m_copyAtSlot[slot] - 1) : -1);
     // One more each time a measure moves a group's tier one half rung finer than the bias asks, which the bytes that
     // tier would name (Retier's finer figure) are cached against.
     private long m_finerDemandRevision;
@@ -376,17 +421,19 @@ public sealed partial class SdfMeshPathBake {
             Rebias(bias: bias);
         }
         foreach (var group in m_groups.TakeFresh()) { _ = Measure(group: group); }
-        // The copies' root slots follow the program's in copy order (SdfCompositionFrameSource seats each at its place), so
-        // a moved slot past the first copy's root names that copy.
-        var firstRoot = m_firstCopyRoot;
+        // A moved slot names the copy rooted there through the slot inverse (m_copyAtSlot, CopyAtSlot).
         var copyCount = m_copyPoses.Length;
 
         if (slotsWhole) {
-            // The window was lost: every dynamic group reads its own drift, as a moved slot's would.
+            // The window was lost: every dynamic group reads its own drift, as a moved slot's would, and every moving copy's
+            // shared geometry is measured where it now stands.
             foreach (var group in m_groups) {
                 if (!group.Dynamic) { continue; }
                 if (!Moved(group: group)) { stood++; continue; }
                 if (Measure(group: group)) { moved++; }
+            }
+            for (var copy = 0; (copy < copyCount); copy++) {
+                if (m_copyLayout[copy].IsDynamic) { MeasureCopy(copy: copy); }
             }
         } else {
             for (var run = 0; (run < m_demandSlots.Count); run++) {
@@ -402,9 +449,9 @@ public sealed partial class SdfMeshPathBake {
                     }
                     // A moving copy's pose moves its root slot and no revision, so the copy journal never names it: the
                     // shared geometry it carries is measured where it now stands.
-                    if ((slot >= firstRoot) && ((slot - firstRoot) < copyCount) && m_copyLayout[slot - firstRoot].IsDynamic && (m_copyPoses[slot - firstRoot].FrameSlot == slot)) {
-                        MeasureCopy(copy: (slot - firstRoot));
-                    }
+                    var copy = CopyAtSlot(slot: slot);
+
+                    if ((copy >= 0) && (copy < copyCount) && m_copyLayout[copy].IsDynamic) { MeasureCopy(copy: copy); }
                 }
             }
         }
@@ -412,12 +459,17 @@ public sealed partial class SdfMeshPathBake {
             // Every copy may have moved, or another layout seats them: the shared geometries, and those that were, are
             // measured where their copies now stand.
             m_demandCopyLayout = false;
+            m_demandCopyKeys.Clear();
             foreach (var group in m_groups) {
                 if ((CopiesOf(group: group) is not null) || (group.Watch.Measured && !group.Watch.Boxed)) {
                     if (Measure(group: group)) { copied++; }
                 }
             }
         } else {
+            // The groups whose copies a narrow change of the index moved, those that lost copies included, which the
+            // runs below (the copies' layouts now) do not reach.
+            foreach (var key in m_demandCopyKeys) { MeasureOwners(dynamic: key.Dynamic, key: key.Key); }
+            m_demandCopyKeys.Clear();
             for (var run = 0; (run < m_copyRuns.Count); run++) {
                 var end = Math.Min(val1: (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run)), val2: copyCount);
 

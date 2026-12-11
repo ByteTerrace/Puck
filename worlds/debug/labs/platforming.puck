@@ -1,0 +1,182 @@
+// The platforming lab (README.md): a body seen from the side on a course of floors, steps, walls and platforms, seated
+// through the standard's side-on seat (../../standard/side-on.puck). It proves the motion a side-on game is made of
+// at 60 ticks a second: a run that starts and stops at once, a jump with its buffer and its grace off a ledge, a wall
+// slide and a wall jump, a glide, and platforms a body jumps up through and drops down through.
+//
+//   debug.go start     the left end of the course
+//   debug.go walls     the foot of the two walls, a wall jump apart
+//   debug.go shelves   under the three shelves, each met from above only
+//
+// Boot it with `--world worlds/debug/labs/platforming.puck`.
+
+schema: "puck.world.definition.v1"
+documentId: "lab-platforming"
+
+import "../../standard/inputs"
+import "../../standard/quality"
+import "../../standard/tones"
+import "../../standard/kits"
+import "../../standard/collision-policy"
+import "../../standard/player/player"
+import "../../standard/player/actions"
+import "../../standard/side-on"
+import "../still-noon"
+import "lab-kit"
+
+metadata {
+  title: "Platforming lab"
+  description: "A side-on course: a run, a jump, walls, a glide and platforms met from one side, at 60 ticks a second."
+}
+
+host {
+  backend: auto
+  exitAfterSeconds: 0
+  fullscreen: false
+  width: 1920
+  height: 1080
+  journalDepth: 2000
+  presentMode: Vsync
+  presentation: Windowed
+  surfaceFormat: r8g8b8a8
+  targetHertz: 60
+}
+
+simulation {
+  rateHz: 60
+}
+
+collision: bodyCollision
+
+render {
+  ambientOcclusion: true
+  farDistance: 200
+  exposure {
+    mode: Auto
+    minimum: 7
+    maximum: 16
+    compensation: 1
+    adaptation: exposureAdaptation
+  }
+  tone: filmicTone
+}
+
+bodies {
+  capacity: 4
+  localSeats: 1
+  networkPlayers: 0
+  reconnectGraceSeconds: 0
+  seatSpawns [start]
+  sleepAfterSeconds: 0s
+}
+
+spawnPoints [
+  { id: "start", position [0, 0.1, 0], yawDegrees: -90 }
+  { id: "walls", position [27, 0.1, 0], yawDegrees: -90 }
+  { id: "shelves", position [33, 0.1, 0], yawDegrees: -90 }
+]
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the platforming lab's places: start (the left end), walls (between the two walls) or shelves (under the platforms met from above).",
+    home: "start"
+  )
+]
+
+// The runner: a capsule 1.7 m tall that runs at 8 m/s, reaching and losing that pace in a tenth of a second, and turns
+// on the spot. It falls at 80 m/s² and rises against 50, so a held jump at 18 m/s tops out about 3.2 m up in a third
+// of a second, and it sinks no faster than 24 m/s.
+let runnerGravity = { fall: 80, rise: 50 }
+let runner = playerForm(
+  name: "body",
+  kit: "runner",
+  look: "runner",
+  height: 1.7,
+  radius: 0.3,
+  speed: 8,
+  gravity: runnerGravity,
+  sink: { sinkSpeed: 24 },
+  motion: {
+    facing { halfLife: 0.01, atOnceBelow: 100 }
+    shaping [{ along { engage: 120, release: 160 }, turnScale: 1 }]
+    plane: sideOnPlane()
+  },
+  actions: [
+    jumpAction(
+      speed: 18,
+      capacity: 1,
+      buffer: 0.1,
+      coyote: 0.1,
+      wall: wallJump(speed: 17, push: 10, seconds: 0.15),
+      drop: dropThrough()
+    )
+    wallSlideAction(speed: 3, fall: 30, rise: runnerGravity.rise)
+    glideAction(speed: 2.5, fall: 12, rise: runnerGravity.rise)
+  ]
+)
+
+player(avatar: playerAvatar(name: "runner", body: runner), chase: false)
+markerBody(name: "runner", color: "#B186B6")
+
+sideOnInputs()
+sideOnCamera(distance: 14, height: 2.2, bounds: { x0: -24, x1: 54, y0: 2.2, y1: 40 })
+bindingOverlays [sideOnControls()]
+
+// The course's pieces, boxes that span the lane's depth, each given by its bounds in the lane (x along it, y up).
+// `grip` is whether a body can hold its faces (a wall to slide down and jump off); `oneWay` makes it a platform met from
+// above only, which a body drops through with down and jump.
+let courseDepth = 2
+let stone = "#A89F92"
+let wall = "#7C8894"
+let slat = "#C9A86A"
+let courseBoxes = [
+  { id: "floor", x0: -30, x1: 60, y0: -2, y1: 0, color: "#8C857C", grip: false, oneWay: false }
+  { id: "step-low", x0: 6, x1: 9, y0: 0, y1: 1, color: stone, grip: false, oneWay: false }
+  { id: "step-high", x0: 9, x1: 12, y0: 0, y1: 2.5, color: stone, grip: false, oneWay: false }
+  { id: "ledge", x0: 16, x1: 20, y0: 3.5, y1: 4, color: stone, grip: false, oneWay: false }
+  { id: "wall-left", x0: 24, x1: 25, y0: 0, y1: 12, color: wall, grip: true, oneWay: false }
+  { id: "wall-right", x0: 29, x1: 30, y0: 2.2, y1: 12, color: wall, grip: true, oneWay: false }
+  { id: "shelf-a", x0: 34, x1: 38, y0: 2.4, y1: 2.6, color: slat, grip: false, oneWay: true }
+  { id: "shelf-b", x0: 36, x1: 40, y0: 5, y1: 5.2, color: slat, grip: false, oneWay: true }
+  { id: "shelf-c", x0: 34, x1: 38, y0: 7.6, y1: 7.8, color: slat, grip: false, oneWay: true }
+  { id: "end-left", x0: -31, x1: -30, y0: 0, y1: 12, color: wall, grip: false, oneWay: false }
+  { id: "end-right", x0: 60, x1: 61, y0: 0, y1: 12, color: wall, grip: false, oneWay: false }
+]
+
+prototypes {
+  for box in courseBoxes {
+    prototype $"course-{box.id}" {
+      document {
+        name: $"course-{box.id}"
+        schema: "puck.creation.v2"
+        palette [{ color: box.color, roughness: 0.8, specular: 0.03 }]
+        shape Box "block" {
+          material: 0
+          position [0, 0, 0]
+          scale [((box.x1 - box.x0) / 2), ((box.y1 - box.y0) / 2), courseDepth]
+        }
+      }
+    }
+  }
+}
+
+placements {
+  for box in courseBoxes {
+    placement $"course-{box.id}" {
+      prototype: $"course-{box.id}"
+      position [((box.x0 + box.x1) / 2), ((box.y0 + box.y1) / 2), 0]
+      if box.oneWay {
+        solid {
+          from [0, 1, 0]
+          passes ["dropping"]
+        }
+      } else {
+        solid
+      }
+      if box.grip {
+        grip {
+          holdable: true
+        }
+      }
+    }
+  }
+}

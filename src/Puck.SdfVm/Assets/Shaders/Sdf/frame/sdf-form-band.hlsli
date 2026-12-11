@@ -140,7 +140,7 @@ void sdfMeshFormBandClip(uint draw, float3 p) {
     uint record = sdfMeshRecord(draw);
 
     sdfFormBandClip(sdfMeshFormBand(record, asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD))),
-        ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u), p);
+        sdfMeshSkinned(record), p);
 }
 // The light a resolved hit's band emits at a surface point (sdfMeshFormBand), `slot` being the slot the hit shades in
 // this view.

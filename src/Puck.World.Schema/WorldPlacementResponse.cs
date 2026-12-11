@@ -275,10 +275,14 @@ public enum WorldPlacementChange {
 [JsonDerivedType(typeof(StateCondition), typeDiscriminator: "state")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldPlacementResponseCondition {
-    // A Fixed row's literal keeps its exact fixed-point scale; an Int/Bool row's literal rounds to the nearest whole
-    // number — the raw encoding CellValue.TryParse already gives every other author-typed literal of that kind, so a
-    // condition's comparand reads the same way a console cell edit would.
-    private static long LiteralToRaw(CellKind kind, float literal) => (kind switch {
+    /// <summary>Returns a condition's literal comparand in a row's raw encoding: a Fixed row's literal keeps its exact
+    /// fixed-point scale, and an Int or Bool row's rounds to the nearest whole number, the raw encoding
+    /// <c>CellValue.TryParse</c> gives every other author-typed literal of that kind, so a comparand reads as a console
+    /// cell edit would.</summary>
+    /// <param name="kind">The compared row's cell kind.</param>
+    /// <param name="literal">The authored literal.</param>
+    /// <returns>The raw value.</returns>
+    public static long LiteralRaw(CellKind kind, float literal) => (kind switch {
         CellKind.Fixed => FixedQ4816.FromDouble(value: literal).Value,
         _ => ((long)MathF.Round(
         mode: MidpointRounding.ToEven,
@@ -376,7 +380,7 @@ public abstract record WorldPlacementResponseCondition {
 
                 expected = comparandValue;
             } else {
-                expected = LiteralToRaw(
+                expected = LiteralRaw(
                     kind: row.Kind,
                     literal: (Value ?? 0f)
                 );

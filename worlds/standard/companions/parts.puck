@@ -1,0 +1,177 @@
+// What the standard's companions share (mintstitch.puck, tangerine.puck): the frame their build specification
+// measures in, and the eye both carry (docs/game/art/companion-concept-pack/build-spec.md, "Eye and rig"). A library: it
+// emits no document.
+import "../rig"
+import "../companion-expression"
+
+// The build specification measures in centimetres from the body's rig pivot, which stands this far above the body's
+// root: the standard companion's flight kit (../companion.puck) collides as a sphere resting on the root.
+let companionCm = 0.01
+let companionPivot = [0, 0.13, 0]
+function companionPoint(p) = companionPivot + p * companionCm
+
+// The kick each mood arrives with, a number a mood in the standard's order: the lift in centimetres and the nose-down
+// pitch in degrees, at the accent's peak. Delight springs up and back; a scare recoils; anger lunges.
+let companionAccentLifts = [0, 0.3, 0.7, 0.2, 0, 0, 0.6, 0.2, -0.3, -0.3, 0, 0.3, 0, 0.2, 0]
+let companionAccentPitches = [0, -2, -4, 2, 0, 0, -7, 5, 2, 2, 0, -3, 0, 4, 0]
+let companionAccentCurves = [
+  companionMoodCurve("companion-accent-lift", map(companionAccentLifts, lift => lift * companionCm))
+  companionMoodCurve("companion-accent-pitch", companionRadians(companionAccentPitches))
+]
+
+function degreesSine(degrees) = sine(degrees * pi / 180)
+function degreesCosine(degrees) = cosine(degrees * pi / 180)
+
+// A bored cylinder about the creation's Z axis: an outer cylinder `halfDepth` either way from `at`, its bore cut a
+// millimetre past both faces, in a bake group of its own so the cut reaches nothing else. Lengths in centimetres.
+template companionAnnulus(name, at, radius, bore, halfDepth, edge, material, group, parentName) {
+  shape Cylinder name {
+    position: at
+    rotation: rotate([1, 0, 0], 90)
+    scale: [radius, halfDepth, radius] * companionCm
+    rounding: edge * companionCm
+    material: material
+    group: group
+    parent: parentName
+  }
+  shape Cylinder $"{name}Bore" {
+    position: at
+    rotation: rotate([1, 0, 0], 90)
+    scale: [bore, halfDepth + 0.1, bore] * companionCm
+    material: material
+    blend: Subtraction
+    group: group
+    parent: name
+  }
+}
+
+// The eye: a globe that turns with the gaze, and an upper lid, a cap of a sphere concentric with it. The lid is drawn
+// open, turned `lidOpen` degrees back about the creation's X axis from the pose that half closes it; `lidDrop` is how
+// far below its own equator its closing edge sits, as a share of its radius. Lengths in metres.
+//
+// Its rig (../companion-expression.puck's drivers): the globe tracks (`gazeYaw`, `gazePitch`) and adds its
+// mood's own look, an elevation `elevCurve` and a turn toward the near side `yawCurve`; the lid closes by its mood's
+// `lidCurve`, each a mood curve of radians, and a blink closes it the rest of `lidTravel` radians, its whole travel.
+template companionEyeShapes(
+  at,
+  radius,
+  lidRadius,
+  lidOpen,
+  lidTravel,
+  lidCurve,
+  elevCurve,
+  yawCurve,
+  eyeMaterial,
+  lidMaterial,
+  eyeGroup,
+  lidGroup,
+  parentName,
+  lidDrop = 0.11
+) {
+  let open = rotate([1, 0, 0], lidOpen)
+  shape Sphere "eye" {
+    position: at
+    scale [radius, radius, radius]
+    material: eyeMaterial
+    group: eyeGroup
+    parent: parentName
+    // Elevation turns first, so the yaw that follows carries it: a look up and to one side.
+    swings: concat(
+      [swing("gazePitch", [1, 0, 0], 1, at) with { wave: "linear" }],
+      companionMoodSwings(elevCurve, [1, 0, 0], at),
+      [swing("gazeYaw", [0, -1, 0], 1, at) with { wave: "linear" }],
+      companionNearSwings(yawCurve, [0, -1, 0], at)
+    )
+  }
+  shape Sphere "lid" {
+    position: at
+    rotation: open
+    scale [lidRadius, lidRadius, lidRadius]
+    material: lidMaterial
+    group: lidGroup
+    parent: parentName
+    swings: concat(
+      companionMoodSwings(lidCurve, [-1, 0, 0], at),
+      [swing("blink", [-1, 0, 0], lidTravel, at) with { wave: "constant" }]
+    )
+  }
+  // The cap keeps the part of the sphere above its closing edge.
+  shape Box "lidCap" {
+    position: at + rotatePoint(open, [0, lidRadius * (2 - lidDrop), 0])
+    rotation: open
+    scale [lidRadius * 2, lidRadius * 2, lidRadius * 2]
+    material: lidMaterial
+    blend: Intersection
+    group: lidGroup
+    parent: "lid"
+  }
+}
+
+// The globe's ocular paints, riding the gaze: a limbus, an iris and a pupil about its forward axis, each a disc
+// projected onto the front hemisphere, and one catchlight up and to the viewer's left.
+function companionEyePaints(radius, limbus, iris, pupil, limbusColor, irisColor, pupilColor, catchlightColor) = [
+  companionEyeDisc(radius, limbus, limbusColor)
+  companionEyeDisc(radius, iris, irisColor)
+  companionEyeDisc(radius, pupil, pupilColor)
+  {
+    parent: "eye"
+    type: "Cylinder"
+    position [0.165 * radius, 0.255 * radius, -0.6 * radius]
+    rotation: rotate([1, 0, 0], 90)
+    scale [0.106 * radius, 0.6 * radius, 0.106 * radius]
+    color: catchlightColor
+  }
+]
+function companionEyeDisc(radius, disc, color) = {
+  parent: "eye"
+  type: "Cylinder"
+  position [0, 0, -0.6 * radius]
+  rotation: rotate([1, 0, 0], 90)
+  scale [disc, 0.6 * radius, disc]
+  color: color
+}
+
+// The lid's darker closing edge: a band along the cap's cut.
+function companionLidPaints(lidRadius, rimColor, lidDrop = 0.11) = [
+  { parent: "lid", type: "Plane", position [0, -lidDrop * lidRadius, 0], stroke: 0.07 * lidRadius, color: rimColor }
+]
+
+// ---- The light both wear (../companion-expression.puck, "The light's side") ----
+
+// A line `half` wide either side of a curve a point lies `away` from, its edge a pixel soft.
+function companionShadeLine(away, half, pixel) = 1 - smoothstep(half - pixel * 0.5, half + pixel * 0.5, away)
+
+// A channel of light round the eye, on the brass about it: a ring `half` either side of `radius` about the eye's
+// axis, `height` above the rig pivot, on the face in front of `front`, all in centimetres. Its coordinate runs once
+// round, from the top and clockwise seen head-on; a mood's span sits at the bottom, or `turns`' share of a turn round
+// from there (a number a mood). `table` is the region's table, and a syllable adds `speech` nits to the lower lip.
+shade template companionRingShade(radius, half, height, front, speech, structural table, structural turns) {
+  surface {
+    let p = (surface.layerPosition - companionPivot) * 100
+    let ring = companionShadeLine(abs(length([p.x, p.y - height]) - radius), half, surface.footprint * 100) *
+      ((p.z < front) ? 1 : 0)
+    let around = fraction(atan2(0 - p.x, p.y - height) / (2 * pi))
+    let glow = companionShadeGlow(
+      ring * companionShadeRegion(
+        companionShadeMoodFrom(),
+        companionShadeAged,
+        fraction(around + companionShadePick(companionShadeMoodFrom(), turns)),
+        table,
+        0.5,
+        0.05
+      ),
+      ring * companionShadeRegion(
+        companionShadeMood(),
+        companionShadeAge(),
+        fraction(around + companionShadePick(companionShadeMood(), turns)),
+        table,
+        0.5,
+        0.05
+      ),
+      ring * companionShadeSpeech() * speech * shadeRange(around, 0.23, 0.77, 0.08)
+    )
+    albedo: companionShadeLit(material.albedo, glow, 60, 1)
+    metal: material.metal * (1 - saturate(glow.w / 60))
+    emissive: glow.w
+  }
+}

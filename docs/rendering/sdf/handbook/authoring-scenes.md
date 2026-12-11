@@ -167,7 +167,7 @@ them:
 ```csharp
 public interface ISdfSceneEmitter {
     void Emit(SdfProgramBuilder builder, in SdfEmitContext context);
-    int DynamicSlotCount => 0;
+    SdfSlotSeats? Seats => null;
     void PackDynamicTransforms(Span<DynamicTransform> slots, in SdfEmitContext context, SdfMovedTransforms moved) { }
     int RevisionComponentCount => 0;
     void WriteRevision(Span<int> destination) { }
@@ -178,12 +178,12 @@ public interface ISdfSceneEmitter {
 Each emitter owns one concern—a room's fixed geometry, a sculpted scene, a
 pool of live creatures—and contributes to a *shared* builder instead of
 building its own program. `SdfCompositionFrameSource` holds a fixed list of
-these, assigns each one a contiguous range of dynamic-transform slots, compares
-their revision components to know when to rebuild, and rebuilds by calling every
-emitter's `Emit` in order against one builder. Emission reads the emitters' live
-state, so it runs in the frame. The source packs and analyses the builder on
-the thread pool and keeps rendering the held program while the slot layout
-still fits.
+these, lays its dynamic-transform table over the one seat space they take their
+slots from, compares their revision components to know when to rebuild, and
+rebuilds by calling every emitter's `Emit` in order against one builder. Emission
+reads the emitters' live state, so it runs in the frame. The source packs and
+analyses the builder on the thread pool and keeps rendering the held program
+while the new one builds.
 
 An emitter that watches several counters reports them *side by side* rather
 than as one number, and the host compares the flattened vector elementwise.
@@ -200,10 +200,11 @@ that only compound as a world grows:
   replaceable.** A debug takeover, a creator-mode preview, and the room's
   permanent furniture don't need to know about each other's instruction
   counts or material indices.
-- **Dynamic-transform slots assign themselves.** Each emitter declares how
-  many per-frame-movable slots it needs (`DynamicSlotCount`); the
-  composition host sums them and hands out non-overlapping ranges—no
-  emitter hand-counts where its slots start.
+- **Dynamic-transform slots assign themselves.** Each owner of per-frame-movable
+  slots takes a seat of the emitter's seat space (`ISdfSceneEmitter.Seats`, an
+  `SdfSlotSeats`) and keeps it until it gives it back; every emitter of a
+  composition takes from one space, so no emitter hand-counts where its slots
+  start and no owner's slots move when another's come, go or grow.
 - **A frame costs what moved.** The table keeps its contents between frames.
   On an ordinary frame an emitter repacks only the owners (an avatar's leaf
   range, a stamp's slots) whose inputs moved or that are still settling, and
@@ -397,20 +398,21 @@ that carries them, and the base's groups bake alike whatever is attached.
 The [attachment lab](../../../../worlds/debug/labs/attachments.puck) dresses a
 figure from the console.
 
-## Live counts define the layout
+## Live seats define the table
 
 An emitter does not declare a worst case. Each frame the composition host calls
-`ISdfSceneEmitter.PrepareFrame` on every emitter, reads each emitter's actual
-`DynamicSlotCount`, and assigns every emitter a contiguous run of dynamic
-transform slots starting at its `SlotBase`. It resizes the transform table when
-the total changes and rebuilds the program when the layout or any revision
-counter changed; every composed frame is emitted with `Probe` false.
+`ISdfSceneEmitter.PrepareFrame` on every emitter, in which each takes seats for
+the slots its live content needs and gives back the seats of content that left
+(`SdfSlotSeats.Take`, `SdfSlotSeats.Give`). The host grows the transform table
+past the space's `End` and rebuilds the program when any revision counter
+changed; a seat taken or given moves no other owner's slots, so it alone
+rebuilds nothing. Every composed frame is emitted with `Probe` false.
 
-> **Rule: report live counts and bump a revision when content changes.**
-> `DynamicSlotCount` is the number of transforms the emitter encoded after
-> `PrepareFrame`, and `WriteRevision` must move whenever the next `Emit` would
-> produce different content. A stale count or an unmoved revision leaves the
-> host holding the old program.
+> **Rule: emit only slots of seats you hold, and bump a revision when content
+> changes.** Every slot an emitter bakes into the program or packs lies in a seat
+> it holds, and `WriteRevision` must move whenever the next `Emit` would produce
+> different content, a seat its content moved to included. An unmoved revision
+> leaves the host holding the old program.
 
 A live edit can exceed the buffers the program was uploaded into:
 `UploadProgram` grows the program buffer, instance masks, culling bounds, and

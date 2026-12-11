@@ -18,8 +18,9 @@
         <!-- The shipped worlds a browser composes are compiled from their .puck sources, as the official build publishes
              them. -->
         <ProjectReference Include="../../src/Puck.World.Transpiler/Puck.World.Transpiler.csproj" />
-        <!-- The engine's own references beside them, since its source links here: a table world's authority
-             (Engine/BrowserTable.cs) and the one wiring of every Schema vocabulary hook. -->
+        <!-- The engine's own references beside them, since its source links here: a table world's authority and its
+             interface surfaces (Engine/BrowserTable.cs) and the one wiring of every Schema vocabulary hook. -->
+        <ProjectReference Include="../../src/Puck.World.Interface/Puck.World.Interface.csproj" />
         <ProjectReference Include="../../src/Puck.World.Machines/Puck.World.Machines.csproj" />
         <ProjectReference Include="../../src/Puck.World.Server/Puck.World.Server.csproj" />
         <ProjectReference Include="../../src/Puck.World.Vocabulary/Puck.World.Vocabulary.csproj" />

@@ -4,6 +4,13 @@ namespace Puck.Hosting.Jobs;
 /// fork: partition <c>p</c> holds items <c>[p * run, min(count, (p + 1) * run))</c>, so which items a partition holds
 /// never depends on the thread that takes it.</summary>
 public static class PartitionRuns {
+    /// <summary>The Stopwatch ticks of work a partition must hold to pay for its fork: below it, waking a worker, its
+    /// cold start and the join cost more than running the work beside the rest saves (about 50 microseconds, the order
+    /// of a sleeping worker's wake on Windows and Linux). A caller that weighs its items by their last measured ticks
+    /// cuts them with <see cref="CutByWeight"/> at this target, so a fork whose whole work is below it runs as one
+    /// partition, inline.</summary>
+    public static readonly long PayingTicks = (System.Diagnostics.Stopwatch.Frequency / 20_000L);
+
     /// <summary>Returns how many partitions cover <paramref name="count"/> items in runs of <paramref name="run"/>.</summary>
     /// <param name="count">The item count; zero or less needs no partition.</param>
     /// <param name="run">The items a run holds; at least one.</param>

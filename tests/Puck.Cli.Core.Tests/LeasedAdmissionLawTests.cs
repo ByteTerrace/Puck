@@ -21,8 +21,8 @@ public sealed class LeasedAdmissionLawTests : IDisposable {
         var clear = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var preflights = 0;
         var reservations = 0;
-        HostAdmit admit = async (_, _, _, _, _, bound, reserve, _, _, token, _) => {
-            if (reserve) {
+        HostAdmit admit = async (_, _, _, _, bound, grant, _, _, token) => {
+            if (grant) {
                 Assert.Equal(TimeSpan.Zero, bound);
                 Assert.True(CliLease.Inspect(m_root, resource, clock.GetUtcNow()).HolderAlive);
                 return !loseHeadroom || ++reservations > 1;
@@ -34,7 +34,7 @@ public sealed class LeasedAdmissionLawTests : IDisposable {
         };
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
         var first = LeasedAdmission.AcquireAsync(m_root, resource, "a first", "a", admit, m_root, "first",
-            resource == "gpu", resource == "heavy", HostStartKind.Step, clock, TimeSpan.FromMinutes(1), TextWriter.Null, null, cancel.Token);
+            resource == "gpu", resource == "heavy", clock, TimeSpan.FromMinutes(1), TextWriter.Null, null, cancel.Token);
         await blocked.Task.WaitAsync(Token);
         var ticket = Assert.Single(CliLease.Inspect(m_root, resource, clock.GetUtcNow()).Queue).Id;
         using (var second = await CliLease.AcquireAsync(m_root, resource, "b run", TimeSpan.Zero, clock, m_root, Token, lane: "b")) {
@@ -66,15 +66,15 @@ public sealed class LeasedAdmissionLawTests : IDisposable {
     [Fact]
     public async Task CancellationAndFailedReservationReleaseTheGuardAndRemoveBlockedTickets() {
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        HostAdmit admit = (_, _, _, _, _, _, reserve, _, _, _, _) => reserve ? throw new OperationCanceledException(cancel.Token) : Task.FromResult(true);
+        HostAdmit admit = (_, _, _, _, _, grant, _, _, _) => grant ? throw new OperationCanceledException(cancel.Token) : Task.FromResult(true);
         await Assert.ThrowsAsync<OperationCanceledException>(() => LeasedAdmission.AcquireAsync(m_root, "heavy", "a", "a", admit,
-            m_root, "law", false, true, HostStartKind.Step, TimeProvider.System, TimeSpan.Zero, TextWriter.Null, null, cancel.Token));
+            m_root, "law", false, true, TimeProvider.System, TimeSpan.Zero, TextWriter.Null, null, cancel.Token));
         Assert.False(CliLease.Inspect(m_root, "heavy", DateTimeOffset.UtcNow).HolderAlive);
         Assert.Empty(CliLease.Inspect(m_root, "heavy", DateTimeOffset.UtcNow).Queue);
         using var next = await CliLease.AcquireAsync(m_root, "heavy", "b", TimeSpan.Zero, TimeProvider.System, m_root, Token);
     }
 
-    // Admitted heavy and gpu holds share their lease's slots, each recording its profile and device for other processes'
+    // Admitted heavy and gpu holds share their lease's slots, each recording its device for other processes'
     // admission; an exclusive hold (a timing leg) and a quiet window wait for every slot to drain, and a shared hold waits
     // while an exclusive one runs.
     [InlineData("heavy")]
@@ -82,14 +82,14 @@ public sealed class LeasedAdmissionLawTests : IDisposable {
     [Theory]
     public async Task AdmittedHoldsShareTheLeaseWhileExclusiveAndQuietHoldsWaitForAllToDrain(string resource) {
         var gpu = (resource == "gpu");
-        HostAdmit admit = (_, _, _, _, _, _, _, _, _, _, _) => Task.FromResult(true);
+        HostAdmit admit = (_, _, _, _, _, _, _, _, _) => Task.FromResult(true);
         Task<CliLease> Take(string lane, TimeSpan wait, bool exclusive = false, bool device = false) => LeasedAdmission.AcquireAsync(m_root, resource, lane + " run", lane, admit,
-            m_root, lane, (gpu || device), !gpu, new HostStartProfile(HostStartKind.ReproduceReplica, Device: "vulkan", Store: StoreWarmth.Cold), TimeProvider.System, wait, TextWriter.Null, null, Token, exclusive);
+            m_root, lane, (gpu || device), !gpu, TimeProvider.System, wait, TextWriter.Null, null, Token, exclusive);
 
         using (var a = await Take("a", TimeSpan.Zero))
         using (var b = await Take("b", TimeSpan.Zero, device: true)) {
             Assert.Equal(["a run", "b run"], CliLease.Inspect(m_root, resource, DateTimeOffset.UtcNow).Holders.Select(held => held.Holder));
-            Assert.Equal([(resource, "a run", HostStartKind.ReproduceReplica, gpu), (resource, "b run", HostStartKind.ReproduceReplica, true)],
+            Assert.Equal([(resource, "a run", (gpu ? HostStartKind.WindowedWorld : HostStartKind.HeavySuite), gpu), (resource, "b run", HostStartKind.WindowedWorld, true)],
                 CliLease.AdmittedHolds(m_root, DateTimeOffset.UtcNow).Select(hold => (hold.Lease, hold.Holder, hold.Kind, hold.Device)));
             await Assert.ThrowsAsync<TimeoutException>(() => Take("c", TimeSpan.Zero, exclusive: true));
             await Assert.ThrowsAsync<TimeoutException>(() => CliLease.AcquireQuietAsync(m_root, "measurement", TimeSpan.Zero, TimeProvider.System, m_root, Token));
@@ -104,47 +104,20 @@ public sealed class LeasedAdmissionLawTests : IDisposable {
         }
         using var d = await Take("d", TimeSpan.Zero);
     }
-    // A hold records its whole profile (kind, backend and mesh store) beside its holder, so another process's admission
-    // judges the work it covers by what that profile has measured.
+    // Only a hold an admission granted is listed for other processes' admission, with whether its work opens a device.
     [Fact]
-    public async Task AHoldRecordsItsProfileForOtherProcessesAdmission() {
-        HostAdmit admit = (_, _, _, _, _, _, _, _, _, _, _) => Task.FromResult(true);
-        var cold = new HostStartProfile(HostStartKind.WindowedWorld, Device: "directx", Store: StoreWarmth.Cold);
+    public async Task OnlyAnAdmittedHoldIsListedForOtherProcessesAdmission() {
+        HostAdmit admit = (_, _, _, _, _, _, _, _, _) => Task.FromResult(true);
 
-        using var hold = await LeasedAdmission.AcquireAsync(m_root, "gpu", "a run", "a", admit, m_root, "a", true, false, cold, TimeProvider.System, TimeSpan.Zero, TextWriter.Null, null, Token);
+        using (var unadmitted = await CliLease.AcquireAsync(m_root, "gpu", "plain run", TimeSpan.Zero, TimeProvider.System, m_root, Token)) {
+            Assert.Empty(CliLease.AdmittedHolds(m_root, DateTimeOffset.UtcNow));
+        }
+        using var hold = await LeasedAdmission.AcquireAsync(m_root, "gpu", "a run", "a", admit, m_root, "a", true, false, TimeProvider.System, TimeSpan.Zero, TextWriter.Null, null, Token);
 
-        Assert.Equal(cold, Assert.Single(CliLease.AdmittedHolds(m_root, DateTimeOffset.UtcNow)).Profile);
-        Assert.Equal("WindowedWorld.directx.cold", cold.Name);
+        var listed = Assert.Single(CliLease.AdmittedHolds(m_root, DateTimeOffset.UtcNow));
+
+        Assert.Equal(("gpu", "a run", true, HostStartKind.WindowedWorld), (listed.Lease, listed.Holder, listed.Device, listed.Kind));
     }
-    [InlineData("WindowedWorld", HostStartKind.WindowedWorld, null, StoreWarmth.Warm)]
-    [InlineData("WindowedWorld.vulkan", HostStartKind.WindowedWorld, "vulkan", StoreWarmth.Warm)]
-    [InlineData("WindowedWorld.cold", HostStartKind.WindowedWorld, null, StoreWarmth.Cold)]
-    [InlineData("WindowedWorld.directx.cold", HostStartKind.WindowedWorld, "directx", StoreWarmth.Cold)]
-    [InlineData("HeavySuite", HostStartKind.HeavySuite, null, StoreWarmth.Warm)]
-    [InlineData("WindowedWorld@debug", HostStartKind.WindowedWorld, null, StoreWarmth.Warm, "debug")]
-    [InlineData("WindowedWorld.vulkan.cold@games-klondike", HostStartKind.WindowedWorld, "vulkan", StoreWarmth.Cold, "games-klondike")]
-    [Theory]
-    public void AProfileNameRoundTripsAndOnlyAWindowedWorldKeepsItsDeviceStoreAndDocument(string name, HostStartKind kind, string? device, StoreWarmth store, string? document = null) {
-        Assert.True(HostStartProfile.TryParse(name, out var parsed));
-        Assert.Equal(new HostStartProfile(kind, device, store, document), parsed);
-        Assert.Equal(name, parsed.Name);
-        // The other kinds measure none of these dimensions, so a start that names them is the same profile.
-        Assert.Equal(new HostStartProfile(HostStartKind.HeavySuite).Name, new HostStartProfile(HostStartKind.HeavySuite, "vulkan", StoreWarmth.Cold, "debug").Name);
-        // A document name keeps to one file name: lower case, and a directory or any other character written as a dash.
-        Assert.Equal("WindowedWorld@games-klondike", new HostStartProfile(HostStartKind.WindowedWorld, Document: "Games/Klondike").Name);
-    }
-    [InlineData("")]
-    [InlineData("Nonsense")]
-    [InlineData("99")]
-    [InlineData("WindowedWorld.cold.vulkan")]
-    [InlineData("WindowedWorld.a.b")]
-    [InlineData("WindowedWorld.VULKAN")]
-    [InlineData("WindowedWorld@")]
-    [InlineData("WindowedWorld@Debug")]
-    [InlineData("WindowedWorld@a.b")]
-    [InlineData("HeavySuite@debug")]
-    [Theory]
-    public void AnUnrecognizedProfileNameIsRefused(string name) => Assert.False(HostStartProfile.TryParse(name, out _));
 
     public void Dispose() => ConfinedDirectory.RemoveTree(m_root);
 }

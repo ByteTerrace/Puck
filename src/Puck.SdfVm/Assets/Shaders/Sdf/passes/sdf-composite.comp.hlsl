@@ -167,26 +167,57 @@ uint sdfMeterWeight(uint2 pixel) {
     return ((uint)round(weight * (float)SDF_EXPOSURE_METER_PIXEL_WEIGHT));
 }
 
-// Composites one output pixel; false outside the extent. exposed receives the luminance the image meter bins, at the
-// view's whole exposure, or a negative value where the pixel is not metered.
-bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float covered) {
+// Whether the view composes its picture here (its air, sky and media), rather than passing a debug view's through.
+bool sdfCompositeComposes() {
+    return or(sdfDebugComposesFinal(passGroup.debugMode), (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST));
+}
+// What the composite reads of a pixel before its group culls the volumes: the lit image, the transport's in-scatter
+// weights and the distance its surface share's media are clipped at (sdfSkyPassSurface), and the span along its ray the
+// volumes composite over (shadeVolumes): the far distance where a sky share shows, the surface's where none does, zero
+// where the pixel composes no volume.
+struct SdfCompositeSurface {
+    float4 lit;
+    float3 weights;
+    float t;
+    float span;
+};
+SdfCompositeSurface sdfCompositeSurfaceOf(uint2 pixel) {
+    SdfCompositeSurface surface;
+
+    surface.lit = sdfSkyPassLit(int2(pixel));
+    surface.weights = float3(0.0, 0.0, 0.0);
+    surface.t = 0.0;
+    surface.span = 0.0;
+    if (sdfCompositeComposes()) {
+        ViewportData view = sdfSkyPassView();
+        bool geometryOnly = (passGroup.geometryOnly != 0u);
+        float far = worldFarDistance(view);
+
+        sdfSkyPassSurface(pixel, surface.lit.a, view.position.xyz, sdfSkyPassDirection(view, pixel), surface.weights, surface.t);
+        if (!geometryOnly || (surface.lit.a > 0.0)) {
+            surface.span = ((!geometryOnly && (surface.lit.a < 1.0)) ? far : ((surface.t > 0.0) ? surface.t : far));
+        }
+    }
+    return surface;
+}
+
+// Composites one output pixel from what sdfCompositeSurfaceOf read of it. exposed receives the luminance the image meter
+// bins, at the view's whole exposure, or a negative value where the pixel is not metered.
+void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, out float exposed, out float covered) {
     exposed = -1.0;
     covered = 0.0;
-    if (any(id.xy >= passGroup.extent)) {
-        return false;
-    }
 
-    float4 litColor = sdfSkyPassLit(int2(id.xy));
+    float4 litColor = read.lit;
     float3 color = litColor.rgb;
     bool geometryOnly = (passGroup.geometryOnly != 0u);
 
-    if (or(sdfDebugComposesFinal(passGroup.debugMode), (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST))) {
+    if (sdfCompositeComposes()) {
         ViewportData view = sdfSkyPassView();
         float3 direction = sdfSkyPassDirection(view, id.xy);
         float3 origin = view.position.xyz;
         float coverage = litColor.a;
-        float3 weights;
-        float t;
+        float3 weights = read.weights;
+        float t = read.t;
         // The lit image holds its light at the view's light scale; the composite works in nits.
         float3 surface = (litColor.rgb / sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
         float3 sky = float3(0.0, 0.0, 0.0);
@@ -194,7 +225,6 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
 
         skyAir.transmittance = 1.0;
         skyAir.weights = float3(0.0, 0.0, 0.0);
-        sdfSkyPassSurface(id.xy, coverage, origin, direction, weights, t);
         if (!geometryOnly && (coverage < 1.0) && sdfAirBeforeSky(direction)) {
             skyAir = sdfAirBeforeSkyAlong(origin, direction, worldFarDistance(view));
         }
@@ -287,7 +317,6 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
     // quantizes it.
     output[id.xy] = float4(min(color, SDF_LUMINANCE_CEILING), (geometryOnly ? litColor.a : 1.0));
     sdfWorkTexels = 1u;
-    return true;
 }
 
 [numthreads(8, 8, 1)]
@@ -295,23 +324,29 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     for (uint cleared = lane; (cleared <= SDF_EXPOSURE_METER_BINS); cleared += 64u) {
         sdfMeterBins[cleared] = 0u;
     }
-    // The bounded volumes the group's pixels may see (sdfVolumeTileCull), culled once for the group about its rays.
+    // The bounded volumes the group's pixels may see (sdfVolumeTileCull), culled once for the group about its rays and
+    // within the farthest span any of its pixels composites them over.
+    bool inside = all(id.xy < passGroup.extent);
+    SdfCompositeSurface read = sdfCompositeSurfaceOf(min(id.xy, (passGroup.extent - 1u)));
     ViewportData tileView = sdfSkyPassView();
     float3 tileAxis = cameraRayDirection(tileView, ((float2(groupId.xy * 8u) + 4.0) / float2(passGroup.extent)));
 
     sdfVolumeTileBegin(lane);
     GroupMemoryBarrierWithGroupSync();
-    sdfVolumeTileBound(tileAxis, sdfSkyPassDirection(tileView, id.xy));
+    sdfVolumeTileBound(tileAxis, sdfSkyPassDirection(tileView, id.xy), (inside ? read.span : 0.0));
     GroupMemoryBarrierWithGroupSync();
-    sdfVolumeTileCull(lane, 64u, tileView.position.xyz, tileAxis, worldFarDistance(tileView));
+    sdfVolumeTileCull(lane, 64u, tileView.position.xyz, tileAxis);
     GroupMemoryBarrierWithGroupSync();
 
-    float exposed;
-    float covered;
+    float exposed = -1.0;
+    float covered = 0.0;
     uint weight = 0u;
     uint coveredWeight = 0u;
 
-    if (sdfCompositePixel(id, sdfVolumeTileCandidates(), exposed, covered) && (exposed >= 0.0)) {
+    if (inside) {
+        sdfCompositePixel(id, read, sdfVolumeTileCandidates(), exposed, covered);
+    }
+    if (exposed >= 0.0) {
         weight = sdfMeterWeight(id.xy);
         coveredWeight = (uint)round(covered * (float)weight);
         if (weight != 0u) {

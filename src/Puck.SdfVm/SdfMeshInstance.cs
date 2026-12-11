@@ -143,6 +143,11 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     public SdfSlotClip? Clip { get => m_clip; init => m_clip = value; }
     /// <summary>Gets the frame's root slot, assigned after the program's articulated slots.</summary>
     public int FrameSlot { get; internal set; }
+    // The copy's index in the composition's copies (SdfFrame.MeshInstances), which it keeps for as long as any roster holds
+    // it; the composition's (SdfCompositionFrameSource.SeatCopies), which trusts it only where its copies still hold this
+    // copy there, and which marks a copy joining while it places the joiners with a value below -1. -1 before any
+    // composition seats it and once it leaves. A copy is seated by one composition.
+    internal int Seat { get; set; } = -1;
     /// <summary>Gets the copy's root matrix at its current <see cref="Transform"/>.</summary>
     public Matrix4x4 Matrix => m_matrix;
 

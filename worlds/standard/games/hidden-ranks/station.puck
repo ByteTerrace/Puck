@@ -1,0 +1,1082 @@
+// Hidden ranks on a game station (../../game-station.puck) as a holodeck: the ten by ten board is drawn on the glass,
+// and while the station shows the game each side's forty pieces stand on it as real bodies, upright tiles in their side's
+// colour, materialized from the station's own game (rules.puck) by the station's holodeck pool (../../holodeck.puck) and
+// released when the station shows another game. The rules pose every piece; nothing is judged from where a body
+// settles. Red plays from the near chair and moves first, blue from the far chair; the computer plays a side whose chair
+// stands empty, deciding from what that side's seat may know. A module library: what the world holds per station (its
+// board's creation and placement, its pool of pieces and their faces, and the private markers its players see), what it
+// holds for every station, and the rules, which sweep the stations (`$member` a station's place in the world's list) as
+// the game's own rules sweep their tables, station i playing table i.
+// A room of stations takes it by listing `hiddenRanksStationGame` (../../game-station-set.puck).
+//
+// Who sees a rank: each piece carries two faces, placements riding its body (`attach`). The face toward its owner shows
+// its rank to whoever may read its side's ranks (its owner's seat, through the face's responses over
+// `hiddenRanksRank<s>Of<i>`, which every other reader is handed without the holding bit, so it draws the blank plate);
+// the face toward the other side shows the rank once a strike has shown it (`hiddenRanksShownOf<i>`, public), and the
+// tile's own colour before. The station writes each chair's holder into its side's audience row
+// (`hiddenRanksSeat<s>Of<i>`), so a player at another machine is never sent the other side's unrevealed ranks
+// (docs/decisions/state-and-language.md, "A body shows each reader the face its disclosure allows"). A screen two local
+// seats share draws the operator's view, as it does for the card games' hands, until a local screen draws as its seats.
+//
+// The board is 15 cm squares centred on the board area, a creation of its own a millimetre over the glass, which the
+// station's board placement wears while it shows the game; the placement also anchors the station's grid
+// (`hiddenRanksBoard<i>`) the pieces are posed on, so the board, its grid and its pieces turn with the table. A square
+// is the rules' own (row * 10 + column): row 0 nearest the near chair and column 0 at its right. Each square is a fill
+// (the lakes in water) and a ring whose ink is the square's own: the bare glass at rest, lit for each chair's cursor and
+// for the last move's two squares. What only a side may see, its selected piece and the squares it can reach, are
+// markers dealt from rows its seat alone reads (`hiddenRanksLit<s>Of<i>`), so no other reader is dealt them. A line
+// inboard of each player's console holds SHUFFLE and READY while the armies are arranged, and the score once play begins.
+//
+// Arranging: a pick on one of your pieces selects it, and a pick on another of yours swaps their ranks; SHUFFLE deals
+// your army afresh and READY ends your arranging (the keys reach the line by stepping back off your back row; the cancel
+// button lets a selection go). Playing: on your turn a pick on one of your pieces selects it and lights where it can go;
+// a pick on a lit square moves it there or strikes, and a pick on another of yours changes the selection. A drag from a
+// piece to a square is the same two picks. Once the game is decided a pick starts the next, and NEW GAME starts one at
+// any time.
+import "../../game-station-set"
+import "../../holodeck"
+import "../../kits"
+import "../board-station"
+import "rules"
+
+// The board's squares and its near right corner in the station's frame, and a square's centre, [x, z].
+let hiddenRanksStationSquare = 0.15
+let hiddenRanksStationX0 = (gameStationBoardMid[0] - (5 * hiddenRanksStationSquare))
+let hiddenRanksStationZ0 = (gameStationBoardMid[1] - (5 * hiddenRanksStationSquare))
+function hiddenRanksStationSquareAt(cell) = [
+  (hiddenRanksStationX0 + (hiddenRanksStationSquare * ((cell % 10) + 0.5))),
+  (hiddenRanksStationZ0 + (hiddenRanksStationSquare * (floor(cell / 10) + 0.5)))
+]
+// The board's panels lie `hiddenRanksStationLift` over the glass, `hiddenRanksStationSkin` thick.
+let hiddenRanksStationSkin = 0.0005
+let hiddenRanksStationLift = (gameStationSurface + 0.0007)
+let hiddenRanksStationTop = (hiddenRanksStationLift + hiddenRanksStationSkin)
+// A piece is an upright tile `hiddenRanksStationTile` across, tall and deep; its faces are plates on its two broad sides.
+let hiddenRanksStationTile = [0.11, 0.09, 0.032]
+let hiddenRanksStationPlate = [0.042, 0.034, 0.0015]
+
+// The board's look, in the station's family (gameStationLook): its square inks, the lakes' water, each side's tiles, the
+// faces' plate and lettering, the rings' inks (each chair's cursor, the far chair's in the rival's colour, and the last
+// move), and the private markers (a selected piece and a square it can reach).
+let hiddenRanksStationLook = {
+  glass: gameStationLook.glass
+  light: gameStationLook.light
+  dark: "#D9CFB8"
+  lake: "#3E86A8"
+  rest: gameStationLook.dark
+  cursor: gameStationLook.cursor
+  rival: gameStationLook.rival
+  last: gameStationLook.last
+  picked: gameStationLook.picked
+  reach: "#7FE0A0"
+  tiles [
+    { body: "#B5402F", rim: "#7E2A1E" }
+    { body: "#2F5FA8", rim: "#1E3E72" }
+  ]
+  plate: "#F1E7CF"
+  letter: "#2A2420"
+}
+// The ring codes the rules write, each the place of its ink in `hiddenRanksStationRingInks`.
+let hiddenRanksStationRings = { rest: 0, cursor: 1, rival: 2, last: 3 }
+function hiddenRanksStationRingInks(look) = [look.rest, look.cursor, look.rival, look.last]
+// A line's inks by code: hidden, at rest, under the cursor, and done.
+let hiddenRanksStationInks = { off: 0, rest: 1, lit: 2, done: 3 }
+let hiddenRanksStationLineInks = [
+  gameStationLook.off, gameStationLook.description, gameStationLook.play, gameStationLook.pipDim
+]
+// What each rank's face reads, by rank: the spy's S, the ranks' numbers, the bomb's B and the flag's F.
+let hiddenRanksStationGlyphs = ["", "S", "2", "3", "4", "5", "6", "7", "8", "9", "10", "B", "F"]
+let hiddenRanksStationLineTexts = [
+  "ARRANGE YOUR ARMIES  -  PICK TWO PIECES TO SWAP THEM"
+  "RED IS READY  -  BLUE IS ARRANGING"
+  "BLUE IS READY  -  RED IS ARRANGING"
+  "RED TO MOVE"
+  "BLUE TO MOVE"
+  "RED WINS  -  PICK FOR A NEW GAME"
+  "BLUE WINS  -  PICK FOR A NEW GAME"
+  "A DRAW  -  PICK FOR A NEW GAME"
+]
+// The two seats: red at the near chair, blue at the far.
+let hiddenRanksStationSeats = [{ side: 1, place: gameStationPlaces[0] }, { side: 2, place: gameStationPlaces[2] }]
+// The line's two buttons for a place, as rectangles of the station's frame: SHUFFLE at the player's left, READY at
+// their right (the near player's left is +X, the far player's -X).
+function hiddenRanksStationButton(line, left, toward) = {
+  x0: (toward > 0) ? 0.05 : line.x0
+  x1: (toward > 0) ? line.x1 : -0.05
+  z0: line.z0
+  z1: line.z1
+}
+
+// A row's paints on station `index`'s board: each square's fill, and each square's ring.
+function hiddenRanksStationRowPaints(index, row, look) = concat(
+  map(
+    range((10 * row), ((10 * row) + 10)),
+    cell => displayFill(
+      [hiddenRanksStationSquareAt(cell)[0], hiddenRanksStationTop, hiddenRanksStationSquareAt(cell)[1]],
+      [(hiddenRanksStationSquare / 2), (hiddenRanksStationSquare / 2)],
+      contains(hiddenRanksLakes, cell) ? look.lake : ((((cell % 10) + row) % 2 == 0) ? look.light : look.dark)
+    )
+  ),
+  map(
+    range((10 * row), ((10 * row) + 10)),
+    cell => displayRing(
+      [hiddenRanksStationSquareAt(cell)[0], (hiddenRanksStationTop + 0.0004), hiddenRanksStationSquareAt(cell)[1]],
+      [((hiddenRanksStationSquare / 2) - 0.006), ((hiddenRanksStationSquare / 2) - 0.006)],
+      $"state.hiddenRanksStationRingCodeOf{index}.{cell}",
+      0.008,
+      0.15
+    ) with { inks: hiddenRanksStationRingInks(look) }
+  )
+)
+function hiddenRanksStationScore(index) = $"RED  {{state.hiddenRanksWins1.{index}}}        DRAWS  {{state.hiddenRanksDraws.{index}}}        BLUE  {{state.hiddenRanksWins2.{index}}}"
+// A place's line: the score, and SHUFFLE and READY, each in the ink its code numbers.
+function hiddenRanksStationLinePaints(index, seat, line, reading) = [
+  displayText(
+    [gameStationMid(line)[0], hiddenRanksStationTop, gameStationMid(line)[1]],
+    gameStationHalfOf(line),
+    hiddenRanksStationScore(index),
+    $"state.hiddenRanksStationInkOf{index}.{seat.place.name}Score",
+    0.026,
+    "center",
+    reading
+  ) with { inks: hiddenRanksStationLineInks }
+  displayText(
+    [
+      gameStationMid(hiddenRanksStationButton(line, true, (seat.side == 1) ? 1 : -1))[0]
+      hiddenRanksStationTop
+      gameStationMid(line)[1]
+    ],
+    gameStationHalfOf(hiddenRanksStationButton(line, true, (seat.side == 1) ? 1 : -1)),
+    "SHUFFLE",
+    $"state.hiddenRanksStationInkOf{index}.{seat.place.name}Shuffle",
+    0.03,
+    "center",
+    reading
+  ) with { inks: hiddenRanksStationLineInks }
+  displayText(
+    [
+      gameStationMid(hiddenRanksStationButton(line, false, (seat.side == 1) ? -1 : 1))[0]
+      hiddenRanksStationTop
+      gameStationMid(line)[1]
+    ],
+    gameStationHalfOf(hiddenRanksStationButton(line, false, (seat.side == 1) ? -1 : 1)),
+    "READY",
+    $"state.hiddenRanksStationInkOf{index}.{seat.place.name}Ready",
+    0.03,
+    "center",
+    reading
+  ) with { inks: hiddenRanksStationLineInks }
+]
+
+// The board every station wears, `hiddenRanksStationBoard`, in the station's own frame: a panel a row of squares and
+// one each place's line, all a millimetre over the glass, its paints reading the rows of station `index`
+// (`gameStationInstance`, the station wearing it).
+template hiddenRanksStationPrototype(station, index, look = hiddenRanksStationLook) {
+  prototype "hiddenRanksStationBoard" {
+    localMaterials: true
+    document {
+      name: "hiddenRanksStationBoard"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(range(0, 10), row => (look.glass with { paints: hiddenRanksStationRowPaints(index, row, look) })),
+        [
+          (look.glass with {
+            paints: hiddenRanksStationLinePaints(index, hiddenRanksStationSeats[0], gameStationNearLine, displayReading)
+          })
+          (look.glass with {
+            paints: hiddenRanksStationLinePaints(
+              index,
+              hiddenRanksStationSeats[1],
+              gameStationFarLine,
+              displayReadingFar
+            )
+          })
+        ]
+      )
+      for row in range(0, 10) {
+        shape Box $"row-{row}" {
+          material: row
+          position [
+            gameStationBoardMid[0]
+            hiddenRanksStationLift
+            (hiddenRanksStationZ0 + (hiddenRanksStationSquare * (row + 0.5)))
+          ]
+          scale [(5 * hiddenRanksStationSquare), hiddenRanksStationSkin, (hiddenRanksStationSquare / 2)]
+        }
+      }
+      for (strip, s) in [
+        gameStationLineSpan(gameStationNearLine, hiddenRanksStationZ0)
+        gameStationLineSpan(gameStationFarLine, (hiddenRanksStationZ0 + (10 * hiddenRanksStationSquare)))
+      ] {
+        shape Box $"line-{s}" {
+          material: 10 + s
+          position [gameStationMid(strip)[0], hiddenRanksStationLift, gameStationMid(strip)[1]]
+          scale [gameStationHalfOf(strip)[0], hiddenRanksStationSkin, gameStationHalfOf(strip)[1]]
+        }
+      }
+    }
+  }
+}
+
+// A piece of side `side`, `hiddenRanksStationPiece<side>`: an upright tile in the side's colour, bevelled, standing on
+// a rim a shade darker, its two broad faces along the station's near and far edges.
+template hiddenRanksStationPiece(side) {
+  prototype $"hiddenRanksStationPiece{side}" {
+    document {
+      name: $"hiddenRanksStationPiece{side}"
+      schema: "puck.creation.v2"
+      palette [
+        { color: hiddenRanksStationLook.tiles[side - 1].body, roughness: 0.45, specular: 0.25 }
+        { color: hiddenRanksStationLook.tiles[side - 1].rim, roughness: 0.5, specular: 0.2 }
+      ]
+      shape Box "tile" {
+        material: 0
+        position [0, (0.004 + (hiddenRanksStationTile[1] / 2)), 0]
+        scale [(hiddenRanksStationTile[0] / 2), (hiddenRanksStationTile[1] / 2), (hiddenRanksStationTile[2] / 2)]
+        chamfer: 0.004
+      }
+      shape Box "rim" {
+        material: 1
+        position [0, 0.003, 0]
+        scale [((hiddenRanksStationTile[0] / 2) + 0.003), 0.003, ((hiddenRanksStationTile[2] / 2) + 0.003)]
+        chamfer: 0.002
+      }
+    }
+  }
+}
+
+// A face plate, `id`: a plate read from its own -Z side, lettered `glyph` (none for a blank plate) in `color`.
+template hiddenRanksStationFace(id, glyph, color = hiddenRanksStationLook.plate) {
+  prototype id {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [
+        {
+          color: color
+          roughness: 0.5
+          specular: 0.2
+          paints: (glyph == "") ? [] : [
+            faceText(
+              [0, 0, (0 - hiddenRanksStationPlate[2])],
+              [0, 1, 0, 0],
+              [(hiddenRanksStationPlate[0] - 0.004), (hiddenRanksStationPlate[1] - 0.004)],
+              glyph,
+              hiddenRanksStationLook.letter,
+              0.05,
+              "center",
+              false,
+              false,
+              1,
+              0.03,
+              "capMiddle"
+            )
+          ]
+        }
+      ]
+      shape Box "plate" {
+        material: 0
+        position [0, 0, 0]
+        scale: hiddenRanksStationPlate
+        chamfer: 0.001
+      }
+    }
+  }
+}
+
+// A private marker the station deals at a square for the side that may see it: a selected piece's square, outlined in
+// the console's amber, and a square it can reach, a disc.
+template hiddenRanksStationMarkers(look = hiddenRanksStationLook) {
+  prototype "hiddenRanksStationPicked" {
+    document {
+      name: "hiddenRanksStationPicked"
+      schema: "puck.creation.v2"
+      palette [{ color: look.picked, roughness: 0.4, emissive: 300 }]
+      shape Torus "ring" {
+        material: 0
+        position [0, 0.001, 0]
+        scale [0.062, 0.062, 0.062]
+      }
+    }
+  }
+  for (ink, s) in [look.cursor, look.rival] {
+    prototype $"hiddenRanksStationCursor{s + 1}" {
+      document {
+        name: $"hiddenRanksStationCursor{s + 1}"
+        schema: "puck.creation.v2"
+        palette [{ color: ink, roughness: 0.4, emissive: 250 }]
+        shape Torus "ring" {
+          material: 0
+          position [0, 0.001, 0]
+          scale [0.068, 0.068, 0.068]
+        }
+      }
+    }
+  }
+  prototype "hiddenRanksStationReach" {
+    document {
+      name: "hiddenRanksStationReach"
+      schema: "puck.creation.v2"
+      palette [{ color: look.reach, roughness: 0.4, emissive: 250 }]
+      shape Cylinder "disc" {
+        material: 0
+        position [0, 0.001, 0]
+        scale [0.022, 0.001, 0.022]
+      }
+    }
+  }
+}
+
+// What every world standing hidden ranks expands once in its prototypes: each side's piece, every face, the markers, the
+// blank its board placement wears while it shows nothing, and the emblem the chooser turns.
+template hiddenRanksStationPrototypes() {
+  for side in [1, 2] {
+    hiddenRanksStationPiece(side: side)
+    hiddenRanksStationFace(
+      id: $"hiddenRanksStationBack{side}",
+      glyph: "",
+      color: hiddenRanksStationLook.tiles[side - 1].body
+    )
+  }
+  hiddenRanksStationFace(id: "hiddenRanksStationFace0", glyph: "")
+  for rank in range(1, 13) {
+    hiddenRanksStationFace(id: $"hiddenRanksStationFace{rank}", glyph: hiddenRanksStationGlyphs[rank])
+  }
+  hiddenRanksStationMarkers()
+  gameStationTokenBlank(id: "hiddenRanksStationBlank")
+  hiddenRanksStationEmblem()
+}
+
+// The hologram the station's chooser turns for hidden ranks (`hiddenRanksEmblem`): three upright tiles in a row, the
+// middle one turned to show its face, a flag's pennant on it in amber.
+template hiddenRanksStationEmblem() {
+  prototype "hiddenRanksEmblem" {
+    document {
+      name: "hiddenRanksEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (x, k) in [-0.09, 0, 0.09] {
+        gameStationHoloBar(
+          name: $"tile-{k}",
+          at: [x, 0.1, (k == 1) ? -0.02 : 0],
+          half: [0.035, 0.05, 0.012],
+          material: (k == 1) ? gameStationHoloEdge : gameStationHoloBody,
+          lean: 0
+        )
+      }
+      gameStationHoloBar(
+        name: "staff",
+        at: [-0.012, 0.1, -0.034],
+        half: [0.003, 0.034, 0.002],
+        material: gameStationHoloAccent,
+        lean: 0
+      )
+      gameStationHoloBar(
+        name: "pennant",
+        at: [0.008, 0.12, -0.034],
+        half: [0.018, 0.012, 0.002],
+        material: gameStationHoloAccent,
+        lean: 0
+      )
+    }
+  }
+}
+
+// The pieces' looks and kit, once a world at its top level: each side's piece, built and dissolved by the holodeck's
+// transition, and a kit that holds a body exactly where the rules pose it.
+template hiddenRanksStationSet() {
+  looks: map(
+    stillLooks(["hiddenRanksStationPiece1", "hiddenRanksStationPiece2"]),
+    look => look with { transition: holodeckTransition }
+  )
+  heldKit(name: "hiddenRanksStationKit")
+}
+
+// The pool's rows, apart from every other game's.
+let hiddenRanksHoloRows = {
+  live: "hiddenRanksBodyLive"
+  at: "hiddenRanksBodyAt"
+  shown: "hiddenRanksBodyShown"
+  since: "hiddenRanksBodySince"
+}
+// Station `station`'s 80 bodies, `<id>-rank<p>`, spawning at the board's middle just under the glass in the board
+// placement's frame.
+function hiddenRanksStationBodies(station) = map(
+  range(0, 80),
+  p => {
+    id: $"{station.id}-rank{p}"
+    prototype: $"hiddenRanksStationPiece{hiddenRanksSideOfPiece(p)}"
+    look: $"hiddenRanksStationPiece{hiddenRanksSideOfPiece(p)}"
+    at [gameStationBoardMid[0], (gameStationSurface - 0.03), gameStationBoardMid[1]]
+  }
+)
+// How far a face stands off its tile's middle, toward the side it faces.
+let hiddenRanksStationFaceOut = ((hiddenRanksStationTile[2] / 2) + hiddenRanksStationPlate[2] + 0.0005)
+
+// Piece `p`'s two faces at station `index`, riding its body: the face toward its owner, responding to its rank over
+// the side's ranks (which only the side's seat may read), and the face toward the other side, responding to its rank
+// once a strike shows it. Red's owner sits at the near (-Z) edge, blue's at the far.
+template hiddenRanksStationFaces(station, index, p) {
+  let side = hiddenRanksSideOfPiece(p)
+  let k = p % 40
+  let toward = (side == 1) ? -1 : 1
+  placement $"{station.id}-rank{p}-face" {
+    prototype: "hiddenRanksStationFace0"
+    position [0, 0, 0]
+    attach {
+      placement: $"{station.id}-rank{p}"
+      localOffset [0, (0.004 + (hiddenRanksStationTile[1] / 2)), (toward * hiddenRanksStationFaceOut)]
+      localYawDegrees: (side == 1) ? 0 : 180
+    }
+    respond: map(
+      range(1, 13),
+      rank => {
+        when: state(state: $"hiddenRanksRank{side}Of{index}", key: $"{k}", comparison: Equal, value: rank)
+        prototypeId: $"hiddenRanksStationFace{rank}"
+      }
+    )
+  }
+  placement $"{station.id}-rank{p}-back" {
+    prototype: $"hiddenRanksStationBack{side}"
+    position [0, 0, 0]
+    attach {
+      placement: $"{station.id}-rank{p}"
+      localOffset [0, (0.004 + (hiddenRanksStationTile[1] / 2)), (0 - (toward * hiddenRanksStationFaceOut))]
+      localYawDegrees: (side == 1) ? 180 : 0
+    }
+    respond: map(
+      range(1, 13),
+      rank => {
+        when: state(state: $"hiddenRanksShownOf{index}", key: $"{p}", comparison: Equal, value: rank)
+        prototypeId: $"hiddenRanksStationFace{rank}"
+      }
+    )
+  }
+}
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (hidden ranks' place in the
+// station's catalog), anchoring the station's grid; its pieces, a holodeck pool keyed by its place in the list, and
+// their faces; and each side's private markers, dealt at the squares its seat's row holds.
+template hiddenRanksStationBoard(station, index, game) {
+  placement $"{station.id}-hidden-ranks" {
+    prototype: "hiddenRanksStationBlank"
+    board {
+      occupancy: $"hiddenRanksBoard{index}"
+      topology: $"hiddenRanksBoard{index}"
+    }
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: "hiddenRanksStationBoard"
+      }
+    ]
+  }
+  holodeckPool(
+    bodies: hiddenRanksStationBodies(station),
+    kit: "hiddenRanksStationKit",
+    pool: $"{index}",
+    parent: $"{station.id}-hidden-ranks",
+    rows: hiddenRanksHoloRows
+  )
+  for p in range(0, 80) {
+    hiddenRanksStationFaces(station: station, index: index, p: p)
+  }
+  for side in [1, 2] {
+    placement $"{station.id}-hidden-ranks-lit{side}" {
+      prototype: "hiddenRanksStationBlank"
+      parent: $"{station.id}-hidden-ranks"
+      position [hiddenRanksStationSquareAt(0)[0], (hiddenRanksStationTop + 0.0006), hiddenRanksStationSquareAt(0)[1]]
+      distribution {
+        fill {
+          name: "none"
+          offset: 0
+          step: 0
+        }
+        region: lattice(
+          stepA: [0, 0, hiddenRanksStationSquare],
+          countA: 10,
+          stepB: [hiddenRanksStationSquare, 0, 0],
+          countB: 10
+        )
+      }
+      deal {
+        row: $"hiddenRanksLit{side}Of{index}"
+        slots: Key
+        variants {
+          row: $"hiddenRanksLit{side}Of{index}"
+          map {
+            "1": "hiddenRanksStationPicked"
+            "2": "hiddenRanksStationReach"
+            "3": $"hiddenRanksStationCursor{side}"
+          }
+        }
+      }
+    }
+  }
+}
+
+// What the world holds for the stations' hidden ranks, inside its `state.world` block: the game's tables, one a
+// station, none playing until its station shows the game (rules.puck); each chair's cursor as everyone sees it (its
+// square in play, -1 while the armies are arranged, since where a player's hand goes during the setup tells which pieces
+// it swaps) and the status line (boardStationState); each side's selected square and its cursor (a square, or 100 plus
+// a column on the line behind its back row while it arranges) and lit squares, read by its seat alone; each square's
+// ring code; each line's inks; each body's piece, keyed by its placement; and the pool's rows.
+template hiddenRanksStationState(stations) {
+  let count = length(stations)
+
+  hiddenRanksState(count: count, pace: 30, playing: 0)
+  boardStationState(board: hiddenRanksOnStation, count: count, lines: hiddenRanksStationLineTexts)
+  table hiddenRanksStationCursorOf[count] capacity(2) {
+    near = -1
+    far = -1
+  }
+  for side in [1, 2] {
+    table $"hiddenRanksPicked{side}Of"[count] as t capacity(2) visibility(readersFrom: $"hiddenRanksSeat{side}Of{t}") {
+      at = -1
+      cursor = (side == 1) ? 34 : 65
+    }
+    table $"hiddenRanksLit{side}Of"[count] as t: Int capacity(100) bounds(1..2) visibility(
+      readersFrom: $"hiddenRanksSeat{side}Of{t}"
+    ) = []
+    // How far the selected piece reaches in each direction (keys 0 to 3, rules.puck's directions), the selection and
+    // the move count it was worked out at, and each marker's square (-1 none).
+    table $"hiddenRanksReach{side}Of"[count] as t capacity(7) visibility(readersFrom: $"hiddenRanksSeat{side}Of{t}") {
+      moving = 0
+      from = -1
+      board = -1
+      for d in range(0, 4) {
+        $"{d}" = 0
+      }
+    }
+    table $"hiddenRanksMarkAt{side}Of"[count] as t capacity(38) visibility(readersFrom: $"hiddenRanksSeat{side}Of{t}") = map(
+      range(0, 38),
+      j => -1
+    )
+  }
+  table hiddenRanksStationRingCodeOf[count] capacity(100) = map(range(0, 100), cell => hiddenRanksStationRings.rest)
+  table hiddenRanksStationInkOf[count] capacity(6) {
+    nearScore = 0
+    farScore = 0
+    nearShuffle = 0
+    nearReady = 0
+    farShuffle = 0
+    farReady = 0
+  }
+  table hiddenRanksStationBodyOf[count] as s capacity(80) {
+    for p in range(0, 80) {
+      $"{stations[s].id}-rank{p}" = p
+    }
+  }
+  holodeckState(
+    bodies: flatMap(stations, station => hiddenRanksStationBodies(station)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: hiddenRanksHoloRows
+  )
+
+  // Each square's number by its key, and the status lines.
+  table hiddenRanksStationSquaresOf[count] capacity(100) = range(0, 100)
+  table hiddenRanksStationSquareNo capacity(100) ruleOwned = range(0, 100)
+  // Each station's markers as a sweep reads them (36 for a selection's reach, nine squares in each of four directions,
+  // the selection itself, and the cursor while the side arranges) and each marker's number by its key.
+  table hiddenRanksStationMarksOf[count] capacity(38) = range(0, 38)
+  table hiddenRanksStationMarkNo capacity(38) ruleOwned = range(0, 38)
+}
+
+// The chair on side `side`'s cursor stepped by `ahead` and `right` in its own frame, over the board and, while `setup`
+// holds, onto the line behind its back row too (100 plus a column). The step grid (contexts/tabletop.puck's) counts
+// eleven rows of ten: the near chair's line is its first row and the board its next ten, the far chair's line its last.
+function hiddenRanksStationStepped(side, cursor, ahead, right, setup) = let stepped = seatStepCellOn(
+  side,
+  (side == 0) ? ((cursor >= 100) ? (cursor - 100) : (cursor + 10)) : cursor,
+  10,
+  11,
+  ahead,
+  right
+) in
+(((side == 0) ? (stepped < 10) : (stepped >= 100)) ? (setup ? ((side == 0) ? (100 + stepped) : stepped) : (cursor %
+  100)) : ((side == 0) ? (stepped - 10) : stepped))
+// The game's station record (../board-station.puck): red from the near chair and blue from the far. Each chair's
+// cursor is private, its seat's own (`hiddenRanksPicked<side>Of`), and a rule reading it reads as that seat
+// (`audience:`), which a rule names once for all its bindings, so the chairs' steps and picks are the game's own, a rule
+// a side, and the layer keeps no chair rows (`private`).
+let hiddenRanksOnStation = {
+  rows: "hiddenRanks"
+  rules: "hidden-ranks"
+  chairs [{ place: "near", seat: 1 }, { place: "far", seat: 2 }]
+  private: true
+}
+// The status line: the arranging, the side to move, or the game's end.
+function hiddenRanksStationCode(m) = (hiddenRanksPhase[m] == 0) ? ((hiddenRanksReady1[m] == 1) ? 1 :
+  ((hiddenRanksReady2[m] == 1) ? 2 : 0)) : ((hiddenRanksPhase[m] == 1) ? (2 + hiddenRanksTurn[m]) : (4 +
+  hiddenRanksWinner[m]))
+// Which button of the line a cursor of 100 plus a column stands on for side `side`: SHUFFLE at the player's left (the
+// near player's high columns, the far player's low), READY at their right.
+function hiddenRanksStationShuffles(side, column) = (side == 1) ? (column >= 5) : (column < 5)
+// The square side `side`'s marker `j` lights at the station under `$member` while it shows `game`, or -1: markers 0 to
+// 35 the selected piece's reach (nine squares a direction, rules.puck's directions), 36 the selection, and 37 the
+// side's cursor while it arranges (on a board square other than its selection).
+function hiddenRanksStationMarkTarget(side, game, j) = (gameStationGame[$member] != game) ? -1 :
+  ((j == 37) ? ((hiddenRanksPhase[$member] == 0 and
+    $"hiddenRanksPicked{side}Of"[$member].cursor < 100 and
+    $"hiddenRanksPicked{side}Of"[$member].cursor != $"hiddenRanksPicked{side}Of"[$member].at) ? $"hiddenRanksPicked{side}Of"[$member].cursor :
+    -1) : (($"hiddenRanksPicked{side}Of"[$member].at < 0) ? -1 : ((j == 36) ? $"hiddenRanksPicked{side}Of"[$member].at :
+    ((((j % 9) + 1) <= ($"hiddenRanksReach{side}Of"[$member][floor(j / 9)] ?? 0)) ? hiddenRanksAt(
+      $"hiddenRanksPicked{side}Of"[$member].at,
+      floor(j / 9),
+      (j % 9) + 1
+    ) : -1))))
+
+// A move through a station's mailbox (rules.puck's door): side `side` moves the piece on `from` to `to`.
+rule template hiddenRanksStationAsk(side, from, to) {
+  hiddenRanksMark[$member] = side
+  hiddenRanksFrom[$member] = from
+  hiddenRanksTo[$member] = to
+  boardDoorSend(game: hiddenRanksNames, t: $member)
+}
+
+// The stations' hidden ranks, one set for every station after `gameStationRules`: the station's table follows what it
+// shows, each side's audience row names its chair's holder and the computer takes the sides whose chairs stand empty;
+// the chairs' presses; the game's own rules (rules.puck) and the computer's; then each side's private markers, the
+// holodeck, which stands each piece on its square, and the glass. A chair's press is taken only while the board door is
+// clear, so no request overwrites one the door has not answered.
+template hiddenRanksStationRules(game, count) {
+  let board = hiddenRanksOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
+  for seat in hiddenRanksStationSeats {
+    // The seat's audience row names the chair's holder only while the station shows hidden ranks, so a player sitting
+    // down to another game is never handed the ranks a game here left behind.
+    rule $"hidden-ranks-station-seat-{seat.side}" {
+      forEach: gameStationOf
+      if gameStationGame[$member] == game {
+        $"hiddenRanksSeat{seat.side}Of"[$member].principal = chairPrincipal(gameStationCells[$member], seat.place.side)
+      }
+      if gameStationGame[$member] != game {
+        $"hiddenRanksSeat{seat.side}Of"[$member].principal = ""
+      }
+    }
+  }
+  boardStationComputers(board: board)
+  boardStationNew(board: board)
+
+  for seat in hiddenRanksStationSeats {
+    let chair = seat.place
+    let side = seat.side
+    let line = (side == 1) ? gameStationNearLine : gameStationFarLine
+
+    // A step moves the chair's cursor a square in its own frame, onto the line behind its back row while it arranges.
+    rule $"hidden-ranks-station-step-{chair.name}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
+      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      local cursor = $"hiddenRanksPicked{side}Of"[$member].cursor
+      when gameStationGame[$member] == game and (ahead or right)
+      mode: Level
+      forEach: gameStationOf
+      $"hiddenRanksPicked{side}Of"[$member].cursor = hiddenRanksStationStepped(
+        chair.side,
+        cursor,
+        ahead,
+        right,
+        hiddenRanksPhase[$member] == 0
+      )
+    }
+
+    // A pick: on a board square or a line button it moves the cursor there, with no pointer on either it picks at the
+    // cursor. While the armies are arranged it works the line's buttons or selects and swaps the side's own pieces; on
+    // the side's turn it selects one of its pieces, or moves the selected one to a square it can reach; once the game
+    // is decided it starts the next.
+    rule $"hidden-ranks-station-pick-{chair.name}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      local pointed = gameStationPointerOf[$member][chair.name]
+      local px = gameStationCellX(pointed)
+      local pz = gameStationCellZ(pointed)
+      local bx = px - hiddenRanksStationX0
+      local bz = pz - hiddenRanksStationZ0
+      local onBoard = (
+        pointed >= 0 and
+        bx >= 0 and
+        bx < 10 * hiddenRanksStationSquare and
+        bz >= 0 and
+        bz < 10 * hiddenRanksStationSquare
+      )
+      local onLine = pointed >= 0 and pz >= line.z0 - 0.02 and pz <= line.z1 + 0.02 and px >= line.x0 and px <= line.x1
+      local lineColumn = minimum(9, maximum(0, toInt((px - hiddenRanksStationX0) / hiddenRanksStationSquare)))
+      local cell = (
+        onBoard ? (10 * toInt(bz / hiddenRanksStationSquare) + toInt(bx / hiddenRanksStationSquare)) :
+        (onLine ? (100 + lineColumn) : $"hiddenRanksPicked{side}Of"[$member].cursor)
+      )
+      local held = (cell < 100) ? ((hiddenRanksBoard[$member][cell] ?? 0) - 1) : -1
+      local own = held >= 0 and hiddenRanksSideOfPiece(held) == side
+      local picked = $"hiddenRanksPicked{side}Of"[$member].at
+      local setup = hiddenRanksPhase[$member] == 0
+      local ready = $"hiddenRanksReady{side}"[$member] == 1
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
+        boardDoorClear(hiddenRanksNames, $member))
+      mode: Edge
+      forEach: gameStationOf
+      $"hiddenRanksPicked{side}Of"[$member].cursor = (
+        (setup or cell < 100) ? cell : $"hiddenRanksPicked{side}Of"[$member].cursor
+      )
+      if hiddenRanksPhase[$member] == 2 {
+        hiddenRanksAsk[$member] += 1
+      }
+      if setup and not ready and cell >= 100 and hiddenRanksStationShuffles(side, cell - 100) {
+        $"hiddenRanksShuffleAsk{side}"[$member] += 1
+        $"hiddenRanksPicked{side}Of"[$member].at = -1
+      }
+      if setup and not ready and cell >= 100 and not hiddenRanksStationShuffles(side, cell - 100) {
+        $"hiddenRanksReady{side}"[$member] = 1
+        $"hiddenRanksPicked{side}Of"[$member].at = -1
+      }
+      if setup and not ready and own and (picked < 0 or picked == cell) {
+        $"hiddenRanksPicked{side}Of"[$member].at = (picked == cell) ? -1 : cell
+      }
+      if setup and not ready and own and picked >= 0 and picked != cell {
+        $"hiddenRanksSwap{side}Of"[$member].a = ((hiddenRanksBoard[$member][picked] ?? 0) - 1) % 40
+        $"hiddenRanksSwap{side}Of"[$member].b = held % 40
+        $"hiddenRanksSwap{side}Of"[$member].ask += 1
+        $"hiddenRanksPicked{side}Of"[$member].at = -1
+      }
+      if hiddenRanksPhase[$member] == 1 and hiddenRanksTurn[$member] == side and own {
+        $"hiddenRanksPicked{side}Of"[$member].at = (picked == cell) ? -1 : cell
+      }
+      if (hiddenRanksPhase[$member] == 1 and
+        hiddenRanksTurn[$member] == side and
+        not own and
+        picked >= 0 and
+        cell < 100 and
+        ($"hiddenRanksLit{side}Of"[$member][cell] ?? 0) == 2) {
+        hiddenRanksStationAsk(side: side, from: picked, to: cell)
+        $"hiddenRanksPicked{side}Of"[$member].at = -1
+      }
+    }
+
+    // Where the chair's cursor stands, shown to everyone once play begins, as a hand over a real board is seen; while the
+    // armies are arranged it stays the seat's own (its marker, below), so the other side cannot follow which pieces it
+    // swaps. The one place the seat's cursor is published.
+    rule $"hidden-ranks-station-show-{chair.name}" {
+      local cursor = $"hiddenRanksPicked{side}Of"[$member].cursor
+      local shown = (gameStationGame[$member] == game and hiddenRanksPhase[$member] != 0 and cursor < 100) ? cursor : -1
+      when hiddenRanksStationCursorOf[$member][chair.name] != shown
+      mode: Level
+      forEach: gameStationOf
+      hiddenRanksStationCursorOf[$member][chair.name] = shown
+    }
+
+    // The cancel button lets a selection go.
+    rule $"hidden-ranks-station-cancel-{chair.name}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      when (gameStationGame[$member] == game and
+        (gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 and
+        $"hiddenRanksPicked{side}Of"[$member].at >= 0)
+      mode: Edge
+      forEach: gameStationOf
+      $"hiddenRanksPicked{side}Of"[$member].at = -1
+    }
+
+    // A selection the board no longer holds as the side's (the piece moved, was taken, the turn passed in play, or the
+    // game was set out again) is let go.
+    rule $"hidden-ranks-station-keep-{chair.name}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      local picked = $"hiddenRanksPicked{side}Of"[$member].at
+      local held = (picked >= 0) ? ((hiddenRanksBoard[$member][picked] ?? 0) - 1) : -1
+      local keeps = (
+        held >= 0 and
+        hiddenRanksSideOfPiece(held) == side and
+        (
+          (hiddenRanksPhase[$member] == 0 and $"hiddenRanksReady{side}"[$member] == 0) or
+            (hiddenRanksPhase[$member] == 1 and hiddenRanksTurn[$member] == side)
+        )
+      )
+      when gameStationGame[$member] == game and picked >= 0 and not keeps
+      mode: Level
+      forEach: gameStationOf
+      $"hiddenRanksPicked{side}Of"[$member].at = -1
+    }
+  }
+
+  hiddenRanksGame(count: count)
+  hiddenRanksComputer()
+
+  // Each side's markers, from what its seat may know: its selected square (1), and in play every square its selected
+  // piece can reach (2), a step for most ranks and a run for a scout, with the strike at the run's end where the rules
+  // allow one. The reach is how far the piece goes in each direction, worked out once when the selection or the board
+  // changes; then one binding a marker (the selection, and each direction's nine squares) moves its marker off the square
+  // it last lit and onto the one it lights now, every removal before any write, so two markers trading squares never
+  // erase each other.
+  for seat in hiddenRanksStationSeats {
+    let side = seat.side
+    rule $"hidden-ranks-station-reach-{side}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      local picked = $"hiddenRanksPicked{side}Of"[$member].at
+      local held = (picked >= 0) ? ((hiddenRanksBoard[$member][picked] ?? 0) - 1) : -1
+      local rank = (
+        (held >= 0 and hiddenRanksSideOfPiece(held) == side) ? ($"hiddenRanksRank{side}Of"[$member][held % 40] ?? 0) : 0
+      )
+      local moves = gameStationGame[$member] == game and hiddenRanksPhase[$member] == 1 and rank >= 1 and rank <= 10
+      local scout = rank == hiddenRanksRanks.scout
+      when (moves or $"hiddenRanksReach{side}Of"[$member].moving == 1) and (moves != (
+            $"hiddenRanksReach{side}Of"[$member].moving == 1
+          ) or
+          $"hiddenRanksReach{side}Of"[$member].from != picked or
+          $"hiddenRanksReach{side}Of"[$member].board != hiddenRanksMoves[$member])
+      mode: Level
+      forEach: gameStationOf
+      $"hiddenRanksReach{side}Of"[$member].moving = moves ? 1 : 0
+      $"hiddenRanksReach{side}Of"[$member].from = picked
+      $"hiddenRanksReach{side}Of"[$member].board = hiddenRanksMoves[$member]
+      for d in range(0, 4) {
+        $"hiddenRanksReach{side}Of"[$member][$"{d}"] = (
+          moves ?
+            (
+              scout ?
+                (
+                  hiddenRanksRun(picked, d) +
+                  (
+                    (
+                      hiddenRanksOptions.farStrikes == 1 and
+                      hiddenRanksFree(side, hiddenRanksAt(picked, d, hiddenRanksRun(picked, d) + 1)) and
+                      hiddenRanksCode(hiddenRanksAt(picked, d, hiddenRanksRun(picked, d) + 1)) != 0
+                    ) ? 1 :
+                    0
+                  )
+                ) :
+              (hiddenRanksFree(side, hiddenRanksAt(picked, d, 1)) ? 1 : 0)
+            ) :
+          0
+        )
+      }
+    }
+    rule $"hidden-ranks-station-unmark-{side}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      local j = hiddenRanksStationMarkNo[$each]
+      local target = hiddenRanksStationMarkTarget(side, game, j)
+      local was = $"hiddenRanksMarkAt{side}Of"[$member][$each]
+      when was >= 0 and was != target
+      mode: Level
+      forEach: hiddenRanksStationMarksOf
+      remove $"hiddenRanksLit{side}Of"[$member][was]
+      $"hiddenRanksMarkAt{side}Of"[$member][$each] = -1
+    }
+    rule $"hidden-ranks-station-mark-{side}" {
+      audience: $"hiddenRanksSeat{side}Of"
+      local j = hiddenRanksStationMarkNo[$each]
+      local target = hiddenRanksStationMarkTarget(side, game, j)
+      when target >= 0 and $"hiddenRanksMarkAt{side}Of"[$member][$each] != target
+      mode: Level
+      forEach: hiddenRanksStationMarksOf
+      $"hiddenRanksLit{side}Of"[$member][target] = (j == 37) ? 3 : ((j == 36) ? 1 : 2)
+      $"hiddenRanksMarkAt{side}Of"[$member][$each] = target
+    }
+  }
+
+  // The holodeck: the station's pool stands while it shows the game, one write; within it each piece stands while it is
+  // on the board, posed on its square whenever that square is not the one it was last posed on in this showing.
+  rule "hidden-ranks-station-shown" {
+    local shown = gameStationGame[$member] == game
+    when hiddenRanksBodyShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown, shownRow: hiddenRanksBodyShown, since: hiddenRanksBodySince)
+  }
+  rule "hidden-ranks-station-holodeck" {
+    local piece = hiddenRanksStationBodyOf[$member][$each]
+    local want = (hiddenRanksCellOf[$member][piece] ?? -1) >= 0
+    when hiddenRanksBodyLive[$each] != want
+    mode: Level
+    forEach: hiddenRanksStationBodyOf
+    holodeckSet(live: want, liveRow: hiddenRanksBodyLive, at: hiddenRanksBodyAt)
+  }
+  rule "hidden-ranks-station-place" {
+    local piece = hiddenRanksStationBodyOf[$member][$each]
+    local cell = hiddenRanksCellOf[$member][piece] ?? -1
+    local posed = holodeckMark($member, cell, hiddenRanksBodySince)
+    when cell >= 0 and hiddenRanksBodyAt[$each] != posed and holodeckStands(
+        $member,
+        hiddenRanksBodyLive,
+        hiddenRanksBodyAt,
+        hiddenRanksBodyShown,
+        hiddenRanksBodySince
+      )
+    mode: Level
+    forEach: hiddenRanksStationBodyOf
+    poseCell(key: `placement:$each`, topology: hiddenRanksBoard[$member], expression: cell, offset: [0, 0.001, 0])
+    hiddenRanksBodyAt[$each] = posed
+  }
+
+  // Each square's ring, written when what it shows changes: a seated chair's cursor (the near chair's first), then the
+  // last move's squares, and otherwise the bare glass.
+  rule "hidden-ranks-station-rings" {
+    local cell = hiddenRanksStationSquareNo[$each]
+    local near = gameStationChairOf[$member].near != 0
+    local far = gameStationChairOf[$member].far != 0
+    local code = (
+      (gameStationGame[$member] != game) ? hiddenRanksStationRings.rest :
+      (
+        (near and hiddenRanksStationCursorOf[$member].near == cell) ? hiddenRanksStationRings.cursor :
+        (
+          (far and hiddenRanksStationCursorOf[$member].far == cell) ? hiddenRanksStationRings.rival :
+          (
+            (hiddenRanksLastFrom[$member] == cell or hiddenRanksLastTo[$member] == cell) ? hiddenRanksStationRings.last :
+            hiddenRanksStationRings.rest
+          )
+        )
+      )
+    )
+    when hiddenRanksStationRingCodeOf[$member][$each] != code
+    mode: Level
+    forEach: hiddenRanksStationSquaresOf
+    hiddenRanksStationRingCodeOf[$member][$each] = code
+  }
+
+  // Each seated place's line: SHUFFLE and READY while its side arranges (lit under its cursor, dimmed once ready), the
+  // score once play begins, and nothing for an empty chair.
+  for seat in hiddenRanksStationSeats {
+    let chair = seat.place
+    let side = seat.side
+    rule $"hidden-ranks-station-line-{chair.name}" {
+      local seated = gameStationGame[$member] == game and gameStationChairOf[$member][chair.name] != 0
+      local setup = hiddenRanksPhase[$member] == 0
+      local ready = $"hiddenRanksReady{side}"[$member] == 1
+      // Which button the seat's cursor stands on is the one thing of its private cursor this line shows everyone: it
+      // tells nothing of the army.
+      local cursor = $"hiddenRanksPicked{side}Of"[$member].cursor
+      local onShuffle = cursor >= 100 and hiddenRanksStationShuffles(side, cursor - 100)
+      local onReady = cursor >= 100 and not hiddenRanksStationShuffles(side, cursor - 100)
+      local score = (seated and not setup) ? hiddenRanksStationInks.rest : hiddenRanksStationInks.off
+      local shuffle = (
+        (seated and setup) ?
+          (ready ? hiddenRanksStationInks.done : (onShuffle ? hiddenRanksStationInks.lit : hiddenRanksStationInks.rest)) :
+        hiddenRanksStationInks.off
+      )
+      local readyInk = (
+        (seated and setup) ?
+          (ready ? hiddenRanksStationInks.done : (onReady ? hiddenRanksStationInks.lit : hiddenRanksStationInks.rest)) :
+        hiddenRanksStationInks.off
+      )
+      when (hiddenRanksStationInkOf[$member][$"{chair.name}Score"] != score or
+        hiddenRanksStationInkOf[$member][$"{chair.name}Shuffle"] != shuffle or
+        hiddenRanksStationInkOf[$member][$"{chair.name}Ready"] != readyInk)
+      mode: Level
+      forEach: gameStationOf
+      hiddenRanksStationInkOf[$member][$"{chair.name}Score"] = score
+      hiddenRanksStationInkOf[$member][$"{chair.name}Shuffle"] = shuffle
+      hiddenRanksStationInkOf[$member][$"{chair.name}Ready"] = readyInk
+    }
+  }
+
+  boardStationStatus(board: board, code: hiddenRanksStationCode)
+}
+
+// The console's commands over every station.
+function hiddenRanksCommands(stations) = [
+  {
+    name: "hidden-ranks.move"
+    help: "Moves a piece in a game station's hidden ranks on its side's turn: the station's number (0 for the world's first station), the side (1 red at the near chair, 2 blue at the far), and the squares from and to (row * 10 + column, row 0 nearest the near chair and column 0 at its right)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set hiddenRanksMark {station} {side}"
+      "world.state.cell.set hiddenRanksFrom {station} {from}"
+      "world.state.cell.set hiddenRanksTo {station} {to}"
+      "world.state.cell.set hiddenRanksRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "hidden-ranks.shuffle"
+    help: "Deals a side's army afresh while the armies are arranged at a game station's hidden ranks: the station's number and the side (1 red, 2 blue)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+    ]
+    lines [
+      "world.state.cell.set hiddenRanksShuffleAsk{side} {station} 1 add"
+    ]
+  }
+  {
+    name: "hidden-ranks.swap"
+    help: "Swaps the ranks of two of a side's pieces while the armies are arranged: the station's number, the side, and the two pieces (0 to 39, piece k standing on the side's k-th home square from its back row)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+      { name: "a", kind: Integer }
+      { name: "b", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set hiddenRanksSwap{side}Of{station} a {a}"
+      "world.state.cell.set hiddenRanksSwap{side}Of{station} b {b}"
+      "world.state.cell.set hiddenRanksSwap{side}Of{station} ask 1 add"
+    ]
+  }
+  {
+    name: "hidden-ranks.ready"
+    help: "Ends a side's arranging at a game station's hidden ranks: the station's number and the side."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["1", "2"] }
+    ]
+    lines [
+      "world.state.cell.set hiddenRanksReady{side} {station} 1"
+    ]
+  }
+  {
+    name: "hidden-ranks.new"
+    help: "Starts a new game of hidden ranks on a game station, both armies dealt afresh to be arranged."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set hiddenRanksAsk {station} 1 add"
+    ]
+  }
+]
+
+// Hidden ranks in a room of stations (../../game-station-set.puck): the pieces' looks and kit, each station's board,
+// pieces, faces and markers, the boards' grids and shared prototypes, each station's game, and the station's rules after
+// the stations'.
+template hiddenRanksStationWorld(stations, row, game, options) {
+  hiddenRanksStationSet()
+  placements {
+    hiddenRanksStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
+  }
+  prototypes {
+    hiddenRanksStationPrototype(station: gameStationTemplate, index: gameStationInstance)
+    hiddenRanksStationPrototypes()
+  }
+  state {
+    hiddenRanksBoards(
+      count: length(stations),
+      cellSize: hiddenRanksStationSquare,
+      origin: [hiddenRanksStationX0, gameStationSurface, hiddenRanksStationZ0]
+    )
+    world {
+      hiddenRanksStationState(stations: stations)
+    }
+  }
+}
+template hiddenRanksStationGamePlay(stations, row, game, options) {
+  hiddenRanksStationRules(game: row, count: length(stations))
+}
+let hiddenRanksStationGame = gameStationGameOf(
+  {
+    id: "hidden-ranks"
+    title: "HIDDEN RANKS"
+    description: "Arrange your army in secret, then march: every rank stays hidden until two pieces meet.\nFind and capture the enemy flag."
+    emblem: "hiddenRanksEmblem"
+    bodies: hiddenRanksStationBodies
+    world: hiddenRanksStationWorld
+    play: hiddenRanksStationGamePlay
+    commands: hiddenRanksCommands
+  }
+)

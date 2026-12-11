@@ -112,11 +112,6 @@ internal static class WorldShapeDetail {
     private static SdfInstancePart Part((Vector3 Low, Vector3 High) box, Vector3 margin, float detail) =>
         new(Detail: detail, High: (box.High + margin), Low: (box.Low - margin), Slot: SdfInstancePart.StaticSlot);
 
-    /// <summary>The finest spacing, in metres, a shape declares: at the closest the chase and studio cameras come, about
-    /// 0.4 m, a cell this size spans a pixel or two, so a finer request buys triangles no view resolves. A feature that
-    /// asks finer (a small rounding, a thin shell) bakes at this spacing.</summary>
-    internal const float FinestDetail = 0.002f;
-
     // How much longer than thick a shape is before the bake contours it at its half thickness (PlateDetail).
     private const float ThinRatio = 8f;
     // A warped field's spacing as a share of its smallest half extent: the warp moves the surface by up to that extent
@@ -128,11 +123,13 @@ internal static class WorldShapeDetail {
     /// cylinder's or cone's, a capsule's, a torus's tube, a strand's, an elliptic or rounded profile's tightest bend), its
     /// rounding's radius, a thin shape's half thickness, a shell's quarter thickness, cellular relief's cell, a sine
     /// relief's or warp's tightest bend (<see cref="ShapeWarpDocument.ReliefRadius"/>) and a warped field's share of its
-    /// extent; no finer than <see cref="FinestDetail"/>.</summary>
+    /// extent; no finer than <paramref name="finest"/>.</summary>
     /// <param name="shape">The shape, in creation units.</param>
     /// <param name="scale">The placement's uniform scale from creation units to world units.</param>
+    /// <param name="finest">The finest spacing the shape's creation bakes at, in world units
+    /// (<see cref="CreationDocument.FinestSpacing"/>): a feature that asks finer bakes at this spacing.</param>
     /// <returns>The spacing, in world units; zero for a shape that declares none.</returns>
-    internal static float Of(ShapeDocument shape, float scale) {
+    internal static float Of(ShapeDocument shape, float scale, float finest) {
         var size = (shape.Scale ?? Vector3.One);
         var detail = float.PositiveInfinity;
 
@@ -187,7 +184,7 @@ internal static class WorldShapeDetail {
             Take(spacing: (HalfExtents(shape: shape, size: size).Smallest / WarpCells));
         }
 
-        return (float.IsFinite(f: detail) ? MathF.Max(x: (detail * scale), y: FinestDetail) : 0f);
+        return (float.IsFinite(f: detail) ? MathF.Max(x: (detail * scale), y: finest) : 0f);
     }
     // A round section's spacing in creation units at `scale` (SdfSampledLattice.RoundCell, in world units).
     private static float RoundCell(float radius, float scale) => (SdfSampledLattice.RoundCell(radius: (radius * scale)) / scale);
@@ -264,7 +261,7 @@ internal static class WorldShapeDetail {
         var (low, high) = BoxOf(document: document, index: index, transform: transform);
         var halo = new Vector3(value: ((document.Shapes![index].SmoothRadius * transform.Scale) + grow));
 
-        return new SdfInstancePart(Detail: Of(scale: transform.Scale, shape: document.Shapes[index]), High: (high + halo), Low: (low - halo), Slot: slot);
+        return new SdfInstancePart(Detail: Of(finest: document.FinestSpacing(), scale: transform.Scale, shape: document.Shapes[index]), High: (high + halo), Low: (low - halo), Slot: slot);
     }
     /// <summary>Returns the parts of a creation emitted as one instance (<see cref="SdfInstanceRange.Parts"/>): each shown
     /// shape's (<see cref="PartOf"/>), and its relief's over the box its composed surface lies in at the relief's own

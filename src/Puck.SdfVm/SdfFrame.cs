@@ -521,8 +521,10 @@ public sealed record SdfFrame(
     }
     /// <summary>Gets the producer's journal of the rigid copies that changed in <see cref="MeshInstances"/> (another copy
     /// at an index, the copy at an index moved to another frame slot, or a copy whose <see cref="SdfMeshInstance.Revision"/>
-    /// moved), or <see langword="null"/> when a consumer must compare the whole list. A frame whose template slots or copy
-    /// count changed owes the whole list. The list and journal are borrowed together until their producer next rewrites
+    /// moved), or <see langword="null"/> when a consumer must compare the whole list. A frame whose template slots changed
+    /// owes the whole list. Its rows are stable across a change of the copy count: a position it does not name holds the
+    /// copy it held, a position the list grows into is named, and a consumer drops the positions past a smaller count by
+    /// extent. The list and journal are borrowed together until their producer next rewrites
     /// them, so a consumer reads them while it dresses the frame (<see cref="SdfMeshDresser.Dress"/>), each through its own
     /// <see cref="GpuRowCursor"/>.</summary>
     public GpuRowChanges? MeshCopyChanges => m_composition.MeshCopyChanges;

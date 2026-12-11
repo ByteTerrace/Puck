@@ -15,7 +15,7 @@ documentId: "chess-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 0)
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["chess", "klondike"]))
 
 
 // The holodeck stands every piece, the pieces settle, and the judge reads the starting position off them.

@@ -1,5 +1,5 @@
 using System.Numerics;
-using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -94,8 +94,10 @@ public sealed partial class SdfMeshIrradiance {
     // with an earlier one. The worker's alone.
     // The device hit cache holds GpuHitCapacity slots: every window cell's owner, plus two fresh slots for each probe a
     // batch places (its first trace and the trial it keeps, PlaceBatch), so it follows the published tier. A placement
-    // round's other trials borrow free slots only until the round lands, and never more than are free.
-    private GpuRangeAllocator m_hitSlots = new(size: 1u, maxRanges: 1);
+    // round's other trials borrow free slots only until the round lands, and never more than are free. A slot is taken
+    // and given back in a few word steps whatever the capacity (SlotAllocator), so an acceptance that adopts a batch's
+    // slots under the gate costs what the batch holds, never what the cache does. Nothing reads which slot a probe gets.
+    private SlotAllocator m_hitSlots = new(size: 1);
     private readonly Dictionary<(int Level, (int X, int Y, int Z) Cell), (uint Slot, ulong Token)> m_hitOwners = [];
     private int m_hitsPublication = -1;
     private ulong m_hitToken;
@@ -112,42 +114,35 @@ public sealed partial class SdfMeshIrradiance {
         m_hitsPublication = publication;
         m_hitOwners.Clear();
         _ = m_hitOwners.EnsureCapacity(capacity: checked((int)capacity));
-        m_hitSlots = new GpuRangeAllocator(size: capacity, maxRanges: (int)capacity);
+        m_hitSlots = new SlotAllocator(size: checked((int)capacity));
     }
 
     // Releases the owners outside the windows once more owners are held than the windows have cells, or whenever
-    // `force`; selection has no use for their hits, and a later visit retraces them.
+    // `force`; selection has no use for their hits, and a later visit retraces them. A dictionary's Remove leaves its
+    // enumeration valid, so an owner goes as it is visited.
     private void TrimGpuHits(Layout layout, (int X, int Y, int Z)[] lows, bool force = false) {
         if (!force && m_hitOwners.Count <= layout.TotalCount) { return; }
-        var dropped = m_droppedHits;
-
-        dropped.Clear();
         foreach (var (key, owner) in m_hitOwners) {
             var (level, cell) = key;
             var low = lows[level]; var dims = layout.DimsOf(level);
-            if (cell.X < low.X || cell.Y < low.Y || cell.Z < low.Z || cell.X >= low.X + dims.X || cell.Y >= low.Y + dims.Y || cell.Z >= low.Z + dims.Z) { dropped.Add((owner.Slot, key)); }
+            if (cell.X < low.X || cell.Y < low.Y || cell.Z < low.Z || cell.X >= low.X + dims.X || cell.Y >= low.Y + dims.Y || cell.Z >= low.Z + dims.Z) {
+                m_hitSlots.Free(slot: (int)owner.Slot);
+                _ = m_hitOwners.Remove(key: key);
+            }
         }
-        // Freed from the highest slot down, as the range allocator merges them.
-        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dropped).Sort(comparer: default(SlotsDescending));
-        foreach (var (slot, key) in dropped) { m_hitSlots.Free(slot); m_hitOwners.Remove(key); }
-        dropped.Clear();
-    }
-    private readonly List<(uint Slot, (int Level, (int X, int Y, int Z) Cell) Key)> m_droppedHits = [];
-    private readonly struct SlotsDescending : IComparer<(uint Slot, (int Level, (int X, int Y, int Z) Cell) Key)> {
-        public int Compare((uint Slot, (int Level, (int X, int Y, int Z) Cell) Key) x, (uint Slot, (int Level, (int X, int Y, int Z) Cell) Key) y) => y.Slot.CompareTo(x.Slot);
     }
 
     // A fresh slot the trace writes a placed probe's hits into; the probe's acceptance adopts it (AdoptGpuHits).
     private uint AllocateGpuHits(Layout layout, (int X, int Y, int Z)[] lows) {
         if (m_hitSlots.FreeCount == 0) { TrimGpuHits(layout: layout, lows: lows, force: true); }
-        return ((uint)m_hitSlots.Allocate(count: 1));
+        return ((uint)m_hitSlots.Allocate());
     }
 
     // Makes an accepted trace's fresh slot its cell's owner under the token its relight stamped into the slot, freeing the
     // slot the cell owned before. Only Accept calls it, under the gate.
     private void AdoptGpuHits(Candidate candidate, uint slot, ulong token) {
         var key = (candidate.Level, candidate.Cell);
-        if (m_hitOwners.TryGetValue(key, out var previous) && previous.Slot != slot) { m_hitSlots.Free(start: previous.Slot); }
+        if (m_hitOwners.TryGetValue(key, out var previous) && previous.Slot != slot) { m_hitSlots.Free(slot: (int)previous.Slot); }
         m_hitOwners[key] = (slot, token);
     }
 
@@ -157,7 +152,7 @@ public sealed partial class SdfMeshIrradiance {
             if (fresh[i] == NoGpuHits) { continue; }
             var candidate = candidates[first + i];
             if (m_hitOwners.TryGetValue((candidate.Level, candidate.Cell), out var owner) && owner.Slot == fresh[i]) { continue; }
-            m_hitSlots.Free(start: fresh[i]);
+            m_hitSlots.Free(slot: (int)fresh[i]);
         }
     }
     private const uint NoGpuHits = uint.MaxValue;

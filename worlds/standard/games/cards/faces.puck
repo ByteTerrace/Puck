@@ -23,6 +23,10 @@ import "../../mirror"
 let cardFaceSuits = ["s", "h", "c", "d"]
 let cardFaceRanks = ["a", "2", "3", "4", "5", "6", "7", "8", "9", "10", "j", "q", "k"]
 let cardFaces = map(range(0, 52), k => $"card-{cardFaceSuits[(k - k % 13) / 13]}-{cardFaceRanks[k % 13]}")
+// Each card's spoken name in the same order ("queen of clubs"), what a screen reader reads for it.
+let cardFaceSuitNames = ["spades", "hearts", "clubs", "diamonds"]
+let cardFaceRankNames = ["ace", "2", "3", "4", "5", "6", "7", "8", "9", "10", "jack", "queen", "king"]
+let cardNames = map(range(0, 52), k => $"{cardFaceRankNames[k % 13]} of {cardFaceSuitNames[(k - k % 13) / 13]}")
 
 // The faces a deal of the deck's cards shows, expanded inside a placement's `deal` block: each dealt card is shown as
 // the face its value in `row` names, `row` holding each card's value under its key as a deck does (`cardDeck`, or a

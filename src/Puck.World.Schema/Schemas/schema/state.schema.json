@@ -38,7 +38,7 @@
             }
           },
           "value": {
-            "$ref": "./common.schema.json#/$defs/ShapeNonNullable54"
+            "$ref": "./common.schema.json#/$defs/ShapeNonNullable55"
           },
           "cells": {
             "description": "The row\u0027s current cells (default empty). Refused past its effective capacity, and on a duplicate key, by name \u2014 unless Evicts is set, in which case a write that would grow past capacity evicts the oldest cell instead of refusing (see Evicts). A slot-shaped row (see IsSlot) holds exactly one cell keyed SlotKey; a keyed row may hold any author-chosen keys except SlotKey itself, which is reserved for the value sugar and refused as an authored cell key.",
@@ -50,7 +50,7 @@
                   "type": "string"
                 },
                 "value": {
-                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable54"
+                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable55"
                 },
                 "advance": {
                   "$ref": "./common.schema.json#/$defs/StateAdvance"
@@ -73,7 +73,7 @@
                   }
                 },
                 "clock": {
-                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable55"
+                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable56"
                 },
                 "visibility": {
                   "$ref": "./common.schema.json#/$defs/StateVisibility"
@@ -192,6 +192,10 @@
           },
           "evicts": {
             "description": "Whether growth at capacity evicts the oldest member.",
+            "type": "boolean"
+          },
+          "paced": {
+            "description": "Gets a value indicating whether the row holds paced answers: each of its cells is where a paced arg fold (argmax(row, x -\u003E score, perTick: n)) lands, and the catalog generates the walk\u0027s state beside it (StatePace), one generated row a field keyed as this row is, so the walk rewinds, hashes and checkpoints as the cells do. Only a numeric keyed row with no value-over-time trait is paced.",
             "type": "boolean"
           },
           "advance": {
@@ -500,7 +504,7 @@
             "$ref": "./common.schema.json#/$defs/StateCycle"
           },
           "clock": {
-            "$ref": "./common.schema.json#/$defs/ShapeNonNullable55"
+            "$ref": "./common.schema.json#/$defs/ShapeNonNullable56"
           },
           "space": {
             "description": "The vector space name.",
@@ -1038,6 +1042,17 @@
                             "number",
                             "null"
                           ],
+                          "default": null
+                        },
+                        "inks": {
+                          "description": "Gets the inks the paint\u0027s colour chooses from, or null. The list is owned.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          },
                           "default": null
                         }
                       },

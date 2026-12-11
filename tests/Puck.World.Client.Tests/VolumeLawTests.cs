@@ -164,7 +164,7 @@ public sealed class VolumeLawTests {
             creation: creation,
             scale: 2f
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         CreationDomainParentLawTests.Advance(
             client: client,
@@ -351,7 +351,7 @@ public sealed class VolumeLawTests {
             creation: creation,
             scale: 1f
         );
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         CreationDomainParentLawTests.Advance(
             client: client,

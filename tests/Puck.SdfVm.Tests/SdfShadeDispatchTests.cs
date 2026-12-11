@@ -4,6 +4,7 @@ using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
+using Puck.Maths;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -27,7 +28,7 @@ public sealed class SdfShadeDispatchTests {
             Assert.InRange(job.Groups, 1u, 65535u);
             // Glass prices every interface of the pixel's layer list (SdfWorldPackage.GlassLayers, the same number).
             Assert.Equal(job.Groups * 64UL * shade.PixelWork(SdfShadeProgram.MaxLightWalk) * (glass ? SdfShadeProgram.GlassInterfaces : 1UL), job.Work);
-            Assert.InRange(job.Work, 1UL, SdfShadeProgram.MaxWork);
+            Assert.InRange(job.Work, 1UL, SdfShadeDispatch.MaxJobWork);
             end += job.Groups;
         }
         Assert.Equal(((8193u + 7) / 8) * ((4321u + 7) / 8), end);
@@ -49,7 +50,7 @@ public sealed class SdfShadeDispatchTests {
         Assert.Equal(1u, plan.Bins[0].Jobs);
         Assert.Equal(65535u, plan.Bins[0].Width);
         Assert.Equal(64UL * shade.PixelWork(SdfShadeProgram.MaxLightWalk), plan.Bins[1].TileWork);
-        Assert.InRange(plan.Bins[1].Width * plan.Bins[1].TileWork, 1UL, SdfShadeProgram.MaxWork);
+        Assert.InRange(plan.Bins[1].Width * plan.Bins[1].TileWork, 1UL, SdfShadeDispatch.MaxJobWork);
         foreach (var bin in plan.Bins) {
             Assert.InRange(bin.Jobs, 1u, tiles);
             Assert.True((ulong)bin.Jobs * bin.Width >= tiles);
@@ -264,6 +265,8 @@ public sealed class SdfShadeDispatchTests {
         tables.Pack(frame: frame);
         var block = new byte[SdfFrameBlock.SizeBytes];
         var occluderOffset = checked((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.OccluderMask));
+        var directionalOffset = checked((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.DirectionalLightMask));
+        var rangedOffset = checked((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.RangedLightMask));
         var before = SdfCadenceWork.ProcessWork.Read(kind: SdfCadenceWork.LightSelections);
 
         var selectedScratch = new int[lights.Count];
@@ -272,6 +275,8 @@ public sealed class SdfShadeDispatchTests {
             var camera = views[view].Camera;
             var expectedCount = SdfLightSelection.Select(camera: in camera, destination: selectedScratch, exposure: 1f, far: frame.FarDistance, lights: lights);
             var expectedOccluders = SdfLightSelection.SelectOccluders(camera: in camera, exposure: 1f, far: frame.FarDistance, selectedLights: selectedScratch.AsSpan(start: 0, length: expectedCount), lights: lights, occluders: occluders);
+            var expectedLights = SdfViewLights.Of(lights: lights, occluders: expectedOccluders, selected: selectedScratch.AsSpan(start: 0, length: expectedCount));
+            var expectedMasked = selectedScratch.AsSpan(start: 0, length: expectedCount).ToArray().Count(predicate: index => (index < BitWords.MaskBits));
 
             for (var pass = 0; (pass < PassesPerView); pass++) {
                 Assert.Equal(expected: expectedCount, actual: tables.SelectedLightCountOf(frame: frame, view: view, glass: false));
@@ -279,18 +284,17 @@ public sealed class SdfShadeDispatchTests {
                     block: block,
                     frame: frame,
                     height: 540u,
-                    occluderMask: tables.OccluderMaskOf(frame: frame, view: view),
+                    selection: tables.ViewLightsOf(frame: frame, view: view),
                     tables: tables.PassValues,
                     view: view,
                     width: 960u
                 );
 
-                var written = UInt128.Zero;
-
-                for (var word = 0; (word < 4); word++) {
-                    written |= (((UInt128)BinaryPrimitives.ReadUInt32LittleEndian(source: block.AsSpan(start: (occluderOffset + (word * sizeof(uint)))))) << (32 * word));
-                }
-                Assert.Equal(expected: expectedOccluders, actual: written);
+                Assert.Equal(expected: expectedOccluders, actual: MaskAt(block: block, offset: occluderOffset));
+                Assert.Equal(expected: expectedLights.Directional, actual: MaskAt(block: block, offset: directionalOffset));
+                Assert.Equal(expected: expectedLights.Ranged, actual: MaskAt(block: block, offset: rangedOffset));
+                Assert.Equal(expected: expectedMasked, actual: BitWords.Count(mask: (expectedLights.Directional | expectedLights.Ranged)));
+                Assert.Equal(expected: UInt128.Zero, actual: (expectedLights.Directional & expectedLights.Ranged));
             }
         }
 
@@ -305,5 +309,15 @@ public sealed class SdfShadeDispatchTests {
             _ = tables.SelectedLightCountOf(frame: frame, view: 0, glass: false);
         }
         Assert.Equal(expected: 1L, actual: (SdfCadenceWork.ProcessWork.Read(kind: SdfCadenceWork.LightSelections) - afterReset));
+
+        static UInt128 MaskAt(byte[] block, int offset) {
+            var mask = UInt128.Zero;
+
+            for (var word = 0; (word < 4); word++) {
+                mask |= (((UInt128)BinaryPrimitives.ReadUInt32LittleEndian(source: block.AsSpan(start: (offset + (word * sizeof(uint)))))) << (32 * word));
+            }
+
+            return mask;
+        }
     }
 }

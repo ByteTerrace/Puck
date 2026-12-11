@@ -104,7 +104,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public ISdfPickMap? PickMap => m_picks.Snapshot(pool: m_pool.PickMeshTargets);
 
     private readonly WorldCreationInstances m_pool;
-    private readonly WorldScreenSlots m_screenSlots = new();
+    private readonly WorldScreenSlots m_screenSlots;
     private IReadOnlyList<WorldScreen> m_faces = [];
 
     /// <summary>The scene's body presentation registrations, shared by routed rig reads and animation reseeding.</summary>
@@ -165,6 +165,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// the calling thread.</param>
     public WorldSessionSceneEmitter(WorldSessionMirror mirror, string? effectiveCameraName, WorldValueDomainGuard domains, float fieldOfViewRadians = (MathF.PI / 3f), Func<WorldShadowSettings>? shadowSettings = null, IReadOnlySet<string>? onlyPrototypes = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_pool = new WorldCreationInstances(jobs: jobs);
+        m_screenSlots = new WorldScreenSlots(seats: m_pool.Seats);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: domains);
 
@@ -559,13 +560,11 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             builder: builder,
             derivedFaces: m_faces,
             slots: m_screenSlots,
-            slotBase: context.SlotBase + m_pool.DynamicSlotCount,
             screens: definition.ScreenFrames
         );
         m_pool.Emit(
             builder: builder,
             colors: colors,
-            slotBase: context.SlotBase,
             picks: m_picks
         );
 
@@ -593,13 +592,12 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <inheritdoc/>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
 
-        if (m_preparedFrames is { } frames) { m_screenSlots.Pack(frames, slots, moved, context.SlotBase + m_pool.DynamicSlotCount); }
+        if (m_preparedFrames is { } frames) { m_screenSlots.Pack(frames, slots, moved); }
         if (m_onlyPrototypes is null) { m_pool.PresentCues(m_mirror.CueFrames, m_source); }
         m_pool.PackTransforms(
             client: m_source,
             moved: moved,
             parkPosition: context.ParkPosition,
-            slotBase: context.SlotBase,
             transforms: slots
         );
     }
@@ -762,6 +760,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         if (standing && m_pool.Rigid.TryPresentHoldingsAlone(definition: definition)) { return; }
 
         m_census.Refresh(m_source);
+        m_pool.CountReconcile(amount: m_census.BodiesRead, kind: WorldCreationWork.ReconciledBodies);
         var stamps = (m_onlyPrototypes is null) ? m_census.Stamps : [];
         m_pool.Rigid.ReconcileStatic(definition, definition.Placements, riding: true);
         m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks, definition.LookAssignment);
@@ -796,6 +795,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         destination[3] = m_pool.Rigid.HoldingComposeRevision;
         destination[4] = m_pool.Rigid.StaticTemplateRevision;
         destination[5] = m_formsRevision;
+        // The rows the screens ride, which the slabs the program holds address.
+        destination[6] = m_screenSlots.Revision;
     }
     // One more each time the stamp pool asked for its bodies' forms to be reconciled (WorldCreationInstances.TryTakeFormsMove).
     private int m_formsRevision;
@@ -820,10 +821,11 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         return m_bakedColors;
     }
 
-    /// <summary>Gets the articulation and local-template transform count.</summary>
-    public int DynamicSlotCount => m_pool.DynamicSlotCount + m_screenSlots.Count;
     /// <inheritdoc/>
-    public int RevisionComponentCount => 6;
+    /// <remarks>The scene's stamp pool's, which its screens take their rows from too.</remarks>
+    public SdfSlotSeats Seats => m_pool.Seats;
+    /// <inheritdoc/>
+    public int RevisionComponentCount => 7;
     /// <inheritdoc/>
     /// <remarks>The mirrored world's static placements' meshes, fixed by each live <see cref="Emit"/>, then its stamp
     /// pool's (<see cref="WorldCreationInstances.MeshDraws"/>).</remarks>

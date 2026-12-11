@@ -350,9 +350,10 @@ public record struct SdfSkyPanorama : ISdfSkyKind {
     public static string Name => "panorama";
 }
 /// <summary>The <see cref="SdfSkyLayerKind.Disc"/> kind's parameters: a disc about a light's world direction, either a
-/// <c>pow()</c> glow whose edge, at the authored angular radius, is half bright, or, with a <see cref="Screen"/>, the
-/// image that screen shows drawn across the disc (the <c>texture</c> body shape). The disc ignores the sky frame and its
-/// layer's rotation: it sits where its light shines from.</summary>
+/// <c>pow()</c> glow whose edge, at the authored angular radius, is half bright, a flat disc with a rim of the authored
+/// <see cref="Edge"/>, or, with a <see cref="Screen"/>, the image that screen shows drawn across the disc (the
+/// <c>texture</c> body shape). The disc ignores the sky frame and its layer's rotation: it sits where its light shines
+/// from.</summary>
 [StructLayout(LayoutKind.Explicit, Size = 48)]
 public record struct SdfSkyDisc : ISdfSkyKind {
     /// <summary>The default angular radius, in radians.</summary>
@@ -372,6 +373,10 @@ public record struct SdfSkyDisc : ISdfSkyKind {
     [FieldOffset(36)] public int Light;
     /// <summary>The program-declared screen surface whose image the disc shows, or −1 for the glow.</summary>
     [FieldOffset(40)] public int Screen;
+    /// <summary>The share of the radius the rim fades over, in <c>(0, 1]</c>, or zero for the glow (and, with a
+    /// <see cref="Screen"/>, the image's rim of a fiftieth of the radius). A positive edge draws a flat disc of
+    /// <see cref="Color"/> times <see cref="Intensity"/> whose alpha is its coverage.</summary>
+    [FieldOffset(44)] public float Edge;
 
     /// <summary>Initializes a new instance of the <see cref="SdfSkyDisc"/> struct about no light.</summary>
     public SdfSkyDisc() {

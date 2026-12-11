@@ -23,10 +23,10 @@ public sealed class KitInputBarrierLawTests {
             },
             KitRowsRaw = basis.Kits.Select(selector: kit => kit with {
                 ActionsRaw = new Dictionary<string, ActionSpec> {
-                    ["transition"] = new(OnPress: new(Effects: [
+                    ["transition"] = new(OnPress: [new(Effects: [
                         new ActionEffect.SetState("firstMode", Value: 1, Target: ActionTarget.AffectingSubject),
                         new ActionEffect.SetState("secondMode", Value: 1, Target: ActionTarget.AffectingSubject),
-                    ])),
+                    ])]),
                 },
             }).ToArray(),
             InputModes = new([.. basis.Channels.Select(selector: row => row.Name), "transition", "targetHold"], [
@@ -94,8 +94,8 @@ public sealed class KitInputBarrierLawTests {
             },
             KitRowsRaw = basis.Kits.Select(selector: kit => kit with {
                 ActionsRaw = new Dictionary<string, ActionSpec> {
-                    ["aTransition"] = new(OnPress: new(Effects: [new ActionEffect.SetState("inputMode", Value: 1)])),
-                    ["bOldAction"] = new(OnPress: new(Effects: [new ActionEffect.SetState("oldActionFired", Value: 1)])),
+                    ["aTransition"] = new(OnPress: [new(Effects: [new ActionEffect.SetState("inputMode", Value: 1)])]),
+                    ["bOldAction"] = new(OnPress: [new(Effects: [new ActionEffect.SetState("oldActionFired", Value: 1)])]),
                 },
             }).ToArray(),
             InputModes = new([.. basis.Channels.Select(selector: row => row.Name), "aTransition", "bOldAction"], [

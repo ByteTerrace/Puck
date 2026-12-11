@@ -17,6 +17,7 @@ description: "Maps Puck state and rule execution: arenas, journal scopes, row ve
 ## Contracts that bite
 
 - Declare computed read addresses in `IRuleOperand.Addresses`. The evaluator resolves keys before the read. Preserve the distinction between a fault, a closed gate, and an ordinary absent value. Effects commit through `RuleEvaluator.Commit`.
+- A paced arg fold (`argmax(row, x -> score, perTick: n)`, the source of a write into a `paced` table) keeps its walk in rows the catalog generates beside the table (`StatePace`), and `PacedFoldEffect`'s one door (`RuleEvaluator.FirePaced`) alone reads and writes them, restarting a walk whose inputs' stamp moved. [Weigh an arg fold over ticks](../../../docs/reference/state/expressions.md#weigh-an-arg-fold-over-ticks).
 - Side state that survives between firings must rewind with the arena. Implement `IJournalParticipant` and call `ArenaJournal.RecordParticipant` before writing, inside the firing scope.
 - Choose the row version that matches the dependency. `RowGeneration` tracks writes, `RowStructureVersion` tracks cell membership and order, and row-content tracking supports value-dependent reuse. An aggregate over an ordered walk needs the same order after a rebuild.
 - Computed integer counts belong in a tally. Arbitrary keyed strings are interned. Use a window for a rolling aggregate and observe its time-dependent invalidation.

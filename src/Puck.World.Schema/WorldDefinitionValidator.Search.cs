@@ -8,11 +8,6 @@ public static partial class WorldDefinitionValidator {
         if (rows.Count == 0) {
             return;
         }
-        if (rows.Count > SearchCapacity.MaxJobs) {
-            errors.Add(item: $"search declares {rows.Count} jobs; the maximum is {SearchCapacity.MaxJobs}.");
-
-            return;
-        }
 
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 

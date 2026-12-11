@@ -1,0 +1,545 @@
+// Tangerine: a palm-sized orange enamel diving bell with one brass-rimmed eye, a crown, two ear covers, a charcoal
+// skirt with a keel lamp and two spoon flippers (docs/game/art/companion-concept-pack/build-spec.md, "Tangerine"). A
+// library: it hands its importers the creation and emits no document.
+//
+// The creation's frame is the engine's (+Y up, -Z its front, +X its right). Every point is written in the build
+// specification's centimetres from the body's rig pivot and placed by `companionPoint` (parts.puck).
+import "../rig"
+import "../companion-expression"
+import "parts"
+
+// ---- Palette slots ----
+let tangEnamel = 0 // the dome's burnt orange enamel, with its seams and chips
+let tangSeat = 1 // the eye seat's dark inside and the lens seat
+let tangSkirt = 2 // the charcoal skirt, with the keel lamp
+let tangBrassDark = 3 // the crown's base and the hinge pins
+let tangBrass = 4 // the crown's cap and the flipper sleeves
+let tangBrassBright = 5 // crown studs and bezel rivets
+let tangBezel = 6
+let tangEar = 7
+let tangEarInset = 8
+let tangCream = 9 // the flippers, orange at their tips
+let tangEye = 10 // the globe, with its ocular paints
+let tangLid = 11
+
+// ---- Bake groups ----
+let tangGroupBody = 1
+let tangGroupDome = 2
+let tangGroupEye = 5
+let tangGroupLid = 6
+function tangGroupFlipper(side) = (side > 0) ? 8 : 7
+
+// The eye: the globe's centre and radius, and the lid's outer radius, in centimetres.
+let tangEyeAt = [0, 0.85, -2.04]
+let tangEyeRadius = 2.52
+let tangLidRadius = 2.61
+
+// The dome's centre and half-extents, the skirt's centre, and a flipper's hinge pin and bowl on the creation's right.
+let tangDomeAt = [0, 0.5, 0.55]
+let tangDomeHalf = [4.76, 5.95, 4.04]
+let tangSkirtAt = [0, -4.55, 0.6]
+let tangHinge = [3.91, -3.85, 0.08]
+let tangBowlAt = [5.91, -5.22, 0.1]
+let tangBowlCant = -37
+
+// ---- How each mood poses it, a number a mood in the standard's order (companion-expression.puck's `companionMoods`:
+// content, happy, delighted, curious, thinking, worried, scared, angry, sad, tired, sleepy, proud, sheepish, determined,
+// focused). Angles in degrees; the lid as the share of its travel it closes; the hover in centimetres. ----
+let tangLidTravel = (169 * pi) / 180
+let tangMoodLid = [0.3, 0.12, 0, 0.1, 0.4, 0.25, 0, 0.42, 0.48, 0.56, 0.96, 0.32, 0.49, 0.33, 0.43]
+let tangMoodElevation = [-2, 5, 12, 8, 12, 3, 10, -3, -14, -10, -10, 13, -8, 0, 0]
+// The eye's turn toward the side it attends to, and the body's bank toward it.
+let tangMoodYaw = [0, 0, 0, 18, -16, -6, 0, -8, -5, 0, 0, 0, -18, 4, 0]
+let tangMoodBank = [0, 3, 0, 14, -7, -9, 5, -13, -11, 8, -2, 0, -15, 4, 0]
+// Nose-down pitch.
+let tangMoodPitch = [0, -3, -8, 4, 2, -4, -11, 17, 11, 13, 3, -10, 9, 16, 1]
+// The flippers' lift at their pins; the spoon on the near side and on the far side lift that much further.
+let tangMoodFlipper = [-5, 12, 22, 2, -8, 5, 22, -16, -13, -17, -10, 15, -12, -15, -6]
+let tangMoodNear = [0, 0, 0, 11, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+let tangMoodFar = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0]
+// The flippers' kick as a mood arrives.
+let tangAccentFlipper = [0, 4, 9, 3, 0, 2, 9, -5, 0, 0, 0, 5, 0, -4, 0]
+let tangMoodHover = [0, 0.8, 1.8, 1, 0.2, 0.3, 2.2, 1.2, -1.8, -2.4, -2, 1.2, -0.6, 0.5, 0]
+
+let tangCurves = [
+  companionMoodCurve("tang-lid", map(tangMoodLid, share => share * tangLidTravel))
+  companionMoodCurve("tang-elevation", companionRadians(tangMoodElevation))
+  companionMoodCurve("tang-yaw", companionRadians(tangMoodYaw))
+  companionMoodCurve("tang-bank", companionRadians(tangMoodBank))
+  companionMoodCurve("tang-pitch", companionRadians(tangMoodPitch))
+  companionMoodCurve("tang-flipper", companionRadians(tangMoodFlipper))
+  companionMoodCurve("tang-near", companionRadians(tangMoodNear))
+  companionMoodCurve("tang-far", companionRadians(tangMoodFar))
+  companionMoodCurve("tang-hover", map(tangMoodHover, lift => lift * companionCm))
+  companionMoodCurve("tang-accent-flipper", companionRadians(tangAccentFlipper))
+]
+
+// Its flight: the flippers scull a little under twice a second as it hovers; it tips nose-down and tucks them as it
+// accelerates, banks into a turn, holds them raised in a glide, and throws them up and kicks back when startled.
+let tangDrivers = concat(
+  companionExpressionDrivers,
+  [
+    { name: "glide", signal: "speed", cadence: 1, dynamics: "companion-pace", limit: 4, when ["always"] }
+    companionFlapDriver(0.54, "glide")
+    { name: "surge", signal: "forwardAcceleration", cadence: 1, dynamics: "companion-lean", limit: 10, when ["always"] }
+    { name: "sway", signal: "lateralAcceleration", cadence: 1, dynamics: "companion-lean", limit: 10, when ["always"] }
+  ]
+)
+
+// The share of the eye's adaptation its light follows, so a mood reads by day and glows by night.
+let tangLightAdaptation = 0.6
+
+// ---- Its light (../companion-expression.puck, "The light's side"): each region's `[span, floor, peak]`
+// a mood ----
+// The dome, from the skirt up to the crown.
+let tangDomeLight = [
+  [0.42, 55, 118], [0.66, 46, 128], [1, 130, 420], [0.62, 65, 240], [0.35, 25, 90], [0.54, 55, 190], [0.67, 105, 440]
+  [0.74, 150, 410], [0.62, 60, 170], [0, 0, 0], [0.27, 30, 77], [0.76, 110, 335], [0.43, 50, 156], [0.65, 75, 235]
+  [0, 0, 0]
+]
+// The channel round the eye, inside the bezel.
+let tangBezelLight = [
+  [0, 0, 0], [0.58, 58, 160], [1, 118, 340], [0.28, 76, 320], [0.24, 70, 220], [0.38, 50, 175], [0.6, 100, 420]
+  [0.59, 100, 280], [0.34, 30, 98], [0, 0, 0], [0, 0, 0], [0.7, 85, 240], [0.29, 60, 177], [0.56, 60, 158]
+  [0.51, 285, 285]
+]
+// The keel lamp, from its left end to its right.
+let tangKeelLight = [
+  [0.85, 54, 105], [1, 70, 195], [1, 125, 275], [0.46, 60, 180], [0, 0, 0], [0.48, 32, 98], [0.54, 66, 230]
+  [1, 100, 295], [0.36, 24, 63], [0.31, 35, 125], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0.83, 88, 209], [0.31, 113, 113]
+]
+// The lip of each spoon, round its tip.
+let tangFlipperLight = [
+  [0, 0, 0], [0.65, 42, 120], [1, 100, 280], [0.49, 40, 121], [0, 0, 0], [0.27, 28, 82], [0.35, 40, 96]
+  [1, 90, 235], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0.68, 54, 134], [0.39, 46, 115], [0.68, 54, 150], [0, 0, 0]
+]
+// Where up the dome each mood's span is anchored, 0 at the skirt and 1 at the crown, and how bright each cheek shows
+// the mood beside the brighter, `[near, far]`, near the side the companion attends to.
+let tangDomeAnchors = [0, 0.5, 0, 0.5, 0.5, 1, 1, 0.5, 0, 0, 0, 1, 0.2, 0.5, 0]
+let tangDomeShown = [
+  [1, 1], [1, 1], [1, 1], [1, 0.15], [0.2, 1], [1, 0.5], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [0.3, 1]
+  [1, 1], [1, 1]
+]
+let tangDomeShares = companionEmittedShares(tangDomeShown, tangLightAdaptation)
+// How far round the bezel's channel each mood's span sits from the bottom, in turns.
+let tangBezelTurns = [0, 0, 0, 0.25, 0, 0.5, 0.5, 0, 0, 0, 0, 0.5, 0.15, 0, 0.25]
+
+// The nits one mood lights the dome's point to, `up` from the skirt to the crown, by the share its cheek takes of the
+// mood (`side` is 1 on the near cheek and 0 on the far).
+function tangDomeNits(mood, age, up, side) = let shares = companionShadePick(mood, tangDomeShares) in
+mix(shares.y, shares.x, side) *
+  companionShadeRegion(mood, age, up, tangDomeLight, companionShadePick(mood, tangDomeAnchors), 0.16)
+
+// The dome's enamel, lit from inside by the mood: up it from the skirt to the crown, a one-sided mood on one cheek,
+// and a syllable through its lower middle.
+shade template tangDomeShade() {
+  surface {
+    let p = (surface.layerPosition - companionPivot) * 100
+    let up = saturate((p.y + 5.15) / 11.6)
+    let side = smoothstep(-1.5, 1.5, p.x * (1.5 - companionShadeNear()) * 2)
+    let glow = companionShadeGlow(
+      tangDomeNits(companionShadeMoodFrom(), companionShadeAged, up, side),
+      tangDomeNits(companionShadeMood(), companionShadeAge(), up, side),
+      companionShadeSpeech() * 100 * shadeRange(up, 0.12, 0.6, 0.12) * (1 - smoothstep(-1, 1.5, p.z))
+    )
+    albedo: companionShadeLit(material.albedo, glow, 140, 0.7)
+    emissive: glow.w
+  }
+}
+// The skirt, with the keel lamp set flush in its front: a dark gasket about a milk-blue diffuser, which the mood
+// lights from its middle outward and a syllable lights along its length, a little of the lamp's own cyan in every
+// mood's tint.
+shade template tangKeelShade() {
+  surface {
+    let p = (surface.layerPosition - companionPivot) * 100
+    let pixel = surface.footprint * 100
+    let away = length([max(abs(p.x) - 1.89, 0), p.y + 4.75])
+    let front = (p.z < -1.5) ? 1 : 0
+    let gasket = front * companionShadeLine(away, 0.27, pixel)
+    let lamp = front * companionShadeLine(away, 0.17, pixel)
+    let along = saturate((p.x + 2.16) / 4.32)
+    let glow = companionShadeGlow(
+      lamp * companionShadeRegion(companionShadeMoodFrom(), companionShadeAged, along, tangKeelLight, 0.5, 0.08),
+      lamp * companionShadeRegion(companionShadeMood(), companionShadeAge(), along, tangKeelLight, 0.5, 0.08),
+      lamp * companionShadeSpeech() * 164 * shadeRange(along, 0.06, 0.94, 0.08)
+    )
+    albedo: mix(
+      mix(mix(material.albedo, [0.0116, 0.016, 0.0222], gasket), [0.0331, 0.1946, 0.2122], lamp),
+      mix([glow.x, glow.y, glow.z] / max(glow.w, 0.0001), [0.1812, 0.9047, 0.9131], 0.15),
+      saturate(glow.w / 40)
+    )
+    roughness: mix(material.roughness, 0.39, gasket)
+    emissive: glow.w
+  }
+}
+// A flipper: cream enamel, burnt orange past the tip of its bowl, and the mood's light in a channel round the bowl's
+// outer lip, from its leading edge round the tip to its trailing edge.
+shade template tangFlipperShade() {
+  surface {
+    let p = (surface.layerPosition - companionPivot) * 100
+    let q = [abs(p.x) - 5.91, p.y + 5.22]
+    let x = q.x * 0.798636 - q.y * 0.601815
+    let y = q.x * 0.601815 + q.y * 0.798636
+    let pixel = surface.footprint * 100
+    let lip = companionShadeLine(abs(length([x / 2.22, y]) - 0.84) * 1.4, 0.065, pixel) *
+      ((p.z < 0.1) ? 1 : 0) *
+      smoothstep(-0.2, 0.3, x)
+    let around = saturate(atan2(y, x) / pi + 0.5)
+    let glow = companionShadeGlow(
+      lip * companionShadeRegion(companionShadeMoodFrom(), companionShadeAged, around, tangFlipperLight, 0.5, 0.08),
+      lip * companionShadeRegion(companionShadeMood(), companionShadeAge(), around, tangFlipperLight, 0.5, 0.08),
+      0
+    )
+    albedo: companionShadeLit(
+      mix(material.albedo, [0.7991, 0.1529, 0.0273], smoothstep(1.29 - pixel, 1.29 + pixel, x)),
+      glow,
+      60,
+      1
+    )
+    emissive: glow.w
+  }
+}
+
+template tangerineShapes() {
+  // ---- The skirt: every other part rides it ----
+  shape Prism "skirt" {
+    position: companionPoint(tangSkirtAt)
+    rotation: rotate([1, 0, 0], 90)
+    scale: [3.95, 3.476, 0.82] * companionCm
+    rounding: 0.29 * companionCm
+    material: tangSkirt
+    group: tangGroupBody
+    profile {
+      kind: "Ellipse"
+    }
+    swings: concat(
+      [
+        swing("surge", [-1, 0, 0], ((15 / 10) * pi) / 180, companionPivot) with { wave: "linear" }
+        swing("sway", [0, 0, 1], ((19 / 10) * pi) / 180, companionPivot) with { wave: "linear" }
+        swing("glide", [-1, 0, 0], ((5 / 4) * pi) / 180, companionPivot) with { wave: "linear" }
+        swing("flap", [-1, 0, 0], (-0.5 * pi) / 180, companionPivot)
+        swing("startle", [-1, 0, 0], (-11 * pi) / 180, companionPivot) with { wave: "constant" }
+      ],
+      [companionAccentSwing("companion-accent-pitch", [-1, 0, 0], companionPivot)],
+      companionMoodSwings("tang-pitch", [-1, 0, 0], companionPivot),
+      companionNearSwings("tang-bank", [0, 0, -1], companionPivot)
+    )
+    slides: concat(
+      [
+        { driver: "flap", axis [0, 1, 0], amplitude: 0.2 * companionCm }
+        { driver: "startle", axis [0, 1, 0], amplitude: 0.7 * companionCm, wave: "constant" }
+      ],
+      [companionAccentSlide("companion-accent-lift", [0, 1, 0])],
+      companionMoodSlides("tang-hover", [0, 1, 0])
+    )
+  }
+
+  // ---- The dome: the bell, cut off inside the skirt, with the eye's seat bored into its front. Every fixed part
+  // above the skirt shares its bake group, declared after the dome's cuts so they reach the dome alone: the body is
+  // two draws, the skirt and everything on the bell. ----
+  shape Superellipsoid "dome" {
+    position: companionPoint(tangDomeAt)
+    scale: tangDomeHalf * companionCm
+    material: tangEnamel
+    group: tangGroupDome
+    parent: "skirt"
+    exponent: 2.12
+  }
+  shape Box "domeClip" {
+    position: companionPoint([0, 4.85, 0.55])
+    scale: [10, 10, 10] * companionCm
+    material: tangEnamel
+    blend: Intersection
+    group: tangGroupDome
+    parent: "dome"
+  }
+  shape Cylinder "eyeSeat" {
+    position: companionPoint([0, 0.85, -2.175])
+    rotation: rotate([1, 0, 0], 90)
+    scale: [2.45, 1.875, 2.45] * companionCm
+    material: tangSeat
+    blend: Subtraction
+    group: tangGroupDome
+    parent: "dome"
+  }
+
+  // ---- The crown: a base, a cap and four studs ----
+  shape Cylinder "crownBase" {
+    position: companionPoint([0, 6.06, 0.55])
+    scale: [2.05, 0.43, 2.05] * companionCm
+    rounding: 0.1 * companionCm
+    material: tangBrassDark
+    group: tangGroupDome
+    parent: "skirt"
+  }
+  shape Cylinder "crownCap" {
+    position: companionPoint([0, 6.55, 0.55])
+    scale: [1.16, 0.24, 1.16] * companionCm
+    rounding: 0.095 * companionCm
+    material: tangBrass
+    group: tangGroupDome
+    parent: "skirt"
+  }
+  for i in range(0, 4) {
+    let t = 45 + 90 * i
+    shape Ellipsoid $"crownStud{i}" {
+      position: companionPoint([1.6 * degreesCosine(t), 6.47, 0.55 + 1.6 * degreesSine(t)])
+      scale: [0.22, 0.2, 0.22] * companionCm
+      material: tangBrassBright
+      group: tangGroupDome
+      parent: "skirt"
+    }
+  }
+
+  // ---- The bezel, its eight rivets and the lens seat ----
+  companionAnnulus("bezel", companionPoint([0, 0.85, -3.18]), 3.42, 2.38, 0.66, 0.09, tangBezel, tangGroupDome, "skirt")
+  companionAnnulus(
+    "lensSeat",
+    companionPoint([0, 0.85, -3.69]),
+    2.52,
+    2.31,
+    0.11,
+    0.04,
+    tangSeat,
+    tangGroupDome,
+    "skirt"
+  )
+  for i in range(0, 8) {
+    let t = 45 * i
+    shape Ellipsoid $"rivet{i}" {
+      position: companionPoint([2.97 * degreesSine(t), 0.85 + 2.97 * degreesCosine(t), -3.83])
+      scale: [0.26, 0.26, 0.18] * companionCm
+      material: tangBrassBright
+      group: tangGroupDome
+      parent: "skirt"
+    }
+  }
+
+  for side in [-1, 1] {
+    let sideName = (side < 0) ? "Left" : "Right"
+    // An ear cover: a brass drum on the dome's side and its inset disc.
+    shape Cylinder $"ear{sideName}" {
+      position: companionPoint([side * 4.65, 0.9, 0.52])
+      rotation: rotate([0, 0, 1], 90)
+      scale: [1.48, 0.51, 1.48] * companionCm
+      rounding: 0.18 * companionCm
+      material: tangEar
+      group: tangGroupDome
+      parent: "skirt"
+    }
+    shape Cylinder $"earInset{sideName}" {
+      position: companionPoint([side * 5.16, 0.9, 0.52])
+      rotation: rotate([0, 0, 1], 90)
+      scale: [1.1, 0.16, 1.1] * companionCm
+      rounding: 0.11 * companionCm
+      material: tangEarInset
+      group: tangGroupDome
+      parent: "skirt"
+    }
+    // The flipper's hinge pin, fixed under the skirt.
+    shape Ellipsoid $"hinge{sideName}" {
+      position: companionPoint([side * tangHinge[0], tangHinge[1], tangHinge[2]])
+      scale: [0.89, 0.79, 0.8] * companionCm
+      material: tangBrassDark
+      group: tangGroupDome
+      parent: "skirt"
+    }
+  }
+
+  // ---- The eye ----
+  companionEyeShapes(
+    at: companionPoint(tangEyeAt),
+    radius: tangEyeRadius * companionCm,
+    lidRadius: tangLidRadius * companionCm,
+    lidOpen: 82,
+    lidTravel: tangLidTravel,
+    lidCurve: "tang-lid",
+    elevCurve: "tang-elevation",
+    yawCurve: "tang-yaw",
+    eyeMaterial: tangEye,
+    lidMaterial: tangLid,
+    eyeGroup: tangGroupEye,
+    lidGroup: tangGroupLid,
+    parentName: "skirt"
+  )
+
+  // ---- The flippers: a spoon bowl with a shallow scoop in its front, a tapered shank and the sleeve on the pin ----
+  for side in [-1, 1] {
+    let sideName = (side < 0) ? "Left" : "Right"
+    let turn = rotate([0, 0, 1], side * tangBowlCant)
+    let pin = [side * tangHinge[0], tangHinge[1], tangHinge[2]]
+    let bowl = [side * tangBowlAt[0], tangBowlAt[1], tangBowlAt[2]]
+    shape Ellipsoid $"flipper{sideName}" {
+      position: companionPoint(bowl)
+      rotation: turn
+      scale: [2.22, 1, 0.55] * companionCm
+      material: tangCream
+      group: tangGroupFlipper(side)
+      parent: "skirt"
+      // The spoon lifts about its pin, toward the dome's side.
+      swings: concat(
+        [
+          swing("flap", [0, 0, side], (8 * pi) / 180, companionPoint(pin))
+          swing("surge", [0, 0, side], ((-20 / 10) * pi) / 180, companionPoint(pin)) with { wave: "linear" }
+          swing("glide", [0, 0, side], ((10 / 4) * pi) / 180, companionPoint(pin)) with { wave: "linear" }
+          swing("startle", [0, 0, side], (23 * pi) / 180, companionPoint(pin)) with { wave: "constant" }
+          swing((side > 0) ? "nearRight" : "nearLeft", [0, 0, side], 1, companionPoint(pin)) with {
+            wave: "curve:tang-near"
+          }
+          swing((side > 0) ? "nearLeft" : "nearRight", [0, 0, side], 1, companionPoint(pin)) with {
+            wave: "curve:tang-far"
+          }
+        ],
+        [companionAccentSwing("tang-accent-flipper", [0, 0, side], companionPoint(pin))],
+        companionMoodSwings("tang-flipper", [0, 0, side], companionPoint(pin))
+      )
+    }
+    shape Ellipsoid $"flipperScoop{sideName}" {
+      position: companionPoint(bowl + rotatePoint(turn, [side * 0.2, 0, 0]) + [0, 0, -0.63])
+      rotation: turn
+      scale: [1.4, 0.61, 0.26] * companionCm
+      material: tangCream
+      blend: Subtraction
+      group: tangGroupFlipper(side)
+      parent: $"flipper{sideName}"
+    }
+    shape Sweep $"flipperShank{sideName}" {
+      position: companionPoint([0, 0, 0])
+      material: tangCream
+      blend: SmoothUnion
+      smooth: 0.12 * companionCm
+      group: tangGroupFlipper(side)
+      parent: $"flipper{sideName}"
+      curve {
+        a: pin * companionCm
+        b: ((pin + bowl) / 2) * companionCm
+        c: bowl * companionCm
+        radiusStart: 0.34 * companionCm
+        radiusEnd: 0.6 * companionCm
+      }
+    }
+    shape Ellipsoid $"flipperSleeve{sideName}" {
+      position: companionPoint(pin + [side * 0.45, -0.26, 0])
+      scale: [0.56, 0.59, 0.59] * companionCm
+      material: tangBrass
+      blend: SmoothUnion
+      smooth: 0.12 * companionCm
+      group: tangGroupFlipper(side)
+      parent: $"flipper{sideName}"
+    }
+  }
+}
+
+// A chip in the dome's enamel at `x`, `y` on its front, in centimetres from the rig pivot: a small ellipse projected
+// onto the shell.
+function tangChip(x, y) = {
+  parent: "dome"
+  type: "Prism"
+  position: [x - tangDomeAt[0], y - tangDomeAt[1], -3.4] * companionCm
+  rotation: rotate([0, 0, 1], -18)
+  scale: [0.23, 0.1, 1.4] * companionCm
+  color: "#B28361"
+  profile {
+    kind: "Ellipse"
+  }
+}
+
+template tangerineCreature() {
+  curves: tangCurves
+
+  prototypes {
+    prototype "companion-tangerine" {
+      document {
+        name: "Tangerine"
+        schema: "puck.creation.v2"
+        // A palm-sized creation: its rivets, studs and bezel edge contour at a millimetre.
+        finestDetail: 0.001
+        palette [
+          {
+            color: "#E76D2E"
+            roughness: 0.26
+            specular: 0.05
+            coat: 0.36
+            emissiveAdaptation: tangLightAdaptation
+            shade: tangDomeShade()
+            paints [
+              // The enamel's two fine seams, round the equator and down the middle.
+              {
+                parent: "dome"
+                type: "Plane"
+                position [0, 0, 0]
+                stroke: 0.026 * companionCm
+                color: "#A54D29"
+              }
+              {
+                parent: "dome"
+                type: "Plane"
+                position [0, 0, 0]
+                rotation: rotate([0, 0, 1], 90)
+                stroke: 0.036 * companionCm
+                color: "#A54D29"
+              }
+              // Three small chips to the primer on the dome's front.
+              tangChip(-1.7, 4.6)
+              tangChip(1.82, 3.78)
+              tangChip(-2.54, 2.3)
+            ]
+          }
+          { color: "#4D3427", roughness: 0.64, specular: 0.06 }
+          {
+            color: "#31363D"
+            roughness: 0.64
+            specular: 0.1
+            emissiveAdaptation: tangLightAdaptation
+            shade: tangKeelShade()
+          }
+          { color: "#9D652C", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          { color: "#CC9049", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          { color: "#DCAF62", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          {
+            color: "#C48B41"
+            roughness: 0.34
+            metal: 0.87
+            specular: 0.08
+            emissiveAdaptation: tangLightAdaptation
+            shade: companionRingShade(2.62, 0.085, 0.85, -3.7, 110, tangBezelLight, tangBezelTurns)
+          }
+          { color: "#A56A32", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          { color: "#744725", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          {
+            color: "#F0D5A3"
+            roughness: 0.3
+            specular: 0.05
+            coat: 0.3
+            emissiveAdaptation: tangLightAdaptation
+            shade: tangFlipperShade()
+          }
+          {
+            color: "#10434C"
+            roughness: 0.17
+            specular: 0.05
+            coat: 0.6
+            paints: companionEyePaints(
+              radius: tangEyeRadius * companionCm,
+              limbus: 2.08 * companionCm,
+              iris: 1.96 * companionCm,
+              pupil: 1.04 * companionCm,
+              limbusColor: "#13727C",
+              irisColor: "#20D4CA",
+              pupilColor: "#0B161A",
+              catchlightColor: "#FFF7E6"
+            )
+          }
+          {
+            color: "#604537"
+            roughness: 0.4
+            specular: 0.05
+            paints: companionLidPaints(lidRadius: tangLidRadius * companionCm, rimColor: "#382A24")
+          }
+        ]
+        tangerineShapes()
+        drivers: tangDrivers
+      }
+    }
+  }
+}

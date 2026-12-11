@@ -389,8 +389,9 @@ public static class StateCapacity {
     /// <summary>The section's row-count ceiling. A row is one layout record, one key-to-slot map, and one version,
     /// generation and change stamp in every arena over the catalog; its cells are counted by the arena's byte
     /// ceiling (<see cref="ArenaCapacity.MaxBytes"/>), and what a rule does across rows is priced on the work
-    /// sheet.</summary>
-    public const int MaxRows = 4096;
+    /// sheet. A world standing a dozen game stations keeps a family member a station for each game's per-station
+    /// state, so its sections run to several thousand rows.</summary>
+    public const int MaxRows = 8192;
     /// <summary>The most cells a catalog lays out: every row at its cell ceiling. An arena image's per-cell tables are
     /// bounded by it.</summary>
     public const int MaxCells = (MaxRows * MaxCellsPerRow);

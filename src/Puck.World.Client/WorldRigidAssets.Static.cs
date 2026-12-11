@@ -63,14 +63,17 @@ public sealed partial class WorldRigidAssets {
     /// sole admission door: visual emission skips exactly these rows; query emission never passes this catalog. A
     /// definition that replaces some rows costs those rows: a row instance met before, showing the same creation
     /// instance under the same seed and scope, keeps its verdict, and keeps its copies while its compiled stamp
-    /// stands.</summary>
+    /// stands. A reconcile whose presentation inputs all stand (the definition, its frames, rows and creations, the seed,
+    /// the scope and the riding), so that only the overlays or the previews moved, walks the overlays' rows alone.</summary>
     public void ReconcileStatic(WorldDefinition definition, IReadOnlyList<WorldPlacement> placements, string? scope = null, bool riding = false, IReadOnlyList<WorldAudienceOverlay>? overlays = null) {
-        m_staticRiding = riding;
         overlays ??= [];
         var seed = (definition.Generation?.WorldSeed ?? 0UL);
         var frames = definition.PlacementFrames;
+        var presentationSame = (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) &&
+            ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && (m_staticRiding == riding));
 
-        if (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) && ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && SameOverlays(overlays: overlays) && (m_previewAssetsReconciled == PreviewAssetsVersion)) { return; }
+        if (presentationSame && SameOverlays(overlays: overlays) && (m_previewAssetsReconciled == PreviewAssetsVersion)) { return; }
+        m_staticRiding = riding;
         // Copies carry the scope and the seed places them, so a change of either starts every row again.
         var keeps = ((m_staticSeed == seed) && (m_staticScope == scope));
 
@@ -89,10 +92,24 @@ public sealed partial class WorldRigidAssets {
 
         next.Clear();
         variants.Clear();
-        m_staticAssets.Clear();
-        m_staticCopies.Clear();
         m_staticUnsupported.Clear();
-        rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: null, placements: placements, rows: definition, scope: scope, seed: seed, variants: variants);
+        if (presentationSame && m_presented.Valid) {
+            // The presentation's own rows read nothing an overlay or a preview changes, so what their pass left stands:
+            // its rows, its assets and copies (the first of each list), its variants and its refusals.
+            foreach (var (key, row) in met) {
+                if (key.Overlay == 0) { next.Add(key: key, value: row); }
+            }
+            foreach (var (key, asset) in m_presented.Variants) { variants.Add(key: key, value: asset); }
+            foreach (var (reason, count) in m_presented.Unsupported) { m_staticUnsupported.Add(key: reason, value: count); }
+            m_staticAssets.RemoveRange(index: m_presented.Assets, count: (m_staticAssets.Count - m_presented.Assets));
+            m_staticCopies.RemoveRange(index: m_presented.Copies, count: (m_staticCopies.Count - m_presented.Copies));
+            WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticPresentationKept);
+        } else {
+            m_staticAssets.Clear();
+            m_staticCopies.Clear();
+            rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: null, placements: placements, rows: definition, scope: scope, seed: seed, variants: variants);
+            m_presented.Take(assets: m_staticAssets.Count, copies: m_staticCopies.Count, unsupported: m_staticUnsupported, variants: variants);
+        }
         foreach (var overlay in overlays) {
             rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: overlay.Audience, rows: overlay.Definition, placements: overlay.Definition.Placements, scope: scope, seed: seed, variants: variants);
         }
@@ -108,6 +125,27 @@ public sealed partial class WorldRigidAssets {
 
     // The overlays the latest reconcile placed copies for.
     private WorldAudienceOverlay[] m_staticOverlays = [];
+
+    // What the latest pass over the presentation's own rows left, which a reconcile whose presentation inputs stand
+    // (the definition, its frames, rows and creations, the seed, the scope and the riding) keeps in place of a pass:
+    // that pass reads nothing else, and it runs first, so its assets and copies are the first of their lists.
+    private readonly PresentedPass m_presented = new();
+
+    private sealed class PresentedPass {
+        public readonly Dictionary<string, StaticAsset> Variants = new(comparer: StringComparer.Ordinal);
+        public readonly Dictionary<string, int> Unsupported = new(comparer: StringComparer.Ordinal);
+        public int Assets;
+        public int Copies;
+        public bool Valid;
+
+        public void Take(int assets, int copies, Dictionary<string, int> unsupported, Dictionary<string, StaticAsset> variants) {
+            Variants.Clear();
+            foreach (var (key, asset) in variants) { Variants.Add(key: key, value: asset); }
+            Unsupported.Clear();
+            foreach (var (reason, count) in unsupported) { Unsupported.Add(key: reason, value: count); }
+            (Assets, Copies, Valid) = (assets, copies, true);
+        }
+    }
 
     // Whether the overlays are the ones the latest reconcile placed, audience by audience and document by instance.
     private bool SameOverlays(IReadOnlyList<WorldAudienceOverlay> overlays) {
@@ -319,6 +357,28 @@ public sealed partial class WorldRigidAssets {
     // Each responding row's holding as the latest PresentHoldings presented it.
     private readonly Dictionary<string, WorldResponseHolding> m_presentedHoldings = new(comparer: StringComparer.Ordinal);
 
+    /// <summary>Presents a change of the audience overlays alone (<see cref="ReconcileStatic"/>'s
+    /// <c>overlays</c>) without reconciling anything else: reconciles the static rows with the new overlays under the
+    /// definition, scope and riding the latest reconcile read, lays the copies out again, and places them over the
+    /// templates the latest emission wrote when those stand; when they do not, <see cref="StaticTemplateRevision"/> has
+    /// moved and the emission that answers it places them.
+    /// <para>The invariant: the overlays reach nothing but the static rows this reconciles. No body, registration or
+    /// template outside <see cref="ReconcileStatic"/> reads them, so the stamp pool's reconcile, which a document change
+    /// owes, owes nothing to an overlay change.</para></summary>
+    /// <param name="definition">The presentation definition the latest reconcile read.</param>
+    /// <param name="overlays">The overlays, each audience once, with their documents in the presentation's frames.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> or <paramref name="overlays"/> is
+    /// <see langword="null"/>.</exception>
+    public void PresentOverlays(WorldDefinition definition, IReadOnlyList<WorldAudienceOverlay> overlays) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: overlays);
+
+        ReconcileStatic(definition: definition, overlays: overlays, placements: definition.Placements, riding: m_staticRiding, scope: m_staticScope);
+        LayCopies();
+        if (StaticTemplatesStand) {
+            PlaceStaticCopies();
+        }
+    }
     /// <summary>Presents a delivery that moved holdings alone without reconciling anything else: reconciles the static rows
     /// against the delivered definition, and while every responding row whose holding moved is a copy here, the copy count
     /// stands and the templates stand, places the copies again (<see cref="PlaceStaticCopies"/>) and answers
@@ -388,6 +448,9 @@ public sealed partial class WorldRigidAssets {
         if (!IsRigid(creation)) { return "not-rigid"; }
         if (placement.Net is not null) { return "net"; }
         if (WorldStateDocumentValues.HasReference(graph: creation.Document)) { return "state-reference"; }
+        // A template's one palette cannot read each copy's instance (WorldPlacementInstances); the static program reads
+        // it at each placement's.
+        if (WorldPlacementInstances.ReadsInstance(creation: creation)) { return "instance-reading"; }
         if (placement.Mirror is not null) { return "reflection"; }
         if (creation.Mesh is not null) { return "authored-mesh"; }
         if ((document.Shapes is not { Count: > 0 }) && (document.TextRuns is not { Count: > 0 })) { return "no-shapes"; }
@@ -413,13 +476,31 @@ public sealed partial class WorldRigidAssets {
     // the one door the bake reads an asset's size through. The group's mesh budget (SdfMeshBakeGroup.ScaleSteps), its
     // demanded tiers (SdfMeshPathBake.UnitsOf) and its geometry key all read this row, so a card drawn small is baked as
     // coarsely as it is seen. The copies draw through their own matrices (SdfMeshInstance.Scale), never through this row.
-    private void PackTemplates(Span<DynamicTransform> transforms, int slotBase) {
+    // A row a pack changes is owed, since its seat may hold another asset than it did, or none before.
+    // A catalogue whose bodies another packs (a neighbour's rows drawn across a seam) writes its template rows alone
+    // through PackTemplateRows.
+    private void PackTemplates(Span<DynamicTransform> transforms, SdfMovedTransforms moved) {
         for (var asset = 0; (asset < m_offsets.Count); asset++) {
-            var end = (((asset + 1) < m_offsets.Count) ? m_offsets[(asset + 1)] : m_slotCount);
             var scale = ((m_drawnScales[asset] > 0f) ? m_drawnScales[asset] : 1f);
+            var row = new DynamicTransform(Vector3.Zero, Quaternion.Identity) { Scale = scale };
+            var first = m_offsets[asset];
+            var changed = false;
 
-            for (var index = m_offsets[asset]; (index < end); index++) { transforms[(slotBase + index)] = new DynamicTransform(Vector3.Zero, Quaternion.Identity) { Scale = scale }; }
+            for (var slot = first; (slot < (first + m_assetSlots[asset])); slot++) { changed |= SdfMovedTransforms.Write(slot: slot, table: transforms, value: row); }
+            if (changed) { moved.Owe(count: m_assetSlots[asset], start: first); }
         }
+    }
+    /// <summary>Writes each template's rows for a catalogue whose copies no <see cref="Pack"/> of its own poses (a
+    /// neighbour's rows drawn across a seam): the rows its templates' seats hold, each at the largest scale a copy of the
+    /// asset draws at, owing the rows that changed.</summary>
+    /// <param name="transforms">The whole shared dynamic-transform table, at least <see cref="SdfSlotSeats.End"/> rows of
+    /// <see cref="Seats"/> long.</param>
+    /// <param name="moved">The frame's moved set.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="moved"/> is <see langword="null"/>.</exception>
+    public void PackTemplateRows(Span<DynamicTransform> transforms, SdfMovedTransforms moved) {
+        ArgumentNullException.ThrowIfNull(argument: moved);
+
+        PackTemplates(moved: moved, transforms: transforms);
     }
     private void EmitStaticAssets(SdfProgramBuilder builder, WorldBakedColors colors, WorldPickMapBuilder picks, WorldShapeIsolation? isolation, PackedFontAtlasCatalog? text) {
         foreach (var asset in m_staticAssets) {
@@ -547,7 +628,9 @@ public sealed partial class WorldRigidAssets {
 
             var (position, orientation) = WorldTurnedPose.Root(orientation: occurrence.Orientation, position: occurrence.Position, reads: m_ridingReads, row: occurrence.Placement, source: source);
 
-            if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range)) {
+            // A riding copy keeps the draw tag it was placed with: a copy one reader's disclosure chose is drawn into that
+            // reader's views alone, whatever its pose.
+            if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range, audience: occurrence.Audience)) {
                 m_changedCopies.Add(item: copyIndex);
             }
         }

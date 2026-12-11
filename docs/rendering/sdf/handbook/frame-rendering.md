@@ -177,6 +177,11 @@ cascade holding the point: a blocker search sizes the penumbra from the light's
 penumbra slope and the gap to the blockers, and a filter of that width answers,
 each tap against the receiver's own plane from the hit triangle's normal
 ([soft shadows](lighting-and-shading.md#soft-shadows-cascades-and-a-penumbra-filter)).
+Each 16×16 group stores all of a record but its lighting first, then answers
+the occlusion and each shadow as jobs at the quality's rates: a representative
+hit a cell answers for the cell, a pixel whose cell's representative does not
+lie on its surface answers alone, and the jobs run compacted onto the group's
+lanes a kind to a wave ([ambient occlusion and shadows](../reference/shading-ao-shadows.md)).
 The occlusion and each shadow are one tap pattern's estimate per pixel: each
 pixel turns and spaces its taps (the occlusion's spiral, the shadow's blocker
 search and filter disks) by its cell of a 4×4 ordered-dither tile
@@ -350,8 +355,10 @@ measured timestamps, and only while a bake is pending ([the bake](#the-bake)).
 Background work takes the share of the GPU's time the frame's own work leaves
 free (`SdfGpuWorkBudget.Share`): each frame the presentation hands the budget
 the display's period and the GPU time every node of the render graph took, read
-from their timestamps (`WorldBackgroundAllowance`), and the share follows what
-their mean leaves of the period short of a tenth, between one millisecond a
+from their timestamps (`WorldBackgroundAllowance`), each residency hands it the
+GPU time of its frame upload (copies, still and pose kernels and the shadow
+layers, `SdfGpuWorkBudget.Uploaded`), and the share follows what the two
+together leave of the period short of a tenth, between half a millisecond a
 period (`SdfGpuWorkBudget.LeastFrameSeconds`) and `SdfGpuWork.GpuShare`. It
 falls at once when the frame needs more and climbs back by steps. Background
 jobs are timed apart from the frame, so they never push their own share down,
@@ -365,21 +372,21 @@ background job whole before the frame submitted after it, so the jobs queued
 ahead of one frame together fit one frame's allowance: each take is handed what
 is left of `SdfGpuWorkBudget.FrameAllowanceSeconds` after the charged jobs
 still in flight on the queue, whichever residency's service submitted them
-(`SdfGpuWorkBudget.AllowanceOf`, an `SdfGpuWorkAllowance`), and while work is
-queued a client takes no job priced past it, deciding before it takes
+(`SdfGpuWorkBudget.AllowanceOf`, an `SdfGpuWorkAllowance`), and a client takes
+no job priced past it, however little is queued, deciding before it takes
 anything. A client whose job waits for room keeps its turn in its service, so
 the bake's batches, cut to whatever is left, do not starve the irradiance
 volume's queries, which the coordinator cuts to the whole allowance. A bake
 job prices each lattice's samples by the compiled instruction spans selected
 for its field. When the first lattice costs more than the allowance, the
 bake submits a sample window and sizes each remaining window to the allowance
-at its next take. Contouring reads the reassembled lattice. If even one
-sample costs more than the allowance, it can run alone on an empty queue.
-The first service whose indivisible work does not fit what is left holds the
-presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
-the `work-budget` line): every other budgeted job waits, so the queue drains
-for it, and while the frame is over its period (`over-period:yes`) the credit
-also banks the job's price at the share's rate before it runs. Each client
+at its next take. Contouring reads the reassembled lattice. The first service
+whose indivisible work does not fit what is left (one sample costlier than the
+allowance) holds the presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:`
+and `holding:` on the `work-budget` line): every other budgeted job waits, so
+the queue drains for it, and the credit banks the job's price at the share's
+rate before it runs alone, so such work costs frames at the share's pace and
+no faster. Each client
 cuts jobs at its measured rate (`SdfGpuWorkRate`), whose mean-following kinds
 fit a job's time as a fixed part a dispatch plus a part for each feature it
 holds, by an outlier-resistant decayed least-squares fit
@@ -424,14 +431,27 @@ the last three frames, or when a frame is judged missed behind background work.
 After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
-(`SdfGpuWorkBudget.OwedCeilingOf`). The frames' GPU time is scaled by the
+(`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
+included, is over the period (`over-period:yes`), it stands at that floor
+(`SdfGpuWorkBudget.OwedFloorOf`): what a frame owes is part of how it looks,
+so it keeps a rate that finishes it, and a frame that already misses its
+refresh misses by more only while the work lasts. Optional work keeps one
+millisecond a period however full the frame is
+(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
+over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
+it (a lattice that never splits) holds the budget, and runs whole once the queue
+has drained and the owed credit, which accrues at the owed allowance's rate of
+wall time and which every owed job debits, has banked its price. So such a unit
+costs frames at most at the owed allowance's pace, and its first detail lands
+later by its price over that rate. The frames' GPU time is scaled by the
 clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
 lets down-clock stretches every timestamp. Owed jobs join the same queue, so
 the ordinary jobs behind them still fit the frame allowance less everything
 queued, and they never draw on the credit, so landing and lighting keep their
 share beside them. The `work-budget` line prints the frames' `interval`, the
 `owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
-`missed-refreshes` the readings saw, and the owed jobs' count and GPU time, and
+`missed-refreshes` the readings saw, the owed jobs' count and GPU time and the
+`owed-credit`, and
 the `gpu-work` line counts `owed-jobs`. The three cascades and `mesh`
 scale with the triangles drawn and the fragments they cover. `surface` and
 `views` scale with the render grid's pixels: every pixel runs the same fixed
@@ -514,7 +534,9 @@ With dynamic resolution on (`world.render-scale [view] auto`), one policy,
 view's floor and its render-scale ceiling. Every view owns its own controller,
 with its own history and a load source that reads only that view's submissions;
 `auto` without a view applies to the world's own player views (`world`,
-`world$2` on), and a camera or session view adapts only when a lever names it.
+`world$2` on). A camera or session view runs a controller of its own only when
+a lever names it; otherwise it follows the frame's, rendering the share of its
+ceiling the world's own view renders of its own, down to its own floor.
 `world.render-scale [view] pin <scale>` holds a view's grid instead, as a
 session pin that no load moves and that enters neither a save nor a replay;
 `auto` releases it, and the policy resumes from the pinned grid within one step.
@@ -528,8 +550,16 @@ allocates its views at three-quarter.
 Each fresh load sample moves the grid through one response: within 10% of its
 budget the grid holds, and outside it the grid moves toward the scale whose
 area meets the budget by at most a sixteenth of itself down or a thirty-second
-up. The sample is the view's GPU frame time against the display period, from
-the same pass timestamps `world.gpu-timing` reads; a present-paced swapchain
+up. The sample is the view's GPU frame time, from the same pass timestamps
+`world.gpu-timing` reads. A camera or session view is held to the display
+period. The world's own view answers for the whole frame: its budget is what
+the period leaves it (`WorldDynamicResolution.BudgetOf`), the period less a
+sixteenth of it and less the GPU time the frame spends outside that view, which
+is the frame's whole GPU time as the background budget measures it
+(`SdfGpuWorkBudget.FrameSeconds`: every view's renders and the residencies'
+uploads, the shadows among them) less the view's own mean, set so the top of
+the 10% band meets it. `world.render-scale` echoes the view's mean load and
+budget as `load-ms` and `budget-ms`. A present-paced swapchain
 reports every kept present as exactly its period, so only the GPU's time shows
 the headroom to raise the grid again. A device that times nothing falls back to
 the present interval. Without either timing source or a known display period,
@@ -615,7 +645,9 @@ but a disc.
   the base's alpha marking the texels it evaluated. A pixel covered with all its
   neighbours evaluates no field runs, and each layer evaluated counts one
   `gpu.sky.evaluations` in its own detail row. A reduced view's sky therefore
-  costs its render grid's uncovered pixels, not its output's.
+  costs its render grid's uncovered pixels, not its output's. A group of texels
+  reads the coverage of each render pixel under it and its border once, rather
+  than once for each texel whose border reaches it.
 - The `composite` pass (`passes/sdf-composite.comp.hlsl`) writes the view's
   color. It adds each [atmosphere](#the-atmosphere) kind's glow, its in-scatter
   colour scaled by the surface transport's weight for it, reading the sky the
@@ -632,7 +664,13 @@ but a disc.
   coverage, so a silhouette blends toward the full sky at its pixel. The bounded
   media integrate last, over each share of the pixel separately: the surface
   share up to the surface transport's distance, and the sky share up to the far
-  distance.
+  distance. Each group of 8×8 pixels first keeps only the volumes whose bounding
+  sphere meets the cone of its rays within the farthest span any of its pixels
+  composites over (`sdfVolumeTileCull`), so a medium behind every surface the
+  group shows costs it nothing; a pixel tests each kept volume's sphere before its
+  box, and a wave integrates each volume its lanes chose in turn, reading the
+  volume's record once for the wave rather than holding it in every lane's
+  registers.
 - The composite's recorder first dispatches the particle kernel
   (`passes/sdf-particles.comp.hlsl`) while the frame carries a live emitter
   (`render.particles`, `SdfParticleEmitter`). A particle is generated, never
@@ -662,6 +700,33 @@ but a disc.
   front draws nothing. Its streak ends at the landing, and the burst leaves
   along the normal of the pixel's visibility record. A landing no view can
   see throws no burst anyone could see.
+- A particle's place is exact. Its speed is the emitter's plus one of 256
+  steps of its spread, so after `n` whole crossings of its cell and a share
+  `φ` of one more it stands at `home + (n + φ)(1 + m/256)` cells, with `n`
+  known only modulo 65,536; the host integrates the drift at the presented
+  tick with `PresentedTick.Integrate`, whose rounding does not grow with the
+  run. Each crossing of the emitter's fastest axis takes a new place on the
+  other two. With no emitter nothing is drawn, and an emitter's defaults are
+  a white unlit disc of one unit that does not move. A view's budget is shared
+  out by need: an emitter that wants no more than an even share of what is
+  left takes what it wants and the rest split the remainder, and one held to
+  less keeps its density in a smaller cell or, anchored, keeps its cell at a
+  lower density.
+- Behind glass the particle light has two layers a texel: what is seen
+  directly, and what lies behind the glass the pixel shows. A step past the
+  distance where the pixel's glass starts adds into the second. The glass
+  pass writes, for every pixel it shades, where its glass starts along the
+  ray, where its refraction sends the ray, how wide its frost blurs and what
+  share it passes (`sdfGlassThroughPack`, two words a pixel of the glass
+  image), and the composite reads the behind layer there, over the frost's
+  disc, tinted by that share (`sdfCompositeParticlesBehind`). A streak behind
+  a pane is refracted, frosted and tinted with what else shows through it.
+- Particles add through a fixed-point buffer rather than a blended draw
+  because a graphics pass can only replace its target (the pipeline compiler
+  admits only `ShaderPipelineBlend.Opaque`), and the motes already added
+  their light this way. The price is the buffer's grid: at two output pixels
+  a texel a streak is at least two pixels wide and soft, and at one the
+  buffer and its atomics are four times as many, which each tier chooses.
 - An emitter that lands and whose cell follows the views draws the world's
   shelter: the cover entry of the shadow solution (`SdfMeshShadowCascades.CoverEntry`,
   `SdfWorldShadows`), a depth layer drawn along the emitter's velocity over a
@@ -677,7 +742,9 @@ but a disc.
   the frame's listener (`SdfKernel.ShadowWindow`, `SdfListenerShelter`) and
   reads back the share of its texels that hold a caster in front of the
   listener, which a speaker's feed follows (`listener.sheltered`). An anchored
-  emitter takes no shelter.
+  emitter takes no shelter. With no landing emitter no layer is drawn, a
+  particle lands on nothing, and `surface.sheltered` and `listener.sheltered`
+  read zero (open).
 
 With no authored sky layers, the sky supplies zero radiance. Import
 `worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.
@@ -733,59 +800,86 @@ spherical-harmonic coefficients per colour channel. The first map plane holds
 the lighting-visible stack for fog and projection; the second omits panels for
 reflections, where analytic angular rectangles preserve sharp highlights.
 The planes share one evaluation of each lit layer per texel. Discs never enter
-the environment. The payload is 65,536 bytes of map and 144 of coefficients,
-shared by every view and frame in flight (`SdfWorldTables.SkyEnvironment.cs`).
+the environment. The published payload is 65,536 bytes of map and 144 of
+coefficients, shared by every view and frame in flight, and a candidate pair of
+the same size sits beside it (`SdfWorldTables.SkyEnvironment.cs`).
 
 One `sdf.environment` graph instance per residency produces both buffers before
-its lighting consumers. It acquires the canonical observed view's panorama
+its lighting consumers, in four passes (`SdfSkyEnvironmentGraph`): `candidate`
+renders a changed sky into the candidate map, `reduce` reduces it to its
+coefficients, `publish` copies a candidate into the map the views read and
+reduces it into their coefficients in one dispatch, and `screens` reduces the
+acquired screen images. Only `publish` writes an exported buffer, so a candidate
+that is skipped leaves every view standing, and no reader sees a half-written
+map. It acquires the canonical observed view's panorama
 images through the existing graph reads. Independent image feeds remain current;
 world-derived images, including postprocessing chains, use their previous
 publication to break feedback through the environment. The usual view reads
 still demand those producers. Map and coefficients are separate named exports.
 The source identity is the producer's owner and completed sequence acquired
 with its image lease and fence. A changed publication or sampling map refreshes
-a lit panorama even when its packed sky parameters are unchanged. The CPU
-reference refuses panoramas; it supplies no invented image projection.
-Each pass's signature is the revision of what its buffer holds, which moves
-only with a submission the source owed, so a recording the frame's binding
-asks for again leaves the pass standing on the next frame.
+a lit panorama even when its packed sky parameters are unchanged.
+The candidate passes' signature moves with each candidate submitted and owed,
+the publication's with each publication submitted and owed, so a recording the
+frame's binding asks for again leaves the pass standing on the next frame. A
+pass asked to record with no such work dispatches nothing: its buffer is the
+tables', which holds its last write across frames and graphs.
 
 The irradiance volume lights its probes' open rays from the same map, never
-from a second render. The coefficient reduction, which reads the map the
-projection just wrote, copies its first plane back to the host
-(`SdfSkyEnvironmentRecorder`), and the tables make each completed copy a
-reading (`SdfSkyReading`): the map's mean radiance over each probe ray's
-solid angle and its brightest texel, carrying the projection's sequence and
-the label of the panorama images it read. `SdfWorldTables.SkyReading` is the
-one door the volume reads it through. It hands out only a copy of a
-projection the tables have not forgotten, whose label the frame's settled
-latch allows, and reports a newer reading owed while the copy held is not
-the latest submitted projection's or a projection is owed. While one is owed
-the volume reads `sky-reading-owed` among its settling terms, and a
-converging frame waits for it before draining. A capture records the
-reading's label in the volume's light, so a viewer losing a panorama's source
-withdraws the probes lit by it, as it does for an opening.
+from a second render. The publication, which writes the map, copies its first
+plane back to the host (`SdfSkyEnvironmentRecorder`), and the tables make each
+completed copy a reading (`SdfSkyReading`): the map's mean radiance over each
+probe ray's solid angle and its brightest texel, carrying the publication's
+sequence and the label of the panorama images it read.
+`SdfWorldTables.SkyReading` is the one door the volume reads it through. It
+hands out only a copy of a publication the tables have not forgotten, whose
+label the frame's settled latch allows, and reports a newer reading owed while
+the copy held is not the latest submitted publication's, a publication is owed,
+or a candidate's render or decision is outstanding. While one is owed the
+volume reads `sky-reading-owed` among its settling terms, and a converging
+frame waits for it before draining, so a converging view records a sky change
+once its candidate is decided. A capture records the reading's label in the
+volume's light, so a viewer losing a panorama's source withdraws the probes lit
+by it, as it does for an opening.
 
-For procedural layers, the host projects a changed lighting-visible candidate using the same packed
-layers, half-float map and solid-angle weights as the kernels. It compares the
-candidate with the last rendered coefficients: the largest absolute irradiance
-difference over every normal and RGB channel must reach 1/255 before the map
-and coefficients render again. The maximum is the extremum of each channel's
-quadratic on the unit sphere (`SdfSkyEnvironment.IrradianceDifference`).
-Sub-code changes accumulate against the rendered sky; camera-only changes and
-a still sky perform no projection. A kernel reload invalidates the held result.
+No sky is rendered on the host (`SdfSkyEnvironmentRefresh`). A change of the
+layers the lighting sees (`SdfSkyEnvironment.SameMap`) owes a candidate; the
+device renders and reduces it, and the reduction's nine coefficients come back
+to the host a frame or two later. The host compares them with the published
+map's: the largest absolute irradiance difference over every normal and RGB
+channel must reach one display code (1/255) of the published sky's brightness
+before the candidate is published, and a smaller one is skipped. The maximum is
+the extremum of each channel's quadratic on the unit sphere
+(`SdfSkyEnvironment.IrradianceDifference`), in double precision on the host,
+so the rule is the same on both backends and only the coefficients' float
+rounding differs between them. Sub-code changes accumulate against the
+published sky; camera-only changes and a still sky owe no candidate. At most
+one candidate is in flight or awaiting its publication: a change while one is
+decided waits for it, and a decided candidate is published before the next is
+rendered, so the candidate map a publication copies is the one it decided on.
+A sky that drifts with the same kinds of lit layers (a turning day, a sliding
+deck) stands on its latest candidate for `SdfSkyEnvironmentRefresh.DriftFrames`
+packs before its latest state is taken. A first render, a panorama (whose
+acquired source is an exact refresh input), a kernel reload, or a submission
+withdrawn, refused by its latch or left unproven publishes the candidate
+rendered in the same frame without a decision; the candidate sky stands, since
+it is derived from the packed sky alone. Each candidate carries a ticket, so
+coefficients of a candidate forgotten meanwhile are never decided on, and a
+copy that never arrives owes the candidate again.
 With ambient and reflection both zero, no sky-coloured fog, no haze and no
-physical transport consumer, even candidate projection is off. An authored fog
-colour does not read the map.
+physical transport consumer, no candidate is owed. An authored fog colour does
+not read the map.
 
-Each candidate counts `gpu.environment.projections` and 4,096
-`gpu.environment.projection-texels`; a sub-code candidate also counts
-`gpu.environment.skipped`. A rendered change dispatches the map once and its
-reduction once. An active lit layer counts one evaluation per map direction inside its
-mask and directional domain: stars and clouds exclude the horizon and lower
-hemisphere, and the aurora excludes directions below its lowest possible
-curtain. Every rendered map writes 8,192 map texels and nine coefficient texels.
-No dispatch runs on a skipped candidate.
+`world.counters sdf.residency.sky` counts the decisions, one a pack whose sky
+the map lights by (`decisions`), the candidates the device rendered
+(`candidates`), the sub-code ones among them (`skipped`), the publications
+(`published`) and the drifts the standing candidate stood for (`held`). A
+candidate dispatches the candidate map once and its reduction once; a
+publication dispatches once. An active lit layer counts one evaluation per map
+direction inside its mask and directional domain: stars and clouds exclude the
+horizon and lower hemisphere, and the aurora excludes directions below its
+lowest possible curtain. Every candidate writes 8,192 map texels and nine
+coefficient texels, and every publication 8,192 and nine more.
 The first map texel is integrated analytically as a constant and subtracted
 before quadrature, so a constant sky has exactly zero higher bands.
 
@@ -928,7 +1022,7 @@ wherever the glass tiles show the pixel's tile:
 | `glass-clear` | Zeroes the glass pool's slots (`SdfWorldPackage.GlassSumWords` words a pixel, a tile's run a slot) of the tiles the previous raster listed, keeping each one's slot word as its previous one, and the glass tiles' counts and masks. |
 | `glass` | Rasterizes the glass draws with no attachment. Integer sums hold the clipped path length, RGB optical depth, winding, and material key. The layer list holds the nearest `SdfWorldPackage.GlassLayers` front faces in distance order, the first the near interface, and a word holds the nearest back face. Every tile it writes sums in is marked in the glass tiles and claims a slot of the pool. |
 | `glass-tiles` | Lists the marked tiles in tile order and the blocks of tiles that hold a slot, and writes `glass-shade`'s indirect arguments from the tiles' count and `glass-probes`' from the blocks'. Then resolves each listed pixel's nearest front face once into the sums' front words (its distance along the pixel's ray, cut at the opaque hit, and its shading and geometric normals), which `glass-probes`, the glass reflections and `glass-shade` read instead of resolving the face again. |
-| `glass-probes` | Resolves lighting at the nearest glass interfaces through the shared spatial probe lookup (`sdf-probe-lookup-stage.hlsli`), a group for each listed block: compatible 4×4 representatives with neighbouring interpolation and extra slots at discontinuities, history of its own, and resolved cubes and traced-light visibility, its records and history in the glass pool. |
+| `glass-probes` | Resolves lighting at the nearest glass interfaces through the shared spatial probe lookup (`sdf-probe-lookup-stage.hlsli`), a group for each listed block: compatible 4×4 representatives with neighbouring interpolation and extra slots at discontinuities, history of its own, and resolved cubes and traced-light visibility, its records and history in the glass pool. The gathers its history does not serve run after it in `sdf-glass-probe-gathers`, a job a lane. |
 | `glass-shade` | Shades each listed tile into the glass image, writing every pixel of a tile where some pixel shows glass (the lit image's own texel where none covers it) and giving back the mark of a tile where none does; at a glass pixel, shading the layer list's faces, nearest first, each by the one loop body: the glass surface's normal and material are resolved from the face's draw and triangle as the surface pass resolves an opaque hit; the light behind is the lit image, read once where the ray, bent by Snell's law at each interface and carried through its share of the glass, carries on parallel to the pixel's ray to the opaque hit's depth, and absorbed by Beer–Lambert over the optical depth the sums hold; the interfaces compose front to back, each showing its own light under what the nearer ones pass; an emissive glass adds its emission (the material's `emissive`, scaled by its emissive lane) to what it shows; a material's flow layer (`sdfShadeFlow`, the one the light stage runs) tilts the normal it reflects and refracts by; the surroundings reflect by Fresnel as an opaque surface's do (`worldEnvironmentReflection` blurred by the roughness, then `sdfMeshReflection` from the pixel's one probe gather, the sky alone where no probe answers), and each light adds its highlight through the one light interface (`sdfLightResponse`), its shadowing the probes'; the medium and the contact (below) add their light; frost spreads the read over a disc of taps whose radius grows with each interface's roughness and its distance to what lies behind. |
 
 For a closed solid each back face adds and each front face subtracts the
@@ -1110,8 +1204,8 @@ and whether that pixel's draw has not moved, its material is no screen and can
 show no narrow specular lobe (by its glossiest point, the least roughness its
 row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
 onto the receiver the
-preceding resolve marked smooth along both axes. The filter's first lane
-qualifies a tile whose own survey holds both and whose eight neighbours each
+preceding resolve marked smooth along both axes. The filter's lanes qualify a
+tile, reading the nine tiles' surveys and anchors together, whose own survey holds both and whose eight neighbours each
 show one surface continuing it, which keeps every edge out of the edge search's
 reach. A qualified tile goes to its bin's quarter twin
 (`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
@@ -1201,6 +1295,24 @@ depth edge is one surface's whichever side the jitter samples; only a pixel it
 copies whole from its one sample hands the composite that sample's distance to
 evaluate its own.
 
+Whether a draw stands where the preceding frame placed it is answered once an
+upload, not once a pixel. After the region copies and the previous tables'
+copies and seeds, the still pass (`passes/sdf-mesh-still.comp.hlsl`, recorded
+by `SdfWorldTables.RecordStill`) writes four bits a draw, eight draws a word
+(`SdfMeshStill`). The placed bit means no skin or displacement moves the draw,
+its pose words equal the previous table's and, for a draw riding its frame
+slot, the slot's row equals the previous table's; the thinned and bent bits
+follow the draw's flags. Every reader of a draw's motion (the surface pass's
+motion writer, the resolve's previous point and still-footprint walk, the
+receiver-still test and the rate survey's anchor) reads that word through
+`sdfMeshDrawUnmoved` and tests only what depends on the view: a thinned draw's
+size while the viewer moved, a pose overlay's slot, and a bent draw's lean.
+The words stand while an upload changes nothing they compare
+(`SdfWorldTables.StillOwed`). A set placed bit is true because the upload is
+the one door every pose write and every previous-table copy passes, and the
+still pass runs after both; where the bits are coarser than a reader's test, the
+reader loses a still frame, never shows a stale image.
+
 The temporal resolve takes, for each output pixel, the 3x3 render samples
 nearest its center, each weighted by a Gaussian of its distance in output
 pixels. It reprojects the pixel through the nearest-depth sample's motion
@@ -1231,6 +1343,19 @@ Non-finite history colors are rejected before clipping. History writes stay
 within the half-float range; a picture that is not finite shows nothing and
 stores zero weight, so a bright transient cannot contaminate later history after
 its source recovers.
+
+The resolve reads the render grid once for each group of 8×8 output pixels, into
+group memory: every sample's colour over the rectangle any of its footprints reads
+(the spatial path's 4×4 and the smooth marks' 5×5 included), and each sample's
+surface (identity, ray distance, tangent plane and reactivity) only over the core
+its 3×3 footprints read (`sdfResolveTileCore`). The rate survey and the glass
+tiles are read once for each render tile the group touches. A pixel then reads its
+taps twice from group memory, their surfaces before it reaches its history and
+their colours after, and reads the contrast for its smooth marks last, once its
+picture is written, so no step holds what another needs: the kernel's register
+count, which bounds how many groups a compute unit holds, is its largest step's,
+not their sum. A moving pixel's history is read as Catmull-Rom through nine
+bilinear taps (`puckCatmullRomBilinear`).
 
 A stationary, nonreactive receiver also keeps one sample for each jitter phase:
 the phase's color over its coverage in a word of the window and its coverage in
@@ -1390,9 +1515,9 @@ measures the corners of its sub-cells, each two of its fine cells a side. The
 second measures the sub-cells the surface can enter, judged from the first
 round's values and their second differences, and, in a cell a gap region holds
 (an air gap narrower than a cell between two flat faces), every sub-cell the
-gap's support meets. Every other sub-cell interpolates its corners. [The sparse
-final lattice](../../../plans/field-programs.md#the-sparse-final-lattice) holds
-the test and the invariants it keeps.
+gap's support meets. Every other sub-cell interpolates its corners.
+[A region cell in two rounds](#a-region-cell-in-two-rounds) holds the test and
+the invariants it keeps.
 
 A 1.5 cm cell cannot hold what the Moth's armour is made of: shells that thin to
 a knife edge (the top of a shin, the helmet's rim), paint layers a millimetre
@@ -1580,7 +1705,7 @@ stages after its points and each lattice's fourth row names. No sample reads the
 the lattice dispatches in, so a body that moves while it bakes bakes whole, and
 one geometry bakes one mesh on every boot of a device. Its mesh stays in
 that frame and draws at the slot's live transform, and its draw names that slot
-(`SdfMeshDraw.FrameSlot`, the draw record's word 31), which the surface pass
+(`SdfMeshDraw.FrameSlot`, the draw record's `SdfMeshRecord.FrameSlotWord`), which the surface pass
 writes into the visibility record so views places material layers in the body's
 frame and reads its lanes; a static group's mesh is in world space.
 
@@ -1589,7 +1714,7 @@ blend group, each shape on its own slot) follows them as they move apart: once
 its mesh is built, one more points round asks which slot wins at each vertex,
 and the mesh keeps each such slot as a member, its offset from the group's slot
 and the pose it was baked at, with each vertex's member (`SdfMesh.Members`,
-`SdfMesh.VertexMembers`; the draw record's word 32 names them). Every read of a
+`SdfMesh.VertexMembers`; the look entry's `SdfMeshRecord.EntrySkinWord` names them). Every read of a
 mesh vertex carries a member's vertex through the inverse of that baked pose and
 out through the slot's transform in the frame, the previous frame's for motion,
 so a hinged part blended into a group swings with its slot. A cut or
@@ -1802,6 +1927,144 @@ it for instanced programs too, while Vulkan on the same hardware does not, so
 every group samples the whole program. A group lying under a
 larger neighbour (an axis line on the floor, a wall of the test room) then bakes
 empty, and quads take their neighbours' materials.
+
+### Terrain source tiles
+
+A static relieved creation larger than one tile emits one static instance per
+cell of a world-axis grid (`WorldPlacementStamper.SourceTilesOf`), each the
+creation's field cut by the cell's box grown into its neighbours, so each is
+its own group, demanded, baked at the tier its demand chooses, kept and
+evicted like any group. Neighbours overlap and each tile is closed on its own
+([the seam rule](../../../plans/streaming-and-memory.md#the-source-tile-and-its-seam-rule)).
+A tile holds only the shapes whose boxes, grown by their blend's radius and
+the relief's amplitude, can change the sign of its field: an
+intersection-family shape reaches everything accumulated before it, so it is
+never left out. Its closing face takes the palette slot of the first shape
+that adds solid to it. Only a tile whose own cell can hold surface is emitted,
+its box the hull of the eighth-edge cells that can, grown by the overlap: the
+copy's drawn field's affine enclosure over a box must admit a zero, tested
+down an octree so a box proved wholly solid or wholly air drops every cell
+under it (`WorldPlacementStamper.SurfaceOf`). The same descent certifies the
+copy's solid core, the widest ball about its origin that reaches no cell left
+open (`SdfSolidCore`), which the first tile carries (`SdfInstanceRange.Core`):
+the bake's demand counts no demand point a core hides a box from, so ground
+past a body's horizon bakes nothing finer than what no view asks. A closed
+tile's planned box is its own box, not its sphere's cube (`SdfMeshBakeGroup`),
+so its demand is measured to where it is. What tiles still owe is in
+[the terrain pass](../../../plans/terrain-pass.md#what-the-bake-needs).
+
+### A region cell in two rounds
+
+A region cell is one the final lattice refines only because a region asks for
+detail there (a member's declared detail, a union member finer than the
+lattice, or a gap narrower than a cell between two members' flat faces), with
+no thin sheet or second patch the coarse samples caught in it. The surface
+crosses only a few of its fine cells, and many region cells it never enters at
+all, so a region cell measures in two rounds (`SdfSampledLattice.RefineNear`):
+
+1. **The first round** halves each axis with an even split of at least four
+   and keeps the whole split on the other axes. Its samples are the corners of
+   the resulting sub-cells.
+2. **The second round** measures, at the full split, the sub-cells the surface
+   can enter. Every other sub-cell interpolates its corners, as a cell of a
+   coarser stride interpolates its stride cells.
+
+**The sub-cell test.** Inside a sub-cell with sides hₐ, the bound on trilinear
+interpolation error is one eighth of the sum of hₐ² times the field's largest
+second derivative on each axis. The first round's second differences estimate
+these terms. A sub-cell stays interpolated only when every value measured in
+its closed box lies on one side of the surface (each below `SureInside`, or
+each above zero), and the smallest magnitude among them exceeds half the sum
+over the axes of the largest second difference about the sub-cell's corners.
+Those values are its eight corners and any finer sample a neighbouring cell
+measured on its faces.
+
+That bound is four times the smooth field's error estimate. The factor is what
+a sheet thinner than a fine cell needs. Its field kinks between two
+first-round samples at distances d₁ and d₂ from it, which gives second
+differences of 2d₁ and 2d₂ about them. Half the larger, max(d₁, d₂), is never
+less than the nearer sample's value, min(d₁, d₂) − t/2, so the sub-cell
+refines wherever such a sheet passes, as the full split's sample between the
+two samples would catch it. A plane refines only the sub-cells it crosses, and
+the test is free of the field's scale, so a scoped or flared field that is no
+true distance reads the same.
+
+**A gap region's cells.** A gap of width w between two solids' faces is the
+sheet's mirror image: between two inside samples its field rises to w/2 at the
+gap's middle plane. Alone, that kink bounds the sub-cell as a sheet's does. In
+a stack (planks, slats, panes), each solid's field kinks the other way at its
+own middle plane, and over the first round's spacing the two kinks can cancel
+in a second difference, so the sub-cell reads as flat and far from the surface
+while the gap's air crosses it. A gap region carries its support, the box
+between the two faces widened by half the gap's width on each side
+(`SdfLatticeRegion.Gap`), so a gap region's cell measures every sub-cell that
+support may meet (`GapSupport.Meets`, the same test `Plan` uses for a whole
+cell), and the second-difference test decides the rest of the cell, where only
+ordinary surfaces lie.
+
+**Invariants.**
+
+1. **`CloseSheets` never reads or closes an interpolated sample of a two-round
+   cell.** Its first pass closes measured samples only in cells `Refine` saw a
+   thin sheet cross (`m_thin`), and every such cell is essential and keeps its
+   dense grid. Its slit pass visits the measured samples of both rounds that a
+   cell of `MarkCells`' mixed plane holds (a sample no such cell holds has
+   neighbours of its own sign only), and it reads a face only when every corner
+   of the face is a coarse or measured sample, so it passes every face with a
+   corner in an interpolated sub-cell. Both passes read the values beside a
+   sample through `FineValue`, which interpolates an unmeasured place from the
+   stride cell its finest holder names: in a two-round cell, the sub-cell
+   itself where the second round left it interpolated.
+2. **Bound regions never take the two-round path** (a glyph's, whose samples
+   prove nothing between them). Neither do essential cells (a thin sheet or gap
+   the coarse samples caught, or two patches), the thin split's reach, a cell
+   sharing a face or edge with a thin cell, nor a cell whose split leaves every
+   axis in one round. One predicate in `RefinePlanned` decides it from the
+   plan's per-cell masks, and the plan marks every cell a bound region holds. A
+   gap region's cells take two rounds, and their samples are counted apart
+   (`FineCauses.Gap`).
+3. **Every fine cell the surface can enter has all its corners measured, to
+   the sub-cell test's bound, and `MarkCells`' superset stays a superset
+   whatever the test decides.** A fine cell lies in exactly one sub-cell, which
+   stays interpolated only where its measured values put the surface farther
+   away than the bound. Every fine sample's value is still a measured one, or a
+   sum of measured values in its coarse cell's closed box by weights of one
+   sign summing to one: an interpolated sub-cell's corners are first-round
+   samples of that cell. `MarkSignBlocks`' argument holds because a two-round
+   cell's sign blocks are a whole number of its first-round stride, so each
+   holds whole sub-cells.
+
+**What enforces them.** One test decides every sub-cell
+(`SdfSampledLattice.RefineNear`), and a gap region's support adds the
+sub-cells it meets. One door interpolates an unmeasured place: `StrideHolder`
+reads each holder's sub-cell mask. One shape (`NearShape`) gives a two-round
+cell's sub-cells along each axis and its mask's layout, a bit each in a run of
+words (a gap cell's split of 32 holds 4096 sub-cells), and every reader of a
+mask takes its sizes from the shape. One accessor gives the widest stride a
+cell interpolates at, and `SignBlockSide` and `ForgetSigns` both read it.
+`SurfaceRows` and `Contour` refuse a lattice whose second round is still to
+choose, so no region cell contours undecided. `MarkSignBlocks` reads every
+measured value into each interpolated sub-cell holding it as it reads the sign
+blocks, and counts a sub-cell whose closed box holds both signs as one the test
+passed over (the missed count of `SdfSampledLattice.NearCells`), whatever the
+sign blocks' size.
+
+**Admission.** `SplitOf` bounds the plan with a common-stride grid on each
+axis. The cell's local strides and both sampling rounds use subsets of that
+grid, so the reservation can narrow to the measured samples once the second
+round is chosen.
+
+**Shared faces.** Curvature sets a member region's split on its reference
+axis. `Needs` converts every request to per-axis minimum splits for both
+admission and local stride selection. `NarrowFaceGrids` decreases strides
+until the grids on each shared face are nested, including each round's grid.
+`StrideHolder` then chooses the finest available interpolation grid on the
+shared axes. `NumberPlace` assigns samples in cell and sub-cell order, and
+`FineSlot` finds them in the sparse grid of any holder that measured them.
+
+What still measures in proportion to volume (thin and patch cells, the coarse
+level, the split a plan buys, the transition ring) is open work in
+[field programs](../../../plans/field-programs.md#the-sparse-final-lattice).
 
 ### Floors, eviction and one placement per world
 
@@ -2055,8 +2318,8 @@ shadow-distant off` redraws every entry whole on every upload, the comparison
 for the cache's worth.
 
 Between whole redraws the near, far and secondary entries follow what moves.
-Every draw record a staging changes reports the box it held and the box it holds
-(`SdfWorldTables.NoteMotion`); a change that stays within the finest standing
+Every draw record a staging changes, and every row naming a look entry it changes, reports the box it held and the
+box it holds (`SdfWorldTables.NoteMotion`); a change that stays within the finest standing
 entry's texel of where the entries last judged it stops there, and each entry
 judges the rest against where it last drew the caster, in its own texels, and
 once it has moved a texel across the plane
@@ -2073,7 +2336,10 @@ nothing; the far entry draws its rectangles at its authored rate. `world.rates`
 counts each entry's whole redraws (`shadow-<entry>.static`), shares
 (`.share`), rectangle redraws (`.live`) and holds (`.held`), once per world
 upload, and `world.residency`'s `shadows` line prints the shadow work's GPU
-time, the anchors and each entry's state, with its last whole redraw's measured
+time, that time by the step it went to (`gpu-steps`: a drawing's selection of
+its casters, the depth layer's raster, the exit layer's, the block bounds'
+reduction, the optical layer and what no step named, each a mean over the
+measured uploads), the anchors and each entry's state, with its last whole redraw's measured
 triangles and what ended its holds.
 
 ### The distant shadow map
@@ -2193,11 +2459,15 @@ the thread pool carries the words it differs in from the one held before it
 (`SdfFrame.ProgramDelta`), which its build measured, so tables holding that
 program copy only those words (`GpuRegion.WriteRuns`) and compare nothing on the
 frame thread; any other upload compares the program with the live one. Mesh draws
-(`SdfFrame.MeshRows`, with the host's inputs still in `SdfFrame.MeshDraws`) occupy the mesh region (`SdfMeshRegion`): one
-`SdfMeshRecord.DrawWords`-word record per draw, then each distinct mesh's geometry
-once. `SdfMeshDresser` retains one allocator run per owner, indexes binding
-dependencies by source slot or occurrence, and publishes
-changed draw rows through the rows' own journal (`SdfMeshRows.Changes`, `SdfMeshRows.Serial`), which the dressed frame reaches by reference; the frame's `MeshDrawChanges` stays the host's input.
+(`SdfFrame.MeshRows`, with the host's inputs still in `SdfFrame.MeshDraws`) occupy the residency's draw records,
+one `SdfMeshRecord.DrawWords`-word record per draw, each naming a look entry of
+`SdfMeshRecord.EntryWords` words in the residency's entry region, whose words
+address each distinct mesh's geometry once in the presentation's mesh region
+(`SdfMeshRegion`, [the decision](../../../decisions/rendering.md#a-draw-record-names-a-look-entry)).
+`SdfMeshDresser` retains its owners' runs (a bake group's look entries and the pages its placements lie in, a copy's own
+mesh's run), indexes binding dependencies by source slot or occurrence, and publishes
+changed draw rows and changed entries through the rows' own journals (`SdfMeshRows.Changes`,
+`SdfMeshRows.EntryChanges`), which the dressed frame reaches by reference; the frame's `MeshDrawChanges` stays the host's input.
 The shared `GpuChangedRows` journal also backs `SdfMovedTransforms`. Frames publish only its
 read-only `GpuRowChanges`; every consumer uses `GpuRowCursor` to collect its own skipped-frame
 union at a captured endpoint. Reader, roster, revision or history refusal returns one
@@ -2234,20 +2504,22 @@ bytes do not suppress a cut. The mesh consumer collects only reseats through its
 own captured endpoint; ordinary movement adds no cut-driven roster walk. Missing
 history conservatively cuts dependent draws. Staged indices always equal producer indices.
 
-`SdfWorldTables.StageMeshDraw` is the one record-writing door. A standing mesh is observed
-and packed at its arena placement with its table identity and occupancy. A free row or an owed or refused mesh retires that row's history and
-packs an absent record with zero placement and generation words. Selection resets and emits
-empty commands for its absent bit, and the hit resolver rejects its zero index range.
-`GpuRowIndex` indexes each mesh's rows, so a landing revisits only those rows and each seeds
-when it returns from absence. The door also maintains the live glass row set.
+`SdfWorldTables.StageMeshDraw` is the one record-writing door and `StageChangedEntries` the one
+entry-writing door. A live row's record is observed and packed with its table identity and
+occupancy and names its entry; a free row packs a record of zeros, which names no entry. An entry
+whose mesh stands is packed at its arena placement with its generation; an owed or refused one is
+packed absent, all zeros, which selection, the hit resolver and every other reader reject.
+`GpuRowIndex` indexes each mesh's entries, so a landing revisits only those entries, and each
+takes a new generation when it returns from absence. The doors also maintain the live glass row set.
 Landing copies require the background recording's actual queue to be the device's frame queue;
 row reuse relies on that queue's order.
 
-The operator's `world.rows check on` compares every producer row against pure packing,
-an independent occupancy/identity/absence generation ledger and pending history seeds. It also
-compares the live dress as a multiset against the canonical rebuild. A background readback
-compares device records to a host snapshot only when the region owes no copies or carry and
-no landing is in flight. `world.counters sdf.rows.check` reports comparisons, mismatches and
+The operator's `world.rows check on` compares every producer row against pure packing and every
+entry against pure packing of its look, with independent generation ledgers for records
+(occupancy, identity, slot, carry and clip) and entries (mesh, absence and occupancy), and pending
+history seeds. It also compares the live dress as a multiset against the canonical rebuild, its
+entries against the bake's looks. Background readbacks compare device records and entries to host
+snapshots only when the region owes no copies or carry and no landing is in flight. `world.counters sdf.rows.check` reports comparisons, mismatches and
 forcing counts; `world.rows status` names the first differing row and identity.
 `world.rows force limit <bytes|auto>`, `force skip <tables|host|scene>`,
 `force pack` and `force dress-fault [<dresses>]` exercise admission, expired history,
@@ -2302,11 +2574,11 @@ upload's passes, and each view's node counts the work each of its passes
 (`sdf.world$mask` through `sdf.world$composite`) records, with no arming and no
 effect on the image: dispatches, indirect dispatches, barriers, pipeline and
 descriptor-set binds, push-constant bytes, descriptor writes and host-visible
-upload bytes. The upload has three passes: `fillers`, the fillers' first
+upload bytes. The upload's passes are `fillers`, the fillers' first
 transitions and clears, which only the first upload runs; `upload`, the regions'
-writes and copies; and `environment`, the CPU candidate projection that decides
-whether a procedural [map](#the-environment-map) needs refreshing. The separate
-`sdf.environment` graph node counts its map and coefficient dispatches, image
+writes and copies; and `still`, `pose` and `shadows`. The separate
+`sdf.environment` graph node counts its candidate, reduction, publication and
+screen dispatches ([the environment map](#the-environment-map)), image
 bindings, and kernel counter copies. Its named layer rows grow through the same
 completed-slot retirement and memory accounting as other graph passes.
 The `upload` pass follows each device's residency policy, so it is per-backend

@@ -1,15 +1,20 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
-    // Writes every convex-polygon profile's vertices into the side table appended after the rigid-leaf plan — two
+    // Writes every convex-polygon profile's vertices into a table in the heap seat of the span that owns its shape — two
     // packed (x, y) float-bit vertices per uvec4, an odd final vertex padded with a zero-filled second slot (never
-    // read: sdfPolygonVertex/the fixed-point mirror index by the instruction's own patched vertex count).
-    private void PackConvexPolygonProfiles(Span<uint> words, int[] profileOffsets) {
+    // read: sdfPolygonVertex/the fixed-point mirror index by the instruction's own patched vertex count) — and the
+    // table's reference into its shape's Data0.x word.
+    private void PackConvexPolygonProfiles(Span<uint> words, Seats seats, int[] owners) {
         for (var profileIndex = 0; (profileIndex < m_convexPolygonProfiles.Length); profileIndex++) {
-            var vertices = m_convexPolygonProfiles[profileIndex].Vertices;
-            var baseVectors = profileOffsets[profileIndex];
+            var (instructionIndex, vertices) = m_convexPolygonProfiles[profileIndex];
+            var baseVectors = seats.Allocate(span: seats.SpanOfInstruction(instruction: instructionIndex, owners: owners), vectors: vertices.Length.CeilingDivide(divisor: 2));
+
+            words[((seats.Layout.DataOffset + (InstructionDataVectors * seats.Row(instruction: instructionIndex))) * WordsPerVector)] =
+                SdfPrismProfile.PackConvexReference(count: vertices.Length, tableVector: baseVectors);
 
             for (var vertexIndex = 0; (vertexIndex < vertices.Length); vertexIndex += 2) {
                 var entryBase = ((baseVectors + (vertexIndex / 2)) * WordsPerVector);

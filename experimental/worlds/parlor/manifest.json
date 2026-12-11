@@ -6,10 +6,6 @@
   "basis": "parlor.basis.puck",
   "worlds": [
     {
-      "id": "chinese-checkers",
-      "source": "chinese-checkers.puck"
-    },
-    {
       "id": "hearts",
       "source": "hearts.puck"
     },
@@ -21,7 +17,6 @@
   "files": [
     "README.md",
     "parlor.basis.puck",
-    "chinese-checkers.puck",
     "hearts.puck",
     "lineup.puck",
     "fonts/inter-regular.ttf",

@@ -11,11 +11,8 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
         var topologies = (definition.StateRaw?.Lattices ?? []);
-
-        if (topologies.Count > TopologyCompilation.MaxTopologies) {
-            errors.Add(item: $"state.lattices exceeds {TopologyCompilation.MaxTopologies} topologies.");
-        }
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var cells = 0L;
 
         foreach (var topology in topologies) {
             if (
@@ -41,6 +38,12 @@ public static partial class WorldDefinitionValidator {
             ) {
                 errors.Add(item: $"state.lattices '{topology.Name}': {reason}.");
             }
+            else if (topology.Kind != TopologyKind.Field) {
+                cells += TopologyCompilation.Compile(topology: topology).CellCount;
+            }
+        }
+        if (cells > TopologyCompilation.MaxDocumentCells) {
+            errors.Add(item: $"state.lattices hold {cells} discrete cells together; a document admits at most {TopologyCompilation.MaxDocumentCells}.");
         }
         var derivation = new BoardDerivation(definition: definition);
 

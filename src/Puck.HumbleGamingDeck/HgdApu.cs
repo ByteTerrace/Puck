@@ -22,6 +22,14 @@ public sealed partial class HgdApu : ISnapshotable {
     private bool m_frameIrq;
     private int m_frameCycle;
     private int m_frameResetDelay;
+    // Derived from the frame counter's mode and count, never serialized: StepCpuCycle refreshes it after every step that
+    // runs StepFrameCounter, which every $4017 write's countdown does, and LoadState after a restore.
+    private int m_nextFrameStep = 7457;
+    // Cycles StepCpuCycle may still only count, and the cycles it has counted without applying: derived, never
+    // serialized. Invariant: m_pending is zero whenever a timer, the cycle parity or the frame count is read; Settle
+    // applies it before a full step, a register write and a capture, the only readers.
+    private int m_quiet;
+    private int m_pending;
     private bool m_pulseOneEnabled;
     private bool m_pulseTwoEnabled;
     private bool m_triangleEnabled;
@@ -48,6 +56,13 @@ public sealed partial class HgdApu : ISnapshotable {
     public byte NoiseLevel => m_noise.Output;
     /// <summary>Gets the delta-modulation channel's level, 0 through 127.</summary>
     public byte DmcLevel => m_dmc.Level;
+    /// <summary>Gets or sets whether a level may have changed since a reader last cleared this: set by every register
+    /// write, frame-counter clock, timer expiry and restore, the only events that move a level. It is presentation
+    /// state, never serialized; a reader that caches the levels clears it after reading them.</summary>
+    public bool LevelsChanged {
+        get;
+        set;
+    } = true;
     /// <summary>Gets the APU's interrupt request: the frame interrupt or the DMC's end-of-sample interrupt.</summary>
     public bool Irq => (m_frameIrq || m_dmc.Irq);
     /// <summary>Gets whether the DMC's sample buffer is empty while bytes remain, which is its DMA request.</summary>
@@ -88,6 +103,9 @@ public sealed partial class HgdApu : ISnapshotable {
     /// <param name="address">The CPU address.</param>
     /// <param name="value">The data byte.</param>
     public void WriteRegister(ushort address, byte value) {
+        Settle();
+        m_quiet = 0;
+        LevelsChanged = true;
         switch (address) {
             case 0x4000:
                 WritePulseControl(pulse: ref m_pulseOne, value: value);
@@ -185,24 +203,123 @@ public sealed partial class HgdApu : ISnapshotable {
     }
     /// <summary>Advances one CPU cycle: the triangle, noise and DMC timers every cycle, the pulse timers every other
     /// cycle, and the frame counter.</summary>
+    /// <remarks>A cycle on which nothing a reader can see changes, no audible channel's timer expiring, no DMC timer
+    /// expiring and no frame-counter step, is only counted, and the counted cycles are applied as closed forms
+    /// (<see cref="Settle"/>) before the next cycle that does more, a register write or a capture.</remarks>
     public void StepCpuCycle() {
-        m_triangle.ClockTimer();
-        m_noise.ClockTimer();
-        m_dmc.ClockTimer();
+        if (m_quiet != 0) {
+            --m_quiet;
+            ++m_pending;
+
+            return;
+        }
+        Settle();
+
+        // Each timer reports whether it moved its channel's level.
+        var moved = (m_triangle.ClockTimer() | m_noise.ClockTimer() | m_dmc.ClockTimer());
+
         if (!m_evenCycle) {
-            m_pulseOne.ClockTimer();
-            m_pulseTwo.ClockTimer();
+            moved |= (m_pulseOne.ClockTimer() | m_pulseTwo.ClockTimer());
+        }
+        if (moved) {
+            LevelsChanged = true;
         }
         m_evenCycle = !m_evenCycle;
-        StepFrameCounter();
+        if ((m_frameResetDelay != 0) || ((m_frameCycle + 1) >= m_nextFrameStep)) {
+            StepFrameCounter();
+            m_nextFrameStep = NextFrameStep();
+        } else {
+            ++m_frameCycle;
+        }
+        m_quiet = QuietCycles();
     }
     /// <inheritdoc/>
-    public void SaveState(StateWriter writer) =>
+    public void SaveState(StateWriter writer) {
+        Settle();
         TransferState(transfer: new StateSaveTransfer(writer: writer));
+    }
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">The reader does not contain a complete APU state.</exception>
-    public void LoadState(StateReader reader) =>
+    public void LoadState(StateReader reader) {
         TransferState(transfer: new StateLoadTransfer(reader: reader));
+        LevelsChanged = true;
+        m_nextFrameStep = NextFrameStep();
+        m_quiet = 0;
+        m_pending = 0;
+    }
+
+    // The cycles after this one that can pass with nothing but counting: before the next expiry of an audible
+    // channel's timer or the DMC's, and before the frame counter's next step. A silent channel's timer may expire
+    // inside the run, which Settle applies in closed form, since its level stays zero whatever its timer does.
+    private int QuietCycles() {
+        if (m_frameResetDelay != 0) {
+            return 0;
+        }
+
+        var quiet = Math.Min(val1: (m_nextFrameStep - m_frameCycle - 1), val2: m_dmc.Timer);
+        var pulseLead = (m_evenCycle ? 1 : 0);
+
+        if (m_pulseOne.Length != 0) {
+            quiet = Math.Min(val1: quiet, val2: ((2 * m_pulseOne.Timer) + pulseLead));
+        }
+        if (m_pulseTwo.Length != 0) {
+            quiet = Math.Min(val1: quiet, val2: ((2 * m_pulseTwo.Timer) + pulseLead));
+        }
+        if ((m_triangle.Length != 0) && (m_triangle.LinearCounter != 0)) {
+            quiet = Math.Min(val1: quiet, val2: m_triangle.Timer);
+        }
+        if (m_noise.Length != 0) {
+            quiet = Math.Min(val1: quiet, val2: m_noise.Timer);
+        }
+
+        return Math.Max(val1: 0, val2: quiet);
+    }
+    // Applies the counted cycles: every timer runs them, expiring only where its channel is silent (a pulse steps its
+    // sequencer, the noise shifts, the triangle holds its step), the pulses on every other cycle by parity, and the
+    // frame counter counts them.
+    private void Settle() {
+        var cycles = m_pending;
+
+        if (cycles == 0) {
+            return;
+        }
+
+        var pulseClocks = ((cycles + (m_evenCycle ? 0 : 1)) >> 1);
+
+        m_pending = 0;
+        m_pulseOne.Step = ((byte)((m_pulseOne.Step + RunTimer(timer: ref m_pulseOne.Timer, reload: m_pulseOne.Period, clocks: pulseClocks)) & 7));
+        m_pulseTwo.Step = ((byte)((m_pulseTwo.Step + RunTimer(timer: ref m_pulseTwo.Timer, reload: m_pulseTwo.Period, clocks: pulseClocks)) & 7));
+        _ = RunTimer(timer: ref m_triangle.Timer, reload: m_triangle.Period, clocks: cycles);
+        for (var shifts = RunTimer(timer: ref m_noise.Timer, reload: (m_noise.Period - 1), clocks: cycles); (shifts != 0); --shifts) {
+            m_noise.Shift = ((ushort)((m_noise.Shift >> 1) | (((m_noise.Shift ^ (m_noise.Shift >> (m_noise.ShortMode ? 6 : 1))) & 1) << 14)));
+        }
+        m_dmc.Timer = ((ushort)(m_dmc.Timer - cycles));
+        m_evenCycle ^= ((cycles & 1) != 0);
+        m_frameCycle += cycles;
+    }
+    // Runs a timer that counts down to zero and reloads on the clock after, for some clocks; returns its expiries.
+    private static int RunTimer(ref ushort timer, int reload, int clocks) {
+        if (clocks <= timer) {
+            timer = ((ushort)(timer - clocks));
+
+            return 0;
+        }
+
+        var after = ((clocks - timer) - 1);
+        var length = (reload + 1);
+
+        if (after < length) {
+            timer = ((ushort)(reload - after));
+
+            return 1;
+        }
+
+        var (expiries, rest) = Math.DivRem(left: after, right: length);
+
+        timer = ((ushort)(reload - rest));
+
+        return (1 + expiries);
+    }
 
     private static void WritePulseControl(ref Pulse pulse, byte value) {
         pulse.Duty = ((byte)(value >> 6));
@@ -320,18 +437,33 @@ public sealed partial class HgdApu : ISnapshotable {
                 break;
         }
     }
+    // The first count after the current one at which StepFrameCounter acts in the current mode; int.MaxValue past the
+    // last, where a mode change leaves the count to run on until the next $4017 write.
+    private int NextFrameStep() {
+        ReadOnlySpan<int> steps = (m_fiveStep ? [7457, 14913, 22371, 37281, 37282] : [7457, 14913, 22371, 29828, 29829, 29830]);
+
+        foreach (var step in steps) {
+            if (step > m_frameCycle) {
+                return step;
+            }
+        }
+
+        return int.MaxValue;
+    }
     private void RaiseFrameIrq() {
         if (!m_frameIrqInhibit) {
             m_frameIrq = true;
         }
     }
     private void ClockQuarterFrame() {
+        LevelsChanged = true;
         m_pulseOne.Envelope.Clock();
         m_pulseTwo.Envelope.Clock();
         m_noise.Envelope.Clock();
         m_triangle.ClockLinear();
     }
     private void ClockHalfFrame() {
+        LevelsChanged = true;
         m_pulseOne.ClockLength();
         m_pulseTwo.ClockLength();
         m_triangle.ClockLength();

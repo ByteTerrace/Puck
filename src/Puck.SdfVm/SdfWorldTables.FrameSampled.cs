@@ -34,9 +34,12 @@ public sealed partial class SdfWorldTables {
     // One more each time a pack moved a word of the table: the cadence signature folds it as geometry, so a frame whose
     // displacements moved renders.
     private ulong m_frameSampledRevision;
-    // One more each time a pack moved a displacement's values or changed which displacements the table holds: what the
-    // pose kernel reads of the table, which its form bands and the previous frame's copies of the values are not.
-    private ulong m_displacementRevision;
+    // Whether the latest pack moved what the pose kernel reads of each displacement handle (its entry word, header and
+    // this frame's values), which the form bands and the previous frame's copies of the values are not.
+    private bool[] m_displacementMoved = [];
+    // The columns a moved height field's heights moved in (EveryColumn for any other moved displacement), so a row drawn
+    // through it over columns that stood poses nothing.
+    private (int X0, int Z0, int X1, int Z1)[] m_displacementColumns = [];
     // The form bands the table was last packed from, their live part sorted by first slot, the word they start at and
     // how many there are, whether their draw rows are still owed this frame, and the rows each names.
     private IReadOnlyList<SdfFormBand>? m_frameSampledBands;
@@ -225,6 +228,8 @@ public sealed partial class SdfWorldTables {
         m_displacementOffsets = new uint[count];
         m_displacementCurrent = new SdfSampledSnapshot?[count];
         m_displacementPrevious = new SdfSampledSnapshot?[count];
+        m_displacementMoved = new bool[count];
+        m_displacementColumns = new (int, int, int, int)[count];
         Array.Fill(array: m_displacementOffsets, value: SdfFrameSampled.None);
         var word = (SdfFrameSampled.TableHeaderWords + count);
 
@@ -235,12 +240,26 @@ public sealed partial class SdfWorldTables {
         }
         m_displacementsEnd = word;
     }
+    // Packs the displacements' entries and notes, per handle, whether anything the pose kernel reads of it moved: its entry
+    // word, its header or its values this frame (m_displacementMoved), so only the rows drawn through a moved handle pose
+    // again and move where they stand (NoteDisplacedRows).
     private int PackDisplacements(SdfFrame frame, bool programMoved) {
-        var moved = (programMoved ? WriteSampled(word: SdfFrameSampled.TableHeaderWords, words: m_displacementOffsets) : 0);
-        var currentMoved = false;
+        var moved = 0;
+        var anyMoved = false;
         var catchingUp = false;
         var nextHandle = 0;
 
+        m_displacementMoved.AsSpan().Clear();
+        if (programMoved) {
+            // The entry words as the table held them, compared before they are written so each handle knows its own.
+            var held = MemoryMarshal.Cast<byte, uint>(span: m_frameSampledRegion.ContentsAt(offset: (((long)SdfFrameSampled.TableHeaderWords) * sizeof(uint)),
+                length: (m_displacementOffsets.Length * sizeof(uint))));
+
+            for (var handle = 0; (handle < m_displacementOffsets.Length); handle++) {
+                m_displacementMoved[handle] = ((handle >= held.Length) || (held[handle] != m_displacementOffsets[handle]));
+            }
+            moved += WriteSampled(word: SdfFrameSampled.TableHeaderWords, words: m_displacementOffsets);
+        }
         foreach (var binding in frame.Program.Displacements) {
             var handle = binding.Handle;
 
@@ -252,17 +271,30 @@ public sealed partial class SdfWorldTables {
                 var header = SampledScratch(words: SdfFrameSampled.HeaderWords);
 
                 binding.Displacement.WriteHeader(header: header);
-                moved += WriteSampled(word: word, words: header);
+
+                var changed = WriteSampled(word: word, words: header);
+
+                moved += changed;
+                m_displacementMoved[handle] |= (changed != 0);
             }
             var now = frame.Sampled[handle];
             var before = (m_displacementCurrent[handle] ?? now);
             var valuesWord = (word + SdfFrameSampled.HeaderWords);
 
+            if (m_displacementMoved[handle]) { m_displacementColumns[handle] = EveryColumn; }
             if (!ReferenceEquals(objA: now, objB: m_displacementCurrent[handle])) {
-                var changed = WriteSampled(word: valuesWord, words: MemoryMarshal.Cast<float, uint>(span: now.Values));
+                var values = MemoryMarshal.Cast<float, uint>(span: now.Values);
+                // A height field whose entry stood names the columns whose heights moved, so only the rows over them pose.
+                var columns = ((!m_displacementMoved[handle] && (binding.Displacement is SdfHeightField field) && ((field.Width * field.Depth) == values.Length))
+                    ? ChangedColumns(field: field, values: values, word: valuesWord)
+                    : EveryColumn);
+                var changed = WriteSampled(word: valuesWord, words: values);
 
                 moved += changed;
-                currentMoved |= (changed != 0);
+                if (changed != 0) {
+                    m_displacementColumns[handle] = (m_displacementMoved[handle] ? EveryColumn : columns);
+                    m_displacementMoved[handle] = true;
+                }
             }
             if (!ReferenceEquals(objA: before, objB: m_displacementPrevious[handle])) {
                 moved += WriteSampled(word: (valuesWord + now.Values.Length), words: MemoryMarshal.Cast<float, uint>(span: before.Values));
@@ -270,11 +302,55 @@ public sealed partial class SdfWorldTables {
             m_displacementCurrent[handle] = now;
             m_displacementPrevious[handle] = before;
             catchingUp |= !ReferenceEquals(objA: before, objB: now);
+            anyMoved |= m_displacementMoved[handle];
         }
         m_frameSampledMoving = catchingUp;
-        if (programMoved || currentMoved) { m_displacementRevision++; }
-        if (currentMoved) { NoteDisplacedRows(); }
+        if (anyMoved) { NoteDisplacedRows(); }
         return moved;
+    }
+
+    // The columns of every height field, and of a displacement whose moved values name no columns.
+    private static readonly (int X0, int Z0, int X1, int Z1) EveryColumn = (int.MinValue, int.MinValue, int.MaxValue, int.MaxValue);
+
+    // The least rectangle of a height field's columns whose new heights differ from the words the table holds, read before
+    // they are written; an empty one (X1 below X0) when none differs.
+    private (int X0, int Z0, int X1, int Z1) ChangedColumns(SdfHeightField field, ReadOnlySpan<uint> values, int word) {
+        var held = MemoryMarshal.Cast<byte, uint>(span: m_frameSampledRegion.ContentsAt(offset: (((long)word) * sizeof(uint)), length: (values.Length * sizeof(uint))));
+        var width = field.Width;
+        var (x0, z0, x1, z1) = (int.MaxValue, int.MaxValue, -1, -1);
+
+        for (var z = 0; (z < field.Depth); z++) {
+            var now = values.Slice(start: (z * width), length: width);
+            var was = held.Slice(start: (z * width), length: width);
+
+            if (now.SequenceEqual(other: was)) { continue; }
+            var first = now.CommonPrefixLength(other: was);
+            var last = (width - 1);
+
+            while ((last > first) && (now[last] == was[last])) { last--; }
+            (x0, z0, x1, z1) = (Math.Min(val1: x0, val2: first), Math.Min(val1: z0, val2: z), Math.Max(val1: x1, val2: last), z);
+        }
+        return (x0, z0, x1, z1);
+    }
+    // Whether a displaced row reads any of a height field's columns in a rectangle: the columns its mesh's box samples
+    // (sdfMeshHeightAt: the two column centres about each point, clamped onto the lattice), widened by one each way.
+    private static bool ReadsColumns(SdfHeightField field, SdfMesh mesh, (int X0, int Z0, int X1, int Z1) columns) {
+        if (columns == EveryColumn) { return true; }
+
+        var low = mesh.PositionLow;
+        var high = mesh.PositionHigh;
+        var x0 = Math.Max(val1: 0, val2: (ColumnOf(at: low.X, origin: field.Origin.X, cell: field.Cell, count: field.Width) - 1));
+        var x1 = Math.Min(val1: (field.Width - 1), val2: (ColumnOf(at: high.X, origin: field.Origin.X, cell: field.Cell, count: field.Width) + 1));
+        var z0 = Math.Max(val1: 0, val2: (ColumnOf(at: low.Z, origin: field.Origin.Z, cell: field.Cell, count: field.Depth) - 1));
+        var z1 = Math.Min(val1: (field.Depth - 1), val2: (ColumnOf(at: high.Z, origin: field.Origin.Z, cell: field.Cell, count: field.Depth) + 1));
+
+        return ((x0 <= columns.X1) && (columns.X0 <= x1) && (z0 <= columns.Z1) && (columns.Z0 <= z1));
+
+        static int ColumnOf(float at, float origin, float cell, int count) {
+            var place = Math.Floor(d: ((((double)at) - origin) / cell));
+
+            return (int)Math.Clamp(value: (double.IsFinite(d: place) ? place : 0d), min: 0d, max: (count - 1d));
+        }
     }
 
     private sealed class ShadeFieldCursor {
@@ -416,7 +492,7 @@ public sealed partial class SdfWorldTables {
         Array.Clear(array: m_formBandRowCounts, index: 0, length: count);
         for (var pass = 0; (pass < 2); pass++) {
             for (var row = 0; (row < m_stagedCount); row++) {
-                ref readonly var draw = ref m_stagedDraws[row];
+                var draw = StagedDraw(row: row);
 
                 if ((draw.Mesh is null) || (draw.Band.IsFloor != (pass == 1))) { continue; }
 
@@ -461,13 +537,17 @@ public sealed partial class SdfWorldTables {
         }
         return -1;
     }
-    // A displaced draw's vertices move inside a box that stands, so a pack that moved displacement values notes each
-    // static displaced row as moved where it stands (conceals), which owes the world's shadows its rectangle at every entry.
+    // A displaced draw's vertices move inside a box that stands, so each row drawn through a displacement the pack moved
+    // poses again, and a static one is noted as moved where it stands (conceals), which owes the world's shadows its
+    // rectangle at every entry. A row drawn through a displacement that stood is neither.
     private void NoteDisplacedRows() {
         for (var row = 0; (row < m_stagedCount); row++) {
-            ref readonly var draw = ref m_stagedDraws[row];
+            var draw = StagedDraw(row: row);
 
-            if ((draw.Displacement is null) || (MotionSlotOf(in draw) >= 0)) { continue; }
+            if ((draw.Displacement is not { } displacement) || ((uint)displacement.Handle >= (uint)m_displacementMoved.Length) || !m_displacementMoved[displacement.Handle]) { continue; }
+            if ((displacement.Source is SdfHeightField field) && (draw.Mesh is { } mesh) && !ReadsColumns(field: field, mesh: mesh, columns: m_displacementColumns[displacement.Handle])) { continue; }
+            m_posedRows.Touch(row: row, cause: SdfPoseCauses.Displacements);
+            if (MotionSlotOf(in draw) >= 0) { continue; }
             var live = RowSelection(row: row, box: out var box, glass: out var glass);
 
             NoteMotion(cause: SdfMotionCause.Draw, row: row, wasLive: live, before: in box, wasGlass: glass, isLive: live, after: in box, isGlass: glass,

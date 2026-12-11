@@ -8,7 +8,7 @@ namespace Puck.World;
 public sealed partial class WorldRecipientView(Func<WorldDefinition> definition, Func<StateArena> arena, Principal? recipient,
     WorldDisclosureTier ceiling, Func<bool> observes, WorldDisclosureImages images, string authority,
     Func<ArenaTime> time, Func<bool>? operates = null, Func<bool>? readsDocument = null,
-    Func<Puck.Abstractions.Machines.IMachineValidationCatalog?>? machines = null) {
+    Func<Puck.Abstractions.Machines.IMachineValidationCatalog?>? machines = null) : IWorldFieldDisclosure {
     internal WorldDefinition Source => definition();
     /// <summary>Gets the host's machine vocabulary, whose provider descriptors say which machine configuration fields
     /// name a state row, or <see langword="null"/> when the host carries none.</summary>

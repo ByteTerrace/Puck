@@ -106,12 +106,12 @@ unrelated comment) **[checked]**: the hit-decision mechanism is unbuilt.
 **Hidden information.** The page says a world "decides what an observer
 receives" and never says that the authority's own host sees everything,
 including every hand at a table it hosts: "Local presentation is unfiltered by
-design" (`docs/plans/disclosure.md:182-188`) **[checked]**. The structural
+design" (`docs/plans/disclosure.md` as the round read it) **[checked]**. The structural
 disclosure fix is a plan whose chokepoint does not exist yet (`WorldRecipientView`
 is not in the tree; `WorldStateDisclosure` and `WorldStateReadView` still are,
 `src/Puck.World.Schema/WorldStateDisclosure.cs:61`,
 `src/Puck.World.Server/WorldStateReadView.cs:10`) and whose harness is red at
-named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
+named doors (`docs/plans/disclosure.md` as the round read it) **[checked]**.
 
 ### 1.2 Where the documents and the code disagree
 
@@ -178,7 +178,9 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
   statement: door-by-door enforcement "does not converge, because every verb,
   sink, codec and admission path that reaches `WorldServer.Definition` or
   `WorldServer.Arena` is a door, and a new one leaks by forgetting a check it
-  never knew it owed" (`docs/plans/disclosure.md:9-13`) **[checked]**. Until
+  never knew it owed" (`docs/plans/disclosure.md` as the round read it; the
+  argument now stands in [the withdrawal chokepoint](../../plans/disclosure/withdrawal-chokepoint.md#why-guarding-each-path-does-not-converge))
+  **[checked]**. Until
   step 5's `internal` wall lands, the guarantee is review.
 - **Replay as audit.** Determinism makes a tape reproduce an authority's run,
   but the authority chooses what it tapes and holds the tape. A tape proves
@@ -291,7 +293,7 @@ are grouped; the first in each group carries the citations.
 - **Today:** by construction the authority reads its own state; the disclosure
   plan protects recipients from the authority, never the authority from itself
   ("Who is trusted. The engine's own C# is trusted code: the authority's
-  program", `docs/plans/disclosure.md:56-58`) **[checked]**. The model's own
+  program", now in [the state and language register](../state-and-language.md)) **[checked]**. The model's own
   escape is choosing the authority: "Video remains correct wherever hidden
   information forbids handing over the tape" (`docs/architecture/worlds.md:1480`)
   presumes a trusted authority exists to render the video. For two players at a
@@ -300,7 +302,7 @@ are grouped; the first in each group carries the citations.
   party **[general]**.
 - **Severity:** critical for the casino fantasy wherever a participant is the
   host; low on a studio silo once the disclosure plan lands (its doors are red
-  today, `docs/plans/disclosure.md:797-811`).
+  today, `docs/plans/disclosure.md` as the round read it).
 
 #### A5. The authority chooses the dice
 

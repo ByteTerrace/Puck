@@ -71,11 +71,11 @@ public static class RuleDataflow {
     /// cell they write, and every fact they observe. A firing that queued an arm is never taken as settled, so the
     /// facts only a queued arm and its sources carry are left out; every other facet-bearing fact the compiler created
     /// for the rule is included wherever it sits (<see cref="RuleNeeds.FacetFacts"/>), and so is every read of the
-    /// tick beyond the deadline's own (<see cref="RuleNeeds.TickReads"/>).</summary>
+    /// tick beyond the deadline comparisons' own (<see cref="RuleNeeds.TickReads"/>).</summary>
     /// <param name="rule">The compiled rule.</param>
     /// <param name="reads">The rows being collected: the reads and the writes.</param>
     /// <param name="facts">The needs being built, with every facet-bearing fact instance recorded.</param>
-    /// <param name="deadline">The gate's deadline conjunct, or <see langword="null"/>.</param>
+    /// <param name="deadline">The gate's deadline comparisons, or <see langword="null"/>.</param>
     public static void CollectFiring(CompiledRule rule, List<CellAccess> reads, RuleNeedsBuilder facts, RuleDeadline? deadline = null) {
         CollectJudgement(deadline: deadline, facts: facts, reads: reads, rule: rule);
 
@@ -106,7 +106,7 @@ public static class RuleDataflow {
         if (needs.ReadsSearchPly) {
             facts.MarkReadsSearchPly();
         }
-        if (needs.TickReads > ((deadline is null) ? 0 : 1)) {
+        if (needs.TickReads > (deadline?.TickReads ?? 0)) {
             facts.MarkReadsTick();
         }
 
@@ -181,8 +181,8 @@ public static class RuleDataflow {
     /// <param name="rule">The compiled rule.</param>
     /// <param name="reads">The read set being collected.</param>
     /// <param name="facts">The needs being built, with every facet-bearing fact instance recorded.</param>
-    /// <param name="deadline">The gate's deadline conjunct, whose tick side is the schedule's wake rather than a read,
-    /// or <see langword="null"/>.</param>
+    /// <param name="deadline">The gate's deadline comparisons, whose tick sides are the schedule's wake rather than
+    /// reads, or <see langword="null"/>.</param>
     public static void CollectJudgement(CompiledRule rule, List<CellAccess> reads, RuleNeedsBuilder facts, RuleDeadline? deadline = null) {
         ArgumentNullException.ThrowIfNull(argument: rule);
         ArgumentNullException.ThrowIfNull(argument: reads);
@@ -190,16 +190,17 @@ public static class RuleDataflow {
 
         for (var index = 0; (index < rule.Gate.Length); index++) {
             var token = rule.Gate[index];
-            var deadlineHere = ((deadline is not null) && (deadline.Token == index));
+            var tickOnLeft = false;
+            var deadlineHere = ((deadline is not null) && deadline.Holds(tickOnLeft: out tickOnLeft, token: index));
 
-            if (deadlineHere && deadline!.TickOnLeft) {
-                deadline.CollectTickSide(reads, facts);
+            if (deadlineHere && tickOnLeft) {
+                deadline!.CollectTickSide(facts: facts, reads: reads, token: index);
             } else {
                 token.LeftSource.CollectReads(into: reads);
                 CollectSourceFacts(into: facts, source: token.LeftSource);
             }
-            if (deadlineHere && !deadline!.TickOnLeft) {
-                deadline.CollectTickSide(reads, facts);
+            if (deadlineHere && !tickOnLeft) {
+                deadline!.CollectTickSide(facts: facts, reads: reads, token: index);
             } else {
                 token.RightSource.CollectReads(into: reads);
                 CollectSourceFacts(into: facts, source: token.RightSource);
@@ -417,9 +418,9 @@ public static class RuleDataflow {
         return [.. rows];
     }
     /// <summary>Returns whether an access reaches a frame that binds sweeps over a row family to one member: any access
-    /// but one only another member's bindings make (<see cref="CellAccess.OwnMember"/>).</summary>
+    /// but one only another member's bindings make (<see cref="CellAccess.ReachedBy"/>).</summary>
     /// <param name="access">The access.</param>
     /// <param name="member">The family index the frame binds, or <see langword="null"/> for every member.</param>
     /// <returns><see langword="true"/> when the access is the frame's.</returns>
-    public static bool InScope(CellAccess access, int? member) => ((member is not { } scope) || !access.OwnMember || (access.Member == scope));
+    public static bool InScope(CellAccess access, int? member) => ((member is not { } scope) || access.ReachedBy(member: scope));
 }

@@ -1,0 +1,136 @@
+// Sternhalma (Chinese checkers) on a game station (../standard/games/sternhalma/station.puck), on a station of its own
+// (game-stations.puck's gameStationRoom, booted on Sternhalma): `puck test worlds/debug/sternhalma-station-tests.puck
+// --reproduce`. The star's holes are 10 cm apart round the board area's middle (0, 0): hole (q, r) at
+// x = 0.1 (q + r / 2) and z = 0.0866 r, the glass at y = 0.95. Hole 6 is (1,-5), at (-0.15, -0.433), and hole 15 (1,-4),
+// at (-0.1, -0.346). The near place plays cyan (side 0), the far place pink (side 3), and the computer plays a side whose
+// chair stands empty.
+
+schema: "puck.world.definition.v1"
+documentId: "sternhalma-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(
+  stations: [rootStation],
+  start: 0,
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["sternhalma"])
+)
+
+// With both chairs empty the computer plays both sides, and the marbles stand in their holes.
+test "the computer plays both empty chairs" {
+  when {
+    ticks 600
+  }
+  expect {
+    sternhalmaTable[0] == 1
+    sternhalmaShown[0] == 1
+    sternhalmaMoves[0] >= 2
+    sternhalmaLive["station0-marble0"] == 1
+    sternhalmaLive["station0-marble10"] == 0
+  }
+}
+
+// A player sitting down at the left place before the first move makes the game four sides: amber's marbles are set out
+// at the left point and the computer takes green's empty chair.
+test "a player at the left place makes the game four sides" {
+  when {
+    ticks 3
+    seat2: body.pose 1.7 0 0 90 0 0 1
+    ticks 3
+    seat2: body.press interact 1 0.2 1
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.left == 1
+    sternhalmaSidesOf[0] == 27
+    sternhalmaMarbleOf0[10] >= 0
+    sternhalmaLive["station0-marble10"] == 1
+    sternhalmaLive["station0-marble40"] == 1
+    sternhalmaComputers[0] == 25
+  }
+}
+
+// Seated at the near chair, a pick on one of its marbles selects it and lights every hole it can reach; a pick on one of
+// those holes moves it there.
+test "a seated player selects a marble, sees its reach and moves it" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.15 3 -0.433
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+  }
+  expect {
+    sternhalmaPickedOf0.near == 6
+    sternhalmaHint0[15] == 1
+    sternhalmaRingCodeOf0[6] == 5
+    sternhalmaRingCodeOf0[15] == 6
+    gameStationStatus[0] == "CYAN TO MOVE"
+  }
+}
+
+test "a pick on a reachable hole moves the selected marble" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.15 3 -0.433
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: source.pointer.origin -0.1 3 -0.346
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    sternhalmaBoard0[15] == 7
+    sternhalmaBoard0[6] == 0
+    sternhalmaLastTo[0] == 15
+    sternhalmaTurn[0] == 3
+    sternhalmaPickedOf0.near == -1
+    sternhalmaRingCodeOf0[15] == 1
+  }
+}
+
+// The cancel button lets a selection go.
+test "the cancel button lets a selection go" {
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.direction 0 -1 0
+    seat1: source.pointer.origin -0.15 3 -0.433
+    ticks 3
+    seat1: body.press confirm
+    ticks 3
+    seat1: body.press cancel
+    ticks 3
+  }
+  expect {
+    sternhalmaPickedOf0.near == -1
+    sternhalmaHint0[15] == -1
+    sternhalmaRingCodeOf0[6] == 1
+  }
+}
+
+// Once a game is decided, a pick anywhere starts the next.
+test "a pick on a decided game starts the next" {
+  given {
+    sternhalmaWinner[0] = 3
+  }
+  when {
+    seat1: body.press interact
+    ticks 5
+    seat1: body.press confirm
+    ticks 3
+  }
+  expect {
+    sternhalmaWinner[0] == -1
+    sternhalmaGames[0] == 1
+    sternhalmaBoard0[0] == 1
+  }
+}

@@ -82,6 +82,11 @@ public sealed partial class WorldColliderSet {
         public ulong Hash;
         public FixedStaticCollider? LiveField;
         public bool Posed;
+        // For a row met from one side (WorldSolid.From): that direction in the world, the furthest its colliders reach
+        // along it, and the box that holds them. An empty box for any other row.
+        public FixedVector3 SideAxis;
+        public FixedQ4816 SideTop;
+        public FixedAabb SideBox = FixedAabb.Empty;
 
         public void Record(in FixedStaticCollider collider, bool contact, bool holdable) {
             Colliders.Add(item: collider);
@@ -137,7 +142,30 @@ public sealed partial class WorldColliderSet {
         }
         (posed.Origin, posed.Rotation, posed.Scale, posed.Panel, posed.NetRevision) = (origin, rotation, scale, panel, revision);
         (posed.Hash, posed.LiveField, posed.Posed) = (hash.Value, m_liveFields[row], true);
+        PoseSide(posed: posed, rotation: rotation, row: row);
         m_refreshHash.Add(value: posed.Hash);
+    }
+    // A sided row's direction in the world, how far its colliders reach along it and the box that holds them, as
+    // PassedSides reads them. A convex collider reaches as far as its support point; a field collider or a half-space,
+    // which has no support map, as far as its bounds, so a field met from one side is measured from its frame's box.
+    private void PoseSide(int row, PosedRow posed, FixedQuaternion rotation) {
+        var ordinal = m_rowSideOrdinals[row];
+
+        if (ordinal < 0) { return; }
+
+        var axis = rotation.Rotate(vector: m_sideDirections[ordinal]);
+        var box = FixedAabb.Empty;
+        var top = FixedQ4816.MinValue;
+
+        foreach (var collider in posed.Colliders) {
+            var bounds = collider.WorldBox();
+
+            box = box.Enclose(other: in bounds);
+            top = FixedQ4816.Max(x: top, y: ((collider.Kind is FixedStaticColliderKind.Field or FixedStaticColliderKind.HalfSpace)
+                ? (FixedVector3.Dot(left: bounds.Center, right: axis) + FixedVector3.Dot(left: bounds.Extent, right: FixedVector3.Abs(value: axis)))
+                : FixedVector3.Dot(left: collider.SupportPoint(direction: axis), right: axis)));
+        }
+        (posed.SideAxis, posed.SideBox, posed.SideTop) = (axis, box, top);
     }
     private void PoseAttachedRow(int row, FixedVector3 origin, FixedQuaternion rotation, FixedQ4816 scale) {
         var (placement, creation, _, _, reflection) = m_attachedRows[row];

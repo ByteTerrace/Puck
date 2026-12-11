@@ -30,7 +30,9 @@ extends = ":workspace"
 # worktree (.claude/worktrees/<name>) has that worktree as its root, and its common Git directory and the shared leases
 # are the main checkout's, outside it: each machine grants those two absolute paths (`git rev-parse
 # --path-format=absolute --git-common-dir` and the main checkout's .claude/leases) in its own ~/.codex/config.toml
-# under [permissions.puck.filesystem], which layers onto this profile.
+# under [permissions.puck.filesystem], which layers onto this profile. That file must then also set a top-level
+# default_permissions (":workspace"), which this one overrides inside the checkout: Codex refuses to load a config that
+# defines a permissions profile without one, and outside the checkout the machine's file is the whole config.
 [permissions.puck.filesystem.":workspace_roots"]
 ".git" = "write"
 ".claude/leases" = "write"

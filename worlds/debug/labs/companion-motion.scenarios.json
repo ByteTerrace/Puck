@@ -1,0 +1,688 @@
+{
+  "schema": "puck.motion.scenarios.v1",
+  "layout": "companion-motion",
+  "settle": 60,
+  "pose": [
+    0,
+    0,
+    12,
+    180
+  ],
+  "scenarios": [
+    {
+      "name": "hover",
+      "note": "Both at rest by seat 1, content: Mintstitch's wings beat about 2.8 times a second with the lower pair a little behind, Tangerine's flippers scull about 1.9 times a second, each bobbing with its beat; the eye holds on its owner. The first twelve stills are one tick apart, a whole wing beat; the rest are a third of a second apart, the bob.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        }
+      ],
+      "capture": [
+        {
+          "from": 90,
+          "to": 101,
+          "step": 1
+        },
+        {
+          "from": 110,
+          "to": 170,
+          "step": 10
+        }
+      ],
+      "tail": 10
+    },
+    {
+      "name": "blink",
+      "note": "Each lid closes from its content half-lid, holds and reopens within 0.2 s, moving on every frame between ticks; the two start a tick apart here and never blink in step on their own.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 2,
+          "run": "body.register companionBlink 10080 11"
+        },
+        {
+          "at": 3,
+          "run": "body.register companionBlink 10080 10"
+        }
+      ],
+      "capture": [
+        {
+          "from": 0,
+          "to": 12,
+          "step": 1
+        }
+      ],
+      "tail": 10
+    },
+    {
+      "name": "startle",
+      "note": "A swing at seat 1's companion: both flare (wings back, flippers up), kick up and nose back, eyes wide, and the scare's lavender cross-fades in over content with no dark frame before it snaps to the inner folds; then they settle.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 2,
+          "run": "lab.swing"
+        }
+      ],
+      "capture": [
+        {
+          "from": 0,
+          "to": 30,
+          "step": 2
+        }
+      ],
+      "tail": 70
+    },
+    {
+      "name": "mood-content",
+      "note": "A slow shared breath: half lid, level hover, the roots, ruff and lower eye lip (the lower dome and keel) lit seafoam. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 0 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 0 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-happy",
+      "note": "Lift and settle: the lid lifts, two gold bands skip outward on the wings, the dome's equator, lower bezel, keel and flipper lips light. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 1 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 1 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-delighted",
+      "note": "Springs open: wide eye looking up, wings and flippers thrown wide past their pose and back, the whole wings and dome chartreuse. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 2 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 2 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-curious",
+      "note": "Tilts toward the find: eye turned and body banked to the near side, one cyan band on the near upper wing, the near cheek and bezel quadrant. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 3 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 3 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-thinking",
+      "note": "Turns inward: heavy lid, eye up and away, a slow violet band. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 4 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 4 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-worried",
+      "note": "Hesitates mid-hover: two uneven orange catches at the wing roots, the near upper wing lifted. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 5 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 5 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-scared",
+      "note": "Recoils and draws in: wide eye, wings pulled forward (flippers thrown up), icy lavender snapped into the inner folds and ruff (the upper dome), trembling. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 6 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 6 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-angry",
+      "note": "Leans forward and braces: low lid, nose down, scarlet beating twice from the roots, the lower wings heaviest (a dome belt, keel and flippers together). The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 7 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 7 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-sad",
+      "note": "Sags and looks down: cobalt draining toward the lower wing tips (pooling below the eye). The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 8 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 8 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-tired",
+      "note": "Struggles to stay up: heavy lid, low hover, slow small beat, one ochre lift at the lower stitch tips (the keel's middle) fading. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 9 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 9 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-sleepy",
+      "note": "Eyes close and the body settles: the ruff (the dome's base) alone breathes indigo. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 10 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 10 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-proud",
+      "note": "Chin high, open stance: orchid rising through the upper wings and the top eye lip (the crown cap, top bezel and spoon rims), then held. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 11 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 11 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-sheepish",
+      "note": "Glances away and tucks: half lid, eye turned to the far side, a brief rose blush low on the far side. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 12 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 12 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-determined",
+      "note": "Leans into the route: spring green sweeping from the roots (across the belt) and held. The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 13 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 13 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mood-focused",
+      "note": "Squares up and tracks: steady ice-blue brackets, two short upper stitch roots and two eye arcs (bezel arcs and a short keel). The stills at 3, 6 and 9 ticks show the change cross-fading and the kick it arrives with; 15 and 45 the held pose.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 1"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 0 14 2"
+        },
+        {
+          "at": 0,
+          "run": "companion.mood 1 14 2"
+        }
+      ],
+      "capture": [
+        3,
+        6,
+        9,
+        15,
+        45
+      ],
+      "tail": 25
+    },
+    {
+      "name": "mintstitch-dart",
+      "note": "Seat 1 is moved twelve metres south at tick 40 and Mintstitch darts after her: nose down, wings (flippers) drawn in as it accelerates, banking into its turn, its eye on her; then the brake, nose up, and the settle into a hover. Read the side and chase cameras for the pitch and the path.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 1 0"
+        },
+        {
+          "at": 40,
+          "run": "body.pose 0 - 24 - - - 0"
+        },
+        {
+          "at": 150,
+          "run": "body.register companionActive 1 0"
+        }
+      ],
+      "capture": [
+        {
+          "from": 41,
+          "to": 92,
+          "step": 3
+        }
+      ],
+      "tail": 160
+    },
+    {
+      "name": "mintstitch-follow",
+      "note": "Seat 1 walks south for three seconds from tick 40 and Mintstitch keeps beside her: the glide's held sweep and nose-down trim, the quicker beat at speed, and the ease back to a hover when she stops.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 1 0"
+        },
+        {
+          "at": 40,
+          "run": "body.fly 1 0 0 0 0 0 3"
+        },
+        {
+          "at": 150,
+          "run": "body.register companionActive 1 0"
+        }
+      ],
+      "capture": [
+        {
+          "from": 45,
+          "to": 155,
+          "step": 10
+        }
+      ],
+      "tail": 160
+    },
+    {
+      "name": "tangerine-dart",
+      "note": "Seat 1 is moved twelve metres south at tick 40 and Tangerine darts after her: nose down, wings (flippers) drawn in as it accelerates, banking into its turn, its eye on her; then the brake, nose up, and the settle into a hover. Read the side and chase cameras for the pitch and the path.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 0"
+        },
+        {
+          "at": 40,
+          "run": "body.pose 0 - 24 - - - 0"
+        },
+        {
+          "at": 150,
+          "run": "body.register companionActive 1 0"
+        }
+      ],
+      "capture": [
+        {
+          "from": 41,
+          "to": 92,
+          "step": 3
+        }
+      ],
+      "tail": 160
+    },
+    {
+      "name": "tangerine-follow",
+      "note": "Seat 1 walks south for three seconds from tick 40 and Tangerine keeps beside her: the glide's held sweep and nose-down trim, the quicker beat at speed, and the ease back to a hover when she stops.",
+      "form": "suited",
+      "steps": [
+        {
+          "at": 0,
+          "run": "lab.feed.off"
+        },
+        {
+          "at": 0,
+          "run": "body.register companionActive 2 0"
+        },
+        {
+          "at": 40,
+          "run": "body.fly 1 0 0 0 0 0 3"
+        },
+        {
+          "at": 150,
+          "run": "body.register companionActive 1 0"
+        }
+      ],
+      "capture": [
+        {
+          "from": 45,
+          "to": 155,
+          "step": 10
+        }
+      ],
+      "tail": 160
+    }
+  ]
+}

@@ -17,4 +17,4 @@ Windowed checks owed on both Direct3D 12 and Vulkan:
 
 ---
 
-[Plans](README.md) · [Visibility](visibility.md) · [Illumination](illumination.md) · [Open items](open-items.md#residency-and-streaming)
+[Plans](README.md) · [Visibility](visibility.md) · [Illumination](illumination.md) · [Streaming and memory](streaming-and-memory.md)

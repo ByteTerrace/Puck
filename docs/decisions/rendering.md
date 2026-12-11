@@ -51,7 +51,11 @@ price what the mesh pipeline costs instead:
   draw, never a stamp registration, program instances or a palette copy.
   Spawning, despawning or restyling such a body never rebuilds the program.
   An articulated creation takes a root transform plus one slot per part that
-  moves on its own, not one per shape.
+  moves on its own, not one per shape. Those slots are a seat the creation's
+  registration keeps for its life, and each region of the stamp pool (the
+  articulated seats, the rigid templates, the guess rows) grows geometrically
+  and otherwise stands, so a body coming, going or changing form moves no
+  other body's slots and lays nothing out again.
 - **No scene ceiling is sized for a worst case.** There is no per-creation
   shape cap, no fixed registration pool and no transform reservation for
   shapes a world does not have; buffers are allocated for what the world holds
@@ -82,6 +86,152 @@ price what the mesh pipeline costs instead:
 - **Performance is read, not ledgered.** [The frame-rate
   bar](#the-pipeline-foundation) is the worst frame at the highest quality,
   read on a quiet machine with GPU counts beside it.
+
+## A program is composed from segments that keep their seats
+
+A scene's program is one packed stream. Emitting it whole on every change runs
+every emitter on the frame thread, so one body changing form costs the frame
+what the world costs. A program is therefore linked from retained **segments**
+(`SdfProgramSegments`). Each emitter names the
+segments it owns and a revision for each; a segment is emitted alone when its
+revision moves, kept while it stands and dropped when its owner stops naming
+it. The frame thread emits what changed; a worker links the kept segments and
+builds the program (`SdfCompositionFrameSource.StartBuild`).
+
+**A segment holds a seat.** Everything a program addresses by number is
+positional (instance ordinals, material ids, dynamic slots), and other systems
+key by those numbers: the pick map, the mesh rows, the bake's groups, the slot
+histories. A segment therefore keeps the range of ordinals and of ids it was
+emitted at for as long as its sizes stand, and emits against a builder that
+hands out those absolute numbers (`SdfProgramBuilder.BeginSegment`). An
+ordinal nothing holds is a vacant instance and an id nothing holds a neutral
+material. So a segment coming, going or changing moves no other segment's
+numbers. Renumbering at link was rejected: it would keep emission proportional
+and leave every consumer keyed by a number paying for the whole program again.
+
+**A slot is a seat of one space.** Every owner of a row in the composition's
+dynamic-transform table takes it from one seat space (`SdfSlotSeats`): an
+articulated registration (`WorldCreationInstances.SeatPool`), a rigid template,
+the guess layer, a screen's placement, a body drawn across a seam, and a rigid
+copy's root, which the composition seats itself. An emitter names the space it
+takes from (`ISdfSceneEmitter.Seats`), and a composition refuses emitters that
+name two. A seat is taken first fit and kept until its owner gives it back, so
+no owner's rows are placed after another's capacity: an owner coming, going or
+resizing, or the table growing past the space's end, moves no other row, emits
+no other segment, holds no capture and leaves every bake plan that reads the
+rows it read standing (`SdfMeshPathBake.PosesHeld` compares those rows alone).
+A row given back reads parked from the next pack (`SdfSlotSeats.ParkUnheld`), and
+each seat carries a tag the cadence ledger and `world.budget` name rows by. Laying
+emitters' slots contiguously, one region after another, was rejected: a region
+that grows shifts everything laid after it, and a padded or relocating layout only
+moves where the shift lands. The one capture the composition still holds back is
+a build that changes the rigid templates' instance ranges, which the copies name
+(`SdfCompositionFrameSource.LayoutWaiting`).
+
+**A build names what it changed.** The link knows which segments only one of
+two programs holds. A segment both hold can still change: its hard shapes lose
+their step scales when a segment linked after it starts to read their
+magnitude. The build compares the step scales the two built programs computed
+(`SdfProgram.ShapeStepScaleAt`, after admission rewrote the instructions) and
+names every such segment as well; an estimate from the instructions as emitted
+can disagree with the program and is not used. `SdfProgramDelta` carries the
+ordinals, ids and slots of all these segments (`SdfProgramChanges`) beside the
+words that differ. A reader that holds the
+earlier program takes everything outside them as it stands. A reader that
+cannot use them falls back to treating the whole program as changed, which is
+always correct.
+
+**A segment's words hold a seat too.** The packed stream addresses its tables by
+number as well: an instruction's row in the header, data and bound tables, a
+directory entry's row, and the absolute vectors that locate rigid leaves, side
+tables, part records, paints and shade programs. Laid from the counts, one
+segment changing size moved every later table base and every record that named
+one, so a body's form switch wrote nearly the whole program on the frame thread.
+A segment therefore also holds a seat in four lanes of the stream
+(`SdfProgramSegments`): instruction rows, directory rows, field heap vectors and
+appearance heap vectors, each sized by a bound the segment states from its own
+instructions as emitted (`SdfProgram.SegmentStartsOf`, `HeapVectorBoundOf`,
+`SdfAppearance.TailVectorsOf`). A composed program declares each table at the
+room the composition provisioned (`SdfProgramPlacement`, `SdfProgram.Layout`)
+and packs each segment's records at its seats, translating every number it
+writes. No kernel walk changes: the kernels find the tables from the header's
+counts, which are now rooms, and every other table from the absolute offsets the
+stream carries, and a row no segment holds is never reached, since no instance or
+world-list entry names it. The segment directory is walked in the order of the
+instance ordinals, so a segment's directory rows are taken in the gap between its
+instance neighbours' (`SdfProgramSegments.DirectoryGap`); one whose rows do not
+fit there is emitted again at the top, as one that outgrew its ordinals is.
+Parts share leaves by geometry within one segment, since a record in one
+segment's seat may name only that segment's rows. Rooms grow by a quarter again
+past a top, and a grown room lays the stream again.
+
+The delta is then named from the seats (`SdfProgram.TryAddRunsFrom`): a segment
+seated where the held program held none is owed whole, a seat the held program
+held exactly and the tables every program holds are compared, and a seat no
+segment holds is owed nothing, whatever stale words the device still holds
+there. A switch writes the arriving form's words and the instance and directory
+words around it, and a departure only those. A freed seat may be taken by
+another segment in the next build: every frame reads the words its own flush
+gave it (`GpuRegion`'s residency contract), so a frame in flight never reads the
+new segment's words under the old directory. Reserving headroom per segment,
+laying volatile segments last and relocating the stream were rejected: each
+moves where the shift lands without removing it.
+
+**What the scene emitter names.** Its screens and static placements are one
+segment, each stamp-pool registration one, and the rigid templates one, each
+emitted when a revision component it reads moves (`WorldSceneEmitter.EmitSegments`).
+An emitter that names nothing is one segment, emitted whenever it is asked.
+
+**A reconcile follows the rows that changed.** What the stamp pool registers
+is reconciled before the emission, and the same rule holds there: a body's
+change of look, cases, scale, occupant or activity reconciles that body's
+forms and rigid copy alone (`WorldCreationInstances.ReconcileBodies`), named
+by the client's appearance journal (`IWorldStampSource.AppearanceChanges`) and
+the census (`WorldBodyStampCensus.TryRefreshChanged`). The pool keeps its
+indexes (body readers, wakes, the state watch, held cells, clips, mesh draws)
+by entry, so the next pack visits only that body's registrations. Only a
+document delivery reconciles every row and body. What a new form's
+registration derives (its rig, followed rig, motion plan and part table) is
+derived on a worker before the census stamps the body with it
+(`WorldLookCompositions.TryPrepared`); the body draws its old form meanwhile,
+as it does while the new form's meshes bake.
+
+**Holes are bounded.** A segment never seen is emitted at the top of the seats.
+While holes outweigh what is held, the topmost segment is emitted again into
+the lowest hole that fits it, one a pass, and seats that cannot settle start
+over before a ceiling.
+
+**The pool keeps no form an author did not ask for.** A released form's segment
+is dropped at once, so the program's words return to what they were; a form
+kept dormant would stay in the program, and which forms are worth their words
+is authored (`WorldRowSelector.Resident`).
+
+**A program larger than its tables waits for room.** The tables grow at run time,
+and the memory a growth needs is made on the provisioning thread: the source
+asks its reader before a frame first carries a built program
+(`ISdfFrameSource.AdmitBuilds`), the residency reserves the room at its next
+pack (`SdfWorldTables.TryReserveProgram`), and until it stands the frames go on
+carrying the held program with live poses. A refused growth is the reader's
+refusal, never a stall.
+
+**The bake follows the change set.** The mesh bake keeps every group the change
+set does not reach as it stands, and plans and places only the rest
+(`SdfMeshPathBake.Restart`). A placed group takes what the library holds of its
+geometry, or for a dynamic group of its form, without a copy. A mesh's triangles
+carry material ids, so a mesh held under ids that all moved alike (a form
+admitted again at another seat) is drawn at that offset
+(`SdfMeshLibrary.TryTakeCarried`). Only a mesh held under ids that moved apart is
+renumbered by a copy, and never under the gate the frame takes: the build's
+thread makes it ahead of the frame, or a pool worker after it
+(`SdfMeshPathBake.TakeFor`). A geometry's key is hashed in two levels, the
+instruction stream once and each tier's tail over that digest, so asking which
+rung of a group's ladder a store holds reads no instruction
+(`SdfMeshGeometryBuilder.FormAt`).
+
+The packed stream itself still shifts: its tables are laid out from their
+counts, so a segment that changes size moves the words after it, and the upload
+copies what moved. Giving each segment its own addressed words is [open
+work](../plans/open-items.md).
 
 ## Scene light is converted to display values once, at the end of each view's graph
 
@@ -413,8 +563,11 @@ writes makes a driver specialize a pipeline the engine did not enumerate.
 behalf is either the interpreter kernel, whose per-pixel work is bounded by the
 program's static cost and which reads only the program's own slice, or a
 kernel the engine emitted from the same canonical stream through the same op
-table; every shading dispatch that may run a program is a job sized to at most
-`SdfShadeProgram.MaxWork` of predicted work; and no shadow slot a program's
+table; every group that may run a program is admitted within
+`SdfShadeProgram.MaxWork` of predicted work, and every shading dispatch of such
+groups is a job of at most `SdfShadeDispatch.MaxJobWork`, a bound on what one
+dispatch holds between preemption points, never a frame-time control, so a view
+of ordinary programs shades each bin in one dispatch a kernel; and no shadow slot a program's
 response can reach is left unqueried. Five doors enforce it, and no caller has
 a way around one:
 
@@ -856,6 +1009,47 @@ tier's period by a lead on the same floor (`PresentationPhases`), which only
 moves one update earlier and never onto a step's frame, so the spread costs no
 rate and needs no clock of its own ([visibility](../plans/visibility.md)).
 
+## A still tile shades at a quarter rate
+
+The views pass costs what it shades for each pixel (the light walk, the
+materials and the reflection's share), not a fixed stage, so a tile that holds
+still shades one sample a 2×2 cell ([how the rate is decided](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)).
+
+- **The compaction happens before dispatch.** A qualified tile goes to its
+  bin's quarter twin, whose 64 lanes shade four tiles. A rate that picks a
+  cell's shading lane by lane index leaves a wave holding its idle lanes: an
+  earlier one did, so at quarter rate 16 of 64 lanes shaded and the pass cost
+  the same. Compacting in the tile lists keeps a group dense at any
+  wave size (wave32 or wave64 on RADV, 32 on NVIDIA) and needs no wave
+  intrinsic.
+- **The smooth mark is measured so the rate does not move it.** At quarter rate
+  a 2×2 cell holds one sample, so a forward difference reads zero inside a cell
+  and two pixels' change across one: a tile that measured smooth at full rate
+  measured twice as rough once quarter-rated, fell back, and measured smooth
+  again, and the oscillation coupled across tiles into a crawl. The resolve
+  therefore measures half the central difference (samples two pixels apart),
+  which reads the same gradient at either rate, and keeps a mark until the
+  contrast passes half as much again (`SdfResolveSmoothHold`).
+- **The decision is split by what each pass can see.** What a tile's own pixels
+  say is known when the surface pass writes their records, whose group holds
+  four whole tiles, so it writes one survey word a tile. What the ring and the
+  edge search would say needs neighbouring tiles that another group writes, but
+  the edge search's reach (`SDF_EDGE_REACH`) lies inside the eight neighbours,
+  so the filter qualifies a tile from its neighbours' surveys and
+  anchors instead of running the search. The neighbour test is stricter than
+  the ring: a tile beside one holding an edge stays at full rate. The one seed
+  it does not exclude outright is a draw folded back over itself whose far
+  layer lies within a footprint of the near layer's tangent plane while
+  clearing it by more than the 1.25 footprints an occlusion seed needs.
+- **Invariants.** An undecided frame is full rate everywhere: the filter reads a
+  survey only when `sdfViewsRateOpens` holds, which shares the surface pass's
+  write condition (`sdfViewsRateDecides`). A quarter tile's sampled pixel is
+  the one views shades, named for both by one function
+  (`sdfShadeQuarterSample`). A quarter tile's record holds `SdfViewsEdgesNone`,
+  which is what the search would have written there.
+- **Rejected: one fused views and filter kernel.** It measured slower: one heavy
+  kernel lost occupancy across the program-specialized jobs.
+
 ## A world's shadows are drawn once, and cost what moved
 
 **The problem.** Cascades a view draws for itself, fitted to the slice of the
@@ -962,6 +1156,265 @@ it renders again exactly when a layer it reads changes. Where the guarantee
 stops: a caster no box bounds (a seeded motion history, an unboxed draw) owes
 the whole layer, and a far moving caster's rectangles wait for the far period.
 
+## One change record answers what changed since an endpoint
+
+**The problem.** Several systems each worked out what changed since they last
+looked: the GPU tables, the shadows, the indirect light, the bake, navigation
+and the authority's install. The owner's rule is that one mechanism answers a
+shared question in its home and every consumer reads it
+([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)). The change record is
+that answer for "what changed since my endpoint", at two granularities:
+
+- **Which rows of a table changed since my endpoint?** Asked every frame by
+  each GPU table's consumers (the residency's tables, each view, the dresser),
+  which may skip frames.
+- **Where did the static scene's casters change since my endpoint?** Asked by
+  a consumer that holds a drawing of the static scene across frames and must
+  redraw only where a caster changed: the distant shadow map.
+
+Three questions look like these and are not, so the record leaves them out:
+
+- **Is this the same field?** `SdfProgram.Of` and `SdfProgram.SharesField`
+  answer identity, not change: a program built again with equal content is the
+  same program, and the bake's `Adopt` and the far product's `Take` read that.
+  Nothing there has an endpoint to read a change since.
+- **Which compiled products does a document edit reach?**
+  `WorldDocumentInputs` names the parts of a document a product read and the
+  parts an edit changed, on the authority, at the granularity of document
+  members. It is the authority's own door for an edit (below) and stays one
+  mechanism.
+- **Where does the authority's contact differ?**
+  `IRegionalContactField.TryDifference` runs in fixed point on the authority,
+  and navigation trusts its answer to rebake only part of a domain. That answer
+  must be exact: a partial rebake must equal a whole bake, or a replay from the
+  document diverges from the live session (AGENTS.md rule 4). The analytic
+  field answers it exactly, since a query visits only the colliders near it.
+  The SDF field (`WorldSolidField.StaticField`) does not implement it, so a
+  navigation domain over a field rebakes whole. Bringing it in needs a field
+  part whose difference is proven exact against a whole bake, which is
+  navigation's own work, not a presentation record's.
+
+**Rows.** A table's producer writes one bounded journal of the rows each
+frame changed (`GpuChangedRows`, in `Puck.Abstractions.Gpu`): a ring of
+frames, each a set of row runs or "every row". A frame publishes only the
+read-only face (`GpuRowChanges`) with its serial. Each consumer keeps its own
+endpoint (`GpuRowCursor`, or `GpuSharedChangedRows` across threads) and collects
+the union of the frames in `(endpoint, captured serial]`; a frame owing every
+row, an extent change on a dense table, or an endpoint older than the ring
+answers with the whole table. A consumer commits its endpoint only after it
+consumed the runs. This is the one mechanism for the scene emitters' draw rows
+(`ISdfSceneEmitter.MeshDrawChanges`), the dynamic transforms
+(`SdfMovedTransforms`), the row table (`SdfMeshRows`), the composition's copy
+roots and the bodies' rows. An emitter's per-pack list of rewritten copies
+(`ISdfSceneEmitter.MeshInstanceChanges`) is that journal's input: the
+composition reads it in the same capture and owes those rows into its own
+journal. A copy's row in that journal is its index in the frame's copies, which
+it keeps for as long as any emitter's roster holds it, whatever joins or leaves
+a roster and however an emitter orders its own list
+(`SdfCompositionFrameSource.SeatCopies`): a copy that joins takes the index of
+one that left, an index no joiner takes takes the last copy, and a copy two
+rosters hold, or one roster holds twice, is one copy at one index until its last
+roster lets it go. So a change of
+rosters costs every consumer of the copies (the bake's copy index, the dresser,
+the transform table's root rows) the copies that joined, left or moved, never
+the copies laid after them.
+
+**Boxes.** The residency's tables stage every draw record a frame changed in
+one place (`SdfWorldTables.StageChangedDraws`, with `Unname` for a row that
+goes), and every look entry it changed in another (`StageChangedEntries`, which
+hands each row naming a changed entry to `NoteRowLook`, the same consumers a
+record's change reaches), and every change to the static scene's casters is named there once,
+with the box the caster held and the box it holds
+(`SdfWorldTables.StaticCasterChanged`): a static draw added or removed, one
+whose world placement, shadow flags, clip or mesh changed
+(`SdfMeshDraw.SameCaster`, which leaves out a bake group's tier swap and what
+only addresses a draw, such as a copy's roster slot), a static copy whose pose
+moved while its record stood, and a landing a drawing of the
+casters may lack (the caster state beside each row, which `CastersRead` keeps).
+The same staging names each record's change with its selection boxes
+(`SdfWorldTables.NoteMotion`), which the motion scopes and the cascades read.
+One staged change therefore carries two views of itself, and each consumer
+reads the view it shows:
+
+- the motion scopes and the near, far and secondary cascades read every change,
+  tier swaps and poses included;
+- the distant map reads only caster changes, so a tier swap the view or the
+  memory budget makes, an eviction and a moving body cost it nothing.
+
+**How a consumer that skipped frames reads every change.** A row consumer
+collects through its cursor, as above. A box consumer is attached to the door
+for its whole life and accumulates what the door hands it until it draws: a
+cascade entry's owed rectangles (`OwedRects`) are its record since its last
+drawing, a whole redraw is a new endpoint that answers everything before it,
+and what changes while a redraw is under way is owed to that redraw and becomes
+owed when it lands. An entry no view reads keeps accumulating, so it owes on
+its return what changed while it was idle. A caster's box is read from its draw,
+whose matrix a static draw keeps as its world placement even where a rigid
+copy's root row poses it, so a change no box bounds is only a mesh with members,
+which owes the whole layer.
+
+**The invariant.** No consumer misses a change to what it holds. For rows the
+journal enforces it: a cursor never collects a window the ring cannot prove,
+and anything unproven is the whole table. For boxes, the staging is the only
+writer of a staged draw (`m_stagedDraws`) for a changed or removed row, both
+where it writes a new record and where a copy's pose moved while its record
+stood (`SdfMeshDrawDifference.Slot`), and the caster test sits beside each
+write, so every change that moves a held drawing's casters passes the door. It
+rests on a static draw's matrix being the pose its slot's row holds, which the
+composition keeps by writing a copy's transform into its root row
+(`SdfCompositionFrameSource`) and the dresser by drawing the copy at that
+transform's matrix (`SdfMeshInstance.Matrix`).
+
+**The edit door.** An edit (an attachment, a stroke, an undo or a redo) is a
+mutation through the authority's one install door
+(`WorldDocument.TryStageDocument`, then `InstallRequest`). On the authority it
+is recorded once, as a journal entry, and the parts of the document it changed
+(`WorldDocumentInputs.Changed`) choose which compiled products are built again
+(`WorldDocument.PlanProducts`). Clearance reads the material the edit adds
+(`WorldConstructionClearance`). On a client the edit arrives as the delivered
+document. The emitters compose the changed creation again, the bake builds
+again each group whose key the change moved, and each draw whose mesh changed
+is a staged change through the box door. So every presentation consumer reads
+the edit through the one door: the motion scopes, the cascades, and the
+distant map, which redraws only the rectangles of the changed groups instead
+of its whole layer. The indirect light reads it through its own trace.
+
+**What each system became.**
+
+| System | Became | Why |
+|---|---|---|
+| Scene emitters' change lists (`MeshInstanceChanges`, `MeshDrawChanges`) | Readers and writers of the row journal | One mechanism (`GpuChangedRows`) |
+| Scene emitters' revisions (`RevisionComponentCount`, `WriteRevision`) | Left out | They say a program must be composed again, which is the field-identity question |
+| `SdfMovedTransforms` | Reader and writer of the row journal | One mechanism |
+| `SdfWorldTables.NoteMotion` | The box door's selection view | Named once at the staging, read by scopes and cascades |
+| The static casters' revision (a counter in `SdfWorldTables`) | Deleted | The box door's caster view (`SdfWorldShadows.CasterChanged`) replaces it: the distant map owes the changed casters' rectangles rather than redrawing whole when the counter moved, and a view signs with what it reads of the shadow layers |
+| `SdfMeshIrradiance.ChangedBoxes` | Left out, for now | It compares what the light traced, which holds a group's floor where the floor stands and leaves out meshes whose words do not stand (`TraceDraws`); the staged casters are another set. The diff runs beside a whole scene build on the worker, so it costs no more than the build it rides. Reading the box door instead is open in [the change record plan](../plans/change-record.md#steps) |
+| `SdfProgram.Of`, `SharesField` | Left out | Identity, not change |
+| `WorldDocumentInputs` | Left out, as the authority's edit door | Document parts, on the authority |
+| `IRegionalContactField.TryDifference` | Left out | An exact answer on the authority, which the SDF field cannot yet give |
+
+## A draw record names a look entry
+
+**The problem.** A mesh draw's record held, per copy, everything its bake
+group's look decides: the mesh piece's words, the box its bounds make, the
+detail band and the material. A change of a group's look (a tier swap, a floor
+coming or going, a retier's adoption, a store move of its mesh) therefore
+rebound every copy's row in the dresser and restaged every record in the
+tables, about 3.4 µs a copy on the RTX 2060, and look changes were about three
+quarters of all row churn on the highland's route. A floor crossing changed the
+group's stride and relaid every placement.
+
+**The decision.** A record (`SdfMeshRecord`) holds what one copy alone decides
+(its pose, carry, clip, flags, keys, displacement handle, bend, thinning,
+selection flags, generation, the copy's palette offset, and the growth its
+deformation adds to a box) and names a **look entry** (`SdfMeshEntry`, the
+entry layout of `SdfMeshRecord`): the piece's mesh words and flags, the look's
+material, the entry's generation, the mesh's box and the band. Every placement
+of a group names its group's entries, one per piece slot; a copy's own mesh, a
+host draw and every row of an undressed list own an entry each. A change of
+look writes the group's entries (at most its stride) and no row; a store move
+of a mesh restages the entries naming it. The entries are a region of the
+residency's tables beside the draw records (`sdfMeshEntries`), residency-local,
+while the store stays the shared physical placement.
+
+- **The look an entry holds is the look the bake shows.** The bake alone
+  decides when a group's draws move to another product: its ahead products,
+  their bounded exchange and their yield to a coarser tier, the in-place
+  exchange of an exclusive predecessor, and the floor's fallback on eviction.
+  The dresser publishes that look as the group's entries, and every input of
+  that look moves only with a touch of the group, so a dress that skips an
+  untouched group skips no change: the trace judge's verdict reaches the look
+  only when a frame takes it and touches the groups in one step
+  (`TraceVerdict.Declined`), and an appearance that moves a material's emission
+  touches them too. The tables stage
+  an entry absent where its mesh does not stand under the store's gate in the
+  same staging, as a row was. There is no second handoff in the tables. The
+  ahead path keeps its own names; the store names a mesh once an entry, and
+  the exchange tests that a group's entry run alone names what it reclaims
+  (`ReplacesMeshEntries`).
+- **A record reads its mesh only through its entry, and an entry shows a mesh
+  only while it stands.** An entry draws by one flag (`EntryShowsFlag`), so an
+  entry of zero words, a record naming none (its entry word is the index plus
+  one) and an index past the table all read as empty
+  (`sdfMeshLookWord`, `SdfMeshRegion.Shows`); the hit door, the selection, the
+  particles and the reprojection reject such a draw before reading an address.
+- **One box.** Every reader derives a draw's world box the same way: its
+  entry's object box grown by its record's deformation (the displacement's
+  growth, `SdfDisplacementGrowth`, then the bend), placed by its pose and carry
+  with the Gershgorin stretch (`SdfMeshBox.ObjectBox`, `SdfMeshRegion.ReadBox`,
+  mirrored by `sdfSelectionBox`). A skinned draw keeps its placed world bound in
+  its record's bound words, which the tables write as its members move, with
+  the blend reach, the overlay union and the unbounded fallback as before.
+- **Generations cover the entry's lifetime.** Every history (visibility, level
+  hysteresis, clusters, reprojection's tag) keys on the record's generation
+  plus its entry's (`sdfMeshSurfaceGeneration`). An entry index counts its
+  generation up by one whenever its surface starts anew (another mesh, a return
+  from absent or empty, another occupancy of its index) and keeps its count
+  across its occupants and its retirement, never for an address-only move; an
+  index of another roster showing the same surface at the same occupancy keeps
+  it, so a producer handing a new list each revision resets no history. The
+  record's generation stays through a change of look, so a tier swap keeps the
+  copy's pose history continuous, and steps when the row names another entry
+  index, by as much as keeps the sum one past the one the row drew modulo the
+  reprojection tag's period (`SdfMeshRecord.SurfaceTagPeriod`). So every change
+  of a draw's surface steps the sum by one, and its nine-bit tag repeats only
+  after a period of changes, as a per-row count did.
+- **A change of look that changes how a record is written restages it.** A
+  record reads its look's mesh for whether it is skinned (its bound words and
+  the skin-bound, unboxed and slot-box flags) and whether it has vertex
+  members (the dynamic flag) (`SdfMeshRegion.RecordFacetsOf`). A change of look
+  between meshes that differ there writes the records naming the entry again;
+  every other change of look writes none.
+- **An entry change is a dependency event.** The rows table journals entries
+  apart from rows (`SdfMeshRows.EntryChanges`), and a consumer that derives
+  anything from a row's look collects both journals through one door
+  (`SdfMeshDraws.CollectResolved`): the irradiance scene's key and trace
+  estimate re-key the rows naming a changed entry. The tables hand each row
+  naming a changed entry to `NoteRowLook`: its motion (the box it stood at and
+  stands at, the reshape the shadows owe, its slot's union, a skin's bound), its
+  static caster (`SameCaster`'s exemption for one group's tiers under one trace,
+  and the absent caster's epoch), its bent box, its posed vertices and its glass
+  membership. A changed static surface owes its damage at every placement, so
+  this stays per row, counted (`sdf.instances.entries.rows-visited`), and costs
+  a box and a judgement a row rather than a rebind and a restage. An entry
+  retired past the table's extent feeds its rows the loss of its look before
+  its words go, and an entry the region holds again after a refused growth
+  feeds the rows already naming it, with the empty look as the one before.
+- **Stride and pages.** A group's stride is the most pieces any of its looks has
+  had: it grows with a look of more pieces (one relay of its placements) and
+  shrinks to its look's pieces once its looks have stayed under it for
+  `SdfMeshDresser.StrideShrinkDresses` dresses, a group that stands unchanged
+  meanwhile being visited when its shrink comes due; a slot past the look's
+  pieces names an empty entry, which every reader of a resolved draw takes as a
+  draw with no mesh. Empty slots past half the allocated rows lay every
+  group again from empty. A group's placements lie in pages (`OwnerState`'s
+  pages, each a run of placements at the stride), so growth adds a page of half
+  again the room and moves no placement, an empty last page with a page's room
+  of slack before it is freed, and pages holding more than three times the
+  placements are laid again into one. A tick-locked frame lays each group as a
+  rebuild from empty does: one page of exactly its placements' rows in the
+  copies' order, at its look's pieces, entries and pages allocated in group
+  order.
+- **Adoption** (a retier's replacement taking its predecessor's place, under the
+  same program, an unlisted predecessor and `SameBinding`) hands over the
+  entries, pages, placements and stride together, retargets the rows' bindings
+  and writes the replacement's look into the entries; a group drawn once
+  rebinds its one placement, whose rows carry the group, or for a group drawn in
+  pieces each piece, as their identity.
+
+**The invariant, and what enforces it.** Every live row names a live entry, and
+every entry of a group holds the look the bake shows for it. `SdfMeshRows.Writer`
+enforces the first (a row may name only a live entry, an own entry lives exactly
+as long as its row's own look, and an entry a live row names is never freed);
+`SdfMeshDresser.DressGroup` is the one writer of a group's entries and rows and
+writes every entry whenever the look moves; `SdfWorldTables.StageChangedEntries`
+is the one place an entry is staged live or absent, under the store's gate. The
+row checks (`world.rows check on`) rebuild both from first principles: the
+dresser's entries from the bake's looks and its rows through those entries
+(`CheckDress`), and the tables' entry words, record words and both generations'
+transitions, with the device's entry region read back beside its records
+(`CheckMeshRows`, `sdf.rows.check.entries.*`).
+
 ## Surface visibility terms and stacked glass scale with where they change
 
 Evaluating screen-space ambient occlusion and soft-shadow blocker searches at
@@ -1067,7 +1520,12 @@ occlusion); the light phase's door answers no light before it runs an
 authored program (`SdfLightInputs.none`, tested in the generated
 `sdfShadeLightPhase`), so a program's light phase cannot rely on running for a
 traced light its surface's probes do not see, nor for a ranged light (a point,
-spot, line or face light) whose `reach` is zero there. On that rule a tile leaves out every traced
+spot, line or face light) whose `reach` is zero there, nor for a light of no
+strength of any kind, which neither the light grid a tile's lists come from
+(`SdfLightGrid`) nor a view's selection (`SdfLightSelection.Reaches`,
+`SdfViewLights`) holds. A pixel that walks no tile list visits its view's
+selection, each side's set bits, so every light it leaves out is one a ranged
+light's reach or the view's cutoff makes add nothing anywhere the view shows. On that rule a tile leaves out every traced
 light the probes about none of its shaded pixels see (`sdfViewsTileLights`,
 `sdfViewsCellLightsSeen`, `sdfViewsPixelLightsSeen`). A directional and an
 untraced light (one that rides an anchor, or a screen a surface transform
@@ -2324,7 +2782,7 @@ owns its layout, costs and limits.
 **Background work belongs to the engine job system.** Its budgeted jobs make
 GI proportional to change: newly landed geometry re-measures only probes
 whose measurements it can affect. This is the
-[job-system and GI scheduling work](../plans/open-items.md#engine-job-system),
+[job-system and GI scheduling work](../plans/engine-job-system.md#build-order),
 rather than a second executor.
 [`SdfMeshIrradiance`](../../src/Puck.SdfVm/SdfMeshIrradiance.cs) builds scenes
 on the thread pool and reuses unchanged geometry hierarchies. Its probe client
@@ -2335,7 +2793,9 @@ the probes they can reach. The GPU keeps hit words and publishes measured
 records through fence-completed, scene/window-checked copies; old data remains
 visible until its replacement is ready. Camera exposure queries use the same
 service and shading function. CPU traversal and shading remain the diagnostic
-reference, and CPU nearest-surface and short clearance queries still place probes.
+reference. Placement judges every origin by its own trace's hits. The CPU
+hierarchy still answers the coarse levels' sheet test, and one nearest-surface
+query for each probe whose centre is not clear, which places its pushed trial.
 
 Scene updates preserve unchanged geometry addresses. The shared range allocator
 places a replacement's top hierarchy and instance records beside the published
@@ -2579,6 +3039,244 @@ irradiance, fixed matching cameras, and both Direct3D 12 and Vulkan.
 **Off is the image without it.** With indirect light off a view takes the
 authored fill, and no volume is traced.
 
+### The probe volume's work list, publication door and readiness
+
+The layer between the trace and its readers decides how work is chosen and
+priced, how a finished job becomes the published record, and how the volume
+says whether it is ready. Each question has one mechanism, because an
+independent audit found separate mechanisms for them overriding each other.
+The trace scene and its traversal, placement and coverage, the relight
+kernels and record format, withdrawal and eras, the toroidal windows
+(`WindowLow`), the camera and medium sample, the CPU reference and the bounded
+readback sit beside this layer and are unchanged by it.
+[Probe lighting](../plans/probe-lighting.md) holds what is still open.
+
+**A probe has a record, a dependency and a deadline.** A probe is addressed by
+its level and world cell. The record is what readers see (the device's
+feedback slot, and on the host the cache entry and the slot key). The
+dependency is the geometry serial, the hit slot and its token that the
+record's fixed hits were traced under. The deadline is when the light it shows
+stops being within its level's age bound under the current lighting. A change
+to the inputs (geometry, lighting, windows, era) changes what is owed. It
+never rewrites a record by itself; only an accepted job does.
+
+**One work list.** The worker lists the cells that owe work and classifies
+each before anything is charged (`List`, classified by `ClassifyHits`):
+
+- *Trace:* no hits it can use (no owner, or a change meets its placement
+  region).
+- *Relight:* its hits stand (no remembered change reaches their recorded
+  reach), or only its lighting is stale.
+- *Check:* a change reaches its rays' reach but not its placement. Only the
+  device's selection (`sdf-probe-select`, `SelectBatch`) can say whether a ray
+  meets it; `Affected` is the CPU's half of classification.
+
+A trace is priced as one trace unit, which includes the relight that makes its
+record. A relight and a check are priced as one relight unit. When the device
+turns a check into a trace, the difference is charged against the trace bank.
+A bank may go into debt by at most one batch, and later grants repay it. The
+list carries each entry's deadline, so the readiness below reads what is
+still owed without listing again. One listing visits each window cell once;
+one batch holds at most `DrainBatchProbes` probes; at most `RelightsAhead`
+batches wait on the device; a device job is cut to the live frame allowance at
+the kind's measured rate, and a relight job by its predicted rays, which price
+a point light by its range plus the probe's reach, as the shader tests each
+hit (`RelightRays`).
+
+**One publication door.** The views, the relights, the readback and the
+volume's own bookkeeping all name the same accepted generation of every
+record. A reader never finds a record the volume has not accepted, and what
+the volume accepts reaches every reader whole and in order.
+`SdfMeshIrradiance.Accept` is the one place a relight's results become the
+volume's record and the one place a generation begins; it works with the one
+job that writes what readers see, `SdfMeshProbeGpuWork.RecordPublish`.
+Publication is generation-indexed, in four steps:
+
+1. **Relight into a stage.** A batch's relight jobs write their results into a
+   stage (`SdfMeshProbeGpuWork.Stages`), a buffer no view, relight or read
+   binds. A trace writes its hits into a fresh hit slot no cell owns. So an
+   answered batch has changed nothing a reader can find, and a batch that is
+   cancelled, refused or superseded leaves nothing reachable.
+2. **Accept on the host.** Once the batch has answered, `Accept` decides each
+   row in one hold of the gate. An accepted row's cache entry, slot key and,
+   for a trace, hit slot owner change together (`AdoptGpuHits` runs inside the
+   acceptance). Every step of a row that can fail (`ProbeCache.TrySet`) comes
+   before the row's first change and changes nothing where it fails. The rows
+   accepted take the next generation (`m_generation`), which each cache entry
+   carries (`ProbeData.Generation`).
+3. **Publish in one step.** The accepted rows, and no others, are copied from
+   the stage to the feedback table, its list plane, the hit cache's results
+   and the light masks by one publish step (`SdfMeshProbeGpuWork.Publish`),
+   recorded in one submission on the queue the views and the relights share.
+   The service admits a step only as the generation after the one its table
+   shows (`TryTakeStep`).
+4. **Show.** When the device has run the step, the volume notes it
+   (`NotePublished`): the views' signature moves, and the volume stops reading
+   as unsettled.
+
+What enforces it:
+
+- **One writer.** `RecordPublish` is the only job that writes a record, a
+  list, a mask or a cached result. A relight writes its stage.
+- **One order.** A publish step is a call of one part on the worker's ordered
+  door (`SdfMeshProbeGpuWork.Publish`, `Fill`). The service runs every part of
+  a call after exactly the calls begun before it, so a job the worker builds
+  from the volume's state reads a device that shows that state's generation,
+  however the batch was cut and whenever its parts ran.
+- **No lost step.** A step handed back before any of it reached the queue is
+  offered again ahead of every other job. A step that cannot run ends its
+  publication (`LosePublication`). The worker leaves a listing only once it
+  has waited out every step it began, and a generation still accepted and not
+  shown then ends the publication too (`FinishPublishing`).
+- **Nothing outlives its publication.** `EndPublication` is the one writer of
+  the publication's serial. The slot keys lie in words made for one
+  publication (`VolumeWords.Publication`), the hit slots and their owners are
+  kept for the publication the worker listed under (`FitGpuHits`), and the
+  device table is made for one publication (`HoldsFeedbackOf`), so an ended
+  publication leaves no key, owner or record standing, and nothing has to be
+  cleared in place.
+- **A read names its generation.** A record read answers with the generation
+  the device showed as it read (`ReadRecords`). The host describes a cell only
+  when its entry was accepted at or before that generation and the cached
+  output carries the entry's relight revision.
+
+Where it stops: a view reads the device's generation, which trails the
+volume's by the steps in flight; it is always one the volume accepted, and the
+volume reads as unsettled (`Dirty`) until the device has caught up, so a
+settled reading and a lockstep frame see every generation accepted.
+`TrimGpuHits` drops the hit owners of cells outside the windows, and such a
+cell is traced again when a window returns to it. A volume traced on the host
+has no device to trail: it shows a generation in the hold that writes the
+accepted rows' records into its words (`StoreLanded`), so it reads as
+unsettled while its cache holds rows its words do not.
+
+The stages are what the door costs in memory, charged to the lighting
+reservation (`Reserve`). At the High tier (73,728 slots) the feedback table (a
+record of 243 words and a list of 16 a slot) is 72.8 MiB, the hit cache (430
+words a hit slot, 90,112 slots) 147.8 MiB, and one stage (384 words a row,
+`DrainBatchProbes` rows) 12.0 MiB, four of them for the batches on the device
+at once. A design that published from the relight's own job would hold one
+stage, 36 MiB less, and is set aside because it shows results before they
+are accepted. The other correct forms cost more: a
+second copy of the table to flip between costs 72.8 MiB and still has to carry
+forward the slots a batch did not write, and an index word a slot, flipped to
+publish, needs the same spare rows as the stages and adds a dependent read to
+every probe the views fetch, on the frame path. The publish step copies 399
+words a row (record, list and cached output), which any publication of a row
+must write once, so the door adds no copy; it adds a submission, one more job
+a batch through the service's four slots, priced by its rows and the slots its
+keying rebuilds (`TryTakeStep`). Every job that reads or writes the
+publication (relight, selection, camera sample, record read) stands by its
+scene and publication serial; a trace or structure job stands by its scene.
+
+**One readiness, published through residency's record.**
+`SdfResidencyReadiness.Lighting` (`SdfLightingReadiness`) carries the
+volume's verdict. Its ticket names the volume layout generation and lighting
+era, and its camera revision names the staged display demand. Within a ticket,
+later work can make a settled reading partial again. The verdict has three
+parts: **lit** is what the edit clock waits for (no settling term holds, or
+something moves and the owed work is within its bound); **settled** is what a
+reading waits for (lit, and at rest no history fill runs or is owed); and
+**behind** is the device's own shortfall (something moves and owed work is
+past its bound). The relight's verdict is read live from the earliest deadline
+among the listed entries not yet landed (a suffix minimum over the list's
+order, read at the worker's cursors), accepted rows whose generation has yet
+to be shown, the probes the listing deferred by phase, and the first capture
+newer than the list, at its capture time plus the finest bound. The verdict
+turns at the deadline. A probe's deadline clears when its generation is shown.
+A deadline that passes while no term holds (a probe deferred by phase, whose
+wake a later staging turns into work) still keeps the volume from settled
+(`relight-due`). The listed lighting and its deadline are published together,
+under the gate the verdict reads them under.
+
+The volume stamps each geometry event with its time: window moves, newly
+demanded receiver cells, scene installs and layout changes. A listing with no
+refused row and no check that could still become a trace certifies its events
+through the last accepted trace generation, and the events are paid when that
+generation is shown and the refill is done. Geometry debt is the age of the
+oldest unpaid event. The event list holds 64 events; the oldest two merge,
+keeping the older time under the later serial.
+
+**Viewers come from residency's demand snapshot.** `SdfMeshDemand.Display`
+(`SdfDisplayDemand`) supplies the mapped cameras, reach, roles and revision
+for probe windows and receiver admission. The windows use rendered, borrowed
+and anticipated observers. First light and camera samples count the rendered
+observers, and camera samples use their view identities and cuts. The volume
+supplies the support margins for probe receivers and bounce. `WindowAnchor`'s
+look-ahead and the middle level's spacing are authored (`render.indirect.window`,
+`SdfIndirectWindow`) with a neutral default, centred and 4 m on every axis; the
+standard authors the look-ahead and the storey spacing.
+
+**Identity: what a scene holds.** A scene's identity is its draws' key and the
+emitter eligibility of its materials under the frame's appearance
+(`SdfMeshIrradianceScene.Emits`). A material that comes to emit, or stops,
+makes the next scene build due with the same draws. The build reuses every
+geometry, and the empty change tree leaves every hit standing, so the edit
+costs a relight and no retrace.
+
+**Lockstep.** A drain lists every probe of the windows. Its first pass relights
+each from no correction, history or draw count, whatever the bounce setting,
+so a lockstep frame's light is a function of its scene, lighting and window
+alone. Three things keep it so:
+
+- **Every row is accounted for.** `Accept` is the one door a row is accepted
+  through, and every row a batch held that did not pass it is counted
+  (`NoteRefused`), whatever refused it. A pass with one counted certifies
+  nothing: the drain stops before it prunes or keys, and the volume stays
+  owed.
+- **A stop for room makes progress.** The drain asks each level's cache for
+  the room its listing adds before it relights anything (`RoomFor`). A cache
+  without it keeps the demand until its upkeep has published a table that
+  holds it (`ProbeCache.Request`), and the drain waits for that upkeep before
+  it returns, so the next drain meets the room and never the same refusal. A
+  write that replaces a key the cache holds needs no room.
+- **What a relight reads is fixed by order.** A batch reads the device's
+  volume with the publish steps begun before it and no others. The worker
+  takes a batch's answer, and begins its step, only at fixed points of its own
+  order: once more than `RelightsAhead` batches wait, before a batch that
+  traces, and as a pass ends. So a batch of a pass reads the steps of the
+  batches accepted before it was begun, the same ones in every run, and each
+  pass ends with the device showing every generation it accepted.
+
+Within a pass a batch therefore reads the batches up to `RelightsAhead` behind
+it as they stood before the pass, so the bounce crosses a pass a little more
+slowly than it would if every batch read the one before it. What a cache's
+reader finds changes only at a write, at a retention's start and at a clear
+(`ProbeCache.Shown`). A retention hides every entry outside its box as it
+starts, so no entry a drain listed disappears while the drain runs. A lockstep
+drain's light is compared only over the same windows: a window that left and
+returned can stand at another place (its placement keeps the camera in its
+middle), and then the light differs where the windows differ.
+
+**Lights a probe's centre tests.** A traced light is a candidate for a probe's
+centre only where its reach covers a receiver the probe answers
+(`ReachesProbeReceivers`). Among the candidates the nearest win, ties broken
+by light index. Overflow counts only candidates dropped. A face light's reach
+joins the local key, since the masks read it. The refill's count of landed
+slots is exact, through one door (`NoteLanded`). Directional visibility stays
+in both systems: the cascades answer near on-screen receivers, the probes
+answer offscreen hits and bounce, and the two share caster identity and light
+roles. The reservation charges the light masks at their bound and the camera
+cache for every view and medium (`MaskBytesOf`).
+
+**The bounds.** Besides those above: a listing's change walk is depth 12, 16
+changes a cell; publish steps in flight are one for each batch landed and not
+yet shown; a camera and medium sample is one a volume in flight, cut into jobs
+of the frame allowance, each origin priced by its mode (`CameraSampleRays`);
+the retained cache tables are two (writes and drains never grow the chain, the
+upkeep publishes a growth or a retention only while no drain stands, a drain
+never waits for room because the head keeps a place for every entry its older
+table may still move in, and nothing is allocated under the gate); a hold of
+the gate by the cache's upkeep spans `ProbeCache.StepSlots` slots, with what a
+round retired reclaimed outside the gate; a light rank change rekeys the slots
+of each level whose table changed, priced a unit a slot, and masks take the
+volume's slots times `MostMaskWords`; a level's light table holds `MostLights`
+lights, nearest the window first; the scene snapshot on the frame thread is
+one copy of the static rows a build, paced by `PendingSceneInterval` and the
+trace's progress; and the lighting capture on the frame thread takes the
+lights and the sky's fixed texels at most once per `LightingInterval` unless a
+converging frame asks.
+
 ---
 
 [Decisions](README.md) · [The programme](../plans/rendering.md)
@@ -2666,6 +3364,22 @@ ruling), and captures complete anyway.** A desktop or camera screen's glow
 follows its pixels; every capture frame discards and re-derives each retained
 state that holds external content, so no unfilled pixel or light reaches a
 capture and no capture waits on it.
+
+**A body in a screen or a portal stands on its ground (the owner's ruling).**
+The owner chose to plant them: bodies seen through a session screen or a
+portal stand on their ground like local ones, at the cost of surface probes per
+scene. A session scene's stamp source (`WorldSessionStampSource.StaticField`)
+therefore answers the destination's query field, since an effector finds no
+ground to plant on without one and holds its authored pose. Rejected: leaving
+those scenes without a field, as they are today. The work is open in
+[portals in play](../plans/portals-in-play.md#build-order), step 17.
+
+**A screen on a boxy shape takes a cube projection (the owner's ruling).**
+Beside the sphere the owner asked for, and the cylinder, a screen's projection
+kinds include a cube projection for screens on boxy shapes. The
+projection frame is evaluated on the renderer's exact hit, with the same
+projection in fixed point for pointer input. The work is open in
+[the screens packet](../plans/open-items.md#screens-on-curved-and-general-sdf-surfaces).
 
 **Glass is a surface of its own after opaque visibility (the owner's ruling).**
 A see-through shell, a window pane and a screen's front glass are drawn as

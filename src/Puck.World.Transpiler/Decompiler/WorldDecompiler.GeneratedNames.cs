@@ -121,6 +121,11 @@ public static partial class WorldDecompiler {
             ) {
                 continue;
             }
+            // A placement's instance template prints back as written: the source spells the token the compiler admits
+            // under the placements section (WorldPlacementInstances).
+            if (WorldPlacementInstances.IsAuthoredTemplate(name: name) && pointer.StartsWith(value: "/placements/", comparisonType: StringComparison.Ordinal)) {
+                continue;
+            }
 
             throw new WorldDecompileRefusedException(
                 name: name,

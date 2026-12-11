@@ -15,7 +15,7 @@ documentId: "klondike-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation])
+gameStationRoom(stations: [rootStation], games: gameStationGames(["chess", "klondike"]))
 
 
 // The deal: a card a tick gathers, shuffles, then deals the 28 cards of the tableau; the stock keeps 24.
@@ -112,7 +112,7 @@ test "while Klondike is shown every card stands in its slot and no piece does" {
     holodeckShown["0"] == 1
     chessShown[0] == 0
     chessHold0 == 1
-    holodeckAt["station-card0"] >= 0
+    holodeckAt["station0-card0"] >= 0
   }
 }
 

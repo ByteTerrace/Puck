@@ -313,7 +313,7 @@ public sealed partial class SdfMeshRegionStore {
             m_grant.Kept(refused: !refusal.Deferred);
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Clips);
             m_arena.Clip(limitBytes: current);
-            ForgetArenaMeshes(planner: planner);
+            ForgetArenaMeshes(except: null);
             HoldGrowth(deferred: refusal.Deferred);
 
             return;

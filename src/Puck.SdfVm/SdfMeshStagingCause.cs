@@ -2,8 +2,9 @@ namespace Puck.SdfVm;
 
 /// <summary>Why a staging of the mesh region packed a draw record. A staging that does not take the draw journal packs
 /// every record under one cause, the first of <see cref="Rebuild"/> through <see cref="Cursor"/> that holds; one that
-/// takes it counts an explicit publication cause, or splits its records between <see cref="HandOver"/>,
-/// <see cref="Landing"/> and <see cref="Pose"/>. The tables count each cause in
+/// takes it counts an explicit publication cause, or splits its records between <see cref="HandOver"/> and
+/// <see cref="Pose"/>. A mesh landing or moving writes the look entries that name it and packs no record
+/// (<see cref="SdfMeshHistory.EntriesWritten"/>). The tables count each cause in
 /// <see cref="SdfMeshHistory.ProcessWork"/> (<see cref="SdfMeshHistory.RowsPackedOf"/>).</summary>
 public enum SdfMeshStagingCause : byte {
     /// <summary>The frame owes every row because the dresser rebuilt its topology.</summary>
@@ -12,15 +13,15 @@ public enum SdfMeshStagingCause : byte {
     Portal = 1,
     /// <summary>The frame owes every row because the publication before it failed.</summary>
     Retry = 2,
-    /// <summary>A mesh's placement or availability changed, so its rows were packed live or absent.</summary>
-    Landing = 3,
     /// <summary>The journal cannot be collected: there is none, it is another producer's or list's, its serial
     /// expired, or the tables have staged nothing yet.</summary>
-    Cursor = 4,
-    /// <summary>The journal is taken, and the record's mesh differs from the one it last staged.</summary>
-    HandOver = 5,
-    /// <summary>The journal is taken, and the record keeps its mesh: a pose, metadata or a history cut changed.</summary>
-    Pose = 6,
+    Cursor = 3,
+    /// <summary>The journal is taken, and the record names another look entry or picking identity than it last
+    /// staged.</summary>
+    HandOver = 4,
+    /// <summary>The journal is taken, and the record keeps its entry and identity: a pose, metadata or a history cut
+    /// changed.</summary>
+    Pose = 5,
 }
 /// <summary>The first reason that fired for a topology rebuild of the dresser (<see cref="SdfMeshDresser.Dress"/>),
 /// counted by <see cref="SdfMeshHistory.TopologyBuildsOf"/>.</summary>
@@ -36,7 +37,7 @@ public enum SdfMeshTopologyReason : byte {
 }
 /// <summary>The names <see cref="SdfMeshStagingCause"/>'s members take in work kind names.</summary>
 public static class SdfMeshStagingCauses {
-    private static readonly string[] Names = ["rebuild", "portal", "retry", "landing", "cursor", "hand-over", "pose"];
+    private static readonly string[] Names = ["rebuild", "portal", "retry", "cursor", "hand-over", "pose"];
 
     /// <summary>Gets the number of causes.</summary>
     public static int Count => Names.Length;

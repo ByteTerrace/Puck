@@ -1112,6 +1112,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             site: site
         ),
         Screen = (disc.Texture?.Screen ?? -1),
+        Edge = (disc.Edge ?? 0f),
     };
     private SdfSkyStars StarsOf(WorldStateMirror mirror, WorldRenderSkyLayer.Stars stars, float nits, in WorldValueSite site) {
         var parameters = new SdfSkyStars();

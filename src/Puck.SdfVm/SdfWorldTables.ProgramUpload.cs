@@ -6,6 +6,12 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfWorldTables {
+    /// <summary>Gets the number of programs the tables have uploaded.</summary>
+    public long ProgramUploads { get; private set; }
+    /// <summary>Gets the words those uploads wrote on the calling thread: the runs of an upload made by its delta, and
+    /// every word of one that compared the whole program with what the tables held.</summary>
+    public long ProgramWordsWritten { get; private set; }
+
     /// <summary>Re-uploads the scene program (the host's <c>ProgramChanged</c> path — e.g. a rebuilt overworld scene).
     /// The program region and instance capacity grow on demand without waiting for the device. Persistent images,
     /// screen bindings and pipelines remain in place. Palette-value edits keep geometry signatures; the surface pass's
@@ -25,10 +31,24 @@ public sealed partial class SdfWorldTables {
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         var geometryChanged = true;
         var programChanged = true;
+        // What the program changes of the one held, where its delta leads from that one; read before the held one is
+        // exchanged.
+        SdfProgramChanges? changes = null;
 
+        _ = delta?.TryChangesFrom(program: m_liveProgram, changes: out changes);
+        Puck.Abstractions.Gpu.GpuUploadRuns? runs = null;
+        var byDelta = ((delta is { } known) && ReferenceEquals(objA: known.To, objB: program) && known.TryRunsFrom(program: m_liveProgram, runs: out runs));
+
+        // A delta's runs hold every word that differs from the program held, so they answer what changed without reading
+        // either program whole on this thread; otherwise the two are compared.
         if (m_liveProgram is { } previous) {
-            geometryChanged = !SameProgramGeometry(current: program, previous: previous);
-            programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
+            if (byDelta) {
+                geometryChanged = !SameProgramGeometry(current: program, previous: previous, runs: runs);
+                programChanged = (runs!.Count > 0);
+            } else {
+                geometryChanged = !SameProgramGeometry(current: program, previous: previous, runs: null);
+                programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
+            }
         }
 
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -39,8 +59,7 @@ public sealed partial class SdfWorldTables {
         EnsureProgramCapacity(program: program, tailWords: m_shadeTailWords);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
 
-        Puck.Abstractions.Gpu.GpuUploadRuns? runs = null;
-        var byDelta = ((delta is { } known) && ReferenceEquals(objA: known.To, objB: program) && known.TryRunsFrom(program: m_liveProgram, runs: out runs));
+        var copied = 0L;
 
         if (byDelta) {
             _ = m_programRegion.WriteRuns(
@@ -48,9 +67,13 @@ public sealed partial class SdfWorldTables {
                 runs: runs!,
                 tail: program.ShadingWords
             );
+            for (var run = 0; (run < runs!.Count); run++) { copied += runs.Length(index: run); }
         } else {
             WriteProgramWords(program: program);
+            copied = program.WordCount;
         }
+        ProgramUploads++;
+        ProgramWordsWritten += copied;
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_liveInstanceMaskWordCount = program.InstanceMaskWordCount;
         SdfProgram.Exchange(held: ref m_liveProgram, next: program);
@@ -68,11 +91,23 @@ public sealed partial class SdfWorldTables {
             // program's slots start a new history: their previous rows are seeded and the draws riding them cut. The
             // rows past them (rigid copies' roots, which no program names) keep theirs; a copy seated on another root
             // carries another identity, which cuts its draws' history itself (SdfMeshHistory.Observe).
+            //
+            // A program composed from segments names the slots its changed segments read (SdfProgramChanges.Slots): every
+            // other slot is read by the same instances as before, so it keeps its history.
             var slots = program.RequiredDynamicTransformCapacity;
 
-            if (slots > 0) {
+            if ((changes is not null) && ReferenceEquals(objA: delta?.To, objB: program)) {
+                foreach (var (first, end) in changes.Slots) {
+                    var length = (Math.Min(val1: end, val2: slots) - first);
+
+                    if (length > 0) {
+                        m_reseatedTransforms.Add(length: length, start: first);
+                        m_programSlotCuts.Add(length: length, start: first);
+                    }
+                }
+            } else if (slots > 0) {
                 m_reseatedTransforms.Add(length: slots, start: 0);
-                m_programSlotCut = Math.Max(val1: m_programSlotCut, val2: slots);
+                m_programSlotCuts.Add(length: slots, start: 0);
             }
         }
         marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -116,9 +151,12 @@ public sealed partial class SdfWorldTables {
     // Paint and material values do not change geometry. Wrap and density have separate pass signatures.
     // The field's exact words retain every instruction material ID, compiled-part binding, shape/instance flag, bound and
     // auxiliary table; a reordered palette is not inferred. Programs that share a field share those words, so only a
-    // field rebuild compares them.
-    private static bool SameProgramGeometry(SdfProgram previous, SdfProgram current) =>
+    // field rebuild compares them, by the delta's runs where it has them: a run over the field's words is a word that
+    // may differ (runs merge across small gaps, so this may say changed where nothing did, never the reverse).
+    private static bool SameProgramGeometry(SdfProgram previous, SdfProgram current, Puck.Abstractions.Gpu.GpuUploadRuns? runs) =>
         ((previous.ShadingWords.Length == current.ShadingWords.Length) &&
         previous.Appearance.ScreenSurfaces.SequenceEqual(second: current.Appearance.ScreenSurfaces) &&
-        (current.SharesField(other: previous) || current.FieldWords.SequenceEqual(other: previous.FieldWords)));
+        (current.SharesField(other: previous) || ((runs is null)
+            ? current.FieldWords.SequenceEqual(other: previous.FieldWords)
+            : ((previous.FieldWords.Length == current.FieldWords.Length) && !runs.Overlaps(length: current.FieldWords.Length, start: 0)))));
 }

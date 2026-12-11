@@ -89,12 +89,15 @@ export function connectWorkerEngine(worker: EngineWorker, bootRequest: WorkerReq
     lsp: (message) => call("lsp", message) as ReturnType<WorldEngine["lsp"]>,
     lspIdle: () => call("lspIdle") as ReturnType<WorldEngine["lspIdle"]>,
     wasmCounts: () => call("wasmCounts") as ReturnType<WorldEngine["wasmCounts"]>,
-    tableOpen: (json) => call("tableOpen", json) as ReturnType<WorldEngine["tableOpen"]>,
+    tableOpen: (json, seat) => call("tableOpen", json, seat) as ReturnType<WorldEngine["tableOpen"]>,
     tableStep: (handle, ticks) => call("tableStep", handle, ticks) as ReturnType<WorldEngine["tableStep"]>,
-    tableView: (handle, principal, rows) => call("tableView", handle, principal, rows) as ReturnType<WorldEngine["tableView"]>,
-    tableWrite: (handle, principal, row, key, value) => call("tableWrite", handle, principal, row, key, value) as ReturnType<WorldEngine["tableWrite"]>,
+    tableView: (handle, rows) => call("tableView", handle, rows) as ReturnType<WorldEngine["tableView"]>,
+    tableWrite: (handle, row, key, value) => call("tableWrite", handle, row, key, value) as ReturnType<WorldEngine["tableWrite"]>,
     tableHash: (handle) => call("tableHash", handle) as ReturnType<WorldEngine["tableHash"]>,
     tableClose: (handle) => call("tableClose", handle) as ReturnType<WorldEngine["tableClose"]>,
+    interfaceFont: (base64) => call("interfaceFont", base64) as ReturnType<WorldEngine["interfaceFont"]>,
+    tableFrame: (handle, surface, width, height) => call("tableFrame", handle, surface, width, height) as ReturnType<WorldEngine["tableFrame"]>,
+    tableActivate: (handle, surface, node) => call("tableActivate", handle, surface, node) as ReturnType<WorldEngine["tableActivate"]>,
   });
 
   // A worker that booted from an official build hands back its compiled module, for the session's next engine.

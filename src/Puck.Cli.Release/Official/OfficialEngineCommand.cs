@@ -1,18 +1,16 @@
 using System.CommandLine;
 using System.Globalization;
 
-using Puck.Cli.Host;
-
 namespace Puck.Cli.Official;
 
 // The `puck official engine` verb: publishes the browser engine's AppBundle ahead of time, the one door by which a checkout
 // produces the engine an official tree ships (`puck official build` without --engine and `puck azure build` without runtime
 // artifacts both go through it). The publish is the machine's heaviest build: Mono's ahead-of-time compiler and Emscripten
-// link every assembly into one module, and wasm-opt then holds that whole module at once. It is admitted under the heavy
-// lease as an EnginePublish start, and its whole process tree runs in a job of its own, whose peak commit is recorded as
-// the profile's observation when the hold ends, so the next publish on the machine is admitted at what this one reached.
-// The two commands are CI's (browser.yml) with this tree's build switches, so a local payload and CI's come from one
-// project definition. Exit 0 published, 1 the restore or publish failed, 2 refused (no headroom within --wait).
+// link every assembly into one module, and wasm-opt then holds that whole module at once. It runs under the heavy lease,
+// and its whole process tree runs in a job of its own, whose peak commit it prints as a reading; no admission judges
+// memory. The two commands are CI's (browser.yml) with this tree's build switches, so a local payload and CI's come from
+// one project definition. Exit 0 published, 1 the restore or publish failed, 2 refused (the lease or the machine's room
+// did not come within --wait).
 public static class OfficialEngineCommand {
     private const string Verb = "official engine";
     private const string ProjectRelativePath = "src/Puck.World.Browser";
@@ -27,19 +25,9 @@ public static class OfficialEngineCommand {
     /// <returns>0 when published, 1 when the restore or publish failed, 2 when the machine had no room within the wait.</returns>
     public static int Publish(string repositoryRoot, int waitSeconds, CancellationToken cancellationToken = default) {
         using var job = ChildProcessJob.Measured();
-        // The tree's peak, with this process's own beside it; unmeasured where the platform has no job, which records
-        // nothing rather than teaching the window this process's own small figure.
-        HostPeaks? Reached() {
-            if (job?.PeakCommitGb is not { } tree) { return null; }
-
-            using var self = System.Diagnostics.Process.GetCurrentProcess();
-            var own = HostProbe.PeaksOf(process: self);
-
-            return new HostPeaks(PrivateGb: (tree + own.PrivateGb), ResidentGb: (tree + own.ResidentGb), WorkingSetGb: (tree + own.WorkingSetGb));
-        }
 
         try {
-            using (WorldAdmission.HoldHeavy(cancellationToken: cancellationToken, kind: HostStartKind.EnginePublish, reached: Reached, verb: Verb, waitSeconds: waitSeconds)) {
+            using (WorldAdmission.HoldHeavy(cancellationToken: cancellationToken, verb: Verb, waitSeconds: waitSeconds)) {
                 string[][] steps = [
                     ["restore", CliOptions.NoNodeReuse, "--disable-build-servers", ProjectRelativePath, "--locked-mode"],
                     ["publish", CliOptions.NoNodeReuse, "--disable-build-servers", ProjectRelativePath, "-c", "Release", "--no-restore"],
@@ -69,16 +57,14 @@ public static class OfficialEngineCommand {
             return CliExit.Refuse(verb: Verb, what: "refused", why: exception.Message);
         }
 
-        var peak = Reached();
-
-        Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"official engine: published {CliPaths.ToDisplay(fullPath: Path.Combine(path1: repositoryRoot, path2: AppBundleRelativePath))}; {((peak is { } reached) ? $"its process tree peaked at {reached.PrivateGb:0.0} GB of commit, recorded for the next {nameof(HostStartKind.EnginePublish)} admission" : "its process tree's peak is not measured on this platform")}."));
+        Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"official engine: published {CliPaths.ToDisplay(fullPath: Path.Combine(path1: repositoryRoot, path2: AppBundleRelativePath))}; {((job?.PeakCommitGb is { } tree) ? $"its process tree peaked at {tree:0.0} GB of commit" : "its process tree's peak is not measured on this platform")}."));
 
         return CliExit.Success;
     }
     public static Command Create() {
         var waitOption = HeavyLease.WaitOption();
         var command = new Command(
-            description: "Publish the browser engine's AppBundle ahead of time under the heavy lease, admitted at the publish's measured peak.",
+            description: "Publish the browser engine's AppBundle ahead of time under the heavy lease.",
             name: "engine"
         ) { waitOption };
 
@@ -87,13 +73,12 @@ public static class OfficialEngineCommand {
             --no-restore` (as CI's browser.yml does), writing the AppBundle `puck official build --engine` reads to
             {AppBundleRelativePath}.
 
-            The publish is admitted under the heavy lease as an {nameof(HostStartKind.EnginePublish)} start: its expected peak
-            is what this machine's last publishes reached (host-profiles/{nameof(HostStartKind.EnginePublish)} under the lease
-            root), or before any, {HostLoadThresholds.EnginePublishPeakGb.ToString(provider: CultureInfo.InvariantCulture)} GB
-            of commit on every machine. Its whole process tree runs in a job of its own (Windows), whose peak commit is
-            recorded as an observation when the publish ends, and printed.
+            The publish runs under the heavy lease, admitted as every heavy run is (the disk floor and the machine's CPU);
+            no admission judges memory. Its whole process tree runs in a job of its own (Windows), whose peak commit is
+            printed when the publish ends.
 
-            Exit codes: 0 published, 1 the restore or publish failed, 2 the machine had no room within --wait.
+            Exit codes: 0 published, 1 the restore or publish failed, 2 the lease or the machine's room did not come
+            within --wait.
             """);
         command.SetAction(action: (parseResult, cancellationToken) => Task.FromResult(result: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)
             ? Publish(cancellationToken: cancellationToken, repositoryRoot: repositoryRoot, waitSeconds: parseResult.GetValue(option: waitOption))

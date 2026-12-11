@@ -27,7 +27,6 @@ public sealed class WorldProcess : IDisposable {
     private readonly Process m_process;
     private readonly StreamWriter m_stderr;
     private readonly StreamWriter m_stdout;
-    private readonly WorldReadiness m_readiness;
 
     private IDisposable? m_gpu;
 
@@ -35,9 +34,8 @@ public sealed class WorldProcess : IDisposable {
 
     private Task? m_drained;
 
-    private WorldProcess(Process process, StreamWriter stdout, StreamWriter stderr, IDisposable? gpu, WorldReadiness readiness) {
+    private WorldProcess(Process process, StreamWriter stdout, StreamWriter stderr, IDisposable? gpu) {
         m_gpu = gpu;
-        m_readiness = readiness;
         m_process = process;
         m_stderr = stderr;
         m_stdout = stdout;
@@ -56,7 +54,7 @@ public sealed class WorldProcess : IDisposable {
         }
     }
 
-    internal static WorldProcess Start(string fileName, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment, string workingDirectory, string logDirectory, string logPrefix, IDisposable? gpu, Func<Process, WorldReadiness> readiness) {
+    internal static WorldProcess Start(string fileName, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment, string workingDirectory, string logDirectory, string logPrefix, IDisposable? gpu) {
         _ = Directory.CreateDirectory(path: logDirectory);
 
         // Acquire fallible log sinks before spawning a child. A failure here starts no World.
@@ -68,7 +66,7 @@ public sealed class WorldProcess : IDisposable {
         try {
             stderr = new StreamWriter(path: Path.Combine(path1: logDirectory, path2: $"{logPrefix}stderr.log"), append: false, encoding: Utf8);
             process = WorldLaunch.Contain(process: Puck.Abstractions.ChildProcess.StartRedirected(arguments: arguments, encoding: Utf8, environment: environment, fileName: fileName, workingDirectory: workingDirectory));
-            world = new WorldProcess(gpu: gpu, process: process, readiness: readiness(arg: process), stderr: stderr, stdout: stdout);
+            world = new WorldProcess(gpu: gpu, process: process, stderr: stderr, stdout: stdout);
             Console.Error.WriteLine(value: $"[world.launch: started process {process.Id}]");
         } catch {
             stdout.Dispose();
@@ -115,12 +113,9 @@ public sealed class WorldProcess : IDisposable {
         }
     }
 
-    /// <summary>Records the World's peak while its process is still available, then asks it to shut down.</summary>
+    /// <summary>Asks the World to shut down.</summary>
     /// <returns>Whether the shutdown command was sent.</returns>
-    public bool Quit() {
-        Host.HostStartTracker.Session.Finish(process: m_process, readiness: m_readiness);
-        return Send(line: "quit");
-    }
+    public bool Quit() => Send(line: "quit");
     /// <summary>Waits for a line a predicate accepts, looking at the lines from a position on.</summary>
     /// <param name="from">The first line index to look at.</param>
     /// <param name="accept">Whether a line is the one waited for.</param>
@@ -200,7 +195,6 @@ public sealed class WorldProcess : IDisposable {
     public void Kill() {
         Exception? termination = null;
 
-        Host.HostStartTracker.Session.Finish(process: m_process, readiness: m_readiness);
         try {
             KillTree(process: m_process);
         } catch (Exception exception) {
@@ -249,7 +243,6 @@ public sealed class WorldProcess : IDisposable {
                     var log = ((stream == CliProcessOutputStream.Stdout) ? m_stdout : m_stderr);
 
                     log.WriteLine(value: text);
-                    m_readiness.Observe(line: text, stdout: (stream == CliProcessOutputStream.Stdout));
                     log.Flush();
                     Monitor.PulseAll(obj: m_gate);
                 }

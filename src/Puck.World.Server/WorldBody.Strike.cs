@@ -6,14 +6,18 @@ using Puck.Physics.Motion;
 
 namespace Puck.World.Server;
 
-/// <summary>The strike a body holds: what it reaches with (<see cref="FixedStrike"/>), how far into it the body's own
-/// clock stood where its latest step began and where it ended, and the bodies it has met, each met once. It rides the
-/// body's motion section (<see cref="BodyMotionSection.Strike"/>), so a checkpoint, a replay and a refused step's rewind
-/// carry it.</summary>
+/// <summary>The strike a body holds: what it reaches with (<see cref="FixedStrike"/>), its serial, how far into it the
+/// body's own clock stood where its latest step began and where it ended, and the bodies it has met, each met once. It
+/// rides the body's motion section (<see cref="BodyMotionSection.Strike"/>), so a checkpoint, a replay and a refused
+/// step's rewind carry it.</summary>
 /// <remarks>
 /// <para>The body's own step writes the clock and starts a strike; the population's strike stage
-/// (<see cref="WorldPopulation.ResolveStrikes"/>) is the one writer of the met set. A crossing to another world ends the
-/// strike.</para>
+/// (<see cref="WorldPopulation.ResolveStrikes"/>) is the one writer of the met set, and its one reader. A crossing to
+/// another world ends the strike.</para>
+/// <para>The serial counts the strikes the body has started, so one strike is named by its striker and serial alone;
+/// it outlives the strike, so the next one counts on from it. A client's prediction of its own body runs the step and
+/// not the stage, so it compares the strike without its met set
+/// (<see cref="BodyMotionSection.Predicted(in BodyMotionSection)"/>).</para>
 /// <para>The clock is signed: a strike an action starts inside a step, at its press's judged time, stood at a negative
 /// time where that step began (<see cref="PreviousTicks"/> below zero), so the stage searches only the part of the step
 /// after the press; a press judged in an earlier tick than the one that took it starts the strike that much earlier,
@@ -30,19 +34,24 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     /// <param name="elapsedTicks">The body's engine ticks since the strike started, where its latest step ended, at
     /// least <paramref name="previousTicks"/>.</param>
     /// <param name="met">The met set's words, its last word nonzero; default or empty for none met.</param>
+    /// <param name="serial">The count of strikes the body has started, this one included.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="elapsedTicks"/> is below
     /// <paramref name="previousTicks"/>.</exception>
-    public WorldBodyStrike(FixedStrike? strike, long previousTicks, long elapsedTicks, ImmutableArray<ulong> met) {
+    public WorldBodyStrike(FixedStrike? strike, long previousTicks, long elapsedTicks, ImmutableArray<ulong> met, ulong serial) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: elapsedTicks, other: previousTicks);
 
         Strike = strike;
         PreviousTicks = previousTicks;
         ElapsedTicks = elapsedTicks;
         m_met = met;
+        Serial = serial;
     }
 
     /// <summary>Gets the strike, or <see langword="null"/> when the body holds none.</summary>
     public FixedStrike? Strike { get; }
+    /// <summary>Gets the count of strikes the body has started: the serial of the strike it holds, or of its last one
+    /// when it holds none.</summary>
+    public ulong Serial { get; }
     /// <summary>Gets the body's engine ticks since the strike started, where its latest step began: negative for a
     /// strike that started inside that step.</summary>
     public long PreviousTicks { get; }
@@ -66,13 +75,28 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     /// <param name="body">The body's population index.</param>
     /// <returns><see langword="true"/> when the met set holds it.</returns>
     public bool HasMet(int body) => ((body >= 0) && ((body >> 6) < MetWords.Length) && ((MetWords[(body >> 6)] & (1UL << (body & 63))) != 0UL));
-    /// <summary>Returns the strike one step of the body's own clock later: <see langword="default"/> once the step
+    /// <summary>Returns the strike one step of the body's own clock later: ended (<see cref="Ended"/>) once the step
     /// begins at or past the window's close, so the stage that read the closing step has met what it met.</summary>
     /// <param name="stepTicks">The body's engine ticks this step.</param>
     /// <returns>The advanced strike.</returns>
     public WorldBodyStrike Advance(ulong stepTicks) => ((Strike is not { } strike) || (ElapsedTicks < 0L) || (((ulong)ElapsedTicks) >= strike.EndTicks))
-        ? default
-        : new(elapsedTicks: ElapsedTicks.AddSaturating(right: ((stepTicks > long.MaxValue) ? long.MaxValue : (long)stepTicks)), met: m_met, previousTicks: ElapsedTicks, strike: strike);
+        ? Ended()
+        : new(elapsedTicks: ElapsedTicks.AddSaturating(right: ((stepTicks > long.MaxValue) ? long.MaxValue : (long)stepTicks)), met: m_met, previousTicks: ElapsedTicks, serial: Serial, strike: strike);
+    /// <summary>Returns no strike, keeping the serial so the body's next strike counts on from this one.</summary>
+    /// <returns>The ended strike.</returns>
+    public WorldBodyStrike Ended() => new(elapsedTicks: 0L, met: default, previousTicks: 0L, serial: Serial, strike: null);
+    /// <summary>Returns the next strike the body starts: <paramref name="strike"/> afresh, nothing met, with the next
+    /// serial.</summary>
+    /// <param name="strike">The strike.</param>
+    /// <param name="previousTicks">The body's engine ticks since the strike started, where the step that starts it began.</param>
+    /// <param name="elapsedTicks">The body's engine ticks since the strike started, where that step ended.</param>
+    /// <returns>The started strike.</returns>
+    public WorldBodyStrike Next(FixedStrike strike, long previousTicks, long elapsedTicks) =>
+        new(elapsedTicks: elapsedTicks, met: default, previousTicks: previousTicks, serial: (Serial + 1UL), strike: strike);
+    /// <summary>Returns the strike as a client's prediction compares it: without its met set, which only the strike
+    /// stage reads and writes, and a prediction runs no strike stage.</summary>
+    /// <returns>The strike without its met set; this one when it has met nothing.</returns>
+    public WorldBodyStrike WithoutMet() => (MetWords.IsEmpty ? this : new(elapsedTicks: ElapsedTicks, met: default, previousTicks: PreviousTicks, serial: Serial, strike: Strike));
     /// <summary>Returns the strike with one more body met.</summary>
     /// <param name="body">The body's population index, nonnegative.</param>
     /// <returns>The strike; this one when its met set already holds the body.</returns>
@@ -84,12 +108,12 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
 
         MetWords.CopyTo(destination: met);
         met[(body >> 6)] |= (1UL << (body & 63));
-        return new(elapsedTicks: ElapsedTicks, met: ImmutableArray.Create(items: met), previousTicks: PreviousTicks, strike: Strike);
+        return new(elapsedTicks: ElapsedTicks, met: ImmutableArray.Create(items: met), previousTicks: PreviousTicks, serial: Serial, strike: Strike);
     }
 
     /// <inheritdoc/>
     public bool Equals(WorldBodyStrike other) =>
-        (Nullable.Equals(n1: Strike, n2: other.Strike) && (PreviousTicks == other.PreviousTicks) && (ElapsedTicks == other.ElapsedTicks) && MetWords.SequenceEqual(other: other.MetWords));
+        (Nullable.Equals(n1: Strike, n2: other.Strike) && (Serial == other.Serial) && (PreviousTicks == other.PreviousTicks) && (ElapsedTicks == other.ElapsedTicks) && MetWords.SequenceEqual(other: other.MetWords));
     /// <inheritdoc/>
     public override bool Equals(object? obj) => ((obj is WorldBodyStrike other) && Equals(other: other));
     /// <inheritdoc/>
@@ -97,6 +121,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
         var hash = new HashCode();
 
         hash.Add(value: Strike);
+        hash.Add(value: Serial);
         hash.Add(value: PreviousTicks);
         hash.Add(value: ElapsedTicks);
         foreach (var word in MetWords) { hash.Add(value: word); }
@@ -105,7 +130,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     /// <summary>Returns whether two strikes are equal.</summary>
     /// <param name="left">The first strike.</param>
     /// <param name="right">The second strike.</param>
-    /// <returns><see langword="true"/> when they hold the same strike, clock and met set.</returns>
+    /// <returns><see langword="true"/> when they hold the same strike, serial, clock and met set.</returns>
     public static bool operator ==(WorldBodyStrike left, WorldBodyStrike right) => left.Equals(other: right);
     /// <summary>Returns whether two strikes differ.</summary>
     /// <param name="left">The first strike.</param>
@@ -117,6 +142,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     private const int MaxMetWords = (WorldBodiesLimits.IndexLimit / 64);
 
     internal static void Write(WireWriter writer, in WorldBodyStrike value) {
+        writer.WriteUInt64(value: value.Serial);
         writer.WriteBoolean(value: value.IsActive);
         if (value.Strike is not { } strike) { return; }
 
@@ -134,14 +160,17 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
         writer.WriteInt32(value: value.MetWords.Length);
         foreach (var word in value.MetWords) { writer.WriteUInt64(value: word); }
     }
-    // The bytes Write writes: the active flag, then an active strike's name, lanes, curve, clocks and met set.
-    internal static int Size(in WorldBodyStrike value) => ((value.Strike is { } strike)
+    // The bytes Write writes: the serial and the active flag, then an active strike's name, lanes, curve, clocks and met
+    // set.
+    internal static int Size(in WorldBodyStrike value) => (sizeof(ulong) + ((value.Strike is { } strike)
         ? (1 + WireRecordSupport.StringSize(value: strike.Name) + (2 * sizeof(long)) + (3 * Vector) + 1 + (4 * sizeof(ulong)) + sizeof(int) + (value.MetWords.Length * sizeof(ulong)))
-        : 1);
+        : 1));
     private const int Vector = (3 * sizeof(long));
 
     internal static WorldBodyStrike Read(ref WireReader reader) {
-        if (!reader.ReadBoolean()) { return default; }
+        var serial = reader.ReadUInt64();
+
+        if (!reader.ReadBoolean()) { return new(elapsedTicks: 0L, met: default, previousTicks: 0L, serial: serial, strike: null); }
 
         var name = reader.ReadString(field: "strike name");
         var radius = reader.ReadFixed();
@@ -175,6 +204,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
             elapsedTicks: elapsed,
             met: ImmutableArray.Create(items: met),
             previousTicks: previous,
+            serial: serial,
             strike: new FixedStrike(ActiveTicks: active, Arc: arc, Curve: curve, From: from, Name: name, Radius: radius, StartupTicks: startup, To: to, Yaw: yaw)
         );
     }
@@ -188,14 +218,14 @@ public sealed partial class WorldBody {
     /// <summary>Gets the factor the body's strikes scale by: its reach, as a timed move's travel scales.</summary>
     public FixedQ4816 StrikeReach => MotionFactor(m_tuning.Factors.Reach);
 
-    // A strike effect starts the strike afresh, nothing met, replacing the one the body held: it starts `lead` engine
-    // ticks into the step (its firing's judged time), so the step ends that much short of a whole step into it, or, for
-    // a press judged before the step began (a negative lead), that much past it.
+    // A strike effect starts the strike afresh, nothing met and under the next serial, replacing the one the body held:
+    // it starts `lead` engine ticks into the step (its firing's judged time), so the step ends that much short of a whole
+    // step into it, or, for a press judged before the step began (a negative lead), that much past it.
     private void StartStrike(FixedStrike strike, ulong stepTicks, long lead) {
         var step = ((stepTicks > (long.MaxValue / 2)) ? (long.MaxValue / 2) : (long)stepTicks);
         var started = Math.Min(val1: lead, val2: step);
 
-        m_strike = new(elapsedTicks: (step - started), met: default, previousTicks: -started, strike: strike);
+        m_strike = m_strike.Next(elapsedTicks: (step - started), previousTicks: -started, strike: strike);
     }
     // Runs at the top of the body's program, before its triggers, so a strike started this step counts from its start.
     private void AdvanceStrike(ulong stepTicks) {
@@ -222,7 +252,7 @@ public sealed partial class WorldBody {
             for (var bits = m_strike.MetWords[word]; (bits != 0UL); bits &= (bits - 1UL)) { met.Add(item: ((word << 6) + BitOperations.TrailingZeroCount(value: bits))); }
         }
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $" strike={strike.Name} at={((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ((ulong)elapsed))):0.###}s met=[{string.Join(separator: ',', values: met)}] sweep={sweep}");
+            handler: $" strike={strike.Name} serial={m_strike.Serial} at={((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ((ulong)elapsed))):0.###}s met=[{string.Join(separator: ',', values: met)}] sweep={sweep}");
     }
     /// <summary>Records that the body's strike met another body. The population's strike stage is the one caller.</summary>
     /// <param name="body">The met body's population index.</param>

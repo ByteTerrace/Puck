@@ -2698,9 +2698,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             envelope: envelope,
             text: text
         );
+        // One composition lays one table: the borders take their rows from the seat space the scene's pool takes its from.
         m_adjacencies = new WorldAdjacencySceneEmitter(
             client: client,
-            source: adjacencies
+            source: adjacencies,
+            seats: animator.Seats
         );
         m_audio.ReconcileSpeakers(definition: definition);
         m_fields = new WorldFieldEmitter(client: client);
@@ -2811,7 +2813,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     public float FarDistance => WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render);
 
     /// <inheritdoc/>
-    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) => m_composed.ObserveBuilds(built: built);
+    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?> built) => m_composed.ObserveBuilds(built: built);
+    /// <inheritdoc/>
+    public void AdmitBuilds(Func<SdfProgram, bool> admits) => m_composed.AdmitBuilds(admits: admits);
 
     /// <inheritdoc/>
     public SdfGlyphAtlas? GlyphAtlas => m_text.GlyphAtlas;

@@ -7,7 +7,7 @@ The table below answers the six findings on the other five sheets. Codex
 re-audited their replacements. The range, camera distance and scale labels
 are targets for the built rig and camera checks.
 [Concept art review](../README.md#concept-art-review) ·
-[Instrument and dance brief](../../../plans/instrument-play.md#the-concept-art-brief)
+[Instrument and dance brief](../../../plans/instrument-play.md#what-the-owner-asked-for)
 
 ## Artist verdicts
 

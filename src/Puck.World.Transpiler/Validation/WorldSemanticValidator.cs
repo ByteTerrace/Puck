@@ -15,7 +15,9 @@ public static class WorldSemanticValidator {
     /// PUCK030 naming the test. A test world is its world's own document plus what its <c>test</c> block asked for,
     /// so the rules and rows it carries beyond the root's are exactly what the root's own validation never compiled
     /// (an expectation reading a cell an aliased row does not declare). The root is composed once; each test costs one
-    /// read of the composed document and one rule compilation.</summary>
+    /// read of the composed document and the compilation of the rules it adds. The root's own rules compile against a
+    /// test world's catalog as they did against the root's unless a row the test adds refines one the composed root
+    /// already declares, so only such a test compiles the whole document again.</summary>
     /// <param name="loweredRoot">The root's lowered document, which names the rules and rows the root itself carries.</param>
     /// <param name="composedRoot">The root composed with its basis and imports, as
     /// <see cref="ValidateComposedWorld"/> returned it.</param>
@@ -30,6 +32,7 @@ public static class WorldSemanticValidator {
 
         var rootRows = Names(array: ((loweredRoot["state"] as JsonObject)?["world"] as JsonArray));
         var rootRules = Names(array: (loweredRoot["rules"] as JsonArray));
+        var composedRows = Names(array: ((composedRoot["state"] as JsonObject)?["world"] as JsonArray));
 
         foreach (var test in tests) {
             var rules = Added(array: (test.Json["rules"] as JsonArray), known: rootRules);
@@ -64,7 +67,18 @@ public static class WorldSemanticValidator {
             }
 
             try {
-                _ = WorldRuleCompilation.Compile(definition: definition);
+                if (testRows.Any(predicate: row => composedRows.Contains(item: (row["name"]?.GetValue<string>() ?? string.Empty)))) {
+                    _ = WorldRuleCompilation.Compile(definition: definition);
+                } else {
+                    var added = Names(array: [.. rules.Select(selector: static rule => rule.DeepClone())]);
+                    var context = WorldFactsCompiler.Context(definition: definition);
+
+                    foreach (var rule in (definition.Rules ?? [])) {
+                        if ((rule is not null) && added.Contains(item: rule.Name.Value)) {
+                            _ = WorldFactsCompiler.Compile(context: context, rule: rule);
+                        }
+                    }
+                }
             } catch (Puck.State.RuleException exception) {
                 diagnostics.ReportError(code: PuckDiagnosticCodes.SemanticValidation, message: $"test '{test.Test}': {exception.Message}", span: SourceSpan.None);
             }

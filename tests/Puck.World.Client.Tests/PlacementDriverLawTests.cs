@@ -18,7 +18,7 @@ public sealed class PlacementDriverLawTests {
 
         pool.Reconcile(definition.PlacementFrames, [child], [creation], [], []);
         var client = ClientFixtures.Client(definition: definition);
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         CreationDomainParentLawTests.Advance(client: client, pool: pool, tick: 1, transforms: transforms);
         Assert.Equal(definition.PlacementFrames[child.Id].Position, transforms[0].Position);
@@ -158,7 +158,7 @@ public sealed class PlacementDriverLawTests {
         );
         var definition = CreationDomainParentLawTests.Definition(creation);
         var client = ClientFixtures.Client(definition: definition);
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         CreationDomainParentLawTests.Advance(
             client: client,

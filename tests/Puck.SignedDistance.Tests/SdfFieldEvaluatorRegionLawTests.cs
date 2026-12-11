@@ -68,6 +68,19 @@ public sealed class SdfFieldEvaluatorRegionLawTests {
             if (hasGradient) { Assert.True(condition: walked, userMessage: $"no regional gradient at {point}"); }
             if (hasGradient) { Assert.True(condition: (FixedVector3.Dot(left: actualGradient, right: expectedGradient) >= FixedQ4816.Zero), userMessage: $"{actualGradient} against {expectedGradient} at {point}"); }
         }
+
+        // A march reads its points in turn through one cursor, which keeps the region the last point stood in: read in
+        // order, the points stand by turns in a held region and across its faces, and every read answers as the plain
+        // walk does, on an index that holds every region the walks above recorded.
+        var cursor = default(SdfFieldEvaluator.RegionCursor);
+
+        foreach (var point in points) {
+            var answered = plain.TryDistance(distance: out var expected, material: out var expectedMaterial, position: point);
+
+            Assert.Equal(actual: regional.TryDistance(cursor: ref cursor, distance: out var actual, material: out var actualMaterial, position: point), expected: answered);
+            Assert.Equal(actual: actual, expected: expected);
+            Assert.Equal(actual: actualMaterial, expected: expectedMaterial);
+        }
     }
 
     // A fold is not continuous across its seam: the copy a point reads changes there, so a chain far from a region's

@@ -696,23 +696,12 @@ public static partial class WorldDefinitionValidator {
                 ValidateCreationRow(creation: creations[index], definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: ids);
             }
 
-            // Every distinct text paint takes one of the renderer's surface text slots (WorldPresentationManifest).
-            var textPaints = new HashSet<Puck.World.Authoring.PalettePaintDocument>();
+            // Every distinct text paint takes one of the renderer's surface text slots (WorldPresentationManifest); one
+            // reading an instance's state is counted where its instances are (ValidateInstanceTextSlots).
+            var slots = TextSlots(creations: creations, instances: NoInstances);
 
-            foreach (var creation in creations) {
-                foreach (var entry in (creation?.Document?.Palette ?? [])) {
-                    foreach (var paint in (entry?.Paints ?? [])) {
-                        if (paint?.Text is not null) { _ = textPaints.Add(item: paint); }
-                    }
-                }
-                foreach (var entry in (creation?.Document?.PaletteAttach ?? [])) {
-                    foreach (var paint in (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? []))) {
-                        if (paint?.Text is not null) { _ = textPaints.Add(item: paint); }
-                    }
-                }
-            }
-            if (textPaints.Count > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
-                errors.Add(item: $"prototypes author {textPaints.Count} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
+            if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
+                errors.Add(item: $"prototypes author {slots} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
             }
             return;
         }
@@ -732,8 +721,127 @@ public static partial class WorldDefinitionValidator {
         }
     }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
+    // The surface text slots the document's text paints take once its placements' instances read them: every distinct
+    // text paint once, and each paint reading an instance's state once an instance showing its prototype
+    // (WorldPresentationManifest). The prototypes partition counts the paints that read no instance alone.
+    private static void ValidateInstanceTextSlots(WorldDefinition definition, List<string> errors) {
+        var instances = WorldPlacementInstances.InstancesShowing(placements: definition.Placements);
+
+        if (instances.Count == 0) { return; }
+        var slots = TextSlots(creations: definition.Creations, instances: instances);
+
+        if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
+            errors.Add(item: $"placements read {slots} surface texts from their prototypes' text paints at their instances, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
+        }
+    }
+    // The surface text slots the creations' text paints take, each paint reading an instance's state once for each of
+    // `instances` showing its prototype.
+    private static int TextSlots(IReadOnlyList<WorldPrototype> creations, IReadOnlyDictionary<string, int[]> instances) {
+        var textPaints = new HashSet<(Puck.World.Authoring.PalettePaintDocument Paint, int Instance)>();
+
+        foreach (var creation in creations) {
+            var showing = ((creation?.Id.Value is { } shownId) && instances.TryGetValue(key: shownId, value: out var held)) ? held : [];
+
+            foreach (var entry in (creation?.Document?.Palette ?? [])) {
+                foreach (var paint in (entry?.Paints ?? [])) {
+                    AddTextSlots(paint: paint, showing: showing, slots: textPaints);
+                }
+            }
+            foreach (var entry in (creation?.Document?.PaletteAttach ?? [])) {
+                foreach (var paint in (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? []))) {
+                    AddTextSlots(paint: paint, showing: showing, slots: textPaints);
+                }
+            }
+        }
+
+        return textPaints.Count;
+    }
+    private static readonly IReadOnlyDictionary<string, int[]> NoInstances = new Dictionary<string, int[]>(comparer: StringComparer.Ordinal);
+    // The surface text slots a paint takes: none for a paint without text, one an instance showing its prototype for a
+    // text reading an instance's state, and one otherwise.
+    private static void AddTextSlots(Puck.World.Authoring.PalettePaintDocument? paint, int[] showing, HashSet<(Puck.World.Authoring.PalettePaintDocument Paint, int Instance)> slots) {
+        if (paint?.Text is null) { return; }
+        if (!WorldPlacementInstances.ReadsInstance(paint: paint)) {
+            _ = slots.Add(item: (paint, -1));
+
+            return;
+        }
+        foreach (var instance in showing) { _ = slots.Add(item: (paint, instance)); }
+    }
+    // A placement's instancing (WorldPlacementInstances): an instanced row or a member exists only before the load
+    // expands it, so one met here was left by the load (a member reaching no instanced row) or added after it; an
+    // instance ordinal is non-negative; and a prototype whose paints read an instance's state is shown only by a still
+    // row standing for one, the one path presentation resolves the token on.
+    private static void ValidatePlacementInstance(WorldDefinition definition, WorldPlacement placement, string path, IReadOnlyDictionary<string, WorldPrototype> prototypes, HashSet<string> fontNames, List<string> errors) {
+        if (placement.Instances is not null) {
+            errors.Add(item: $"{path}.instances stands its instances only as a document is constructed from its members; a row added to a loaded document cannot carry them.");
+        }
+        if (WorldPlacementInstances.Spells(text: placement.Id)) {
+            errors.Add(item: $"{path}.id '{placement.Id}' spells '{WorldPlacementInstances.Token}' but reaches no instanced placement through its parent or its attach placement, so no instance's ordinal can read in it.");
+        }
+        if (placement.Instance is < 0) {
+            errors.Add(item: $"{path}.instance must be a non-negative instance ordinal.");
+        }
+        foreach (var id in WorldPlacementInstances.ShownPrototypes(placement: placement)) {
+            if (!TryFindRow(key: id, map: prototypes, row: out var creation) || !WorldPlacementInstances.ReadsInstance(creation: creation)) {
+                continue;
+            }
+            if (placement.Instance is not { } instance) {
+                errors.Add(item: $"{path} shows prototype '{id}', whose paints read '{WorldPlacementInstances.Token}', but stands for no instance.");
+            } else if (!WorldPlacementStamp.IsStatic(creation: creation, placement: ((placement.Deal is null) ? placement : (placement with { Deal = null })))) {
+                // A deal template draws nothing itself: each child it deals is a still copy standing for its instance
+                // (WorldPlacementDeal.Child), so the template is judged as one of them.
+                errors.Add(item: $"{path} shows prototype '{id}', whose paints read '{WorldPlacementInstances.Token}', but does not stand still: only a still placement reads a prototype at its instance.");
+            } else {
+                // The paints reading the instance bind as this instance reads them; the rest bound with the prototype.
+                int[] at = [instance];
+                var palette = (creation.Document.Palette ?? []);
+
+                for (var slot = 0; (slot < palette.Count); slot++) {
+                    var reading = palette[slot]?.Paints?.Where(predicate: static paint => (paint is not null) && WorldPlacementInstances.ReadsInstance(paint: paint)).ToArray();
+
+                    if (reading is not { Length: > 0 }) { continue; }
+                    var slotPath = $"{path} prototype '{id}' palette[{slot}]";
+
+                    ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (definition.Text is not null), instances: at, paints: reading, path: slotPath);
+                    ValidatePaintColors(definition: definition, errors: errors, instances: at, paints: reading, path: slotPath);
+                }
+            }
+        }
+    }
+    // A slot's paints' colours against this world: a paint with inks reads a whole-number cell, any other a colour as a
+    // slot's own colour does. A creation's named colour (`@<name>`) the canonicalizer already resolved.
+    // A colour or template spelling WorldPlacementInstances.Token binds against the world as each instance showing the
+    // prototype (`instances`) reads it; with no instance showing it, nothing reads it and nothing binds.
+    private static void ValidatePaintColors(WorldDefinition definition, IReadOnlyList<Puck.World.Authoring.PalettePaintDocument>? paints, string path, List<string> errors, int[] instances) {
+        for (var index = 0; (index < (paints?.Count ?? 0)); index++) {
+            if (paints![index] is not { } paint) {
+                continue;
+            }
+            foreach (var color in InstanceReadings(text: paint.Color, instances: instances)) {
+                if (paint.Inks is not null) {
+                    if (!WorldColor.IsInkCell(definition: definition, value: color)) {
+                        errors.Add(item: $"{path}.paints[{index}].color '{color}' {WorldColor.InkGrammar}.");
+                    }
+                } else if (!CreationColors.IsReference(value: color) && !IsColor(definition: definition, value: color)) {
+                    errors.Add(item: $"{path}.paints[{index}].color {WorldColor.Grammar}.");
+                }
+            }
+        }
+    }
+    // A text as every reading of it binds: itself, or for a text spelling the instance token, each instance's reading.
+    private static IEnumerable<string> InstanceReadings(string text, int[] instances) {
+        if (!WorldPlacementInstances.Spells(text: text)) {
+            yield return text;
+
+            yield break;
+        }
+        foreach (var instance in instances) {
+            yield return WorldPlacementInstances.Resolve(text: text, instance: instance);
+        }
+    }
     // A slot's text paints: each draws through this world's fonts and reads this world's state.
-    private static void ValidateTextPaints(WorldDefinition definition, IReadOnlyList<Puck.World.Authoring.PalettePaintDocument>? paints, string path, bool hasTextCatalog, HashSet<string> fontNames, List<string> errors) {
+    private static void ValidateTextPaints(WorldDefinition definition, IReadOnlyList<Puck.World.Authoring.PalettePaintDocument>? paints, string path, bool hasTextCatalog, HashSet<string> fontNames, List<string> errors, int[] instances) {
         for (var paint = 0; (paint < (paints?.Count ?? 0)); paint++) {
             if (paints![paint]?.Text is not { } paintText) {
                 continue;
@@ -747,13 +855,17 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{textPath} font '{paintFont}' names no text.fonts row.");
             }
             if (paintText.Template is { } template) {
-                _ = TryValidateTextTemplate(definition: definition, errors: errors, line: template, literalRunes: out _, path: $"{textPath}.template");
+                foreach (var line in InstanceReadings(text: template, instances: instances)) {
+                    _ = TryValidateTextTemplate(definition: definition, errors: errors, line: line, literalRunes: out _, path: $"{textPath}.template");
+                }
             }
             if (paintText.Scroll is { } scroll) {
                 if (!paintText.Math) {
                     errors.Add(item: $"{textPath}.scroll scrolls only a math text (math: true).");
                 }
-                _ = TryValidateTextTemplate(definition: definition, errors: errors, line: scroll, literalRunes: out _, path: $"{textPath}.scroll");
+                foreach (var line in InstanceReadings(text: scroll, instances: instances)) {
+                    _ = TryValidateTextTemplate(definition: definition, errors: errors, line: line, literalRunes: out _, path: $"{textPath}.scroll");
+                }
             }
             if (paintText.Pitch && !paintText.Math) {
                 errors.Add(item: $"{textPath}.pitch sets only a math text's lines (math: true).");
@@ -883,21 +995,34 @@ public static partial class WorldDefinitionValidator {
                 }
             }
 
-            // A text paint draws through this world's fonts and reads this world's state.
+            // A prototype is judged without the placements: a paint reading an instance's state binds where a placement
+            // shows it at an instance (ValidatePlacementInstance), so none binds here.
+            int[] showing = [];
+
+            // A text paint draws through this world's fonts and reads this world's state, and every paint's colour binds
+            // against this world as a slot's does.
             for (var slot = 0; (slot < palette.Count); slot++) {
-                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]");
+                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]", instances: showing);
+                ValidatePaintColors(definition: definition, errors: errors, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]", instances: showing);
             }
-            // An attachment's palette entries bind and paint against this world as the base's own entries do.
+            // An attachment's palette entries bind and paint against this world as the base's own entries do. An
+            // attachment is worn only through a look, which stands for no instance, so none of its paints reads one.
             for (var entry = 0; (entry < (creation.Document.PaletteAttach?.Count ?? 0)); entry++) {
                 if (creation.Document.PaletteAttach![entry] is not { } attach) { continue; }
 
                 var entryPath = $"{documentPath}.paletteAttach[{entry}]";
 
+                if ((attach.Paints ?? []).Concat(second: (attach.Define?.Paints ?? [])).Any(predicate: static paint => (paint is not null) && WorldPlacementInstances.ReadsInstance(paint: paint))) {
+                    errors.Add(item: $"{entryPath} paints read '{WorldPlacementInstances.Token}', but an attachment is worn only through a look, which stands for no instance.");
+                }
+
                 if ((attach.Define is { } define) && !CreationColors.IsReference(value: define.Color) && !IsColor(definition: definition, value: define.Color)) {
                     errors.Add(item: $"{entryPath}.define.color {WorldColor.Grammar}.");
                 }
-                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Define?.Paints, path: $"{entryPath}.define");
-                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Paints, path: entryPath);
+                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Define?.Paints, path: $"{entryPath}.define", instances: showing);
+                ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Paints, path: entryPath, instances: showing);
+                ValidatePaintColors(definition: definition, errors: errors, paints: attach.Define?.Paints, path: $"{entryPath}.define", instances: showing);
+                ValidatePaintColors(definition: definition, errors: errors, paints: attach.Paints, path: entryPath, instances: showing);
             }
 
             // Derived-camera names are `creation:{placementId}:{feed}` (Arc 7), so two eyes sharing a feed name would
@@ -1165,9 +1290,11 @@ public static partial class WorldDefinitionValidator {
         }
     }
     // The INHABIT facet: the kit must resolve (its explicit kit name OR the creation's Locomotion token as a kit name),
-    // a producer source must resolve on that kit, a named look must be declared, and count/distribution are bounded.
+    // a producer source must resolve on that kit, a named look must be declared, and count/distribution are bounded. A
+    // kit or look a Text cell names is judged by the value the cell holds now (its seed at a load); a later value is
+    // judged as each body is admitted, which admits none under a name the world does not declare.
     private static void ValidateInhabit(WorldPlacementInhabit inhabit, WorldPlacement placement, string path, WorldDefinition definition, IReadOnlyDictionary<string, WorldPrototype> creationsById, IReadOnlyDictionary<string, WorldKit> kitsByName, HashSet<string> kitNames, HashSet<string> lookNames, List<string> errors) {
-        var resolvedKit = (inhabit.Kit ?? ResolveLocomotionKit(
+        var resolvedKit = (inhabit.Kit?.Value ?? ResolveLocomotionKit(
             creationsById: creationsById,
             prototypeId: placement.PrototypeId
         ));
@@ -1199,7 +1326,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         if (
-            (inhabit.Look is { Length: > 0 } lookName) &&
+            (inhabit.Look?.Value is { Length: > 0 } lookName) &&
             !lookNames.Contains(item: lookName)
         ) {
             errors.Add(item: $"{path}.look '{lookName}' names no look row.");
@@ -1546,6 +1673,9 @@ public static partial class WorldDefinitionValidator {
                             errors.Add(item: $"{path}.motion.partDynamics cannot move parts of a creation carrying noise relief — its composed field must ride one root.");
                         }
                         RefuseAttachmentRow(definition: definition, errors: errors, id: creation.PrototypeId.Value, path: $"{path}.source.prototypeId");
+                        if ((resolvedCreation is not null) && WorldPlacementInstances.ReadsInstance(creation: resolvedCreation)) {
+                            errors.Add(item: $"{path}.source.prototypeId '{creation.PrototypeId}' paints read '{WorldPlacementInstances.Token}', but a look stands for no instance: only a still placement standing for one reads it.");
+                        }
                     }
 
                     break;
@@ -1781,6 +1911,9 @@ public static partial class WorldDefinitionValidator {
         var placementsById = WorldPlacementIndex.ById(placements: placements);
         var slotCounts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
 
+        var fontNames = DeclaredNames(rows: definition.Text?.Fonts, name: static font => font.Name);
+
+        ValidateInstanceTextSlots(definition: definition, errors: errors);
         // Contact holds a body's passes as one bit each, so the document's solid rows name at most that many together.
         var passRegisters = placements.SelectMany(selector: static row => (row?.Solid?.Passes ?? [])).Distinct(comparer: StringComparer.Ordinal).Count();
 
@@ -1862,6 +1995,7 @@ public static partial class WorldDefinitionValidator {
             ) {
                 errors.Add(item: $"{path}.id: {idReason}.");
             }
+            ValidatePlacementInstance(definition: definition, errors: errors, fontNames: fontNames, path: path, placement: placement, prototypes: creationsById);
 
             RequireDeclared(
                 value: placement.PrototypeId,
@@ -1955,6 +2089,9 @@ public static partial class WorldDefinitionValidator {
                     errors: errors
                 );
                 ValidateSolidPasses(definition: definition, errors: errors, path: $"{path}.solid", solid: placementSolid);
+                if ((placementSolid.From is { } from) && (!VectorFunctions.IsFinite(vector: from) || (from.LengthSquared() <= 0f))) {
+                    errors.Add(item: $"{path}.solid.from must be finite and nonzero.");
+                }
 
                 foreach (var variantId in SolidVariantIds(placement: placement)) {
                     if (!TryFindRow(key: variantId, map: creationsById, row: out var variantCreation)) { continue; }

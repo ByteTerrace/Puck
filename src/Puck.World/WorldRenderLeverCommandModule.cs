@@ -191,7 +191,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var signal = (enabled ? controller.Signal : WorldDynamicResolutionSignal.Off);
 
         return string.Create(CultureInfo.InvariantCulture,
-            $"[world.render-scale: view={view} {mode} ceiling={RenderScaleName(scale: ceiling)} floor={RenderScaleName(scale: settings.Floor(view: view))} grid={RenderScaleName(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()}]");
+            $"[world.render-scale: view={view} {mode} ceiling={RenderScaleName(scale: ceiling)} floor={RenderScaleName(scale: settings.Floor(view: view))} grid={RenderScaleName(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()} load-ms={(controller.MeanLoad * 1000d):0.00} budget-ms={(controller.Budget * 1000d):0.00}]");
     }
     // The world.temporal echo.
     private static string TemporalEcho(WorldRenderSettings settings) =>
@@ -605,7 +605,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.cadence",
             forms: WorldCadenceForms,
-            description: $"Toggles the unchanged-frame cadence gate live (no rebuild): {WorldCadenceForms.Spelling}. On, a frame whose render inputs match the previous one re-composites the retained image (pixel-identical); off renders every frame, so world.counters gpu measures a still scene. Ships ON. Status also names what moved the frames' render inputs: a count for each input of the tables (the irradiance publication, the lights, the sky, the transforms) or of a view's pass block (its exposure, the metered light, the camera) that differed from the frame before, and the inputs of each of the latest frames, so a still scene that renders names what keeps it rendering. Transforms are named by the emitter whose slots moved (emitter.Type[first slot+count]), the sky by its block or authored layer (sky.block, sky.layer[n]) and the bounded media by volume[n].",
+            description: $"Toggles the unchanged-frame cadence gate live (no rebuild): {WorldCadenceForms.Spelling}. On, a frame whose render inputs match the previous one re-composites the retained image (pixel-identical); off renders every frame, so world.counters gpu measures a still scene. Ships ON. Status also names what moved the frames' render inputs: a count for each input of the tables (the irradiance publication, the lights, the sky, the transforms) or of a view's pass block (its exposure, the metered light, the camera) that differed from the frame before, and the inputs of each of the latest frames, so a still scene that renders names what keeps it rendering. Transforms are named by the kind of owner whose rows moved, the tag its seats carry, with the rows that changed (slots.articulated changed=3), the sky by its block or authored layer (sky.block, sky.layer[n]) and the bounded media by volume[n].",
             handler: (context, args) => {
                 if (
                     (args.Count == 0) ||

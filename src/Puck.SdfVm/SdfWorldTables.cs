@@ -399,7 +399,13 @@ public sealed partial class SdfWorldTables : IDisposable {
             region: MeshRegionIndex
         ));
         m_meshDrawCapacity = MinimumDrawCapacity;
-        m_meshGrant.Floor(bytes: (((long)MinimumDrawCapacity) * SdfMeshRegion.DrawBytes));
+        // The look entries the records name, beside them (SdfWorldTables.MeshEntries.cs).
+        m_entryRegion = scope.Own(created: CreateRegion(
+            byteCount: (MinimumEntryCapacity * SdfMeshRegion.EntryBytes),
+            region: MeshEntryRegionIndex
+        ));
+        m_entryCapacity = MinimumEntryCapacity;
+        m_meshGrant.Floor(bytes: ((((long)MinimumDrawCapacity) * SdfMeshRegion.DrawBytes) + (((long)MinimumEntryCapacity) * SdfMeshRegion.EntryBytes)));
         m_meshStore = selector.AttachStore(client: this, copyPipeline: m_regionCopyPipeline, device: device);
         _ = scope.Own(created: new StoreAttachment(tables: this));
         m_lightRegion = scope.Own(created: CreateRegion(byteCount: RecordBytes(records: m_lightRecords), region: LightRegionIndex));
@@ -466,6 +472,7 @@ public sealed partial class SdfWorldTables : IDisposable {
             )));
             m_frameFences[slot] = scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence());
         }
+        CreateUploadTimestamps(scope: scope);
         // The background GPU work records and submits through the device's own services: its submissions are no upload
         // of the tables' ledger.
         m_gpuWork = scope.Own(created: new SdfGpuWork(device: device, name: ObjectOwner, selector: m_meshGrant.Selector));
@@ -473,7 +480,8 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_lighting = scope.Own(created: m_meshGrant.Selector.ReserveLighting());
         // The mesh region's owed words land through it (SdfWorldTables.MeshLanding.cs).
         m_gpuWork.Add(client: new MeshLanding(tables: this));
-        m_gpuWork.Add(client: new MeshRowsReadback(tables: this));
+        m_gpuWork.Add(client: new MeshRowsReadback(entries: false, tables: this));
+        m_gpuWork.Add(client: new MeshRowsReadback(entries: true, tables: this));
 
         // The sky's environment, which the World sets bind and the graph's shared producer renders after upload.
         // Its constructor joins each object it creates to the scope, which releases them should a later step throw.
@@ -539,6 +547,7 @@ public sealed partial class SdfWorldTables : IDisposable {
             m_frameFences[slot].Dispose();
             m_commandPools[slot].Dispose();
         }
+        m_uploadTimestamps?.Dispose();
 
         DisposeRegions();
         m_meshGrant.Dispose();

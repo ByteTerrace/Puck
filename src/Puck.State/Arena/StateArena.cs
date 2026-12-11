@@ -254,6 +254,7 @@ public sealed partial class StateArena {
             Array.Clear(array: m_rowGenerations);
             m_rowVersions.ResetAll(count: m_rowVersions.Count, version: 0UL);
             InstallBoardPlanes();
+            ForgetLiveDigests();
         }
     }
 
@@ -685,6 +686,7 @@ public sealed partial class StateArena {
             m_restoreJournalLimit = index;
             Restore(entry: entry, components: ((entry.Column == ArenaColumn.Vector) ? m_journal.Components(entry: entry) : default));
             m_restoreJournalLimit = -1;
+            if (!IsHeldCellColumn(column: entry.Column)) { MovePolicyGeneration(row: m_layout.RowOf(column: entry.Column, index: entry.Index)); }
             BumpGeneration(
                 column: entry.Column,
                 index: entry.Index
@@ -774,6 +776,12 @@ public sealed partial class StateArena {
 
         return ((row < 0) ? (0, 0) : (row, 1));
     }
+    // Whether a column holds what one held cell carries (its value, clock, behaviour or observation stamp): a write to
+    // it leaves the row's members, their order, its cursors and every cell's audience as they were.
+    private static bool IsHeldCellColumn(ArenaColumn column) => (column is ArenaColumn.Number or ArenaColumn.Text or ArenaColumn.Vector or
+        ArenaColumn.ClockEpochTick or ArenaColumn.ClockEpochEngineTick or ArenaColumn.ClockY0 or
+        ArenaColumn.ClockV0 or ArenaColumn.ClockSubstepTicks or ArenaColumn.ClockSet or
+        ArenaColumn.Behavior or ArenaColumn.Observation);
     private void BumpGeneration(ArenaColumn column, int index) {
         var (first, count) = RowsOf(column: column, index: index);
         var changesPositions = IsLinkColumn(column) || (column == ArenaColumn.MemberCount);
@@ -820,12 +828,7 @@ public sealed partial class StateArena {
             MarkRowVersion(changesRecorded: true, rowOrdinal: row);
             // A value/clock write retains its key. Membership, order and policy writes may remove an old readable
             // key, so their carrier names the whole row rather than trying to classify the key after deletion.
-            var keyed = (column is ArenaColumn.Number or ArenaColumn.Text or ArenaColumn.Vector or
-                ArenaColumn.ClockEpochTick or ArenaColumn.ClockEpochEngineTick or ArenaColumn.ClockY0 or
-                ArenaColumn.ClockV0 or ArenaColumn.ClockSubstepTicks or ArenaColumn.ClockSet or
-                ArenaColumn.Behavior or ArenaColumn.Observation);
-
-            if (keyed) {
+            if (IsHeldCellColumn(column: column)) {
                 // A write to a slot no member holds once the commit lands (a removal clearing its cell) names no cell;
                 // the member that left is named by its own MemberKey move.
                 var key = KeyAtSlot(layout: m_layout[row], slot: index);
@@ -879,6 +882,7 @@ public sealed partial class StateArena {
     private void MarkDisclosureRow(int row, ArenaCellMoveKind kind = ArenaCellMoveKind.Row, CellKey member = default) {
         NoteChange(kind: kind, key: member, row: row);
         DisclosureRevision++;
+        MovePolicyGeneration(row: row);
         if (row >= m_rowStructures.Length) { Array.Resize(array: ref m_rowStructures, newSize: Math.Max(val1: (row + 1), val2: m_layout.RowCount)); }
         m_rowStructures[row] = ++m_structureClock;
     }
@@ -900,8 +904,23 @@ public sealed partial class StateArena {
     /// it consumes a publication; a caller needing the keys copies them before consuming the rows.</summary>
     public ArenaChangedKeys ChangedKeys { get; } = new();
 
-    /// <summary>Structural or audience changes within this arena; a disclosure dependency index rebuilds on these.</summary>
+    /// <summary>Gets a counter that moves on every committed change to a row beyond a held cell's value, clock,
+    /// behaviour or observation stamp: its members, their order, a cursor, a cell's audience.</summary>
     public long DisclosureRevision { get; private set; }
+
+    /// <summary>Gets a counter that moves whenever what the arena's audience policies are can change: a write to a
+    /// cell's own audience, or to the members, order or cursors of a row whose cells can carry one, whether committed,
+    /// inside an open scope or put back by a rewind; and whenever the arena adopts other rows. It never takes a value
+    /// it held before, so a reading of the declared and cell policies, the zones that contain each row and the rows a
+    /// policy reads its readers from, taken at one value, stands exactly while the value does, inside a scope as
+    /// outside one. A write to a held cell's value, or to a row whose cells carry no audience, never moves it.</summary>
+    public long PolicyGeneration { get; private set; }
+
+    // The one place PolicyGeneration moves for a row: a row whose storage carries no cell audience holds no policy
+    // beyond its declaration's, which only an adoption (ResetRowVersions) changes.
+    private void MovePolicyGeneration(int row) {
+        if (m_layout.HasColumn(row: row, column: ArenaColumn.Visibility)) { PolicyGeneration++; }
+    }
 
     /// <summary>Copies rows reached by committed journal positions, and optionally clears the delivery marks.</summary>
     public void CopyChangedRows(Span<bool> rows, bool clear = false) {

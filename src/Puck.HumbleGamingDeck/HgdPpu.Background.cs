@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+
 namespace Puck.HumbleGamingDeck;
 
 // The background pipeline and the pixel multiplexer.
@@ -13,36 +16,330 @@ public sealed partial class HgdPpu {
     private ushort m_attributeLowShifter;
     private ushort m_attributeHighShifter;
 
-    // One rendering dot on a visible or pre-render line. Inside the dot the shifters move first, a reload then fills
-    // their low bytes, and the pixel the caller emits afterwards reads the shifted state: pixel 0 on dot 1 shows the
-    // first tile fetched on the previous line, and a reload on dot 9 lands after eight shifts.
-    private void StepRenderingDot() {
+    // One rendering dot on a visible line, then its pixel. Inside the dot the shifters move first (dots 2-257 and
+    // 322-337), a reload then fills their low bytes (every eighth dot from 9 through 257, and 329 and 337), and the pixel
+    // emitted afterwards reads the shifted state: pixel 0 on dot 1 shows the first tile fetched on the previous line, and
+    // a reload on dot 9 lands after eight shifts. Dots 1-256 also clear secondary object memory and evaluate the next
+    // line's sprites, and dots 257-320 fetch them.
+    private void StepVisibleDot() {
         var dot = m_dot;
 
-        if (((dot >= 2) && (dot <= 257)) || ((dot >= 322) && (dot <= 337))) {
+        if (((uint)(dot - 1)) < Width) {
+            StepPictureDot(dot: dot);
+        } else if (dot <= 320) {
+            if (dot == 0) {
+                m_oamBus = m_secondaryOam[0];
+
+                return;
+            }
+            if (dot == 257) {
+                ShiftBackground();
+                ReloadBackground();
+                CopyHorizontalPosition();
+                m_nextSpriteCount = m_spritesFound;
+            }
+            m_oamAddress = 0;
+            FetchSprites(dot: dot);
+        } else {
+            StepPrefetchDot(dot: dot);
+            m_oamBus = m_secondaryOam[0];
+        }
+    }
+    // Dots 1-256 of a visible line while rendering: the background work, sprite clearing or evaluation, then the pixel.
+    [MethodImpl(methodImplOptions: MethodImplOptions.AggressiveInlining)]
+    private void StepPictureDot(int dot) {
+        var phase = (dot - 1) & 7;
+
+        if (dot >= 2) {
             ShiftBackground();
         }
-        if ((((dot & 7) == 1) && (dot >= 9) && (dot <= 257)) || (dot == 329) || (dot == 337)) {
+        if ((phase == 0) && (dot >= 9)) {
             ReloadBackground();
         }
-        if (((dot >= 1) && (dot <= 256)) || ((dot >= 321) && (dot <= 336))) {
-            FetchBackground(phase: (dot - 1) & 7);
-        } else if ((dot == 337) || (dot == 339)) {
-            PutAddress(address: NametableAddress);
-        } else if ((dot == 338) || (dot == 340)) {
-            m_nametableLatch = LatchFetch();
-        }
+        FetchBackground(phase: phase);
         if (dot == 256) {
             IncrementY();
-        } else if (dot == 257) {
-            // Horizontal position: coarse X and the horizontal nametable bit.
-            m_v = ((ushort)((m_v & 0x7BE0) | (m_t & 0x041F)));
-        } else if ((m_line == PreRenderLine) && (dot >= 280) && (dot <= 304)) {
-            // Vertical position: fine Y, coarse Y and the vertical nametable bit.
-            m_v = ((ushort)((m_v & 0x041F) | (m_t & 0x7BE0)));
         }
-        StepSprites();
+        if (dot <= 64) {
+            ClearSecondaryDot(dot: dot);
+        } else if ((dot & 1) != 0) {
+            m_oamBus = m_oam[m_oamAddress];
+        } else {
+            EvaluateSprites();
+        }
+        EmitRenderedPixel(x: (dot - 1));
     }
+    // A run of dots 0-339 of a visible line while rendering, with no $2001 write waiting to land: the dots StepDot would
+    // step one by one, a tile, a sprite slot or a prefetched tile at a time where the run holds all eight of its dots,
+    // and otherwise one by one without StepDot's per-dot dispatch. Dot 340 ends the line, which StepDot steps.
+    private void StepRenderedSpan(int count, ulong tick) {
+        var dot = m_dot;
+        var end = (dot + count);
+
+        while (dot < end) {
+            var whole = ((end - dot) >= 8);
+
+            if (whole && (((uint)(dot - 1)) < Width) && (((dot - 1) & 7) == 0)) {
+                StepPictureTile(
+                    dot: dot,
+                    tick: tick
+                );
+            } else if (whole && (dot >= 257) && (dot <= 313) && (((dot - 257) & 7) == 0)) {
+                StepSpriteSlot(
+                    dot: dot,
+                    tick: tick
+                );
+            } else if (whole && ((dot == 321) || (dot == 329))) {
+                StepPrefetchTile(
+                    dot: dot,
+                    tick: tick
+                );
+            } else {
+                m_masterTick = tick;
+                m_dot = dot;
+                StepVisibleDot();
+                ++dot;
+                tick += m_dotTicks;
+
+                continue;
+            }
+            dot += 8;
+            tick += (8 * m_dotTicks);
+        }
+        m_dot = dot;
+    }
+    // The eight dots of sprite slot (dot - 257) / 8 on a visible line, as StepVisibleDot would step them: the two
+    // nametable fetches the PPU discards (only their addresses reach the board), then the pattern planes, with the
+    // object bus showing the slot's four secondary bytes in turn. Dot 257 first finishes the background's line.
+    private void StepSpriteSlot(int dot, ulong tick) {
+        var step = m_dotTicks;
+        var slot = ((dot - 257) >> 3);
+        var entry = (slot * 4);
+
+        if (dot == 257) {
+            ShiftBackground();
+            ReloadBackground();
+            CopyHorizontalPosition();
+            m_nextSpriteCount = m_spritesFound;
+        }
+        m_oamAddress = 0;
+        m_masterTick = tick;
+        m_fetchSpriteY = m_secondaryOam[entry];
+        PutAddress(address: NametableAddress);
+        m_fetchSpriteTile = m_secondaryOam[(entry + 1)];
+        m_masterTick = (tick + (2 * step));
+        m_nextSpriteAttributes[slot] = m_secondaryOam[(entry + 2)];
+        PutAddress(address: NametableAddress);
+        m_masterTick = (tick + (3 * step));
+        m_oamBus = m_secondaryOam[(entry + 3)];
+        m_nextSpriteX[slot] = m_oamBus;
+        PutAddress(address: SpritePatternAddress(slot: slot));
+        m_masterTick = (tick + (5 * step));
+        m_nextSpriteLow[slot] = SpritePattern(
+            slot: slot,
+            value: LatchFetch()
+        );
+        PutAddress(address: ((ushort)(SpritePatternAddress(slot: slot) + 8)));
+        m_masterTick = (tick + (7 * step));
+        m_nextSpriteHigh[slot] = SpritePattern(
+            slot: slot,
+            value: LatchFetch()
+        );
+    }
+    // The eight dots of a tile prefetched for the next line, from dot 321 or 329, as StepVisibleDot would step them: the
+    // background fetches, the shifts from dot 322 with the reload at 329, and the object bus resting on secondary memory.
+    private void StepPrefetchTile(int dot, ulong tick) {
+        var step = m_dotTicks;
+
+        if (dot == 329) {
+            ShiftBackground();
+            ReloadBackground();
+        }
+        m_masterTick = tick;
+        PutAddress(address: NametableAddress);
+        m_nametableLatch = LatchFetch();
+        m_masterTick = (tick + (2 * step));
+        FetchBackground(phase: 2);
+        m_masterTick = (tick + (3 * step));
+        FetchBackground(phase: 3);
+        m_masterTick = (tick + (5 * step));
+        FetchBackground(phase: 5);
+        m_masterTick = (tick + (7 * step));
+        FetchBackground(phase: 7);
+        ShiftBackgroundSeven();
+        m_oamBus = m_secondaryOam[0];
+    }
+    // Seven shifts at once: zeros into the low plane, ones into the high plane, and each attribute shifter's bit 0 into
+    // itself.
+    private void ShiftBackgroundSeven() {
+        m_patternLowShifter = ((ushort)(m_patternLowShifter << 7));
+        m_patternHighShifter = ((ushort)((m_patternHighShifter << 7) | 0x7F));
+        m_attributeLowShifter = ((ushort)((m_attributeLowShifter << 7) | (((m_attributeLowShifter & 1) != 0) ? 0x7F : 0)));
+        m_attributeHighShifter = ((ushort)((m_attributeHighShifter << 7) | (((m_attributeHighShifter & 1) != 0) ? 0x7F : 0)));
+    }
+    // The eight dots of one tile, from the dot after a tile boundary (8k + 1), as eight StepPictureDot calls would step
+    // them. Within the tile the shifters only shift after the first dot's reload, so pixel i reads bit 15 - fine X - i of
+    // the shifters as they stand after that reload, which stays inside the bits they held (fine X + i is at most 14);
+    // the fetches only fill latches the next reload reads; sprite evaluation and the pixels touch none of the
+    // background's state; and the board sees the fetch addresses in order, each with its own dot's tick.
+    private void StepPictureTile(int dot, ulong tick) {
+        var step = m_dotTicks;
+
+        if (dot >= 9) {
+            ShiftBackground();
+            ReloadBackground();
+        }
+        // Phase 0 drives the nametable address, 1 latches the tile, 2 drives the attribute address, 3 latches the
+        // attribute and drives the pattern address, 5 latches its low plane and drives the high plane's, and 7 latches
+        // that and moves coarse X.
+        m_masterTick = tick;
+        PutAddress(address: NametableAddress);
+        m_nametableLatch = LatchFetch();
+        m_masterTick = (tick + (2 * step));
+        FetchBackground(phase: 2);
+        m_masterTick = (tick + (3 * step));
+        FetchBackground(phase: 3);
+        m_masterTick = (tick + (5 * step));
+        FetchBackground(phase: 5);
+        m_masterTick = (tick + (7 * step));
+        FetchBackground(phase: 7);
+        if (dot == 249) {
+            IncrementY();
+        }
+        for (var sprite = dot; (sprite < (dot + 8)); ++sprite) {
+            if (sprite <= 64) {
+                ClearSecondaryDot(dot: sprite);
+            } else if ((sprite & 1) != 0) {
+                m_oamBus = m_oam[m_oamAddress];
+            } else {
+                EvaluateSprites();
+            }
+        }
+
+        if (m_pixelCodesStale) {
+            BuildPixelCodes();
+        }
+
+        var codes = m_pixelCodes;
+        var mask = m_mask;
+        var low = m_patternLowShifter;
+        var high = m_patternHighShifter;
+        var attributeLow = m_attributeLowShifter;
+        var attributeHigh = m_attributeHighShifter;
+        var left = (dot - 1);
+        // Pixel i reads bit 7 - i of each window: bits 15 - fine X down to 8 - fine X of the shifter. The leftmost tile
+        // shows no background while $2001 bit 1 masks it.
+        var window = (8 - m_fineX);
+        var showBackground = (((mask & 0x08) != 0) && ((left != 0) || ((mask & 0x02) != 0)));
+        var lowWindow = (showBackground ? ((low >> window) & 0xFF) : 0);
+        var highWindow = (showBackground ? ((high >> window) & 0xFF) : 0);
+        var nibbles = PixelNibbles;
+        // Pixel i's palette-relative index in nibble 7 - i: the two pattern bits under the two attribute bits, the whole
+        // nibble cleared where the pattern is transparent, so a transparent pixel indexes the backdrop.
+        var indices = (nibbles[lowWindow] | (nibbles[highWindow] << 1) | (nibbles[((attributeLow >> window) & 0xFF)] << 2) |
+            (nibbles[((attributeHigh >> window) & 0xFF)] << 3)) & (nibbles[(lowWindow | highWindow)] * 15U);
+        // The tile's pixels lie inside the picture row: left is a multiple of 8 below the width.
+        var pixels = m_frame.AsSpan(start: ((m_line * Width) + left), length: 8);
+
+        if (BinaryPrimitives.ReadUInt64LittleEndian(source: m_spriteLine.AsSpan(start: left, length: 8)) == 0) {
+            for (var pixel = 0; (pixel < 8); ++pixel) {
+                pixels[pixel] = codes[((indices >> (28 - (4 * pixel))) & 15)];
+            }
+        } else {
+            for (var pixel = 0; (pixel < 8); ++pixel) {
+                var background = ((int)((indices >> (28 - (4 * pixel))) & 15));
+                var sprite = SpritePixel(
+                    background: background,
+                    x: (left + pixel)
+                );
+
+                pixels[pixel] = codes[(((sprite != 0) ? sprite : background) & 0x1F)];
+            }
+        }
+        ShiftBackgroundSeven();
+    }
+    // Each byte's bits spread one to a nibble, bit 7 into nibble 7 (bits 28-31) down to bit 0 into nibble 0.
+    private static readonly uint[] PixelNibbles = CreatePixelNibbles();
+
+    private static uint[] CreatePixelNibbles() {
+        var table = new uint[256];
+
+        for (var value = 0; (value < table.Length); ++value) {
+            for (var bit = 0; (bit < 8); ++bit) {
+                table[value] |= ((uint)((value >> bit) & 1)) << (4 * bit);
+            }
+        }
+
+        return table;
+    }
+    private void BuildPixelCodes() {
+        var emphasis = ((m_mask & 0xE0) << 1);
+        var paletteMask = PaletteMask;
+
+        for (var index = 0; (index < m_pixelCodes.Length); ++index) {
+            m_pixelCodes[index] = ((ushort)((ReadPalette(address: ((ushort)index)) & paletteMask) | emphasis));
+        }
+        m_pixelCodesStale = false;
+    }
+    // One rendering dot on the pre-render line: the visible line's background work without its pixels or sprite
+    // evaluation, with the vertical position copied on dots 280-304.
+    private void StepPreRenderDot() {
+        var dot = m_dot;
+
+        if (((uint)(dot - 1)) < Width) {
+            var phase = (dot - 1) & 7;
+
+            if (dot >= 2) {
+                ShiftBackground();
+            }
+            if ((phase == 0) && (dot >= 9)) {
+                ReloadBackground();
+            }
+            FetchBackground(phase: phase);
+            if (dot == 256) {
+                IncrementY();
+            }
+        } else if (dot <= 320) {
+            if (dot == 0) {
+                m_oamBus = m_secondaryOam[0];
+
+                return;
+            }
+            if (dot == 257) {
+                ShiftBackground();
+                ReloadBackground();
+                CopyHorizontalPosition();
+                m_nextSpriteCount = 0;
+            } else if ((dot >= 280) && (dot <= 304)) {
+                // Vertical position: fine Y, coarse Y and the vertical nametable bit.
+                m_v = ((ushort)((m_v & 0x041F) | (m_t & 0x7BE0)));
+            }
+            m_oamAddress = 0;
+            FetchSprites(dot: dot);
+        } else {
+            StepPrefetchDot(dot: dot);
+            m_oamBus = m_secondaryOam[0];
+        }
+    }
+    // Dots 321-340: the next line's first two tiles, then two nametable fetches the PPU discards.
+    private void StepPrefetchDot(int dot) {
+        if ((dot >= 322) && (dot <= 337)) {
+            ShiftBackground();
+        }
+        if ((dot == 329) || (dot == 337)) {
+            ReloadBackground();
+        }
+        if (dot <= 336) {
+            FetchBackground(phase: (dot - 1) & 7);
+        } else if ((dot & 1) != 0) {
+            PutAddress(address: NametableAddress);
+        } else {
+            m_nametableLatch = LatchFetch();
+        }
+    }
+    // Horizontal position: coarse X and the horizontal nametable bit.
+    private void CopyHorizontalPosition() =>
+        m_v = ((ushort)((m_v & 0x7BE0) | (m_t & 0x041F)));
 
     private ushort NametableAddress => ((ushort)(0x2000 | (m_v & 0x0FFF)));
 
@@ -146,23 +443,23 @@ public sealed partial class HgdPpu {
         }
         m_v = ((ushort)((m_v & ~0x03E0) | (coarseY << 5)));
     }
-    private void EmitPixel(int x) {
-        int code;
+    // A visible pixel while rendering is enabled: the first opaque sprite unless the background wins its priority, else
+    // an opaque background pixel, else the backdrop.
+    private void EmitRenderedPixel(int x) {
+        var background = BackgroundPixel(x: x);
+        var sprite = SpritePixel(
+            background: background,
+            x: x
+        );
+        var code = ReadPalette(address: ((ushort)((sprite != 0) ? sprite : background)));
 
-        if (RenderingEnabled) {
-            var background = BackgroundPixel(x: x);
-            var sprite = SpritePixel(
-                background: background,
-                x: x
-            );
+        m_frame[((m_line * Width) + x)] = ((ushort)((code & PaletteMask) | ((m_mask & 0xE0) << 1)));
+    }
+    // A visible pixel while rendering is disabled: the backdrop, unless v points into palette RAM, which then shows the
+    // colour it addresses.
+    private void EmitBackdrop(int x) {
+        int code = (((m_v & 0x3F00) == 0x3F00) ? ReadPalette(address: m_v) : m_palette[0]);
 
-            code = ((sprite != 0) ? sprite : (((background & 3) != 0) ? background : 0));
-            code = ReadPalette(address: ((ushort)(0x3F00 | code)));
-        } else {
-            // With rendering off the picture is the backdrop, unless v points into palette RAM, which then shows the
-            // colour it addresses.
-            code = (((m_v & 0x3F00) == 0x3F00) ? ReadPalette(address: m_v) : m_palette[0]);
-        }
         m_frame[((m_line * Width) + x)] = ((ushort)((code & PaletteMask) | ((m_mask & 0xE0) << 1)));
     }
     // The palette-relative index of the background pixel at x: two attribute bits above two pattern bits, zero when the

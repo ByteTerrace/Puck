@@ -1707,7 +1707,7 @@
       "title": "WorldRenderSkyTexture"
     },
     "WorldRenderSkyLayerDisc": {
-      "description": "The visible disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
+      "description": "The visible disc about one directional light\u0027s direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.",
       "properties": {
         "$type": {
           "const": "skyDisc"
@@ -1752,6 +1752,14 @@
           "description": "The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document\u0027s lights merge in ahead of it. A name no directional light carries draws nothing.",
           "type": [
             "string",
+            "null"
+          ],
+          "default": null
+        },
+        "edge": {
+          "description": "The share of the disc\u0027s radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image\u0027s rim. Absent is the glow, and a textured disc\u0027s rim of a fiftieth of the radius. A structural value: a key never states it.",
+          "type": [
+            "number",
             "null"
           ],
           "default": null
@@ -4252,6 +4260,11 @@
           "$ref": "#/$defs/StringListNullable",
           "description": "Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row\u0027s colliders, and every other body meets them all. The authority decides it from the moving body\u0027s own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle\u0027s reward) is the predicate. null or empty: every body meets the row.",
           "default": null
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The side the row is met from, a direction in the row\u0027s own frame, of any length: a body meets the row\u0027s colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body\u0027s pose at the start of each of its steps. null: the row is met from every side.",
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -6221,6 +6234,22 @@
       "additionalProperties": false
     },
     "ShapeNonNullable16": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "initializer"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "initializer": {
+          "type": "integer"
+        }
+      }
+    },
+    "ShapeNonNullable17": {
       "properties": {
         "op": {
           "enum": [
@@ -6229,6 +6258,12 @@
         },
         "subprogram": {
           "type": "integer"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShapeNonNullable16"
+          }
         }
       },
       "required": [
@@ -6237,7 +6272,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable17": {
+    "ShapeNonNullable18": {
       "properties": {
         "op": {
           "enum": [
@@ -6254,7 +6289,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable18": {
+    "ShapeNonNullable19": {
       "enum": [
         "All",
         "Any",
@@ -6264,10 +6299,10 @@
         "ArgMaximum"
       ]
     },
-    "ShapeNonNullable19": {
+    "ShapeNonNullable20": {
       "properties": {
         "op": {
-          "$ref": "#/$defs/ShapeNonNullable18"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         "family": {
           "type": "string"
@@ -6276,6 +6311,9 @@
           "type": "string"
         },
         "subprogram": {
+          "type": "integer"
+        },
+        "perTick": {
           "type": "integer"
         }
       },
@@ -6287,7 +6325,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable20": {
+    "ShapeNonNullable21": {
       "type": "object",
       "required": [
         "zone"
@@ -6299,7 +6337,7 @@
         }
       }
     },
-    "ShapeNonNullable21": {
+    "ShapeNonNullable22": {
       "type": "object",
       "required": [
         "expression"
@@ -6311,7 +6349,7 @@
         }
       }
     },
-    "ShapeNonNullable22": {
+    "ShapeNonNullable23": {
       "anyOf": [
         {
           "type": "string"
@@ -6320,14 +6358,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable20"
+          "$ref": "#/$defs/ShapeNonNullable21"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable21"
+          "$ref": "#/$defs/ShapeNonNullable22"
         }
       ]
     },
-    "ShapeNonNullable23": {
+    "ShapeNonNullable24": {
       "type": "object",
       "required": [
         "channel"
@@ -6340,12 +6378,12 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable22"
+            "$ref": "#/$defs/ShapeNonNullable23"
           }
         }
       }
     },
-    "ShapeNonNullable24": {
+    "ShapeNonNullable25": {
       "type": "object",
       "required": [
         "binding",
@@ -6361,7 +6399,7 @@
         }
       }
     },
-    "ShapeNonNullable25": {
+    "ShapeNonNullable26": {
       "type": "object",
       "required": [
         "pool",
@@ -6389,17 +6427,17 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable23"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable24"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable25"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable26"
         }
       ]
     },
-    "ShapeNonNullable26": {
+    "ShapeNonNullable27": {
       "properties": {
         "op": {
           "enum": [
@@ -6419,7 +6457,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable27": {
+    "ShapeNonNullable28": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -6437,7 +6475,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable28": {
+    "ShapeNonNullable29": {
       "properties": {
         "$type": {
           "const": "literal"
@@ -6452,7 +6490,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable29": {
+    "ShapeNonNullable30": {
       "properties": {
         "$type": {
           "const": "embed"
@@ -6470,7 +6508,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable30": {
+    "ShapeNonNullable31": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -6478,17 +6516,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable27"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable28"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable29"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable30"
         }
       ]
     },
-    "ShapeNonNullable31": {
+    "ShapeNonNullable32": {
       "properties": {
         "op": {
           "enum": [
@@ -6498,10 +6536,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable30"
+          "$ref": "#/$defs/ShapeNonNullable31"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable30"
+          "$ref": "#/$defs/ShapeNonNullable31"
         }
       },
       "required": [
@@ -6511,7 +6549,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable32": {
+    "ShapeNonNullable33": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -6534,23 +6572,23 @@
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable16"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable19"
+          "$ref": "#/$defs/ShapeNonNullable18"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable26"
+          "$ref": "#/$defs/ShapeNonNullable20"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable31"
+          "$ref": "#/$defs/ShapeNonNullable27"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable32"
         }
       ]
     },
-    "ShapeNonNullable33": {
+    "ShapeNonNullable34": {
       "type": "object",
       "required": [
         "instructions"
@@ -6565,7 +6603,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable32",
+            "$ref": "#/$defs/ShapeNonNullable33",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -6583,7 +6621,7 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable32",
+            "$ref": "#/$defs/ShapeNonNullable33",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
@@ -6591,12 +6629,12 @@
           "description": "Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable33"
+            "$ref": "#/$defs/ShapeNonNullable34"
           }
         }
       }
     },
-    "ShapeNonNullable34": {
+    "ShapeNonNullable35": {
       "type": "object",
       "required": [
         "zone"
@@ -6608,7 +6646,7 @@
         }
       }
     },
-    "ShapeNonNullable35": {
+    "ShapeNonNullable36": {
       "type": "object",
       "required": [
         "expression"
@@ -6620,7 +6658,7 @@
         }
       }
     },
-    "ShapeNonNullable36": {
+    "ShapeNonNullable37": {
       "anyOf": [
         {
           "type": "string"
@@ -6629,14 +6667,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable34"
+          "$ref": "#/$defs/ShapeNonNullable35"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable35"
+          "$ref": "#/$defs/ShapeNonNullable36"
         }
       ]
     },
-    "ShapeNonNullable37": {
+    "ShapeNonNullable38": {
       "type": "object",
       "required": [
         "channel"
@@ -6649,7 +6687,7 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable36"
+            "$ref": "#/$defs/ShapeNonNullable37"
           }
         }
       }
@@ -6662,13 +6700,13 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable37"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable24"
+          "$ref": "#/$defs/ShapeNonNullable38"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable25"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable26"
         }
       ]
     },
@@ -6746,7 +6784,7 @@
       "additionalProperties": false,
       "title": "ActionPredicateCompareState"
     },
-    "ShapeNonNullable38": {
+    "ShapeNonNullable39": {
       "properties": {
         "op": {
           "enum": [
@@ -6766,7 +6804,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable39": {
+    "ShapeNonNullable40": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -6784,7 +6822,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable40": {
+    "ShapeNonNullable41": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -6792,17 +6830,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable39"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable28"
+          "$ref": "#/$defs/ShapeNonNullable40"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable29"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable30"
         }
       ]
     },
-    "ShapeNonNullable41": {
+    "ShapeNonNullable42": {
       "properties": {
         "op": {
           "enum": [
@@ -6812,10 +6850,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable40"
+          "$ref": "#/$defs/ShapeNonNullable41"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable40"
+          "$ref": "#/$defs/ShapeNonNullable41"
         }
       },
       "required": [
@@ -6825,7 +6863,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable42": {
+    "ShapeNonNullable43": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -6848,23 +6886,23 @@
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable16"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable19"
+          "$ref": "#/$defs/ShapeNonNullable18"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable38"
+          "$ref": "#/$defs/ShapeNonNullable20"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable41"
+          "$ref": "#/$defs/ShapeNonNullable39"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable42"
         }
       ]
     },
-    "ShapeNonNullable43": {
+    "ShapeNonNullable44": {
       "type": "object",
       "required": [
         "instructions"
@@ -6879,7 +6917,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable42",
+            "$ref": "#/$defs/ShapeNonNullable43",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -6897,7 +6935,7 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable42",
+            "$ref": "#/$defs/ShapeNonNullable43",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
@@ -6905,12 +6943,12 @@
           "description": "Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable43"
+            "$ref": "#/$defs/ShapeNonNullable44"
           }
         }
       }
     },
-    "ShapeNonNullable44": {
+    "ShapeNonNullable45": {
       "type": "object",
       "required": [
         "zone"
@@ -6922,7 +6960,7 @@
         }
       }
     },
-    "ShapeNonNullable45": {
+    "ShapeNonNullable46": {
       "type": "object",
       "required": [
         "expression"
@@ -6934,7 +6972,7 @@
         }
       }
     },
-    "ShapeNonNullable46": {
+    "ShapeNonNullable47": {
       "anyOf": [
         {
           "type": "string"
@@ -6943,14 +6981,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable44"
+          "$ref": "#/$defs/ShapeNonNullable45"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable45"
+          "$ref": "#/$defs/ShapeNonNullable46"
         }
       ]
     },
-    "ShapeNonNullable47": {
+    "ShapeNonNullable48": {
       "type": "object",
       "required": [
         "channel"
@@ -6963,7 +7001,7 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable46"
+            "$ref": "#/$defs/ShapeNonNullable47"
           }
         }
       }
@@ -6976,17 +7014,17 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable47"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable24"
+          "$ref": "#/$defs/ShapeNonNullable48"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable25"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable26"
         }
       ]
     },
-    "ShapeNonNullable48": {
+    "ShapeNonNullable49": {
       "properties": {
         "op": {
           "enum": [
@@ -7006,7 +7044,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable49": {
+    "ShapeNonNullable50": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -7024,7 +7062,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable50": {
+    "ShapeNonNullable51": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -7032,17 +7070,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable49"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable28"
+          "$ref": "#/$defs/ShapeNonNullable50"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable29"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable30"
         }
       ]
     },
-    "ShapeNonNullable51": {
+    "ShapeNonNullable52": {
       "properties": {
         "op": {
           "enum": [
@@ -7052,10 +7090,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable50"
+          "$ref": "#/$defs/ShapeNonNullable51"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable50"
+          "$ref": "#/$defs/ShapeNonNullable51"
         }
       },
       "required": [
@@ -7065,7 +7103,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable52": {
+    "ShapeNonNullable53": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -7088,23 +7126,23 @@
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable16"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable19"
+          "$ref": "#/$defs/ShapeNonNullable18"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable48"
+          "$ref": "#/$defs/ShapeNonNullable20"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable51"
+          "$ref": "#/$defs/ShapeNonNullable49"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable52"
         }
       ]
     },
-    "ShapeNonNullable53": {
+    "ShapeNonNullable54": {
       "type": "object",
       "required": [
         "instructions"
@@ -7119,7 +7157,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable52",
+            "$ref": "#/$defs/ShapeNonNullable53",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -7138,7 +7176,7 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable52",
+            "$ref": "#/$defs/ShapeNonNullable53",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
@@ -7146,7 +7184,7 @@
           "description": "Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable53"
+            "$ref": "#/$defs/ShapeNonNullable54"
           }
         }
       }
@@ -7705,6 +7743,20 @@
         "Slice": "Select the keyed token and every token after it in the zone \u2014 a cascade\u0027s tail, moved in order as one run ending at the last token of its ordered zone."
       }
     },
+    "StateInteger": {
+      "title": "StateInteger",
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ExpressionProgram"
+        }
+      ]
+    },
     "StateTransformTransfer": {
       "description": "Moves selected tokens, preserving identity. A random draw advances only when the whole transfer commits.",
       "properties": {
@@ -7740,9 +7792,9 @@
           "default": null
         },
         "count": {
-          "description": "How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token\u0027s whole tail (its count is 1).",
-          "type": "integer",
-          "default": 1
+          "$ref": "#/$defs/StateInteger",
+          "description": "How many tokens move in this one transfer, 1..MaxTransferCount, each selected afresh from what remains (a five-card deal is one mutation); a key selection moves exactly one, and a slice selection moves the keyed token\u0027s whole tail (its count is 1). Absent, one token moves. In an authored rule it may be a value the rule computes, read every firing and refused when the source holds fewer tokens.",
+          "default": null
         }
       },
       "required": [
@@ -8332,6 +8384,38 @@
       "additionalProperties": false,
       "title": "StateTransformBoardDistance"
     },
+    "StateTransformBoardHops": {
+      "description": "Writes into an integer board every cell\u0027s fewest hops from one source cell, in one firing: the field the jumpDistance board query answers for one destination, for every destination at once, as a halma or Chinese checkers move, or a chain of jumps, reaches them. A hop follows one direction twice, over a cell of Board that is occupied (its value differs from that board\u0027s empty value) onto an empty cell beyond it; a chain may change direction, and the source counts as vacated throughout. The source reads 0, every cell a chain reaches its fewest hops, and every other cell Unreached. Only cells whose value changes are written.",
+      "properties": {
+        "$type": {
+          "const": "boardHops"
+        },
+        "row": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The integer board written. It admits 0 and Unreached, and its declared upper bound limits the hops it holds: a cell farther reads unreached."
+        },
+        "board": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The board read for occupancy, over the same topology."
+        },
+        "from": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The source cell: a cell of the topology, or a dynamic key naming one."
+        },
+        "unreached": {
+          "description": "The value a cell no chain reaches reads: negative, or greater than the most hops the row holds, so no hop count reads as it.",
+          "type": "integer",
+          "default": -1
+        }
+      },
+      "required": [
+        "row",
+        "board",
+        "from"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformBoardHops"
+    },
     "StateTransformArrange": {
       "description": "Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell \u2014 the inverse of $reduce:arrangementRank: rank 0 is the token domain\u0027s own order, and a rank at or past k! refuses.",
       "properties": {
@@ -8482,27 +8566,21 @@
           "description": "The placed value\u0027s cell: a literal cell key, or any dynamic key spelling a write accepts."
         },
         "lower": {
-          "description": "The enclosed range\u0027s inclusive low end; the board\u0027s empty value lies outside it.",
-          "type": "integer"
+          "$ref": "#/$defs/StateInteger",
+          "description": "The enclosed range\u0027s inclusive low end; the board\u0027s empty value lies outside it."
         },
         "upper": {
-          "description": "The enclosed range\u0027s inclusive high end.",
-          "type": "integer"
+          "$ref": "#/$defs/StateInteger",
+          "description": "The enclosed range\u0027s inclusive high end."
         },
         "boundaryLower": {
+          "$ref": "#/$defs/StateInteger",
           "description": "The liberty range\u0027s inclusive low end. Defaults to the board\u0027s empty value.",
-          "type": [
-            "integer",
-            "null"
-          ],
           "default": null
         },
         "boundaryUpper": {
+          "$ref": "#/$defs/StateInteger",
           "description": "The liberty range\u0027s inclusive high end. Defaults to the board\u0027s empty value.",
-          "type": [
-            "integer",
-            "null"
-          ],
           "default": null
         }
       },
@@ -8753,6 +8831,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformBoardDistance"
+        },
+        {
+          "$ref": "#/$defs/StateTransformBoardHops"
         },
         {
           "$ref": "#/$defs/StateTransformArrange"
@@ -10278,18 +10359,14 @@
       ],
       "properties": {
         "kit": {
-          "description": "The Name the bodies move under. Null resolves the creation\u0027s own Locomotion token AS a kit name \u2014 a creation declaring \u0022swim\u0022 inhabits the world\u0027s kit row named \u0022swim\u0022. Neither resolving is a loud rejection naming every kit the world declares.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The Name the bodies move under, authored literally or through a Text state cell (state.\u003Crow\u003E.\u003Ckey\u003E), which is read as each body is admitted, so a pool shared by several games stands each body under the kit its game names. Null resolves the creation\u0027s own Locomotion token AS a kit name \u2014 a creation declaring \u0022swim\u0022 inhabits the world\u0027s kit row named \u0022swim\u0022. Neither resolving is a loud rejection naming every kit the world declares; a cell naming no kit when a body is admitted admits no body.",
+          "title": "DocumentIdentifier",
+          "type": "string"
         },
         "look": {
-          "description": "The Name the bodies wear, or null to wear an implicit creation look on this placement\u0027s own PrototypeId.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The Name the bodies wear, authored literally or through a Text state cell read as each body is admitted, as Kit is; or null to wear an implicit creation look on this placement\u0027s own PrototypeId.",
+          "title": "DocumentIdentifier",
+          "type": "string"
         },
         "source": {
           "$ref": "#/$defs/IntentSource",
@@ -12449,6 +12526,46 @@
       "additionalProperties": false,
       "title": "WorldPlacementMount"
     },
+    "WorldPlacementInstance": {
+      "description": "One frame an instanced placement stands at (Instances): instance k of the row stands here in place of the row\u0027s own position, yaw and parent.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/WorldPlacementTranslation",
+          "description": "The instance\u0027s local offset, in its Parent\u0027s frame or the world\u0027s."
+        },
+        "yawDegrees": {
+          "description": "The instance\u0027s yaw about \u002BY, degrees, added to its parent\u0027s.",
+          "type": "number",
+          "default": 0
+        },
+        "parent": {
+          "description": "The placement the instance\u0027s frame composes over, or null for a world-space instance.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementInstance"
+    },
+    "WorldPlacementInstanceList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/WorldPlacementInstance"
+      }
+    },
     "WorldPlacement": {
       "description": "One placement instance row \u2014 a creation asset stamped into the world by reference: transform \u002B facets as data, addressed by its stable Id. A placement whose creation carries timeline frames is animated: it replays client-side on the render clock through the reserved dynamic-transform pool (distribution/mirror facets are static-stamp-only and reject on an animated row). A placement carrying an Inhabit facet is a live population body rather than furniture (see WorldPlacementInhabit); its declared creation eyes derive WorldCamera feeds and its declared faces derive screens (both at the delivery boundary, never written to the document).",
       "type": "object",
@@ -12626,6 +12743,19 @@
           "description": "The row\u0027s tilt about its own \u002BZ after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.",
           "type": "number",
           "default": 0
+        },
+        "instances": {
+          "$ref": "#/$defs/WorldPlacementInstanceList",
+          "description": "The frames the row stands at, one an instance, or null for a row that stands once: an instanced row and every row whose id spells Token and reaches it through its Parent or Attach placement are one definition the document carries once and the world stands once an instance (WorldPlacementInstances). Every Token a member spells reads as the instance\u0027s ordinal, and instance k of the instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the instances only, so no reader past the load meets this member.",
+          "default": null
+        },
+        "instance": {
+          "description": "The ordinal of the instance this row stands for (WorldPlacementInstances), which every Token a prototype it shows spells reads as, so one prototype draws each instance\u0027s own state; null for a row that stands for none, whose prototypes spell no token.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -12869,6 +12999,14 @@
           "description": "The placement whose composed frame the topology\u0027s cells and Offset are read in, or null for the world: the cell centre plus the offset is turned by the frame\u0027s yaw, scaled by its scale and added to its position, so a topology authored beside a group of rows under one root placement moves and turns with that root. placement:$each names the placement whose id is the swept key, read when the effect fires, so one topology authored in a placement\u0027s own frame poses every swept body about the row that placed it (each station\u0027s cards about their own station).",
           "type": [
             "string",
+            "null"
+          ],
+          "default": null
+        },
+        "yawDegrees": {
+          "description": "The yaw a teleport turns the body to, in degrees relative to the pose\u0027s frame (the named placement\u0027s composed yaw, or the anchored topology\u0027s yaw when Frame is null), or null to keep the body\u0027s own yaw. A glide keeps the body\u0027s attitude and ignores it.",
+          "type": [
+            "number",
             "null"
           ],
           "default": null
@@ -13151,7 +13289,7 @@
       "title": "WorldEffectReleaseIdentityRecord"
     },
     "WorldEffectSetBodyState": {
-      "description": "Writes one state.body counter of a world-addressed body: the register a kit\u0027s own setState writes, in the arena\u0027s participant lane, settled through the register\u0027s envelope. The register is the body\u0027s, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.",
+      "description": "Writes one state.body register of a world-addressed body: the register a kit\u0027s own setState or startTimer writes, in the arena\u0027s participant lane, settled through the register\u0027s envelope. A counter takes the value. A timer takes it as seconds and counts down from them, rounded up to a whole engine tick, so a rule starts what a presentation then plays at its own rate between ticks; zero or less stops it. The register is the body\u0027s, so it crosses to another world with the body and survives a kit recompile; an anonymous seat holds one like any body. Exactly one of Value and Expression is authored. A kit writes its own registers with setState, so this arm refuses in a kit.",
       "properties": {
         "$type": {
           "const": "setBodyState"
@@ -13161,7 +13299,7 @@
           "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
         },
         "state": {
-          "description": "The state.body counter.",
+          "description": "The state.body register, a counter or a timer.",
           "type": "string"
         },
         "value": {
@@ -14716,6 +14854,20 @@
             "number",
             "null"
           ],
+          "default": null
+        },
+        "inks": {
+          "description": "Gets the inks the paint\u0027s colour chooses from, or null. The list is owned.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "default": null
         }
       },
@@ -16389,7 +16541,259 @@
       "additionalProperties": false,
       "title": "WorldChannelSelection"
     },
-    "ShapeNonNullable54": {
+    "WorldInterfaceNodeKind": {
+      "description": "What a WorldInterfaceNode is: how it lays its children out, or what it draws.",
+      "enum": [
+        "Column",
+        "Row",
+        "Stack",
+        "Collection",
+        "Text",
+        "Image",
+        "Box",
+        "Button"
+      ],
+      "title": "WorldInterfaceNodeKind",
+      "x-enumDescriptions": {
+        "Column": "Lays its children out top to bottom.",
+        "Row": "Lays its children out left to right.",
+        "Stack": "Lays its children over one another, each filling its rectangle.",
+        "Collection": "Repeats its one child for every cell of a row its reader reads, laid out as a row or a column.",
+        "Text": "Draws a line of text from a template.",
+        "Image": "Draws a creation\u0027s image, named from a table by a bound index.",
+        "Box": "Fills, rounds and outlines its rectangle, behind its children.",
+        "Button": "Lays its children over one another and dispatches a cell write when its reader taps it."
+      }
+    },
+    "WorldInterfaceSizing": {
+      "description": "How a node takes up its parent\u0027s main axis or its cross axis.",
+      "enum": [
+        "Fit",
+        "Fill",
+        "Fixed"
+      ],
+      "title": "WorldInterfaceSizing",
+      "x-enumDescriptions": {
+        "Fit": "As much as its content needs.",
+        "Fill": "A share of the room its siblings leave, by weight; across the axis, all of it.",
+        "Fixed": "An authored length, in the surface\u0027s logical units."
+      }
+    },
+    "WorldInterfaceSize": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sizing": {
+          "$ref": "#/$defs/WorldInterfaceSizing",
+          "description": "How the node takes up the axis."
+        },
+        "value": {
+          "description": "The length in logical units for Fixed, which requires it; the weight for Fill, 1 when absent; refused for Fit.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldInterfaceSize"
+    },
+    "WorldInterfaceAlignment": {
+      "description": "Where a parent places its children along an axis when they leave room over.",
+      "enum": [
+        "Start",
+        "Center",
+        "End",
+        "Spread"
+      ],
+      "title": "WorldInterfaceAlignment",
+      "x-enumDescriptions": {
+        "Start": "At the axis\u0027s start (the left or the top).",
+        "Center": "Centred.",
+        "End": "At the axis\u0027s end (the right or the bottom).",
+        "Spread": "Along a layout node\u0027s main axis only: centred at the node\u0027s gap while the children fit, and once they do not, the gap narrowed (into an overlap) so the children span the room exactly, as a hand of cards fans to the width it has."
+      }
+    },
+    "WorldInterfaceWrite": {
+      "description": "The cell write a Button dispatches when its reader taps it, the write a seat makes from the console: each member a template its bindings fill ({$key}, {state.row.key}).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "row": {
+          "description": "The row\u0027s name.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The cell\u0027s key.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value, in the row\u0027s console spelling.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "row",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "WorldInterfaceWrite"
+    },
+    "WorldInterfaceNode": {
+      "description": "One node of an interface surface\u0027s tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "id": {
+          "description": "The node\u0027s id, unique among its siblings: a node\u0027s instance id is the path of ids from its surface\u0027s root, a collection\u0027s instance adding its cell\u0027s key, or a back\u0027s place.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorldInterfaceNodeKind",
+          "description": "What the node is."
+        },
+        "width": {
+          "$ref": "#/$defs/WorldInterfaceSize",
+          "description": "The node\u0027s width, or null to fit its content.",
+          "default": null
+        },
+        "height": {
+          "$ref": "#/$defs/WorldInterfaceSize",
+          "description": "The node\u0027s height, or null to fit its content.",
+          "default": null
+        },
+        "padding": {
+          "description": "The room inside the node\u0027s edges before its children, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "gap": {
+          "description": "The room between consecutive children along the main axis, in logical units; negative overlaps them, as a fanned hand does.",
+          "type": "number",
+          "default": 0
+        },
+        "justify": {
+          "$ref": "#/$defs/WorldInterfaceAlignment",
+          "description": "Where the children sit along the main axis when they leave room over.",
+          "default": "Start"
+        },
+        "align": {
+          "$ref": "#/$defs/WorldInterfaceAlignment",
+          "description": "Where each child sits across the axis when it does not fill it.",
+          "default": "Start"
+        },
+        "across": {
+          "description": "Whether a collection lays its instances out left to right (true) or top to bottom.",
+          "type": "boolean",
+          "default": false
+        },
+        "row": {
+          "description": "The row a collection repeats its child over, as its reader reads it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "last": {
+          "description": "How many of a collection\u0027s cells it shows, counted back from the row\u0027s last (a pile\u0027s top cards), or 0 for every cell.",
+          "type": "integer",
+          "default": 0
+        },
+        "template": {
+          "description": "A text node\u0027s template, read as WorldInterfaceTemplate reads every template.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fontSize": {
+          "description": "A text node\u0027s em, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "ink": {
+          "description": "A text node\u0027s colour, or a box\u0027s fill: a literal colour or a state.row.key reference to a text cell holding one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "image": {
+          "description": "An image node\u0027s creation name, a template ({faces[$key]} picks a card\u0027s face from a surface list); a node whose name fills empty draws nothing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "stroke": {
+          "description": "A box\u0027s outline colour, or null for none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "strokeWidth": {
+          "description": "A box\u0027s outline width, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "radius": {
+          "description": "A box\u0027s corner radius, in logical units.",
+          "type": "number",
+          "default": 0
+        },
+        "write": {
+          "$ref": "#/$defs/WorldInterfaceWrite",
+          "description": "A button\u0027s cell write.",
+          "default": null
+        },
+        "label": {
+          "description": "The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "when": {
+          "$ref": "#/$defs/WorldPlacementResponseCondition",
+          "description": "The condition the node shows under, or null for always.",
+          "default": null
+        },
+        "children": {
+          "$ref": "#/$defs/WorldInterfaceNodeList",
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "title": "WorldInterfaceNode"
+    },
+    "WorldInterfaceNodeList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/WorldInterfaceNode"
+      }
+    },
+    "ShapeNonNullable55": {
       "anyOf": [
         {
           "type": "integer"
@@ -16534,7 +16938,7 @@
       },
       "additionalProperties": false
     },
-    "ShapeNonNullable55": {
+    "ShapeNonNullable56": {
       "type": "object",
       "properties": {
         "epochTick": {

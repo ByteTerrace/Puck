@@ -3,8 +3,8 @@
 // hologram showing the catalog's first game. A finger is laid on the glass as a world ray straight down (`source.contact`,
 // a touch unless named), the glass at y = 0.95 with the station's frame on the world's: the near console's buttons at
 // z = -0.91 (‹ and GAMES at x = 0.67, PLAY at 0, › and NEW GAME at -0.67), the far console's at z = 0.91 (mirrored), the
-// left place's at x = 0.91 (its ‹ at z = 0.67, its › at -0.67), the projector's ring at (0, 0) and pip i of the eight at
-// x = -0.225 sin(360 i / 8), z = -0.225 cos(360 i / 8).
+// left place's at x = 0.91 (its ‹ at z = 0.67, its › at -0.67), the projector's ring at (0, 0) and pip i of the eighteen at
+// x = -0.225 sin(360 i / 18), z = -0.225 cos(360 i / 18).
 
 schema: "puck.world.definition.v1"
 documentId: "game-station-chooser-tests"
@@ -22,7 +22,7 @@ test "the station boots choosing, its hologram on the first game" {
     gameStationGame[0] == -1
     gameStationHolo[0] == 0
     gameStationTitle[0] == "CHESS"
-    gameStationPipInkOf0[0] == gameStationInks.lit
+    gameStationBrowse[0] == 0
   }
 }
 
@@ -40,8 +40,6 @@ test "a finger on › browses to the next game" {
     gameStationBrowse[0] == 1
     gameStationHolo[0] == 1
     gameStationTitle[0] == "KLONDIKE"
-    gameStationPipInkOf0[1] == gameStationInks.lit
-    gameStationPipInkOf0[0] == gameStationInks.dim
     gameStationPressByOf0.near == 0
   }
 }
@@ -57,8 +55,8 @@ test "a finger on ‹ wraps to the last game" {
     ticks 3
   }
   expect {
-    gameStationBrowse[0] == 7
-    gameStationTitle[0] == "HEARTS"
+    gameStationBrowse[0] == 17
+    gameStationTitle[0] == "SNAKE"
   }
 }
 
@@ -98,13 +96,14 @@ test "a swipe across the glass browses" {
   }
 }
 
+// The fourth of eighteen pips stands 60 degrees round the projector's ring from the near chair's.
 test "a tap on a pip browses to its game" {
   when {
     seat1: body.press interact
     ticks 5
-    seat1: source.contact 1 down -0.1591 3 0.1591 0 -1 0
+    seat1: source.contact 1 down -0.1949 3 -0.1125 0 -1 0
     ticks 2
-    seat1: source.contact 1 up -0.1591 3 0.1591 0 -1 0
+    seat1: source.contact 1 up -0.1949 3 -0.1125 0 -1 0
     ticks 3
   }
   expect {

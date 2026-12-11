@@ -189,6 +189,11 @@ internal sealed class RuleDueList {
     private long m_walk;
     private int m_visits;
     private readonly bool[] m_full;
+    // Why each rule was last marked due in full, and the row a whole-row move named (-1 for none): what a full visit
+    // records in its rule's spent counts (RuleLatch.RuleSpent.LastFull), so a sweep that keeps walking every binding
+    // says what sent it.
+    private readonly RuleFullCause[] m_fullCause;
+    private readonly int[] m_fullRow;
     // The earliest deadline a rule's verdicts must be judged again at: for a keyed sweep, never later than the
     // earliest of its bindings' own (m_bindingWakes), which a lower one only costs a look at.
     private readonly ulong[] m_wake;
@@ -250,6 +255,8 @@ internal sealed class RuleDueList {
         m_due = new ulong[rules.Length.CeilingDivide(divisor: 64)];
         m_settledWalk = new long[rules.Length];
         m_full = new bool[rules.Length];
+        m_fullCause = new RuleFullCause[rules.Length];
+        m_fullRow = new int[rules.Length];
         m_wake = new ulong[rules.Length];
         Array.Fill(array: m_wake, value: ulong.MaxValue);
         m_bindingWakes = new Dictionary<int, ulong>?[rules.Length];
@@ -490,7 +497,7 @@ internal sealed class RuleDueList {
             m_wake[index] = ulong.MaxValue;
             if ((m_bindingWakes[index] is not { } wakes) || !BindingsStand(index: index)) {
                 m_bindingWakes[index]?.Clear();
-                MarkFull(index: index);
+                MarkFull(cause: RuleFullCause.Deadline, index: index);
 
                 continue;
             }
@@ -543,14 +550,14 @@ internal sealed class RuleDueList {
     /// <summary>Marks every rule due in full.</summary>
     public void MarkAll() {
         for (var index = 0; (index < Rules.Length); index++) {
-            MarkFull(index: index);
+            MarkFull(cause: RuleFullCause.All, index: index);
         }
     }
     /// <summary>Marks every rule compiled under a name due in full.</summary>
     public void MarkNamed(string name) {
         for (var index = 0; (index < Rules.Length); index++) {
             if (string.Equals(a: Rules[index].Name, b: name, comparisonType: StringComparison.Ordinal)) {
-                MarkFull(index: index);
+                MarkFull(cause: RuleFullCause.Named, index: index);
             }
         }
     }
@@ -608,7 +615,7 @@ internal sealed class RuleDueList {
                 // A membership or order move names a member for readers that follow numbers by key; a sweep takes
                 // every such move whole, since a member joining or leaving adds or drops one of its bindings.
                 if (!move.NamesCell) {
-                    MarkReaders(index: m_wholeRowReaders, key: move.Row);
+                    MarkReaders(index: m_wholeRowReaders, key: move.Row, row: move.Row);
 
                     continue;
                 }
@@ -621,8 +628,8 @@ internal sealed class RuleDueList {
                         }
                     }
                 }
-                MarkReaders(index: m_anyRowReaders, key: move.Row);
-                MarkReaders(index: m_cellReaders, key: (move.Row, move.Key.Ordinal));
+                MarkReaders(index: m_anyRowReaders, key: move.Row, row: move.Row);
+                MarkReaders(index: m_cellReaders, key: (move.Row, move.Key.Ordinal), row: move.Row);
                 if (m_eachRowReaders.TryGetValue(key: move.Row, value: out var readers)) {
                     foreach (var reader in readers) {
                         MarkKey(index: reader, key: move.Key);
@@ -642,10 +649,10 @@ internal sealed class RuleDueList {
         }
         foreach (var moved in moves) {
             if (moved.Body >= 0) {
-                MarkReaders(index: m_literalFactReaders, key: (moved.Source, moved.Body));
+                MarkReaders(cause: RuleFullCause.Fact, index: m_literalFactReaders, key: (moved.Source, moved.Body));
             }
             if (moved.Body == FactRead.Whole) {
-                MarkReaders(index: m_literalFactReadersBySource, key: moved.Source);
+                MarkReaders(cause: RuleFullCause.Fact, index: m_literalFactReadersBySource, key: moved.Source);
             }
             if (m_eachFactReaders.TryGetValue(key: moved.Source, value: out var each)) {
                 // A source that names its moves by key reaches the keyed sweep's binding under that key; any other
@@ -657,7 +664,7 @@ internal sealed class RuleDueList {
                                 MarkKey(index: reader, key: movedKey);
                             }
                         } else {
-                            MarkFull(index: reader);
+                            MarkFull(cause: RuleFullCause.Fact, index: reader);
                         }
                     }
                 } else {
@@ -682,6 +689,13 @@ internal sealed class RuleDueList {
     public bool TakeFull(int index, bool force = false) {
         var full = (m_full[index] | force);
 
+        if (full) {
+            var spent = States[index].Spent;
+
+            spent.FullVisits++;
+            spent.LastFull = (m_full[index] ? m_fullCause[index] : RuleFullCause.Forced);
+            spent.LastFullRow = (m_full[index] ? m_fullRow[index] : -1);
+        }
         m_full[index] = false;
         if (full && (m_bindings[index] is { } bindings)) {
             Array.Clear(array: bindings);
@@ -822,16 +836,20 @@ internal sealed class RuleDueList {
 
         return frozen;
     }
-    private void MarkReaders<TKey>(Dictionary<TKey, int[]> index, TKey key) where TKey : notnull {
+    private void MarkReaders<TKey>(Dictionary<TKey, int[]> index, TKey key, int row = -1, RuleFullCause cause = RuleFullCause.Row) where TKey : notnull {
         if (index.TryGetValue(key: key, value: out var readers)) {
             foreach (var reader in readers) {
-                MarkFull(index: reader);
+                MarkFull(cause: cause, index: reader, row: row);
             }
         }
     }
     private void SetDue(int index) => BitWords.Add(index: index, words: m_due);
-    private void MarkFull(int index) {
+    private void MarkFull(int index, RuleFullCause cause = RuleFullCause.Whole, int row = -1) {
         SetDue(index: index);
+        if (!m_full[index]) {
+            m_fullCause[index] = cause;
+            m_fullRow[index] = row;
+        }
         m_full[index] = true;
     }
     // A move of the cell one key names in a row the rule reads under $each: the binding that key is. A row sweep's
@@ -866,7 +884,7 @@ internal sealed class RuleDueList {
 
                 return;
             default:
-                MarkFull(index: index);
+                MarkFull(cause: RuleFullCause.Key, index: index);
 
                 return;
         }
@@ -920,7 +938,7 @@ internal sealed class RuleDueList {
             return;
         }
         if (!FamilySnapshotStands(index: index)) {
-            MarkFull(index: index);
+            MarkFull(cause: RuleFullCause.Snapshot, index: index);
 
             return;
         }
@@ -938,7 +956,7 @@ internal sealed class RuleDueList {
             return;
         }
         if (!FamilySnapshotStands(index: index)) {
-            MarkFull(index: index);
+            MarkFull(cause: RuleFullCause.Snapshot, index: index);
 
             return;
         }

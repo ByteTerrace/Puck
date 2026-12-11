@@ -484,6 +484,18 @@ on which writes are structural. A reader that keeps a row's keys, or anything
 else that no cell value can change, compares it instead of `RowVersion` and is
 not disturbed by a value write.
 
+One counter covers the whole arena's audience policies.
+`StateArena.PolicyGeneration` moves on every write that can change what the
+policies are: a cell's own audience, or the members, order or cursors of a row
+whose storage carries cell audiences, whether the write commits, sits inside an
+open scope or is put back by a rewind, and on every adoption of another store's
+rows. It never repeats a value, so an index of the declared and cell policies,
+the zones containing each row and the rows a policy reads its readers from,
+taken at one value, is exact while the value stands, inside a scope as outside
+one. `WorldDisclosureImages` walks its policy index only when it moves, and a
+value write or a membership change in a row without cell audiences never moves
+it.
+
 A **generation** says only that the row was mutated. A reader that keeps
 something derived per lane ordinal (a body's kit, look and size from its own
 registers) follows the cell-level form instead: `StateArena.WatchLaneTouches`
@@ -715,7 +727,11 @@ records. The bytes are for comparing and hashing; nothing parses them back.
 
 Definitions hold declarations and seeds. A running world reads columns through
 `StateReader`; it never exports a second live row list for each tick. The
-committed journal marks changed rows for publication. `CaptureSnapshot` retains
+committed journal marks changed rows for publication. A world whose arena takes
+a new layout publishes every document row whole in its next tick snapshot
+(`WorldServer.TakeWholeCells`): a reader rebuilds its rows from the delivered
+definition, which holds declarations and seeds, so a cell the arena carried
+across and nothing writes again would otherwise read its declaration. `CaptureSnapshot` retains
 columns, capacities and key names directly, and `RestoreSnapshot` binds stored
 key ordinals to the restored catalog. Export is for document edits and explicit
 read-back or save boundaries.
@@ -859,7 +875,7 @@ Construction, imports, and visibility writes refuse a total past the ceiling,
 and an import is measured as a whole before any row changes. Key mints draw on
 whatever the layout and visibility leave.
 
-The counts beside the byte ceiling, such as `StateCapacity.MaxRows` (1,024 rows
+The counts beside the byte ceiling, such as `StateCapacity.MaxRows` (8,192 rows
 per section), bound what one declaration may ask for and name the storage they
 size. They're engine constants: none is a preallocated buffer, and a world
 can't set its own. Several content areas that each fit comfortably on their own

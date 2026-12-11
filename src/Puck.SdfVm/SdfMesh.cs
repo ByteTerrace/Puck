@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Puck.SignedDistance;
 using Puck.Maths;
 
@@ -434,8 +433,34 @@ public readonly record struct SdfMeshDraw {
         init => m_mesh = SdfMesh.RequirePiece(mesh: value, paramName: nameof(Mesh));
     }
     private readonly SdfMesh m_mesh;
-    /// <summary>Gets the material-table index the triangles shade with.</summary>
+    /// <summary>Gets the material-table index the triangles shade with. A draw that names a look entry
+    /// (<see cref="Entry"/>) holds the offset its entry's material (<see cref="SdfMeshEntry.Material"/>) is taken by, a
+    /// placed copy's palette offset; its look resolved (<see cref="WithLook"/>) holds the sum.</summary>
     public int Material { get; init; }
+    // The look entry the draw names, plus one, so a default draw names none.
+    private readonly int m_entry;
+    /// <summary>Gets the look entry the draw names in its rows' entry table (<see cref="SdfMeshRows"/>), or -1 for a
+    /// draw that holds its own look (<see cref="OwnLook"/>): its mesh, tier, trace, piece and band. A draw naming an entry
+    /// holds none of those itself; every placement of a bake group names its group's entries, so a change of look
+    /// rewrites the entries and no draw.</summary>
+    public int Entry {
+        get => (m_entry - 1);
+        init => m_entry = checked((value + 1));
+    }
+    /// <summary>Gets whether the draw names a look entry (<see cref="Entry"/>) rather than holding its own look.</summary>
+    public bool NamesEntry => (m_entry != 0);
+    /// <summary>Gets the look a draw holds itself: its mesh, tier, trace, piece and band, with no material of its own,
+    /// since the draw's material word is its whole material.</summary>
+    public SdfMeshEntry OwnLook => new(band: Band, material: 0, mesh: Mesh, piece: Piece, tier: Tier, trace: Trace);
+    /// <summary>Returns the draw as its look resolves it: the look's mesh, tier, trace, piece and band, and its material
+    /// offset by the look's.</summary>
+    /// <param name="look">The look the draw's entry holds.</param>
+    /// <returns>The resolved draw, which still names its entry.</returns>
+    public SdfMeshDraw WithLook(in SdfMeshEntry look) => (this with {
+        Mesh = look.Mesh!, Material = unchecked((Material + look.Material)), Tier = look.Tier, Trace = look.Trace, Piece = look.Piece, Band = look.Band,
+    });
+    /// <summary>Gets the draw without its look: what its record holds, every field a look decides cleared.</summary>
+    public SdfMeshDraw WithoutLook => (this with { Mesh = null!, Tier = -1, Trace = null, Piece = 0, Band = default });
     // Absolute palette indices supplied by the producer for host demand queries, without restoring triangle planes.
     // Null leaves the draw's root material as the demand hint. This metadata does not enter GPU rows or equality.
     internal IReadOnlyList<int>? MaterialIndices { get; init; }
@@ -495,7 +520,7 @@ public readonly record struct SdfMeshDraw {
     /// <param name="other">The draw to compare.</param>
     /// <returns>Whether the draws are equal.</returns>
     public bool Equals(SdfMeshDraw other) =>
-        ReferenceEquals(objA: Mesh, objB: other.Mesh) && (Material == other.Material) && Equals(objA: Identity, objB: other.Identity) &&
+        ReferenceEquals(objA: Mesh, objB: other.Mesh) && (Material == other.Material) && (m_entry == other.m_entry) && Equals(objA: Identity, objB: other.Identity) &&
         Equals(objA: MotionIdentity, objB: other.MotionIdentity) && (IsDynamic == other.IsDynamic) && (Tier == other.Tier) &&
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (Preview == other.Preview) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
@@ -512,7 +537,7 @@ public readonly record struct SdfMeshDraw {
             ClipPlane,
             Band,
             EdgeKey,
-            HashCode.Combine(Bend, Thin)
+            HashCode.Combine(Bend, Thin, m_entry)
         );
 
     /// <summary>Gets a stable surface identity for motion history when the picking identity also carries changing pose metadata.</summary>
@@ -527,7 +552,9 @@ public readonly record struct SdfMeshDraw {
     /// (<see cref="Displacement"/>), which reads the frame's sampled values, are never static, whatever
     /// <see cref="IsDynamic"/> says. Glass neither blocks nor bounces the probes' rays, and a draw without a mesh draws
     /// nothing.</summary>
-    public bool IsStatic => ((Mesh is { } mesh) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    public bool IsStatic => StaticWith(mesh: Mesh);
+    // Whether the draw is static where it draws a mesh: a draw naming an entry asks with its look's mesh.
+    internal bool StaticWith(SdfMesh? mesh) => ((mesh is not null) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
     /// <summary>Gets the draw's root-relative presentation bend.</summary>
     public SdfMeshBend Bend { get; init; }
     /// <summary>Gets how a view thins the draw by its distance (<see cref="SdfMeshThin"/>): a presentation cut each view
@@ -727,6 +754,7 @@ public readonly record struct SdfMeshDraw {
         if (
             (!ReferenceEquals(objA: this.Mesh, objB: other.Mesh) && !(groupMesh && (this.Trace is { } trace) && ReferenceEquals(objA: trace, objB: other.Trace))) ||
             (this.Material != other.Material) ||
+            (this.m_entry != other.m_entry) ||
             (this.Glass != other.Glass) ||
             (this.CastsNoShadow != other.CastsNoShadow) ||
             (this.Preview != other.Preview) ||
@@ -765,7 +793,10 @@ public readonly record struct SdfMeshDraw {
     /// encloses (<see cref="SdfMesh.Encloses"/>), no clip plane cuts it open, and its matrix keeps its winding. A shadow
     /// cascade's exit layer draws such a draw's faces turned from the light alone and every other draw whole, as a thin
     /// caster.</summary>
-    public bool EnclosesSolid => (Mesh.Encloses && (ClipPlane == Vector4.Zero) && (RidesSlot ? (SlotScale > 0f) : (Matrix.GetDeterminant() > 0f)));
+    public bool EnclosesSolid => (Mesh.Encloses && KeepsWinding);
+    /// <summary>Gets whether no clip plane cuts the draw open and its placement keeps its mesh's winding: what its record
+    /// says of <see cref="EnclosesSolid"/> (<see cref="SdfMeshRecord.WindingFlag"/>), which its look's mesh completes.</summary>
+    public bool KeepsWinding => ((ClipPlane == Vector4.Zero) && (RidesSlot ? (SlotScale > 0f) : (Matrix.GetDeterminant() > 0f)));
 }
 /// <summary>How a draw's staged content differs from the draw staged before it (<see cref="SdfMeshDraw.StagedDifference"/>).</summary>
 public enum SdfMeshDrawDifference : byte {
@@ -780,165 +811,31 @@ public enum SdfMeshDrawDifference : byte {
     /// <summary>The draws differ in something besides their matrix.</summary>
     Content,
 }
-/// <summary>The CPU work needed to update one retained packed draw, independently of device upload deltas.</summary>
-/// <param name="PackedWords">The record words assigned; retained equal words are not assigned.</param>
-/// <param name="SelectionComputed">Whether the selection box was derived.</param>
-/// <param name="ChangedWords">One bit per word that changed in the retained record.</param>
-public readonly record struct SdfMeshDrawPacking(int PackedWords, bool SelectionComputed, ulong ChangedWords);
 /// <summary>
-/// The raw word layout of the region a frame's mesh draws upload into, read as a structured buffer of uints so every
-/// backend reads the same word offsets: first one record a draw (<see cref="SdfMeshRecord.DrawWords"/> words), then each distinct
-/// <see cref="SdfMesh"/> once, however many draws share it, as its vertex section (its grid's header, then
-/// <see cref="SdfMeshRecord.VertexWords"/> words a vertex, <see cref="SdfMeshVertexGrid"/>), its triangle materials (one word
-/// each, for a mesh that has them) and its
-/// indices (one word each), its own triangles' first and then each of its levels' (<see cref="SdfMesh.Levels"/>), so the
-/// triangles of every level are numbered together and a draw chooses its level by the level it pushes above its index
-/// (<see cref="SdfKernelInterfaces.MeshLevelShift"/>, <see cref="SdfMesh.LevelOf"/>). <see cref="Plan"/> lays the meshes out section by section, all vertices, then all triangle
-/// materials, then all indices, in the order their first draw names them; a residency's tables place each mesh whole
-/// past a reserve of draw records, where it stays until the arena packs again (<see cref="SdfMeshRegionArena"/>). A record names
-/// its mesh's words either way.
+/// The raw word layouts of a residency's draw records and look entries (<see cref="SdfMeshRecord"/>) and of the mesh
+/// region they address, each read as a structured buffer of uints so every backend reads the same word offsets. The
+/// region holds each distinct <see cref="SdfMesh"/> once, however many draws share it, as its vertex section (its grid's
+/// header, then <see cref="SdfMeshRecord.VertexWords"/> words a vertex, <see cref="SdfMeshVertexGrid"/>), its triangle
+/// materials (one word each, for a mesh that has them) and its indices (one word each), its own triangles' first and then
+/// each of its levels' (<see cref="SdfMesh.Levels"/>), so the triangles of every level are numbered together and a draw
+/// chooses its level by the level it pushes above its index (<see cref="SdfKernelInterfaces.MeshLevelShift"/>,
+/// <see cref="SdfMesh.LevelOf"/>). <see cref="Plan"/> lays an offline list's meshes out section by section past its
+/// records, all vertices, then all triangle materials, then all indices, in the order their first draw names them; a
+/// residency's tables place each mesh whole in the presentation's region, where it stays until the arena packs again
+/// (<see cref="SdfMeshRegionArena"/>). An entry names its mesh's words either way.
 /// <para>
-/// A draw's record is <see cref="SdfMeshRecord"/>'s layout. Its word offsets are counted from the region's start, so a
-/// reader needs nothing but the record to find a draw's triangles: its index <c>k</c> is the word at
-/// <c>indexWord + k</c>, and names the vertex the section at <c>vertexWord</c> decodes (<c>sdfMeshVertexPosition</c>). A
-/// vertex without a normal holds a zero normal word, and the flags say which a mesh has. A mesh with members (<see cref="SdfMeshRecord.SkinFlag"/>)
+/// A draw's look entry holds its mesh's word offsets, counted from the region's start, so a reader needs nothing but the
+/// record and its entry to find a draw's triangles: its index <c>k</c> is the word at <c>indexWord + k</c>, and names the
+/// vertex the section at <c>vertexWord</c> decodes (<c>sdfMeshVertexPosition</c>). A vertex without a normal holds a zero
+/// normal word, and the entry's flags say which a mesh has. A mesh with members (<see cref="SdfMeshRecord.SkinFlag"/>)
 /// keeps them past its indices: their count, then <see cref="SdfMeshRecord.MemberWords"/> words a member (its slot
 /// offset, then its position and orientation), then <see cref="SdfMeshRecord.SkinVertexWords"/> per vertex carrying its
 /// owners, share and gradient. A draw riding its frame slot (<see cref="SdfMeshDraw.RidesSlot"/>) holds its scale as its
-/// pose and its box in the slot's frame (<see cref="SdfMeshRecord.SlotBoxFlag"/>); any other holds its affine matrix and
-/// its world box. No record holds a normal matrix: the kernels derive it from the pose. The record is whole words, so it
-/// has no padding a structured-buffer reader could disagree on.
+/// pose; any other holds its affine matrix. No record holds a normal matrix: the kernels derive it from the pose. Every
+/// word is whole, so no structured-buffer reader could disagree on padding.
 /// </para>
 /// </summary>
-public static class SdfMeshRegion {
-    /// <summary>Packs a row that has no standing geometry: zero placement and generation, with only the selection
-    /// absent bit set. The selection and hit doors can reject it without reading any mesh words.</summary>
-    /// <param name="record">Exactly one draw record.</param>
-    public static void WriteAbsent(Span<uint> record) {
-        record.Clear();
-        record[(SdfMeshRecord.SelectionWord + 3)] = SdfMeshRecord.AbsentFlag;
-    }
-    /// <summary>Reads back what a packed record's selection words say of its draw: whether a pass may draw it at all,
-    /// the world box it is selected by, and whether it is glass. The box is the one <see cref="WriteDraw"/> wrote
-    /// (<see cref="SdfMeshBox.TryOfFixed"/>), or, for a draw riding its frame slot (<see cref="SdfMeshRecord.SlotBoxFlag"/>),
-    /// the box the kernels derive from the slot's row (<see cref="SdfMeshBox.Ridden"/>), so a reader judges a draw by the
-    /// same box every pass selects it by under the same transforms.</summary>
-    /// <param name="record">The record, <see cref="SdfMeshRecord.DrawWords"/> words that a write of this type packed.</param>
-    /// <param name="transforms">The frame's dynamic transforms, as the region's transform rows hold them.</param>
-    /// <param name="box">The draw's box, or <see langword="null"/> for a draw no host box bounds, which every pass
-    /// draws, and for a slot outside <paramref name="transforms"/>.</param>
-    /// <param name="glass">Whether the draw is glass (<see cref="SdfMeshDraw.Glass"/>).</param>
-    /// <returns><see langword="false"/> for an absent record (<see cref="WriteAbsent"/>), which no pass draws.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
-    public static bool ReadSelection(ReadOnlySpan<uint> record, IReadOnlyList<DynamicTransform> transforms, out SdfMeshBox? box, out bool glass) {
-        ArgumentNullException.ThrowIfNull(argument: transforms);
-        var selection = record.Slice(length: SelectionWords, start: SdfMeshRecord.SelectionWord);
-        var flags = selection[3];
-
-        glass = ((flags & 2u) != 0u);
-        box = null;
-        if ((flags & SdfMeshRecord.AbsentFlag) != 0u) {
-            return false;
-        }
-        if ((flags & 1u) != 0u) {
-            return true;
-        }
-        if ((flags & SdfMeshRecord.SlotBoxFlag) != 0u) {
-            var slot = unchecked((int)record[SdfMeshRecord.FrameSlotWord]);
-
-            if ((slot >= 0) && (slot < transforms.Count)) {
-                _ = TryReadSlotBox(record, out var local);
-                box = local.Carry.Place(local.Center, local.Half, local.Scale, transforms[slot]);
-            }
-
-            return true;
-        }
-        box = new SdfMeshBox(
-            Center: ReadSelectionVector(words: selection, offset: 0),
-            HalfX: ReadSelectionVector(words: selection, offset: 4),
-            HalfY: ReadSelectionVector(words: selection, offset: 8),
-            HalfZ: ReadSelectionVector(words: selection, offset: 12)
-        ) {
-            Stretch = BitConverter.UInt32BitsToSingle(value: selection[7]),
-        };
-
-        return true;
-
-    }
-
-    /// <summary>Returns whether a packed record's draw casts a shadow: every record but one carrying
-    /// <see cref="SdfMeshRecord.NoShadowFlag"/>, the flag the shadow drawings' selection reads.</summary>
-    /// <param name="record">The record, <see cref="SdfMeshRecord.DrawWords"/> words that a write of this type packed.</param>
-    /// <returns><see langword="false"/> for a draw no shadow drawing selects.</returns>
-    public static bool CastsShadow(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.SelectionWord + 3] & SdfMeshRecord.NoShadowFlag) == 0u);
-
-    internal readonly record struct SelectionCarry(Quaternion Rotation, Vector3 Translation, float Scale) {
-        public SdfMeshBox Place(Vector3 center, Vector3 half, float scale, in DynamicTransform transform) => SdfMeshBox.Ridden(
-            center: center, half: half, slot: transform, scale: scale,
-            carryRotation: Rotation, carryTranslation: Translation, carryScale: Scale
-        );
-    }
-    internal readonly record struct SlotSelection(Vector3 Center, Vector3 Half, float Scale, SelectionCarry Carry);
-
-    // Decode the box into the slot's frame before its carry. Individual selection and slot judgement share this door.
-    internal static bool TryReadSlotBox(ReadOnlySpan<uint> record, out SlotSelection local) {
-        var selection = record.Slice(length: SelectionWords, start: SdfMeshRecord.SelectionWord);
-        var flags = selection[3];
-
-        if ((flags & (SdfMeshRecord.SlotBoxFlag | SdfMeshRecord.AbsentFlag | 1u)) != SdfMeshRecord.SlotBoxFlag) {
-            local = default;
-            return false;
-        }
-        local = new(
-            Center: ReadSelectionVector(selection, 0),
-            Half: new(Float(selection, 4), Float(selection, 9), Float(selection, 14)),
-            Scale: Float(record, SdfMeshRecord.ScaleWord),
-            Carry: new(
-                Rotation: new(Float(record, SdfMeshRecord.CarryRotationWord), Float(record, SdfMeshRecord.CarryRotationWord + 1),
-                Float(record, SdfMeshRecord.CarryRotationWord + 2), Float(record, SdfMeshRecord.CarryRotationWord + 3)),
-                Translation: ReadSelectionVector(record, SdfMeshRecord.CarryTranslationWord),
-                Scale: Float(record, SdfMeshRecord.CarryScaleWord)
-            )
-        );
-        return true;
-
-        static float Float(ReadOnlySpan<uint> words, int word) => BitConverter.UInt32BitsToSingle(words[word]);
-    }
-    /// <summary>The words of a record's selection rows, from <see cref="SdfMeshRecord.SelectionWord"/>.</summary>
-    public const int SelectionWords = 16;
-    /// <summary>Writes the box a draw is selected by into a record's selection words, as <see cref="ReadSelection"/> reads
-    /// it, leaving every other selection word as it stands: a world box's center and half axes and its stretch, or the
-    /// unboxed flag for a draw no host box bounds, which every pass draws. A skinned draw's record takes its host bound
-    /// (<see cref="SdfMeshBox.TryOfSkin"/>) here, whenever its members move.</summary>
-    /// <param name="selection">The record's <see cref="SelectionWords"/> selection words.</param>
-    /// <param name="box">The box, or <see langword="null"/> for none.</param>
-    public static void WriteSelectionBox(Span<uint> selection, in SdfMeshBox? box) {
-        selection[3] &= ~SdfMeshRecord.SlotBoxFlag;
-        if (box is not { } bounded) {
-            selection[3] |= 1u;
-
-            return;
-        }
-
-        WriteVector(offset: 0, selection: selection, value: bounded.Center);
-        WriteVector(offset: 4, selection: selection, value: bounded.HalfX);
-        selection[7] = BitConverter.SingleToUInt32Bits(value: bounded.Stretch);
-        WriteVector(offset: 8, selection: selection, value: bounded.HalfY);
-        WriteVector(offset: 12, selection: selection, value: bounded.HalfZ);
-        selection[3] &= ~1u;
-
-        static void WriteVector(Span<uint> selection, int offset, Vector3 value) {
-            selection[offset] = BitConverter.SingleToUInt32Bits(value: value.X);
-            selection[(offset + 1)] = BitConverter.SingleToUInt32Bits(value: value.Y);
-            selection[(offset + 2)] = BitConverter.SingleToUInt32Bits(value: value.Z);
-        }
-    }
-    private static Vector3 ReadSelectionVector(ReadOnlySpan<uint> words, int offset) => new(
-        x: BitConverter.UInt32BitsToSingle(value: words[offset]),
-        y: BitConverter.UInt32BitsToSingle(value: words[(offset + 1)]),
-        z: BitConverter.UInt32BitsToSingle(value: words[(offset + 2)])
-    );
-
+public static partial class SdfMeshRegion {
     /// <summary>The bytes of one draw's record (<see cref="SdfMeshRecord.DrawWords"/> words).</summary>
     public const int DrawBytes = (SdfMeshRecord.DrawWords * sizeof(uint));
     /// <summary>The most draws one region holds: the mesh pass pushes a draw's index in the bits below
@@ -1106,22 +1003,30 @@ public static class SdfMeshRegion {
 
         return (mesh.VertexMembers.IsEmpty ? 0 : checked(((1 + (mesh.Members.Length * SdfMeshRecord.MemberWords)) + (SdfMeshRecord.SkinVertexWords * mesh.VertexMembers.Length))));
     }
-    /// <summary>Writes a list of draws into the region's words as <paramref name="layout"/> places them.</summary>
+    /// <summary>Writes a list of draws that each hold their own look into the region's words as
+    /// <paramref name="layout"/> places them, and each draw's own entry into <paramref name="entries"/>: draw <c>i</c>
+    /// names entry <c>i</c>, which shows its mesh at generation one.</summary>
     /// <param name="draws">The draws <see cref="Plan"/> planned.</param>
     /// <param name="meshes">The placements <see cref="Plan"/> wrote for the same draws.</param>
     /// <param name="layout">The layout <see cref="Plan"/> returned for the same draws.</param>
     /// <param name="generations">Each staged index's explicit nonzero history generation.</param>
     /// <param name="destination">The region's words; at least <see cref="SdfMeshRegionLayout.Words"/> of them, and only
     /// those are written.</param>
+    /// <param name="entries">The entries' words; at least <see cref="SdfMeshRecord.EntryWords"/> a draw.</param>
     /// <exception cref="ArgumentNullException"><paramref name="draws"/> or <paramref name="meshes"/> is
     /// <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than the layout.</exception>
-    public static void Write(IReadOnlyList<SdfMeshDraw> draws, Dictionary<SdfMesh, SdfMeshRegionMesh> meshes, SdfMeshRegionLayout layout, ReadOnlySpan<uint> generations, Span<uint> destination) {
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than the layout, or
+    /// <paramref name="entries"/> shorter than the entries.</exception>
+    public static void Write(IReadOnlyList<SdfMeshDraw> draws, Dictionary<SdfMesh, SdfMeshRegionMesh> meshes, SdfMeshRegionLayout layout, ReadOnlySpan<uint> generations, Span<uint> destination, Span<uint> entries) {
         RequireDestination(destination: destination, layout: layout);
         WriteDraws(
             destination: destination,
             draws: draws,
-            generations: generations,
+            generations: generations
+        );
+        WriteEntries(
+            destination: entries,
+            draws: draws,
             meshes: meshes
         );
         WriteMeshes(
@@ -1130,20 +1035,16 @@ public static class SdfMeshRegion {
             meshes: meshes
         );
     }
-    /// <summary>Writes only the draw records of a list of draws, the region's first <see cref="SdfMeshRecord.DrawWords"/> words a draw,
-    /// as <see cref="Write"/> writes them. A list whose draws move while the meshes they name and those meshes'
-    /// placements stand rewrites only these words.</summary>
+    /// <summary>Writes only the draw records of a list of draws that each hold their own look, the region's first
+    /// <see cref="SdfMeshRecord.DrawWords"/> words a draw, as <see cref="Write"/> writes them: draw <c>i</c> names entry
+    /// <c>i</c>.</summary>
     /// <param name="draws">The draws.</param>
-    /// <param name="meshes">The placements of every mesh the draws name.</param>
     /// <param name="generations">Each staged index's explicit nonzero history generation.</param>
     /// <param name="destination">The draw records' words; at least <see cref="SdfMeshRecord.DrawWords"/> a draw.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="draws"/> or <paramref name="meshes"/> is
-    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="draws"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than the records.</exception>
-    /// <exception cref="KeyNotFoundException">A draw names a mesh <paramref name="meshes"/> does not place.</exception>
-    public static void WriteDraws(IReadOnlyList<SdfMeshDraw> draws, Dictionary<SdfMesh, SdfMeshRegionMesh> meshes, ReadOnlySpan<uint> generations, Span<uint> destination) {
+    public static void WriteDraws(IReadOnlyList<SdfMeshDraw> draws, ReadOnlySpan<uint> generations, Span<uint> destination) {
         ArgumentNullException.ThrowIfNull(draws);
-        ArgumentNullException.ThrowIfNull(meshes);
         if (generations.Length != draws.Count) { throw new ArgumentException(message: "Every draw needs its explicitly observed generation.", paramName: nameof(generations)); }
         if (destination.Length < (draws.Count * SdfMeshRecord.DrawWords)) {
             throw new ArgumentException(message: $"{draws.Count} draw records need {(draws.Count * SdfMeshRecord.DrawWords)} words; the destination holds {destination.Length}.", paramName: nameof(destination));
@@ -1152,222 +1053,39 @@ public static class SdfMeshRegion {
         for (var draw = 0; (draw < draws.Count); draw++) {
             var item = draws[draw];
 
-            WriteDraw(
-                draw: in item,
-                placement: meshes[item.Mesh],
-                generation: generations[draw],
-                record: destination.Slice(
-                    length: SdfMeshRecord.DrawWords,
-                    start: (draw * SdfMeshRecord.DrawWords)
-                )
-            );
+            WriteRecord(draw: item.WithoutLook, entry: draw, generation: generations[draw], mesh: item.Mesh,
+                record: destination.Slice(length: SdfMeshRecord.DrawWords, start: (draw * SdfMeshRecord.DrawWords)));
         }
     }
-    /// <summary>Writes one draw's record, as <see cref="WriteDraws"/> writes each.</summary>
-    /// <param name="draw">The draw.</param>
-    /// <param name="placement">Where the draw's mesh lies in the region.</param>
-    /// <param name="generation">The explicit nonzero generation observed for this staged index.</param>
-    /// <param name="record">The record's words; at least <see cref="SdfMeshRecord.DrawWords"/>.</param>
-    /// <exception cref="ArgumentException">The mesh's levels exceed the indirect identity's level field.</exception>
-    public static void WriteDraw(in SdfMeshDraw draw, SdfMeshRegionMesh placement, uint generation, Span<uint> record) {
-        var previous = default(SdfMeshDraw);
-
-        _ = WriteDrawCore(draw: in draw, generation: generation, placement: placement, previous: in previous, record: record, retained: false);
-    }
-    /// <summary>Updates a retained packed draw, deriving only fields whose inputs changed. The record must still
-    /// contain the full packing of <paramref name="previous"/>; changed placement addresses are compared directly
-    /// with its words. Identity changes alone do not rewrite GPU data.</summary>
-    /// <param name="draw">The current draw.</param>
-    /// <param name="previous">The draw whose complete record is retained.</param>
-    /// <param name="placement">The current mesh placement.</param>
-    /// <param name="generation">The nonzero observed surface generation.</param>
-    /// <param name="record">The retained record, updated in place.</param>
-    /// <returns>The CPU words assigned and the expensive field derivations performed, independently of upload deltas.</returns>
-    public static SdfMeshDrawPacking WriteDrawIncremental(in SdfMeshDraw draw, in SdfMeshDraw previous, SdfMeshRegionMesh placement, uint generation, Span<uint> record) =>
-        WriteDrawCore(draw: in draw, generation: generation, placement: placement, previous: in previous, record: record, retained: true);
-    /// <summary>Updates a retained packed draw whose draw differs from the one it holds in its matrix alone
-    /// (<see cref="SdfMeshDrawDifference.Matrix"/>): the pose words, the selection box and the selection flags, the only
-    /// words such a draw changes. The record must still contain the full packing of <paramref name="previous"/>, so it
-    /// ends as <see cref="WriteDrawIncremental"/> would leave it. A draw riding its slot whose pose alone moved
-    /// (<see cref="SdfMeshDrawDifference.Slot"/>) changes no word.</summary>
-    /// <param name="draw">The current draw.</param>
-    /// <param name="previous">The draw whose complete record is retained; it differs from <paramref name="draw"/> only
-    /// in its matrix.</param>
-    /// <param name="record">The retained record, updated in place.</param>
-    /// <returns>The CPU words assigned and the expensive field derivations performed.</returns>
-    public static SdfMeshDrawPacking WriteDrawPose(in SdfMeshDraw draw, in SdfMeshDraw previous, Span<uint> record) {
-        var writer = new DrawRecordWriter(record[..SdfMeshRecord.DrawWords], true);
-        var boxChanged = WritePose(draw: in draw, meshChanged: false, previous: in previous, record: record, retained: true, writer: ref writer);
-
-        return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords, SelectionComputed: boxChanged);
-    }
-
-    // Full and retained packing share every field writer. Exact input bits are the dependency key: numeric equality
-    // would forget signed zero and NaN payload changes that the packed record preserves.
-    private static SdfMeshDrawPacking WriteDrawCore(in SdfMeshDraw draw, in SdfMeshDraw previous, SdfMeshRegionMesh placement, uint generation, Span<uint> record, bool retained) {
-        var (mesh, material) = (draw.Mesh, draw.Material);
-
-        if (generation == 0) { throw new ArgumentOutOfRangeException(paramName: nameof(generation), message: "A staged instance generation is nonzero."); }
-        if (mesh.Levels.Count >= (1 << (32 - SdfKernelInterfaces.MeshLevelShift))) {
-            throw new ArgumentException(message: "The mesh's levels exceed the indirect draw identity's level field.", paramName: nameof(draw));
+    /// <summary>Writes each draw's own look entry (<see cref="SdfMeshDraw.OwnLook"/>) at its index, showing its mesh at
+    /// generation one, as <see cref="Write"/> writes them.</summary>
+    /// <param name="draws">The draws.</param>
+    /// <param name="meshes">The placements of every mesh the draws name.</param>
+    /// <param name="destination">The entries' words; at least <see cref="SdfMeshRecord.EntryWords"/> a draw.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="draws"/> or <paramref name="meshes"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than the entries.</exception>
+    /// <exception cref="KeyNotFoundException">A draw names a mesh <paramref name="meshes"/> does not place.</exception>
+    public static void WriteEntries(IReadOnlyList<SdfMeshDraw> draws, Dictionary<SdfMesh, SdfMeshRegionMesh> meshes, Span<uint> destination) {
+        ArgumentNullException.ThrowIfNull(draws);
+        ArgumentNullException.ThrowIfNull(meshes);
+        if (destination.Length < (draws.Count * SdfMeshRecord.EntryWords)) {
+            throw new ArgumentException(message: $"{draws.Count} entries need {(draws.Count * SdfMeshRecord.EntryWords)} words; the destination holds {destination.Length}.", paramName: nameof(destination));
         }
+        for (var draw = 0; (draw < draws.Count); draw++) {
+            var item = draws[draw];
 
-        var carry = draw.CarryRotation;
-        var shift = draw.CarryTranslation;
-        var clip = draw.ClipPlane;
-        var writer = new DrawRecordWriter(record[..SdfMeshRecord.DrawWords], retained);
-        var boxChanged = WritePose(draw: in draw, meshChanged: (!retained || !ReferenceEquals(objA: mesh, objB: previous.Mesh)), previous: in previous,
-            record: record, retained: retained, writer: ref writer);
-
-        writer[SdfMeshRecord.MaterialWord] = unchecked((uint)material);
-        writer[SdfMeshRecord.IndexWord] = ((uint)placement.IndexWord);
-        writer[SdfMeshRecord.IndexCountWord] = ((uint)placement.IndexCount);
-        writer[SdfMeshRecord.VertexWord] = ((uint)placement.VertexWord);
-        writer[SdfMeshRecord.FlagsWord] =
-            (mesh.HasNormals ? SdfMeshRecord.NormalsFlag : 0u) | (mesh.HasTriangleMaterials ? SdfMeshRecord.MaterialsFlag : 0u) | (mesh.VertexMembers.IsEmpty ? 0u : SdfMeshRecord.SkinFlag) | (draw.UsesRootMaterialFrame ? 0u : SdfMeshRecord.WorldMaterialFlag) |
-            ((clip == default) ? 0u : SdfMeshRecord.ClipFlag) | ((draw.Bend.Distance > 0f) ? SdfMeshRecord.BendFlag : 0u) |
-            (draw.Thin.Thins ? SdfMeshRecord.ThinFlag : 0u) | ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
-        writer[SdfMeshRecord.TriangleMaterialWord] = ((uint)placement.MaterialWord);
-        writer[SdfMeshRecord.FrameSlotWord] = unchecked((uint)(draw.FrameSlot ?? SdfProgram.NoDynamicTransformSlot));
-        writer[SdfMeshRecord.SkinWord] = ((uint)placement.SkinWord);
-        writer[SdfMeshRecord.CarryRotationWord] = BitConverter.SingleToUInt32Bits(value: carry.X);
-        writer[(SdfMeshRecord.CarryRotationWord + 1)] = BitConverter.SingleToUInt32Bits(value: carry.Y);
-        writer[(SdfMeshRecord.CarryRotationWord + 2)] = BitConverter.SingleToUInt32Bits(value: carry.Z);
-        writer[(SdfMeshRecord.CarryRotationWord + 3)] = BitConverter.SingleToUInt32Bits(value: carry.W);
-        writer[SdfMeshRecord.CarryTranslationWord] = BitConverter.SingleToUInt32Bits(value: shift.X);
-        writer[(SdfMeshRecord.CarryTranslationWord + 1)] = BitConverter.SingleToUInt32Bits(value: shift.Y);
-        writer[(SdfMeshRecord.CarryTranslationWord + 2)] = BitConverter.SingleToUInt32Bits(value: shift.Z);
-        writer[SdfMeshRecord.CarryScaleWord] = BitConverter.SingleToUInt32Bits(value: draw.CarryScale);
-        writer[SdfMeshRecord.ClipPlaneWord] = BitConverter.SingleToUInt32Bits(value: clip.X);
-        writer[(SdfMeshRecord.ClipPlaneWord + 1)] = BitConverter.SingleToUInt32Bits(value: clip.Y);
-        writer[(SdfMeshRecord.ClipPlaneWord + 2)] = BitConverter.SingleToUInt32Bits(value: clip.Z);
-        writer[(SdfMeshRecord.ClipPlaneWord + 3)] = BitConverter.SingleToUInt32Bits(value: clip.W);
-        writer[SdfMeshRecord.LevelTableWord] = ((uint)(placement.IndexWord + (3 * mesh.LevelledTriangleCount)));
-        writer[(SdfMeshRecord.LevelTableWord + 1)] = ((uint)mesh.Levels.Count);
-        writer[SdfMeshRecord.DisplacementWord] = ((draw.Displacement is { } displacement) ? ((uint)displacement.Handle) : SdfFrameSampled.None);
-        writer[(SdfMeshRecord.SelectionWord + 11)] = generation;
-        writer[(SdfMeshRecord.SelectionWord + 15)] = ((uint)mesh.Levels.Count);
-        Span<uint> band = stackalloc uint[SdfMeshRecord.BandWords];
-
-        draw.Band.Write(words: band);
-        for (var word = 0; (word < SdfMeshRecord.BandWords); word++) { writer[(SdfMeshRecord.BandWord + word)] = band[word]; }
-        writer[SdfMeshRecord.EdgeKeyWord] = (draw.EdgeKey & SdfMeshRecord.ObjectKeyMask);
-        writer[SdfMeshRecord.BendWord] = (uint)draw.Bend.Material;
-        writer[SdfMeshRecord.BendWord + 1] = BitConverter.SingleToUInt32Bits(draw.Bend.Height);
-        writer[SdfMeshRecord.BendWord + 2] = BitConverter.SingleToUInt32Bits(draw.Bend.Distance);
-        writer[SdfMeshRecord.ThinWord] = VectorFunctions.PackUnorm2x16(uv: new Vector2(x: draw.Thin.Rank, y: draw.Thin.Shrink));
-        writer[SdfMeshRecord.ThinWord + 1] = (BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Near) | ((uint)BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Far) << 16));
-
-        return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords, SelectionComputed: boxChanged);
-    }
-    // The words a draw's placement derives: its pose words, its selection box and the selection flags (bounded, glass,
-    // enclosing, dynamic, slot box), each written only where its inputs' bits moved in a retained record. A draw riding
-    // its slot writes its scale and its box in the slot's frame, which the slot moving leaves standing; any other writes
-    // its matrix and its world box. Returns whether the box was derived.
-    private static bool WritePose(in SdfMeshDraw draw, in SdfMeshDraw previous, Span<uint> record, bool retained, bool meshChanged, ref DrawRecordWriter writer) {
-        var rides = draw.RidesSlot;
-        var modeChanged = (!retained || (rides != previous.RidesSlot));
-        var matrix = (rides ? default : draw.FixedPlacement);
-        var previousMatrix = (previous.RidesSlot ? default : previous.FixedPlacement);
-        var scale = draw.SlotScale;
-        var carry = draw.CarryRotation;
-        var previousCarry = previous.CarryRotation;
-        var shift = draw.CarryTranslation;
-        var previousShift = previous.CarryTranslation;
-        var clip = draw.ClipPlane;
-        var previousClip = previous.ClipPlane;
-        var carryChanged = (!Bitwise.Equal(left: in carry, right: in previousCarry) || !Bitwise.Equal(left: in shift, right: in previousShift) ||
-            (BitConverter.SingleToUInt32Bits(value: draw.CarryScale) != BitConverter.SingleToUInt32Bits(value: previous.CarryScale)));
-        // Whether the map a normal goes through changed (the winding the enclosing flag reads), and the pose words' inputs.
-        bool basisChanged;
-        bool poseChanged;
-        bool boxChanged;
-
-        if (rides) {
-            basisChanged = (modeChanged || (BitConverter.SingleToUInt32Bits(value: scale) != BitConverter.SingleToUInt32Bits(value: previous.SlotScale)));
-            poseChanged = basisChanged;
-            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || (draw.Bend.Distance != previous.Bend.Distance));
-        } else {
-            basisChanged = (modeChanged || !SameNormalBasis(left: in matrix, right: in previousMatrix));
-            poseChanged = (modeChanged || !Bitwise.Equal(left: in matrix, right: in previousMatrix));
-            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || (draw.Bend.Distance != previous.Bend.Distance) || !SameDrawTranslation(left: in matrix, right: in previousMatrix));
-        }
-        if (poseChanged) { WritePoseWords(matrix: in matrix, record: ref writer, rides: rides, scale: scale); }
-
-        var selection = record.Slice(length: SelectionWords, start: SdfMeshRecord.SelectionWord);
-        var boxed = (retained && ((selection[3] & 1u) == 0u));
-
-        if (boxChanged && rides) {
-            // The box in the slot's frame, as the kernels place it (sdfSelectionBox) and the host reads it (ReadSelection).
-            boxed = SdfMeshBox.TryOfObject(center: out var center, draw: in draw, half: out var half);
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 0), value: center);
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 4), value: new Vector3(x: half.X, y: 0f, z: 0f));
-            writer[(SdfMeshRecord.SelectionWord + 7)] = BitConverter.SingleToUInt32Bits(value: (scale * MathF.Abs(x: draw.CarryScale)));
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 8), value: new Vector3(x: 0f, y: half.Y, z: 0f));
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 12), value: new Vector3(x: 0f, y: 0f, z: half.Z));
-        } else if (boxChanged) {
-            boxed = SdfMeshBox.TryOfFixed(box: out var box, draw: in draw);
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 0), value: box.Center);
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 4), value: box.HalfX);
-            writer[(SdfMeshRecord.SelectionWord + 7)] = BitConverter.SingleToUInt32Bits(value: box.Stretch);
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 8), value: box.HalfY);
-            WriteSelectionVector(words: ref writer, offset: (SdfMeshRecord.SelectionWord + 12), value: box.HalfZ);
-        }
-
-        var enclosed = ((!meshChanged && !basisChanged && Bitwise.Equal(left: in clip, right: in previousClip))
-            ? ((selection[3] & SdfMeshRecord.EnclosedFlag) != 0u)
-            : draw.EnclosesSolid);
-        // A skinned draw's box is a world bound its tables write (WriteSelectionBox), never one in the slot's frame.
-        var slotBox = (rides && boxed && draw.Mesh.Members.IsEmpty);
-
-        writer[(SdfMeshRecord.SelectionWord + 3)] = (boxed ? 0u : 1u) | (draw.Glass ? 2u : 0u) | (enclosed ? SdfMeshRecord.EnclosedFlag : 0u) |
-            (draw.IsStatic ? 0u : SdfMeshRecord.DynamicFlag) | (slotBox ? SdfMeshRecord.SlotBoxFlag : 0u) | (draw.CastsNoShadow ? SdfMeshRecord.NoShadowFlag : 0u) | (draw.Preview ? SdfMeshRecord.PreviewFlag : 0u) |
-            (((uint)draw.Audience) << SdfMeshRecord.AudienceShift);
-
-        return boxChanged;
-    }
-
-    // Every packed write passes this door: a changed-word mask cannot miss an assigned field.
-    private ref struct DrawRecordWriter {
-        private readonly Span<uint> m_words;
-        private readonly bool m_retained;
-
-        public int PackedWords;
-        public ulong ChangedWords;
-
-        public DrawRecordWriter(Span<uint> words, bool retained) {
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(words.Length, 64);
-            m_words = words;
-            m_retained = retained;
-        }
-
-        public uint this[int index] {
-            set {
-                if (m_retained && (m_words[index] == value)) { return; }
-                m_words[index] = value;
-                ChangedWords |= (1UL << index);
-                PackedWords++;
-            }
+            WriteEntry(entry: item.OwnLook, generation: 1u, placement: meshes[item.Mesh], stands: true,
+                words: destination.Slice(length: SdfMeshRecord.EntryWords, start: (draw * SdfMeshRecord.EntryWords)));
         }
     }
-
-    private static bool SameNormalBasis(in Matrix4x4 left, in Matrix4x4 right) {
-        var before = MemoryMarshal.AsBytes(span: new ReadOnlySpan<Matrix4x4>(reference: in left));
-        var after = MemoryMarshal.AsBytes(span: new ReadOnlySpan<Matrix4x4>(reference: in right));
-
-        return (before[..12].SequenceEqual(other: after[..12]) &&
-            before.Slice(length: 12, start: 16).SequenceEqual(other: after.Slice(length: 12, start: 16)) &&
-            before.Slice(length: 12, start: 32).SequenceEqual(other: after.Slice(length: 12, start: 32)));
-    }
-    private static bool SameDrawTranslation(in Matrix4x4 left, in Matrix4x4 right) =>
-        MemoryMarshal.AsBytes(span: new ReadOnlySpan<Matrix4x4>(reference: in left)).Slice(length: 12, start: 48)
-            .SequenceEqual(other: MemoryMarshal.AsBytes(span: new ReadOnlySpan<Matrix4x4>(reference: in right)).Slice(length: 12, start: 48));
     // The pose words (SdfMeshRecord.PoseWords): a draw riding its slot's scale and zeros, or any other's affine rows (the
     // basis rows, then the translation; the matrix's fourth column is the affine 0, 0, 0, 1 and is not kept).
-    private static void WritePoseWords(in Matrix4x4 matrix, float scale, bool rides, ref DrawRecordWriter record) {
+    private static void WritePoseWords(in Matrix4x4 matrix, float scale, bool rides, Span<uint> record) {
+        record = record[..SdfMeshRecord.PoseWords];
         if (rides) {
+            record.Clear();
             record[SdfMeshRecord.ScaleWord] = BitConverter.SingleToUInt32Bits(value: scale);
-            for (var word = (SdfMeshRecord.ScaleWord + 1); (word < SdfMeshRecord.PoseWords); word++) { record[word] = 0u; }
 
             return;
         }
@@ -1384,12 +1102,6 @@ public static class SdfMeshRegion {
         record[10] = BitConverter.SingleToUInt32Bits(value: matrix.M42);
         record[11] = BitConverter.SingleToUInt32Bits(value: matrix.M43);
     }
-    private static void WriteSelectionVector(ref DrawRecordWriter words, int offset, Vector3 value) {
-        words[(offset + 0)] = BitConverter.SingleToUInt32Bits(value: value.X);
-        words[(offset + 1)] = BitConverter.SingleToUInt32Bits(value: value.Y);
-        words[(offset + 2)] = BitConverter.SingleToUInt32Bits(value: value.Z);
-    }
-
     /// <summary>Writes only the meshes a list of draws names, every word past the draw records, as <see cref="Write"/>
     /// writes them.</summary>
     /// <param name="meshes">The placements <see cref="Plan"/> wrote.</param>

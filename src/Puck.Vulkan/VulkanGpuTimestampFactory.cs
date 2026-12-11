@@ -48,8 +48,18 @@ public sealed unsafe class VulkanGpuTimestampFactory(IVulkanDeviceContext device
 
         public void Reset(nint command, uint first, uint count) => device.Commands.Timestamps.CmdResetQueryPool(command, m_handle, first, count);
         public void Write(nint command, uint index) => device.Commands.Timestamps.CmdWriteTimestamp(command, 0x00002000, m_handle, index);
-        public void Resolve(nint command, uint first, uint count, nint destination, ulong offset) =>
-            device.Commands.Timestamps.CmdCopyQueryPoolResults(command, m_handle, first, count, destination, offset, 8, 3);
+        // The host reads the pool after the fence (TryRead): a vkCmdCopyQueryPoolResults here would need
+        // VK_QUERY_RESULT_WAIT_BIT, which holds the queue's front end until every command before it has completed.
+        public void Resolve(nint command, uint first, uint count) { }
+        // VK_QUERY_RESULT_64_BIT alone: after the fence every written query is available, and an unavailable one answers
+        // VK_NOT_READY rather than being waited for.
+        public bool TryRead(uint first, Span<ulong> destination) {
+            if (destination.IsEmpty) { return true; }
+            fixed (ulong* values = destination) {
+                return (device.Commands.Timestamps.GetQueryPoolResults(device.Commands.Handle, m_handle, first, (uint)destination.Length,
+                    (nuint)(destination.Length * sizeof(ulong)), values, sizeof(ulong), 1) == VkResult.Success);
+            }
+        }
         public void Dispose() {
             if (!device.IsDisposed) { device.Commands.Destroy(destroy: device.Commands.Timestamps.DestroyQueryPool, handle: m_handle); }
             m_handle = 0;

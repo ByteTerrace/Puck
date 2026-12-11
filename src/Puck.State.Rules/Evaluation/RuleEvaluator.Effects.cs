@@ -637,6 +637,8 @@ public sealed partial class RuleEvaluator {
                 return FireWindowPush(effect: windowPush, firing: in firing, moved: out moved);
             case WindowResetEffect windowReset:
                 return FireWindowReset(effect: windowReset, firing: in firing, moved: out moved);
+            case PacedFoldEffect paced:
+                return FirePaced(effect: paced, firing: in firing, moved: out moved, strict: strict);
             case IStateWriteEffect write:
                 return FireWrite(
                     effect: effect,
@@ -1409,9 +1411,32 @@ public sealed partial class RuleEvaluator {
         var key = (keyResolved.TryNamed(value: out var keyNamed)
             ? keyNamed
             : default);
+        var integers = default(TransformIntegers);
+
+        // An argument the rule computes is read as a whole number; one that reads nothing leaves the transform
+        // nothing to do, so the firing refuses.
+        foreach (var integer in effect.Integers) {
+            var reference = integer.Reference;
+            var resolved = RuleReads.ResolveIndex(reader: m_host, reference: in reference);
+
+            if (resolved.Case == FaultCase.Faulted) {
+                ReportRefusal(detail: RuleReads.KeyFaultReason, effect: effect.Describe,
+                    refusal: RuleEffectRefusal.Arithmetic, ruleName: firing.RuleName, tick: firing.Tick);
+                return Step.Faulted;
+            }
+            if (!resolved.TryNamed(value: out var value)) {
+                ReportRefusal(detail: "an argument the rule computes read nothing", effect: effect.Describe,
+                    refusal: RuleEffectRefusal.MutationRejected, ruleName: firing.RuleName, tick: firing.Tick);
+                return Step.Refused;
+            }
+
+            integers = integers.With(place: integer.Place, value: value);
+        }
+
         var binding = new ArenaTransformBinding(
             bindsKey: (effect.KeyRef is not null),
             fromRowOrdinal: fromRowOrdinal,
+            integers: integers,
             key: key,
             toRowOrdinal: toRowOrdinal,
             bindsInstance: ((effect.Arena is ArenaTransform.PushRay ray) && (((uint)ray.OriginBindingSlot) < ((uint)m_host.InstanceBindings.Length))),

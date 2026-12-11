@@ -118,8 +118,12 @@ public sealed partial class SdfMeshPathBake {
         }
         m_evictions.Clear();
     }
-    // What the trace judge said of a kept floor (Group.FloorVerdict). Written by the judge's task, read on the frame's
-    // thread.
+    // What the trace judge said of a kept floor (Group.FloorVerdict): its state, written by the judge's task, and whether
+    // the floor is declined as the frames see it, which only JudgeFloors sets, under the gate on the frame's thread,
+    // when it takes the verdict the judge handed it (m_verdictsLanded) and touches the groups for it in the same step.
+    // Group.Trace, which the dresser's looks carry (FrameAccess.TraceOf), reads Declined alone, so a verdict the judge
+    // gives mid-frame changes no look until a frame that touches the groups reading it: a look read twice in one frame
+    // (a dress and its row checks) reads one trace.
     private sealed class TraceVerdict {
         public const int Unjudged = 0;
         public const int Judging = 1;
@@ -129,17 +133,17 @@ public sealed partial class SdfMeshPathBake {
         private int m_state;
 
         public int State { get => Volatile.Read(location: ref m_state); set => Volatile.Write(location: ref m_state, value: value); }
-        public bool Declined => (State == Refused);
+        public bool Declined { get; set; }
     }
 
     // The floors queued for the trace judge, each with the finer product it is held to (both claimed until judged) and
-    // its verdict; whether the judge's task runs; the verdicts given; and whether a declined floor waits for the dresser
-    // to read it (the next prepared frame moves the product revision). The product revision the last scan read.
+    // its verdict; whether the judge's task runs; and the verdicts given.
     private readonly Queue<(SdfMesh Floor, SdfMesh Finer, TraceVerdict Verdict, (UInt128 Bake, SdfMeshGeometry Floor, SdfMeshGeometry Finer)? Key)> m_judging = new();
     private bool m_judgeRunning;
     private long m_admittedFloors;
     private long m_declinedFloors;
-    private int m_declinedLanded;
+    // The declined verdicts the judge gave that no frame has taken yet (TraceVerdict.Declined).
+    private readonly System.Collections.Concurrent.ConcurrentQueue<TraceVerdict> m_verdictsLanded = new();
     // The verdicts the library or its store already held, which cost no judging.
     private long m_keptVerdicts;
 
@@ -156,7 +160,13 @@ public sealed partial class SdfMeshPathBake {
     // changed when the judge has declined one since the last frame, so the dresser hands its draws the drawn mesh to
     // trace in its place (FrameAccess.TraceOf). Under the gate, on the frame's thread.
     private void JudgeFloors() {
-        if (Interlocked.Exchange(location1: ref m_declinedLanded, value: 0) != 0) { TouchAll(); }
+        var declined = false;
+
+        while (m_verdictsLanded.TryDequeue(result: out var verdict)) {
+            verdict.Declined = (verdict.State == TraceVerdict.Refused);
+            declined |= verdict.Declined;
+        }
+        if (declined) { TouchAll(); }
 
         var queued = false;
 
@@ -208,7 +218,7 @@ public sealed partial class SdfMeshPathBake {
                     Interlocked.Increment(location: ref m_admittedFloors);
                 } else {
                     Interlocked.Increment(location: ref m_declinedFloors);
-                    Volatile.Write(location: ref m_declinedLanded, value: 1);
+                    m_verdictsLanded.Enqueue(item: next.Verdict);
                 }
             } catch (Exception exception) {
                 // A floor the judge cannot read stays unjudged and traced; the failure is reported, never thrown at a frame.

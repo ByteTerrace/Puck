@@ -322,9 +322,9 @@ template suitBackPlates() {
   }
 }
 
-// One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. The suit's own
-// chest item hangs its pauldron and gauntlet on `upperArm` and `forearm`.
-template suitArm(side, isRight) {
+// One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen while `screens` holds, and the gloved
+// hand. The suit's own chest item hangs its pauldron and gauntlet on `upperArm` and `forearm`.
+template suitArm(side, isRight, screens) {
   let base = 750 + isRight * 75
 
   shape Sweep $"upperArm-{side}" {
@@ -341,7 +341,7 @@ template suitArm(side, isRight) {
       radiusStart: 0.056
       radiusEnd: 0.056
     }
-    swings: suitUpperArmSwings(side, isRight)
+    swings: suitUpperArmSwings(side, isRight, screens)
   }
 
   shape Superellipsoid $"shoulderPivot-{side}" {
@@ -374,7 +374,7 @@ template suitArm(side, isRight) {
     group: grpForearm(isRight)
     parent: $"upperArm-{side}"
     exponent: 2.3
-    swings: suitForearmSwings(side, isRight)
+    swings: suitForearmSwings(side, isRight, screens)
   }
 
   shape Cylinder $"cuff-{side}" {
@@ -387,18 +387,20 @@ template suitArm(side, isRight) {
     parent: $"forearm-{side}"
   }
 
-  wornScreen(
-    mount: suitWristMount,
-    side: side,
-    isRight: isRight,
-    ids: [2000 + isRight * 68, 2001 + isRight * 68, 2002 + isRight * 68],
-    materials: {
-      bezel: matCharcoal
-      cover: matPrimary
-      screen: bySide(isRight, matWornScreenLeft, matWornScreenRight)
-    },
-    shape: suitScreenShape
-  )
+  if screens {
+    wornScreen(
+      mount: suitWristMount,
+      side: side,
+      isRight: isRight,
+      ids: [2000 + isRight * 68, 2001 + isRight * 68, 2002 + isRight * 68],
+      materials: {
+        bezel: matCharcoal
+        cover: matPrimary
+        screen: bySide(isRight, matWornScreenLeft, matWornScreenRight)
+      },
+      shape: suitScreenShape
+    )
+  }
 
   // The gloved hand reaches the bottom of the thigh plates.
   shape Superellipsoid $"palm-{side}" {

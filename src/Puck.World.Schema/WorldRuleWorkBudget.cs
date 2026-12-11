@@ -236,6 +236,8 @@ public readonly record struct WorldRuleWorkBudget(int RuleRows, int InteractionR
     // document's own groups have not bound.
     internal static (WorldRuleWorkBudget Budget, IReadOnlyList<RuleWorkContributor> Contributors) Analyze(WorldDefinition definition, RuleEvaluationOrder order, CompiledRule[] interactions, WorldFactsCompileContext? context = null) {
         context ??= WorldFactsCompiler.Context(definition: definition);
+        // The sheet prices a read by the changes it can see, and a row play cannot change is none.
+        context.LearnRuleWrites(rules: order.Rules.Concat(second: interactions));
         var lines = Lines(context: context, definition: definition, interactions: interactions, order: order);
         var budget = Measure(context: context, definition: definition, interactions: interactions, lines: lines, order: order) with { RuleLines = lines.ToArray() };
 

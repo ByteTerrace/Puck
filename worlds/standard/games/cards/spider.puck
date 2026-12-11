@@ -1,0 +1,370 @@
+// Spider, as rules over piles of cards. A module library over the card tables (table.puck), needing nothing else: a world
+// plays it as cells alone, lays it out with the deck's faces (faces.puck), or shows it on a game station's glass
+// (spider-station.puck). A world playing it alone expands
+//
+//   import "../standard/games/cards/spider"
+//   state { world { spiderState(count: n, suits: 4) } }
+//   spiderGame()
+//
+// The game: two decks, 104 cards, ten columns. A deal lays 54 cards, the last of each column face up, and the other 50
+// wait in the stock. A run of cards in one suit running down a rank at a time moves whole from a column onto the card one
+// rank above its leading card, whatever that card's suit, or onto an empty column. A draw lays one stock card face up on
+// every column (and is refused while a column is empty, since a draw may not fill one). A column ending in a king's run
+// down to an ace in one suit leaves the tableau for the foundation; the game is won when eight have left. A move and a
+// draw cost a point of the 500 a deal starts at, a run left the tableau gives 100.
+//
+// `suits` is the number of suits the 104 cards run through, 1, 2 or 4 (the default, and the game as it is played): a card
+// of the deck's key k is rank k % 13 + 1 and suit floor(k / 13) % suits, so two suits are four copies of each of spades
+// and hearts, and one suit eight of spades. The suits are the deck's rows, an authored parameter of the world, not a cell
+// a player changes (spiderDeckState).
+//
+// One set of rules plays every table at once: each rule sweeps the tables (`forEach: spiderTable`, keyed 0, 1, ... by
+// table), a table playing while its cell is 1 and keeping its piles while it is 0 (a station showing another game writes
+// it), every table's state is a cell under its key and every table's piles are the members of pile families
+// (`spiderPile1Of[$each]`), so a change at one table wakes and costs that table's binding alone.
+//
+// A table is the card tables' (table.puck): the shared fields (`spiderStage`, `spiderHandNo`, the deal and match requests
+// `spiderAsk` and `spiderMatchAsk`, `spiderWinners`), the one seat's player (`spiderSeat1Of`), score (`spiderScore1`) and
+// inbox. The next deal is asked for by bumping `spiderAsk` (answered in `spiderAnswered`, with `spiderAskResult` 1 dealt
+// or -1 refused) at any stage but a deal under way. The seat plays through its public inbox (`spiderAct1Of`): `card`,
+// `from` and `to` together move the run led by `card` from column `from` to column `to`, and `draw` deals a row from the
+// stock; the rules answer in `result` (1 played, -1 refused) and count the answer in `taken`.
+//
+// `spiderStage`: 0 waiting for the first deal, 1 gathering the cards, 2 dealing, 3 playing, 4 won.
+//
+// Piles: 0 the stock, 1 to 10 the face-up part of the ten columns (each column's face-down part its own pile, column z's
+// at `spiderDown<z>Of`), 11 the foundation, the completed runs one after another, thirteen cards each. A card lies face
+// down exactly when it is in the stock or a face-down pile, so a column turns its next card over by moving it from its
+// face-down pile to its face-up one. A column holds at most `spiderColumnCap` cards: a move, a draw or a deal that would
+// pass it is refused.
+import "table"
+
+// The game's names to the card tables: its rows' prefix and its rules', its 104 cards and the table row they are keyed by.
+let spiderNames = { rows: "spider", rules: "spider", cards: 104, deck: "spiderCards" }
+
+// The stages a game's own rules add to the card tables' (0 waiting, 1 gathering, 2 dealing).
+let spiderPlaying = 3
+let spiderWon = 4
+
+let spiderColumns = range(1, 11)
+let spiderFoundation = 11
+// The runs a won game has gathered, and the cards a column holds at most (its face-down part and its face-up one).
+let spiderRuns = 8
+let spiderColumnCap = 36
+let spiderDownCap = 5
+
+// Each table's own fields, beside the card tables' shared ones, with the value a table starts at: the moves made, the
+// runs completed, and the working rows of a move being judged.
+let spiderFields = [
+  { name: "Moves", value: 0 }
+  { name: "Done", value: 0 }
+  { name: "SourceOk", value: 0 }
+  { name: "TargetOk", value: 0 }
+  { name: "RunLength", value: 0 }
+  { name: "MoveReady", value: 0 }
+]
+
+// The deal: card k of the tableau's 54 goes to the destination `spiderDealOrder[k]`, the first ten the columns' face-down
+// parts and the next ten their face-up ones: four rounds across the ten columns, a round more across the first four and
+// the last of each column face up, and a last entry no card takes.
+let spiderDealOrder = concat(
+  map(range(0, 40), k => k % 10),
+  map(range(40, 44), k => k - 40),
+  map(range(44, 50), k => k - 30),
+  map(range(50, 54), k => k - 40),
+  [-1]
+)
+
+// Every pile a rule chooses by number, the zone table each rule below reads: "" at a number no pile takes. A transfer
+// or a match between piles a table picks live is priced by the dearest pile it holds, so each rule names only the piles it
+// can choose (`spiderZonesOf`).
+let spiderZones = concat(["spiderStockOf"], map(spiderColumns, z => $"spiderPile{z}Of"), ["spiderFoundationOf"])
+function spiderZonesOf(keep) = map(range(0, length(spiderZones)), z => contains(keep, z) ? spiderZones[z] : "")
+
+// Whether table t stands between deals (and so takes the next deal asked for): before the first, playing, or won.
+function spiderBetween(t) = spiderStage[t] == 0 or spiderStage[t] == spiderPlaying or spiderStage[t] == spiderWon
+
+// Whether table `$each` is playing a deal and its seat's inbox holds a move: a card, the column it leaves and the column
+// it goes to.
+function spiderMoving() = (spiderTable[$each] == 1 and
+  spiderStage[$each] == spiderPlaying and
+  spiderAct1Of[$each].card >= 0 and
+  spiderAct1Of[$each].from >= 0 and
+  spiderAct1Of[$each].to >= 0)
+
+// Whether table `$each` is playing a deal and its seat's inbox holds a draw.
+function spiderDrawing() = (spiderTable[$each] == 1 and
+  spiderStage[$each] == spiderPlaying and
+  spiderAct1Of[$each].draw >= 0)
+
+// The deck's rows, inside the world's `state.world` block: the 104 cards (`spiderCards`, which every pile holds), each
+// card's rank and its suit among the `suits` the game is played with (1, 2 or 4), rule-owned lookups play never changes.
+template spiderDeckState(suits = 4) {
+  table spiderCards capacity(104) ruleOwned = range(0, 104)
+  table spiderRank: Int domain(keysOf(row: spiderCards)) capacity(104) ruleOwned {
+    for i in range(0, 104) {
+      $"{i}" = (i % 13) + 1
+    }
+  }
+  table spiderSuit: Int domain(keysOf(row: spiderCards)) capacity(104) ruleOwned {
+    for i in range(0, 104) {
+      $"{i}" = floor(i / 13) % suits
+    }
+  }
+}
+
+// Spider's state for `count` tables, inside the world's `state.world` block: the deck's rows, the card tables' rows for
+// one seat with the game's own, and each table's piles as pile families over `spiderCards`. `players` names each table's
+// player by principal ("" for none), a table past its end seating no one.
+template spiderState(count, suits = 4, players = [], playing = 1) {
+  spiderDeckState(suits: suits)
+  cardTableState(
+    game: spiderNames,
+    count: count,
+    seats: 1,
+    fields: spiderFields,
+    inbox: ["card", "from", "to", "draw"],
+    stock: "public",
+    hand: 0,
+    players: players,
+    computer: false,
+    playing: playing
+  )
+  table spiderDealTo capacity(length(spiderDealOrder)) ruleOwned = spiderDealOrder
+
+  for z in spiderColumns {
+    pile $"spiderPile{z}Of"[count] of spiderCards capacity(spiderColumnCap)
+    pile $"spiderDown{z}Of"[count] of spiderCards capacity(spiderDownCap)
+  }
+  pile spiderFoundationOf[count] of spiderCards capacity(104)
+}
+
+// The patterns the rules match a pile against, expanded at the world's top level once: a pile's length from a card to its
+// end (matched with `prefix`), whether its cards from one on run down a rank at a time in one suit, and whether the pile
+// ends in a king's run down to an ace in one suit (the letter 3 a king, 2 a card that follows on the card before it, 1 any
+// other).
+template spiderPatterns() {
+  pattern spiderLength: Int {
+    value: "1"
+    symbols {
+      one = 1
+    }
+    match: any*
+  }
+  pattern spiderRun: Int {
+    value: "1 + (spiderRank[$token] == spiderRank[$previous] - 1) * (spiderSuit[$token] == spiderSuit[$previous])"
+    symbols {
+      face = 1..2
+      next = 2
+    }
+    match: face next*
+  }
+  pattern spiderComplete: Int {
+    value: "(spiderRank[$token] == 13) * 3 + (spiderRank[$token] != 13) * (1 + (spiderRank[$token] == spiderRank[$previous] - 1) * (spiderSuit[$token] == spiderSuit[$previous]))"
+    symbols {
+      king = 3
+      next = 2
+    }
+    match: any* king next{12}
+  }
+}
+
+// What a new deal resets: the moves made, the runs completed, and the score.
+rule template spiderDealReset(t, seats) {
+  spiderMoves[t] = 0
+  spiderDone[t] = 0
+  spiderScore1[t] = 500
+}
+
+// A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over.
+template spiderReveal(z) {
+  rule $"spider-reveal-{z}" {
+    forEach: spiderTable
+    when (spiderTable[$each] == 1 and
+      spiderStage[$each] == spiderPlaying and
+      count($"spiderPile{z}Of"[$each]) == 0 and
+      count($"spiderDown{z}Of"[$each]) > 0)
+    transform transfer(from: $"spiderDown{z}Of"[$each], to: $"spiderPile{z}Of"[$each], selector: Last)
+  }
+}
+
+// A column ending in a king's run down to an ace in one suit leaves the tableau: its last thirteen cards go to the
+// foundation.
+template spiderCollect(z) {
+  rule $"spider-complete-{z}" {
+    forEach: spiderTable
+    when (spiderTable[$each] == 1 and
+      spiderStage[$each] == spiderPlaying and
+      count($"spiderPile{z}Of"[$each]) >= 13 and
+      match(spiderComplete, $"spiderPile{z}Of"[$each]) == 1)
+    transaction {
+      transform transfer(from: $"spiderPile{z}Of"[$each], to: spiderFoundationOf[$each], selector: Last, count: 13)
+      spiderDone[$each] += 1
+      spiderScore1[$each] += 100
+    }
+  }
+}
+
+// The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what
+// the rules before it wrote this tick. The patterns they match are `spiderPatterns`', which the world expands once.
+template spiderGame() {
+  spiderPatterns()
+  cardTableAsk(
+    game: spiderNames,
+    seats: 1,
+    between: spiderBetween,
+    over: t => spiderStage[t] == spiderWon,
+    onDeal: spiderDealReset
+  )
+
+  // A deal gathers every card back into the stock, four a tick from each pile, shuffles it, and deals the tableau's 54
+  // cards face down but for the last of each column.
+  cardTableGather(
+    game: spiderNames,
+    sources: concat(
+      map(spiderColumns, z => { pile: $"spiderPile{z}Of", also [] }),
+      map(spiderColumns, z => { pile: $"spiderDown{z}Of", also [] }),
+      [{ pile: "spiderFoundationOf", also [] }]
+    )
+  )
+  cardTableShuffle(game: spiderNames, seats: 1, hands: false)
+  cardTableDeal(
+    game: spiderNames,
+    destinations: concat(map(spiderColumns, z => [$"spiderDown{z}Of"]), map(spiderColumns, z => [$"spiderPile{z}Of"])),
+    total: t => 54,
+    to: (t, dealt) => spiderDealTo[dealt]
+  )
+  rule "spider-dealt" {
+    forEach: spiderTable
+    when spiderTable[$each] == 1 and spiderStage[$each] == 2 and spiderDealt[$each] == 54
+    spiderStage[$each] = spiderPlaying
+  }
+
+  rule "spider-prepare-move" {
+    forEach: spiderTable
+    when spiderMoving()
+    spiderSourceOk[$each] = 0
+    spiderTargetOk[$each] = 0
+    spiderRunLength[$each] = 0
+  }
+
+  // A run leaves a column when it is in sequence in one suit from its leading card to the column's end.
+  rule "spider-source" {
+    forEach: spiderTable
+    local source = spiderAct1Of[$each].from
+    local card = spiderAct1Of[$each].card
+    when spiderMoving() and source >= 1 and source <= 10 and $zones[source][card] == 1
+    zones: spiderZonesOf(spiderColumns)
+    spiderSourceOk[$each] = match(spiderRun, $zones[source])[card]
+    spiderRunLength[$each] = match(spiderLength, $zones[source], prefix)[card]
+  }
+
+  // A column takes a run on the card one rank above its leading card, whatever its suit, or on its own when empty, and
+  // only while it has room for the run.
+  rule "spider-target" {
+    forEach: spiderTable
+    local target = spiderAct1Of[$each].to
+    local card = spiderAct1Of[$each].card
+    when spiderMoving() and spiderSourceOk[$each] == 1 and target >= 1 and target <= 10
+    zones: spiderZonesOf(spiderColumns)
+    spiderTargetOk[$each] = (
+      (count($zones[target]) + spiderRunLength[$each] <= spiderColumnCap) *
+      ((count($zones[target]) == 0) ? 1 : (spiderRank[zone($zones[target], last)] == spiderRank[card] + 1))
+    )
+  }
+
+  // A move is ready when the seat's inbox holds a move whose run and landing the rules above accepted, between two
+  // different columns.
+  rule "spider-move-ready" {
+    forEach: spiderTable
+    mode: Level
+    spiderMoveReady[$each] = (
+      spiderMoving() and
+      spiderSourceOk[$each] == 1 and
+      spiderTargetOk[$each] == 1 and
+      spiderAct1Of[$each].from != spiderAct1Of[$each].to
+    )
+  }
+
+  // The move: the run from its leading card goes from the source column to the target column, whichever two they are.
+  rule "spider-move" {
+    forEach: spiderTable
+    local source = spiderAct1Of[$each].from
+    local target = spiderAct1Of[$each].to
+    local card = spiderAct1Of[$each].card
+    zones: spiderZonesOf(spiderColumns)
+    when spiderMoveReady[$each] == 1 and spiderMoving()
+    transaction {
+      transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: card)
+      spiderMoves[$each] += 1
+      spiderScore1[$each] = maximum(0, spiderScore1[$each] - 1)
+      spiderAct1Of[$each].card = -1
+      spiderAct1Of[$each].from = -1
+      spiderAct1Of[$each].to = -1
+      spiderAct1Of[$each].result = 1
+      spiderAct1Of[$each].taken += 1
+    }
+  }
+
+  // A move the rules above did not take is refused.
+  rule "spider-move-refused" {
+    forEach: spiderTable
+    when spiderMoving()
+    spiderAct1Of[$each].card = -1
+    spiderAct1Of[$each].from = -1
+    spiderAct1Of[$each].to = -1
+    spiderAct1Of[$each].result = -1
+    spiderAct1Of[$each].taken += 1
+  }
+
+  // A draw lays the top ten cards of the stock face up, one on each column, when the stock holds ten, no column is empty
+  // and no column would pass its room.
+  rule "spider-draw" {
+    forEach: spiderTable
+    local filled = sum(
+      spiderColumns,
+      z -> ((count($"spiderPile{z}Of"[$each]) > 0) * (count($"spiderPile{z}Of"[$each]) < spiderColumnCap))
+    )
+    when spiderDrawing() and count(spiderStockOf[$each]) >= 10 and filled == 10
+    for z in spiderColumns {
+      $"spiderPile{z}Of"[$each][zone(spiderStockOf[$each], first)] = true
+      remove spiderStockOf[$each][zone(spiderStockOf[$each], first)]
+    }
+    spiderMoves[$each] += 1
+    spiderScore1[$each] = maximum(0, spiderScore1[$each] - 1)
+    spiderAct1Of[$each].draw = -1
+    spiderAct1Of[$each].result = 1
+    spiderAct1Of[$each].taken += 1
+  }
+
+  // A draw the rule above did not take is refused.
+  rule "spider-draw-refused" {
+    forEach: spiderTable
+    when spiderDrawing()
+    spiderAct1Of[$each].draw = -1
+    spiderAct1Of[$each].result = -1
+    spiderAct1Of[$each].taken += 1
+  }
+
+  for z in spiderColumns {
+    spiderCollect(z: z)
+  }
+  for z in spiderColumns {
+    spiderReveal(z: z)
+  }
+
+  rule "spider-win" {
+    forEach: spiderTable
+    when spiderTable[$each] == 1 and spiderStage[$each] == spiderPlaying and spiderDone[$each] == spiderRuns
+    spiderStage[$each] = spiderWon
+    spiderWinners[$each] = 1
+  }
+
+  // A request the stage does not take is answered and refused rather than left waiting.
+  cardSeatStale(
+    game: spiderNames,
+    seats: 1,
+    fields: ["card", "from", "to", "draw"],
+    open: t => spiderStage[t] == spiderPlaying
+  )
+}

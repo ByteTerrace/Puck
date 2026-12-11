@@ -1,0 +1,126 @@
+// A paced fold (`argmax(row, x -> score, perTick: n)`) lands the one-tick fold's answer once its walk completes, a few
+// members a tick, and begins again when an input it read moves: `puck test worlds/debug/paced-fold-tests.puck
+// --reproduce`. Ten members, 0 to 9, scored by `worth`; each paced fold weighs three a tick, so a walk lands on its
+// fourth firing, and `inFlight` counts the ticks its answer read absent. A paced answer lives in a paced table's cell,
+// here the one cell `0`. The table sweep paces one walk per table, each scoring the members shifted by its `offset`.
+schema: "puck.world.definition.v1"
+documentId: "paced-fold-tests"
+
+state {
+  world {
+    table points capacity(auto) = map(range(0, 10), i => i)
+    table worth capacity(auto) = [5, 9, 1, 7, 3, 9, 2, 8, 4, 6]
+    table tables capacity(auto) = [0, 1]
+    table offset capacity(auto) = [0, 3]
+    slot oneTickBest = -1
+    slot oneTickLeast = -1
+    table pacedBest capacity(auto) paced = [-1]
+    table pacedLeast capacity(auto) paced = [-1]
+    slot inFlight = 0
+    table oneTickOf capacity(auto) = [-1, -1]
+    table pacedOf capacity(auto) paced = [-1, -1]
+  }
+}
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:worth" }
+]
+
+rule "one-tick" {
+  local best = argmax(points, i -> worth[i]) ?? -1
+  local least = argmin(points, i -> worth[i]) ?? -1
+  when best != oneTickBest or least != oneTickLeast
+  oneTickBest = best
+  oneTickLeast = least
+}
+
+rule "paced-best" {
+  pacedBest["0"] = argmax(points, i -> worth[i], perTick: 3) ?? -1
+}
+
+rule "paced-least" {
+  pacedLeast["0"] = argmin(points, i -> worth[i], perTick: 3) ?? -1
+}
+
+// Read after the walk's own rule: absent from the firing a walk begins until the firing it lands.
+rule "in-flight" {
+  when isAbsent(pacedBest["0"])
+  inFlight += 1
+}
+
+rule "one-tick-per-table" {
+  forEach: tables
+  local best = argmax(points, i -> worth[(i + offset[$each]) % 10]) ?? -1
+  when best != oneTickOf[$each]
+  oneTickOf[$each] = best
+}
+
+rule "paced-per-table" {
+  forEach: tables
+  pacedOf[$each] = argmax(points, i -> worth[(i + offset[$each]) % 10], perTick: 3) ?? -1
+}
+
+test "the paced answer lands on the fourth firing and equals the one-tick fold's" {
+  when {
+    ticks 12
+  }
+  expect {
+    oneTickBest == 1
+    pacedBest["0"] == 1
+    oneTickLeast == 2
+    pacedLeast["0"] == 2
+    inFlight == 3
+  }
+}
+
+test "on another board the answers agree, a tie keeping the first member in order" {
+  given {
+    worth["0"] = 4
+    worth["1"] = 2
+    worth["2"] = 8
+    worth["3"] = 8
+    worth["4"] = 0
+    worth["5"] = 6
+    worth["6"] = 0
+    worth["7"] = 3
+    worth["8"] = 8
+    worth["9"] = 1
+  }
+  when {
+    ticks 12
+  }
+  expect {
+    oneTickBest == 2
+    pacedBest["0"] == 2
+    oneTickLeast == 4
+    pacedLeast["0"] == 4
+  }
+}
+
+test "each table's walk is its own and lands its own table's answer" {
+  when {
+    ticks 12
+  }
+  expect {
+    oneTickOf["0"] == 1
+    pacedOf["0"] == 1
+    oneTickOf["1"] == 2
+    pacedOf["1"] == 2
+  }
+}
+
+// After two firings the walk has weighed members 0 to 5; raising member 0, already weighed, restarts it, so it lands
+// the new best rather than the best it had met, two firings later than an undisturbed walk.
+test "a change to a weighed member restarts the walk mid-sweep" {
+  when {
+    ticks 2
+    seat1: world.state.cell.set worth 0 50
+    ticks 12
+  }
+  expect {
+    oneTickBest == 0
+    pacedBest["0"] == 0
+    inFlight >= 5
+  }
+}

@@ -135,7 +135,8 @@ interface through the same kernel-set transaction as the other SDF kernels.
 
 Scalar bake samples can execute a complete compiled part instead of revisiting
 its scope and individual VM segments. `SdfProgram` shares its leaf program by
-geometry identity and supplies separate pose/material bindings per placement.
+geometry identity among one composed segment's instances (the whole program's when
+it packs at its own counts) and supplies separate pose/material bindings per placement.
 The direct walk retains internal cuts, blend order, the material winner and the
 scope's distance correction; unsupported parts use the generic interpreter.
 The shader implementation is in `Assets/Shaders/Sdf/field/sdf-parts.hlsli`.
@@ -146,7 +147,10 @@ simplified meshes. A restored contour includes material cuts and skin weights.
 `puck mesh identity --against` reports reuse by stage. `SdfMeshDresser` owns presentation:
 retained topology, poses, clipping, picking and mesh claims. It reads live landed products through the bake's locked
 `PrepareFrame` access and acknowledges the captured product revision only after publishing the dressed frame.
-The one copy-membership index serves both bake demand and dressing. Dresser disposal releases its claims before
+The one copy-membership index serves both bake demand and dressing. Each prepared frame updates it at the copies the
+composition's copy journal names, whose rows stay stable across a change of the copy count, and touches only the
+groups whose copies changed, so the dresser reconciles those groups alone; a change the journal cannot localize rebuilds
+it whole. Dresser disposal releases its claims before
 bake retirement. The shared `ShaderParameterWriter` writes both view and bake
 blocks. `SdfMeshBakeBlock` owns the bake's offsets and packs the same lattice
 rows for both the dispatch and the sample cache key.
@@ -166,6 +170,12 @@ the built program's capacity through the one packed layout
 (`SdfProgramCapacityProbeLawTests`).
 An upload changing only existing material values keeps geometry passes and advances
 lighting; material IDs, palette size and field/layout changes still invalidate geometry.
+A composed program packs each segment's words at the seats its segment holds
+(`SdfProgram.Seated`, the layout comment in `SdfProgram.cs`), so its delta
+(`SdfProgram.TryAddRunsFrom`, taken by `SdfProgramDelta.Between`) owes an arriving
+segment's words and the directory words around it, and a departure only directory
+words; `UploadProgram` reads what changed from those runs rather than comparing the
+programs whole. A program whose rooms grew is laid again and compared whole.
 `SdfWorldResidency` builds its tables once its pipeline set is ready, captures
 its frame source's frame once a frame (`Prepare`), and owns device-loss
 recovery: `OnDeviceLost` releases its tables and forwards `NotifyDeviceLost` to

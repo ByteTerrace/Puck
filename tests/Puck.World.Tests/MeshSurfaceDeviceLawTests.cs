@@ -120,11 +120,13 @@ public sealed class MeshSurfaceDeviceLawTests {
             meshes: meshes
         );
         var words = new uint[layout.Words];
+        var entries = new uint[(Draws.Length * SdfMeshRecord.EntryWords)];
 
         SdfMeshRegion.Write(
             generations: Enumerable.Repeat(1u, Draws.Length).ToArray(),
             destination: words,
             draws: Draws,
+            entries: entries,
             layout: layout,
             meshes: meshes
         );
@@ -210,7 +212,7 @@ public sealed class MeshSurfaceDeviceLawTests {
                 name: default,
                 poolHandle: pool
             );
-            standIns = MeshModuleStandIns.Bind(first: StandInsBinding, regionWords: words.Length, services: services, set: set);
+            standIns = MeshModuleStandIns.Bind(entries: entries, first: StandInsBinding, regionWords: words.Length, services: services, set: set);
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 

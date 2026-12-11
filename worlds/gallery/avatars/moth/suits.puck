@@ -1,18 +1,17 @@
 // The Moth's power suits: the standard's power suit (../../../standard/equipment/power-suit/) worn over her. The chassis,
-// the equipment items and their sets, the colourways and the assembler are the standard's; this file is what is hers: her
-// head and its blink, her skin, hair and eye surfaces, and the moves her rig plays. It builds her three suits from it:
-// `moth` (the swept-wing set in its default colourway), `moth-scout` (the same set in the bone and teal colourway, with no
-// back item) and `moth-bell` (the bell set).
+// the equipment items and their sets, the colourways and the assembler are the standard's; her head, her blink and her
+// skin, hair and eye surfaces are suit-wearer.puck's; this file adds what the gallery's suits read of her (her look
+// switch, the kinds her worn screen lists and the moves her rig plays) and builds her three suits: `moth` (the swept-wing
+// set in its default colourway), `moth-scout` (the same set in the bone and teal colourway, with no back item) and
+// `moth-bell` (the bell set).
 //
 // A document of prototypes and nothing else: no kit, rule, light, air or floor.
-import "../../../standard/styles"
-import "../../../standard/equipment/power-suit/chassis" { suitStyles }
 import "../../../standard/equipment/power-suit/colourways"
 import "../../../standard/equipment/power-suit/power-suit"
 import "../../../standard/equipment/power-suit/sets"
 import "colourways" { mothColourways, mothSuitIds, mothSuitColourwayId }
-import "../../companion-roster"
-import "head"
+import "../../../standard/companions/kinds"
+import "suit-wearer"
 import "contract"
 
 // What an importer binds: the creations its looks wear, and each colourway worn over them.
@@ -23,66 +22,17 @@ exports {
   )
 }
 
-// Where her face stands in a power suit, and its scale: the head's pivot lands at `mothSuitHeadAt`, scaled by
-// `mothSuitHeadScale` (head.puck's `mothHead`; her pilot's own scale is body.puck's `pilotHeadScale`).
-let mothSuitHeadScale = 0.74
-let mothSuitHeadAt = [0, 1.715, -0.172]
-
-// Her head, as the power suit's hood carries it: the hood's bone and the palette slots its wearer's roles stand at.
-template mothSuitHead(parentName, slots) {
-  mothHead(
-    mothSuitHeadScale,
-    mothSuitHeadAt,
-    parentName,
-    slots.skin,
-    slots.lip,
-    slots.eyeWhite,
-    slots.iris,
-    slots.pupil,
-    slots.catchlight,
-    slots.hair
-  )
-}
-
-// Her palette's live look switch: plain, or the cel look, by the mothStyle row (moth.puck's `moth.style`).
-let mothStyleState = "state.mothStyle"
-let mothSuitStyles = suitStyles(mothStyleState)
-
-// Her skin: a warm brown with a softer cel look than the plates', and her mouth and lash lines painted on it.
-function mothSuitSkin(styles) = {
-  color: "#A45E37"
-  styleSelect: styles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
-  roughness: 0.62
-  specular: 0.04
-  emissive: 0
-  coat: 0
-  wrap: 0.22
-  fill: "#663621"
-  paints: mothSkinPaints(mothSuitHeadScale)
-}
-
-// The wearer the power suit takes: her head, her blink, the surfaces of her skin, hair and eyes on the suit's palette, the
-// kinds her worn screen lists and the moves her rig plays.
-let mothWearer = {
-  head: mothSuitHead
-  frames [mothBlinkFrame(mothSuitHeadAt, mothSuitHeadScale)]
-  styleState: mothStyleState
-  screenKinds: rosterKinds
-  moves {
+// The wearer every suit of hers takes: her palette's look switch is the mothStyle row (moth.puck's `moth.style`), her
+// worn screen lists the roster's kinds, and her rig plays her forms' mantle and turn-around over their own seconds.
+let mothWearer = mothSuitWearer(
+  "state.mothStyle",
+  companionKinds,
+  {
     mantleSeconds: mothMantleSeconds
     turnSeconds: mothTurnSeconds
     footLift: maximum(map(mothAvatar.suits, s => s.stepHeight))
   }
-  palette {
-    skin: mothSuitSkin(mothSuitStyles)
-    hair: mothHairSurface with { styleSelect: mothSuitStyles }
-    eyeWhite: mothEyeWhiteSurface with { paints: mothLidPaints(mothSuitHeadScale) }
-    lip { color: "#754137", styleSelect: mothSuitStyles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
-    iris { color: "#89481D", styleSelect: mothSuitStyles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
-    pupil { color: "#110D13", styleSelect: mothSuitStyles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
-    catchlight { color: "#FFF8EF", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
-  }
-}
+)
 
 // Her mech suit: the swept-wing set in the default colourway.
 powerSuit(id: "moth", set: sweptWingSet, colourway: lavenderIvoryColourway, wearer: mothWearer)

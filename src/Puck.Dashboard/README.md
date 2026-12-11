@@ -530,6 +530,27 @@ masthead with a **Reveal** that shows its span in the editor. Local drafts
 uploads, publishes, or generates a share link. An unreadable local library
 reports its error without crashing the editor or overwriting stored data.
 
+## Playing a table
+
+`/play/<table>` plays one of the official build's table worlds
+(`official/tables/<table>`, Crazy Eights when the path names none) full screen,
+phone first ([the web and phone plan](../../docs/plans/web-and-phone.md)).
+`components/tables/TablePlay.tsx` loads the official build, boots the engine in
+a worker, opens the table's authority there for seat 1
+(`tables/tableSession.ts`), and steps it at the document's rate. Each step lays
+the table's `phone` interface surface out for the window (at most 480 CSS
+pixels wide, a wider window centring it), and `tables/interfaceCanvas.ts` draws
+the frame on a canvas at the device's pixel ratio, each glyph where the engine
+placed it, in the table's own font, which the official build publishes as a
+`font` asset and the page loads both into the engine and as a `FontFace`. Every
+button of the frame is a native HTML button at its rectangle, invisible over
+the canvas and in the frame's focus order, so a tap, a key and a screen reader
+all press the same control, and each press activates the engine's node: the one
+activation path the authority judges as the seat's move. Every other node the
+frame labels (a line of text, the discard pile's top card by name) is a
+screen reader's readout in frame order, drawn by the canvas instead. A card is
+drawn as a stand-in until the build publishes the deck's images.
+
 ## Limitations
 
 - Wasm engine payload: the AOT `Puck.World.Browser` payload is roughly

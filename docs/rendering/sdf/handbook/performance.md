@@ -61,6 +61,21 @@ world.budget
   backends and checks these counts agree, and `puck counters compare` holds a
   report from before a change to one from after it, pass by pass; see the
   [CLI reference](../../../reference/cli.md#puck-counterswork-counter-collector).
+- **`world.gpu-timing`** times every pass on the queue and names everything
+  else the queue ran beside them, so a frame's milliseconds add up. After the
+  pass lines come `upload/<residency>` (each residency's frame upload a
+  presented frame, split into `copies`, `still`, `pose` and `shadows`),
+  `background/<kind>` (the background jobs of each kind) and `untimed` (queue
+  time no timestamp covers: barriers and commands between the timed spans, or
+  idle). The `frames` line splits each frame's `end-to-end`, the queue's span
+  from the previous frame's last pass to this one's, as
+  `passes+upload+background+untimed`, each upload or job counted in the frame
+  its span began in; on a saturated GPU end-to-end matches the host's interval,
+  so a large `untimed` there is work no timestamp covers rather than idle. The
+  slowest frame lists its passes, uploads and jobs one by one. The background
+  budget reads the same frame, passes and uploads together
+  (`SdfGpuWorkBudget.Uploaded`), and `world.budget`'s `work-budget` prints it as
+  `frame-gpu` with its `frame-upload` part.
 - **`world.budget`** prints the compose-time cost sheet: live program words and
   instances, the global step scale, the volume table's held media against its
   entries with the idle and dropped ones, scoped field clamps, the

@@ -65,54 +65,64 @@ channels [
 
 // A press that starts one strike at once.
 function strikeOnPress(strike) = {
-  onPress {
-    latchSeconds: 0
-    effects [strike]
-  }
+  onPress [
+    {
+      latchSeconds: 0
+      effects [strike]
+    }
+  ]
 }
 
 let strikesActions = noAction with {
   name: "strikes"
   actions {
     dash: strikeOnPress(strike(name: "jab", radius: 0.25, from: [0, 1.2, -0.3], to: [0, 1.2, -1.5], activeSeconds: 0.1))
-    mantle: strikeOnPress(strike(
-      name: "lowSwing",
-      radius: 0.25,
-      from: [0.6, 0.35, -0.6],
-      to: [0.6, 0.35, -0.6],
-      yawDegrees: 90,
-      startupSeconds: 0.05,
-      activeSeconds: 0.2,
-      curve: Smoothstep
-    ))
+    mantle: strikeOnPress(
+      strike(
+        name: "lowSwing",
+        radius: 0.25,
+        from: [0.6, 0.35, -0.6],
+        to: [0.6, 0.35, -0.6],
+        yawDegrees: 90,
+        startupSeconds: 0.05,
+        activeSeconds: 0.2,
+        curve: Smoothstep
+      )
+    )
     // The overhand opens a two-hundredth of a second after its press and closes a fortieth later, inside its tick, its
     // ends both 0.5 m ahead: only the bow between them reaches anything.
-    strikeArc: strikeOnPress(strike(
-      name: "overhand",
-      radius: 0.25,
-      from: [0, 1.2, -0.5],
-      to: [0, 1.2, -0.5],
-      arc: [0, 0, -1.5],
-      startupSeconds: 0.005,
-      activeSeconds: 0.025
-    ))
+    strikeArc: strikeOnPress(
+      strike(
+        name: "overhand",
+        radius: 0.25,
+        from: [0, 1.2, -0.5],
+        to: [0, 1.2, -0.5],
+        arc: [0, 0, -1.5],
+        startupSeconds: 0.005,
+        activeSeconds: 0.025
+      )
+    )
     // The sweep starts at her right, 1.2 m out, and turns a half turn through her front to her left inside its tick.
-    strikeSweep: strikeOnPress(strike(
-      name: "sweep",
-      radius: 0.25,
-      from: [1.2, 1.2, 0],
-      to: [1.2, 1.2, 0],
-      yawDegrees: 180,
-      startupSeconds: 0.005,
-      activeSeconds: 0.025
-    ))
+    strikeSweep: strikeOnPress(
+      strike(
+        name: "sweep",
+        radius: 0.25,
+        from: [1.2, 1.2, 0],
+        to: [1.2, 1.2, 0],
+        yawDegrees: 180,
+        startupSeconds: 0.005,
+        activeSeconds: 0.025
+      )
+    )
     // The crowd: a 2.3 m sphere 2 m ahead at stone height, held still for a tenth of a second.
-    strikeCrowd: strikeOnPress(strike(name: "crowd", radius: 2.3, from: [0, 0.3, -2], to: [0, 0.3, -2], activeSeconds: 0.1))
+    strikeCrowd: strikeOnPress(
+      strike(name: "crowd", radius: 2.3, from: [0, 0.3, -2], to: [0, 0.3, -2], activeSeconds: 0.1)
+    )
   }
 }
 
 // The Moth's mech suit kit, her own form, with the strikes in place of its dash and mantle.
-playerKit(mothMechSuit with { actions: [sprintAction(), jumpAction(speed: 5.1), strikesActions] })
+playerKit(mothMechSuit with { actions [sprintAction(), jumpAction(speed: 5.1), strikesActions] })
 
 // The ball a swing throws, a rigid 0.3 m sphere resting to the east, and the crowd's stones, rigid 0.15 m spheres.
 prototypes {

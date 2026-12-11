@@ -16,7 +16,9 @@ namespace Puck.World;
 /// <param name="memberTopologies">Each family index's topology when the pose names the binding's own member of a family
 /// of boards (<c>topology: board[$member]</c>), <see langword="null"/> at a gap; <see langword="null"/> when it names one
 /// topology.</param>
-public sealed class WorldPoseCellEffect(WorldBodyRef body, string topology, CompiledProgram expression, FixedVector3 offset, bool glide = false, FixedQ4816 roll = default, FixedQ4816 pitch = default, string? frame = null, IReadOnlyList<string?>? memberTopologies = null) : WorldFactEffect(describe: $"poseCell {topology}", reach: WorldDisclosureReach.Bodies) {
+/// <param name="yaw">The yaw, in radians relative to the pose's frame, a teleport turns the body to, or
+/// <see langword="null"/> to keep the body's own yaw.</param>
+public sealed class WorldPoseCellEffect(WorldBodyRef body, string topology, CompiledProgram expression, FixedVector3 offset, bool glide = false, FixedQ4816 roll = default, FixedQ4816 pitch = default, string? frame = null, IReadOnlyList<string?>? memberTopologies = null, FixedQ4816? yaw = null) : WorldFactEffect(describe: $"poseCell {topology}", reach: WorldDisclosureReach.Bodies) {
     /// <summary>The position of the cell ordinal among the sources.</summary>
     public const int CellSource = 0;
     /// <summary>The frame spelling that names the placement whose id is the swept key (<see cref="FrameEach"/>).</summary>
@@ -56,6 +58,9 @@ public sealed class WorldPoseCellEffect(WorldBodyRef body, string topology, Comp
     public FixedQ4816 Roll { get; } = roll;
     /// <summary>Gets the pitch, in radians, a teleport stands the body at; a glide keeps the body's attitude.</summary>
     public FixedQ4816 Pitch { get; } = pitch;
+    /// <summary>Gets the yaw, in radians relative to the pose's frame, a teleport turns the body to, or
+    /// <see langword="null"/> to keep the body's own yaw; a glide keeps the body's attitude.</summary>
+    public FixedQ4816? Yaw { get; } = yaw;
 
     /// <inheritdoc/>
     public override bool SubmitsMutation => false;

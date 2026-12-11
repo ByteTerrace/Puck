@@ -1,0 +1,119 @@
+// Undermoon's sky: a held night under the two moons. It is a fragment of its own, since it authors `render`, and it
+// keeps no clock: the night stands still while the place is explored.
+//
+// The pale moon is the light of the place. It stands high behind the canyon and to the left, above the picture, so the
+// place is seen against its light: what lies level and what faces left take it, the faces turned toward the viewer
+// stand in a deep coloured shade, and shadows fall toward the viewer and to the right. It is the one light that casts
+// shadows. The dark moon hangs in the picture, low over the far rim on the right: it is seen, and it gives the edges
+// turned toward it a thin violet rim. What the viewer's side of the stone is lit by is the sky, the stone's own bounce
+// and the lamps of the works.
+//
+// The air glows from below: the sky is lightest along the horizon, where the canyon country's dust holds the moons'
+// light, and falls to a deep indigo overhead. The fog takes its colour from this sky (set.puck), so the far walls fade
+// toward the horizon's glow and stand lighter the farther they are.
+
+// A direction's level length, so a moon's height reads in the same units as its bearing.
+let paleMoon = [-0.38, 0.76, -0.52]
+let darkMoon = [0.2, 0.24, -0.95]
+// The luminance, in nits, a colour of one shows at in the night's gradient.
+let nightLuminance = 1.1
+// The luminance the sky shows the eye at.
+let seenLuminance = 2.6
+
+render {
+  lighting {
+    lights [
+      directional(
+        name: "pale-moon",
+        direction: paleMoon,
+        color: "#E6E8FF",
+        illuminance: 42lx,
+        shadow: always,
+        angularRadius: 0.02
+      )
+      directional(
+        name: "dark-moon",
+        direction: darkMoon,
+        color: "#8C7BD8",
+        illuminance: 5lx,
+        shadow: never,
+        angularRadius: 0.03
+      )
+    ]
+  }
+  sky {
+    layers [
+      // The sky as it lights the place: dim, so the shade stays deep.
+      gradient(
+        name: "air",
+        luminance: nightLuminance,
+        stops: [
+          { elevation: -1, color: "#2B2A4E" }
+          { elevation: 0, color: "#56548C" }
+          { elevation: 0.3, color: "#262A62" }
+          { elevation: 1, color: "#0B0D26" }
+        ]
+      )
+      // The sky as it is seen: the same colours several times brighter, for the eye alone, so the canyon stands dark
+      // against a sky with a glow along its foot.
+      gradient(
+        name: "seen",
+        luminance: seenLuminance,
+        visibility: camera,
+        stops: [
+          { elevation: -1, color: "#191B46" }
+          { elevation: 0, color: "#5552A8" }
+          { elevation: 0.16, color: "#1E2466" }
+          { elevation: 1, color: "#070922" }
+        ]
+      )
+      stars(
+        name: "stars",
+        luminance: seenLuminance,
+        density: 96,
+        brightness: 5,
+        seed: 23,
+        twinkle: { share: 0.35, depth: 0.5, rate: 0.7 }
+      )
+      // The dark moon as it is seen: a wide faint glow, a bright disc with a clean rim, and over that a disc of
+      // near-black a little smaller, so what hangs in the sky is a dark body inside a thin ring of light.
+      skyDisc(
+        name: "dark-moon-halo",
+        luminance: seenLuminance,
+        follows: "dark-moon",
+        radius: 7deg,
+        intensity: 2.2,
+        color: "#8F7FE0"
+      )
+      skyDisc(
+        name: "dark-moon-rim",
+        luminance: seenLuminance,
+        follows: "dark-moon",
+        radius: 3.4deg,
+        edge: 0.05,
+        intensity: 14,
+        color: "#D9CCFF"
+      )
+      skyDisc(
+        name: "dark-moon-face",
+        luminance: seenLuminance,
+        follows: "dark-moon",
+        radius: 3.06deg,
+        edge: 0.07,
+        intensity: 0.1,
+        color: "#06050F",
+        blend: over
+      )
+      clouds(
+        name: "wisps",
+        luminance: seenLuminance,
+        coverage: 0.16,
+        scale: 4,
+        softness: 0.6,
+        color: "#8F8CC4",
+        drift: [0.006, 0.002],
+        tier: low
+      )
+    ]
+  }
+}

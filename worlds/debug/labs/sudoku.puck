@@ -82,18 +82,13 @@ interText()
 commands: concat(gameStationCommands(sudokuLabStations, sudokuLabCatalog), sudokuCommands(sudokuLabStations))
 
 placements {
-  for (station, index) in sudokuLabStations {
-    gameStationPlacement(station: station, index: index, catalog: sudokuLabCatalog)
-    sudokuStationBoard(station: station, index: index, game: 0)
-  }
+  gameStationPlacements(stations: sudokuLabStations, catalog: sudokuLabCatalog)
+  sudokuStationBoard(station: gameStationTemplate, index: gameStationInstance, game: 0)
 }
 
 prototypes {
-  for (station, index) in sudokuLabStations {
-    let surface = (station with { at [0, 0, 0], yaw: 0 })
-    gameStationPrototype(station: surface, index: index, catalog: sudokuLabCatalog)
-    sudokuStationPrototype(station: surface, index: index)
-  }
+  gameStationPrototype(catalog: sudokuLabCatalog)
+  sudokuStationPrototype(station: gameStationTemplate, index: gameStationInstance)
   gameStationPrototypes()
   sudokuStationPrototypes()
 }
@@ -101,7 +96,7 @@ prototypes {
 state {
   world {
     gameStationState(stations: sudokuLabStations, catalog: sudokuLabCatalog, start: 0)
-    sudokuStationState(stations: sudokuLabStations)
+    sudokuStationState(stations: gameStationsNamed(sudokuLabStations))
     sudokuAnswerState(count: length(sudokuLabStations))
 
     // The 4x4 solve: each cell's allowed values (bit v admits digit v + 1), its answer, and the count.
@@ -155,7 +150,7 @@ test "the first showing deals the easy level's first puzzle, unscrambled when as
     sudokuSolutionOf0[80] == 3
     count(sudokuGivenOf0, g -> g != 0) == 38
     sudokuGlyphOf0[0] == "2"
-    sudokuDigitInkOf0[0] == "#EFE3C8"
+    sudokuDigitCodeOf0[0] == 0
     gameStationStatus[0] == "SUDOKU  -  EASY"
   }
 }
@@ -195,8 +190,8 @@ test "a digit that clashes is written and marked in every cell it clashes with" 
     sudokuClashOf0[0] == 1
     sudokuClashOf0[1] == 1
     sudokuClashes[0] == 2
-    sudokuDigitInkOf0[0] == "#FF7A55"
-    sudokuDigitInkOf0[1] == "#FF7A55"
+    sudokuDigitCodeOf0[0] == 2
+    sudokuDigitCodeOf0[1] == 2
     sudokuStatus[0] == 1
   }
 }
@@ -222,7 +217,7 @@ test "clearing a clashing digit clears its marks" {
     sudokuFilled[0] == 38
     sudokuClashes[0] == 0
     sudokuClashOf0[0] == 0
-    sudokuDigitInkOf0[0] == "#EFE3C8"
+    sudokuDigitCodeOf0[0] == 0
     sudokuGlyphOf0[1] == ""
   }
 }
@@ -295,7 +290,7 @@ test "a written digit clears the cell's pencil marks" {
     sudokuMarksOf0[1] == 0
     sudokuMarkTextOf0[1] == ""
     sudokuGlyphOf0[1] == "7"
-    sudokuDigitInkOf0[1] == "#FFC46A"
+    sudokuDigitCodeOf0[1] == 1
   }
 }
 

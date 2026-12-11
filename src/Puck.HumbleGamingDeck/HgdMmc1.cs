@@ -128,9 +128,19 @@ public sealed class HgdMmc1 : HgdBoard {
         }
     }
     /// <inheritdoc/>
-    public override void ObserveM2(bool high, ulong masterHalfTick) {
-        if (!high && (m_cyclesSinceWrite < 2)) {
-            ++m_cyclesSinceWrite;
+    /// <remarks>On PRG-ROM over 256 KiB or PRG-RAM over 8 KiB the window follows the CHR register PPU A12 selects.</remarks>
+    public override int PpuReadFloor => (FollowsA12 ? 0x6000 : 0x10000);
+    /// <inheritdoc/>
+    /// <remarks>The serial port at $8000 sets the CHR banks and mirroring and counts M2's falls; PRG-RAM follows A12
+    /// where the window does.</remarks>
+    public override int PpuWriteFloor => (FollowsA12 ? 0x6000 : 0x8000);
+
+    private bool FollowsA12 => ((m_prgBanks > 16) || (Memory.PrgRamLength > 8192));
+
+    /// <inheritdoc/>
+    protected override void AdvanceM2(ulong rises, ulong falls, bool fallFirst) {
+        if (m_cyclesSinceWrite < 2) {
+            m_cyclesSinceWrite = ((byte)Math.Min(val1: 2UL, val2: (m_cyclesSinceWrite + falls)));
         }
     }
     /// <inheritdoc/>

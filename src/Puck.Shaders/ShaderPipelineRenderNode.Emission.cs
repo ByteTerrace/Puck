@@ -29,9 +29,9 @@ namespace Puck.Shaders;
 // has an allocator of its own, and a slot's pools are reset only by the slot's next recording, after WaitSlot waited the
 // slot's previous submission.
 public sealed partial class ShaderPipelineRenderNode {
-    // A lane is worth cutting off a run only when it holds at least this much of last frame's emission time: below it, the
-    // fork's hand-off and the extra list cost more than the side-by-side recording saves.
-    private static readonly long MinLaneTicks = (Stopwatch.Frequency / 20_000L);
+    // A lane is worth cutting off a run only when it holds at least a fork's paying share of last frame's emission time:
+    // below it, the fork's hand-off and the extra list cost more than the side-by-side recording saves.
+    private static readonly long MinLaneTicks = PartitionRuns.PayingTicks;
 
     // How many lanes one frame's runs may be cut into: the job pool's threads when a runtime records the node, one
     // otherwise, which emits each emitter's pass in order into the frame's serial list as it is decided.
@@ -39,6 +39,9 @@ public sealed partial class ShaderPipelineRenderNode {
 
     private readonly List<PassEmission> m_emissions = [];
     private readonly List<EmitOp> m_emitOps = [];
+    // Each emission's indirect arguments, by its place in m_emissions: the one reference an emission carries, kept apart
+    // so the emissions and their commands hold no reference and queue as plain bytes.
+    private IGpuBuffer?[] m_emitArguments = [];
     private byte[] m_emitBlocks = [];
     private int m_emitBlockBytes;
     private readonly List<FrameSegment> m_segments = [];
@@ -54,7 +57,8 @@ public sealed partial class ShaderPipelineRenderNode {
     private int m_passesRecordedSerially;
 
     // One emitter pass's decided frame: where its barriers and readback copies lie in m_emitOps, its pass block's copy in
-    // m_emitBlocks, and the values its recording carries.
+    // m_emitBlocks, and the values its recording carries. It and EmitOp hold no reference: a decision queues one of each a
+    // pass and a barrier, and a struct holding a reference is copied into its list through the collector's write barrier.
     private struct PassEmission {
         public int Pass;
         public int PreStart;
@@ -68,17 +72,18 @@ public sealed partial class ShaderPipelineRenderNode {
         // Whether the frame's kernel counters are cleared ahead of this pass, the first the frame records.
         public bool ClearsCounters;
         public bool MayStandIn;
-        public IGpuBuffer? Arguments;
-        public GpuKernelCounterRow? WorkCounters;
     }
-    // One command an emission records apart from its recorder: a planned barrier, or a readback copy and its barrier,
-    // resolved to the native objects at the decision.
+    // One command an emission records apart from its recorder: a planned barrier of Target, or a readback copy from Source
+    // into Target, resolved to the native objects at the decision. The package that asked for a copy holds its
+    // destination until the submission completes, so the handle alone names it.
     private struct EmitOp {
         public ShaderPipelineBarrier Barrier;
         public nint Target;
         public bool Copies;
-        public RenderGraphBufferReadback Readback;
         public nint Source;
+        public ulong SizeBytes;
+        public ulong SourceOffsetBytes;
+        public ulong DestinationOffsetBytes;
     }
     // A stretch of the frame's lists: a serial list (RunCount zero), or a run of emissions whose first lane continues the
     // serial list before it.
@@ -114,7 +119,7 @@ public sealed partial class ShaderPipelineRenderNode {
     private readonly struct CommandSink(ShaderPipelineRenderNode node, nint command, IGpuRecorder recorder) : IRecordSink {
         public void Barrier(ShaderPipelineBarrier barrier, RuntimeResource resource, int instance) =>
             EmitBarrier(barrier: barrier, command: command, recorder: recorder, target: node.BarrierTarget(barrier: barrier, instance: instance, resource: resource));
-        public void Copy(in RenderGraphBufferReadback readback, IGpuBuffer source) => EmitCopy(command: command, readback: in readback, recorder: recorder, source: source.BufferHandle);
+        public void Copy(in RenderGraphBufferReadback readback, IGpuBuffer source) => EmitCopy(command: command, op: CopyOf(readback: in readback, source: source), recorder: recorder);
     }
     private readonly struct CaptureSink(ShaderPipelineRenderNode node) : IRecordSink {
         public void Barrier(ShaderPipelineBarrier barrier, RuntimeResource resource, int instance) {
@@ -123,8 +128,17 @@ public sealed partial class ShaderPipelineRenderNode {
             }
         }
         public void Copy(in RenderGraphBufferReadback readback, IGpuBuffer source) =>
-            node.m_emitOps.Add(item: new EmitOp { Copies = true, Readback = readback, Source = source.BufferHandle });
+            node.m_emitOps.Add(item: CopyOf(readback: in readback, source: source));
     }
+    // A readback's copy as a command: its buffers' handles and its range.
+    private static EmitOp CopyOf(in RenderGraphBufferReadback readback, IGpuBuffer source) => new() {
+        Copies = true,
+        DestinationOffsetBytes = readback.DestinationOffsetBytes,
+        SizeBytes = readback.SizeBytes,
+        Source = source.BufferHandle,
+        SourceOffsetBytes = readback.SourceOffsetBytes,
+        Target = readback.Destination.BufferHandle,
+    };
 
     // The image or buffer a barrier names, resolved now: a history cursor a later pass's decision moves must not move the
     // barrier with it.
@@ -144,16 +158,18 @@ public sealed partial class ShaderPipelineRenderNode {
                 break;
         }
     }
-    private static void EmitCopy(in RenderGraphBufferReadback readback, nint source, nint command, IGpuRecorder recorder) {
-        recorder.CopyBuffer(commandBufferHandle: command, destinationBufferHandle: readback.Destination.BufferHandle,
-            sourceBufferHandle: source, sizeBytes: readback.SizeBytes, sourceOffsetBytes: readback.SourceOffsetBytes,
-            destinationOffsetBytes: readback.DestinationOffsetBytes);
-        GpuReadbackCopy.MakeHostVisible(recorder: recorder, commandBuffer: command, destinationBufferHandle: readback.Destination.BufferHandle);
+    private static void EmitCopy(in EmitOp op, nint command, IGpuRecorder recorder) {
+        recorder.CopyBuffer(commandBufferHandle: command, destinationBufferHandle: op.Target,
+            sourceBufferHandle: op.Source, sizeBytes: op.SizeBytes, sourceOffsetBytes: op.SourceOffsetBytes,
+            destinationOffsetBytes: op.DestinationOffsetBytes);
+        GpuReadbackCopy.MakeHostVisible(recorder: recorder, commandBuffer: command, destinationBufferHandle: op.Target);
     }
 
     // Starts a frame's walk over its passes: the slot's first list is the first serial list, and lanes are cut only when
     // the runtime offers more than one and nothing the walk records must precede every pass (an initialization's clears).
     private void BeginEmissions(nint command) {
+        // The last frame's arguments are let go, so no emission holds a buffer its graph has since retired.
+        Array.Clear(array: m_emitArguments, index: 0, length: Math.Min(val1: m_emissions.Count, val2: m_emitArguments.Length));
         m_emissions.Clear();
         m_emitOps.Clear();
         m_segments.Clear();
@@ -206,13 +222,15 @@ public sealed partial class ShaderPipelineRenderNode {
         return (list, extra);
     }
     // Queues an emitter pass, decided by DecidePackage, into the run the walk is in, opening one after a serial list.
-    private void QueueEmission(in PassEmission emission) {
+    private void QueueEmission(in PassEmission emission, IGpuBuffer? arguments) {
         if (m_serialList != 0) {
             var serial = m_segments[^1];
 
             m_segments[^1] = serial with { RunStart = m_emissions.Count };
             m_serialList = 0;
         }
+        ArrayCapacity.EnsureLength(array: ref m_emitArguments, required: (m_emissions.Count + 1));
+        m_emitArguments[m_emissions.Count] = arguments;
         m_emissions.Add(item: emission);
         m_segments[^1] = m_segments[^1] with { RunCount = (m_segments[^1].RunCount + 1) };
     }
@@ -251,22 +269,22 @@ public sealed partial class ShaderPipelineRenderNode {
             _ = region.Write(bytes: passBlock, offset: 0);
             region.Flush(slot: slot);
             ApplyOutcome(outcome: RenderGraphPackageOutcome.DrewNothing, pass: pass, slot: slot);
-            QueueEmission(emission: emission with { PreCount = (m_emitOps.Count - preStart), PostStart = m_emitOps.Count });
+            QueueEmission(arguments: null, emission: emission with { PreCount = (m_emitOps.Count - preStart), PostStart = m_emitOps.Count });
             return;
         }
         RecordAccessBarriers(pass: pass, readsOnly: false, sink: ref sink, slot: slot);
-        emission.Arguments = PackageArgumentsOf(pass: pass, slot: slot);
-        emission.WorkCounters = WorkCountersOf(pass: pass, slot: slot);
 
+        // Resolved now, as the access's barrier was: a later pass's decision may turn the history the arguments are in.
+        var arguments = PackageArgumentsOf(pass: pass, slot: slot);
         var preEnd = m_emitOps.Count;
-        var outcome = emitter.Decide(recording: RecordingOf(command: 0, emission: in emission, passBlock: passBlock, reads: Reads, slot: slot));
+        var outcome = emitter.Decide(recording: RecordingOf(arguments: arguments, command: 0, emission: in emission, passBlock: passBlock, reads: Reads, slot: slot));
 
         RecordPackageReadback(pass: pass, sink: ref sink, slot: slot);
         _ = region.Write(bytes: passBlock, offset: 0);
         region.Flush(slot: slot);
         ApplyOutcome(outcome: outcome, pass: pass, slot: slot);
         pass.Drew = (outcome == RenderGraphPackageOutcome.Drew);
-        QueueEmission(emission: emission with {
+        QueueEmission(arguments: arguments, emission: emission with {
             Emits = pass.Drew,
             PostCount = (m_emitOps.Count - preEnd),
             PostStart = preEnd,
@@ -274,21 +292,23 @@ public sealed partial class ShaderPipelineRenderNode {
         });
     }
     // The recording a package pass's recorder decides or emits with. An emission's carries the pass block's copy, no
-    // external reads (its decision took what it samples) and the frame's leases only for the decision.
-    private RenderGraphPackageRecording RecordingOf(nint command, in PassEmission emission, Span<byte> passBlock, RenderGraphExternalReads? reads, int slot) {
+    // external reads (its decision took what it samples) and the frame's leases only for the decision. Where the pass's
+    // kernels count is the same for the decision and the emission: a frame fixes it before its first pass
+    // (WorkCountersOf).
+    private RenderGraphPackageRecording RecordingOf(nint command, in PassEmission emission, IGpuBuffer? arguments, Span<byte> passBlock, RenderGraphExternalReads? reads, int slot) {
         var pass = m_passes[emission.Pass];
 
         return new RenderGraphPackageRecording(
-            Arguments: emission.Arguments,
+            Arguments: arguments,
             CommandBuffer: command,
             Context: m_open.Context,
             FrameHeight: m_height,
             FrameWidth: m_width,
             Height: pass.Height,
-            Inputs: pass.PackageInputs!,
+            Inputs: pass.PackageInputs![m_portTurn],
             Leases: m_frameLeases,
             MayStandIn: emission.MayStandIn,
-            Outputs: pass.PackageOutputs!,
+            Outputs: pass.PackageOutputs![m_portTurn],
             PassBlock: passBlock,
             Reads: reads,
             Recorder: m_gpu.Recorder,
@@ -297,7 +317,7 @@ public sealed partial class ShaderPipelineRenderNode {
             Slot: slot,
             UnreadFrames: UnreadFrames,
             Width: pass.Width,
-            WorkCounters: emission.WorkCounters,
+            WorkCounters: WorkCountersOf(pass: pass, slot: slot),
             WorkDetailRow: pass.WorkDetailRow
         );
     }
@@ -500,7 +520,7 @@ public sealed partial class ShaderPipelineRenderNode {
         try {
             foreach (ref readonly var op in ops) {
                 if (op.Copies) {
-                    EmitCopy(command: list, readback: in op.Readback, recorder: recorder, source: op.Source);
+                    EmitCopy(command: list, op: in op, recorder: recorder);
                 } else {
                     EmitBarrier(barrier: op.Barrier, command: list, recorder: recorder, target: op.Target);
                 }
@@ -534,6 +554,7 @@ public sealed partial class ShaderPipelineRenderNode {
             recorder.BeginDebugGroup(commandBufferHandle: list, label: pass.Label);
             if (emission.Emits) {
                 ((IRenderGraphPackageEmitter)pass.Package!).Emit(recording: RecordingOf(
+                    arguments: m_emitArguments[stage],
                     command: list,
                     emission: in emission,
                     passBlock: m_emitBlocks.AsSpan(start: emission.BlockStart, length: emission.BlockLength),

@@ -63,7 +63,7 @@ public sealed class WorldCreationInstancesRateLawTests {
             placements: []
         );
 
-        return (client, pool, new DynamicTransform[pool.DynamicSlotCount]);
+        return (client, pool, new DynamicTransform[pool.Seats.End]);
     }
     private static ShapeDocument Box(int id, string name, Vector3 position) => new(
         Id: id,
@@ -102,7 +102,7 @@ public sealed class WorldCreationInstancesRateLawTests {
         var moved = new SdfMovedTransforms();
 
         moved.Begin(everything: false, tableRows: transforms.Length);
-        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
         Assert.True(condition: pool.TryBodyRig(bodyIndex: 0, state: out var rig));
 
         return rig!.Drivers[0].Phase;
@@ -306,10 +306,11 @@ public sealed class WorldCreationInstancesRateLawTests {
 
         for (var tick = 1UL; (tick <= 5UL); tick++) {
             _ = Walk(client: client, pool: pool, tick: tick, transforms: transforms);
-            codes.Add(item: ((SdfUpdateRateCode)pool.SlotRateCodes.Span[0]));
             // The root and the swinging head each have a slot, and a body's slots share its tier.
-            Assert.Equal(expected: 2, actual: pool.SlotRateCodes.Length);
-            Assert.Equal(expected: pool.SlotRateCodes.Span[0], actual: pool.SlotRateCodes.Span[1]);
+            Assert.True(condition: pool.TryBodyTransformSlot(bodyIndex: 0, slotCount: out var slots, transformSlot: out var root));
+            Assert.Equal(expected: 2, actual: slots);
+            codes.Add(item: ((SdfUpdateRateCode)pool.SlotRateCodes.Span[root]));
+            Assert.Equal(expected: pool.SlotRateCodes.Span[root], actual: pool.SlotRateCodes.Span[(root + 1)]);
         }
 
         // A body poses in full on each of the frames its part speed is unmeasured (the first two), then holds at the tier

@@ -1,0 +1,759 @@
+// Sternhalma (Chinese checkers) on a game station (../../game-station.puck) as a holodeck: the star of 121 holes is drawn
+// on the glass, and while the station shows Sternhalma each side's ten marbles stand in their holes as real bodies,
+// materialized from the station's own game (rules.puck) by the station's holodeck pool (../../holodeck.puck) and released
+// when the station shows another game. The rules pose every marble; nothing is judged from where a body settles. Each of
+// the station's four places plays the point nearest it, in its place's colour: the near place the near point, the left
+// place the point to the near player's left, the far place the far point and the right place the one to the near
+// player's right. A game is two sides (near and far) unless someone sits at the left or right place before its first
+// move, when it is four; the computer plays every side whose chair stands empty. A module library: what the world holds
+// per station (its board's creation and placement and its pool of marbles), what it holds for every station, and the
+// rules, which sweep the stations (`$member` a station's place in the world's list) as the game's own rules sweep their
+// tables, station i playing table i.
+// A room of stations takes it by listing `sternhalmaStationGame` (../../game-station-set.puck).
+//
+// The board is a creation of its own a millimetre over the glass, which the station's board placement wears while it
+// shows Sternhalma; the placement also anchors the station's star (`sternhalmaBoard<i>`) the marbles are posed on, so the
+// board, its holes and its marbles turn with the table. A hole is the rules' own: row r from -8 at the near point's tip,
+// a hole (q, r) standing `sternhalmaStationSpacing` (q + r / 2) toward the near player's left of the middle and
+// `sternhalmaStationRowStep` r away from them. A material draws at most 32 paints, so the board is cut into eleven bands
+// of rows, each drawing its holes: a socket in its point's colour, dimmed, and a ring whose ink is the hole's own (dark at
+// rest, lit for each chair's cursor in its place's colour, the selected marble, every hole it can reach, and the last
+// move's two holes). A score line lies inboard of the near and far players' consoles (gameStationPlaceLine).
+//
+// A pick on one of the chair's own marbles on its turn selects it and lights every hole it can reach, a step or a chain
+// of hops away; a pick on a hole then moves it there, the door judging; a pick on the selected marble again, or on
+// another of its own, changes the selection, and the cancel button lets it go, or passes with nothing selected. A drag
+// from a marble to a hole is the same two picks. The keys step the cursor a hole in the chair's own frame. Once the game
+// is decided a pick starts the next, and NEW GAME starts one at any time.
+import "../../game-station-set"
+import "../../holodeck"
+import "../../kits"
+import "../board-station"
+import "rules"
+
+// The star's spacing: neighbouring holes `sternhalmaStationSpacing` apart, rows `sternhalmaStationRowStep` apart.
+let sternhalmaStationSpacing = 0.1
+let sternhalmaStationRowStep = (sternhalmaStationSpacing * 0.8660254)
+// Each hole's centre in the station's frame, [x, z], worked out once.
+let sternhalmaStationHoleCentres = map(
+  range(0, sternhalmaHoleCount),
+  hole => [
+    (gameStationBoardMid[0] + (sternhalmaStationSpacing * (sternhalmaHoleQ[hole] + (sternhalmaHoleR[hole] / 2))))
+    (gameStationBoardMid[1] + (sternhalmaStationRowStep * sternhalmaHoleR[hole]))
+  ]
+)
+function sternhalmaStationHoleAt(hole) = sternhalmaStationHoleCentres[hole]
+// The board's panels lie `sternhalmaStationLift` over the glass, `sternhalmaStationSkin` thick.
+let sternhalmaStationSkin = 0.0005
+let sternhalmaStationLift = (gameStationSurface + 0.0007)
+let sternhalmaStationTop = (sternhalmaStationLift + sternhalmaStationSkin)
+// A hole's socket and ring, and a marble: a glass sphere sitting in its hole.
+let sternhalmaStationSocket = 0.026
+let sternhalmaStationRing = 0.037
+let sternhalmaStationMarble = 0.032
+// The bands of rows the board is cut into: the near point's four rows, each row of the middle on its own, and the far
+// point's four.
+let sternhalmaStationBands = concat([[-8, -5]], concat(map(range(-4, 5), r => [r, r]), [[5, 8]]))
+// The holes of a band, its rows from band[0] to band[1]: holes are numbered row by row, so a band's are one run.
+function sternhalmaStationBandHoles(band) = range(
+  sternhalmaRowStart[band[0] + 8],
+  sternhalmaRowStart[band[1] + 8] + sternhalmaRowLength[band[1] + 8]
+)
+// A band's rectangle in the station's frame: its rows' half-step either side, out to its widest row's holes and a ring
+// beyond; each band's worked out once.
+function sternhalmaStationBandRectOf(band) = {
+  x0: (minimum(sternhalmaStationBandHoles(band), k => sternhalmaStationHoleAt(k)[0]) - sternhalmaStationRing - 0.004)
+  x1: (maximum(sternhalmaStationBandHoles(band), k => sternhalmaStationHoleAt(k)[0]) + sternhalmaStationRing + 0.004)
+  z0: (gameStationBoardMid[1] + (sternhalmaStationRowStep * (band[0] - 0.5)))
+  z1: (gameStationBoardMid[1] + (sternhalmaStationRowStep * (band[1] + 0.5)))
+}
+let sternhalmaStationBandRects = map(sternhalmaStationBands, band => sternhalmaStationBandRectOf(band))
+// The score lines' strips, between the board and each edge of the board area.
+let sternhalmaStationNearScore = gameStationNearLine
+let sternhalmaStationFarScore = gameStationFarLine
+let sternhalmaStationNearEdge = (gameStationBoardMid[1] - (sternhalmaStationRowStep * 8.5))
+let sternhalmaStationFarEdge = (gameStationBoardMid[1] + (sternhalmaStationRowStep * 8.5))
+
+// The station's places and the point each plays: near the near point (0), left the one to the near player's left (1), far
+// the far point (3), right the one to the near player's right (4). A place's colour is its own (gameStationPlaces), and
+// its name the one the status line reads.
+let sternhalmaStationSeats = [
+  { place: gameStationPlaces[0], side: 0, name: "CYAN" }
+  { place: gameStationPlaces[1], side: 1, name: "AMBER" }
+  { place: gameStationPlaces[2], side: 3, name: "PINK" }
+  { place: gameStationPlaces[3], side: 4, name: "GREEN" }
+]
+// The colour of the side playing from point `point`: its place's, or `otherwise` for the two points no place plays.
+function sternhalmaStationPointInk(point, otherwise) = (point == 0) ? gameStationPlaces[0].ink :
+  ((point == 1) ? gameStationPlaces[1].ink : ((point == 3) ? gameStationPlaces[2].ink :
+    ((point == 4) ? gameStationPlaces[3].ink : otherwise)))
+
+// The board's look, in the station's family (gameStationLook): a socket's ink in the middle and on a point no place
+// plays, and on each played point its place's colour dimmed (`sockets`, by point); a ring's ink at rest; and the inks the
+// rings light: the selected marble, a hole it can reach, and the last move. A chair's cursor is lit in its place's colour.
+let sternhalmaStationLook = {
+  glass: gameStationLook.glass
+  socket: "#071417"
+  sockets ["#123C43", "#46361A", "#071417", "#45293A", "#203F27", "#071417"]
+  rest: "#24474E"
+  picked: gameStationLook.picked
+  reach: "#E8F6F8"
+  last: gameStationLook.last
+}
+// A marble's look, by its point: a glass sphere in its place's colour.
+function sternhalmaStationMarbleLook(side) = {
+  color: sternhalmaStationPointInk(side, sternhalmaStationLook.rest)
+  roughness: 0.08
+  specular: 0.7
+}
+// The ring codes the rules write, which choose a ring's ink: rest, each chair's cursor (in its place's colour), the
+// selected marble, a hole it can reach, and the last move.
+let sternhalmaStationRings = { rest: 0, near: 1, left: 2, far: 3, right: 4, picked: 5, reach: 6, last: 7 }
+// A ring's ink by its code, which the ring's paint takes by the code its hole holds; a point's colour lies in its
+// sockets, painted once.
+function sternhalmaStationRingInks(look) = [
+  look.rest
+  gameStationPlaces[0].ink
+  gameStationPlaces[1].ink
+  gameStationPlaces[2].ink
+  gameStationPlaces[3].ink
+  look.picked
+  look.reach
+  look.last
+]
+// The marks a hole carries, a bit each: each chair's cursor, the selected marble, and the last move's holes.
+let sternhalmaStationMarks = { near: 1, left: 2, far: 4, right: 8, picked: 16, last: 32 }
+let sternhalmaStationLineTexts = concat(
+  map(range(0, 6), side => $"{first(sternhalmaStationSeats, s => (s.side == side), s => s.name, "SIDE")} TO MOVE"),
+  concat(
+    map(
+      range(0, 6),
+      side => $"{first(sternhalmaStationSeats, s => (s.side == side), s => s.name, "SIDE")} WINS  -  PICK FOR A NEW GAME"
+    ),
+    ["A DRAWN GAME  -  PICK FOR A NEW GAME"]
+  )
+)
+
+// A band's paints on station `index`'s board: each hole's socket and its ring.
+function sternhalmaStationBandPaints(index, band, look) = concat(
+  map(
+    sternhalmaStationBandHoles(band),
+    k => displayFill(
+      [sternhalmaStationHoleAt(k)[0], sternhalmaStationTop, sternhalmaStationHoleAt(k)[1]],
+      [sternhalmaStationSocket, sternhalmaStationSocket],
+      (sternhalmaPointOf[k] < 0) ? look.socket : look.sockets[sternhalmaPointOf[k]],
+      (sternhalmaStationSocket * 0.96)
+    )
+  ),
+  map(
+    sternhalmaStationBandHoles(band),
+    k => displayRing(
+      [sternhalmaStationHoleAt(k)[0], (sternhalmaStationTop + 0.0004), sternhalmaStationHoleAt(k)[1]],
+      [sternhalmaStationRing, sternhalmaStationRing],
+      $"state.sternhalmaRingCodeOf{index}.{k}",
+      0.006,
+      0.96
+    ) with { inks: sternhalmaStationRingInks(look) }
+  )
+)
+// Station `index`'s score line: each place's wins.
+function sternhalmaStationScore(index) = $"CYAN  {{state.sternhalmaWins0.{index}}}      AMBER  {{state.sternhalmaWins1.{index}}}      PINK  {{state.sternhalmaWins3.{index}}}      GREEN  {{state.sternhalmaWins4.{index}}}"
+
+// Station `index`'s board, `<id>-sternhalma`, in the station's own frame: a panel a band of rows and one a score strip,
+// all a millimetre over the glass.
+template sternhalmaStationPrototype(station, index, look = sternhalmaStationLook) {
+  prototype "sternhalmaStationBoard" {
+    localMaterials: true
+    document {
+      name: "sternhalmaStationBoard"
+      schema: "puck.creation.v2"
+      palette: concat(
+        map(
+          sternhalmaStationBands,
+          band => (look.glass with { paints: sternhalmaStationBandPaints(index, band, look) })
+        ),
+        [
+          (look.glass with {
+            paints [
+              displayText(
+                [
+                  gameStationMid(sternhalmaStationNearScore)[0]
+                  sternhalmaStationTop
+                  gameStationMid(sternhalmaStationNearScore)[1]
+                ],
+                gameStationHalfOf(sternhalmaStationNearScore),
+                sternhalmaStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[0]),
+                0.024
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+          (look.glass with {
+            paints [
+              displayText(
+                [
+                  gameStationMid(sternhalmaStationFarScore)[0]
+                  sternhalmaStationTop
+                  gameStationMid(sternhalmaStationFarScore)[1]
+                ],
+                gameStationHalfOf(sternhalmaStationFarScore),
+                sternhalmaStationScore(index),
+                gameStationLineInk(index, gameStationPlaces[2]),
+                0.024,
+                "center",
+                displayReadingFar
+              ) with { inks: gameStationLineInks }
+            ]
+          })
+        ]
+      )
+      for (rect, b) in sternhalmaStationBandRects {
+        shape Box $"band-{b}" {
+          material: b
+          position [gameStationMid(rect)[0], sternhalmaStationLift, gameStationMid(rect)[1]]
+          scale [gameStationHalfOf(rect)[0], sternhalmaStationSkin, gameStationHalfOf(rect)[1]]
+        }
+      }
+      for (strip, s) in [
+        gameStationLineSpan(sternhalmaStationNearScore, sternhalmaStationNearEdge)
+        gameStationLineSpan(sternhalmaStationFarScore, sternhalmaStationFarEdge)
+      ] {
+        shape Box $"score-{s}" {
+          material: length(sternhalmaStationBands) + s
+          position [gameStationMid(strip)[0], sternhalmaStationLift, gameStationMid(strip)[1]]
+          scale [gameStationHalfOf(strip)[0], sternhalmaStationSkin, gameStationHalfOf(strip)[1]]
+        }
+      }
+    }
+  }
+}
+
+// A marble of side `side`, `sternhalmaStationMarble<side>`: a glass sphere in its place's colour with a brighter fleck,
+// sitting on the glass.
+template sternhalmaStationMarblePrototype(side) {
+  prototype $"sternhalmaStationMarble{side}" {
+    document {
+      name: $"sternhalmaStationMarble{side}"
+      schema: "puck.creation.v2"
+      palette [
+        sternhalmaStationMarbleLook(side)
+        { color: "#FFFFFF", roughness: 0.05, specular: 0.9, emissive: 120 }
+      ]
+      shape Ellipsoid "marble" {
+        material: 0
+        position [0, sternhalmaStationMarble, 0]
+        scale [sternhalmaStationMarble, sternhalmaStationMarble, sternhalmaStationMarble]
+      }
+      shape Ellipsoid "fleck" {
+        material: 1
+        position [(sternhalmaStationMarble * 0.35), (sternhalmaStationMarble * 1.7), (sternhalmaStationMarble * -0.35)]
+        scale [(sternhalmaStationMarble * 0.16), (sternhalmaStationMarble * 0.1), (sternhalmaStationMarble * 0.16)]
+      }
+    }
+  }
+}
+
+// What every world standing Sternhalma expands once in its prototypes: each side's marble, the blank its board placement
+// wears while it shows nothing, and the emblem the chooser turns.
+template sternhalmaStationPrototypes() {
+  for seat in sternhalmaStationSeats {
+    sternhalmaStationMarblePrototype(side: seat.side)
+  }
+  gameStationTokenBlank(id: "sternhalmaStationBlank")
+  sternhalmaStationEmblem()
+}
+
+// The emblem's small star: a hexagon of nineteen holes with a point of three on each side, [q, r] each.
+let sternhalmaEmblemHoles = filter(
+  flatMap(range(-4, 5), r => map(range(-4, 5), q => [q, r])),
+  c => (((((c[0] >= -2) and (c[0] <= 2)) ? 1 : 0) +
+    (((c[1] >= -2) and (c[1] <= 2)) ? 1 : 0) +
+    ((((0 - c[0]) - c[1]) >= -2 and ((0 - c[0]) - c[1]) <= 2) ? 1 : 0)) >=
+    2) and
+    ((maximum(maximum(c[0], 0 - c[0]), maximum(c[1], 0 - c[1])) <= 4) and
+      ((c[0] + c[1]) >= -4) and
+      ((c[0] + c[1]) <= 4))
+)
+// The hologram the station's chooser turns for Sternhalma (`sternhalmaEmblem`, game-station.puck's): the small star's
+// holes as pips, its near and far points filled with marbles in the accent, lying back as a flat emblem does.
+template sternhalmaStationEmblem() {
+  prototype "sternhalmaEmblem" {
+    document {
+      name: "sternhalmaEmblem"
+      schema: "puck.creation.v2"
+      palette: gameStationHoloPalette
+      for (hole, k) in sternhalmaEmblemHoles {
+        let x = (0.032 * (hole[0] + (hole[1] / 2)))
+        let y = (0.14 + (0.0277 * hole[1]))
+        if (hole[1] <= -3) or (hole[1] >= 3) {
+          shape Ellipsoid $"marble-{k}" {
+            material: gameStationHoloAccent
+            position: gameStationHoloAt([x, y, -0.008], gameStationHoloLie)
+            scale [0.012, 0.012, 0.012]
+          }
+        } else {
+          gameStationHoloPip(name: $"hole-{k}", at: [x, y, 0], size: 0.008)
+        }
+      }
+    }
+  }
+}
+
+// The marbles' looks and kit, once a world at its top level: each side's marble at full size, built and dissolved by
+// the holodeck's transition, and a kit that holds a body exactly where the rules pose it.
+template sternhalmaStationSet() {
+  looks: map(
+    stillLooks(map(sternhalmaStationSeats, seat => $"sternhalmaStationMarble{seat.side}")),
+    look => look with { transition: holodeckTransition }
+  )
+  heldKit(name: "sternhalmaStationPiece")
+}
+
+// The pool's rows, apart from every other game's.
+let sternhalmaHoloRows = {
+  live: "sternhalmaLive"
+  at: "sternhalmaAt"
+  shown: "sternhalmaShown"
+  since: "sternhalmaSince"
+}
+// The rules' marbles a station stands: the ten of each of the four sides a place plays.
+let sternhalmaStationMarbles = flatMap(sternhalmaStationSeats, seat => range(seat.side * 10, (seat.side * 10) + 10))
+// Station `station`'s 40 bodies, `<id>-marble<m>` for the rules' marble m, spawning at the board's middle just under the
+// glass in the board placement's frame.
+function sternhalmaStationBodies(station) = map(
+  sternhalmaStationMarbles,
+  m => {
+    id: $"{station.id}-marble{m}"
+    prototype: $"sternhalmaStationMarble{floor(m / 10)}"
+    look: $"sternhalmaStationMarble{floor(m / 10)}"
+    at [gameStationBoardMid[0], (gameStationSurface - 0.03), gameStationBoardMid[1]]
+  }
+)
+
+// Station `index`'s board placement: blank, wearing its board while the station shows `game` (Sternhalma's place in the
+// station's catalog), anchoring the station's star; and its marbles, a holodeck pool keyed by its place in the list.
+template sternhalmaStationBoard(station, index, game) {
+  placement $"{station.id}-sternhalma" {
+    prototype: "sternhalmaStationBlank"
+    board {
+      occupancy: $"sternhalmaBoard{index}"
+      topology: $"sternhalmaBoard{index}"
+    }
+    if not isAbsent(station.parent) {
+      parent: station.parent
+    }
+    position: station.at
+    yawDegrees: gameStationYaw(station)
+    respond [
+      {
+        when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
+        prototypeId: "sternhalmaStationBoard"
+      }
+    ]
+  }
+  holodeckPool(
+    bodies: sternhalmaStationBodies(station),
+    kit: "sternhalmaStationPiece",
+    pool: $"{index}",
+    parent: $"{station.id}-sternhalma",
+    rows: sternhalmaHoloRows
+  )
+}
+
+// Every station's star, inside the world's `state` block: the rules' graph of holes at the station's spacing, laid round
+// the board area's middle on the glass, which each station's board placement anchors.
+template sternhalmaStationHoles(count) {
+  sternhalmaHoles(
+    count: count,
+    spacing: sternhalmaStationSpacing,
+    origin: [gameStationBoardMid[0], gameStationSurface, gameStationBoardMid[1]]
+  )
+}
+
+// The star as the station plays it (../board-station.puck): each place plays its own point's side, its cursor starting on
+// the hole at the middle of its point's back row; a step lands on the hole nearest a step's length along the chair's own
+// frame, or nowhere off the star, and a press off the star picks nothing.
+function sternhalmaStationStep(m, side, cursor, ahead, right) = let x = (sternhalmaStationX(cursor) +
+  sternhalmaStationSpacing * ((ahead * sternhalmaStationAheadX(side)) + (right * sternhalmaStationRightX(side)))) in
+let z = (sternhalmaStationZ(cursor) +
+  sternhalmaStationSpacing * ((ahead * sternhalmaStationAheadZ(side)) + (right * sternhalmaStationRightZ(side)))) in
+sternhalmaStationNearest(x, z)
+function sternhalmaStationAim(x, z, seat) = sternhalmaStationNearest(
+  x - gameStationBoardMid[0],
+  z - gameStationBoardMid[1]
+)
+let sternhalmaOnStation = {
+  rows: "sternhalma"
+  rules: "sternhalma"
+  chairs: map(
+    sternhalmaStationSeats,
+    seat => { place: seat.place.name, seat: seat.side, cursor: sternhalmaPointHoles[seat.side][9] }
+  )
+  step: sternhalmaStationStep
+  aim: sternhalmaStationAim
+  stops: true
+  strict: true
+}
+
+// What the world holds for the stations' Sternhalma, inside its `state.world` block: the game's tables, one a station,
+// none playing until its station shows the game (rules.puck); each station's chairs, their selections, their cursors'
+// marks and its status line (boardStationState); the holes each station lights for a selected marble's reach (a family
+// member a station, over its star); each hole's marks and ring code, which numbers its ring's ink in
+// `sternhalmaStationRingInks`; each body's marble, keyed by its placement; the pool's rows; and the lookups every
+// station's rules read.
+template sternhalmaStationState(stations) {
+  let count = length(stations)
+
+  sternhalmaState(count: count, pace: 40, playing: 0)
+  boardStationState(
+    board: sternhalmaOnStation,
+    count: count,
+    lines: sternhalmaStationLineTexts,
+    picks: true,
+    marks: true
+  )
+  // The hole the lit reach was read from (-1 for none), and the selection's and the last move's holes as last marked.
+  table sternhalmaHinted capacity(count) = map(range(0, count), s => -1)
+  for kind in ["Picked", "LastFrom", "LastTo"] {
+    table $"sternhalmaMarked{kind}" capacity(count) = map(range(0, count), s => -1)
+  }
+  table sternhalmaMarkOf[count] capacity(121) = map(range(0, sternhalmaHoleCount), k => 0)
+  table sternhalmaRingCodeOf[count] capacity(121) = map(range(0, sternhalmaHoleCount), k => sternhalmaStationRings.rest)
+  table sternhalmaStationBodyOf[count] as s capacity(40) {
+    for m in sternhalmaStationMarbles {
+      $"{stations[s].id}-marble{m}" = m
+    }
+  }
+  holodeckState(
+    bodies: flatMap(stations, station => sternhalmaStationBodies(station)),
+    pools: map(range(0, count), s => $"{s}"),
+    rows: sternhalmaHoloRows
+  )
+
+  // The hole at each pair of axial coordinates, keyed (q + 8) * 17 + r + 8, -1 off the star.
+  table sternhalmaStationHoleAtKey capacity(289) ruleOwned = map(
+    range(0, 289),
+    key => sternhalmaHoleAt(floor(key / 17) - 8, (key % 17) - 8)
+  )
+}
+
+// The whole number nearest `v`, halves rounding up, for any `v` above -100.
+function sternhalmaStationRound(v) = toInt(v + 100.5) - 100
+// The hole nearest a point `x` across and `z` away from the board area's middle in the station's frame, or -1 off the
+// star: the row is read from z, and the hole along the row from x.
+function sternhalmaStationNearest(x, z) = ((sternhalmaStationRound(z / sternhalmaStationRowStep) < -8 or
+  sternhalmaStationRound(z / sternhalmaStationRowStep) > 8 or
+  sternhalmaStationRound((x / sternhalmaStationSpacing) - (sternhalmaStationRound(z / sternhalmaStationRowStep) / 2)) <
+    -8 or
+  sternhalmaStationRound((x / sternhalmaStationSpacing) - (sternhalmaStationRound(z / sternhalmaStationRowStep) / 2)) >
+    8) ? -1 : (sternhalmaStationHoleAtKey[((sternhalmaStationRound(
+  (x / sternhalmaStationSpacing) - (sternhalmaStationRound(z / sternhalmaStationRowStep) / 2)
+) + 8) *
+  17) +
+  sternhalmaStationRound(z / sternhalmaStationRowStep) +
+  8] ??
+  -1))
+// A hole's place across and away from the middle, at run time.
+function sternhalmaStationX(hole) = (sternhalmaStationSpacing * (sternhalmaQ[hole] + (sternhalmaR[hole] / 2)))
+function sternhalmaStationZ(hole) = (sternhalmaStationRowStep * sternhalmaR[hole])
+// A chair's frame on the glass: the way it faces (`ahead`) and its right, a unit step each across and away, for the place
+// on side `side` (0 near, 1 the +X edge, 2 far, 3 the -X edge).
+function sternhalmaStationAheadX(side) = (side == 1) ? -1 : ((side == 3) ? 1 : 0)
+function sternhalmaStationAheadZ(side) = (side == 0) ? 1 : ((side == 2) ? -1 : 0)
+function sternhalmaStationRightX(side) = (side == 0) ? -1 : ((side == 2) ? 1 : 0)
+function sternhalmaStationRightZ(side) = (side == 1) ? -1 : ((side == 3) ? 1 : 0)
+
+// A move through a station's mailbox (rules.puck's door): side `side` at station `m` moves the marble on `from` to `to`
+// (`from` -1 to pass).
+rule template sternhalmaStationAsk(m, side, from, to) {
+  sternhalmaMark[m] = side
+  sternhalmaFrom[m] = from
+  sternhalmaTo[m] = to
+  boardDoorSend(game: sternhalmaNames, t: m)
+}
+// A pick: it moves the cursor to the hole. On the chair's turn it selects one of its own marbles, or moves the selected
+// marble to the hole; once the game is decided it starts the next.
+rule template sternhalmaStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  local held = (sternhalmaBoard[m][cell] ?? 0) - 1
+  local own = held >= 0 and floor(held / 10) == seat
+  local picked = sternhalmaPickedOf[m][chair]
+  local playing = sternhalmaWinner[m] < 0 and sternhalmaTurn[m] == seat
+  sternhalmaCursorOf[m][chair] = cell
+  if sternhalmaWinner[m] >= 0 {
+    sternhalmaAsk[m] += 1
+  }
+  if playing and own {
+    sternhalmaPickedOf[m][chair] = (picked == cell) ? -1 : cell
+  }
+  if playing and not own and picked >= 0 {
+    sternhalmaStationAsk(m: m, side: seat, from: picked, to: cell)
+    sternhalmaPickedOf[m][chair] = -1
+  }
+}
+// The cancel button lets the selection go, or with nothing selected passes on the chair's turn.
+function sternhalmaStationMayCancel(m, chair, seat) = sternhalmaWinner[m] < 0 and sternhalmaTurn[m] == seat
+rule template sternhalmaStationCancelled(m, chair, seat) {
+  if sternhalmaPickedOf[m][chair] >= 0 {
+    sternhalmaPickedOf[m][chair] = -1
+  } else {
+    sternhalmaStationAsk(m: m, side: seat, from: -1, to: -1)
+  }
+}
+// A selection the board no longer holds as the chair's own marble on its turn (the marble moved, or the game was set out
+// again) is let go.
+function sternhalmaStationKept(m, chair, seat, picked) = let held = ((picked >= 0) ? ((sternhalmaBoard[m][picked] ?? 0) -
+    1) :
+  -1) in
+((held >= 0 and floor(held / 10) == seat and sternhalmaTurn[m] == seat and sternhalmaWinner[m] < 0) ? picked : -1)
+function sternhalmaStationGoing(m) = sternhalmaWinner[m] < 0
+// The status line: the side to move, or the game's end.
+function sternhalmaStationCode(m) = (sternhalmaWinner[m] < 0) ? sternhalmaTurn[m] : ((sternhalmaWinner[m] == 6) ? 12 :
+  (6 + sternhalmaWinner[m]))
+
+// The stations' Sternhalma, one set for every station after `gameStationRules`: the station's table follows what it
+// shows, its sides follow who sits down before the first move, and the computer takes the sides whose chairs stand
+// empty; the chairs' steps, picks, cancels and selections; the game's own rules (rules.puck) and the computer's; then
+// the holodeck, which stands each marble in its hole, and the glass.
+template sternhalmaStationRules(game) {
+  let board = sternhalmaOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
+  // Two sides, or four once someone sits at the left or right place: set before the first move of a game, so the game
+  // is dealt again for the sides that will play it.
+  rule "sternhalma-station-sides" {
+    local sides = (
+      (gameStationChairOf[$member].left != 0 or gameStationChairOf[$member].right != 0) ? sternhalmaFourSides :
+      sternhalmaTwoSides
+    )
+    when (gameStationGame[$member] == game and
+      sternhalmaMoves[$member] == 0 and
+      sternhalmaWinner[$member] < 0 and
+      sternhalmaSidesOf[$member] != sides and
+      boardDoorClear(sternhalmaNames, $member))
+    mode: Level
+    forEach: gameStationOf
+    sternhalmaSidesOf[$member] = sides
+    sternhalmaAsk[$member] += 1
+  }
+  rule "sternhalma-station-computers" {
+    local computers = (
+      ((gameStationChairOf[$member].near == 0) ? 1 : 0) +
+      ((gameStationChairOf[$member].left == 0) ? 2 : 0) +
+      ((gameStationChairOf[$member].far == 0) ? 8 : 0) +
+      ((gameStationChairOf[$member].right == 0) ? 16 : 0)
+    )
+    when sternhalmaComputers[$member] != computers
+    mode: Level
+    forEach: gameStationOf
+    sternhalmaComputers[$member] = computers
+  }
+  boardStationNew(board: board)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: sternhalmaStationPicked)
+  boardStationCancel(board: board, cancelled: sternhalmaStationCancelled, may: sternhalmaStationMayCancel)
+  boardStationKeep(board: board, kept: sternhalmaStationKept)
+
+  sternhalmaGame()
+  sternhalmaComputer()
+
+  // The selected marble's reach, read off the board whenever the side to move's chair selects another marble or the
+  // board changes under it: every hole a chain of hops reaches, and the empty holes a step away, which the rings light.
+  rule "sternhalma-station-hint" {
+    local picked = (
+      (sternhalmaTurn[$member] == 0) ? sternhalmaPickedOf[$member].near :
+      (
+        (sternhalmaTurn[$member] == 1) ? sternhalmaPickedOf[$member].left :
+        (
+          (sternhalmaTurn[$member] == 3) ? sternhalmaPickedOf[$member].far :
+          ((sternhalmaTurn[$member] == 4) ? sternhalmaPickedOf[$member].right : -1)
+        )
+      )
+    )
+    when gameStationGame[$member] == game and sternhalmaHinted[$member] != picked
+    mode: Level
+    forEach: gameStationOf
+    sternhalmaHinted[$member] = picked
+    if picked >= 0 {
+      transform boardHops(
+        row: sternhalmaHint[$member],
+        board: sternhalmaBoard[$member],
+        from: sternhalmaHinted[$member]
+      )
+      for direction in sternhalmaDirections {
+        if board(neighbour, sternhalmaBoard[$member], direction.name)[picked] >= 0 and (
+            sternhalmaBoard[$member][board(neighbour, sternhalmaBoard[$member], direction.name)[picked]] ?? 0
+          ) == 0 {
+          sternhalmaHint[$member][board(neighbour, sternhalmaBoard[$member], direction.name)[picked]] = 1
+        }
+      }
+    } else {
+      transform boardCombine(row: sternhalmaHint[$member], operation: Clear)
+    }
+  }
+
+  // The marks each hole carries, moved only between the holes they leave and reach, so the ring rule below wakes for
+  // those holes alone: each seated chair's cursor while the game goes on, the selected marble, and the last move's holes.
+  boardStationCursorMarks(board: board, going: sternhalmaStationGoing)
+  for kind in [
+    { name: "Picked", rule: "picked", from: "sternhalmaHinted", bit: sternhalmaStationMarks.picked }
+    { name: "LastFrom", rule: "LastFrom", from: "sternhalmaLastFrom", bit: sternhalmaStationMarks.last }
+    { name: "LastTo", rule: "LastTo", from: "sternhalmaLastTo", bit: sternhalmaStationMarks.last }
+  ] {
+    rule $"sternhalma-station-mark-{kind.rule}" {
+      local point = $"{kind.from}"[$member]
+      local was = $"sternhalmaMarked{kind.name}"[$member]
+      when gameStationGame[$member] == game and point != was
+      mode: Level
+      forEach: gameStationOf
+      boardStationMove(board: board, bit: kind.bit, was: was, point: point)
+      $"sternhalmaMarked{kind.name}"[$member] = point
+    }
+  }
+
+  // The holodeck: the station's pool stands while it shows Sternhalma, one write; within it each marble stands while
+  // its side plays, posed in its hole whenever that hole is not the one it was last posed in this showing.
+  rule "sternhalma-station-shown" {
+    local shown = gameStationGame[$member] == game
+    when sternhalmaShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown, shownRow: sternhalmaShown, since: sternhalmaSince)
+  }
+  rule "sternhalma-station-holodeck" {
+    local marble = sternhalmaStationBodyOf[$member][$each]
+    local want = (sternhalmaMarbleOf[$member][marble] ?? -1) >= 0
+    when sternhalmaLive[$each] != want
+    mode: Level
+    forEach: sternhalmaStationBodyOf
+    holodeckSet(live: want, liveRow: sternhalmaLive, at: sternhalmaAt)
+  }
+  rule "sternhalma-station-place" {
+    local marble = sternhalmaStationBodyOf[$member][$each]
+    local hole = sternhalmaMarbleOf[$member][marble] ?? -1
+    local posed = holodeckMark($member, hole, sternhalmaSince)
+    when hole >= 0 and sternhalmaAt[$each] != posed and holodeckStands(
+        $member,
+        sternhalmaLive,
+        sternhalmaAt,
+        sternhalmaShown,
+        sternhalmaSince
+      )
+    mode: Level
+    forEach: sternhalmaStationBodyOf
+    poseCell(key: `placement:$each`, topology: sternhalmaBoard[$member], expression: hole, offset: [0, 0.001, 0])
+    sternhalmaAt[$each] = posed
+  }
+
+  // Each hole's ring, written when what it shows changes: the selected marble, then a seated chair's cursor (near, left,
+  // far, right), then a hole the selected marble reaches, then the last move's holes, and otherwise at rest.
+  rule "sternhalma-station-ring" {
+    local marks = sternhalmaMarkOf[$member][$each] ?? 0
+    local reach = (sternhalmaHint[$member][$each] ?? -1) >= 1
+    local code = (
+      ((marks & sternhalmaStationMarks.picked) != 0) ? sternhalmaStationRings.picked :
+      (
+        ((marks & sternhalmaStationMarks.near) != 0) ? sternhalmaStationRings.near :
+        (
+          ((marks & sternhalmaStationMarks.left) != 0) ? sternhalmaStationRings.left :
+          (
+            ((marks & sternhalmaStationMarks.far) != 0) ? sternhalmaStationRings.far :
+            (
+              ((marks & sternhalmaStationMarks.right) != 0) ? sternhalmaStationRings.right :
+              (
+                reach ? sternhalmaStationRings.reach :
+                (
+                  ((marks & sternhalmaStationMarks.last) != 0) ? sternhalmaStationRings.last :
+                  sternhalmaStationRings.rest
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+    when sternhalmaRingCodeOf[$member][$each] != code
+    mode: Level
+    forEach: sternhalmaRingCodeOf
+    sternhalmaRingCodeOf[$member][$each] = code
+  }
+
+  boardStationStatus(board: board, code: sternhalmaStationCode)
+}
+
+// The console's commands over every station: `sternhalma.move` moves a marble for a side, `sternhalma.pass` passes and
+// `sternhalma.new` starts a game.
+function sternhalmaCommands(stations) = [
+  {
+    name: "sternhalma.move"
+    help: "Moves a marble in a game station's Sternhalma on its side's turn: the station's number (0 for the world's first station), the side (0 cyan at the near place, 1 amber at the left, 3 pink at the far, 4 green at the right), and the holes from and to (numbered row by row from the near point's tip)."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["0", "1", "3", "4"] }
+      { name: "from", kind: Integer }
+      { name: "to", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set sternhalmaMark {station} {side}"
+      "world.state.cell.set sternhalmaFrom {station} {from}"
+      "world.state.cell.set sternhalmaTo {station} {to}"
+      "world.state.cell.set sternhalmaRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "sternhalma.pass"
+    help: "Passes for a side on its turn at a game station's Sternhalma, as a side with no move does."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+      { name: "side", kind: Choice, values ["0", "1", "3", "4"] }
+    ]
+    lines [
+      "world.state.cell.set sternhalmaMark {station} {side}"
+      "world.state.cell.set sternhalmaFrom {station} -1"
+      "world.state.cell.set sternhalmaRequest {station} 1 add"
+    ]
+  }
+  {
+    name: "sternhalma.new"
+    help: "Starts a new game of Sternhalma on a game station, for the sides its seated chairs choose."
+    parameters [
+      { name: "station", kind: Choice, values: map(range(0, length(stations)), i => $"{i}") }
+    ]
+    lines [
+      "world.state.cell.set sternhalmaAsk {station} 1 add"
+    ]
+  }
+]
+
+// Sternhalma in a room of stations (../../game-station-set.puck): the marbles' looks and kit, each station's board and
+// its creation, the boards' shared prototypes and holes, each station's game, and the station's rules after the
+// stations'.
+template sternhalmaStationWorld(stations, row, game, options) {
+  sternhalmaStationSet()
+  placements {
+    sternhalmaStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
+  }
+  prototypes {
+    sternhalmaStationPrototype(station: gameStationTemplate, index: gameStationInstance)
+    sternhalmaStationPrototypes()
+  }
+  state {
+    sternhalmaStationHoles(count: length(stations))
+    world {
+      sternhalmaStationState(stations: stations)
+    }
+  }
+}
+template sternhalmaStationGamePlay(stations, row, game, options) {
+  sternhalmaStationRules(game: row)
+}
+let sternhalmaStationGame = gameStationGameOf(
+  {
+    id: "sternhalma"
+    title: "STERNHALMA"
+    description: "Race your marbles across the star, stepping or hopping over any marble.\nThe first to fill the point opposite wins."
+    emblem: "sternhalmaEmblem"
+    bodies: sternhalmaStationBodies
+    world: sternhalmaStationWorld
+    play: sternhalmaStationGamePlay
+    commands: sternhalmaCommands
+  }
+)

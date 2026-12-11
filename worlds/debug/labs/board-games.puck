@@ -5,18 +5,15 @@
 //
 // What it holds, and nothing else:
 //
-//   - one game station (../game-stations.puck over ../../standard/game-station.puck) at the origin, showing chess,
-//     Klondike and FreeCell from its menu. Its board is a holodeck: chess stands its 32 pieces on the glass as rigid
-//     bodies a seated player lifts and sets down (or anyone knocks over), and the settled board is judged; Klondike and
-//     FreeCell stand their 52 cards and deal from the station's own seeded stream once shown. Switching games releases
-//     one game's bodies and stands the other's. ../game-station.md says how to play and drive it;
+//   - one game station (../game-stations.puck over ../../standard/game-station.puck) at the origin, showing every game of
+//     its catalog from its menu: chess, Klondike, FreeCell, Sudoku, Crazy Eights, tic-tac-toe, checkers, Hearts, Go,
+//     Sternhalma, backgammon, Spider, poker, Mancala, Reversi, hidden ranks, dominoes and Snake. Its board is a holodeck:
+//     chess stands its 32 pieces on the glass as rigid bodies a seated
+//     player lifts and sets down (or anyone knocks over), and the settled board is judged; the card games stand their 52
+//     cards and deal from the station's own seeded stream once shown, and the other token games stand their pieces where
+//     their rules pose them. Switching games releases one game's bodies and stands the other's. ../game-station.md says
+//     how to play and drive it;
 //   - a floor, a sun and the Moth to walk it.
-//
-// The Go and Reversi tables are not here. ../go.puck and ../reversi.puck are whole documents of the gallery's board game
-// room, not modules: each imports the gallery's whole shape catalog (../shapes.puck), derives its body slots from
-// the gallery's population and the other tables' counts (`galleryPopulation`, `boardRoomBodies`, `alchemyBodies`),
-// grants the seat Drive over bodies by those absolute indices, and stands at the gallery's level-2 coordinates. Standing
-// either here would stand the gallery beside it until they become stations' games.
 //
 // The portal hook is the id `board-games`. A world that hangs one painting row named `board-games` connects it, with
 // the reference `board-games` (this document) as its destination, and a crossing arrives at the spawn point

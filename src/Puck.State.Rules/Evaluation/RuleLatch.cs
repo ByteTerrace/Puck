@@ -4,6 +4,33 @@ using Puck.Maths;
 
 namespace Puck.State.Rules;
 
+/// <summary>Why a keyed sweep's due list marked it due in full, so its next visit walks every binding
+/// (<see cref="RuleLatch.RuleSpent.LastFull"/>).</summary>
+public enum RuleFullCause : byte {
+    /// <summary>No full visit yet.</summary>
+    None,
+    /// <summary>Every rule was marked (a replaced arena, a forgotten scheduler, the first walk).</summary>
+    All,
+    /// <summary>The rule was marked by name.</summary>
+    Named,
+    /// <summary>A move of a row the rule reads whole (or a member's membership or order), named in
+    /// <see cref="RuleLatch.RuleSpent.LastFullRow"/>.</summary>
+    Row,
+    /// <summary>A move a family sweep could not place, its snapshot of the members' keys no longer standing.</summary>
+    Snapshot,
+    /// <summary>A keyed move a sweep could not place on one binding.</summary>
+    Key,
+    /// <summary>A deadline came due over bindings whose own deadlines no longer stand.</summary>
+    Deadline,
+    /// <summary>A host fact moved for its source as a whole.</summary>
+    Whole,
+    /// <summary>A host fact the rule reads for a literal body, or reads for <c>$each</c> without a key to place it by,
+    /// moved.</summary>
+    Fact,
+    /// <summary>The visit was run in full by its caller.</summary>
+    Forced,
+}
+
 /// <summary>The evaluation binding a latch entry belongs to: an iteration key's interned ordinal or a host-bound
 /// left participant in <see cref="Left"/> with <see cref="Right"/> -1, a host-bound pair in both, and
 /// <see cref="None"/> for a rule evaluated once.</summary>
@@ -69,6 +96,15 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         public long Skips { get; internal set; }
         /// <summary>Gets how many of <see cref="Skips"/> stood for a Level firing proven to change nothing.</summary>
         public long Settled { get; internal set; }
+        /// <summary>Gets how many of <see cref="Evaluations"/> its sweep's guard closed (<c>RuleSweepGuard</c>), read once
+        /// for their member, without running their judged locals or gate.</summary>
+        public long Guarded { get; internal set; }
+        /// <summary>Gets how many visits of a keyed sweep walked every binding rather than the ones a move named.</summary>
+        public long FullVisits { get; internal set; }
+        /// <summary>Gets why the last of <see cref="FullVisits"/> walked every binding.</summary>
+        public RuleFullCause LastFull { get; internal set; }
+        /// <summary>Gets the catalog ordinal of the row whose move sent the last full visit, or -1 when no one row did.</summary>
+        public int LastFullRow { get; internal set; } = -1;
         /// <summary>Gets how many firings ran and committed.</summary>
         public long Firings { get; internal set; }
         /// <summary>Gets how many of <see cref="Firings"/> queued an arm that leaves the arena (a cue, a pose, a

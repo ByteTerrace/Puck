@@ -391,6 +391,39 @@ public sealed class DisclosureImageLawTests(ITestOutputHelper output) {
         }
     }
 
+    // The policy index is walked again only when a policy can have changed: a committed value write to the hand, and a
+    // member joining and leaving the score, whose cells carry no audience, walk nothing. An audience written inside an
+    // open scope is answered inside it (seats 2 and 3, alike until `open` names seat 2 alone), and the rewind takes the
+    // answer back, each with one walk.
+    [Fact]
+    public void ThePolicyIndexIsWalkedOnlyWhenAPolicyCanHaveChangedAndAnswersInsideAScope() {
+        var definition = Table();
+        var arena = Fixtures.Store(definition: definition);
+        var images = new WorldDisclosureImages();
+        var view = View(definition: definition, arena: arena, images: images, seat: 2);
+        var other = View(definition: definition, arena: arena, images: images, seat: 3);
+        var hand = Row(arena: arena, name: "hand");
+        var score = Row(arena: arena, name: "score");
+
+        Assert.True(condition: view.DisclosesAlike(other: other));
+        var walks = Read(images: images, kind: WorldDisclosureImages.IndexWalks);
+
+        Commit(arena: arena, write: () => Assert.True(condition: arena.TryWrite(rowOrdinal: hand, key: Key(arena: arena, name: "open"), value: CellValue.Int(value: 7L), reason: out _)));
+        Commit(arena: arena, write: () => Assert.True(condition: arena.TryInsert(rowOrdinal: score, name: Name(value: "extra"), value: CellValue.Int(value: 3L), position: 0, key: out _, reason: out _)));
+        Commit(arena: arena, write: () => Assert.True(condition: arena.TryRemove(rowOrdinal: score, key: Key(arena: arena, name: "extra"), reason: out _)));
+        Assert.True(condition: view.DisclosesAlike(other: other));
+        Assert.Equal(expected: walks, actual: Read(images: images, kind: WorldDisclosureImages.IndexWalks));
+
+        var mark = arena.BeginScope();
+
+        Assert.True(condition: arena.TryWriteVisibility(rowOrdinal: hand, key: Key(arena: arena, name: "open"), visibility: Readers(2)));
+        Assert.False(condition: view.DisclosesAlike(other: other));
+        Assert.Equal(expected: (walks + 1L), actual: Read(images: images, kind: WorldDisclosureImages.IndexWalks));
+        arena.Rewind(mark: mark);
+        Assert.True(condition: view.DisclosesAlike(other: other));
+        Assert.Equal(expected: (walks + 2L), actual: Read(images: images, kind: WorldDisclosureImages.IndexWalks));
+    }
+
     // Below a replica a row no policy restricts crosses only while the document presents it. Whether it does is read
     // when the row is asked for, so a document that begins to bind the row is imaged with it at once, over the same
     // store and with no write to the row, and one that stops binding it is imaged without.

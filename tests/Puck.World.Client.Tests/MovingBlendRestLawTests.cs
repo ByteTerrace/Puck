@@ -34,13 +34,13 @@ public sealed class MovingBlendRestLawTests {
         pool.Reconcile(WorldPlacementFrameCompilation.Compile(placements: [], worldSeed: 0), [], [creation], [], [new(0, creation, 1f, WorldLook.Implicit)]);
         var builder = new SdfProgramBuilder();
 
-        pool.Emit(builder, WorldBakedColors.Of(definition: definition), slotBase: 0);
+        pool.Emit(builder, WorldBakedColors.Of(definition: definition));
         var program = builder.Build();
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
         var moved = new SdfMovedTransforms();
 
         moved.Begin(everything: true, tableRows: transforms.Length);
-        pool.PackTransforms(transforms, client, moved, 0, new(x: 0f, y: -1000f, z: 0f));
+        pool.PackTransforms(transforms, client, moved, new(x: 0f, y: -1000f, z: 0f));
         Assert.Equal(2, transforms.Length);
         Assert.InRange(Vector3.Distance(value1: transforms[0].Position, value2: transforms[1].Position), 0f, 0.000001f);
         Assert.InRange(MathF.Abs(x: Quaternion.Dot(quaternion1: transforms[0].Orientation, quaternion2: transforms[1].Orientation)), 0.999999f, 1.000001f);

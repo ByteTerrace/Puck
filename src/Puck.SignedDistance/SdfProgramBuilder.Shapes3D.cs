@@ -579,9 +579,9 @@ public sealed partial class SdfProgramBuilder {
     /// <see cref="ScreenSurface"/> refuses it, or <paramref name="material"/> names no material of the palette.</exception>
     public SdfProgramBuilder EmitterFace(Vector3 worldOrigin, Vector3 worldRight, Vector3 worldUp, float halfWidth, float halfHeight, int material) {
         RequireFaceHalves(halfHeight: halfHeight, halfWidth: halfWidth, subject: "An emitter face");
-        if ((material < 0) || (material >= m_materials.Count)) {
+        if ((material < 0) || (material >= MaterialEnd)) {
             throw new ArgumentOutOfRangeException(paramName: nameof(material),
-                message: $"An emitter face's material must name one of the program's {m_materials.Count} materials; got {material}.");
+                message: $"An emitter face's material must name one of the {MaterialEnd} materials registered so far; got {material}.");
         }
         RequireScreenFrame(worldOrigin: worldOrigin, worldRight: worldRight, worldUp: worldUp);
         m_emitterFaces.Add(item: new SdfScreenSurface(
@@ -592,7 +592,7 @@ public sealed partial class SdfProgramBuilder {
             ScreenIndex: m_emitterFaces.Count,
             Up: Vector3.Normalize(value: worldUp),
             EmitterMaterial: material,
-            Instance: m_instances.Count
+            Instance: (m_instanceBase + m_instances.Count)
         ));
 
         return this;

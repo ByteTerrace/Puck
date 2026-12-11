@@ -103,7 +103,7 @@ public sealed class SessionProofLawTests {
         Authority: "authority",
         EngineTick: tick,
         Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-        FieldsFull: true,
+        Fields: new WorldFieldChanges(Catalog: null, Cells: default, Full: true, Runs: default, Values: default),
         Revision: 0,
         StepTicks: 1UL,
         Tick: tick

@@ -13,20 +13,22 @@ namespace Puck.World.Client;
 //   body.rig, the portal straddle, picking) resolves the shared pose, which reads its cells.
 // - Only a guess layer's view answers a lead (WorldRigReads.ForGuess); a pool registration's view answers none and
 //   refuses a guess (WorldRigReads.BindGuess), so the shared pose cannot represent one.
-// - The layer packs into rows past the pool's own (GuessOverlay.OverlaySlot), which no program instruction, draw record or
-//   pool lookup names. Only a view snapshot carrying GuessOverlay reads them (SdfViewSnapshot.PoseOverlay,
+// - The layer packs into a seat of its own (GuessOverlay.OverlaySlot), which no program instruction, draw record or pool
+//   lookup names. Only a view snapshot carrying GuessOverlay reads them (SdfViewSnapshot.PoseOverlay,
 //   sdfViewPoseSlot), and the presenter sets it on the guess's seat's own view alone.
 // Where it stops: the layer's rows are uploaded with the rest of the table, so a kernel that reads a row by an index it
 // did not take through sdfViewPoseSlot reads the shared pose (a light anchored to a part, a mirror's or a portal's own view);
 // a rigid draw's culling box is its shared pose's, so a guessed part that leaves it at the edge of the view can be culled
 // for the frames the guess lasts.
 public sealed partial class WorldCreationInstances {
-    // The layer, the pool registration it poses again, the guess it reads this frame, the rows it reserves past the pool's
-    // own, the presentation clock its leads age on, and whether its rows are new this frame (no motion history yet).
+    // The layer, which holds a seat of its own for as long as it stands (given back as it retires, so a guess coming and
+    // going moves no other owner's rows), the pool registration it poses again, the guess it reads this frame, whether its
+    // last pack wrote its rows (parked again when a pack of a standing layer does not), the presentation clock its leads
+    // age on, and whether its rows are new this frame (no motion history yet).
     private Registration? m_guessLayer;
     private Registration? m_guessOf;
     private IWorldSeatGuess? m_guess;
-    private int m_guessRows;
+    private bool m_guessPacked;
     private float m_guessClock;
     private bool m_guessFresh;
 
@@ -40,9 +42,9 @@ public sealed partial class WorldCreationInstances {
     public int GuessSlot => ((GuessOverlay.SlotCount > 0) ? (m_guess?.Slot ?? -1) : -1);
 
     /// <summary>Takes this frame's guess from the source the pool presents (<see cref="IWorldStampSource.SeatGuess"/>)
-    /// and reserves the guess layer's rows: the guessed body's registration posed again with its leads, when the body
-    /// wears a creation with a led driver. Call once a frame after the pool reconciles and before the frame lays its
-    /// slots out (<see cref="DynamicSlotCount"/>).</summary>
+    /// and seats the guess layer's rows in <see cref="Seats"/>: the guessed body's registration posed again with its
+    /// leads, when the body wears a creation with a led driver. Call once a frame after the pool reconciles and before
+    /// the frame's table is sized and packed.</summary>
     /// <param name="source">The source the pool presents.</param>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
     public void PrepareGuess(IWorldStampSource source) {
@@ -61,25 +63,43 @@ public sealed partial class WorldCreationInstances {
             RetireGuess();
             layer = RegisterBody(guessLayer: true, stamp: new BodyStamp(BodyIndex: guess!.Body, Creation: live.Creation, Look: look, Scale: live.Scale));
             ApplyMotion(dynamics: source.Definition.Dynamics, live: layer, motion: look.Motion);
+            layer.SeatStart = Seats.Take(count: layer.Slots, tag: GuessTag);
+            layer.SeatLength = layer.Slots;
             m_guessLayer = layer;
             m_guessOf = live;
             m_guessFresh = true;
+            m_guessPacked = false;
         }
 
         m_guess = guess;
-        m_guessRows = layer.Slots;
     }
-    // Packs the guess layer into its rows, after the pool and the rigid copies, and publishes the overlay that reads them.
-    private void PackGuess(Span<DynamicTransform> transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, Vector3 parkPosition, float deltaSeconds) {
+    // Packs the guess layer into its seat, after the pool and the rigid copies, and publishes the overlay that reads them.
+    // A standing layer's rows its last pack wrote and this one does not are parked again, so no departed guess lingers in
+    // them; a retired layer's seat parks as every seat given back does.
+    private void PackGuess(Span<DynamicTransform> transforms, IWorldStampSource client, SdfMovedTransforms moved, Vector3 parkPosition, float deltaSeconds) {
         GuessOverlay = default;
-        if ((m_guessLayer is not { } layer) || (m_guessOf is not { } live)) { return; }
 
-        // The registration may have left the pool since PrepareGuess; the body's slot then names another or none.
-        var poolIndex = ((live.BodyIndex is { } body) && TryFindBody(bodyIndex: body, live: out var held, poolIndex: out var slot) && ReferenceEquals(objA: held, objB: live)) ? slot : -1;
-        var overlaySlot = (slotBase + ArticulatedSlotCount + Rigid.SlotCount);
+        if ((m_guessLayer is not { } layer) || (m_guessOf is not { } live)) {
+            return;
+        }
+
+        var packed = m_guessPacked;
 
         m_guessClock += deltaSeconds;
-        if ((poolIndex < 0) || !ReferenceEquals(objA: m_packedRegistrations[poolIndex], objB: live) || ((overlaySlot + layer.Slots) > transforms.Length)) { return; }
+        m_guessPacked = PackGuess(client: client, deltaSeconds: deltaSeconds, layer: layer, live: live, moved: moved, parkPosition: parkPosition, transforms: transforms);
+        if (!moved.Everything && packed && !m_guessPacked) {
+            // A layer that writes the rows again starts their history again.
+            m_guessFresh = true;
+            WorldTransformOwners.Park(count: Math.Min(val1: layer.SeatLength, val2: (transforms.Length - layer.SeatStart)), moved: moved, parkPosition: parkPosition, start: layer.SeatStart, table: transforms);
+        }
+    }
+    // Poses the layer into its seat when its body's registration packed this frame; whether it did.
+    private bool PackGuess(Span<DynamicTransform> transforms, IWorldStampSource client, SdfMovedTransforms moved, Registration layer, Registration live, Vector3 parkPosition, float deltaSeconds) {
+        // The registration may have left the pool since PrepareGuess; the body's slot then names another or none.
+        var poolIndex = ((live.BodyIndex is { } body) && TryFindBody(bodyIndex: body, live: out var held, poolIndex: out var slot) && ReferenceEquals(objA: held, objB: live)) ? slot : -1;
+        var overlaySlot = layer.SeatStart;
+
+        if ((poolIndex < 0) || !ReferenceEquals(objA: m_packedRegistrations[poolIndex], objB: live) || ((overlaySlot + layer.Slots) > transforms.Length)) { return false; }
 
         var (rootPosition, rootRotation, placementScale) = RootPose(client: client, live: layer);
         var shapeCount = (layer.Creation.EngineDocument.Shapes?.Count ?? 0);
@@ -109,7 +129,9 @@ public sealed partial class WorldCreationInstances {
         // New rows have no motion history, so their first frame is a cut the reprojection does not read as motion.
         _ = moved.Commit(count: layer.Slots, moved: slotsMoved, reseat: m_guessFresh, start: overlaySlot);
         m_guessFresh = false;
-        GuessOverlay = new SdfPoseOverlay(FirstSlot: (slotBase + RootSlotOffset(index: poolIndex)), OverlaySlot: overlaySlot, SlotCount: layer.Slots);
+        GuessOverlay = new SdfPoseOverlay(FirstSlot: live.SeatStart, OverlaySlot: overlaySlot, SlotCount: layer.Slots);
+
+        return true;
     }
     /// <summary>Reads the guess layer's last packed rig state for a body, beside <see cref="TryBodyRig"/>'s shared pose:
     /// the drivers as the seat's own view drew them, each led driver naming whether it read the seat's guess.</summary>
@@ -129,11 +151,15 @@ public sealed partial class WorldCreationInstances {
         return true;
     }
     private void RetireGuess() {
+        if (m_guessLayer is { SeatStart: >= 0 } seated) {
+            Seats.Give(start: seated.SeatStart);
+            seated.SeatStart = -1;
+            seated.SeatLength = 0;
+        }
         m_guessLayer?.Reads.Release();
         m_guessLayer = null;
         m_guessOf = null;
         m_guess = null;
-        m_guessRows = 0;
         GuessOverlay = default;
     }
     private static bool Leads(Puck.World.Authoring.CreationRig rig) {

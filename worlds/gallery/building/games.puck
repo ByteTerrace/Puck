@@ -6,8 +6,8 @@
 // this module out. ../game-station.md says how to play and drive them.
 //
 // The stations use gallery-local coordinates. The table, board, pieces and chair bookmarks follow the building’s
-// placement frame. The document that expands the building reserves `gameStationBodies` in its `bodies.capacity` for
-// each station.
+// placement frame. The document that expands the building reserves `gameStationRoomBodies` in its `bodies.capacity` for
+// the stations.
 
 import "layout"
 import "../game-stations"

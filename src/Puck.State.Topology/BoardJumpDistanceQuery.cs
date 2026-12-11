@@ -38,33 +38,58 @@ public sealed class BoardJumpDistanceQuery : BoardQuery {
         if (values[target] != empty) {
             return -1;
         }
-        using var storageLease = scratch.Rent<int>(length: (count * 2));
+        using var distanceLease = scratch.Rent<int>(length: count);
 
-        var distance = storageLease.Span[..count];
-        var queue = storageLease.Span[count..];
+        return Hops(distances: distanceLease.Span[..count], empty: empty, scratch: scratch, source: source, stopAt: target, topology: Topology, values: values);
+    }
+    /// <summary>Fills every cell's fewest hops from a source: 0 at the source, the chain length at each cell a chain of
+    /// hops reaches, and -1 elsewhere. The search the query answers one destination from and the <c>boardHops</c>
+    /// transform writes whole; each cell enters the queue once, O(cells × directions).</summary>
+    /// <param name="topology">The board's direction slots and adjacency.</param>
+    /// <param name="values">One occupancy value per topology cell.</param>
+    /// <param name="empty">The board's unoccupied value.</param>
+    /// <param name="source">The moving token's initial cell, counted as vacated throughout.</param>
+    /// <param name="distances">One entry per topology cell, written whole.</param>
+    /// <param name="scratch">The working storage the search borrows its queue from.</param>
+    /// <param name="stopAt">A cell whose reaching ends the search early, or -1 to search every cell.</param>
+    /// <returns>The hops to <paramref name="stopAt"/>, or -1 when it is not reached or none is named.</returns>
+    /// <exception cref="ArgumentException"><paramref name="distances"/> or <paramref name="values"/> is shorter than the
+    /// topology's cells, or <paramref name="source"/> names none of them.</exception>
+    public static long Hops(CompiledTopology topology, ReadOnlySpan<long> values, long empty, int source, Span<int> distances, ArenaScratch scratch, int stopAt = -1) {
+        ArgumentNullException.ThrowIfNull(argument: topology);
+        ArgumentNullException.ThrowIfNull(argument: scratch);
 
-        distance.Fill(value: -1);
-        distance[source] = 0;
+        var count = topology.CellCount;
+
+        if ((distances.Length < count) || (values.Length < count) || (((uint)source) >= count)) {
+            throw new ArgumentException(message: "the spans must cover every cell and the source must name one.");
+        }
+
+        using var queueLease = scratch.Rent<int>(length: count);
+        var queue = queueLease.Span;
+
+        distances[..count].Fill(value: -1);
+        distances[source] = 0;
         queue[0] = source;
         var tail = 1;
 
         for (var head = 0; (head < tail); head++) {
             var cell = queue[head];
 
-            for (var direction = 0; (direction < Topology.DirectionCount); direction++) {
-                var middle = Topology.Neighbour(cell: cell, direction: direction);
+            for (var direction = 0; (direction < topology.DirectionCount); direction++) {
+                var middle = topology.Neighbour(cell: cell, direction: direction);
 
                 if ((middle < 0) || (middle == source) || (values[middle] == empty)) {
                     continue;
                 }
-                var landing = Topology.Neighbour(cell: middle, direction: direction);
+                var landing = topology.Neighbour(cell: middle, direction: direction);
 
-                if ((landing < 0) || (distance[landing] >= 0) || (values[landing] != empty)) {
+                if ((landing < 0) || (distances[landing] >= 0) || (values[landing] != empty)) {
                     continue;
                 }
-                distance[landing] = (distance[cell] + 1);
-                if (landing == target) {
-                    return distance[landing];
+                distances[landing] = (distances[cell] + 1);
+                if (landing == stopAt) {
+                    return distances[landing];
                 }
                 queue[tail++] = landing;
             }

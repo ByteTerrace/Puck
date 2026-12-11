@@ -148,6 +148,11 @@ public static class WorldWindowFrustumFit {
         // state-only changes, so a frame that asks again with the same catalogs, placements and screen index (every frame,
         // and several times a frame) fits against them without resolving again.
         ResolvedApertures? last = null;
+        // The latest fit and every input it was made from. The fit is a pure function of the viewer's camera, the screen
+        // row, the two documents and the apertures they resolve, so a call that finds the same inputs answers it again: a
+        // nested window's viewer is its parent window's fit, read several times a frame by each window below it, and
+        // without the answer kept every read would fit the whole chain above it again.
+        FittedWindow? fitted = null;
 
         return () => {
             if (
@@ -159,6 +164,11 @@ public static class WorldWindowFrustumFit {
             }
 
             var target = destination();
+
+            if ((Volatile.Read(location: ref fitted) is { } held) && held.Matches(destination: target, local: document, screen: row, viewer: in seen)) {
+                return held.Fit;
+            }
+
             var apertures = Volatile.Read(location: ref last);
 
             if ((apertures is null) || !apertures.Matches(destination: target, local: document, screenIndex: row.Index)) {
@@ -167,15 +177,25 @@ public static class WorldWindowFrustumFit {
             }
 
             var window = WorldPortalVisibility.Window(camera: in seen, glass: row);
+            var fit = (apertures.Reflects
+                ? FitMirror(apertures: apertures, eye: seen.Position, screen: row, window: window)
+                : (TryFitFromApertures(apertures: apertures, camera: out var camera, eye: seen.Position, screen: row, window: window)
+                    ? new WorldWindowFit(Camera: camera, Window: window)
+                    : null));
 
-            if (apertures.Reflects) {
-                return FitMirror(apertures: apertures, eye: seen.Position, screen: row, window: window);
-            }
-
-            return (TryFitFromApertures(apertures: apertures, camera: out var camera, eye: seen.Position, screen: row, window: window)
-                ? new WorldWindowFit(Camera: camera, Window: window)
-                : null);
+            Volatile.Write(location: ref fitted, value: new FittedWindow(Destination: target, Fit: fit, Local: document, Screen: row, Viewer: seen));
+            return fit;
         };
+    }
+    // One fit FitFrom made, with the inputs it was made from: the documents and the row by reference (a revised one is a
+    // new object), the viewer's camera by value.
+    private sealed record FittedWindow(WorldDefinition Local, WorldDefinition Destination, WorldScreen Screen, CameraSnapshot Viewer, WorldWindowFit? Fit) {
+        public bool Matches(WorldDefinition local, WorldDefinition destination, WorldScreen screen, in CameraSnapshot viewer) => (
+            ReferenceEquals(objA: Local, objB: local) &&
+            ReferenceEquals(objA: Destination, objB: destination) &&
+            ReferenceEquals(objA: Screen, objB: screen) &&
+            Viewer.Equals(other: viewer)
+        );
     }
     // A mirror's fit: the reflection of the world through the glass's plane, rendered with a proper camera. Reflecting
     // through the plane is the face's self pair (a half turn about the glass's up, WorldFrameIsometry.MapVector with the
