@@ -48,29 +48,44 @@ public static partial class SdfMeshRegion {
     /// <param name="record">The retained record, updated in place.</param>
     /// <returns>The words assigned and the words that changed.</returns>
     public static SdfMeshDrawPacking WriteRecordPose(in SdfMeshDraw draw, Span<uint> record) {
-        var writer = new DrawRecordWriter(record[..SdfMeshRecord.DrawWords], true);
+        record = record[..SdfMeshRecord.DrawWords];
+        Span<uint> writer = stackalloc uint[SdfMeshRecord.DrawWords];
+        var rides = draw.RidesSlot;
 
-        WritePoseWords(matrix: (draw.RidesSlot ? default : draw.FixedPlacement), record: ref writer, rides: draw.RidesSlot, scale: draw.SlotScale);
-        var flags = record[SdfMeshRecord.SelectionFlagsWord];
+        record.CopyTo(destination: writer);
+        WritePoseWords(matrix: (rides ? default : draw.FixedPlacement), record: writer, rides: rides, scale: draw.SlotScale);
+        writer[SdfMeshRecord.SelectionFlagsWord] = ((writer[SdfMeshRecord.SelectionFlagsWord] & ~SdfMeshRecord.WindingFlag) | (draw.KeepsWinding ? SdfMeshRecord.WindingFlag : 0u));
+        return Commit(next: writer, record: record, retained: true);
+    }
+    // Takes a packed record into the retained one: the words that differ by exact bits, so a signed zero or a NaN
+    // payload change is a change, or every word of a record packed whole.
+    private static SdfMeshDrawPacking Commit(ReadOnlySpan<uint> next, Span<uint> record, bool retained) {
+        var changed = (retained ? BitWords.DifferenceMask(left: next, right: record) : (ulong.MaxValue >> (64 - SdfMeshRecord.DrawWords)));
 
-        writer[SdfMeshRecord.SelectionFlagsWord] = ((flags & ~SdfMeshRecord.WindingFlag) | (draw.KeepsWinding ? SdfMeshRecord.WindingFlag : 0u));
-        return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords);
+        next.CopyTo(destination: record);
+        return new(ChangedWords: changed, PackedWords: System.Numerics.BitOperations.PopCount(value: changed));
     }
 
-    // Full and retained packing share every field writer; a retained record compares each word with the one it holds, by
-    // exact bits, so a signed zero or a NaN payload change is a change.
+    // Full and retained packing share one writer: every word is written into a packed record on the stack, then the words
+    // that differ are taken into the retained one (Commit).
     private static SdfMeshDrawPacking WriteRecordCore(in SdfMeshDraw draw, int entry, SdfMesh? mesh, uint generation, Span<uint> record, bool retained) {
         if (generation == 0) { throw new ArgumentOutOfRangeException(paramName: nameof(generation), message: "A staged record's generation is nonzero."); }
         ArgumentOutOfRangeException.ThrowIfNegative(value: entry);
 
+        record = record[..SdfMeshRecord.DrawWords];
         var carry = draw.CarryRotation;
         var shift = draw.CarryTranslation;
         var clip = draw.ClipPlane;
-        var writer = new DrawRecordWriter(record[..SdfMeshRecord.DrawWords], retained);
+        Span<uint> writer = stackalloc uint[SdfMeshRecord.DrawWords];
         var skinned = ((mesh is not null) && !mesh.Members.IsEmpty);
         var rides = draw.RidesSlot;
+        var held = (retained ? record[SdfMeshRecord.SelectionFlagsWord] : 0u);
+        // A skinned draw keeps the placed bound and its unboxed bit its tables wrote while it stays skinned; any other
+        // holds its deformation's growth, which its look's object box takes before its placement.
+        var keepsBound = (retained && skinned && ((held & SdfMeshRecord.SkinBoundFlag) != 0u));
 
-        WritePoseWords(matrix: (rides ? default : draw.FixedPlacement), record: ref writer, rides: rides, scale: draw.SlotScale);
+        if (keepsBound) { record.Slice(start: SdfMeshRecord.BoundWord, length: SdfMeshRecord.BoundWords).CopyTo(destination: writer[SdfMeshRecord.BoundWord..]); }
+        WritePoseWords(matrix: (rides ? default : draw.FixedPlacement), record: writer, rides: rides, scale: draw.SlotScale);
         writer[SdfMeshRecord.MaterialWord] = unchecked((uint)draw.Material);
         writer[SdfMeshRecord.EntryWord] = checked(((uint)entry) + 1u);
         writer[SdfMeshRecord.FlagsWord] =
@@ -98,21 +113,12 @@ public static partial class SdfMeshRegion {
         writer[SdfMeshRecord.ThinWord] = VectorFunctions.PackUnorm2x16(uv: new Vector2(x: draw.Thin.Rank, y: draw.Thin.Shrink));
         writer[(SdfMeshRecord.ThinWord + 1)] = (BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Near) | ((uint)BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Far) << 16));
         writer[SdfMeshRecord.GenerationWord] = generation;
-
-        // A skinned draw keeps the placed bound and its unboxed bit its tables wrote while it stays skinned; any other
-        // holds its deformation's growth, which its look's object box takes before its placement.
-        var held = record[SdfMeshRecord.SelectionFlagsWord];
-        var keepsBound = (retained && skinned && ((held & SdfMeshRecord.SkinBoundFlag) != 0u));
-
         if (!skinned) {
             var growth = ((draw.Displacement is { } displaced) ? displaced.Source.Growth : SdfDisplacementGrowth.None);
 
             writer[SdfMeshRecord.GrowWord] = BitConverter.SingleToUInt32Bits(value: growth.Grow);
-            WriteVector(writer: ref writer, word: SdfMeshRecord.JoinLowWord, value: growth.JoinLow);
-            WriteVector(writer: ref writer, word: SdfMeshRecord.JoinHighWord, value: growth.JoinHigh);
-            for (var word = (SdfMeshRecord.JoinHighWord + 3); (word < (SdfMeshRecord.BoundWord + SdfMeshRecord.BoundWords)); word++) { writer[word] = 0u; }
-        } else if (!keepsBound) {
-            for (var word = SdfMeshRecord.BoundWord; (word < (SdfMeshRecord.BoundWord + SdfMeshRecord.BoundWords)); word++) { writer[word] = 0u; }
+            WriteVector(writer: writer, word: SdfMeshRecord.JoinLowWord, value: growth.JoinLow);
+            WriteVector(writer: writer, word: SdfMeshRecord.JoinHighWord, value: growth.JoinHigh);
         }
         writer[SdfMeshRecord.SelectionFlagsWord] =
             (skinned ? ((keepsBound ? (held & SdfMeshRecord.UnboxedFlag) : SdfMeshRecord.UnboxedFlag) | SdfMeshRecord.SkinBoundFlag) : 0u) |
@@ -120,10 +126,9 @@ public static partial class SdfMeshRegion {
             (draw.StaticWith(mesh: mesh) ? 0u : SdfMeshRecord.DynamicFlag) | ((rides && !skinned) ? SdfMeshRecord.SlotBoxFlag : 0u) |
             (draw.CastsNoShadow ? SdfMeshRecord.NoShadowFlag : 0u) | (draw.Preview ? SdfMeshRecord.PreviewFlag : 0u) |
             (((uint)draw.Audience) << SdfMeshRecord.AudienceShift);
+        return Commit(next: writer, record: record, retained: retained);
 
-        return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords);
-
-        static void WriteVector(ref DrawRecordWriter writer, int word, Vector3 value) {
+        static void WriteVector(Span<uint> writer, int word, Vector3 value) {
             writer[word] = BitConverter.SingleToUInt32Bits(value: value.X);
             writer[(word + 1)] = BitConverter.SingleToUInt32Bits(value: value.Y);
             writer[(word + 2)] = BitConverter.SingleToUInt32Bits(value: value.Z);
@@ -176,7 +181,9 @@ public static partial class SdfMeshRegion {
             return;
         }
         if (!stands) { return; }
-        if (mesh.Levels.Count >= (1 << (32 - SdfKernelInterfaces.MeshLevelShift))) {
+        var levels = mesh.Levels.Count;
+
+        if (levels >= (1 << (32 - SdfKernelInterfaces.MeshLevelShift))) {
             throw new ArgumentException(message: "The mesh's levels exceed the indirect draw identity's level field.", paramName: nameof(entry));
         }
         words[SdfMeshRecord.EntryIndexWord] = ((uint)placement.IndexWord);
@@ -185,7 +192,7 @@ public static partial class SdfMeshRegion {
         words[SdfMeshRecord.EntryTriangleMaterialWord] = ((uint)placement.MaterialWord);
         words[SdfMeshRecord.EntrySkinWord] = ((uint)placement.SkinWord);
         words[SdfMeshRecord.EntryLevelTableWord] = ((uint)(placement.IndexWord + (3 * mesh.LevelledTriangleCount)));
-        words[(SdfMeshRecord.EntryLevelTableWord + 1)] = ((uint)mesh.Levels.Count);
+        words[(SdfMeshRecord.EntryLevelTableWord + 1)] = ((uint)levels);
         words[SdfMeshRecord.EntryFlagsWord] =
             (mesh.HasNormals ? SdfMeshRecord.NormalsFlag : 0u) | (mesh.HasTriangleMaterials ? SdfMeshRecord.MaterialsFlag : 0u) |
             (mesh.VertexMembers.IsEmpty ? 0u : SdfMeshRecord.SkinFlag) | (mesh.Encloses ? SdfMeshRecord.EntryEnclosesFlag : 0u) | SdfMeshRecord.EntryShowsFlag;

@@ -7,8 +7,9 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// A presentation's mesh region: the one buffer every residency on a device draws its meshes' words from, so a mesh any
-/// number of residencies name is placed, landed and held once. A residency keeps its own draw records (its tables' draw
-/// region) and names the meshes its rows draw (<see cref="Name"/>) and those its bake is about to draw
+/// number of residencies name is placed, landed and held once. A residency keeps its own draw records and look entries
+/// (its tables' draw and entry regions) and names the meshes its entries draw (<see cref="Name"/>), one name an entry,
+/// and those its bake is about to draw
 /// (<see cref="ReplaceAhead"/>); the store places each named mesh in its arena (<see cref="SdfMeshRegionArena"/>), lands
 /// its words through whichever residency's background GPU work takes the job, and answers every residency alike where a
 /// mesh lies and whether its words stand (<see cref="TryPlacement"/>, <see cref="Stands"/>).
@@ -24,9 +25,9 @@ namespace Puck.SdfVm;
 /// region owes, which every upload records before its residency's passes (<see cref="RecordOwed"/>). The owed set's one
 /// door is <c>OwedMeshes</c>.</para>
 /// <para>The words a moved mesh left stay allocated and backed until the move's copy is recorded and a residency has
-/// uploaded twice since (<c>ReleaseMoveSources</c>): a draw record a residency staged before the move reads them until
-/// that residency stages again, and every residency whose rows name a mesh whose address or standing changed is told
-/// to stage those rows again before it next draws (<see cref="SdfWorldTables.NoteStoreChange"/>). The guarantee stops
+/// uploaded twice since (<c>ReleaseMoveSources</c>): a look entry a residency staged before the move reads them until
+/// that residency stages again, and every residency whose entries name a mesh whose address or standing changed is told
+/// to stage those entries again before it next draws (<see cref="SdfWorldTables.NoteStoreChange"/>). The guarantee stops
 /// at a residency that draws a held frame without staging: the tables' two staging doors read the note, and nothing
 /// else draws.</para>
 /// <para>Thread-safe: every member takes the store's gate, which a residency's staging holds across its names and its
@@ -264,7 +265,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (mesh.GeometrySource is { } source) { NameOne(client: client, mesh: source); }
         }
     }
-    // The meshes renumbered from each mesh that a row names (SdfMesh.GeometrySource): what a change to the mesh's place
+    // The meshes renumbered from each mesh that an entry names (SdfMesh.GeometrySource): what a change to the mesh's place
     // or standing reaches beside the mesh itself, since their draws read its words.
     private readonly Dictionary<SdfMesh, List<SdfMesh>> m_variants = new(comparer: ReferenceEqualityComparer.Instance);
 
@@ -470,7 +471,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         return best;
     }
     // The one measure of a named mesh's priority, which both the arena's placing order and the landing order rank by
-    // (SdfMeshPriorityOrder): a residency in its staging (client) measures its own rows naming the mesh, at most once a
+    // (SdfMeshPriorityOrder): a residency in its staging (client) measures its own rows naming an entry of the mesh, at most once a
     // measure epoch, and the mesh takes the highest priority any residency naming it last measured, with the first row at
     // it; zero, a row with no demand point's priority, and no row where none was measured. The rows measured.
     private int MeasureUse(SdfMesh mesh, Use use, SdfWorldTables? client, out float best, out int first) {

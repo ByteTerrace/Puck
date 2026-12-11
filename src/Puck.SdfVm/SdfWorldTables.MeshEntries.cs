@@ -1,5 +1,6 @@
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 
 namespace Puck.SdfVm;
 
@@ -114,7 +115,7 @@ public sealed partial class SdfWorldTables {
             for (var entry = m_stagedEntryCount; (entry < capacity); entry++) { m_stagedEntries[entry] = SdfMeshEntry.Empty; }
         }
         ArrayCapacity.EnsureLength(ref m_entryWords, (Math.Max(val1: count, val2: m_entryCapacity) * SdfMeshRecord.EntryWords));
-        var whole = m_entryCursor.Collect(draws.EntryChanges, draws.EntrySerial, draws.Roster, draws.EntryCount, draws.Revision, m_owedEntries,
+        var whole = m_entryCursor.Collect(draws.EntryChanges, draws.EntrySerial, draws.Roster, draws.EntryCount, draws.EntryRevision, m_owedEntries,
             force: (!m_meshStaged || rosterChanged));
 
         if (whole) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.TablesWhole); }
@@ -162,7 +163,7 @@ public sealed partial class SdfWorldTables {
 
     // Stages the words of the entries a staging owes, after its plan, from the store's placements and standing, and feeds
     // each changed entry's rows what their look feeds besides the GPU (NoteRowLook). Under the store's gate.
-    private void StageChangedEntries(SdfMeshDraws draws, int count, bool rosterChanged) {
+    private void StageChangedEntries(SdfMeshDraws draws, int count) {
         m_entryDifferences.Clear();
         (m_entriesWritten, m_entriesSwitched, m_entryRowsVisited) = (0L, 0L, 0L);
         var before = m_entryWordsBefore.AsSpan();
@@ -178,7 +179,10 @@ public sealed partial class SdfWorldTables {
                 var words = m_entryWords.AsSpan(start: (entry * SdfMeshRecord.EntryWords), length: SdfMeshRecord.EntryWords);
                 var stands = ((look.Mesh is { } mesh) && MeshStands(mesh: mesh));
                 var shows = (known && SdfMeshRegion.Shows(entry: words));
-                var renewed = (!known || rosterChanged || (occupancy != m_stagedEntryOccupancies[entry]));
+                // Another roster renews no entry by itself: an index of the new roster showing the surface the old one's
+                // showed at the same occupancy draws what it drew (an undressed producer hands a new list every revision),
+                // and any other look, occupancy or standing takes a new generation below.
+                var renewed = (!known || (occupancy != m_stagedEntryOccupancies[entry]));
                 // A surface that starts anew takes a generation no surface has held; one that stands as it stood keeps it.
                 var generation = (!stands ? 0u : ((renewed || !shows || !old.SameSurface(other: in look)) ? NextEntryGeneration() : m_entryGenerations[entry]));
                 var placement = default(SdfMeshRegionMesh);
@@ -193,12 +197,11 @@ public sealed partial class SdfWorldTables {
                 } else {
                     _ = m_absentEntries.Remove(item: entry);
                 }
-                var mask = 0UL;
-
-                for (var word = 0; (word < SdfMeshRecord.EntryWords); word++) { if (!known || (words[word] != before[word])) { mask |= (1UL << word); } }
+                var mask = (known ? BitWords.DifferenceMask(left: words, right: before) : (ulong.MaxValue >> (64 - SdfMeshRecord.EntryWords)));
                 var lookChanged = (renewed || (old != look) || (shows != stands) || (generation != m_entryGenerations[entry]));
 
                 if (generation != m_entryGenerations[entry]) { m_entriesSwitched++; }
+                if (known && stands && !shows && (old.Mesh is not null)) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.ReturnedLive); }
                 m_stagedEntries[entry] = look;
                 m_stagedEntryOccupancies[entry] = occupancy;
                 m_entryGenerations[entry] = generation;

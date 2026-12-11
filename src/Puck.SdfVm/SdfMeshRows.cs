@@ -100,9 +100,12 @@ public sealed class SdfMeshRows {
     public int AllocatedCount { get; private set; }
     /// <summary>Gets the live glass row count, maintained by writes.</summary>
     public int GlassCount { get; private set; }
-    /// <summary>Gets the published content revision, which moves with every publication that changed a row or an
-    /// entry.</summary>
+    /// <summary>Gets the published row revision, which moves with every publication that changed a row. A change of an
+    /// entry alone leaves it, and moves <see cref="EntryRevision"/>, so a consumer of the row journal sees no change of
+    /// look as a change of every row.</summary>
     public long Revision { get; private set; }
+    /// <summary>Gets the published entry revision, which moves with every publication that changed an entry.</summary>
+    public long EntryRevision { get; private set; }
     /// <summary>Gets whether allocations still have the canonical rebuild order.</summary>
     public bool Canonical { get; private set; }
     /// <summary>Gets the row journal's read side.</summary>
@@ -125,13 +128,15 @@ public sealed class SdfMeshRows {
     public SdfMeshStagingCause? Cause { get; private set; }
 
     /// <summary>Reads a staged row with its look resolved through its entry (<see cref="SdfMeshDraw.WithLook"/>), or the
-    /// absent draw for a free row.</summary>
+    /// absent draw for a free row. A row owning its entry (<see cref="OwnsEntry"/>) reads as the draw that was set, holding
+    /// its own look and naming no entry, as an undressed list's row does; <see cref="RecordOf"/> names its entry.</summary>
     public SdfMeshDraw this[int row] {
         get {
             if ((((uint)row) >= ((uint)Count)) || !m_cells[row].Live) { return default; }
-            ref readonly var draw = ref m_cells[row].Draw;
+            ref readonly var cell = ref m_cells[row];
+            var resolved = cell.Draw.WithLook(look: in m_entries[cell.Draw.Entry].Look);
 
-            return draw.WithLook(look: in m_entries[draw.Entry].Look);
+            return ((cell.OwnEntry != 0) ? (resolved with { Entry = -1 }) : resolved);
         }
     }
     /// <summary>Reads a staged row without its look: what its record holds, naming its entry; the absent draw for a free
@@ -441,6 +446,15 @@ public sealed class SdfMeshRows {
                 record = draw.WithoutLook;
                 if (cell.OwnEntry != 0) { CloseOwnEntry(cell: ref cell); }
             } else if (draw.Mesh is null) {
+                // A draw with no look draws nothing: the row empties, keeping its occupancy.
+                if (!cell.Live) { return; }
+                if (cell.Draw.Glass) { m_table.GlassCount--; }
+                m_table.LiveCount--;
+                Unlink(row: row);
+                cell.Live = false;
+                cell.Draw = default;
+                m_table.m_ownedChanges.Add(item: row);
+                m_table.m_pending.Add(length: 1, start: row);
                 return;
             } else {
                 if (cell.OwnEntry == 0) {
@@ -511,7 +525,8 @@ public sealed class SdfMeshRows {
             foreach (var row in m_table.m_ownedChanges) { if (row < m_table.Count) { owned++; } }
             SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.RowsOwnedChanged, owned);
             m_table.m_ownedChanges.Clear();
-            if (m_table.m_everything || (m_table.m_pending.Count > 0) || (m_table.m_entryPending.Count > 0)) { m_table.Revision = checked((m_table.Revision + 1)); }
+            if (m_table.m_everything || (m_table.m_pending.Count > 0)) { m_table.Revision = checked((m_table.Revision + 1)); }
+            if (m_table.m_everything || (m_table.m_entryPending.Count > 0)) { m_table.EntryRevision = checked((m_table.EntryRevision + 1)); }
             // A publication that owes nothing and leaves the extent alone is the endpoint already published, so a consumer
             // current through it is still current and a frame that carries it stands.
             if (m_table.m_everything || (m_table.m_pending.Count > 0) || (m_table.m_changes.Serial == 0L) || (m_table.m_changes.RowCount != m_table.Count)) {
@@ -565,7 +580,33 @@ internal readonly struct SdfMeshDraws(SdfFrame frame) {
     public int Count => (frame.MeshRows?.Count ?? frame.MeshDraws.Count);
     public GpuRowChanges? EntryChanges => ((frame.MeshRows is { } rows) ? rows.EntryChanges : frame.MeshDrawChanges);
     public long EntrySerial => ((frame.MeshRows is { } rows) ? rows.EntrySerial : frame.MeshDrawChangesSerial);
+    public long EntryRevision => ((frame.MeshRows is { } rows) ? rows.EntryRevision : frame.MeshDrawsRevision);
     public int EntryCount => (frame.MeshRows?.EntryCount ?? frame.MeshDraws.Count);
+
+    // The rows whose resolved draw may differ since a consumer's two cursors last committed: the rows the row journal
+    // names, then the rows naming each entry the entry journal names, since a change of look journals entries and no row.
+    // The one door a consumer that derives anything from a row's look (its mesh, trace, band) collects its window through;
+    // it commits both cursors once it consumed the runs. Answers whether the window is the whole table.
+    public bool CollectResolved(GpuRowCursor rowCursor, GpuRowCursor entryCursor, GpuUploadRuns rows, GpuUploadRuns entries) {
+        var whole = rowCursor.Collect(Changes, Serial, Roster, Count, Revision, rows);
+
+        if (entryCursor.Collect(EntryChanges, EntrySerial, Roster, EntryCount, EntryRevision, entries)) {
+            rows.Clear();
+            rows.Add(length: Count, start: 0);
+            return true;
+        }
+        if (whole) { return true; }
+        for (var run = 0; (run < entries.Count); run++) {
+            var end = (entries.Start(index: run) + entries.Length(index: run));
+
+            for (var entry = entries.Start(index: run); (entry < end); entry++) {
+                for (var row = FirstRowOf(entry: entry); (row >= 0); row = NextRowOf(row: row)) {
+                    if (row < Count) { rows.Add(length: 1, start: row); }
+                }
+            }
+        }
+        return false;
+    }
 
     // A row with its look resolved.
     public SdfMeshDraw this[int row] => ((frame.MeshRows is { } rows) ? rows[row] : frame.MeshDraws[row]);

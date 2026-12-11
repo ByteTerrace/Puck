@@ -1079,36 +1079,13 @@ public static partial class SdfMeshRegion {
                 words: destination.Slice(length: SdfMeshRecord.EntryWords, start: (draw * SdfMeshRecord.EntryWords)));
         }
     }
-    // Every packed write passes this door: a changed-word mask cannot miss an assigned field.
-    private ref struct DrawRecordWriter {
-        private readonly Span<uint> m_words;
-        private readonly bool m_retained;
-
-        public int PackedWords;
-        public ulong ChangedWords;
-
-        public DrawRecordWriter(Span<uint> words, bool retained) {
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(words.Length, 64);
-            m_words = words;
-            m_retained = retained;
-        }
-
-        public uint this[int index] {
-            set {
-                if (m_retained && (m_words[index] == value)) { return; }
-                m_words[index] = value;
-                ChangedWords |= (1UL << index);
-                PackedWords++;
-            }
-        }
-    }
-
     // The pose words (SdfMeshRecord.PoseWords): a draw riding its slot's scale and zeros, or any other's affine rows (the
     // basis rows, then the translation; the matrix's fourth column is the affine 0, 0, 0, 1 and is not kept).
-    private static void WritePoseWords(in Matrix4x4 matrix, float scale, bool rides, ref DrawRecordWriter record) {
+    private static void WritePoseWords(in Matrix4x4 matrix, float scale, bool rides, Span<uint> record) {
+        record = record[..SdfMeshRecord.PoseWords];
         if (rides) {
+            record.Clear();
             record[SdfMeshRecord.ScaleWord] = BitConverter.SingleToUInt32Bits(value: scale);
-            for (var word = (SdfMeshRecord.ScaleWord + 1); (word < SdfMeshRecord.PoseWords); word++) { record[word] = 0u; }
 
             return;
         }

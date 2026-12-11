@@ -500,7 +500,7 @@ public sealed partial class SdfWorldTables {
             BindMeshStore();
             marks[4] = Stopwatch.GetTimestamp();
             m_owedEntries.Append(source: m_landedEntries);
-            StageChangedEntries(count: entries, draws: draws, rosterChanged: rosterChanged);
+            StageChangedEntries(count: entries, draws: draws);
             var words = (count * SdfMeshRecord.DrawWords);
 
             ArrayCapacity.EnsureLength(ref m_meshDrawWords, words);

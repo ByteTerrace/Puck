@@ -65,7 +65,7 @@ public static class SdfRowChecks {
     /// <summary>Counts meshes a committed exchange reclaimed that a row still drew, absent, at the first staging of rows
     /// published after it.</summary>
     public static WorkKind ExchangeMismatch { get; } = Declare(name: "exchange.mismatched");
-    /// <summary>Counts rows returning live from absence with a new seed.</summary>
+    /// <summary>Counts look entries returning from absence to show their mesh, each with a new generation.</summary>
     public static WorkKind ReturnedLive { get; } = Declare(name: "absent.returned-live");
     /// <summary>Counts memory trims serviced by tables.</summary>
     public static WorkKind Trims { get; } = Declare(name: "trims");

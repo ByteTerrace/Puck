@@ -513,7 +513,10 @@ public sealed class SdfMeshDresser : IDisposable {
         // from empty does.
         var stride = ((!state.HasLook || canonical || (pieces > state.Stride) || ((m_dress - state.FullStrideDress) >= StrideShrinkDresses)) ? pieces : state.Stride);
         var restride = (state.HasLook && (stride != state.Stride));
-        var whole = (!state.HasLook || canonical || restride || (copyless != wasCopyless) || (look.Skinned != state.Look.Skinned));
+        // A canonical dress whose group already lies as a rebuild lays it (one page of exactly its placements' rows, in
+        // the copies' order) changes its look as any dress does: in its entries alone.
+        var canonicalLaid = (canonical && !moved && (state.Pages.Count == 1) && (state.Pages[0].Count == (state.Placed.Count * stride)));
+        var whole = (!state.HasLook || (canonical && !canonicalLaid) || restride || (copyless != wasCopyless) || (look.Skinned != state.Look.Skinned));
         // The placements bound before this dress, whose rows past the new count a change of copies vacates.
         var before = state.Placed.Count;
 
@@ -524,17 +527,20 @@ public sealed class SdfMeshDresser : IDisposable {
         } else if (moved) {
             Reseat(copies: copies, state: state);
         }
-        // The entries: written in place at the stride they hold, laid again at another.
+        var count = state.Placed.Count;
+        // The entries: written in place at the stride they hold, laid again at another; empty while no placement draws
+        // the group, so its look names no mesh in the store that no row draws.
         var heldEntries = state.Entries;
         var entries = ((heldEntries.Count == stride) ? heldEntries : m_writer.AllocateEntries(count: stride));
 
         for (var slot = 0; (slot < stride); slot++) {
-            if (m_writer.SetEntry(look: EntryOf(entries: entries.Start, look: in look, slot: slot), offset: slot, run: entries)) { m_relooked++; }
+            var entry = ((count > 0) ? EntryOf(entries: entries.Start, look: in look, slot: slot) : SdfMeshEntry.Empty);
+
+            if (m_writer.SetEntry(look: in entry, offset: slot, run: entries)) { m_relooked++; }
         }
         state.Entries = entries;
         state.Look = look;
         state.HasLook = true;
-        var count = state.Placed.Count;
 
         if (whole) {
             // Canonical: one page of exactly the placements' rows, rebound in place where the page already is that.
@@ -963,11 +969,13 @@ public sealed class SdfMeshDresser : IDisposable {
                 continue;
             }
             if (state.Stride < look.Pieces) { SdfRowChecks.DressFailure(message: $"group {group.Selector} stride {state.Stride} under its look's {look.Pieces} pieces"); }
+            var drawn = ((copies?.Count ?? 1) > 0);
+
             for (var slot = 0; (slot < state.Entries.Count); slot++) {
                 SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Entries);
                 var held = m_rows.Entry(entry: (state.Entries.Start + slot));
 
-                if (held != EntryOf(entries: state.Entries.Start, look: in look, slot: slot)) {
+                if (held != (drawn ? EntryOf(entries: state.Entries.Start, look: in look, slot: slot) : SdfMeshEntry.Empty)) {
                     SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.EntryMismatch);
                     SdfRowChecks.DressFailure(message: $"group {group.Selector} entry {slot} holds another look");
                 }
@@ -998,7 +1006,7 @@ public sealed class SdfMeshDresser : IDisposable {
         SdfSlotClip.Apply(expected, frame.SlotClips);
         // The rebuilt draws by their mesh's identity and their object key, which two draws staging the same content share
         // (SdfMeshDraw.SameStagedContent compares the mesh by reference); a row naming an empty entry has no mesh and keys
-        // on none. A row owning its entry is compared as its own look, which the rebuild names by no index.
+        // on none. A row owning its entry reads as its own look (the rows' indexer), which the rebuild names by no index.
         var buckets = new Dictionary<(int Mesh, uint ObjectKey), List<int>>();
         var unmatched = 0;
 
@@ -1011,11 +1019,10 @@ public sealed class SdfMeshDresser : IDisposable {
         }
         foreach (var (row, live) in m_rows.Live()) {
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Dress);
-            var draw = (m_rows.OwnsEntry(row: row) ? (live with { Entry = -1 }) : live);
             var found = -1;
 
-            if (buckets.TryGetValue(key: (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: draw.Mesh), draw.ObjectKey), value: out var bucket)) {
-                for (var at = 0; ((found < 0) && (at < bucket.Count)); at++) { if (expected[bucket[at]].SameStagedContent(other: in draw)) { found = at; } }
+            if (buckets.TryGetValue(key: (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: live.Mesh), live.ObjectKey), value: out var bucket)) {
+                for (var at = 0; ((found < 0) && (at < bucket.Count)); at++) { if (expected[bucket[at]].SameStagedContent(other: in live)) { found = at; } }
             }
             if (found < 0) { SdfRowChecks.DressFailure(message: $"unexpected row {row}, owner {m_rows.OwnerOf(row: row)}"); continue; }
             bucket![found] = bucket[^1];
