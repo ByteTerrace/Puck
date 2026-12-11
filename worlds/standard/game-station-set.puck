@@ -37,10 +37,15 @@
 //   gameStationSetOf(stations: stations, games: catalog)
 import "game-station"
 
+// A game's part that adds nothing: its world part, rules or play when it has none.
 template gameStationNothing(stations, row, game, options) {}
+// A kit's part that adds nothing.
 template gameStationNoKit(stations, games) {}
+// A game that stands no bodies at a station.
 function gameStationNoBodies(station) = []
+// A game that paints nothing on the station's board panels.
 function gameStationNoPaints(station, index) = []
+// A game with no console commands of its own.
 function gameStationNoCommands(stations) = []
 
 // The parts a game's record leaves out: none of them adds anything.
@@ -60,7 +65,9 @@ function gameStationGameOf(game) = gameStationGameParts with game
 // The games of `games` whose ids `ids` names, in the list's order; a game's place in the list, its row, is where a
 // world's console and paints find it.
 function gameStationGamesOf(games, ids) = filter(games, game => contains(ids, game.id))
+// The row of the game `id` names in `games`, -1 when the list has none.
 function gameStationGameRow(games, id) = indexOf(games, game => game.id == id)
+// Whether `games` holds the game `id` names.
 function gameStationHas(games, id) = gameStationGameRow(games, id) >= 0
 
 // The kits `games` stand on, each once, in the order the games first list them.
@@ -69,13 +76,14 @@ function gameStationKits(games) = map(
   group => group.items[0]
 )
 
-// The bodies `count` stations of `games` may stand at once: a station's largest game's at every station, and for a game
-// with a limit what its bodies pass that by, at as many stations as it may stand at once (a station shows one game at a
-// time). Every station stands the same games, so one station's count serves.
+// The station a game's bodies are counted at: every station stands the same games, so one station's count serves.
 let gameStationCountedAt = { id: "station", at [0, 0, 0] }
+// The most bodies a station stands for any one of `games` with no limit: a station shows one game at a time.
 function gameStationBaseBodies(games) = maximum(
   concat([0], map(filter(games, game => game.limit == null), game => length(game.bodies(gameStationCountedAt))))
 )
+// The bodies `count` stations of `games` may stand at once: a station's largest game's at every station, and for a game
+// with a limit what its bodies pass that by, at as many stations as it may stand at once.
 function gameStationBodiesOf(count, games) = (count * gameStationBaseBodies(games)) + sum(
   concat(
     [0],
