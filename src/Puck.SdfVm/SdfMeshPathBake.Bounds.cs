@@ -81,7 +81,7 @@ public sealed partial class SdfMeshPathBake {
 
         private static int Blocks(int samples) => ((samples + BoundBlock - 1) / BoundBlock);
 
-        public int Index(int x, int y, int z) => (x + (Count.X * (y + (Count.Y * z))));
+        public int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: Count.X, height: Count.Y);
 
         // A block's low corner along an axis: its multiple of the block edge, the last pulled back to end on the last sample.
         public static int Corner(int block, int size, int samples) => Math.Min(val1: (block * BoundBlock), val2: (samples - size));

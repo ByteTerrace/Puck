@@ -1,4 +1,5 @@
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 
 namespace Puck.SignedDistance.Baking;
 
@@ -120,7 +121,7 @@ public sealed class SdfLatticeBand {
     public static int BlocksAlong(int samples) => ((samples + Mask) >> Shift);
 
     /// <summary>Returns the index of the block at block coordinates (bx, by, bz).</summary>
-    public int Block(int bx, int by, int bz) => (bx + (Blocks.X * (by + (Blocks.Y * bz))));
+    public int Block(int bx, int by, int bz) => BoxCells3.Flatten(x: bx, y: by, z: bz, width: Blocks.X, height: Blocks.Y);
     /// <summary>Returns the index of the block holding the sample, or the cell, at (x, y, z).</summary>
     public int BlockOf(int x, int y, int z) => Block(bx: (x >> Shift), by: (y >> Shift), bz: (z >> Shift));
     /// <summary>Returns the place of sample or cell (x, y, z) within its block, x fastest.</summary>
