@@ -640,7 +640,8 @@ drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
   physical hardware.
 - **Xbox reaches the Share button and Elite paddles through neither XInput nor
   the inbox GameInput v0 runtime**; they need the GameInput redistributable,
-  which the engine does not ship. Impulse-trigger rumble needs a GameInput
+  which the launcher is to install on Windows ([the ruling](../decisions/input-channels.md#the-gameinput-redistributable-ships)),
+  and which a source build or an unlaunched copy does not have. Impulse-trigger rumble needs a GameInput
   runtime that `GameInputCreate` accepts; without the GameInput service it fails
   with `0xD0000034` (logged as `[gameinput]`), and rumble falls back to the two
   XInput body motors. A headset is read from XInput's voice-device capability

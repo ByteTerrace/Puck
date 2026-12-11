@@ -17,7 +17,7 @@ Before tuning smaller costs, collect on the RTX 4070:
 3. **S1 standing reading.** Read `world.rates` `burst` and `host.frames` standing at `debug.go desktop` and `debug.go overlook` to confirm no tick-meets-burst iteration exceeds 16.7 ms.
 4. **C0.6–C0.8 bounded waits.**
    - **C0.6:** Route fence, device, present (`ISwapChainPacing.TryWaitForFrame`, `BeginFrame`, Vulkan present wait) and `DeviceLossRecovery` waits through the door; add native wait entry points (`WaitForSingleObject`, `vkWaitForFences`, `vkWaitForPresentKHR`, `vkQueueWaitIdle`, `vkDeviceWaitIdle`, `vkWaitSemaphores`) to `WAIT001`; fold `GpuFenceBlocking` into door accounting; implement three teardown outcomes (drained, device proven lost, unretired closure kept until process exit); calibrate wait budget and stall deadlines.
-   - **C0.7:** Route `WorldServer.AttachSink` / `LoopbackTransport` primer attach through `WorldServer.ExecuteAuthorityOperation` and audit callback lock order.
+   - **C0.7:** Audit the attach callbacks' lock order, now that `WorldServer.AttachSink` (and `LoopbackTransport`'s attach through it) runs inside `WorldServer.ExecuteAuthorityOperation`.
    - **C0.8:** Classify live requests (`QueuedWorkerLifecycle.EnqueueAndWait`, `WasmModuleLoader.Load`, `BackgroundBuild`, `FrameCaptureRequest`), startup rendezvous, probe/compile/storage callers; enable `WAIT001` on all cleared projects.
    - *Check:* armed `gpu.faults` device loss recovers across iterations with console responsive; minimized/occluded window keeps control gap within wait budget + pacer period; teardown past deadline prints no device-after-dispose errors.
 5. **J1 pool and channels.** Write a short concurrency design for cross-family review first, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project. Extend `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) with strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (~2 ms), run-after dependency edges, pump-owned pollable fork operations, hysteresis background cap while the frame thread works, per-owner bounded `System.Threading.Channels` completion channels, and clean shutdown settlement. Migrate `SdfMeshPathBake` (deleting its dedicated pool and fixing its GPU readback slot handoffs first), `SdfMeshIrradiance`, `SdfKernelTreeLoad`, `SdfCompositionFrameSource`, `BackgroundBuild`, `GpuImageLeases`, `WorldFramePresenter`, `WorldServer.Reflow`, `ShaderCompiler` (deleting `ShaderCompileTurns`), `NavigationRuntime`, and runtime `Parallel.For` sites. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
@@ -213,6 +213,126 @@ need, and none of the consumers above has one. `Puck.Maths.BitSpan` and
 `BitWords`' whole-word `And`, `Or`, `AndNot` and `Xor` give a borrowed
 `ulong` span set semantics without a hash set.
 
+## Defects beside the build
+
+The garbage cuts and the replay burst's tick budget run beside the steps as
+ordinary work.
+
+- [medium] On Vulkan under lockstep the control gap's tail during a lighting
+  convergence is simulation and produce work, where D3D12 reads `simulate` at
+  zero (`FixedStepPump.TryStep`, `FixedStepPump.Hold`; inferred from code).
+  Name the work with `host.frames` on the tick lane and a `dotnet-trace` of a
+  stepping iteration.
+- [medium] Rated items' phases are not balanced (`PresentationPhases`): a long
+  frame can land two items half a period apart on one frame, and nothing
+  weighs a view's cost against a screen's. A phase on the shared presentation
+  clock restores the spread but changes what `PresentationRate.Holds`
+  promises: decide that first. Placement by cost belongs in J1's frame plan.
+- [high] Concurrency is hand-rolled across the engine (`lock`, `Task.Run`,
+  `new Thread`, `ThreadPool`, `Parallel.For`), densest in the bake and
+  irradiance code; C0 and J1 move it. Beside them: make thread ownership of
+  the state arena, the frame thread and each GPU queue a checked type, prefer
+  publish-once hand-off to shared state under locks, and research a schedule
+  explorer (Microsoft Coyote) beside the `--workers` harness. A background
+  `Parallel.For` waits on pool helpers not yet started, so
+  `SdfMeshIrradiance.Placement` and `BatchTraced` move to `PoolFork` once its
+  helper count carries their degree.
+- [medium · unconfirmed] A tick-cadence screen source asked for at the tick's
+  own rate has a new image only on a step's frame, so it would upload beside
+  every tick (`RenderGraphScheduler`'s `SourceDue`). Read it with the
+  scheduler's phase law at 30 Hz, then decide whether it uploads on the frame
+  after the step.
+- [low] `WorldViewPaneMappingLawTests.APortalFaceNoConsumerSeesSchedulesNothingUnlessItsWorldArrives`
+  fails its arriving case: a session whose world's meshes still arrive behind
+  the camera is not scheduled. Owner: rendering.
+- [medium] A synchronous door whose caller's deadline passes with the tick
+  still open leaves it pending (`WaitDeadline.Synchronous`): freeze the row or
+  abandon the tick, designed with C0's incomplete-tick rules, auditing the
+  pump's caller-supplied deadlines. `WorldTestBatch.CompleteLeg` replays a
+  whole leg as one pump operation and holds a frame for it.
+- [high] Managed allocation churn: gen-1 collections dominate the slow frames
+  (gen-1 pauses of 20 ms and more), and zero steady gen0 is not reached.
+  Attribute allocation by thread (`dotnet-trace --profile gc-verbose` on a
+  windowed World in motion, beside `host.frames`' `frameThreadAllocatedBytes`)
+  and cut it at its sources, in measured order:
+  - steady frame: a probe cache replacement of another size still allocates
+    native arrays (`SdfMeshIrradiance.ProbeCache`);
+    `CacheRetention.EnforceSetsCore` enumerates the store on every write;
+    smaller, `BindingBarSeatComposer.PlacedSlots` and
+    `WorldMachineHost.State`'s strings;
+  - cold bake: stage outputs not backed by native `Products`
+    (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`,
+    `SdfDualContouring.ExtractRefined`), `Merge`'s bookkeeping, and stage
+    tables still leased via `RentedScope.Rent`. Read the `done` line's
+    `allocated:` on the next cold bake;
+  - young collections: fewer young objects referenced from old containers
+    (`StateCell`, `WorldStateRow`, `UpsertStateRow`, the state journal).
+
+  Continue with owned storage through `IAllocator` and `MimallocAllocator`.
+- [low] Open from the allocation cuts: `SdfCompositionFrameSource` keeps the
+  last emission's objects alive into gen2; `WorldRigidAssets` matches a
+  template only on total material count, so one avatar joining invalidates
+  every template, and its `TemplateScratch` is a second cache beside
+  `WorldPlacementStamper`'s; `WorldSeatBindings` checks overlay gates in three
+  places with two change detectors for one fact; `WorldSessionSceneEmitter`
+  and `WorldAdjacencySceneEmitter` still allocate avatar material arrays.
+- [high] Kit bodies' advance stays serial and is most of a creature crowd's
+  tick, so the per-partition kit transaction, not the rigid step (T2), carries
+  the parallel tick's main gain. A kit advance is one arena transaction on
+  the one journal (`BeginKitStep`; foreign effects and selector commits in
+  `WorldInputRuntime.Effects.cs`). A State and Server design with its own
+  cross-family review, after T1 to T3 measure what stays serial. A town's
+  inhabitants are kit bodies.
+- [high] Rule admission is priced in time (`WorldRuleTimePricing`) from each
+  device's figures in `worlds/standard/quality.puck`; the Steam Deck borrows
+  the 2060's until measured (`puck bench rules --device steamdeck`). Left
+  unpriced: the rule part's fixed per-tick host work
+  (`WorldRuleHost.EvaluateWorldRules`); host effects that charge a door
+  without counting it (`WorldIdentityFactEffect`,
+  `WorldPlacementEffectCost.DocumentCost`); the host unit
+  (`WorldRuleSpent.HostUnits`, priced at the check figure until
+  `RuleCalibrationBench` gains a host leg); and the search lane
+  (`SearchCapacity.MaxWorkUnitsPerStep`).
+- [medium] Rule programs evaluate as closure trees (`ProgramClosures`). Left:
+  common-subexpression elimination of pure reads within a rule (needs a
+  structural operand identity); one version snapshot per sweep
+  (`RuleEvaluator.VersionsMatch`); order-free folds (`all`, `any`, `count`)
+  in vector lanes; binding-invariant gates decided once per sweep. A tree
+  deeper than `ProgramClosures.MaxDepth` answers `Domain`; lower it without
+  recursion if an author ever needs one.
+- [medium] Snapshot emission's entity rows are a small share of its cost:
+  profile the serial tail and `DeliverSnapshot` before T3 or R1 assumes
+  otherwise.
+- [medium] A held body's motion no pack has posed yet is outside its bound,
+  and a held body shows its held pose for the one frame the rate views lag a
+  camera cut (`PresentationRate.Holds`, `MotionReach`).
+- A remote `WorldSessionMirror`'s per-property pose reads
+  (`WorldSessionSceneEmitter`) can compose a frame from two ticks: use the
+  coherent copy (`WorldSessionMirror.CaptureBodyImage`). Owner: federation.
+- [medium] Publication readers retry in a loop where one atomic step would do
+  (`LatestSlotPublication.TryAcquireLatest`, `SingleSlotPublication`,
+  `SdfMeshIrradianceScene.Acquire`): move the rings' acquire onto
+  `PublishBuffer<T>`'s index mechanism, keeping slot counts and GPU lifetime
+  checks. Needs a camera or probe-kernel run.
+
+## Memory ownership
+
+The plan designs memory ownership with scheduling; the account is described
+in the [dotnet-performance reference](../../.claude/skills/dotnet-performance/SKILL.md).
+Next: [the CPU frame](open-items.md#the-cpu-frame)'s item 3 and the owned
+storage in [streaming and memory](streaming-and-memory.md#defects-beside-the-build),
+then the bake stages whose arrays no owner claims.
+
+- [medium] Managed working memory per admitted bake group is not all in its
+  peak, so the account cannot pace the collections it causes: the planar
+  merge's, collapse's and chunks' per-place tables are charged but managed,
+  and stage outputs are arrays no owner claims.
+- The job system's image check is a tolerant still comparison: build a verb,
+  or a capture option, comparing two stills against a noise floor measured
+  from repeat captures and reporting the regions beyond it, reusing the
+  tick-exact motion comparison's tolerance
+  ([procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)).
+
 ## Open questions
 
 1. Whether rigid contact generation (`WorldBody.ProbeRigidSurface`) can partition ahead of `FixedRigidWorld` given shared attached collider state (T2).
@@ -222,4 +342,4 @@ need, and none of the consumers above has one. `Puck.Maths.BitSpan` and
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#engine-job-system)
+[Plans](README.md) · [The CPU frame](open-items.md#the-cpu-frame)

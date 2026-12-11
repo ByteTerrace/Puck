@@ -366,7 +366,7 @@ Three losses are deliberately not cuts, and each has one reason.
 
 The first two rules treat a hidden cell and a removed cell alike on purpose. In
 a part that can withhold, the recipient must not be able to tell the two apart
-([the disclosure guarantee](../disclosure.md#what-is-guaranteed-and-to-whom)),
+([the disclosure guarantee](../../decisions/state-and-language.md#what-is-guaranteed-and-to-whom)),
 so both cut. Under the body rule neither cuts. No rule lets a cut happen in one
 case and not the other.
 

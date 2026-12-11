@@ -992,7 +992,7 @@ own whose shapes read those cells, as `motion-state-blend` reads
 creation through one more response entry, and the console's screen gains a
 layout of regions for the operations. Nothing about the station or its list
 changes.
-The in-world editing packet ([open items](../../docs/plans/open-items.md#in-world-editing))
+[The editor plan](../../docs/plans/editor.md#editing-on-an-in-world-screen)
 holds this as open work.
 
 ## The modules

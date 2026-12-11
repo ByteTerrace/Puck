@@ -92,7 +92,7 @@ whose opening a state binding closes.
 ## One selector, passive by default, explicit by choice
 
 The selector supplies residency policy to the
-[engine job system](../plans/open-items.md#engine-job-system), which owns
+[engine job system](../plans/engine-job-system.md), which owns
 scheduling and physical byte accounting. Rings, areas, and portals contribute
 demand and priority rather than creating executors.
 
@@ -252,6 +252,53 @@ demand and priority rather than creating executors.
   `MemoryAccount.SetAuthoringOnPlayBar`) authoring reserves within play's
   room as play does, and a charge past it marks pressure and is still
   granted.
+- **The pool's budget starts from what the machine has free.** The carving
+  reads the OS's admissible memory (free physical memory, no more than what is
+  left of the commit limit), so the memory the process cannot refuse (a
+  driver's mapped shader cache, mapped files, images, code, the runtime's and
+  collector's heaps, the allocator's slack, and files on a memory-backed file
+  system such as Linux's tmpfs) is already out of it by construction; the
+  account credits back only its own owners' bytes. The process's own garbage
+  is given back first (`MemoryAccount.ReclaimForAuthoring`: the native
+  allocator's freed pages every carving, a managed collection when enough was
+  allocated since the last), since a carving that counted it as used would
+  keep the bake small for its whole run. `HostMemory.WalkProcess` names those
+  bytes in `host.memory`; it explains the budget and does not compute it. The
+  carving prints one `[memory.pool]` line, and Linux's memory pressure signal
+  is not read, since nothing waits on it.
+- **The shares follow the work.** The carving's even split across the size
+  classes (`MemoryAccount.SlotBytesOf`) is only the starting shape: a job whose
+  class has no free slot splits the smallest larger free slot into four of each
+  class below it, or merges free slots of smaller classes whose bytes make one
+  of its class (`MemoryAccount.TakeClassLocked`). The sizes divide each other,
+  so a split or a merge moves free bytes between classes and never adds any,
+  and no class starves while the pool's free bytes would hold its job. A slot
+  is a reservation, not a region: allocation still goes through the process's
+  allocator, which gives each worker its own heap.
+- **Every admission reads one answer.** The CLI's start admission and a
+  process's own pool leave the machine the same margin
+  (`MemoryAccount.AuthoringMarginOf`, an eighth of installed memory, at least
+  the headroom, which `HostLoadThresholds`' pressure floor reads). `HostProbe`
+  reads what each start and hold holds by `HostMemory.HeldBytes`, the figure
+  the account samples. A hold teaches `HostStartTracker` its peak as a start
+  does (`WorldAdmission.HoldHeavy`'s hold calls `HostStartTracker.Finish`), and
+  an offline bake's profile keeps its document (`HostStartProfile.Class`), so a
+  whole-world run and a selection of prototypes learn separate windows.
+- **What the account names is checked against what the allocators hold.**
+  At the samples that read the allocator's committed peak and the private
+  resident peak, the account keeps who held what (`MemoryPeakSplit`, printed
+  as `private-resident-peak-split` and `allocator-peak-split`): authoring's
+  owners and their unallocated slot bytes, play's owners, the host-placed
+  device blocks, the bytes no owner names, and the allocator's and collector's
+  commit. A bake worker returns its thread's freed pages as each stage ends
+  (`MemoryAccount.ReturnThreadMemory`), not only when it goes idle, which a
+  saturated pool never does.
+- **Memory decides when a bake job runs, never what it computes.** With less
+  memory than the scene wants, the bake runs fewer jobs at once, down to the
+  progress slot's one finishing job, never different jobs: no tier is stepped
+  down for memory, because a tier chosen by memory would make a mesh's bytes
+  depend on the machine and on admission order. A mesh's bytes depend only on
+  its group's plan, lattice and samples, none of which reads the pool.
 - **The bar is read against what it bounds.** The host bar holds what play
   holds and play's part of the private bytes beyond it
   (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a
@@ -283,6 +330,175 @@ demand and priority rather than creating executors.
   within their support regions stay resident though offscreen, and the
   full-detail floor reaches at least as far as any interaction, since picking
   reads the GPU.
+
+## One account counts physical bytes, by pool
+
+"One byte authority" means one account (`MemoryAccount`) whose owners charge a
+pool of physical memory. Separate budgets per holder would need a new share
+for every holder and count unified memory twice; a device budget authority
+beside the account would make two authorities that promise the same bytes on
+unified memory.
+
+- **Three words are kept apart.** A *pool* is one physical memory
+  (`PhysicalMemory`): host and device on a discrete card, host alone on unified
+  memory (`GpuMemoryProfile.UnifiedMemory`). A *segment* is what an API budgets,
+  a DXGI segment group or a Vulkan heap; every segment lies in one pool, and
+  several may lie in the same one (RADV on an APU reports two heaps that split
+  one memory). A *role* (`GpuMemoryRole`) is what the caller asked for: it
+  attributes and does not place.
+- **An allocation is charged once,** to the pool of the segment it was placed
+  in, and admitted only when that pool's spend limit and that segment's own
+  limit both hold. The segment is a second condition on the same charge, never
+  a second charge. The pool follows placement (the memory type's heap on
+  Vulkan, the heap's segment group on Direct3D 12), and the ledger keeps role
+  and placement both, so an allocation whose role and placement disagree is
+  counted rather than debited to the wrong memory. The managed heap and native
+  allocations always charge host memory.
+- **The limits come from the APIs' readings.** Direct3D 12 reads each segment
+  group's budget, usage, room for reservation and current reservation
+  (`DirectXVideoMemory`); on a unified adapter only the local group is read.
+  Vulkan reads each heap through `VK_EXT_memory_budget`, never summing heaps,
+  and without it the heap sizes stand in and the reading says it is an
+  estimate (`GpuMemoryReading.Estimated`). A segment's spend limit is its
+  budget less the larger of a tenth of it and the account's headroom, the
+  headroom taking at most a quarter of the budget so a small segment (a
+  host-visible aperture) keeps room (`MemoryAccount.SpendLimitOf`). A device
+  pool's limit is what its segments hold plus the roomiest segment's room
+  (`MemoryAccount.LimitOf`), so a small segment's room is never promised to
+  storage only the main segment places. On unified memory the one pool takes
+  the host's limit and a device allocation obeys its segment's limit as well.
+- **A reading refreshes on a signal or at a low rate, never inside an
+  admission** (`GpuMemoryReadingRefresh`): when the API signals a change
+  (Direct3D 12's budget-change event) or the device changes, and otherwise at
+  most once a second, since usage moves with every allocation and no API
+  signals it. A reading's serial moves only when a budget, the segments or the
+  estimate change, because what derives from it (the spend limits) derives
+  from budgets. No thread polls.
+- **The OS reservation is a hint.** The bytes the process cannot run without
+  are passed to `SetVideoMemoryReservation`, clamped to what the reading says
+  may be reserved (`DirectXVideoMemory.Reserve`). The OS weighs it; the
+  account never counts on it. On Linux no memory manager absorbs an
+  overcommit, so the limit is a hard ceiling there and reserving before
+  allocating is mandatory.
+- **A device byte is admitted before it is allocated.** The caller reserves its
+  peak (a growth reserves the old and the new buffer together); the backend
+  asks the admission door for a grant against that owner
+  (`GpuDeviceMemoryWork.TryAdmit`, the only maker of a `GpuMemoryGrant`); the
+  native allocation runs, and if the device refuses, the grant is returned and
+  the caller keeps what it had; `GpuDeviceMemoryWork.CountAllocated` takes the
+  grant and charges the block to the owner, consuming its promise; a released
+  resource stays charged as retirement until its fence passes. Two callers can
+  no longer spend the same spare bytes, because the promise is taken under
+  the account's lock before either allocates.
+
+What enforces each invariant of the account and the background work beside
+it:
+
+- *What a pool holds and has promised stays under its limit through every
+  admission,* apart from storage that cannot give way and authoring's charges
+  past its slots, both counted: one private arithmetic in the account, which
+  its three doors call. A limit that falls leaves what is held standing, read
+  as `MemoryAdmissionReading.OverLimit`.
+- *A grant is settled once:* `GpuMemoryGrant` refuses a second settlement, and
+  its credit and the promise it comes out of change together under the
+  account's lock.
+- *A pipeline's promise ends with its build:* the reservation is one sum of
+  what the instance owns and promises, and the build's promise is cleared
+  where the build is taken, on each of its three ways out.
+- *A slot is taken from the carving it was counted in:* the authoring pool is
+  carved only while no slot is held, and every slot is given back once
+  (`MemoryAccount.Owner.ReleaseReservation`).
+- *A region's buffers are allocated only under its reservation:* the tables
+  reserve before they plan (`SdfResidencyGrant.ReserveGrowth`) and the arena
+  places nothing past what was reserved (`SdfMeshRegionArena.SetLimit`). The
+  guarantee stops at the owner: every residency's region shares one account
+  entry.
+- *The residencies' budgets are one sum:* the selector computes every budget
+  from one reading under one lock, and they add up to the elastic budget.
+- *A job's completion wakes the host's wait:* one door submits a job
+  (`SdfGpuWork`'s own submit) and asks the slot's fence for the wake as it
+  does. A service runs only between a frame's present and the next control
+  phase, through the pacer's forms of the door (`HostWaits.Pace`, and
+  `HostWaits.PaceOn` for Direct3D 12's swap chain wait).
+- *What a job reads is neither rewritten nor released before its fence:* the
+  lease is stamped in the one door that submits a job, and the tables'
+  retirement door and upload read it.
+- *What a job holds is reserved before it is allocated:* the slot door is the
+  only place a slot's buffer is created. It stops at the owner: idle buffers
+  of another service stand against a floor until they go, within
+  `SdfGpuWork.IdleSeconds`.
+- *The bake's backlog is wall time on both sides:* `SdfMeshBakeBacklog.Holds`
+  is the one test, fed by each worker's timing of the stage it ran.
+- *The GPU credit lies between a bank's worth and the debt's floor:* one
+  private write lowers it (`SdfGpuWorkBudget`), and a settled charge passes
+  `SdfGpuWorkBudget.MeasuredWithin` first.
+
+## A world is resident once, and an instance is an overlay on it
+
+The owner's bar is that "a world is resident once however many views show it"
+(AGENTS.md). The lead's design ruling from it: what is a function of a world's
+content (its document and static field) is held once a presentation, and only
+what an instance's own state changes (its bodies, its state-driven lighting,
+its transforms) is held per instance, as an overlay. Where two instances
+differ in lighting inputs, the lighting and shadows that depend on them stay
+per instance until the inputs match.
+
+Two shapes were weighed. One residency a content, with each instance an
+overlay of tables over shared ones, holds every content-derived store once by
+construction but rebuilds the tables, the bake and the lighting around two
+frames. Residencies that stay a frame each, with every content-derived store
+keyed by content at its own door, share only what is keyed alike. The second
+is built first as the content half of the first, since the stores it keys are
+the stores the overlay shares.
+
+- **A store's entry is keyed by content identity, and a residency of the same
+  content resolves to the existing entry.** Each store's one door enforces it:
+  the region places a mesh once whichever residencies name it
+  (`SdfMeshRegionStore.Plan`); the library hands one mesh to every group of one
+  geometry and tier; the trace scene takes the geometry another scene built of
+  the same positions and level (`SdfMeshIrradianceScene.GeometryKey.Of`), and
+  every bottom is claimed by geometry. Scenes in the same coordinates share
+  observer demand (`SdfFrameContent.BorrowedDemand`). The guarantee stops at a
+  shape only one program draws, at the lighting and at the shadows: a world's
+  shadows bind its dynamic casters, which are instance state.
+- **An infinity layer is held once a content.** An entry is keyed by what it
+  shows (`WorldScreenBinder.InfinityContent`: the source mirror, the hosted
+  session's token, the spec, a far layer's prototypes and, for a world that
+  holds screens, the depth they open at), enforced at the two doors an entry
+  enters and leaves a root by (`JoinInfinity`, `LeaveInfinity`).
+- **The trace takes the detail the probes need.** Each static mesh traces its
+  coarsest collapse level whose measured error lies within
+  `SdfMeshIrradiance.TraceError`, the receiver's normal bias, so a trace scene
+  is not sized by view detail.
+- **A relayout gives back before it allocates,** and **the lighting reserves
+  before it lights** (`SdfLightingHold`), so the elastic budget the bake is held
+  to does not fall once the lighting allocates. Each device authors its
+  cascades' texels (`WorldQualityPreset.ShadowTexels`).
+- **A window of the world the presentation draws comes from the one residency
+  that holds it,** even when its session is handed less than the whole scene
+  (the card faces of a hiding deal). The lead's ruling kept disclosure whole:
+  the authority proves which placements a session's disclosure can vary
+  (`WorldSceneShare.SharesContent`), the binder films the session as a view of
+  the World's own residency with an audience of its own
+  (`SdfViewSnapshot.Audience`), and the session's varying placements are placed
+  as copies tagged for that audience alone (`WorldAudienceOverlay`,
+  `WorldRigidAssets.ReconcileStatic`).
+- **No view's draw list holds a draw disclosed to another audience.** Each draw
+  carries its tag (`SdfMeshDraw.Audience`, `SdfMeshRecord.AudienceShift`), and
+  each raster pass's selection is staged with its view's audience
+  (`SdfMeshOcclusion.Stage`, whose audience argument has no default). A tagged
+  placement never merges into a bake group, and a tagged draw is never static,
+  so the irradiance volume, the distant shadow map and the far product hold
+  nothing one viewer is withheld. An audience passes to another session only
+  once no copy still carries it (`WorldRigidAssets.CarriesAudience`).
+- **A residency's shadow cascades are one set every view reads,** so they
+  select the residency's own viewers' casters only while every view of the
+  frame is theirs, and the neutral draws alone (`SdfMeshAudience.NeutralOnly`)
+  while any view draws for another audience (`SdfWorldShadows.Decide`).
+  Per-audience cascades would keep every varying placement's shadow but cost
+  a residency's cascades once per audience, against the ruling that a world's
+  shadows are drawn once. So while a window of another disclosure shows the
+  world, no varying placement casts a shadow in any view.
 
 ## A door never waits for loading
 

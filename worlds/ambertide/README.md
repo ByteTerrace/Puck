@@ -99,7 +99,8 @@ match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.b
   (the second court's opening) comes from its seed, so a seed replays the same match under the same orders; seed 0
   draws one. The second word picks the second court's level. The third gives the seat's court to a plan as well, so
   two plans play a whole match against each other. For the first two minutes (the grace) no push sets out and no
-  scout flies; then the match runs until a court has no keep and no ark, and everything stops where it stands.
+  scout flies; then the match runs until a court has no keep and no ark, and everything stops where it stands. A match
+  from seed 3 runs about twenty minutes, and the owner ruled that length right: a match is not shortened.
 - **The status panel** reads the court's amber and its income over the last minute, its supply against its cap, the
   tide, the match's clock and phase (and who won), the works' line and how far the unit in hand is, what is picked,
   where the court was last struck, its way back while it has no gleaner, and the keys. The fog (`tideSeen1`, the cells the seat's court sees now) is in the

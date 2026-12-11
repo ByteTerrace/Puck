@@ -46,10 +46,9 @@ the selected art direction ([valley and gallery](../game/art/valley-and-gallery.
 so features meet at their seams instead of standing apart. Most of its features
 are debug tools disguised as architecture: the avatar studio is a lawn pavilion
 that visitors use as a photo area. Polish is engine systems doing real work,
-not toy demonstrations. The owner's example is the lift: its displays could be
-an authored cartridge on one emulated machine, mirrored to every screen and
-driven by the lift's own state, and its ride an authored motion program. A
-feature that fakes the system it shows proves nothing.
+not toy demonstrations. A feature that fakes the system it shows proves
+nothing. The owner kept the lift as it is: its displays and its ride stay as
+authored.
 
 **The release launches from a hub.** The debug world models the planned
 release (the owner's ruling). A hub world is the launching point for player
@@ -110,8 +109,8 @@ imagine an instance where we allow pauses to make runs less stressful."
   stressful.
 - A session another person shares over a network is a shared session: `local`
   never pauses it, and only a `shared` policy lets a player pause it.
-  [The hub plan](../plans/hub-and-saves.md) designs
-  it and records what is built.
+  [The hub plan](../plans/hub-and-saves.md#the-pause-policy-h6) designs
+  it.
 
 **Menu and an emulated console's Start** (the owner's ruling). An engaged
 machine reads the pad's Menu button as its own Start, so Start would have had to
@@ -128,8 +127,8 @@ menu." The menu is the one menu above.
   which one answers: an engaged machine's family offers `start`, and the menu
   family stays offered there so its pages take the seat's controls.
 - The machine still receives the Start press of a hold. Sending it Start only on a
-  tap's release, and nothing on a hold, is the engine's input step recorded in the
-  hub plan (gap 11).
+  tap's release, and nothing on a hold, is the engine's input step recorded in
+  [the hub plan](../plans/hub-and-saves.md#withholding-a-holds-start-h4b) (H4b).
 
 The owner's further rulings on the shape:
 - **A character claims, a world clamps.** A player's identity carries its own
@@ -872,6 +871,17 @@ author can reach them and grow a second interface system
 ([the code reading](../plans/web-and-phone/research-presentation-code.md),
 [the second family's](../plans/web-and-phone/research-presentation-codex.md)).
 
+**Reversi and Alchemy are let go** (the owner's ruling). They left the live
+worlds with the old debug world, and no plan rebuilds them, as game-station
+games or otherwise. The owner's words: "Let them go: delete every plan item that
+depends on them, the tabletop chairs item included. They remain as prior art in
+experimental/." Their documents and tests stay in `experimental/debug-world/`
+as prior art. That ruling let Go go with them; a ruling in another session
+rebuilt Go as a game-station game and retired its experimental copy (the owner's
+words: "Move go to the game station, refactoring as retiring the debug version",
+then "Move Chinese checkers, go, and backgammon"), so Go now lives in
+`worlds/standard/games/go/`.
+
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of
 presentation (the standard's chess rules, `worlds/standard/games/chess/rules.puck`,
@@ -1147,6 +1157,61 @@ become, is open work and lives in
   action. The engine only resolves climbability at contact, at the same
   per-contact cost whatever the world's default, so a fully climbable world
   costs no more per contact than one wall does.
+
+## Building and digging in play
+
+Players snap authored modules together and dig and fill authored ground through
+the same mutation path an author's edit takes. The open work is
+[construction](../plans/construction.md)'s.
+
+- **Sockets.** A creation row declares `sockets`: each a named frame in the
+  creation (a point and a heading), a `kind` it plugs in as, the kinds it
+  `accepts`, how many `turns` a module may take in it, and optional `cells`, a
+  lattice of mounting points (a grid is one socket with cells). A socket cell
+  holds one module. A socket's `clear` asks the authority to refuse a module
+  that would meet a body or another mounted module (its parent and its own
+  children apart: their mating is the author's). Every default refuses nothing
+  and accepts nothing, so a creation without sockets is what it was.
+- **Placing is an attachment.** A placed module is an ordinary placement with
+  its parent, its stock solid, and a `mount`: the parent's socket and cell, its
+  own plug socket, and a turn. The seat sends `WorldMutation.Attach` with that
+  row and no pose. The authority derives the pose in fixed point from the two
+  sockets (`WorldSocketMount`) and writes it into the row; the validator
+  refuses a mounted row whose pose is not its mount's, whose plug the socket
+  does not accept, whose cell is outside the lattice or already held, or whose
+  id is taken. An authored mounted row is posed the same way before admission
+  (`WorldSocketMount.PoseMounted`), so a document names an attachment and never
+  its pose. `Attach` is its own mutation kind so an admission row can grant
+  building (`kindMask: "Attach"`) without granting authoring.
+- **Digging is a stroke.** A creation row's `dig` makes it diggable: a
+  quantum, a box the strokes stay inside, a list of brushes, the material cut
+  faces and fills show, how many strokes it holds, and `clear`. The seat sends
+  `WorldMutation.Stroke` (cut or fill, a cell of the quantum, a brush); the
+  authority appends the brush as a generated shape after the authored ones (a
+  subtraction for a cut, a union for a fill), so the authored ground is
+  untouched and undo drops exactly the stroke. The creation reinstalls whole
+  and rebakes; contact reads the new shapes analytically.
+- **One path.** Both kinds compose, validate, journal, undo, redo and reach a
+  remote seat as every mutation does. A refused edit never reaches the
+  journal, so it leaves no undo depth. Clearance
+  (`WorldConstructionClearance`) takes the material an edit adds (a module's
+  additive shapes, a fill's brush) as fixed-point oriented boxes and refuses
+  the install when one meets an active body's collider volumes, where the
+  socket or dig asks; it runs for a fresh edit and for an undo or redo that
+  toggles one. The box bounds the shape, so clearance is conservative near a
+  rounded module. The validator judges modules against each other with the
+  same boxes (`WorldSocketMount.Overlaps`, through the placement spatial
+  index): a module on a clear socket that sinks more than a millimetre into
+  another is refused, and touching modules stand. A dig's bounds are met on
+  the decimals the author wrote (`Puck.Maths.DecimalSpelling`), so a brush
+  that meets a bound exactly stays inside it.
+- **The ghost.** A held module is drawn in its seat's view alone, where the
+  authority would mount it: a rigid copy of the module's own template that no
+  world holds (`WorldRigidAssets.SetPreviews`), posed by the authority's own
+  derivation (`WorldSocketMount.TryMount`) and tinted by the marks row's ghost
+  look (`WorldMarksGhost`), in its refused tint when the seat may not edit or
+  the module would meet another (`WorldSocketMount.Meets`, the validator's rule
+  for one candidate row).
 
 ## Decided here
 

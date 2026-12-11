@@ -16,9 +16,9 @@ enforces one yet, the build step that adds it is named.
 | I4 | A foreign document writes an identity only through the identity's own grants, only in its own package's namespace, and never a home-scoped class. | One authorisation, `WorldIdentityWriter.Admits`, which every identity write passes: `WorldIdentity.TrySetFact` and each `WorldIdentityStage` mutator take the writer, so no fact or record write exists without one. A rule's host builds the writer from the executing document's package (`WorldPackageManifest.IdentityNamespaceOf`); the compiler qualifies a rule's bare fact with that namespace, so a rule never names the namespace it writes; the console writes as `WorldIdentityWriter.Home`. `WorldIdentity.TryAdopt` adopts no home-scoped name from what a body carried home (built for facts and records; `Decide`'s grant door stands beside it for durable slots). | Reads are not namespaced: any world the projection reaches sees every fact the identity carries, as today. Across machines the rule binds a package to an authority only once write-back is signed ([remote home adoption](state-and-language.md#s7--records-and-pools)). |
 | I5 | A binding moves only the seat that pressed it, out of the world it stands in, to a destination that world offers or to `hub`. | `player.travel` resolves its one argument against the current authority's `destinations` rows marked as offered, plus the reserved `hub`; it takes no source, traveller or path (H3). | A world may still move its own inhabitants anywhere its own rules and portals reach; that is the world's authority (invariant 6 of [the model](../architecture/worlds.md#invariants)). |
 | I6 | Nothing a document authors ends the host process. | `quit` stays `CommandBindability.Unbindable`, and `CommandRegistry.CheckAuthored` keeps authored commands to bindable verbs; the only other way to quit is the menu's Exit to desktop, an entry the engine composes and only a local seat's own press chooses (H5). | Closing the window remains the host's. |
-| I7 | The menu opens from the seat's own press. | The menu key is an ordinary binding of the standard's menu overlay and opening it is a mode switch on the seat's input owner; a hold of the pad's Menu button at a machine opens it through a rule over the `start` channel, so no host plane stands between the press and the menu (gap 11). | A world that rebinds every source that opens the menu removes its own way to it; the engine's Exit entries stop at the menu. A platform overlay that swallows the input first (a guide menu) is outside Puck. While a passthrough source holds the keyboard its Escape is the source's, and the reserved Control+Alt+Escape (`SourceFocus`) returns the keyboard first; while a seat's console is open, Escape closes the console (`ConsoleInputSink`). |
+| I7 | The menu opens from the seat's own press. | The menu key is an ordinary binding of the standard's menu overlay and opening it is a mode switch on the seat's input owner; a hold of the pad's Menu button at a machine opens it through a rule over the `start` channel, so no host plane stands between the press and the menu ([H4b](#withholding-a-holds-start-h4b)). | A world that rebinds every source that opens the menu removes its own way to it; the engine's Exit entries stop at the menu. A platform overlay that swallows the input first (a guide menu) is outside Puck. While a passthrough source holds the keyboard its Escape is the source's, and the reserved Control+Alt+Escape (`SourceFocus`) returns the keyboard first; while a seat's console is open, Escape closes the console (`ConsoleInputSink`). |
 | I8 | Every menu offers Exit to hub and Exit to desktop. | The one door that opens a seat's menu composes both after the authored entries; the validator refuses an authored entry under their reserved ids; a world that authors no menu gets one holding Resume and both, in the neutral theme (H5). | Readability is not enforced: a world's skin styles these entries with the rest of its menu. Their place is fixed (last), so a player who cannot read them still reaches them. |
-| I9 | A world holds only while its pause policy says it may, and a hold never outlives the open menu or that condition. | Not built: one derived value per frame in `WorldInstanceHost`, a second hold reason beside the operator's `WorldInstance.IsPaused`, held exactly while a seat's menu is open and the world's policy admits the pause (gap 10); no latched flag (H6). | A solo player's own in-process services that count wall time (none in simulation) are not held. |
+| I9 | A world holds only while its pause policy says it may, and a hold never outlives the open menu or that condition. | Not built: one derived value per frame in `WorldInstanceHost`, a second hold reason beside the operator's `WorldInstance.IsPaused`, held exactly while a seat's menu is open and the world's policy admits the pause ([the pause policy](#the-pause-policy-h6)); no latched flag (H6). | A solo player's own in-process services that count wall time (none in simulation) are not held. |
 | I10 | A hold never changes simulation state. | The hold acts only on each instance's accumulator, through the lever `world.rate pause` already uses (`WorldInstanceHost.TryPause`); ticks are counted in steps, so a held span inserts none (H6). | Presentation clocks are held by policy, not by this invariant. |
 | I11 | A durable image is written only by the authority that runs the world, at the one location its durable identity names, independent of activation order, of the door it was reached through and of the filesystem's case rules. | The row carries its `WorldDurableIdentity` (scope key, referenced document identity), assigned once at `TryStartCore` or `AdmitBoot`; the store derives the path from the identity's content hash alone and refuses an image whose header names another identity (H7a). | A crash loses the world state since the last cadence image; identity writes are immediate and are not lost. |
 | I15 | Restoring an image never replaces the current source's definition: the row runs the document its source composes, and the image supplies state. | The image's embedded documents reach no install path: `RestoreContinuation` takes the row's live definition and compilation and verifies the continuation key before it applies anything (H7b); H7e removes the embedded documents from the codec, so nothing can install them. | A source whose edit changes the compiled layout drops the exact continuation to durable rows; the durable rows are what survives any source change. |
@@ -48,11 +48,95 @@ enforces one yet, the build step that adds it is named.
 | **H16 remainder** | `Pending` receipts for cross-host writes to home; settled classes route through [settlement door](open-items.md#settlement-trust-roles-and-revocation). | Cross-host award matches [S7](state-and-language.md#s7--records-and-pools) remote home adoption. |
 | **H17** | Recompose stored identities against current template on load, apply row-by-row admission (replacing `unloadable/` quarantine), and add version-keyed authored conversions (refunds via settlement door). | Retuned template applies on reload; removed row drops by name; conversion migrates renamed row once and reproduces. |
 
+## The pause policy (H6)
+
+The owner's ruling is in [play decisions](../decisions/play.md#the-game): local
+and co-op play pause by default; a world authors a policy of `none`, `local`
+or `shared`; a persistent world never pauses, and a world it federates to may
+allow pausing.
+
+**Design.** The policy is an authored member of the world's `simulation`
+section with a neutral engine default of `none`; the standard and the world
+choose (the debug world authors `local`; an instance that lets any player pause
+for everyone authors `shared`, with whatever limits it authors as rules over its
+own state). The engine adds no menu concept: the policy names the state row
+whose nonzero cell for a local seat's body asks for a pause (the standard's
+`menuOpen`), so any author's pause trigger works the same way.
+
+`Local` holds when, across every instance this host runs, no network peer is
+admitted (`world.peers`), no traveller has arrived from another host, the seat's
+world is locally authoritative, and no external participant (an MCP Participant)
+is embodied. It is computed each frame from the population, never latched.
+Companions and other authored bodies do not count: they are not players
+([companions](../decisions/companions.md#the-owners-rulings)).
+
+- `none`: the request never holds anything.
+- `local`: a seat's request holds every instance this host runs while `Local`
+  holds, solo or couch co-op alike.
+- `shared`: a request from any player in the world holds it for everyone, a
+  session shared over a network included; the author's rules decide who may
+  request it and for how long.
+
+The hold is derived: every instance this host runs holds its accumulator
+exactly while a request stands and the policy admits it. It uses the lever
+`world.rate pause` arms (`WorldInstanceHost.TryPause`, `WorldInstance.IsPaused`)
+as a second hold reason beside the operator's, under one stated rule: an
+instance steps when no reason holds it. Presentation clocks (`world.timeline`)
+and audio follow the hold. If a peer connects while the request stands under
+`local`, the hold lifts that frame; admission never waits on a pause.
+
+Where the policy does not admit the pause, the menu opens while the world runs.
+Opening it releases the seat's held input, so the body stands idle rather than
+walking on a held stick ([switching releases
+input](../decisions/input-channels.md#switching-releases-input)).
+
+**What the build adds.** `WorldInstanceHost.TryPause` and `TryResume` are the
+lever, an operator verb (`world.rate pause|resume`) that refuses a rate-0
+world. The build is the policy member in the `simulation` section with its
+validator and `puck schema --bootstrap` products, the `Local` derivation, the
+per-frame hold in `WorldInstanceHost`, the presentation-clock hold, and the
+debug world authoring `local` with its `menuOpen` row. Until it lands the menu
+never pauses a world.
+
+**Rejected.** Pausing only the seat's own instance leaves the rest of the
+session (the hub behind a painting, a companion's world) running in a session
+that is supposed to be paused. A flag set on open goes stale when a peer joins.
+Stopping the tick thread stops network and loading work the host still owes.
+Naming the menu in the engine makes a second implementation of what a policy row
+expresses.
+
+**Engine and standard.** Engine: the policy member with its `none` default,
+`Local`, the hold and its refusal in a shared session. Standard: the request row
+(`menuOpen`) and the `local` choice. Each world: its policy.
+
+**Determinism.** A hold inserts no step, so state at every tick is unchanged.
+The tape already records the boot row's pause and resume as ordered rate-lever
+events (`WorldRateCommandModule`); the menu hold rides the same event, and H6
+checks the state hash with and without a pause.
+
+**Authority.** The hold is refused under `local` whenever a person on another
+host shares any world this host runs, so no one's world stops for someone
+else's menu.
+
+## Withholding a hold's Start (H4b)
+
+The standard's `menuPlay` overlay binds the pad's Menu button to both `menu`
+and `start`, and a rule over the `start` channel opens the menu after a hold
+([play decisions](../decisions/play.md#the-game)). What the rule cannot do is
+withhold Start from the machine during a hold: the machine reads `start` on the
+press. Sending Start on a tap's release and nothing on a hold needs the input
+layer to decide before the seat submits, and a held-for-time term the pattern
+matcher does not have (a pattern stage is satisfied only by an event) running
+on the seat's own host: the matcher runs in the authority today
+(`WorldInputOwner`, `WorldRuleHost`). That engine step is H4b; the
+tap-versus-hold decision it makes is two input patterns in one consumption
+group, counted in ticks and never by a wall clock.
+
 ## Durable images
 
 This section decides what a durable image is, where it lives, what it holds,
 how it is restored onto a source that may have changed, and when it is
-written. It replaces the image half of gap 6, settles measurement M1 and
+written. It settles measurement M1 and
 expands H7 into the steps at the end. The first build keyed images by instance
 name and installed the image's own definition; its review found five highs,
 answered one by one when it landed. A builder
@@ -317,11 +401,24 @@ runtime image, and the durable rows carry them keyed by machine name, engine
 identity and content hash of the cartridge. `MachineCreationRequest` takes
 the battery as bytes in place of `SavePath`; `HumbleGamingBrickCore.LoadBatterySave`
 and `FlushSave` and their counterparts in the other engines go, with the wall
-clock `FlushSave` stamps. The modes of gap 7 then read: `resume` applies the
-whole core from the exact continuation when tier 1 applies and the battery
-alone otherwise; `battery` applies the battery alone in either tier and
-power-cycles; `none` applies nothing. A battery whose machine name, engine or
-cartridge hash no longer matches is dropped and narrated like a row.
+clock `FlushSave` stamps.
+
+Each machine row authors a persistence mode, with the default in the
+standard's cabinet module: `resume` restores the whole machine from the image
+(a save state); `battery` restores the image, then power-cycles the machine
+keeping only its battery RAM and persistent clock, as a real cartridge does;
+`none` starts fresh on every activation. Over the restore ladder they read:
+`resume` applies the whole core from the exact continuation when tier 1
+applies and the battery alone otherwise; `battery` applies the battery alone in
+either tier and power-cycles; `none` applies nothing. A battery whose machine
+name, engine or cartridge hash no longer matches is dropped and narrated like a
+row. Operator verbs import and export a `.sav` for a real cartridge,
+unbindable.
+
+Who owns a save follows who owns the world: an arcade cabinet in a global
+world is the host's, and a console in the player's own place is the player's.
+A handheld the character carries between worlds is an identity record; its
+RAM rides with the record, a follow-up once records carry machine state.
 
 ### Rejected
 
@@ -362,7 +459,7 @@ owned-worlds section leaves the checkpoint first).
 | H7b | The two-phase restore core; `RestoreImage` with tiers 0, 1 and 3; `RestoreContinuation` over the live definition with the source as base; authority resume; journal re-application; deal-memo reset | A fault-injection law makes each named refusal fire (decode, header, admission `InvalidDataException`, `RestoreCheckpointCore` prepare, `RestoreRow`, addon attachment): the row's state hash equals a clean boot's and `image.refused` exists; the garden set at tick N, quit, relaunched on the same root and travelled to reads N; a stopped forwarding row reactivates with its record intact and `KeepsImage` still true; a world with dealt children lists the same placements after a restore as before quit |
 | H7c | Tier 2: the rows fold at capture, row-by-row admission, clock stripping, loss narration | The garden's source gains a placement between two runs on one root: the row set in run one reads back in run two and the narration names zero dropped rows; a unit law loads the debug document's rows into a garden arena and reports 15 kept and 454 dropped by name; a cell with a clock restarts at the activation tick |
 | H7d | Cadence per row; quit writes for unlanded final images | A World killed after its first cadence image restores the garden at that cadence tick; a store fault refuses a frozen row's final image, the fault is removed, and quit lands it (`ImageWrites` shows the final write) |
-| H7e | The embedded documents leave the checkpoint codec; the tape, the history, the silo and the release transition each supply their definition | `puck test --reproduce` over a recorded tape; a history seek across a live edit; the silo's activation law; the release metadata transition law; the garden's image is under 540,000 bytes (532,809 measured without the documents) |
+| H7e | The embedded documents leave the checkpoint codec; the tape, the history, the silo and the release transition each supply their definition (a silo checkpoint today re-uploads the whole document every cadence, twice once base and live differ; the silo's supply is in [runtime and delivery](runtime-and-delivery.md#deployment-launcher-and-ci)) | `puck test --reproduce` over a recorded tape; a history seek across a live edit; the silo's activation law; the release metadata transition law; the garden's image is under 540,000 bytes (532,809 measured without the documents) |
 | H8 | Batteries in the durable rows; `MachineCreationRequest` takes bytes; the cores' file I/O deleted; the three modes | As in the build order: a committed homebrew cartridge with battery RAM on a debug-world device writes its RAM; after quit and reboot it reads it back in `battery` and resumes in `resume`; a search finds no file I/O in the four engines' hosting; `puck test --reproduce` over a run that starts from saved RAM; an edited source around the cabinet keeps the battery |
 
 A World a tool or a scenario starts passes its own `--state-dir`

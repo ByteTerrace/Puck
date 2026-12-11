@@ -749,7 +749,7 @@ count and sizes are functions of its own view.
 
 **Evidence.** [Replication and the wire, decision 3](../plans/replication.md#decision-3-the-transport-lane)
 and [decision 4](../plans/replication.md#decision-4-what-a-delta-is-a-difference-against),
-with the sources read for them; [disclosure, decision 5](../plans/disclosure.md#5-a-delta-is-a-difference-of-views-owned-by-the-stream).
+with the sources read for them; [disclosure's delta decision](state-and-language.md#a-delta-is-a-difference-of-views-owned-by-the-stream).
 
 ## Reading and acting across worlds
 
@@ -1484,7 +1484,7 @@ boundary-less replay's ledger equal to the live world's on every tick,
 `ForwardedRouteRecoveryLawTests` drops a route to a traveler a neighbour retired
 after a restore, and `FederationTravelerWordLawTests` carries absence and
 retirement across a socket. What the design leaves unbuilt or unshown is in
-[a hosted world on a client](../plans/open-items.md#a-hosted-world-on-a-client).
+[a hosted world on a client](../plans/remote-content.md).
 
 ## A remote seat plays as it plays locally
 
@@ -1594,8 +1594,8 @@ a fresh install, and treats a client's boot launchpad as a federated world.
 Three questions stay the owner's, deferred until the systems they depend on
 mature. Nothing in the order of work waits on them: the engine builds each
 option as a mechanism, and an answer picks the standard package's values or
-funds a bounded prototype. [Owner decisions](../plans/open-items.md#owner-decisions)
-lists them with the condition that brings each back.
+funds a bounded prototype. [For the owner](../plans/owner.md#deferred)
+lists them; each returns under the condition given below.
 
 1. **The casino product**: table-local score, earned chips, purchased chips,
    tradeable stakes or real money, for which territories and ages, a business
