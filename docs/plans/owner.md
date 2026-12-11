@@ -7,6 +7,15 @@ A call here is what the engine should do, or an owner-only action. A look value 
 ## Decide
 
 - **The chase camera with its back to the stair wall**: swing the boom, rise over the wall, or switch to first person there ([motion](open-items.md#dual-stick-play-and-the-moths-motion)). Beside it, the owner's side-by-side playtest of `fade` against `cutaway` in the lift and the stairwell settles which occlusion treatment is the default ([the chase camera](../decisions/play.md#the-chase-camera)).
+- **Whether a rule that decides for an audience is evaluated over that audience's view.** Today such a rule refuses
+  rows whose cells carry their own visibility and does not judge world facts beyond rows (bodies, fields, placements,
+  hosted screens); evaluating each binding over its audience's view, withheld cells absent, would admit both. The same
+  choice covers the firing-time refusals of transforms and searches (`ArenaTransforms.TryEncloseAudience`,
+  `ArenaSearch`), each of which tells the destination's readers that a withheld cell exists
+  ([disclosure](disclosure.md)). Held for after the owner's walkthrough.
+- **The Steam Machine's next effort**, and four smaller calls on its frame (the companion shadow layer's redraw rate,
+  the turn law's tall casters, the dynamic-resolution floor, worlds that name their own day length):
+  [the choices](open-items.md#the-partners). Held for after the owner's walkthrough.
 - **The modeling plan's remaining language constructs.** The rotation builtins, `relativeTo` placement and named frames wait for the owner's review of [the modeling authoring plan](modeling-authoring.md) before their slices are dispatched.
 
 ## Owner-only actions

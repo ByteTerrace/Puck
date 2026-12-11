@@ -516,6 +516,19 @@ Release run. What remains:
   straight before the hand is sorted and finds one. Cause unread.
 - **`ProjectionLawTests.AShippedSourceProjects("concept/hearthlight/hearthlight.puck")`**
   fails (`rules[12]/locals[1]/expression/instructions[0]/name: kinds differ`).
+- **Transpiler laws stale since the game-language work:**
+  `ConstructLoweringLawTests.ADescribedMemberFillsTheKeysItNamesAndTheNodeCarriesNoOther` has no probe for a rule's
+  `audience` key or a table's `paced` key; `GeneratedNameReversalLawTests.EveryMintingCallIsASiteOfTheTable` finds
+  `StatePace` minting names (`Append`, `Qualify`) with no site in the reversal table; and
+  `PrinterTriviaTests.AShippedSourceRoundTripsByteIdentical` fails for `standard/game-station.puck`,
+  `standard/games/chess/station.puck`, `standard/games/cards/poker-station.puck` and `crazy-eights-station.puck`.
+- **Game test worlds:** `worlds/debug/dominoes-tests.puck` "four computers play a match to the target score" diverges
+  on reproduction at tick 32 (`RuleLatch`, a determinism defect), and its "draw when stuck" and "playing last tile"
+  verdicts fail (`dominoHandPoints` reads 3 for 20); `snake-station-tests` "two quick turns inside one tick" reads
+  `snakeHeading1[0]` 2 for 0; the hidden-ranks disclosure fixture's swapped variant buffers two edits of
+  `hiddenRanksRank1Of0` in one tick and runs INVALID (fence its steps or write one row);
+  `WorldSkyInspectorLawTests.InspectorSkyIsTheLightingEchoAndIncludesAirAndHeldTimelineWithoutSteadyAllocation`
+  allocates 512 bytes or more in every window, alone too.
 
 ### Verification debts
 
@@ -2253,6 +2266,13 @@ On the RTX 4070, RTX 2060 and Steam Machine:
 Owner: rendering (GPU leg) · medium · Next: Vulkan's crossing frame and the
 pixel-pass gap at locked clocks.
 
+- [high] **A pass group dispatches before its pass block is written on a warm boot.** The gallery booted on Vulkan
+  under `--debug-layers basic` from a warm mesh store reports `VUID-vkCmdDispatch-None-08114` in its first ticks: the
+  descriptor `sdf.world/tables/still group[0..1]` and `pose group[0..1]`, set 3 binding 0 (`passGroup`), "is being used
+  in dispatch but has never been updated". A cold boot does not show it, and the layer stops reporting after ten, so
+  whether later frames repeat it is unread. Find the pass that dispatches over a group whose block was never uploaded,
+  and make the group's first write precede its first dispatch.
+
 - [high] **A mid-frame split of the open submission batch can re-arm an
   outstanding fence**: reading `DirectXDeviceContext.CommandQueueHandle`
   splits the batch, and the split's owner fence (`GpuSubmissionBatch.Split`)
@@ -2685,6 +2705,16 @@ left worse, then the buried terrain masses' colliders.
 Owner: physics lane · ordinary · Next: the joint constraint, then the
 lifecycle lows as one pass.
 
+- [medium] A flight's thrower is a population slot (`WorldBodyStrike.Owner`): a thrower who leaves mid-flight hands
+  the credit, and the immunity from being met, to the next body in that slot. Clear or retarget owners at the
+  departure door (`NoteStrikeDeparture`).
+- [low] `inertialMass` is an optional parameter of `WorldBody` and `RecompileKit`; a caller that forgets it weighs
+  nothing. Make it required.
+- [low] The Moth's body glass names the standard's companions (`worlds/gallery/avatars/moth/body.puck`,
+  `wornScreenGlass(..., companionKinds, ...)`), so a world seating her through `player()` with other companions, or
+  none, is refused on menu rows. The glass reads the player's kinds, or `player()` refuses a worn-screen avatar without
+  a menu.
+
 - [low · unconfirmed] A field lattice's travel resistance may go stale when
   lattices reinstall without the population rebuilding.
 - [low] A rigid piece thinner than two contact skins stands part of the skin
@@ -2966,6 +2996,12 @@ routes the federation work here; the
 owns body interest for every transport; the wire is
 [replication](replication.md)'s to replace, so an item tuning today's codec
 waits behind that plan.
+
+Stamped input (remote fights 5c) left four questions: a batch's events collapse onto its one stamped tick, losing
+their tick spacing when a batch spans frames (one batch per capture tick fixes it); the client measures an event's
+offset inside its frame window, not the authority's tick (`WorldSeatInput.Stamp`); a seat sending only levels gets no
+answer, so its lead stays unset until its first press; and `docs/plans/play/research-remote.md`'s timing section
+describes the timing before stamps. The pair check on `--remote local` under jitter is a verification debt.
 
 Federation and transfers:
 
@@ -3566,6 +3602,14 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [medium] **One source, two canonical forms.** A fragment compiled with imports writes a creation's shape defaults
+  sparsely, and the same fragment without imports writes them out (`blend: Union`, `group`, `id`, identity `rotation`,
+  `smooth`): Lanternfray's `lantern-ball` composes the same world either way, but its document, and so every identity
+  derived from it, differs by how the importing fragment is arranged. One canonical form, whatever the arrangement.
+- [medium] **Language gaps met in the game implementations:** an interpolated key that reads a runtime local
+  (`$"d{d}"`) is accepted where it should be refused; an inline list literal indexed at run time (`[1,3,2,0][x]`) is
+  refused while the same list through a `let` compiles; a `let` that holds functions (`let f = list[0]`) fails.
+
 - [high] Compare empty-store compile wall time against the build before kept
   evaluations persisted. Run paired `compile --validate --measure` samples on
   `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
@@ -3764,6 +3808,18 @@ price. The rules engine is rock solid and fast. In order:
 
 Beside them:
 
+- [high] **The rule audience check failed its third review.** Reads the one scoped read set misses: state-writing effects (`WriteEffect`, `RemoveStateCellEffect`, `GenerateEffect`) read
+  their target rows and refuse on a withheld one without naming it in `CollectReads`; constant folding drops
+  `Zones.References` index reads that `RuleEvaluator.RowsSelected` still evaluates; a one-member `MemberOperand` tags
+  its unconditional reads `Member = 0`, so other bindings go unjudged. Also: sound family-sweeping transforms refused
+  where `RuleCompiler.cs:118` and `SettleDisclosure` miss `CellReach.Members`; `DisclosureAccesses.Collect` omits
+  `SolveAssignment.Variant`, `.Alternatives`, `SolveFinite.Count` and `.CountExact`; unreachable family indices judged
+  under `coupled` or a single-row audience; `RuleCompiler.CloseZoneIndex`'s invocation test omits `ExpressionOp.Call` and let slots.
+  The door's claim that every evaluator read is named in the set is held by convention, not structure: the next fix
+  makes it structural (the read set derived from the same compiled form the evaluator runs).
+- [medium] A paced fold is priced every tick at every station, so Go's computer on a paced fold priced 389,244 units
+  (8.7 ms on the RTX 2060) against 3.5 ms for weighing each tick, and was reverted; a fold that stamps a whole-row
+  input by the row's version would price only the ticks it weighs.
 - [medium] An inverse board's writes are under-priced (`WriteEffect.Cost`
   charges no recompute), and adding or removing a token rebuilds the whole
   board (`StateArena.RecomputeMembership`); met in Ambertide.
