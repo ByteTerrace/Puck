@@ -4344,12 +4344,8 @@ rule VM.
     (`SearchCapacity`), and a job that searches a whole turn of steps under one
     roll (medium).
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
-    owns the order): Spider (`games/spider.puck`; medium), then poker, then
-    Hearts at the game station (`worlds/standard/games/cards/hearts.puck`
-    plays as cells, its computer included; the station needs a layout for four
-    hands and a trick, the near chair's seat written into `heartsSeat<s>Of`, and
-    the other three seats' players: the computer, or chairs a station does not
-    have yet; medium).
+    owns the order): Spider and poker play at the game station; what is left is
+    that packet's.
 13. **Combat yard** (`modules/arena.puck`, `games/arena.puck`): the
     [debug world's elements-and-combat yard](#debug-world-content) holds it.
 14. **Small items**: the recorded brio-head probe track
@@ -4378,7 +4374,7 @@ sky and indirect-light rooms. Reversi and Alchemy are not ported at all
 Owner: debug-world content lane · ordinary, the owner's direction · Next:
 physical cards on the holodeck; the stations' set's dearest lines; the
 windowed look at the game station's holodeck chess, Klondike and FreeCell in
-`worlds/debug/labs/board-games.puck`; then Spider. The game station is the
+`worlds/debug/labs/board-games.puck`; then Spider at every station. The game station is the
 table and its board a holodeck that materializes a shown game's tokens as real
 bodies, judges the game from where they settle and releases them when the game
 changes or ends ([decision](../decisions/play.md)); rules, physical reading,
@@ -4439,13 +4435,18 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- Spider as a third solitaire game, its layout data (`worlds/standard/games/cards/solitaire-station.puck`) and its rules
-  over the card tables (`table.puck`), over two decks' cards: 104 cards need 52 more
-  bodies and a 60-cell-wide grid; the four-suit game.
-- Poker: seats, computer players and the hand judge, each hidden hand read by
-  whoever holds its seat's chair as Crazy Eights' station reads its hands
-  (`chairPrincipal` into the seat's audience row, the faces a deal's hidden
-  variant row).
+- [high] Spider plays at one station at a time (`gameStationSpiderTables`): its 104
+  cards are bodies, and a room's body capacity prices the time field's per-body
+  rate (`time-field-body-rate`, `worlds/standard/time-field.puck`), which sweeps
+  every body the room could hold at about 4.6 µs each. Spider at all twelve
+  stations put official at 13.1 ms. The cause is the sweep, not the cards: the
+  rule reads the fields' shared rows (`timeFieldOn`, a field's centre), so a cast
+  opens every body's binding at once, which `movingBodies` cannot bound. Sweep
+  only the bodies a field can reach (a region sweep with an authored capacity,
+  [analysis](../reference/state/analysis.md#the-realistic-tick)), keeping the
+  bodies it slowed in a set so a lapse or a step outside puts each back.
+- Poker's hidden hole cards want a disclosure fixture beside
+  `hearts-disclosure.puck`, read with `puck disclosure`.
 - The [disclosure plan](disclosure.md#the-build-order)'s three remaining fixture
   games stand at their own tables (`debug.go auction`, `deduction`,
   `skirmish`). Owed: the windowed look and physical units on the skirmish board;

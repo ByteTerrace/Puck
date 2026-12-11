@@ -1039,6 +1039,17 @@
                             "null"
                           ],
                           "default": null
+                        },
+                        "inks": {
+                          "description": "Gets the inks the paint\u0027s colour chooses from, or null. The list is owned.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": null
                         }
                       },
                       "required": [

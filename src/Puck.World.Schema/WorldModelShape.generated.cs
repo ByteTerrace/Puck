@@ -2226,6 +2226,7 @@ public static partial class WorldModelShape {
                 M("text", typeof(global::Puck.World.Authoring.PalettePaintTextDocument), typeof(global::Puck.World.Authoring.PalettePaintDocument), "Text", Read | Write, static value => ((global::Puck.World.Authoring.PalettePaintDocument)value).Text),
                 M("repeat", typeof(global::Puck.World.Authoring.PalettePaintRepeatDocument), typeof(global::Puck.World.Authoring.PalettePaintDocument), "Repeat", Read | Write, static value => ((global::Puck.World.Authoring.PalettePaintDocument)value).Repeat),
                 M("softness", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.PalettePaintDocument), "Softness", Read | Write, static value => ((global::Puck.World.Authoring.PalettePaintDocument)value).Softness),
+                M("inks", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.Authoring.PalettePaintDocument), "Inks", Read | Write, static value => ((global::Puck.World.Authoring.PalettePaintDocument)value).Inks, text: "color literals"),
             ],
             []),
         T(typeof(global::Puck.World.Authoring.PalettePaintRepeatDocument), true, JsonTypeInfoKind.Object, null,

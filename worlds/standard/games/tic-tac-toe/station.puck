@@ -58,7 +58,7 @@ let ticTacToeStationLook = {
   o: gameStationLook.rival
   lines: gameStationLook.title
 }
-// The fill codes the rules write, which key `ticTacToeStationInks`.
+// The fill codes the rules write, each the place of its ink in a cell's fill paint's inks.
 let ticTacToeStationFills = { cell: 0, cursor: 1, rival: 2, won: 3 }
 let ticTacToeStationGlyphTexts = ["", "X", "O"]
 let ticTacToeStationLineTexts = [
@@ -69,21 +69,21 @@ let ticTacToeStationLineTexts = [
   "A DRAW  -  PICK FOR A NEW GAME"
 ]
 
-// A cell's two paints on station `index`'s board: its fill and its mark.
-function ticTacToeStationCellPaints(index, k) = [
+// A cell's two paints on station `index`'s board: its fill in the ink its fill code numbers, and its mark in its mark's.
+function ticTacToeStationCellPaints(index, k, look) = [
   displayFill(
     [ticTacToeStationCellAt(k)[0], ticTacToeStationTop, ticTacToeStationCellAt(k)[1]],
     [((ticTacToeStationCell / 2) - 0.012), ((ticTacToeStationCell / 2) - 0.012)],
-    $"state.ticTacToeFillInkOf{index}.{k}",
+    $"state.ticTacToeFillCodeOf{index}.{k}",
     0.02
-  )
+  ) with { inks [look.cell, look.cursor, look.rival, look.won] }
   displayText(
     [ticTacToeStationCellAt(k)[0], ticTacToeStationTop, ticTacToeStationCellAt(k)[1]],
     [((ticTacToeStationCell / 2) - 0.02), ((ticTacToeStationCell / 2) - 0.02)],
     $"{{state.ticTacToeGlyphOf{index}.{k}}}",
-    $"state.ticTacToeMarkInkOf{index}.{k}",
+    $"state.ticTacToeMarkCodeOf{index}.{k}",
     0.24
-  )
+  ) with { inks [look.x, look.x, look.o] }
 ]
 function ticTacToeStationScore(index) = $"X  {{state.ticTacToeXWins.{index}}}        DRAWS  {{state.ticTacToeDraws.{index}}}        O  {{state.ticTacToeOWins.{index}}}"
 
@@ -102,7 +102,7 @@ template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) 
         map(
           range(0, 3),
           r => (look.glass with {
-            paints: flatMap(range((3 * r), ((3 * r) + 3)), k => ticTacToeStationCellPaints(index, k))
+            paints: flatMap(range((3 * r), ((3 * r) + 3)), k => ticTacToeStationCellPaints(index, k, look))
           })
         ),
         [
@@ -118,7 +118,7 @@ template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) 
                 ticTacToeStationScore(index),
                 gameStationLineInk(index, gameStationPlaces[0]),
                 0.03
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
           (look.glass with {
@@ -135,7 +135,7 @@ template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) 
                 0.03,
                 "center",
                 displayReadingFar
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
           { color: look.lines, roughness: 0.4, specular: 0.2, emissive: 300 }
@@ -228,9 +228,9 @@ template ticTacToeStationBoard(station, index, game) {
 
 // What the world holds for the stations' tic-tac-toe, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's cursors (keyed `near` and `far`, at the
-// centre) and status line's last code; its members of the families the board's paints read (each cell's fill and mark
-// inks and its mark's glyph) with the codes they were last written for; and the lookups every station's rules copy from.
-template ticTacToeStationState(stations, look = ticTacToeStationLook) {
+// centre) and status line's last code; its members of the families the board's paints read (each cell's fill code and
+// mark, which number their inks, and its mark's glyph); and the lookups every station's rules copy from.
+template ticTacToeStationState(stations) {
   let count = length(stations)
 
   ticTacToeState(count: count, pace: 40, playing: 0)
@@ -241,13 +241,9 @@ template ticTacToeStationState(stations, look = ticTacToeStationLook) {
   table ticTacToeStationStatus capacity(count) = map(range(0, count), s => -1)
   table ticTacToeFillCodeOf[count] capacity(9) = map(range(0, 9), k => ticTacToeStationFills.cell)
   table ticTacToeMarkCodeOf[count] capacity(9) = map(range(0, 9), k => 0)
-  table ticTacToeFillInkOf[count]: Text capacity(9) = map(range(0, 9), k => look.cell)
-  table ticTacToeMarkInkOf[count]: Text capacity(9) = map(range(0, 9), k => look.x)
   table ticTacToeGlyphOf[count]: Text capacity(9) = map(range(0, 9), k => "")
 
-  // A fill's ink keyed by the codes `ticTacToeStationFills` names, and a mark's ink and glyph keyed by the mark.
-  table ticTacToeStationInks: Text capacity(4) = [look.cell, look.cursor, look.rival, look.won]
-  table ticTacToeStationMarkInks: Text capacity(3) = [look.x, look.x, look.o]
+  // A mark's glyph keyed by the mark.
   table ticTacToeStationGlyphs: Text capacity(3) = ticTacToeStationGlyphTexts
   table ticTacToeStationLines: Text capacity(length(ticTacToeStationLineTexts)) = ticTacToeStationLineTexts
 }
@@ -363,15 +359,9 @@ template ticTacToeStationRules(game) {
     mode: Level
     forEach: ticTacToeFillCodeOf
     ticTacToeFillCodeOf[$member][$each] = fill
-    setState(
-      state: ticTacToeFillInkOf[$member],
-      key: $each,
-      fromState: ticTacToeStationInks,
-      fromKey: ticTacToeFillCodeOf[$member][$each]
-    )
   }
 
-  // Each cell's mark and its ink, written when the cell's mark changes.
+  // Each cell's mark, which numbers its ink, and its glyph, written when the cell's mark changes.
   rule "tic-tac-toe-station-mark" {
     local mark = ticTacToeBoardOf[$member][$each]
     when ticTacToeMarkCodeOf[$member][$each] != mark
@@ -382,12 +372,6 @@ template ticTacToeStationRules(game) {
       state: ticTacToeGlyphOf[$member],
       key: $each,
       fromState: ticTacToeStationGlyphs,
-      fromKey: ticTacToeMarkCodeOf[$member][$each]
-    )
-    setState(
-      state: ticTacToeMarkInkOf[$member],
-      key: $each,
-      fromState: ticTacToeStationMarkInks,
       fromKey: ticTacToeMarkCodeOf[$member][$each]
     )
   }

@@ -797,6 +797,16 @@ the board is dynamic and ephemeral but physical while it stands. The old
 physical chess table is retired with no side-by-side comparison kept, and the
 single-purpose game displays retire as the owner migrates them.
 
+**A board's glass reads the codes its rules keep.** A point, ring, button or
+line that changes colour is a paint listing its inks, whose colour names the
+whole-number cell the game's rules already write (a ring's code, a chair held,
+the game browsed), so the paint takes the ink that value numbers
+(`PalettePaintDocument.Inks`). No rule copies an ink into a Text row: such rows
+cost a text slot a cell at every station, a second write each time a code
+changed, and a lookup row every station's rules read. One cell may light many
+paints, each listing its own inks: every pip of the chooser reads the browsed
+game, lit only at its own place.
+
 **The web and the phone are entry points to Puck (the owner's rulings).** Anyone
 may play there. Each card game is playable on the website and on a phone on its
 own, solo or with others, under the same rules as the gallery's stations: the

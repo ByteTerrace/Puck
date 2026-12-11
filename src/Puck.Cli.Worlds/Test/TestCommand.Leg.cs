@@ -379,8 +379,9 @@ public static partial class TestCommand {
     /// <returns>The command.</returns>
     public static Command Create() {
         var filterOption = new Option<string[]>("--filter") { Description = "Run only worlds whose generated name or authored test name matches a glob (* and ?); repeat to select alternatives. Applies to reproduce, record and compare; reports the skipped count. No matches refuses." };
-        var pathArgument = new Argument<string>(name: "path") {
-            Description = "A .puck source whose `test` blocks generate test worlds, a test-world document, or a directory of either.",
+        var pathArgument = new Argument<string[]>(name: "paths") {
+            Arity = ArgumentArity.OneOrMore,
+            Description = "Each a .puck source whose `test` blocks generate test worlds, a test-world document, or a directory of either; every path's worlds run as one set, sharing one build, compile session and pool of workers.",
         };
         var worldArtifactOption = new Option<string?>(name: "--world-artifact") {
             DefaultValueFactory = static _ => null,
@@ -434,7 +435,9 @@ public static partial class TestCommand {
             Boots each test world through the real Puck.World executable, headless and unpaced, to the tick its own
             schedule section declares its state export at, then reads that export's verdict rows: one line per verdict
             naming the gate and the values it saw. A `.puck` source is compiled first and the worlds its `test`
-            blocks generate are what run. --reproduce restores the starting checkpoint and replays recorded input.
+            blocks generate are what run. Several paths run as one set: one build, one compile session (the modules
+            their sources share compose once) and one pool of workers. --reproduce restores the starting checkpoint
+            and replays recorded input.
             --workers runs every scenario at each worker count and requires the counts to agree; --record and --compare
             keep a run's hashes, snapshots, exports and crossing log and compare a later run against them. Exit codes are 0 for
             every verdict passing; 1 for a failing verdict, a reproduction that diverged, or worker counts or a recording
@@ -452,7 +455,7 @@ public static partial class TestCommand {
             json: parseResult.GetValue(option: jsonOption),
             keep: parseResult.GetValue(option: keepOption),
             measure: parseResult.GetValue(option: measureOption),
-            path: (parseResult.GetValue(argument: pathArgument) ?? string.Empty),
+            paths: (parseResult.GetValue(argument: pathArgument) ?? []),
             reproduce: parseResult.GetValue(option: reproduceOption),
             worldArtifact: parseResult.GetValue(option: worldArtifactOption)
         ));

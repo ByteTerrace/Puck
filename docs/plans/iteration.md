@@ -74,7 +74,7 @@ work remains after an unrelated library edit and an unchanged recompile.
 - [medium] A reload that rebakes a creation shows its state-bound paints at
   their authored defaults until the state they read changes again: in the
   board games lab, after a few reloads of `worlds/standard/game-station.puck`,
-  the chess board's squares (`chessStationBoardInkOf0`, the bare glass's ink in
+  the chess board's squares (`chessStationShowOf0`, 0 for the bare glass's ink in
   state) drew lit under tic-tac-toe; a fresh boot drew them bare. Seed a rebaked
   paint from the mirror's current cell, not the document's initial value.
 - [medium] A reload that changes a prototype a placement wears through

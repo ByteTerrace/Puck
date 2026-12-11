@@ -100,6 +100,29 @@ public static class WorldColor {
         )
         );
     }
+    /// <summary>Returns whether a paint that lists inks may read a cell: a state binding naming a declared Int or Bool
+    /// cell, whose value numbers the ink the paint takes (<see cref="Puck.World.Authoring.PalettePaintDocument.InkOf"/>).</summary>
+    /// <param name="definition">The definition the binding is checked against.</param>
+    /// <param name="value">The paint's authored colour, the binding.</param>
+    /// <returns>Whether the binding names a declared Int or Bool cell.</returns>
+    public static bool IsInkCell(WorldDefinition definition, string? value) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        return (
+            (StateBinding.Parse(token: value) is (var row, var key, _)) &&
+            WorldStateReader.TryRead(
+            definition: definition,
+            engineTick: 0UL,
+            key: key,
+            rawValue: out _,
+            row: out var stateRow,
+            rowName: row,
+            text: out _,
+            tick: 0UL
+        ) &&
+            (stateRow.Kind is CellKind.Int or CellKind.Bool)
+        );
+    }
     /// <summary>Formats an RGB triple (each component in <c>[0, 1]</c>) as an uppercase <c>#RRGGBB</c> hex string,
     /// matching the catalog's stored convention.</summary>
     /// <param name="rgb">The RGB color.</param>
@@ -116,4 +139,6 @@ public static class WorldColor {
 
     /// <summary>The refusal every color-bearing field shares.</summary>
     public const string Grammar = "must be #RRGGBB, or state.<row>[.<key>] naming a Text cell that holds one";
+    /// <summary>The refusal of a paint with inks whose colour names no whole-number cell.</summary>
+    public const string InkGrammar = "must be state.<row>[.<key>] naming an Int or Bool cell, whose value numbers the paint's ink";
 }

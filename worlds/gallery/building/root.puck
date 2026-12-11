@@ -58,7 +58,7 @@ function galleryForecourtSpawn(frame) = {
 // The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) when
 // `lifts` is enabled and, while level 2 holds the game stations, room for each station's largest game.
 function galleryStandBodies(floors) = ((galleryModulesOf(floors).lifts ? length(galleryLifts) : 0) +
-  (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
+  (galleryModulesOf(floors).gameStations ? gameStationRoomBodies(galleryRoomStood) : 0))
 
 // The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
 // (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries (toybox.puck), each rental

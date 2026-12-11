@@ -24,19 +24,19 @@ public static partial class TestCommand {
     private const string ScratchPrefix = "puck-test-";
 
 
-    /// <summary>Runs <c>puck test</c> over the test worlds under <paramref name="path"/> as the verb does, each batch in a
+    /// <summary>Runs <c>puck test</c> over the test worlds under <paramref name="paths"/> as the verb does, each batch in a
     /// fresh worker process that exits with it, for a host that runs tests in its own process (the local Operator). The
     /// report goes to standard output and error, as the verb's does.</summary>
-    /// <param name="path">The test world, or the directory holding test worlds.</param>
+    /// <param name="paths">The test worlds, sources or directories holding them, all run as one set.</param>
     /// <param name="filters">The <c>--filter</c> globs; empty for every world.</param>
     /// <param name="reproduce">Whether recorded input must reproduce every authority (<c>--reproduce</c>).</param>
     /// <param name="jobs">The most workers run at once (<c>--jobs</c>).</param>
     /// <returns>The verb's exit code: 0 pass, 1 fail, 2 refused.</returns>
-    public static int Run(string path, IReadOnlyList<string> filters, bool reproduce, int jobs) => Run(
-        cacheDirectory: null, compare: null, filters: [.. filters], jobs: jobs, keep: null, path: path, record: null, reproduce: reproduce,
+    public static int Run(IReadOnlyList<string> paths, IReadOnlyList<string> filters, bool reproduce, int jobs) => Run(
+        cacheDirectory: null, compare: null, filters: [.. filters], jobs: jobs, keep: null, paths: paths, record: null, reproduce: reproduce,
         worldArtifact: null, workers: null);
 
-    private static int Run(string path, string? worldArtifact, string? keep, int jobs, bool reproduce, string? cacheDirectory, string? workers, string? record, string? compare, string[] filters, bool json = false, bool measure = false) {
+    private static int Run(IReadOnlyList<string> paths, string? worldArtifact, string? keep, int jobs, bool reproduce, string? cacheDirectory, string? workers, string? record, string? compare, string[] filters, bool json = false, bool measure = false) {
         using var records = CliJsonLines.Open(json: json);
 
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
@@ -70,7 +70,7 @@ public static partial class TestCommand {
                     jobs: jobs,
                     legs: legs,
                     measure: measure,
-                    path: path,
+                    paths: paths,
                     record: record,
                     records: records,
                     repositoryRoot: repositoryRoot,
@@ -92,7 +92,7 @@ public static partial class TestCommand {
             jobs: jobs,
             legs: legs,
             measure: measure,
-            path: path,
+            paths: paths,
             record: record,
             records: records,
             repositoryRoot: repositoryRoot,
@@ -103,24 +103,31 @@ public static partial class TestCommand {
     }
     // One run of the verb inside runDirectory: the --keep directory, or a run directory the caller concludes with the
     // exit code this returns.
-    private static int RunIn(string path, string? worldArtifact, int jobs, bool reproduce, string repositoryRoot, string runDirectory, string? cacheDirectory, IReadOnlyList<TestLeg> legs, string? record, string? compare, string[] filters, CliJsonLines? records, bool measure) {
+    private static int RunIn(IReadOnlyList<string> paths, string? worldArtifact, int jobs, bool reproduce, string repositoryRoot, string runDirectory, string? cacheDirectory, IReadOnlyList<TestLeg> legs, string? record, string? compare, string[] filters, CliJsonLines? records, bool measure) {
         var preparation = new WorldBootWork();
         using var attribution = WorldBootWork.Attribute(work: preparation);
 
-        IReadOnlyList<TestWorld> worlds;
-        int filtered;
+        // Every path's worlds run as one set: one build, one compile session and one pool of worker processes, so the
+        // modules several sources share compose once.
+        var worlds = new List<TestWorld>();
+        var filtered = 0;
+        var globs = filters.Select(static pattern => new CliGlob(pattern)).ToArray();
         using (measure ? new CompilationMeasurement() : null) {
-            if (!TryCollectWorlds(
-                filters: filters.Select(static pattern => new CliGlob(pattern)).ToArray(),
-                filtered: out filtered,
-                generatedDirectory: Path.Combine(path1: runDirectory, path2: "generated"),
-                path: path,
-                reason: out var collectReason,
-                worlds: out worlds
-            )) {
-                Console.Error.WriteLine(value: $"ERROR: {collectReason}");
+            foreach (var path in paths.Select(static path => Path.GetFullPath(path: path)).Distinct(comparer: StringComparer.OrdinalIgnoreCase)) {
+                if (!TryCollectWorlds(
+                    filters: globs,
+                    filtered: out var pathFiltered,
+                    generatedDirectory: Path.Combine(path1: runDirectory, path2: "generated"),
+                    path: path,
+                    reason: out var collectReason,
+                    worlds: out var pathWorlds
+                )) {
+                    Console.Error.WriteLine(value: $"ERROR: {collectReason}");
 
-                return 2;
+                    return 2;
+                }
+                filtered += pathFiltered;
+                worlds.AddRange(collection: pathWorlds);
             }
         }
 

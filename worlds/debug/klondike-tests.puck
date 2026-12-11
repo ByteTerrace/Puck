@@ -15,7 +15,7 @@ documentId: "klondike-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation])
+gameStationRoom(stations: [rootStation], games: gameStationGames(["chess", "klondike"]))
 
 
 // The deal: a card a tick gathers, shuffles, then deals the 28 cards of the tableau; the stock keeps 24.

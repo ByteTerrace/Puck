@@ -3290,6 +3290,10 @@ export type PalettePaintDocument = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Gets the inks the paint's colour chooses from, or null. The list is owned.
+   */
+  inks?: (string | null)[] | null;
 };
 
 export type PalettePaintDocumentVariant2 = {
@@ -3361,6 +3365,10 @@ export type PalettePaintDocumentVariant2 = {
    * The width, in the frame's units (metres in world space), the paint's edge feathers over, centred on the primitive's surface (or the stroke's edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.
    */
   softness?: number | null;
+  /**
+   * Gets the inks the paint's colour chooses from, or null. The list is owned.
+   */
+  inks?: string[] | null;
 };
 
 /**

@@ -96,10 +96,13 @@ let sudokuStationLook = {
   label: gameStationLook.label
   lines: gameStationLook.title
 }
-// The ink codes the rules write, which key `sudokuStationInks`: a cell's fills, a digit's inks and a button's.
+// The ink codes the rules write, a cell's fills, a digit's inks and a button's, each the place of its ink in its list.
 let sudokuStationFills = { cell: 0, cellAlt: 1, peer: 2, cursor: 3, rival: 4 }
-let sudokuStationDigitInks = { given: 10, entered: 11, clash: 12 }
-let sudokuStationButtonInks = { rest: 20, lit: 21, action: 22 }
+let sudokuStationDigitInks = { given: 0, entered: 1, clash: 2 }
+let sudokuStationButtonInks = { rest: 0, lit: 1, action: 2 }
+function sudokuStationFillInkList(look) = [look.cell, look.cellAlt, look.peer, look.cursor, look.rival]
+function sudokuStationDigitInkList(look) = [look.given, look.entered, look.clash]
+function sudokuStationButtonInkList(look) = [look.button, look.lit, look.action]
 // Whether a cell's box is a dark one: the boxes alternate as a chequer, the corners and the centre light.
 function sudokuStationAltBox(k) = ((floor(floor(k / 9) / 3) + floor((k % 9) / 3)) % 2)
 function sudokuStationRestFill(k) = ((sudokuStationAltBox(k) == 1) ? sudokuStationFills.cellAlt :
@@ -123,16 +126,16 @@ function sudokuStationCellPaints(index, k, look) = [
   displayFill(
     [sudokuStationCellAt(k)[0], sudokuStationTop, sudokuStationCellAt(k)[1]],
     [((sudokuStationCell / 2) - 0.005), ((sudokuStationCell / 2) - 0.005)],
-    $"state.sudokuFillInkOf{index}.{k}",
+    $"state.sudokuFillCodeOf{index}.{k}",
     0.006
-  )
+  ) with { inks: sudokuStationFillInkList(look) }
   displayText(
     [sudokuStationCellAt(k)[0], sudokuStationTop, sudokuStationCellAt(k)[1]],
     [((sudokuStationCell / 2) - 0.01), ((sudokuStationCell / 2) - 0.01)],
     $"{{state.sudokuGlyphOf{index}.{k}}}",
-    $"state.sudokuDigitInkOf{index}.{k}",
+    $"state.sudokuDigitCodeOf{index}.{k}",
     0.072
-  )
+  ) with { inks: sudokuStationDigitInkList(look) }
   faceText(
     [sudokuStationCellAt(k)[0], sudokuStationTop, sudokuStationCellAt(k)[1]],
     displayReading,
@@ -154,9 +157,9 @@ function sudokuStationPadPaints(index, look) = flatMap(
         gameStationMid(sudokuStationButtonRect(button))[1]
       ],
       gameStationHalfOf(sudokuStationButtonRect(button)),
-      $"state.sudokuPadInkOf{index}.{button.code}",
+      $"state.sudokuPadCodeOf{index}.{button.code}",
       0.012
-    )
+    ) with { inks: sudokuStationButtonInkList(look) }
     displayText(
       [
         gameStationMid(sudokuStationButtonRect(button))[0]
@@ -273,10 +276,10 @@ template sudokuStationBoard(station, index, game) {
 
 // What the world holds for the stations' Sudoku, inside its `state.world` block: the game's tables, one a station
 // (rules.puck), and for the glass each station's cursors (keyed `near` and `far`, at the board's centre), pencil mode and
-// status line's last code, and its members of the families the board's paints read (each cell's fill and digit inks,
-// digit and pencil marks; each button's ink) with the codes they were last written for; and the lookups every station's
-// rules copy from.
-template sudokuStationState(stations, look = sudokuStationLook) {
+// status line's last code, and its members of the families the board's paints read (each cell's fill and digit codes,
+// which number their inks, and its digit and pencil marks; each button's code); and the lookups every station's rules
+// copy from.
+template sudokuStationState(stations) {
   let count = length(stations)
 
   sudokuState(count: count)
@@ -290,35 +293,10 @@ template sudokuStationState(stations, look = sudokuStationLook) {
   table sudokuDigitCodeOf[count] capacity(81) = map(range(0, 81), k => sudokuStationDigitInks.entered)
   table sudokuDrawnOf[count] capacity(81) = map(range(0, 81), k => 0)
   table sudokuPadCodeOf[count] capacity(14) = map(range(0, 14), code => sudokuStationButtonRest(code))
-  table sudokuFillInkOf[count] capacity(81) = map(
-    range(0, 81),
-    k => (sudokuStationAltBox(k) == 1) ? look.cellAlt : look.cell
-  )
-  table sudokuDigitInkOf[count] capacity(81) = map(range(0, 81), k => look.entered)
   table sudokuGlyphOf[count]: Text capacity(81) = map(range(0, 81), k => "")
   table sudokuMarkTextOf[count]: Text capacity(81) = map(range(0, 81), k => "")
-  table sudokuPadInkOf[count] capacity(14) = map(
-    range(0, 14),
-    code => (sudokuStationButtonRest(code) == sudokuStationButtonInks.action) ? look.action : ((sudokuStationButtonRest(
-      code
-    ) == sudokuStationButtonInks.lit) ? look.lit : look.button)
-  )
   table sudokuButtonNo capacity(14) = range(0, 14)
 
-  // Keyed by the codes `sudokuStationFills`, `sudokuStationDigitInks` and `sudokuStationButtonInks` name.
-  table sudokuStationInks: Text capacity(11) {
-    "0" = look.cell
-    "1" = look.cellAlt
-    "2" = look.peer
-    "3" = look.cursor
-    "4" = look.rival
-    "10" = look.given
-    "11" = look.entered
-    "12" = look.clash
-    "20" = look.button
-    "21" = look.lit
-    "22" = look.action
-  }
   table sudokuStationGlyphs: Text capacity(10) = map(range(0, 10), d => (d == 0) ? "" : $"{d}")
   table sudokuStationMarkTexts: Text capacity(512) = map(range(0, 512), mask => sudokuStationMarkText(mask))
   table sudokuStationLines: Text capacity(length(sudokuStationLineTexts)) = sudokuStationLineTexts
@@ -449,12 +427,6 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     mode: Level
     forEach: sudokuFillCodeOf
     sudokuFillCodeOf[$member][$each] = fill
-    setState(
-      state: sudokuFillInkOf[$member],
-      key: $each,
-      fromState: sudokuStationInks,
-      fromKey: sudokuFillCodeOf[$member][$each]
-    )
   }
 
   // Each cell's digit ink, written when it changes: a clash, then given, then entered.
@@ -467,12 +439,6 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     mode: Level
     forEach: sudokuDigitCodeOf
     sudokuDigitCodeOf[$member][$each] = ink
-    setState(
-      state: sudokuDigitInkOf[$member],
-      key: $each,
-      fromState: sudokuStationInks,
-      fromKey: sudokuDigitCodeOf[$member][$each]
-    )
   }
 
   // Each cell's digit and pencil marks, written when either changes.
@@ -517,12 +483,6 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     mode: Level
     forEach: sudokuPadCodeOf
     sudokuPadCodeOf[$member][$each] = want
-    setState(
-      state: sudokuPadInkOf[$member],
-      key: $each,
-      fromState: sudokuStationInks,
-      fromKey: sudokuPadCodeOf[$member][$each]
-    )
   }
 
   // The status line while Sudoku is shown: the level, solved, or a deal under way.

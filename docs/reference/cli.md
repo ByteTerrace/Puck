@@ -1950,6 +1950,8 @@ starting inventories and incomplete persisted hash tapes are refused by name.
 Go's rules (`go-tests.puck`) and its game station (`go-station-tests.puck`),
 Sternhalma's (`sternhalma-tests.puck`, `sternhalma-station-tests.puck`) and
 backgammon's (`backgammon-tests.puck`, `backgammon-station-tests.puck`),
+Spider's (`spider-tests.puck`, `spider-station-tests.puck`, `spider-tables-tests.puck`),
+poker's (`poker-tests.puck`, `poker-computer-tests.puck`, `poker-station-tests.puck`),
 beside it run with the same flags. Live scope
 control is [`replay.scope`](state/worlds.md#hashes-checkpoints-and-replay).
 
@@ -2075,6 +2077,8 @@ travels and any boot can be asked to load one:
 ```text
 puck test <path>                       a .puck source, a *.world.json document, or a
                                        directory of either
+puck test <path> <path> ...            every path's worlds as one set: one build, one
+                                       compile session and one pool of workers
 puck test <path> --world-artifact <p>  boot this already-built Puck.World.dll instead of
                                        the stored build of the checkout's sources
 puck test <path> --keep <dir>          run in <dir> and keep it: every generated test world

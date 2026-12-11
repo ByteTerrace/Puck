@@ -197,7 +197,12 @@ function backgammonStationQuarterRect(points) = {
 // A quarter's paints on station `index`'s board: each point's triangle in its ink, then its outline.
 function backgammonStationQuarterPaints(index, points, look) = concat(
   map(points, i => backgammonStationTriangle(i, ((i % 2) == 0) ? look.pointDark : look.pointLight)),
-  map(points, i => backgammonStationTriangle(i, $"state.backgammonRingInkOf{index}.{i}", 0.004))
+  map(
+    points,
+    i => backgammonStationTriangle(i, $"state.backgammonRingCodeOf{index}.{i}", 0.004) with {
+      inks: backgammonStationRingInks(look)
+    }
+  )
 )
 // A column's rectangle, and its half nearer or farther.
 function backgammonStationColumnRect(column, z0, z1) = {
@@ -216,15 +221,15 @@ function backgammonStationBarPaints(index, look) = [
   displayRing(
     [backgammonStationColumnX(backgammonStationBarColumn), (backgammonStationTop + 0.0004), -0.38],
     [(backgammonStationCell * 0.44), 0.3],
-    $"state.backgammonRingInkOf{index}.24",
+    $"state.backgammonRingCodeOf{index}.24",
     0.004
-  )
+  ) with { inks: backgammonStationRingInks(look) }
   displayRing(
     [backgammonStationColumnX(backgammonStationBarColumn), (backgammonStationTop + 0.0004), 0.38],
     [(backgammonStationCell * 0.44), 0.3],
-    $"state.backgammonRingInkOf{index}.26",
+    $"state.backgammonRingCodeOf{index}.26",
     0.004
-  )
+  ) with { inks: backgammonStationRingInks(look) }
 ]
 // The trays' paints: each side's tray, outlined in its ink (25 White's, 27 Black's), and its pip count beside it.
 function backgammonStationTrayPaints(index, look) = flatMap(
@@ -242,9 +247,9 @@ function backgammonStationTrayPaints(index, look) = flatMap(
     displayRing(
       [backgammonStationColumnX(backgammonStationTrayColumn), (backgammonStationTop + 0.0004), (tray.sign * 0.48)],
       [(backgammonStationCell * 0.44), 0.19],
-      $"state.backgammonRingInkOf{index}.{tray.ring}",
+      $"state.backgammonRingCodeOf{index}.{tray.ring}",
       0.004
-    )
+    ) with { inks: backgammonStationRingInks(look) }
     displayText(
       [backgammonStationColumnX(backgammonStationTrayColumn), (backgammonStationTop + 0.0004), (tray.sign * 0.18)],
       [(backgammonStationCell * 0.45), 0.03],
@@ -288,7 +293,7 @@ template backgammonStationPrototype(station, index, look = backgammonStationLook
                 backgammonStationScore(index),
                 gameStationLineInk(index, gameStationPlaces[0]),
                 0.024
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
           (look.glass with {
@@ -301,7 +306,7 @@ template backgammonStationPrototype(station, index, look = backgammonStationLook
                 0.024,
                 "center",
                 displayReadingFar
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
         ]
@@ -661,9 +666,9 @@ template backgammonStationSpots() {
 // What the world holds for the stations' backgammon, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by
 // station); the points each station lights for a selected checker (the landing by each die and the selection it was read
-// for); each station's status line's last code; each point's outline code and ink; each body's number, keyed by its
-// placement; the pool's rows; and the status lines.
-template backgammonStationState(stations, look = backgammonStationLook) {
+// for); each station's status line's last code; each point's outline code, which numbers the outline's ink in
+// `backgammonStationRingInks`; each body's number, keyed by its placement; the pool's rows; and the status lines.
+template backgammonStationState(stations) {
   let count = length(stations)
 
   backgammonState(count: count, pace: 40, stepPace: 14, playing: 0)
@@ -676,7 +681,6 @@ template backgammonStationState(stations, look = backgammonStationLook) {
     table $"backgammon{field}" capacity(count) = map(range(0, count), s => -1)
   }
   table backgammonRingCodeOf[count] capacity(28) = map(range(0, 28), k => backgammonStationRings.rest)
-  table backgammonRingInkOf[count]: Text capacity(28) = map(range(0, 28), k => look.rest)
   table backgammonRingNo capacity(28) = range(0, 28)
   table backgammonStationBodyOf[count] as s capacity(48) {
     for body in backgammonStationBodyNumbers(stations[s]) {
@@ -725,7 +729,7 @@ rule template backgammonStationAsk(side, action, from = -1, die = 0) {
 // shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck)
 // and the computer's; then the hints, the outlines, the holodeck, which stands each checker in its spot and each die and
 // the cube on their faces, and the status line. A chair's press is taken only while the station's mailbox is empty.
-template backgammonStationRules(game, count, look = backgammonStationLook) {
+template backgammonStationRules(game, count) {
   rule "backgammon-station-follow" {
     local shown = gameStationGame[$member] == game
     when backgammonTable[$member] != shown
@@ -956,13 +960,6 @@ template backgammonStationRules(game, count, look = backgammonStationLook) {
     mode: Level
     forEach: backgammonRingCodeOf
     backgammonRingCodeOf[$member][$each] = code
-    // The ink is written from the look's literals rather than copied from a shared lookup row, which every station's
-    // every place would read, so a change to it would wake them all.
-    for (ink, c) in backgammonStationRingInks(look) {
-      if code == c {
-        setState(state: backgammonRingInkOf[$member], key: $each, text: ink)
-      }
-    }
   }
 
   // The holodeck: the station's pool stands while it shows backgammon, one write; within it every checker stands, each

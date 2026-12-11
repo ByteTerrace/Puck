@@ -91,8 +91,9 @@ as one set of rules plus each station's own change ([Cost](#cost)).
 - **Every station's state**, a cell under its place or its member of a family of
   rows: the rows its paints and the console read (`gameStationGame`, -1 while
   choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationDescription`,
-  `gameStationStatus`, `gameStationPickOf<i>`, `gameStationPipInkOf<i>`, the
-  chess board's `chessStationBoardInkOf<i>` and `chessStationRingInkOf<i>`), its
+  `gameStationStatus`, `gameStationPickOf<i>`, the chess board's
+  `chessStationShowOf<i>` and `chessStationRingCodeOf<i>`, each a code that
+  numbers its paints' inks), its
   chairs (`gameStationChairOf<i>`, the presses beside it, and each chair's press
   in `gameStationPressOf<i>`), its chess game
   (`chessTurn<i>`, `chessBoard<i>`, `chessPieceCellOf<i>` and the rest of
@@ -372,11 +373,29 @@ other side also has a checker on the bar or in the winner's home board). The
 score line keeps each side's points and the cube's stake, each tray shows its
 side's pip count, and the points the last turn moved between show brighter.
 
+Spider is played on two decks, with one, two or four suits (four unless the world
+authors fewer). Ten columns are dealt, 54 cards with only each column's last face
+up, and 50 wait in the stock. Move a card, or a run of one suit in descending
+order, onto a card one rank higher of any suit or onto an empty column; pick the
+stock to deal one card onto every column, which it refuses while any column
+stands empty. A finished run from king to ace of one suit leaves for the finished
+places, and eight of them win. The 104 cards are bodies, so a world stands Spider
+at as many stations at once as its body capacity admits; another station shows
+that Spider is playing at another table until one stops.
+
+Poker is no-limit Texas hold'em for two to four players, one at each place that
+sits down, the computer at every empty chair. Each seat sees only its own two
+cards; the button, the blinds, the flop, turn and river follow, and a hand ends at
+the showdown (the best five of the seven cards) or when every other seat folds,
+side pots split among the seats each covers. On your turn your console's buttons
+fold, check or call, raise by the least raise, half the pot or the pot, or put in
+everything.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts`, `go`, `sternhalma` or `backgammon` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts`, `go`, `sternhalma`, `backgammon`, `spider` or `poker` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -406,6 +425,8 @@ side's pip count, and the points the last turn moved between show brighter.
 | Read a station's Sternhalma | `world.state sternhalmaTurn`, `sternhalmaWinner` (-1 playing, a side, 6 drawn), `sternhalmaMoves`, `sternhalmaSidesOf`, `sternhalmaRefusal`, `sternhalmaWins0` to `sternhalmaWins5` (one cell a station), `world.state sternhalmaBoard<i>` (each hole's marble plus one, 0 empty), `sternhalmaMarbleOf<i>` (each marble's hole) |
 | Play a station's backgammon | `backgammon.roll <i> <side>`, `backgammon.move <i> <side> <from> <die>` (side 1 White, 2 Black; points 0 to 23 along White's way home, 24 the side's bar), `backgammon.double <i> <side>`, `backgammon.take <i> <side>`, `backgammon.drop <i> <side>`, `backgammon.new <i>` |
 | Read a station's backgammon | `world.state backgammonTurn`, `backgammonDie1`, `backgammonDie2`, `backgammonLeft1`, `backgammonLeft2`, `backgammonBar1`, `backgammonBar2`, `backgammonOff1`, `backgammonOff2`, `backgammonCube`, `backgammonOwner`, `backgammonOffer`, `backgammonWinner`, `backgammonPoints`, `backgammonScore1`, `backgammonScore2`, `backgammonRefusal` (one cell a station), `world.state backgammonPointOf<i>` (each point's checkers, White's positive), `backgammonSpotOf<i>` (where each checker stands) |
+| Play a station's Spider | `spider.deal <i>`, `spider.draw <i>`, `spider.move <i> ...` (the station's number first, as every station command takes; `help spider.move` names the piles) |
+| Play a station's poker | `poker.fold`, `poker.call`, `poker.raise`, `poker.allin` (a station and a seat), `poker.deal <i>`, `poker.match <i>` |
 
 ## Cost
 
@@ -510,5 +531,13 @@ starting the next game), and [`backgammon-tests.puck`](../debug/backgammon-tests
 its rules: the opening roll, steps, blocked points, hitting, entering from the
 bar, the use-both and higher-die rules, bearing off, gammons and backgammons,
 doubles, a roll that cannot be played, the cube taken and dropped, and the
-computer playing a game through. Run them with
+computer playing a game through.
+[`spider-tests.puck`](../debug/spider-tests.puck),
+[`spider-station-tests.puck`](../debug/spider-station-tests.puck) and
+[`spider-tables-tests.puck`](../debug/spider-tables-tests.puck) hold Spider's
+rules, its glass and the quota of stations that stand it at once;
+[`poker-tests.puck`](../debug/poker-tests.puck),
+[`poker-computer-tests.puck`](../debug/poker-computer-tests.puck) and
+[`poker-station-tests.puck`](../debug/poker-station-tests.puck) hold poker's
+betting, side pots, showdowns and computer, and its glass. Run them with
 `puck test <file> --reproduce --jobs 1`.

@@ -11,7 +11,12 @@ documentId: "sternhalma-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 9, activation: [Eager, Eager, OnDemand, OnDemand])
+gameStationRoom(
+  stations: [rootStation],
+  start: 0,
+  activation: [Eager, Eager, OnDemand, OnDemand],
+  games: gameStationGames(["sternhalma"])
+)
 
 // With both chairs empty the computer plays both sides, and the marbles stand in their holes.
 test "the computer plays both empty chairs" {

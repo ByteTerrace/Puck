@@ -30,9 +30,10 @@
 // a square's cell is the chess board's own (8 * row + column): rank 1 nearest the near chair and the a-file (column 7)
 // at its left, White's side. The near chair plays White and the far chair Black; the computer plays whichever side no
 // one sits for (Black when no one sits at all, and neither while both chairs are taken). Anyone else watches. A square
-// is two paints: its fill, light or dark, whose colour is the station's board ink (the bare glass while another game is
-// shown, so the board comes and goes in two writes), and over it a ring whose colour is the square's own: the bare glass
-// at rest, so it draws the board's grid, and lit for a chair's cursor, a lifted piece and the last move.
+// is two paints: its fill, light or dark while the station shows chess and the bare glass otherwise (one cell a station,
+// `chessStationShowOf`, so the board comes and goes in one write), and over it a ring in the ink its square's code
+// numbers: the bare glass at rest, so it draws the board's grid, and lit for a chair's cursor, a lifted piece and the
+// last move.
 //
 // A chair points at a square or steps its cursor; on its side's turn, with the board at rest, a pick on its own piece
 // lifts that piece's body, which then hovers over the chair's cursor; a pick on another square sets it down there, a
@@ -63,8 +64,9 @@ let chessStationParity = map(range(0, 64), cell => ((floor(cell / 8) + (cell % 8
 let chessStationDrop = 0.03
 let chessStationHover = 0.25
 let chessStationSpawn = 0.3
-// The rings' codes, which name their inks in `chessStationInks`.
-let chessStationRings = { last: 2, picked: 3, cursor: 4, rest: 5, rival: 6 }
+// The rings' codes, each the place of its ink in `chessStationRingInks`.
+let chessStationRings = { rest: 0, last: 1, picked: 2, cursor: 3, rival: 4 }
+function chessStationRingInks(look) = [look.off, look.last, look.picked, look.cursor, look.rival]
 let chessStationLineTexts = [
   "WHITE TO MOVE", "BLACK TO MOVE", "WHITE IS IN CHECK", "BLACK IS IN CHECK", "THE COMPUTER IS MOVING", "DRAWN"
 ]
@@ -149,32 +151,32 @@ function chessStationPawnLooks(stations) = flatMap(
   )
 )
 
-// A square's two paints on station `index`'s glass: its fill in the station's board ink and its ring in its own.
-function chessStationSquarePaints(station, index, cell) = [
+// A square's two paints on station `index`'s glass: its fill, its square's colour while the station shows chess and the
+// bare glass's otherwise, and its ring in the ink its code numbers (`chessStationRingInks`).
+function chessStationSquarePaints(station, index, cell, look = gameStationLook) = [
   displayFill(
     gameStationWorld(station, chessStationSquareAt(cell)[0], chessStationSquareAt(cell)[1]),
     [0.073, 0.073],
-    ((chessStationParity[cell] == 0) ? $"state.chessStationBoardInkOf{index}.light" :
-      $"state.chessStationBoardInkOf{index}.dark"),
+    $"state.chessStationShowOf{index}.shown",
     0.004,
     gameStationReading(station)
-  )
+  ) with { inks [look.off, ((chessStationParity[cell] == 0) ? look.light : look.dark)] }
   displayRing(
     gameStationWorld(station, chessStationSquareAt(cell)[0], chessStationSquareAt(cell)[1]),
     [0.066, 0.066],
-    $"state.chessStationRingInkOf{index}.{cell}",
+    $"state.chessStationRingCodeOf{index}.{cell}",
     0.009,
     0.25,
     gameStationReading(station)
-  )
+  ) with { inks: chessStationRingInks(look) }
 ]
 
 // The board's paints on station `index`'s glass, and the bands of the board area its panels split at
 // (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's
 // 16 paints and leaves room for another game's.
-function chessStationPaints(station, index) = flatMap(
+function chessStationPaints(station, index, look = gameStationLook) = flatMap(
   range(0, 64),
-  cell => chessStationSquarePaints(station, index, cell)
+  cell => chessStationSquarePaints(station, index, cell, look)
 )
 let chessStationBands = concat(
   [gameStationBoard.z0],
@@ -223,26 +225,9 @@ template chessStationEmblem() {
   }
 }
 
-// What the world holds for the stations' boards: each station's square rings' inks (a member a station keyed by cell)
-// and its two square inks, the inks and status lines every station's rules copy from, the creation each piece code
-// wears (keyed by the code), and the pawns' looks.
-template chessStationDisplayState(stations, look = gameStationLook) {
-  let count = length(stations)
-
-  table chessStationRingInkOf[count] capacity(64) = map(range(0, 64), cell => look.off)
-  table chessStationBoardInkOf[count] capacity(2) {
-    light = look.light
-    dark = look.dark
-  }
-  table chessStationInks: Text capacity(7) {
-    light = look.light
-    dark = look.dark
-    "2" = look.last
-    "3" = look.picked
-    "4" = look.cursor
-    "5" = look.off
-    "6" = look.rival
-  }
+// What the world holds for the stations' boards: the status lines every station's rules copy from, the creation each
+// piece code wears (keyed by the code), and the pawns' looks.
+template chessStationDisplayState(stations) {
   table chessStationLines: Text capacity(length(chessStationLineTexts)) {
     for code in range(0, length(chessStationLineTexts)) {
       $"{code}" = chessStationLineTexts[code]
@@ -675,19 +660,12 @@ template chessStationHolodeck(game) {
 
 // The glass, one set for every station after the holodeck: the board's fills, the squares' rings and the status line.
 template chessStationGlass(game) {
-  // The board's fills show while chess is shown and take the bare glass's colour otherwise: two writes when it changes.
+  // The board's fills show while chess is shown and take the bare glass's colour otherwise, by the one cell they read.
   rule "chess-station-board" {
     local shown = gameStationGame[$member] == game
     when search(ply) == 0 and chessStationShowOf[$member].shown != shown
     mode: Level
     forEach: gameStationOf
-    if shown {
-      setState(state: chessStationBoardInkOf[$member], key: light, fromState: chessStationInks, fromKey: light)
-      setState(state: chessStationBoardInkOf[$member], key: dark, fromState: chessStationInks, fromKey: dark)
-    } else {
-      setState(state: chessStationBoardInkOf[$member], key: light, fromState: chessStationInks, fromKey: 5)
-      setState(state: chessStationBoardInkOf[$member], key: dark, fromState: chessStationInks, fromKey: 5)
-    }
     chessStationShowOf[$member].shown = shown
   }
 
@@ -716,12 +694,6 @@ template chessStationGlass(game) {
     mode: Level
     forEach: chessStationRingCodeOf
     chessStationRingCodeOf[$member][$each] = want
-    setState(
-      state: chessStationRingInkOf[$member],
-      key: $each,
-      fromState: chessStationInks,
-      fromKey: chessStationRingCodeOf[$member][$each]
-    )
   }
 
   // The status line while chess is shown: whose move it is, a check, the computer at work or a draw.

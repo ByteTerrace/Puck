@@ -13,13 +13,13 @@ import "../gallery/game-stations"
 
 let stations = [{ id: "one", at [0, -0.5, 0] }, { id: "two", at [4, -0.5, 0] }]
 
-gameStationRoom(stations: stations)
+gameStationRoom(stations: stations, games: gameStationGames(["chess", "freecell"]))
 
 
 // The deal: a card a tick gathers, shuffles, then deals the 52 cards across the eight columns, 7, 7, 7, 7, 6, 6, 6, 6.
 test "the seeded deal fills the eight columns and leaves the cells and foundations empty" {
   given {
-    gameStationGame[0] = 2
+    gameStationGame[0] = 1
   }
   when {
     ticks 400
@@ -40,7 +40,7 @@ test "the seeded deal fills the eight columns and leaves the cells and foundatio
 // A free cell is empty after the deal, so a move out of it is refused and the piles stand as dealt.
 test "a move out of an empty free cell is refused" {
   given {
-    gameStationGame[0] = 2
+    gameStationGame[0] = 1
   }
   when {
     ticks 400
@@ -60,7 +60,7 @@ test "a move out of an empty free cell is refused" {
 // its chess game where it began.
 test "a game at one station never touches another" {
   given {
-    gameStationGame[0] = 2
+    gameStationGame[0] = 1
   }
   when {
     ticks 400
@@ -88,7 +88,7 @@ test "a game at one station never touches another" {
 // answers either way (the deal's cards decide whether it plays) while the run is put down.
 test "a pick lifts a column's last card" {
   given {
-    gameStationGame[0] = 2
+    gameStationGame[0] = 1
   }
   when {
     ticks 120
@@ -111,7 +111,7 @@ test "a pick lifts a column's last card" {
 
 test "a pick on a foundation asks for the lifted card and is answered" {
   given {
-    gameStationGame[0] = 2
+    gameStationGame[0] = 1
   }
   when {
     ticks 120
@@ -138,7 +138,7 @@ test "a pick on a foundation asks for the lifted card and is answered" {
 // A foundation gives up no card: the pick over an empty one lifts nothing.
 test "a pick on a foundation with nothing lifted lifts nothing" {
   given {
-    gameStationGame[0] = 2
+    gameStationGame[0] = 1
   }
   when {
     ticks 120

@@ -732,6 +732,22 @@ public static partial class WorldDefinitionValidator {
         }
     }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
+    // A slot's paints' colours against this world: a paint with inks reads a whole-number cell, any other a colour as a
+    // slot's own colour does. A creation's named colour (`@<name>`) the canonicalizer already resolved.
+    private static void ValidatePaintColors(WorldDefinition definition, IReadOnlyList<Puck.World.Authoring.PalettePaintDocument>? paints, string path, List<string> errors) {
+        for (var index = 0; (index < (paints?.Count ?? 0)); index++) {
+            if (paints![index] is not { } paint) {
+                continue;
+            }
+            if (paint.Inks is not null) {
+                if (!WorldColor.IsInkCell(definition: definition, value: paint.Color)) {
+                    errors.Add(item: $"{path}.paints[{index}].color '{paint.Color}' {WorldColor.InkGrammar}.");
+                }
+            } else if (!CreationColors.IsReference(value: paint.Color) && !IsColor(definition: definition, value: paint.Color)) {
+                errors.Add(item: $"{path}.paints[{index}].color {WorldColor.Grammar}.");
+            }
+        }
+    }
     // A slot's text paints: each draws through this world's fonts and reads this world's state.
     private static void ValidateTextPaints(WorldDefinition definition, IReadOnlyList<Puck.World.Authoring.PalettePaintDocument>? paints, string path, bool hasTextCatalog, HashSet<string> fontNames, List<string> errors) {
         for (var paint = 0; (paint < (paints?.Count ?? 0)); paint++) {
@@ -883,9 +899,11 @@ public static partial class WorldDefinitionValidator {
                 }
             }
 
-            // A text paint draws through this world's fonts and reads this world's state.
+            // A text paint draws through this world's fonts and reads this world's state, and every paint's colour binds
+            // against this world as a slot's does.
             for (var slot = 0; (slot < palette.Count); slot++) {
                 ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]");
+                ValidatePaintColors(definition: definition, errors: errors, paints: palette[slot].Paints, path: $"{documentPath}.palette[{slot}]");
             }
             // An attachment's palette entries bind and paint against this world as the base's own entries do.
             for (var entry = 0; (entry < (creation.Document.PaletteAttach?.Count ?? 0)); entry++) {
@@ -898,6 +916,8 @@ public static partial class WorldDefinitionValidator {
                 }
                 ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Define?.Paints, path: $"{entryPath}.define");
                 ValidateTextPaints(definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: hasTextCatalog, paints: attach.Paints, path: entryPath);
+                ValidatePaintColors(definition: definition, errors: errors, paints: attach.Define?.Paints, path: $"{entryPath}.define");
+                ValidatePaintColors(definition: definition, errors: errors, paints: attach.Paints, path: entryPath);
             }
 
             // Derived-camera names are `creation:{placementId}:{feed}` (Arc 7), so two eyes sharing a feed name would

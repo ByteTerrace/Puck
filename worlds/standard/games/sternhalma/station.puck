@@ -115,8 +115,8 @@ function sternhalmaStationMarbleLook(side) = {
 // The ring codes the rules write, which choose a ring's ink: rest, each chair's cursor (in its place's colour), the
 // selected marble, a hole it can reach, and the last move.
 let sternhalmaStationRings = { rest: 0, near: 1, left: 2, far: 3, right: 4, picked: 5, reach: 6, last: 7 }
-// A ring's ink by its code. It is the code's alone, so the rule that writes it chooses among eight literals; a point's
-// colour lies in its sockets, painted once.
+// A ring's ink by its code, which the ring's paint takes by the code its hole holds; a point's colour lies in its
+// sockets, painted once.
 function sternhalmaStationRingInks(look) = [
   look.rest
   gameStationPlaces[0].ink
@@ -156,10 +156,10 @@ function sternhalmaStationBandPaints(index, band, look) = concat(
     k => displayRing(
       [sternhalmaStationHoleAt(k)[0], (sternhalmaStationTop + 0.0004), sternhalmaStationHoleAt(k)[1]],
       [sternhalmaStationRing, sternhalmaStationRing],
-      $"state.sternhalmaRingInkOf{index}.{k}",
+      $"state.sternhalmaRingCodeOf{index}.{k}",
       0.006,
       0.96
-    )
+    ) with { inks: sternhalmaStationRingInks(look) }
   )
 )
 // Station `index`'s score line: each place's wins.
@@ -191,7 +191,7 @@ template sternhalmaStationPrototype(station, index, look = sternhalmaStationLook
                 sternhalmaStationScore(index),
                 gameStationLineInk(index, gameStationPlaces[0]),
                 0.024
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
           (look.glass with {
@@ -208,7 +208,7 @@ template sternhalmaStationPrototype(station, index, look = sternhalmaStationLook
                 0.024,
                 "center",
                 displayReadingFar
-              )
+              ) with { inks: gameStationLineInks }
             ]
           })
         ]
@@ -379,9 +379,10 @@ template sternhalmaStationHoles(count) {
 // What the world holds for the stations' Sternhalma, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by
 // station) and each station's status line's last code; the holes each station lights for a selected marble's reach (a
-// family member a station, over its star); each hole's marks, ring code and ink; each body's marble, keyed by its
-// placement; the pool's rows; and the lookups every station's rules read.
-template sternhalmaStationState(stations, look = sternhalmaStationLook) {
+// family member a station, over its star); each hole's marks and ring code, which numbers its ring's ink in
+// `sternhalmaStationRingInks`; each body's marble, keyed by its placement; the pool's rows; and the lookups every
+// station's rules read.
+template sternhalmaStationState(stations) {
   let count = length(stations)
 
   sternhalmaState(count: count, pace: 40, playing: 0)
@@ -400,7 +401,6 @@ template sternhalmaStationState(stations, look = sternhalmaStationLook) {
   }
   table sternhalmaMarkOf[count] capacity(121) = map(range(0, sternhalmaHoleCount), k => 0)
   table sternhalmaRingCodeOf[count] capacity(121) = map(range(0, sternhalmaHoleCount), k => sternhalmaStationRings.rest)
-  table sternhalmaRingInkOf[count]: Text capacity(121) = map(range(0, sternhalmaHoleCount), k => look.rest)
   table sternhalmaStationBodyOf[count] as s capacity(40) {
     for m in sternhalmaStationMarbles {
       $"{stations[s].id}-marble{m}" = m
@@ -471,7 +471,7 @@ rule template sternhalmaStationMove(kind, bit, was, point) {
 // empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each
 // marble in its hole, and the glass. A chair's press is taken only while the station's mailbox is empty, so no request
 // overwrites one the door has not answered.
-template sternhalmaStationRules(game, look = sternhalmaStationLook) {
+template sternhalmaStationRules(game) {
   rule "sternhalma-station-follow" {
     local shown = gameStationGame[$member] == game
     when sternhalmaTable[$member] != shown
@@ -758,13 +758,6 @@ template sternhalmaStationRules(game, look = sternhalmaStationLook) {
     mode: Level
     forEach: sternhalmaRingCodeOf
     sternhalmaRingCodeOf[$member][$each] = code
-    // The ink is written from the look's literals rather than copied from a shared lookup row, which every station's
-    // every hole would read, so a change to it would wake them all.
-    for (ink, c) in sternhalmaStationRingInks(look) {
-      if code == c {
-        setState(state: sternhalmaRingInkOf[$member], key: $each, text: ink)
-      }
-    }
   }
 
   // The status line while Sternhalma is shown: the side to move, or the game's end.

@@ -26,7 +26,7 @@ the code it read and loses to the decision and the code.
 **The station's glass is already a 2D vector presentation.** Its consoles, buttons, status lines and chooser are
 paints on creation materials: `faceFill` and `faceText` (`worlds/standard/architecture.puck`), `displayRing`, and
 `gameStationChevron`'s rounded bars (`worlds/standard/game-station.puck`). Text and inks bind to state by template
-(`$"{{state.gameStationStatus.{index}}}"`, `state.gameStationPipInkOf<i>.<pip>`). That vocabulary (filled and
+(`$"{{state.gameStationStatus.{index}}}"`, and a pip's ink chosen by `state.gameStationBrowse.<i>` from its `inks`). That vocabulary (filled and
 rounded rectangles, rings, bars and text, bound to rows) is the canvas command list the UI decisions name for custom
 drawing: "rects, rounded rects, segments, polylines, rings, arcs, wedges, text, images and frames".
 

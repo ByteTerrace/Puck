@@ -235,7 +235,7 @@ public static partial class WorldPlacementStamper {
             var text = colors.SurfaceTextSlot(paint: paint);
 
             if (paint.Parent is not { } parent) {
-                resolved.Add(item: paint.ToPaint(resolve: colors.LayerColor, scale: (pool?.Scale ?? 1f), text: text));
+                resolved.Add(item: paint.ToPaint(resolve: colors.LayerColor, scale: (pool?.Scale ?? 1f), text: text, whole: colors.Whole));
 
                 continue;
             }
@@ -252,7 +252,7 @@ public static partial class WorldPlacementStamper {
             if ((hidden is not null) && hidden[shapeIndex]) {
                 continue;
             }
-            var authored = paint.ToPaint(resolve: colors.LayerColor, scale: frames.Scale, slot: (frames.RootSlot + (motion?.ShapeSlots[shapeIndex] ?? 0)), text: text);
+            var authored = paint.ToPaint(resolve: colors.LayerColor, scale: frames.Scale, slot: (frames.RootSlot + (motion?.ShapeSlots[shapeIndex] ?? 0)), text: text, whole: colors.Whole);
             var shape = shapes[shapeIndex];
 
             resolved.Add(item: authored with {

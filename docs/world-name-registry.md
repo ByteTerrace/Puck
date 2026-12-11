@@ -10085,6 +10085,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.world[].field.material.paints[].text.align` | `PalettePaintTextDocument.Align` | a text alignment |
 | `state.world[].field.material.paints[].text.anchor` | `PalettePaintTextDocument.Anchor` | a text anchor |
 | `state.world[].field.material.paints[].repeat.tone` | `PalettePaintRepeatDocument.Tone` | a color literal |
+| `state.world[].field.material.paints[].inks` | `PalettePaintDocument.Inks` | color literals |
 | `state.world[].field.paint[].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][rect].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][noise].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |

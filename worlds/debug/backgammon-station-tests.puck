@@ -12,7 +12,7 @@ documentId: "backgammon-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 10)
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["backgammon"]))
 
 // With both chairs empty the computer plays both sides, and the checkers, a die's face and the cube stand.
 test "the computer plays both empty chairs" {

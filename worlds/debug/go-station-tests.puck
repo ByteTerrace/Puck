@@ -10,7 +10,7 @@ documentId: "go-station-tests"
 import "stage" defaults
 import "../gallery/game-stations"
 
-gameStationRoom(stations: [rootStation], start: 8)
+gameStationRoom(stations: [rootStation], start: 0, games: gameStationGames(["go"]))
 
 // With both chairs empty the computer plays both sides.
 test "the computer plays both empty chairs" {

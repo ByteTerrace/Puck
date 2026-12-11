@@ -3,9 +3,11 @@
 The three patience games bundled with Windows XP. Klondike, and the collection
 that selects between the games (`solitaire.puck`), now live in `worlds/debug`
 (`klondike.puck`, `solitaire.puck`) behind the card table
-([`cardtable.md`](../../../../../worlds/debug/cardtable.md)); Spider and FreeCell remain here
-as prior art: state rows, patterns and rules with the console as their playing
-surface.
+([`cardtable.md`](../../../../../worlds/debug/cardtable.md)); FreeCell remains here as prior
+art: state rows, patterns and rules with the console as their playing surface.
+Spider and poker are the game station's now
+([`worlds/standard/games/cards/`](../../../../../../worlds/standard/games/cards/)), and their
+sources here are retired; what this page says of them describes the retired versions.
 
 Every game in this directory is authored as `.puck` source, and the directory
 holds sources only. The game's build compiles each one into its own output
@@ -17,7 +19,7 @@ names a game by its document name (`games/poker`), never a file.
 | Table | Module | Options |
 |---|---|---|
 | 1 | Klondike (revived as `worlds/debug/klondike.puck`) | Draw one (`option=1`) or three (`option=3`); unlimited stock passes |
-| 2 | [Spider](spider.puck) | One, two, or four suits (`option=1`, `2`, or `4`) |
+| 2 | Spider (retired; the game station's `spider.puck`) | One, two, or four suits (`option=1`, `2`, or `4`) |
 | 3 | [FreeCell](freecell.puck) | Four free cells and eight columns (`option=1`) |
 
 ## Start and inspect a game

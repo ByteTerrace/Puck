@@ -1917,7 +1917,14 @@ bound color moving rebuilds the program or rebakes the decal that baked it. `Wor
 names no declared text cell, or one whose text is not a hex color; the
 `CreationCanonicalizer` admits only the binding's syntax (a creation on its own
 has no world to resolve against—the world validator resolves it at the
-placement). `render.lighting`/`render.sky`/`render.environment` colors speak
+placement). A palette paint may instead list `inks` (1 to
+`PalettePaintDocument.MaxInks` `#RRGGBB` literals): its `color` then names a
+whole-number cell (Int or Bool) and the paint takes the ink that value numbers,
+the first for a value off the list (`PalettePaintDocument.InkOf`), read through
+the mirror's number slot (`WorldBakedColors.Whole`). A board's code row thereby
+colours its paints directly, with no Text row a rule copies each ink into; the
+world validator refuses an ink paint whose cell is not a declared Int or Bool
+cell. `render.lighting`/`render.sky`/`render.environment` colors speak
 `BindableColor` instead—the theme vocabulary's generalized form of the
 identical binding grammar, which may also be keyed on a clock (a scalar's key
 may hold keys of its own on another clock, so one value follows several clocks
