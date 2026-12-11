@@ -340,8 +340,7 @@ the optimal move.
 ## Account for chance
 
 A **chance node** replaces one ply's move choice with a weighted average over
-possible random outcomes. In the backgammon world, two dice are the chance
-row:
+possible random outcomes. In a dice game, two dice are the chance row:
 
 ```puck
 chance {

@@ -412,6 +412,13 @@ Sternhalma, Chinese checkers ([`games/sternhalma/`](games/sternhalma/)), is two:
 | [`rules.puck`](games/sternhalma/rules.puck) | Sternhalma on the 121-hole star for two, three, four or six sides: each table's star a graph of its own, the mailbox judging a step or a chain of hops (one `boardHops` field from the moving marble), a marble kept inside its target point once there, the win and the move limit's draw, and the computer's play (`sternhalmaComputer`, optional), which weighs each marble's reach, a span of holes a tick, toward the deepest target hole its side has yet to fill. |
 | [`station.puck`](games/sternhalma/station.puck) | Sternhalma on the game station: the star on the glass, the marbles a holodeck pool posed by the rules, a place's side in its own colour at each of the four places, two sides or four by who sits down before the first move, the computer at every empty chair's side, the selected marble's reach and the last move lit, the score lines. |
 
+Backgammon ([`games/backgammon/`](games/backgammon/)) is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/backgammon/rules.puck) | Backgammon for any number of tables: each table's board a member of a family, its dice a seeded draw site of its own, the mailbox judging each step (hitting, the bar, bearing off, and the use-both and higher-die rules read in closed form from a survey of the board), the doubling cube, gammons and backgammons, where each checker stands for a presentation, and the computer's play (`backgammonComputer`, optional), which weighs each step by hand and doubles and takes by the pip count. |
+| [`station.puck`](games/backgammon/station.puck) | Backgammon on the game station: the board on the glass, the checkers, the dice's faces and the cube a holodeck pool posed by the rules, White at the near chair and Black at the far, the computer at an empty chair's side, the selected checker's landings and the last turn lit, the pip counts and the score lines. |
+
 Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 
 | Library | What it hands a world |

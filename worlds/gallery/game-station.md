@@ -354,11 +354,29 @@ leave it. The first side with all ten marbles in the opposite point wins, and
 the game is drawn after 1,200 moves. The last move's two holes show brighter, and a pick starts the next
 game once one is decided.
 
+In backgammon, the near chair plays White, whose home board lies at its right,
+and the far chair Black; the computer plays a side whose chair stands empty. Each
+game opens with each side rolling one die, the higher moving first with both. On
+your turn a pick rolls the dice, or a pick on the cube in the bar's middle offers
+to double; facing a double, a pick takes it and the cancel button drops the game,
+losing the stake as it stood. Once rolled, pick one of your checkers (or your bar)
+and every point it can move to by a die you have left lights, the tray when it can
+bear off; pick a lit point to move there. A checker landing on a lone checker of
+the other side sends it to the bar, a side with a checker on the bar must enter it
+first, and checkers bear off once all fifteen are home. A turn must use as many
+dice as it can, and the higher die when only one can be used, so a step that would
+waste a die is refused; the turn passes by itself once its dice are used or none
+can be. The first side to bear off all fifteen wins the stake, twice it for a
+gammon (the other side has borne off none) and three times for a backgammon (the
+other side also has a checker on the bar or in the winner's home board). The
+score line keeps each side's points and the cube's stake, each tray shows its
+side's pip count, and the points the last turn moved between show brighter.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts`, `go` or `sternhalma` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts`, `go`, `sternhalma` or `backgammon` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -386,6 +404,8 @@ game once one is decided.
 | Read a station's Go | `world.state goTurn`, `goWinner`, `goPasses`, `goKo`, `goCaptures1`, `goCaptures2`, `goArea1`, `goArea2`, `goWins1`, `goWins2` (one cell a station), `world.state goBoard<i>` (each point's stone: 0 empty, 1 Black, 2 White) |
 | Play a station's Sternhalma | `sternhalma.move <i> <side> <from> <to>` (side 0 cyan, 1 amber, 3 pink, 4 green; holes numbered row by row from the near point's tip, each row from the near player's right), `sternhalma.pass <i> <side>`, `sternhalma.new <i>` |
 | Read a station's Sternhalma | `world.state sternhalmaTurn`, `sternhalmaWinner` (-1 playing, a side, 6 drawn), `sternhalmaMoves`, `sternhalmaSidesOf`, `sternhalmaRefusal`, `sternhalmaWins0` to `sternhalmaWins5` (one cell a station), `world.state sternhalmaBoard<i>` (each hole's marble plus one, 0 empty), `sternhalmaMarbleOf<i>` (each marble's hole) |
+| Play a station's backgammon | `backgammon.roll <i> <side>`, `backgammon.move <i> <side> <from> <die>` (side 1 White, 2 Black; points 0 to 23 along White's way home, 24 the side's bar), `backgammon.double <i> <side>`, `backgammon.take <i> <side>`, `backgammon.drop <i> <side>`, `backgammon.new <i>` |
+| Read a station's backgammon | `world.state backgammonTurn`, `backgammonDie1`, `backgammonDie2`, `backgammonLeft1`, `backgammonLeft2`, `backgammonBar1`, `backgammonBar2`, `backgammonOff1`, `backgammonOff2`, `backgammonCube`, `backgammonOwner`, `backgammonOffer`, `backgammonWinner`, `backgammonPoints`, `backgammonScore1`, `backgammonScore2`, `backgammonRefusal` (one cell a station), `world.state backgammonPointOf<i>` (each point's checkers, White's positive), `backgammonSpotOf<i>` (where each checker stands) |
 
 ## Cost
 
@@ -481,5 +501,14 @@ left place making the game four sides, a pick selecting a
 marble and lighting its reach, a pick moving it, the cancel button, a pick starting
 the next game), and [`sternhalma-tests.puck`](../debug/sternhalma-tests.puck) its
 rules: steps, hop chains, refusals, the target point kept, the win, four sides,
-and the computer playing a game through to a win. Run them with
+and the computer playing a game through to a win.
+[`backgammon-station-tests.puck`](../debug/backgammon-station-tests.puck) holds
+backgammon at the glass (the computer playing both empty chairs, a pick rolling, a
+pick selecting a checker and lighting where it can go, a pick moving it, the
+cancel button, a pick on the cube offering a double the computer takes, a pick
+starting the next game), and [`backgammon-tests.puck`](../debug/backgammon-tests.puck)
+its rules: the opening roll, steps, blocked points, hitting, entering from the
+bar, the use-both and higher-die rules, bearing off, gammons and backgammons,
+doubles, a roll that cannot be played, the cube taken and dropped, and the
+computer playing a game through. Run them with
 `puck test <file> --reproduce --jobs 1`.

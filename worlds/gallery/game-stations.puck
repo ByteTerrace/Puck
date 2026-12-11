@@ -39,6 +39,7 @@ import "../standard/games/tic-tac-toe/station"
 import "../standard/games/checkers/station"
 import "../standard/games/go/station"
 import "../standard/games/sternhalma/station"
+import "../standard/games/backgammon/station"
 
 // The catalog, in the order the chooser browses it: chess, Klondike and FreeCell, Sudoku, Crazy Eights, tic-tac-toe,
 // checkers, Hearts and Go, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
@@ -104,6 +105,12 @@ let gameStationCatalog = [
     description: "Race your marbles across the star, stepping or hopping over any marble.\nThe first to fill the point opposite wins."
     emblem: "sternhalmaEmblem"
   }
+  {
+    id: "backgammon"
+    title: "BACKGAMMON"
+    description: "Race your fifteen checkers home by the dice and bear them off first.\nHit a lone checker to send it back; double to raise the stake."
+    emblem: "backgammonEmblem"
+  }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4
@@ -112,6 +119,7 @@ let gameStationCheckers = 6
 let gameStationHearts = 7
 let gameStationGo = 8
 let gameStationSternhalma = 9
+let gameStationBackgammon = 10
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
@@ -119,8 +127,9 @@ let chessGameSettleTicks = 9
 // A station's bodies at most: its largest token game's bodies, Crazy Eights' 52 cards (the station's deck,
 // ../standard/games/cards/card-station.puck) with its stock and cursor markers
 // (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a time (the
-// solitaires' and Hearts' 52 cards with their markers, chess's 32 pieces, ../standard/games/chess/station.puck, and
-// checkers' 24 men with their 24 crowns are fewer).
+// solitaires' and Hearts' 52 cards with their markers, chess's 32 pieces, ../standard/games/chess/station.puck,
+// checkers' 24 men with their 24 crowns, Sternhalma's 40 marbles and backgammon's 30 checkers with a body for each die's
+// face and the cube's stake are fewer).
 let gameStationBodies = 56
 let gameStationChessBodies = 32
 
@@ -153,6 +162,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   chessStationSet(stations: stations)
   checkersStationSet()
   sternhalmaStationSet()
+  backgammonStationSet()
 
   placements {
     for (station, index) in stations {
@@ -163,6 +173,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       checkersStationBoard(station: station, index: index, game: gameStationCheckers)
       goStationBoard(station: station, index: index, game: gameStationGo)
       sternhalmaStationBoard(station: station, index: index, game: gameStationSternhalma)
+      backgammonStationBoard(station: station, index: index, game: gameStationBackgammon)
     }
   }
 
@@ -187,6 +198,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       checkersStationPrototype(station: surface, index: index)
       goStationPrototype(station: surface, index: index)
       sternhalmaStationPrototype(station: surface, index: index)
+      backgammonStationPrototype(station: surface, index: index)
     }
     gameStationPrototypes()
     chessStationPrototypes()
@@ -196,12 +208,14 @@ template gameStationSet(stations, autoplay = null, start = null) {
     checkersStationPrototypes()
     goStationPrototypes()
     sternhalmaStationPrototypes()
+    backgammonStationPrototypes()
   }
 
   state {
     chessStationGrids(count: length(stations))
     goStationGrids(count: length(stations))
     sternhalmaStationHoles(count: length(stations))
+    backgammonStationSpots()
     klondikeSlotsGraph()
     freecellSlotsGraph()
     crazyEightsSlotsGraph()
@@ -225,6 +239,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       checkersStationState(stations: stations)
       goStationState(stations: stations)
       sternhalmaStationState(stations: stations)
+      backgammonStationState(stations: stations)
     }
   }
 
@@ -264,6 +279,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   checkersStationRules(game: gameStationCheckers)
   goStationRules(game: gameStationGo, count: length(stations))
   sternhalmaStationRules(game: gameStationSternhalma)
+  backgammonStationRules(game: gameStationBackgammon, count: length(stations))
 }
 
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
@@ -343,5 +359,6 @@ function gameStationSetCommands(stations) = concat(
   ticTacToeCommands(stations),
   checkersCommands(stations),
   goCommands(stations),
-  sternhalmaCommands(stations)
+  sternhalmaCommands(stations),
+  backgammonCommands(stations)
 )

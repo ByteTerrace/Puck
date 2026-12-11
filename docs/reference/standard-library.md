@@ -805,6 +805,93 @@ Values: `freeCameraBodies`.
 
 Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationReach`, `gameStationBand`, `gameStationInner`, `gameStationGlass`, `gameStationBoard`, `gameStationBoardMid`, `gameStationColumns`, `gameStationRows`, `gameStationCell`, `displayReading`, `displayReadingFar`, `gameStationPlaces`, `gameStationDuel`, `gameStationSeats`, `gameStationSlotOuter`, `gameStationSlotInner`, `gameStationSlotEdge`, `gameStationPadRadius`, `gameStationPipRadius`, `gameStationPipReach`, `gameStationHoloLift`, `gameStationHoloScale`, `gameStationHoloRate`, `gameStationHoloLie`, `gameStationHoloMiddle`, `gameStationTargets`, `gameStationMidX`, `gameStationMidZ`, `gameStationSwipe`, `gameStationDrag`, `gameStationNoCell`, `gameStationCancelled`, `gameStationBits`, `gameStationLook`, `gameStationHoloBody`, `gameStationHoloEdge`, `gameStationHoloAccent`, `gameStationHoloLook`, `gameStationHoloPalette`, `gameStationChairOut`, `gameStationChairSetback`, `gameStationLineRect`, `gameStationNearLine`, `gameStationFarLine`, `gameStationConsoleRect`, `gameStationBracket`, `gameStationRule`, `gameStationConsoleHeader`, `gameStationConsoleMain`, `gameStationDescriptionRect`, `gameStationChevronReach`, `gameStationChevronStroke`, `gameStationSkin`, `gameStationSkinLift`, `gameStationConsoleLift`, `gameStationPromptOut`, `gameStationPromptLift`, `gameStationPromptHalf`, `gameStationPromptDepth`, `gameStationEyeOut`, `gameStationEyeHeight`, `gameStationPromptLean`.
 
+## games/backgammon/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `backgammonStack(place, n)` | Where each checker stands, for a presentation that shows them one by one: a checker's spot is its place times 16 plus its slot in the stack there, its place a point (0 to 23), White's bar (24) or borne-off tray (25), or Black's (26, 27). |
+| `backgammonState(count, computers = 0, pace = 30, stepPace = 10, playing = 1)` | Backgammon's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field, its score and its board; each table's dice, a draw site of its own; the computer's sides at each table ('computers', 1 White, 2 Black, 3 both) and the ticks it waits before it rolls and between its steps ('pace', 'stepPace'); the threats the computer weighs; and the lookups every table shares. |
+| `backgammonSign(side)` | A side's sign on the board, its checkers on a point by the point's signed count, and the other side's. |
+| `backgammonMine(side, v)` |  |
+| `backgammonTheirs(side, v)` |  |
+| `backgammonPointAt(side, d)` | The point side 'side' numbers 'd' (1 to 24): d - 1 for White and 24 - d for Black, one line in both; and back, the distance of point 'i' for side 'side'. |
+| `backgammonDistance(side, i)` |  |
+| `backgammonAt(side, d)` | At the table under '$member': the signed count of the point side 'side' numbers 'd', its own checkers there and the other side's, and whether it may land there (on the board, and not held by two or more of the other side's). |
+| `backgammonOwn(side, d)` |  |
+| `backgammonFoe(side, d)` |  |
+| `backgammonOpen(side, d)` |  |
+| `backgammonBarOf(side)` |  |
+| `backgammonOffOf(side)` |  |
+| `backgammonPlaying()` | Whether the table under '$member' is in play. |
+| `backgammonLeft(which)` | The die the side to move has left: the survey's figures by die ('which' 1 or 2). |
+| `backgammonDieOf(which)` |  |
+| `backgammonHere(side, p)` | A step is judged from the survey's figures and the two cells it touches, read once by the rule judging it: 'here', side 'side''s own checkers at the distance 'p' it leaves (25 its bar), and 'there', the signed count of the point it lands on by die 'x' (0 when it bears off). |
+| `backgammonThere(side, p, x)` |  |
+| `backgammonLegal(side, p, x, here, there)` | Whether the step may be taken, the dice and the use-both rule aside: from its bar while it has a checker there, else from a point it holds, onto a point it may land on, or off the board once every checker is home, by the exact die or a higher one from its farthest point. |
+| `backgammonKeeps(side, p, x, y, here, there, sources)` | Whether die 'y' can still be played after the step, read from the survey's figures and the points the step changes rather than from the whole board again: the points a checker could move from by 'y' ('sources', the survey's count for 'y') lose the one the step empties and gain the one it first takes, and bearing off opens once the step brings the last checker home. |
+| `backgammonKeptHigh(p, x, here)` | The side's farthest checker's distance after the step. |
+| `backgammonJudgeWith(side, p, x, here, there)` | Why the step is refused at the table under '$member', or none: the door's, the computer's and a presentation's one judgement, with the survey current. |
+| `backgammonJudge(side, p, x)` | The same judgement for a rule that reads the step's two cells only here. |
+| `backgammonFirstOfTwo()` | Whether the side to move is about to take the first step of a roll of two different dice, the one step the use-both and the higher-die rules judge. |
+| `backgammonOther(x)` |  |
+| `backgammonHigherPlayable()` |  |
+| `backgammonCanPlay()` | Whether the side to move can still play one of the dice it has left. |
+| `backgammonGame(count)` | The game's rules, once in the world for 'count' tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `backgammonBitOf(code)` | A point's bit in a turn's trail ('from' or 'onto': 0 to 23, 24 the bar, 25 off). |
+| `backgammonExposure(side, d)` | How exposed a lone checker of side 'side' would stand at distance 'd' at the table under '$member': the other side's checkers that could hit it, each a direct shot (one to six points behind it, its bar counting as at distance 0) worth three and an indirect one (seven to twelve behind) worth one. |
+| `backgammonWorth(side, p, x, here, there)` | What side 'side''s step from distance 'p' by die 'x' is worth to the computer, from what it changes on the two cells it touches ('here' and 'there', as the judgement reads them): a hit (worth the pips it costs the other side), a point made or a checker borne off, a lone checker left behind or landed where it can be hit (by how exposed it stands), a lone checker brought to safety, and how far back the checker started, so the rearmost goes first on a tie. |
+| `backgammonWouldDouble(side)` | Whether side 'side''s computer would double: in a race once it leads by 8 percent of its own pip count, and with contact once it leads by 20 percent and has no checker on its bar. |
+| `backgammonWouldTake(side)` | Whether side 'side''s computer takes a double: in a race unless the side doubling leads by more than 12 percent of its pip count, and with contact unless it leads by more than 25 percent. |
+| `backgammonPips(side)` |  |
+| `backgammonComputer()` | The computer's play at the sides 'backgammonComputers' names (1 White, 2 Black, 3 both), expanded at the world's top level after the game's rules. |
+
+Values: `backgammonBar`, `backgammonOff`, `backgammonStart`, `backgammonActions`, `backgammonStartSpots`, `backgammonRefusals`, `backgammonFields`.
+
+## games/backgammon/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `backgammonStationColumnX(column)` |  |
+| `backgammonStationColumn(i)` | The column of point i: White's home board (0 to 5) at the near player's right and its outer board (6 to 11) at the left, Black's outer board (12 to 17) at the far left and its home board (18 to 23) at the far right. |
+| `backgammonStationNearHalf(i)` |  |
+| `backgammonStationHome(station)` | A body's home: the station's middle just under its glass, turned with it, the frame the shared spots are laid in (a pose reads them in the posed body's own placement's frame); and a point of the glass in that frame, 'y' over it. |
+| `backgammonStationLocal(x, y, z)` |  |
+| `backgammonStationLayer(slot)` | How far from the middle slot 'slot' of a stack stands when its first lies 'start' from it, and how high: six on the glass, five on them half a slot further in, and the last four on those. |
+| `backgammonStationOut(start, slot)` |  |
+| `backgammonStationOutward(start, slot)` |  |
+| `backgammonStationSpotAt(place, slot)` | Spot 'place * 16 + slot' in a body's home frame (rules.puck's spots): a point's stack from its edge inward, each bar's from the middle outward (White's toward the near edge), and each tray's checkers on edge from its board edge inward. |
+| `backgammonStationRingInks(look)` | An outline's ink by its code. |
+| `backgammonStationTriangle(i, color, stroke = 0)` | A point's triangle on the glass, from its edge toward the middle, filled or (with a stroke) outlined. |
+| `backgammonStationQuarterRect(points)` |  |
+| `backgammonStationQuarterPaints(index, points, look)` | A quarter's paints on station 'index''s board: each point's triangle in its ink, then its outline. |
+| `backgammonStationColumnRect(column, z0, z1)` | A column's rectangle, and its half nearer or farther. |
+| `backgammonStationBarPaints(index, look)` | The bar's paints: its strip, and each side's half outlined in the ink of its bar (24 White's, 26 Black's). |
+| `backgammonStationTrayPaints(index, look)` | The trays' paints: each side's tray, outlined in its ink (25 White's, 27 Black's), and its pip count beside it. |
+| `backgammonStationScore(index)` | Station 'index''s score line: each side's points and the cube's stake. |
+| `backgammonStationPrototype(station, index, look = backgammonStationLook)` | Station 'index''s board, '<id>-backgammon', in the station's own frame: its frame, a panel a quarter, the bar, the trays and a score strip on each player's side, all a millimetre over the glass. |
+| `backgammonStationCheckerPrototype(side)` | A side's checker, 'backgammonStationChecker<side>': a turned disc with a rim and an inlay in its chair's colour. |
+| `backgammonStationPips(n)` | The pips of a die's face showing 'n', [across, up] on the face from -1 to 1. |
+| `backgammonStationSides(top)` | The four faces round a die's sides when 'top' shows, in order: each but 'top' and the face opposite it. |
+| `backgammonStationDiePrototype(value)` | A die showing 'value', 'backgammonStationDie<value>': an ivory cube with dark pips on its top and its four sides, opposite faces summing to seven. |
+| `backgammonStationCubePrototype(face)` | The doubling cube showing 'face', 'backgammonStationCube<face>': a dark cube with its stake lettered on top. |
+| `backgammonStationPrototypes()` | What every world standing backgammon expands once in its prototypes: each side's checker, each face's die and cube, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `backgammonStationEmblem()` | The hologram the station's chooser turns for backgammon ('backgammonEmblem', game-station.puck's): a board's two rows of points as bars toward the middle, a checker on two of them and a die between, lying back as a flat emblem does. |
+| `backgammonStationSet()` | The bodies' looks and kit, once a world at its top level: each checker, die and cube at full size, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `backgammonStationBodies(station)` | Station 'station''s 48 bodies: its 30 checkers ('<id>-backgammon-checker<c>', the rules' checker c), each die's six faces ('<id>-backgammon-die<d>-<v>') and the cube's six ('<id>-backgammon-cube<face>'), all placed at the station's middle just under its glass. |
+| `backgammonStationBodyNumbers(station)` | A body's number among its station's: 0 to 29 the checkers, 30 to 41 the dice's faces (die d's face v at 30 + 6d + v - 1) and 42 to 47 the cube's faces. |
+| `backgammonStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (backgammon's place in the station's catalog); and its bodies, a holodeck pool keyed by its place in the list. |
+| `backgammonStationSpots()` | The spots every station's bodies are posed on, once inside the world's 'state' block: one graph in a body's home frame (rules.puck's spots, then the dice's and the cube's), shared by every station since a pose reads it in the posed body's own placement's frame. |
+| `backgammonStationState(stations, look = backgammonStationLook)` | What the world holds for the stations' backgammon, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by station); the points each station lights for a selected checker (the landing by each die and the selection it was read for); each station's status line's last code; each point's outline code and ink; each body's number, keyed by its placement; the pool's rows; and the status lines. |
+| `backgammonStationColumnAt(x)` | The board column a point of the glass 'x' across from the middle lies in, for a point on the board. |
+| `backgammonStationAimed(x, z)` | The place a point of the glass 'x' across and 'z' away from the board's middle lies on, in the rules' codes: a point (0 to 23), the bar (24), the trays (25), the cube in the bar's middle (30), or -1 off the board. |
+| `backgammonStationRingOf(code, side)` | A code of side 'side''s (0 to 23 a point, 24 its bar, 25 its tray) as an outline's place (24 and 25 White's bar and tray, 26 and 27 Black's). |
+| `backgammonStationStep(at, way)` | The point after 'at' a cursor steps to, going 'way' (1 or -1) along the board: round the points, then the bar and the trays. |
+| `backgammonStationAsk(side, action, from = -1, die = 0)` | A request through a station's mailbox: side 'side' acts ('action'), stepping from 'from' by die 'die'. |
+| `backgammonStationRules(game, count, look = backgammonStationLook)` | The stations' backgammon, one set for every station after 'gameStationRules': the station's table follows what it shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the hints, the outlines, the holodeck, which stands each checker in its spot and each die and the cube on their faces, and the status line. |
+| `backgammonCommands(stations)` | The console's commands over every station: 'backgammon.roll', 'backgammon.move', 'backgammon.double', 'backgammon.take', 'backgammon.drop' and 'backgammon.new'. |
+
+Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStationTrayColumn`, `backgammonStationSkin`, `backgammonStationLift`, `backgammonStationTop`, `backgammonStationEdge`, `backgammonStationRim`, `backgammonStationRadius`, `backgammonStationThick`, `backgammonStationTrayStep`, `backgammonStationDie`, `backgammonStationCube`, `backgammonStationDiceCell`, `backgammonStationCubeCell`, `backgammonStationExtras`, `backgammonStationSeats`, `backgammonStationLook`, `backgammonStationCheckerLooks`, `backgammonStationRings`, `backgammonStationLineTexts`, `backgammonStationQuarters`, `backgammonStationCubeFaces`, `backgammonHoloRows`.
+
 ## games/cards/card-station.puck
 
 | Declaration | What it does |

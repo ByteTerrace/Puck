@@ -1948,7 +1948,8 @@ changed scope while another table's rigid body moves independently. A scope
 verdict includes its row and body writers' edge latches and group progress; invalid
 starting inventories and incomplete persisted hash tapes are refused by name.
 Go's rules (`go-tests.puck`) and its game station (`go-station-tests.puck`),
-and Sternhalma's (`sternhalma-tests.puck`, `sternhalma-station-tests.puck`),
+Sternhalma's (`sternhalma-tests.puck`, `sternhalma-station-tests.puck`) and
+backgammon's (`backgammon-tests.puck`, `backgammon-station-tests.puck`),
 beside it run with the same flags. Live scope
 control is [`replay.scope`](state/worlds.md#hashes-checkpoints-and-replay).
 

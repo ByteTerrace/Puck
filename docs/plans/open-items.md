@@ -5453,8 +5453,13 @@ rule VM.
     `use rules(...)` (`experimental/worlds/familiars/`; large).
 11. **Board tables II** on the `board(` primitive: hex lines
     (`games/hexlines.puck`; small); mancala (`games/mancala.puck`; small);
-    backgammon, the first `chance` search node (`games/backgammon.puck`,
-    `ArenaSearch.Chance.cs`; medium).
+    the backgammon station's computer on the `chance` search node
+    (`ArenaSearch.Chance.cs`), which no world reaches now: the station weighs
+    each step by hand (`backgammonComputer`) because a world holds at most 16
+    search jobs and the gallery's chess already takes 12, one a station, so this
+    first needs jobs priced by what they search rather than capped by count
+    (`SearchCapacity`), and a job that searches a whole turn of steps under one
+    roll (medium).
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
     owns the order): Spider (`games/spider.puck`; medium), then poker (lane 5's
     seats), then Hearts at the game station (`worlds/standard/games/cards/hearts.puck`
