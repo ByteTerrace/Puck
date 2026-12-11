@@ -53,19 +53,8 @@ internal static class SdfFieldMarch {
         public bool TrySample(FixedPosition position, FixedQ4816 radius, out FixedQ4816 distance, out int material, out bool exact) {
             exact = true;
 
-            var found = Read(cursor: ref m_first, field: evaluator, distance: out distance, material: out material, position: position);
-
-            if ((second is not null) && Read(cursor: ref m_second, field: second, distance: out var other, material: out var otherMaterial, position: position) && (!found || (other < distance))) {
-                distance = other;
-                material = otherMaterial;
-                found = true;
-            }
-            return found;
+            return SdfFieldEvaluator.TryUnionDistance(distance: out distance, first: evaluator, firstCursor: ref m_first, material: out material, position: position, second: second, secondCursor: ref m_second);
         }
-        private static bool Read(IFieldEvaluator field, FixedPosition position, ref SdfFieldEvaluator.RegionCursor cursor, out FixedQ4816 distance, out int material) =>
-            ((field is SdfFieldEvaluator program)
-                ? program.TryDistance(cursor: ref cursor, distance: out distance, material: out material, position: position)
-                : field.TryDistance(distance: out distance, material: out material, position: position));
     }
 
     // A non-accepting point iteration advances at least max(floor(HitEpsilon * stepScale), one Q48.16 tick).
