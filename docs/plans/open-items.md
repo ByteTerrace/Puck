@@ -2134,14 +2134,26 @@ The frame thread's CPU work, largest first:
     into the segment's own words, makes the worker's cost follow the change;
     the analyses that read across segments (the root's step scales,
     `ComposesByHardUnion`) are then the program's few words.
-  - A room that a top outgrows lays the stream again, and the next upload
-    compares and writes the program whole on the frame thread
-    (`SdfWorldTables.UploadProgram`'s write step, `GpuRegion.WriteRuns`). Rooms
-    grow by a quarter again past the top, so this is rare after boot, but a
-    boot that admits its bodies after its first program lays it twice. Laying
-    the grown stream into the region off the frame thread (the provisioning
-    thread already makes the larger region, `SdfWorldTables.TryReserveProgram`)
-    removes it.
+  - A room that a top outgrows lays the stream again, as do seats that start
+    over (`SdfProgramSegments.Reseat`), and the next upload writes the program
+    whole on the frame thread (`SdfProgramDelta.Between` owes such a stream
+    whole, since the tables keep the words a departed segment left at a
+    vacated seat; `SdfWorldTables.UploadProgram`'s write step,
+    `GpuRegion.WriteRuns`). Rooms grow by a quarter again past the top, so this
+    is rare after boot in a large world, but a boot that admits its bodies
+    after its first program lays it twice, and in the Moth lab the first
+    arrival of a second form outgrows the rooms. Laying the grown stream into
+    the region off the frame thread (the provisioning thread already makes the
+    larger region, `SdfWorldTables.TryReserveProgram`) removes it.
+  - The presentation trace's program hash (`WorldPresentationProbe`'s
+    `ProgramHash`) hashes the packed words, which follow the seats a program
+    holds: two runs that seat the same content differently report different
+    hashes. It wants the content's identity, not the stream's.
+  - The seated stream is in a review-only hazard class
+    ([hazards](../development/hazards.md#silent-invariants)) and has had one
+    findings-only review, by a Claude reviewer, whose findings are fixed. A
+    review by another model family is owed: a Codex pass was ended by its
+    content filter before it reported.
   - A segment's directory rows must ascend with its instance ordinals, so a
     segment whose rows outgrow the gap between its neighbours is emitted again
     at the top, and the directory lane fragments faster than the others; it is
