@@ -81,6 +81,21 @@ public sealed record RuleCostCalibration(
 
         return line with { CheckUnits = check, FiringUnits = firing, WorkUnits = (check + firing), WorstUnits = worst };
     }
+    /// <summary>Returns what one line costs in time on every tick of play, whatever the players do: its recurring
+    /// judgements (<see cref="RuleWorkContributor.RecurringJudged"/>, with their setup) and its recurring firings
+    /// (<see cref="RuleWorkContributor.RecurringFirings"/>), the part of a realistic tick the line spends before any
+    /// change (<see cref="Price"/>).</summary>
+    /// <param name="line">The line, priced in units.</param>
+    /// <returns>The line with <see cref="RuleWorkContributor.CheckUnits"/>, <see cref="RuleWorkContributor.FiringUnits"/>
+    /// and <see cref="RuleWorkContributor.WorkUnits"/> in picoseconds of what recurs, and its worst case timed as
+    /// <see cref="Time"/> times it.</returns>
+    public RuleWorkContributor Recurring(RuleWorkContributor line) {
+        var timed = Time(line: line);
+        var check = ((line.RecurringSetupUnits * Setup) + (line.RecurringJudged * RuleWork.Known(units: Binding))) + ((line.RecurringJudged * line.Cost.Check) * Check);
+        var firing = (line.RecurringFirings * OneFiring(cost: line.Cost));
+
+        return timed with { CheckUnits = check, FiringUnits = firing, WorkUnits = (check + firing) };
+    }
     // One firing: its fixed cost, its doors at the door figure, and the rest of its units at the element figure.
     private RuleWork OneFiring(RuleCost cost) => ((RuleWork.Known(units: Firing) + (cost.Doors * RuleWork.Known(units: Door))) + (cost.EffectElements * Effect));
     /// <summary>Returns what the host's own passes beside the rules cost, in picoseconds: their units at
@@ -129,12 +144,8 @@ public sealed record RuleCostCalibration(
 
             timed[index] = Time(line: line);
             worst += timed[index].WorstUnits;
-
-            var check = ((line.RecurringSetupUnits * Setup) + (line.RecurringJudged * RuleWork.Known(units: Binding))) + ((line.RecurringJudged * line.Cost.Check) * Check);
-            var firing = (line.RecurringFirings * OneFiring(cost: line.Cost));
-
-            recurring[index] = timed[index] with { CheckUnits = check, FiringUnits = firing, WorkUnits = (check + firing) };
-            recurringChecks += check;
+            recurring[index] = Recurring(line: line);
+            recurringChecks += recurring[index].CheckUnits;
 
             // A line's answer to the changes one tick can bring: what one change costs beyond what recurs, once in each
             // independent share of its sweep, and never more than every binding judged and fired. An unpriced share is
