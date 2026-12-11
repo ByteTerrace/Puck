@@ -2690,6 +2690,33 @@ lead's presented striped-neck check is listed under
   a while: the stand-in (`SdfMeshPathBake.StandIns`) releases before the
   terminal's painted product draws. Find which product the release accepts
   that carries no paints.
+- [medium] `go-station-stone` touched about 3,300 bindings a visit in the
+  stress lab (`world.budget.rules --spent`: 480,130 evaluations, 441,569 of
+  them skips, over 147 visits, with two of twelve stations showing Go), about
+  nine stations' 361 points each. Its reads are each point's own cells
+  (`goBoard[$member][$each]` and the rest), so a stone should wake its point
+  alone; the suspect is the sparse `goBoard`, whose structure moves with every
+  stone placed or taken and so wakes every binding of the rows read whole.
+  Read it live (`--spent` before and after one `go.move`), and key the board
+  densely or read its structure through a row whose structure stands still.
+- [medium] The stations' pace clocks (`cardTableClock`, `go-clock`,
+  `backgammon-clock`, checkers', Sternhalma's and tic-tac-toe's) each fire once
+  a tick while a table waits (about 1% of the stress lab's spend). A due tick
+  the gate compares (`$tick >= due[$each]`, written `$tick + pace` where the
+  clock is reset) costs nothing until it comes; a table shown elsewhere would
+  then keep counting, which the waits allow.
+- [medium] The price model's dearest change for twelve stations is
+  `sudoku-clash` (3.54 ms on the RTX 2060): a cell reads its row's, column's
+  and box's use counts at keys its digit computes, so one entry opens all 81 of
+  the station's cells and the sheet charges each a firing, where an entry flips
+  a few. Either price a read at a computed key of the member by the bindings
+  that can index the moved cell, or keep each cell's clash from the use counts
+  that cross one and two.
+- [low] A station whose every chair stands empty stops after one game of
+  tic-tac-toe and one hand of poker (nobody asks for the next), where Go,
+  checkers, Sternhalma and backgammon play on. Whether an empty table keeps
+  playing as live idle play is the table author's (`Auto`); decide the
+  standard's default.
 - [held, the owner's ruling] The Moth and the swallow wait for a pair session
   with the owner, and no lane models either until then; engine limits the
   critics named proceed on their own ([bake detail](#bake-detail),
@@ -3398,6 +3425,19 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 - [high] Compare empty-store compile wall time against the build before kept
   evaluations persisted. Run paired `compile --validate --measure` samples on
   `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
+- [medium] The projection law (`ProjectionLawTests.AShippedSourceProjects`)
+  fails for the gallery and official worlds, whose decompiled source is about
+  70 million characters against the 64 million source ceiling (PUCK047); for
+  every world standing backgammon's rules (`backgammon-survey`'s effect 4: a
+  key argument's program prints back two instructions short, 13 against 11);
+  for the tunnel lab (`rules[1]/effects[0]/then[2]/key` prints back as an
+  object); and for the `transform/boardHops` construct, which the generated set
+  does not cover (`TheGeneratedSetCoversEveryRegisteredConstruct`).
+- [low] A constant lookup table counts as unchanging to the price model only
+  when marked `ruleOwned` (`RuleCompileContext.RowChangesInPlay`); an
+  unmarked one read at a computed key opens every member's bindings. Decide
+  whether a row no rule, search, follow or grant can write is unchanging
+  without the mark, so a new game's tables cost nothing extra by default.
 
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
   a later, unchanged template's proof miss. `RecordPoolBinding` keys each
@@ -3935,6 +3975,16 @@ compared stop by stop with `--attach` on one World for both runs.
 
 Owner: the lead · ordinary · Next: the analyzer's soundness, then the grader
 validation that makes the skill suites believable.
+
+- [high] The MCP adapter follows only the main checkout's CLI build, so a
+  worktree ahead of the main checkout whose CLI moves the shared lease protocol
+  (`CliLease.Protocol`) leaves the adapter refused for every World start until
+  the main checkout's build catches up: activating the worktree's build into
+  the adapter's install root (`puck mcp --prepare-install --install-root ...
+  --build-source ...`) applies at the stub's next launch, which a running
+  session's front never asks for. Have the front follow the newest stamp among
+  the checkout's worktrees, or relaunch its backend when the install's current
+  version moves.
 
 - [high] `StaleCaptureAnalyzer` misses three shapes the hazards page states as
   covered: passing the old arena to a replacing call exempts every later read;
