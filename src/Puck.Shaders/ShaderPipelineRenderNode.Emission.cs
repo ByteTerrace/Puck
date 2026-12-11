@@ -29,9 +29,9 @@ namespace Puck.Shaders;
 // has an allocator of its own, and a slot's pools are reset only by the slot's next recording, after WaitSlot waited the
 // slot's previous submission.
 public sealed partial class ShaderPipelineRenderNode {
-    // A lane is worth cutting off a run only when it holds at least this much of last frame's emission time: below it, the
-    // fork's hand-off and the extra list cost more than the side-by-side recording saves.
-    private static readonly long MinLaneTicks = (Stopwatch.Frequency / 20_000L);
+    // A lane is worth cutting off a run only when it holds at least a fork's paying share of last frame's emission time:
+    // below it, the fork's hand-off and the extra list cost more than the side-by-side recording saves.
+    private static readonly long MinLaneTicks = PartitionRuns.PayingTicks;
 
     // How many lanes one frame's runs may be cut into: the job pool's threads when a runtime records the node, one
     // otherwise, which emits each emitter's pass in order into the frame's serial list as it is decided.
