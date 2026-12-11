@@ -76,12 +76,13 @@ bool sdfViewsTilesLights() {
 }
 
 #if defined(SDF_VIEWS_BINNED)
-// Points a binned views pixel's probes at its tile's traced-light shares (sdfViewsStoreTileShares), so its walk reads a
-// resolved traced light's share of its slots from the tile's words (sdfViewsLightVisibility); a pixel that reads an extra,
-// or none, keeps its slots' own words, as does every pixel of a view whose lights are not tiled.
+// Points a binned views pixel's probes at its tile's traced-light shares, which its filter pass stored for its tile's
+// lists (sdfViewsStoreTileShares) or, in a view whose lights are not tiled, its view's selection
+// (sdfViewsStoreSelectionShares), so its walk reads a resolved traced light's share of its slots from the tile's words
+// (sdfViewsLightVisibility); a pixel that reads an extra, or none, keeps its slots' own words.
 void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 #if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (sdfViewsTilesLights() && sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
+    if (sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
         probes.tileShares = (sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + SdfShadeTileShareHeaderWords);
     }
 #endif
@@ -238,6 +239,46 @@ void sdfViewsAppendClusterCells(uint lane, SdfLightGridInfo grid, uint lightLimi
 }
 
 #if defined(SDF_VIEWS_FILTER_PASS)
+// Adds a traced light to the tile's shared identifiers (sdfViewsStoreShares), the `count`th of them.
+void sdfViewsShareAdd(inout uint4 packedIds, inout uint count, uint lightIndex) {
+    uint id = (lightIndex + 1u);
+    uint wordIdx = (count >> 1u);
+    uint shift = ((count & 1u) * 16u);
+
+    [unroll]
+    for (uint w = 0u; (w < SdfShadeTileShareHeaderWords); w++) {
+        if (wordIdx == w) {
+            packedIds[w] |= (id << shift);
+        }
+    }
+    count++;
+}
+void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count);
+// Stores the traced-light shares of a tile of a view whose lights are not tiled (sdfViewsTilesLights), which walks its
+// view's selection: up to SDF_SHADE_TILE_SHARED_LIGHTS of the selection's traced lights, the masks' ranged lights in
+// ascending order, as a tiled view's tile stores its lists' (sdfViewsStoreTileShares). The choice reads only the pass
+// block and the lights table, so every lane makes it alike.
+void sdfViewsStoreSelectionShares(SdfPixel p, uint lane) {
+    uint4 packedIds = uint4(0u, 0u, 0u, 0u);
+    uint count = 0u;
+    uint words = sdfLightMaskWords();
+
+    [loop]
+    for (uint word = 0u; (word < words) && (count < SDF_SHADE_TILE_SHARED_LIGHTS); word++) {
+        uint bits = sdfLightMaskWord(SdfLightSidesRanged, word);
+
+        [loop]
+        while ((bits != 0u) && (count < SDF_SHADE_TILE_SHARED_LIGHTS)) {
+            uint lightIndex = ((word * 32u) + firstbitlow(bits));
+
+            bits &= (bits - 1u);
+            if ((lightIndex < SdfViewsProbeMaxLightIndex) && sdfLightTraces(sdfLights[lightIndex])) {
+                sdfViewsShareAdd(packedIds, count, lightIndex);
+            }
+        }
+    }
+    sdfViewsStoreShares(p, lane, packedIds, count);
+}
 // Stores the tile's traced-light shares into the shade bins (SDF_SHADE_TILE_SHARE_WORDS words at sdfShadeTileSharesWord):
 // up to SDF_SHADE_TILE_SHARED_LIGHTS distinct traced lights from the tile's sorted near and far cluster lists as four
 // words of packed 16-bit (lightIndex + 1) identifiers, then for each cell of the four by four the tile's pixels blend
@@ -271,20 +312,12 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
         if (((chosen & 1u) == 0u) || (lightIndex >= SdfViewsProbeMaxLightIndex)) {
             continue;
         }
-
-        uint id = (lightIndex + 1u);
-        uint wordIdx = (count >> 1u);
-        uint shift = ((count & 1u) * 16u);
-
-        [unroll]
-        for (uint w = 0u; (w < SdfShadeTileShareHeaderWords); w++) {
-            if (wordIdx == w) {
-                packedIds[w] |= (id << shift);
-            }
-        }
-        count++;
+        sdfViewsShareAdd(packedIds, count, lightIndex);
     }
-
+    sdfViewsStoreShares(p, lane, packedIds, count);
+}
+// Writes a tile's shared identifiers and, a word a lane, each of its cells' shares of them (sdfViewsStoreTileShares).
+void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count) {
     uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
     if (lane < SdfShadeTileShareHeaderWords) {
@@ -359,6 +392,14 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     return viewList;
 #endif
     if (or(!shades, !sdfViewsTilesLights())) {
+#if defined(SDF_VIEWS_FILTER_PASS) && !defined(SDF_VIEWS_OMIT_PROBES)
+        // A binned view walking its selection still reads its tile's traced-light shares (sdfViewsProbesTile).
+        if (shades) {
+            uint2 corner = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+
+            sdfViewsStoreSelectionShares(p, ((corner.y * SDF_VISIBILITY_GROUP_EDGE) + corner.x));
+        }
+#endif
         return viewList;
     }
 
