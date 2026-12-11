@@ -296,45 +296,56 @@ rule "build-hold-step" {
   buildYawSet[$each] = 0
   buildScale[$each] = 0
 }
+// Each edit acts on its press, judged only when a press lands: what the seat aims at moves with its view every tick, so
+// a gate reading it would judge every seat on every tick, and the aim is tested as the press fires instead. A press
+// aimed at nothing does nothing.
 // Pick the aimed placement's creation as it stands: its turn and scale, standing like it.
 rule "build-pick" {
-  when building[$each] >= 1 and channel(each, editPick) >= 1 and aim(build, each, aimed) >= 1
+  when building[$each] >= 1 and channel(each, editPick) >= 1
   mode: Edge
   forEach: $players
-  buildHeld[$each] = aimName(build, each, creation)
-  buildLike[$each] = aimName(build, each, aimed)
-  buildYaw[$each] = aim(build, each, aimedYaw)
-  buildYawSet[$each] = 1
-  buildScale[$each] = aim(build, each, aimedScale)
+  if aim(build, each, aimed) >= 1 {
+    buildHeld[$each] = aimName(build, each, creation)
+    buildLike[$each] = aimName(build, each, aimed)
+    buildYaw[$each] = aim(build, each, aimedYaw)
+    buildYawSet[$each] = 1
+    buildScale[$each] = aim(build, each, aimedScale)
+  }
 }
 // Put down what the seat holds where its ghost stands; it becomes the current placement.
 rule "build-place" {
-  when building[$each] >= 1 and channel(each, editPlace) >= 1 and aim(build, each, placeable) >= 1
+  when building[$each] >= 1 and channel(each, editPlace) >= 1
   mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
-  buildSelected[$each] = aimName(build, each, mint)
-  aimPlace(aim: "build", key: $each)
+  if aim(build, each, placeable) >= 1 {
+    buildSelected[$each] = aimName(build, each, mint)
+    aimPlace(aim: "build", key: $each)
+  }
 }
 rule "build-remove" {
-  when building[$each] >= 1 and channel(each, editRemove) >= 1 and aim(build, each, aimed) >= 1
+  when building[$each] >= 1 and channel(each, editRemove) >= 1
   mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
-  aimRemove(aim: "build", key: $each, target: Aimed)
+  if aim(build, each, aimed) >= 1 {
+    aimRemove(aim: "build", key: $each, target: Aimed)
+  }
 }
 // Take the aimed placement: hold it as it stands, and remove it, so placing it moves it.
 rule "build-take" {
-  when building[$each] >= 1 and channel(each, editTake) >= 1 and aim(build, each, aimed) >= 1
+  when building[$each] >= 1 and channel(each, editTake) >= 1
   mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
-  buildHeld[$each] = aimName(build, each, creation)
-  buildLike[$each] = ""
-  buildYaw[$each] = aim(build, each, aimedYaw)
-  buildYawSet[$each] = 1
-  buildScale[$each] = aim(build, each, aimedScale)
-  aimRemove(aim: "build", key: $each, target: Aimed)
+  if aim(build, each, aimed) >= 1 {
+    buildHeld[$each] = aimName(build, each, creation)
+    buildLike[$each] = ""
+    buildYaw[$each] = aim(build, each, aimedYaw)
+    buildYawSet[$each] = 1
+    buildScale[$each] = aim(build, each, aimedScale)
+    aimRemove(aim: "build", key: $each, target: Aimed)
+  }
 }
 rule "build-select" {
   when building[$each] >= 1 and channel(each, editSelect) >= 1
@@ -372,18 +383,20 @@ rule "build-nudge" {
       channel(each, editNudgeForward) +
       channel(each, editNudgeUp) +
       channel(each, editNudgeDown)
-    ) >= 1 and aim(build, each, current) >= 1
+    ) >= 1
   mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
-  aimMove(
-    aim: "build",
-    key: $each,
-    target: Current,
-    x: ox + c * sx + s * sz,
-    y: ((dy != 0) and (snaps >= 1)) ? round(y / q) * q : y,
-    z: oz - s * sx + c * sz
-  )
+  if aim(build, each, current) >= 1 {
+    aimMove(
+      aim: "build",
+      key: $each,
+      target: Current,
+      x: ox + c * sx + s * sz,
+      y: ((dy != 0) and (snaps >= 1)) ? round(y / q) * q : y,
+      z: oz - s * sx + c * sz
+    )
+  }
 }
 
 // Turn what the seat holds, else its current placement, by whole angle steps, the turn landing on a whole step while it

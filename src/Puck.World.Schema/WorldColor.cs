@@ -75,7 +75,7 @@ public static class WorldColor {
     public static bool IsAuthorable(WorldDefinition definition, string? value) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        if (StateBinding.Parse(token: value) is not (var row, var key, _)) {
+        if (StateBinding.Parse(token: value) is null) {
             return HexColor.TryParse(
                 color: out _,
                 value: value
@@ -83,17 +83,8 @@ public static class WorldColor {
         }
 
         return (
-            WorldStateReader.TryRead(
-            definition: definition,
-            engineTick: 0UL,
-            key: key,
-            rawValue: out _,
-            row: out var stateRow,
-            rowName: row,
-            text: out var text,
-            tick: 0UL
-        ) &&
-            (stateRow.Kind == CellKind.Text) &&
+            TryReadBoundCell(definition: definition, kind: out var kind, text: out var text, value: value) &&
+            (kind == CellKind.Text) &&
             HexColor.TryParse(
             color: out _,
             value: text
@@ -108,20 +99,32 @@ public static class WorldColor {
     public static bool IsInkCell(WorldDefinition definition, string? value) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        return (
-            (StateBinding.Parse(token: value) is (var row, var key, _)) &&
-            WorldStateReader.TryRead(
+        return (TryReadBoundCell(definition: definition, kind: out var kind, text: out _, value: value) &&
+            (kind is CellKind.Int or CellKind.Bool));
+    }
+    // The declared cell a state binding names, read as the document seeds it: its row's kind and its text.
+    private static bool TryReadBoundCell(WorldDefinition definition, string? value, out CellKind kind, out string? text) {
+        kind = default;
+        text = null;
+
+        if (
+            (StateBinding.Parse(token: value) is not (var row, var key, _)) ||
+            !WorldStateReader.TryRead(
             definition: definition,
             engineTick: 0UL,
             key: key,
             rawValue: out _,
             row: out var stateRow,
             rowName: row,
-            text: out _,
+            text: out text,
             tick: 0UL
-        ) &&
-            (stateRow.Kind is CellKind.Int or CellKind.Bool)
-        );
+        )
+        ) {
+            return false;
+        }
+        kind = stateRow.Kind;
+
+        return true;
     }
     /// <summary>Formats an RGB triple (each component in <c>[0, 1]</c>) as an uppercase <c>#RRGGBB</c> hex string,
     /// matching the catalog's stored convention.</summary>

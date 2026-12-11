@@ -224,6 +224,7 @@ template crazyEightsGame(seats = 4) {
   for s in range(1, seats + 1) {
     rule $"crazy-eights-sort-shown-{s}" {
       forEach: crazyEightsTable
+      mode: Edge
       when (crazyEightsTable[$each] == 1 and
         crazyEightsCounted[$each] == 1 and
         $"crazyEightsSortedShown{s}"[$each] != count($"crazyEightsHand{s}Of"[$each]))

@@ -110,7 +110,7 @@ rule "time-probe-fielded" {
   mode: Edge
   timeProbe.fieldedRate = toInt(timeRate["cabinet-south-3"] * 100)
   timeProbe.plainRate = toInt(timeRate["cabinet-south-6"] * 100)
-  timeProbe.fieldLong = toInt(timeFieldUntil["0"] - timeNow)
+  timeProbe.fieldLong = timeFieldUntil["0"] - $tick
 }
 rule "time-probe-tease" {
   when $tick == 2850
@@ -184,7 +184,7 @@ test "five bodies on the tiles unlock Moth Valley, and a field holds a cabinet's
     timeProbe.tilesTitle == toyboxMothValley
     timeProbe.fieldedRate == 10
     timeProbe.plainRate == 100
-    timeProbe.fieldLong > 850
+    timeProbe.fieldLong > (850 * 30)
     timeProbe.fieldedAtTease == 1
     timeProbe.plainAtTease == 0
     timeProbe.plainTitleAfter != toyboxMothValley

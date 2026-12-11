@@ -232,22 +232,23 @@ template sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace 
   // Each table's marbles as a sweep reads them, keyed by marble, and a span of its holes as the computer weighs them.
   table sternhalmaMarblesOf[count] capacity(60) = range(0, 60)
   table sternhalmaHoleSpanOf[count] capacity(sternhalmaWeighSpan) = range(0, sternhalmaWeighSpan)
-  table sternhalmaSpanNo capacity(sternhalmaWeighSpan) = range(0, sternhalmaWeighSpan)
+  table sternhalmaSpanNo capacity(sternhalmaWeighSpan) ruleOwned = range(0, sternhalmaWeighSpan)
 
   // The point each hole lies in (-1 the middle), each marble's home hole, each hole's steps from each side's target tip,
-  // and each marble's number by its key, which every table shares.
-  table sternhalmaPointOfHole capacity(121) = sternhalmaPointOf
-  table sternhalmaHome capacity(60) = map(range(0, 60), m => sternhalmaPointHoles[floor(m / 10)][m % 10])
+  // and each marble's number by its key, which every table shares. These lookups are rule-owned and no rule writes
+  // them, so play never changes them and a read of one wakes no table's rules.
+  table sternhalmaPointOfHole capacity(121) ruleOwned = sternhalmaPointOf
+  table sternhalmaHome capacity(60) ruleOwned = map(range(0, 60), m => sternhalmaPointHoles[floor(m / 10)][m % 10])
   for side in range(0, 6) {
-    table $"sternhalmaHomeward{side}" capacity(121) = map(
+    table $"sternhalmaHomeward{side}" capacity(121) ruleOwned = map(
       range(0, sternhalmaHoleCount),
       k => sternhalmaApart(k, sternhalmaTips[(side + 3) % 6])
     )
   }
-  table sternhalmaMarbleNo capacity(60) = range(0, 60)
+  table sternhalmaMarbleNo capacity(60) ruleOwned = range(0, 60)
   // Each hole's axial coordinates by its key, which the computer measures distances between holes with.
-  table sternhalmaQ capacity(121) = sternhalmaHoleQ
-  table sternhalmaR capacity(121) = sternhalmaHoleR
+  table sternhalmaQ capacity(121) ruleOwned = sternhalmaHoleQ
+  table sternhalmaR capacity(121) ruleOwned = sternhalmaHoleR
 }
 
 // Whether side `side` plays at the table under `$member`.

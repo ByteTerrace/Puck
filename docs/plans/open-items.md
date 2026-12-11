@@ -4435,16 +4435,17 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- [high] Spider plays at one station at a time (`gameStationSpiderTables`): its 104
-  cards are bodies, and a room's body capacity prices the time field's per-body
-  rate (`time-field-body-rate`, `worlds/standard/time-field.puck`), which sweeps
-  every body the room could hold at about 4.6 µs each. Spider at all twelve
-  stations put official at 13.1 ms. The cause is the sweep, not the cards: the
-  rule reads the fields' shared rows (`timeFieldOn`, a field's centre), so a cast
-  opens every body's binding at once, which `movingBodies` cannot bound. Sweep
-  only the bodies a field can reach (a region sweep with an authored capacity,
-  [analysis](../reference/state/analysis.md#the-realistic-tick)), keeping the
-  bodies it slowed in a set so a lapse or a step outside puts each back.
+- [high] Spider plays at one station at a time (`gameStationSpiderTables`). The
+  time field no longer prices every body at a cast as one sweep: each field's
+  hold on a body is its own rule (`time-field-cover-<k>`), so a cast reopens one
+  field's rule. That rule still judges every body the room holds, so a room's
+  bodies still cost each cast. Re-measure Spider at all twelve stations
+  (`gameStationSpiderTables = 12`) against official's realistic tick, and give
+  Spider's second deck the station's pool, sized to the largest game's bodies.
+- [medium] A body sweep over the bodies near a point: `forEach` over the bodies
+  within a radius of a centre the rules write (a time field, an explosion, an
+  aura), priced at an authored capacity and answered from the physics
+  broadphase, so a cast costs the bodies it reaches, not the room's.
 - Poker's hidden hole cards want a disclosure fixture beside
   `hearts-disclosure.puck`, read with `puck disclosure`.
 - The [disclosure plan](disclosure.md#the-build-order)'s three remaining fixture

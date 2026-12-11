@@ -22,7 +22,7 @@ public sealed record PaletteStyleSelectDocument(
     /// <summary>Returns the case a cell's value names.</summary>
     /// <param name="value">The cell's value, or <see langword="null"/> when the cell holds none.</param>
     /// <returns>The case, or <see langword="null"/> when the value names none.</returns>
-    public PaletteStyleCaseDocument? CaseOf(long? value) => (((value is { } index) && (index >= 0) && (index < Cases.Count)) ? Cases[(int)index] : null);
+    public PaletteStyleCaseDocument? CaseOf(long? value) => NumberedItems.At(items: Cases, value: value);
     /// <summary>Lists what a document refuses in the selection, each named under <paramref name="path"/>.</summary>
     /// <param name="path">The selection's document path, such as <c>palette[2].styleSelect</c>.</param>
     /// <returns>One message per refusal; empty when the selection is admissible.</returns>

@@ -342,7 +342,7 @@ public sealed record PalettePaintDocument(
     /// <param name="value">The bound cell's value, or <see langword="null"/> when it holds none.</param>
     /// <returns>The ink, or <see cref="Color"/> for a paint without inks.</returns>
     public string InkOf(long? value) => ((Inks is not { Count: > 0 } inks) ? Color :
-        (((value is { } index) && (index >= 0) && (index < inks.Count)) ? inks[(int)index] : inks[0]));
+        NumberedItems.At(items: inks, otherwise: inks[0], value: value)!);
 
     /// <summary>Resolves the engine paint at a placement scale.</summary>
     /// <param name="resolve">The color resolver.</param>

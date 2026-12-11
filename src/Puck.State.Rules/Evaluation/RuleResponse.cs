@@ -172,6 +172,10 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
 
                 continue;
             }
+            // A row play cannot change is no change at all, so its read opens nothing.
+            if (!context.RowChangesInPlay(rowOrdinal: access.RowOrdinal)) {
+                continue;
+            }
             if (access.Each || access.Members || access.OwnMember || access.MemberKey) {
                 opened = Math.Max(val1: opened, val2: Own(access: access));
 

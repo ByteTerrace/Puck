@@ -162,6 +162,13 @@ public class RuleCompileContext : IRuleCostContext {
 
         return ValueBounds.Exactly(values: values);
     }
+    /// <summary>Returns whether play can change a row at all: whether any rule, host, player or other world can write it
+    /// while the world runs. A read of a row play cannot change opens no binding (<see cref="RuleResponse"/>): a lookup
+    /// every station's rules read at a computed key wakes none of them. Only an administrative edit or an install can
+    /// change such a row, and an install prices the document again.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <returns><see langword="true"/> for every row by default, since only a host knows every writer of a row.</returns>
+    public virtual bool RowChangesInPlay(int rowOrdinal) => true;
     /// <summary>Returns whether a row holds still on a tick in which no rule or host writes it: a document row with
     /// no advance or cycle on it or its cells (<see cref="ArenaLayout.VariesWithTime"/>), stored by the arena. It is the test a schedule applies to a row
     /// it names (<see cref="RuleSchedule.Build"/>), read from declarations.</summary>
