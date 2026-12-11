@@ -3000,7 +3000,7 @@ step 7 is this packet.
 ### Collision versus drawn mesh
 
 Owner: next geometry and bake lane · ordinary · Next: the groups sharp boxes
-left worse, then the valley sectors' buried colliders.
+left worse, then the buried terrain masses' colliders.
 
 - [medium] Moving solid fields have no spatial culling
   (`WorldColliderSet.MovingField`): a distant solid adds 347
@@ -3009,16 +3009,24 @@ left worse, then the valley sectors' buried colliders.
   prove skipped rows change no contact, raycast, navigation, gradient or
   material; verify with the same counters.
 - [medium] Sub-cell features draw badly where boxes touch or a thin layer sits
-  in a union: `goTable`, `hall-floor-2` and `-3`, `wonderland-room` and
-  `hall-floor-0` (flat tops turned 180°), the lift doors,
-  `device-humble-gaming-deck-television`'s open edges. The fix is a field that
-  is a distance across a seam, or crossings and normals (`TryNormal`) that
-  never read an interior sample.
-- The 178 uncertified collider witnesses lie on the valley sectors' masses: the
-  render cuts each buried part at the floor plane (`terrainFloorCut`) while
-  contact collides it whole. Take the same cut, or count them as buried.
-- [low] The query field excludes `desk-chair`, whose evaluator refuses a
-  `RepeatPolar` fold: give the fixed-point twin the fold, or bound it.
+  in a union. The fix is a field that is a distance across a seam, or
+  crossings and normals (`TryNormal`) that never read an interior sample. Of
+  the places it was seen, only the gallery lift's doors (`lift-door-{open}` in
+  `worlds/gallery/building/lifts.puck`) are still live; the rest (the Go
+  table, the hall floors, the Wonderland room, the device row's television)
+  left with the old debug world for `experimental/`, so the gallery's floors
+  (`gallery-floor-{k}`) and the toybox televisions need looking at afresh.
+- The render cuts a terrain mass's buried part at the floor plane
+  (`terrainFloorCut` in `worlds/standard/terrain.puck`, a detail shape) while
+  contact collides the mass whole, which left 178 uncertified collider
+  witnesses on the old valley's sectors. The highland lab
+  (`worlds/debug/labs/highland.puck`) uses the cut today: take the same cut in
+  contact, or count those parts as buried.
+- [low] The contact reading refuses every render-only fold, `RepeatPolar`
+  included (`SdfFieldEvaluator`'s excluded-ops rule), so a creation using one
+  drops out of the query field (the old debug world's `desk-chair` was the
+  case). The render reading already interprets the fold
+  (`SdfFieldEvaluator.RenderOps.cs`): give the contact reading it, or bound it.
 - [low] Carving blends collide as their composed field
   (`CreationStampEmitter.CollidesAsField`): check places relying on whole-box
   contact.
@@ -3063,11 +3071,6 @@ lifecycle lows as one pass.
 - [low] A rigid piece thinner than two contact skins stands part of the skin
   off a surface (`FixedBodyColliderVolume.Inset`): choose the skin per body
   family or per smallest piece, not by insetting further.
-- [medium] The SDF field counters count through the shared atomic
-  `WorkCounterSet` per query (`SdfFieldEvaluator.PointWork`,
-  `SdfQueryWork.ProcessWork`, `SdfBoundsCache.ProcessWork`): move them to
-  `ShardedWorkCounterSet` (`CountArrayPayload` and `CreateReachScratch` need a
-  counting parameter both satisfy; `WorldBenchmarks` lists the sets).
 - [medium] The rigid solver has no joint constraint, which vehicles and
   ragdolls need. Build it as another constraint row in the same fixed-point
   soft-step solve (`FixedSoftConstraint`), joining the graph colouring of a
@@ -5044,9 +5047,6 @@ Looks and rules of play held in engine code:
 - [low] `WorldTabletopFraming` clamps an authored engage pitch to
   `MaximumPitchRadians`: confirm the validator's `WorldTabletopEngage.Pitch`
   range stops below it, or report a pitch above it by name.
-- [low] Flight and fuel are authored only in the Moth
-  (`worlds/gallery/avatars/moth/suits.puck`): an assisted-flight standard
-  ability template, as `dashAction` is.
 
 The standard's own surface:
 
@@ -5075,6 +5075,10 @@ The standard's own surface:
 - Overlay text advances a padded atlas cell, not the font's advance: decide
   whether overlay mono text renders at its nominal size (a 12 px run's em is
   10.4 px).
+- Remove the CRT glass inset ([UI step 1](ui.md)). Check, with the overlay
+  advance above: the debug world looks as before through its skin, its real
+  CRTs keep their look, other screens show their picture plainly, and a world
+  with no theme import renders and is usable.
 - In `worlds/minimal` at 1280×900 the resting page draws no bar.
 - A windowed boot of a world with no `host` section opens a 120×1 window
   (`WorldHostDefaults.Absent`): refuse it by name, or let the standard author
@@ -5083,19 +5087,18 @@ The standard's own surface:
   add an upsert and remove mutation keyed by `id`.
 - Look at the controller bar on the GPU at 3840×2160 with a PlayStation and a
   Switch pad; in the garden and night field RB opens no wheel.
-- Helpers that belong in the standard: rotation and transform maths (turns in
-  degrees, axis-angle, composition, mirroring); a mirrored-pair template; a
-  toggle ability beside `dashAction`; a tabletop kit (grid board, cell
-  placement, piece prototypes); a named base-materials palette; scenario-step
-  templates (tap, hold, wait until settled); the pad slot list and a mirrored
-  bar-table template in `pad-kit`.
+- Helpers that belong in the standard: a toggle ability beside `dashAction`; a
+  tabletop kit (grid board, cell placement, piece prototypes); a named
+  base-materials palette; scenario-step templates (tap, hold, wait until
+  settled) for `test` blocks, as `route-steps.puck` has for routes; and a
+  mirrored bar-table template in `pad-kit`.
 
 ### Port the experimental worlds' missing features
 
 Owner: debug-world content lane (puck-world, puck-dsl, sdf-authoring) ·
 ordinary, the owner's direction · Next: the authored render passes (lane 1)
-and the second seat (lane 5) ahead of parallel view recording, then the quilt
-(lane 2) with the streaming plan's staging by demand.
+ahead of parallel view recording, then the quilt (lane 2) with the streaming
+plan's staging by demand.
 
 The quilt, the island and the One World are not re-admitted (the owner's
 ruling); what they have that the debug world lacks lands as `.puck` content in
@@ -5108,10 +5111,11 @@ lab, never by booting `experimental/`. Paths without a prefix are under
 content), **standard** (a reusable design for `worlds/standard/`), **gap**
 (engine code needed). Sizes: small (hours), medium (a day or two), large
 (several days). A whole game that does not fit the rule budget
-(`WorldRuleTimePricing`) lands as a destination document; a second-seat lane
-waits for lane 5. The ports that force fundamentals land just before the
-job-system step they prove: the second seat and authored passes load parallel
-view recording; the quilt loads the streaming plan's staging by demand and led
+(`WorldRuleTimePricing`) lands as a destination document. The ports that force
+fundamentals land just before the job-system step they prove: the debug
+world's local seats (`debugSeats`, split by the standard's `playerSplits`) and
+authored passes load parallel view recording; the quilt loads the streaming
+plan's staging by demand and led
 demand point; the rules arcade and the combat yard's pair primitive load the
 rule VM.
 
@@ -5138,9 +5142,7 @@ rule VM.
    written onto the visitor's record that opens a gate on return
    (`experimental/worlds/rulepush/hub.puck`, `rulepush.puck`;
    `WorldIdentityProjection`; medium).
-5. **Second seat and hidden information**: two local seats and a `split`
-   layout (`bodies.localSeats: 2`; canary `split-seats`; wire; medium;
-   prerequisite for this lane and for poker and Hearts); lineup with hidden
+5. **Hidden information** at the debug world's local seats: lineup with hidden
    busts and a computer asking the best splitting question
    (`experimental/worlds/parlor/lineup.puck`; medium); hidden ranks with
    per-side knowledge boards (`games/hiddenranks.puck`; medium); word spy
@@ -5150,8 +5152,10 @@ rule VM.
    (`modules/kart.puck`; canary `kart-lap`; the first `curves` track and
    `region(` trigger; medium); a ledge course with a ledge-grab hold, trophy
    region and fall counter (`modules/jump.puck`; small; standard: the
-   ledge-grab hold); planetoids with radial gravity areas (`WorldGravity`;
-   small); a grapple to posts (the `walker` kit's `tether` facet; standard: a
+   ledge-grab hold); planetoids with radial gravity areas (`WorldGravity`; the
+   standard's designs for them, `worlds/standard/gravity.puck`, exist, and no
+   live world places one; small); a grapple to posts (the `walker` kit's
+   `tether` facet; standard: a
    grapple ability; small).
 7. **Rules arcade, puzzles on a drawn board** (a drawn surface from lane 1 or a
    placement grid): tetromino as rules (`games/tetromino.puck`; about 109,000
@@ -5171,28 +5175,35 @@ rule VM.
     backgammon, the first `chance` search node (`games/backgammon.puck`,
     `ArenaSearch.Chance.cs`; medium).
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
-    owns the order): Spider (`games/spider.puck`; medium), then poker (lane 5's
-    seats), then Hearts at the game station (`worlds/standard/games/cards/hearts.puck`
+    owns the order): Spider (`games/spider.puck`; medium), then poker, then
+    Hearts at the game station (`worlds/standard/games/cards/hearts.puck`
     plays as cells, its computer included; the station needs a layout for four
     hands and a trick, the near chair's seat written into `heartsSeat<s>Of`, and
     the other three seats' players: the computer, or chairs a station does not
     have yet; medium).
-13. **Combat yard** (`modules/arena.puck`, `games/arena.puck`): wire except one
-    **gap**, a region-scoped pair primitive for body-pair spread
-    (`heat-ignites`, `cold-spreads`), since a pair rule costs capacity squared;
-    large, after the job system.
+13. **Combat yard** (`modules/arena.puck`, `games/arena.puck`): the
+    [debug world's elements-and-combat yard](#debug-world-content) holds it.
 14. **Small items**: the recorded brio-head probe track
     (`Assets/probes/tracks/brio-head.probe-track.json`), input for the
     camera-as-controller stretch goal; the studio gate and the mirror wall
-    (`modules/studio.puck`), folding into lane 2's identity gate.
+    (`modules/studio.puck`), folding into lane 2's identity gate; the studio
+    prologue, the arena's spawners and bosses (lane 13), the arcade hearth, and
+    the plaza, market and dive places.
+
+Every port deletes its quarantined original once its successor signal exists.
+Check: the play plan's forcing-artifact boot check on the debug world, and
+every ported feature running as a `puck sweep` signal or a
+`puck_world_start` capture.
 
 Not ported again (the debug world has them in another form): the granaries,
-Klondike, FreeCell and the solitaire collection, physical chess, Go, Reversi
-and Alchemy, the arcade cabinets and handhelds, the studio, the picture-frame
-doors, the Wonderland shrink, the wanderer and companion, the beacon probe
-track, the capture stations (`puck sweep`), and the sky and indirect-light
-rooms. The quarantined gates and fixtures are
-[quarantined gates](#quarantined-gates)'.
+Klondike, FreeCell and the solitaire collection, physical chess (the game
+station's holodeck chess), the arcade cabinets and handhelds, the studio, the
+picture-frame doors, the Wonderland shrink, the wanderer and companion, the
+beacon probe track, the capture stations (`puck sweep`), and the sky and
+indirect-light rooms. Go, Reversi and Alchemy were listed here too, but they
+left with the old debug world (`experimental/debug-world/`) and stand in no
+live world; whether they return, as game-station games or otherwise, is open.
+The quarantined gates and fixtures are [quarantined gates](#quarantined-gates)'.
 
 ### Card tables in the board game room
 
@@ -5216,7 +5227,8 @@ geometry, the holodeck pool and the station shell are each usable alone.
   every hand but your own face down. Make it a table choice on each seated
   player's console: open hands deal the computer seats' cards face up for every
   reader; hidden hands deal them as backs, for a local view as for a remote one,
-  which needs [the per-seat local disclosure](#a-multi-seat-client).
+  which needs [the per-seat local disclosure](#a-multi-seat-client) and the
+  disclosure plan's [local screen drawing as its seats](disclosure.md#a-local-screen-draws-as-its-seats).
 - [high] Physical cards on the holodeck: the 52 cards are a pool
   (`cardStationPool`, the station's deck patience and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
   graph. Make them rigid card bodies that stack, are picked up, flipped, set
@@ -5244,10 +5256,8 @@ geometry, the holodeck pool and the station shell are each usable alone.
   read from input events in `worlds/standard/game-station.puck`, or a
   one-tick-pulse proof); `maxFirings`-bounded sweeps opening 32 pieces
   (`chess-ai-relocate-*`, `chess-station-hover-*`, `chess-ai-request`,
-  `chess-input-move`; a proof at most one gate holds); the realistic tick
-  pricing a cascade as its dearest line; Go's per-stone sweeps (`go-sync-mark`,
-  `go-sync-keep`, `go-read-stones`), floods and whole-board folds that the
-  board's planes would answer in six words.
+  `chess-input-move`; a proof at most one gate holds); and the realistic tick
+  pricing a cascade as its dearest line.
 - [medium] A search judge pulling in a clock-reading rule restarts every tick
   (`lastRestart=clock`): `WorldSearch`'s `JudgeRules` should name the rule at
   compile time.
@@ -5313,8 +5323,9 @@ developer exhibits; the diagnostics (findings, pins, goto, annotate, the
 - [low] A pick on a screen's face names no placement, a derived face names none
   (`WorldStaticSceneEmit` registers no pick target), and segments no instance
   owns name nothing.
-- [low] `view.override camera swallow-portrait` echoed success but left the
-  seat's camera: find why a named world camera row does not replace the view.
+- [low] `view.override camera <row>` echoed success but left the seat's
+  camera (seen with the old debug world's `swallow-portrait` row, which no live
+  world has): find why a named world camera row does not replace the view.
 - Emitters at night, what still lights nothing: the volume reads no paint
   (paints need a CPU evaluator beside `shade/shade-paints.hlsli`); a
   lane-driven emissive (`emissiveLane`) emits nothing into the volume
@@ -5326,36 +5337,7 @@ developer exhibits; the diagnostics (findings, pins, goto, annotate, the
 
 ### Instrument and dance play
 
-Owner: one feature lead lane, holding every lane of
-[the plan](instrument-play.md) to its stage's checks · high (owner-requested)
-· Next: the plan's first wave at once: the research round, the concept pack,
-the engine-gap lanes (pose clips, the timed turn, the beat index and
-calibration, delivered cues, haptics) and the standard's judge.
-
-- The feature is accepted only by [stage 6](instrument-play.md)'s end-to-end
-  capture series against the owner's words and the concept pack.
-- Its engine gaps are lanes of its first wave, named in
-  [the Moth's motion](#dual-stick-play-and-the-moths-motion),
-  [input channels](#input-channels) and [media and capture](#media-and-capture).
-- Its last stage, a crowd of performers at the frame bar, waits on
-  [virtual geometry](virtual-geometry.md)'s bounds for many-part bodies and the
-  benchmark's remote route.
-- The rig's caps are off and a world's creations pay a counted cost
-  (`sdf.creations.terms.evaluated`, `sdf.creations.effectors.solves`); a
-  visiting look's rig is work another client must do, and admitting it waits on
-  a budget the plan that admits visiting looks owns.
-- The debug tooling has no Go and Tour pages: the bard holds both triggers, so
-  bringing them back needs another modifier or a context (a small
-  authored-controls lane).
-- [medium] The art pack's chase view hides the instrument's vent lights at four
-  metres: the stage that builds the instrument places or lights the deck so a
-  chase camera reads it.
-- [low · unconfirmed] In `puck test` a press scheduled in tick T landed in the
-  judge's interval T+2: find whether the harness or the ingress adds the tick.
-- It is the first of [the play expressions](../decisions/play.md#play-expressions).
-  The owner chose the rest of the family's direction; the order to build is
-  recorded there, and the pose-clip and delivered-cue designs are written for
-  the whole family.
+Its work, owner and order are [the instrument and dance plan](instrument-play.md)'s.
 
 ### Dual-stick play and the Moth's motion
 
@@ -5370,13 +5352,6 @@ reversal brake, then a sitting.
   live; the trace judge's pops and blips flagged on that readout as they
   happen; then a `world.debug-view` mode that draws the collider, the ground
   normal, a stair's ground line and the drawn foot against the body's.
-- [high] Engine gaps [instrument and dance play](instrument-play.md) names,
-  each a lane of its first wave and ahead of further rig or move authoring:
-  its step 9, the Moth's hand, is next, and step 8's windowed
-  reading (the press drawn early in the guessing seat's own view and in no
-  other view, camera screen or session window) waits on the lead's batch. No
-  motion operation turns a body through an angle or moves it along an eased
-  path over a duration (`BodyMotionOp`, `WorldEffect.PlanarImpulse`).
 - [high] On a slope the round collider rides `r·(sec θ − 1)` above the ground
   under the body's axis (0.33 m at 58° for the mech suit), and the drawn body
   rides with it: the ground line takes the float's onset at a ramp's foot as a
@@ -5425,8 +5400,10 @@ reversal brake, then a sitting.
   `IntegratePlanarAndVerticalVelocity` and `IntegrateScratchVelocity`, so a
   `planarImpulse` waits on a body whose program has neither: drain or refuse
   the overlay there.
-- [low] `dashPose`, `airPose`, `airWings` and `bootBoost` are each one cell
-  keyed `"0"`: key them per body together.
+- [low] The Moth's `dashPose`, `airPose`, `airWings` and `bootBoost` are each
+  one cell keyed `"0"` (`worlds/gallery/avatars/moth/moth.puck`), though her
+  rig already reads them by `$body`: key them per body together, as
+  Undermoon's pilot sizes them by `pilotRows`.
 - [low] A requested boom distance replaces the orbit op's distance outright
   (`SdfCameraProgram`'s `Evaluate`), and `WorldSeatViewState.AuthoredDistance`
   reads the first orbit op's literal, so a scalar-bound distance stops
@@ -5491,8 +5468,9 @@ owns the model.
   decision on the fixed tick, leaving the boom's easing to the frame.
 - [medium] Free Cam has no entry hand-off: the camera body rests where it was
   left (`worlds/standard/free-camera.puck`'s `rest`); add a pose-from-body
-  effect or start the body at the perceiving pose. The play wheel's rings are
-  full (`debugRings`), so Free Cam is F9 only.
+  effect or start the body at the perceiving pose. Free Cam has no sector on
+  the play wheel, whose one standard ring (`actRing` in
+  `worlds/standard/pad-kit.puck`) now has room for it.
 - [medium] Cartridge rumble is unwired: `WorldHapticDirector` drives
   `IGamepadOutput.Rumble` from authored `haptics` rows, but
   `IFeedbackMachine.MotorLevel` has no consumer outside `Puck.Machines`: wire a
@@ -5592,8 +5570,6 @@ Owner: play lane · ordinary · Next: the marker drawn in the world.
   reader, or a rule writing a `readersFrom` row from membership.
 - [medium] Edges over a moving input (`lock-press`, `ping-press`, `mark-press`)
   are priced as firing every tick: sweep the step's input events instead.
-- [medium] `marks-<s>` reads its seat's character records every tick
-  (`$record:` is unversioned): version identity record revisions.
 - [low] Lock-on and marks have no lab of their own in `worlds/debug/labs/`.
 
 ### Time dilation fields
@@ -5656,26 +5632,8 @@ the owner asked for, then cylindrical.
 
 ### In-world editing
 
-Owner: specialist lane · ordinary · Next: after edit to running's invalidation
-contract, pane focus and the in-world computer's programs. The owner's
-direction: edit on an in-world screen and see the change hot reload.
-
-- Record the code revision in replay tapes and checkpoints
-  (`Puck.Abstractions.CodeRevision`); a replay or restore across a revision
-  refuses with the reason.
-- A rude edit resumes: checkpoint, rebuild, boot, restore.
-- An editor program on the in-world computer talking to a language server:
-  `.puck` first (`puck lsp`), then C# through a Roslyn server.
-- Development only: editing C# runs arbitrary code, so it needs the SDK and an
-  explicit grant to the owner's seat; published builds do not hot reload.
-- A seat editing the world's own document is its operator:
-  [decision 3a](disclosure.md#3a-a-declaration-is-judged-inside-a-scope-its-declarer-reads-whole)
-  designs an `Operate` grant in place of the console's principal kind.
-- The owner's direction for the display stations: a player molds their own
-  shape with basic operations, an operation a cell keyed by the display (a
-  scale, a second exhibit to blend or subtract and its amount) read by the
-  display's own creation, the console gaining a reach per operation
-  ([the gallery's displays](../../worlds/gallery/README.md#molding-a-shape-later)).
+Its work is [the editor plan](editor.md)'s, editing on an in-world screen
+included ([that section](editor.md#editing-on-an-in-world-screen)).
 
 ### Media and capture
 
@@ -5703,12 +5661,7 @@ Owner: debug-world content lanes, each started by the owner's direction ·
 ordinary · Next: the agent harness and embeddings as features, then content on
 the owner's call.
 
-- The handheld rental kiosk on level 1 (`rentals.puck`'s `rental-counter`) is
-  plain and badly placed: move it closer to the stairs and give it character.
-- The gallery's flaw is tabled (the owner's call): no floor in
-  `worlds/gallery/building/layout.puck` enables the `flaw` module; its route
-  (`flawRoute`) and look stay authored. Picking it up: name `flaw` on a floor,
-  judge it at night, and take the owner's direction on the route.
+- The toybox's rental kiosk and the tabled flaw are [the toybox plan](toybox.md#open-work)'s.
 - [medium] A scaled gallery's inhabitants and stations stand at full size: an
   inhabited placement's body keeps its own size register, and
   `worlds/standard/game-station.puck` places by world point and yaw. A body
@@ -5718,12 +5671,6 @@ the owner's call.
   distribution's spacing under a scaled parent (`CreationStampLattice`) and a
   placement policy's scale envelope from composed scales
   (`WorldPlacementPolicyDefaults.DeriveFrom`).
-- [medium] `debug.go overlook` frames a featureless slab: the chase
-  clearance shortens the boom from 4.2 m to 0.35 m and the near plane sits
-  inside the Moth. Find what the clearance probe hits behind the body on an
-  open deck, whether the spawn should face into the caldera, and why
-  `world.view.pick` answered only `pending`. Check: the overlook shows the
-  Moth on the deck with the valley below.
 - [medium] Text paints
   ([surface text](../rendering/sdf/reference/text-and-glyphs.md#surface-text))
   gaps: a world shown through a screen, portal or session draws none
@@ -5746,8 +5693,9 @@ the owner's call.
   to every panel and driven by the lift's state, after confirming a generic
   world-to-machine channel; its ride an authored motion profile with easing and
   a settle.
-- Tabletop chairs beyond the game station's (granaries, alchemy, go, reversi)
-  take a `setback` when their boards are next touched, and an addon's seat is
+- Tabletop chairs beyond the game station's (the granaries'; Go, Reversi and
+  Alchemy too if they return) take a `setback` when their boards are next
+  touched, and an addon's seat is
   checked against a chair's occupant (`world.tabletop`).
 - The faerie: small, abstract and original beside the Moth, rich reactive
   animation, dodging a swat through one generic threat input
@@ -5769,7 +5717,12 @@ the owner's call.
   first); the yard (`worlds/debug/combat.puck`) with a target-and-strike
   station, an elements station and hazards; then two clients on one authority
   with speculative local movement. It carries
-  [portals in play](portals-in-play.md)'s doors station.
+  [portals in play](portals-in-play.md)'s doors station. It is also the port of
+  the experimental combat yard (`experimental/src/Puck.World/Assets/worlds/`'s
+  `modules/arena.puck` and `games/arena.puck`), which wires as content except
+  for one engine gap: the pair queries above, a region-scoped pair primitive
+  for body-pair spread (`heat-ignites`, `cold-spreads`), since a pair rule
+  costs capacity squared; large.
 - Weather, particles and a climate wing
   ([decision](../decisions/engine-design.md#weather-is-a-regions-composition-of-generic-pieces)),
   after the job system: six sealed bays (calm, rain, snow, sand, ash, embers),
@@ -5787,7 +5740,6 @@ the owner's call.
 - The granary board ([granaries.md](../../worlds/debug/granaries.md)): the live
   feed's accounts are one kind, so every piece deals one look; dealt
   placements cannot be picked up.
-- [low] The alchemy recipe book's last lines run behind the brass rail.
 
 ### Quarantined gates
 
