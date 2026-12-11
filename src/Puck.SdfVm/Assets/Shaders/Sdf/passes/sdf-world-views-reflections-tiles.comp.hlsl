@@ -1,7 +1,7 @@
 // The reflection pass's tile survey (SdfKernel.ViewsReflectionsTiles), its first dispatch, one group a render tile: it marks
 // the tile listed when any of its pixels may reflect the screen (sdfReflectMayReflect, the first half of the one question
 // the tracing and answering kernels ask a pixel, sdfReflectSurfaceAt), and the view's header when any tile is listed
-// (sdfReflectTileWord, passes/sdf-views-reflections-stage.hlsli). A tile it does not list holds no pixel either kernel
+// (sdfReflectTileWord, passes/sdf-views-reflections.hlsli). A tile it does not list holds no pixel either kernel
 // would trace or answer, so it writes what they would there: every cell's record traced nothing and every pixel's answer
 // is none. The prefilter then runs only for a view with a listed tile, and the tracing and answering kernels only over
 // listed tiles.

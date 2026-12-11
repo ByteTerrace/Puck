@@ -85,14 +85,14 @@ uint2 sdfViewsReflectionPixelPack(SdfViewsScreenRead read) {
 
 #if defined(SDF_VIEWS_REFLECTIONS_PASS)
 #include "../frame/sdf-view-tiles.hlsli"
-// The reflection pass's tile survey (SdfWorldPackage.ReflectionTilesWritten): per view a header word, nonzero where the
-// survey listed any render tile, then a word a render tile in the order the shade bins count tiles in (sdfShadeTileOf),
-// nonzero where the survey listed it.
+// The reflection pass's tile survey (SdfWorldPackage.ReflectionTilesWritten), laid out as the graph counts it: a header
+// word a view, nonzero where the survey listed any of the view's render tiles, then each view's word a render tile in the
+// order the shade bins count tiles in (sdfShadeTileOf), nonzero where the survey listed it.
 uint sdfReflectTilesHeaderWord(uint viewIndex) {
-    return (viewIndex * (1u + sdfShadeTileCount()));
+    return viewIndex;
 }
 uint sdfReflectTileWord(uint viewIndex, uint tile) {
-    return ((sdfReflectTilesHeaderWord(viewIndex) + 1u) + tile);
+    return ((passGroup.viewportCount + (viewIndex * sdfShadeTileCount())) + tile);
 }
 #endif
 
