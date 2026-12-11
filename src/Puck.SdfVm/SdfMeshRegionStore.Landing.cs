@@ -467,8 +467,14 @@ public sealed partial class SdfMeshRegionStore {
             free.Dispose();
         }
 
-        var buffer = m_device.Services.BufferFactory.CreateHostVisible(name: new GpuObjectName(owner: SdfWorldTables.ObjectOwner, part: "mesh-landing"), sizeBytes: size, usage: GpuBufferUsage.Storage);
+        // The take runs on the frame thread, which never makes a device memory block: a buffer whose block is not made yet
+        // is refused as deferred (GpuMemoryRefusedException.Deferred), and the words stay owed until a later take finds
+        // the block the provisioning thread made.
+        IGpuStorageBuffer buffer;
 
+        using (GpuMemoryProvisioning.Defer()) {
+            buffer = m_device.Services.BufferFactory.CreateHostVisible(name: new GpuObjectName(owner: SdfWorldTables.ObjectOwner, part: "mesh-landing"), sizeBytes: size, usage: GpuBufferUsage.Storage);
+        }
         m_landingBuffers.Add(item: buffer);
         return buffer;
     }
