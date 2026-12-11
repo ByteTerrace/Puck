@@ -684,9 +684,7 @@ let chessStationSettleTicks = 9
 template chessStationWorld(stations, row, game, options) {
   chessStationSet(stations: stations)
   placements {
-    for (station, index) in stations {
-      chessStationBoard(station: station, index: index)
-    }
+    chessStationBoard(station: gameStationTemplate, index: gameStationInstance)
   }
   prototypes {
     chessStationPrototypes()

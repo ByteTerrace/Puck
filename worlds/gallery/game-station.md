@@ -99,14 +99,20 @@ the console), so a change at one station wakes and costs that station's bindings
 alone ([analysis](../../docs/reference/state/analysis.md)), and twelve stations
 cost at most twelve times one station's costliest change ([Cost](#cost)).
 
-- **Each station's own things**, named by its id: its table prototype (its
-  paints read the world's rows at the station's place), its placement and pick
-  grid (`gameStationCells<i>`, over its own topology of that name), its chooser
-  (`<id>-chooser`, worn while it is choosing) and hologram (`<id>-holo`, wearing
-  the browsed game's emblem), its chess
-  board's placement (`<id>-chess-board`, anchoring the grid `chessBoard<i>`),
-  its piece bodies (`<id>-piece<n>`), its card bodies (`<id>-card<k>`) and its
-  piles' outlines.
+- **Each station's own things** are one definition every station stands
+  ([the decision](../../docs/decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)):
+  the table is an instanced placement standing at each station's frame, and
+  every other row of a station is written once against the standard's
+  `gameStationTemplate`, its id spelling the instance token, so station `i`'s
+  rows are named `station<i>-...`: its table and pick grid (`station<i>-table`,
+  `gameStationCells<i>`, over its own topology of that name), its chooser
+  (`station<i>-chooser`, worn while it is choosing) and hologram
+  (`station<i>-holo`, wearing the browsed game's emblem), its chess board's
+  placement (`station<i>-chess-board`, anchoring the grid `chessBoard<i>`), its
+  piece bodies (`station<i>-piece<n>`), its card bodies (`station<i>-card<k>`)
+  and its piles' outlines. The station's creations are one prototype each
+  (`gameStationTable`, `gameStationChooser`, each game's board such as
+  `goStationBoard`), whose paints read the rows of the station wearing them.
 - **Every station's state**, a cell under its place or its member of a family of
   rows: the rows its paints and the console read (`gameStationGame`, -1 while
   choosing, `gameStationBrowse`, `gameStationTitle`, `gameStationDescription`,

@@ -13026,6 +13026,14 @@ export type WorldPlacement = {
    * The row's tilt about its own +Z after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.
    */
   rollDegrees?: number;
+  /**
+   * The frames the row stands at, one an instance, or null for a row that stands once: an instanced row and every row whose id spells Token and reaches it through its Parent or Attach placement are one definition the document carries once and the world stands once an instance (WorldPlacementInstances). Every Token a member spells reads as the instance's ordinal, and instance k of the instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the instances only, so no reader past the load meets this member.
+   */
+  instances?: WorldPlacementInstanceList | null;
+  /**
+   * The ordinal of the instance this row stands for (WorldPlacementInstances), which every Token a prototype it shows spells reads as, so one prototype draws each instance's own state; null for a row that stands for none, whose prototypes spell no token.
+   */
+  instance?: number | null;
 };
 
 /**
@@ -13277,6 +13285,26 @@ export type WorldPlacementInhabit = {
 export type WorldPlacementInhabitCount = number | {
   [k: string]: unknown;
 };
+
+/**
+ * One frame an instanced placement stands at (Instances): instance k of the row stands here in place of the row's own position, yaw and parent.
+ */
+export type WorldPlacementInstance = {
+  /**
+   * The instance's local offset, in its Parent's frame or the world's.
+   */
+  position: WorldPlacementTranslation;
+  /**
+   * The instance's yaw about +Y, degrees, added to its parent's.
+   */
+  yawDegrees?: number;
+  /**
+   * The placement the instance's frame composes over, or null for a world-space instance.
+   */
+  parent?: string | null;
+};
+
+export type WorldPlacementInstanceList = (WorldPlacementInstance | null)[];
 
 /**
  * A reflection plane in a placement's local frame.

@@ -74,7 +74,7 @@ identifier and never reads bare. At the front, `$` still opens a reserved word o
 `$cell:`). A file-backed name uses `~` instead because a shell expands `$` inside a path, while `~` is inert
 in every shell, in a URL, and in a file name.
 
-An author never writes either form, bare or quoted. A declared name carrying `$` anywhere past its first
+An author never writes either form, bare or quoted, but for the instance token below. A declared name carrying `$` anywhere past its first
 character, or `~` anywhere, is refused with PUCK113, and so is a declared world name or a source file name
 carrying `~`. A world document is what the compiler writes, so its JSON admits `$`-joined names in the positions
 the compiler fills. The compiler never writes `~` into a document name, so the loader refuses a document whose
@@ -93,6 +93,33 @@ read alike, and the instance's roster still names its own bodies (`WorldModuleNa
 `worlds/debug/labs/board-games-stress.puck` stands twelve chess tables this way). A document that imports another under an alias (`imports: [{"as": "dive", ...}]`)
 restates or reads that import's names in the same spelling (`dive$diveCourt`); the compiler admits a declaration
 headed by one of the document's own import aliases, and the decompiler prints those names as written.
+
+The instance token `$instance` is the one generated spelling an author writes, and only in a `placements`
+section's names and in a prototype's paints: it stands where an instance's ordinal reads in one definition a
+world stands many times ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
+A placement carrying `instances` (one frame each: `position`, `yawDegrees`, `parent`) is an instanced row, and a
+row whose id spells `$instance` and whose `parent` or `attach` placement names one, or another such row, is its
+member; the load writes one row an instance, every `$instance` the row spells read as the ordinal, and the row's
+`instance` records it. A prototype's paint colour, ink cell or text template may spell it too (a whole key,
+`state.gameStationTitle.$instance`, or a family member's index ending a row name,
+`state.goStoneCodeOf$instance.17`), and reads the instance of the still placement wearing it. In a key position the
+token is written bare (`key: $instance`), or computed (`key: $"{index}"` with `index` the text `"$instance"`).
+
+```puck
+placements {
+  placement "table$instance" {
+    prototype: "table"
+    position [0, 0, 0]
+    instances [{ position [0, 0, 0] }, { position [3, 0, 0], yawDegrees: 90 }]
+  }
+  placement "board$instance" {
+    prototype: "blank"
+    parent: "table$instance"
+    position [0, 1, 0]
+    respond [{ when: state(state: shown, key: $instance, comparison: Equal, value: 1), prototypeId: "board" }]
+  }
+}
+```
 
 When a document name reaches a directory, its `$` is spelled `~`: the instance a generated link destination
 `link$west` starts is named for `link~west`. Because no document name carries `~`, that spelling keeps every two

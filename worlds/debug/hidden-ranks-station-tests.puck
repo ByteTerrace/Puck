@@ -23,7 +23,7 @@ test "the computer plays both empty chairs" {
     hiddenRanksPhase[0] >= 1
     hiddenRanksMoves[0] >= 3
     hiddenRanksBodyShown["0"] == 1
-    hiddenRanksBodyLive["station-rank0"] == 1
+    hiddenRanksBodyLive["station0-rank0"] == 1
     sum(range(0, 40), k -> hiddenRanksRank1Of0[k]) == 226
   }
 }

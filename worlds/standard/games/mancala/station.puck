@@ -63,9 +63,11 @@ template mancalaStationPrototypes(stations, look) {
       }
     }
   }
-  for (station, s) in concat(stations, [{ id: "mancala-emblem", at [0, 0, 0] }]) {
-    let emblem = s == length(stations)
-    let name = emblem ? "mancala-emblem" : $"{station.id}-mancala-board"
+  // The board every station wears, its rings and score lines reading the station wearing it (`gameStationInstance`),
+  // and the emblem the chooser turns.
+  for emblem in [false, true] {
+    let s = gameStationInstance
+    let name = emblem ? "mancala-emblem" : "mancalaStationBoard"
     let height = emblem ? 0 : gameStationSurface
     prototype $"{name}" {
       localMaterials: true
@@ -166,33 +168,29 @@ template mancalaStationWorld(stations, row, game, options) {
   prototypes {
     mancalaStationPrototypes(stations: stations, look: game.look)
   }
+  // One board and pool every station stands, written against the station template (game-station.puck).
   placements {
-    for (station, s) in stations {
-      placement $"{station.id}-mancala" {
-        prototype: "mancala-blank"
-        position: station.at
-        yawDegrees: gameStationYaw(station)
-        if not isAbsent(station.parent) {
-          parent: station.parent
-        }
-        board {
-          occupancy: $"mancalaCupGrid{s}"
-          topology: $"mancalaCupGrid{s}"
-        }
-        respond [{
-            when: state(state: gameStationGame, key: $"{s}", comparison: Equal, value: row)
-            prototypeId: $"{station.id}-mancala-board"
-          }
-        ]
+    placement $"{gameStationTemplate.id}-mancala" {
+      prototype: "mancala-blank"
+      position: gameStationTemplate.at
+      parent: gameStationTemplate.parent
+      board {
+        occupancy: $"mancalaCupGrid{gameStationInstance}"
+        topology: $"mancalaCupGrid{gameStationInstance}"
       }
-      holodeckPool(
-        bodies: rosters[s],
-        kit: "mancalaSeed",
-        pool: $"{s}",
-        parent: $"{station.id}-mancala",
-        rows: mancalaHolo
-      )
+      respond [{
+          when: state(state: gameStationGame, key: $"{gameStationInstance}", comparison: Equal, value: row)
+          prototypeId: "mancalaStationBoard"
+        }
+      ]
     }
+    holodeckPool(
+      bodies: mancalaBodies(gameStationTemplate, seedsPerPit),
+      kit: "mancalaSeed",
+      pool: $"{gameStationInstance}",
+      parent: $"{gameStationTemplate.id}-mancala",
+      rows: mancalaHolo
+    )
   }
   state {
     lattices [

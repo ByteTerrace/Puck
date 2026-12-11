@@ -34,6 +34,17 @@
 // player made it, a local seat or a player from another machine alike, and a finger counts only once its player sits at
 // the table.
 //
+// A station is instanced, not stamped: its placements and its creations are one definition the world stands once a
+// station (WorldPlacementInstances). The table is the instanced placement, standing at each station's frame, and every
+// other placement of a station (its chooser, hologram and consoles, each game's board and tokens) is a member of it,
+// written once with the instance token `gameStationInstance` where the station's place in the list goes: in its id
+// (`gameStationId(gameStationInstance)`, `station$instance-chooser`), its parent, its responses' keys and the family
+// members it names. The station's own creations and each game's boards are one prototype each, whose paints read the
+// station wearing them through the same token (`state.gameStationTitle.$instance`), so twelve stations hold one table
+// creation, one board a game and one set of placements, and each draws only its own station's state. A game writes its
+// placements and creations once against `gameStationTemplate` and `gameStationInstance`, never once a station; each
+// station's rows are named `station<i>-...` after its place in the list (`gameStationId`).
+//
 // Every station of a world plays one set of rules (`gameStationRules`): each rule sweeps the stations
 // (`forEach: gameStationOf`, `$member` a station's place in the list), and each station's state is a cell under its
 // place or the member at its place of a family of rows, so a change at one station wakes and costs that station's binding
@@ -43,8 +54,8 @@
 //   import "../standard/game-station"
 //   let stations = [{ id: "station", at [0, -0.5, 0] }]
 //   let catalog = [{ id: "chess", title: "CHESS", description: "...", emblem: "chessEmblem" }]
-//   prototypes { gameStationPrototype(station: stations[0], index: 0, catalog: catalog, boardPanels: [])  gameStationPrototypes() }
-//   placements { gameStationPlacement(station: stations[0], index: 0, catalog: catalog) }
+//   prototypes { gameStationPrototype(catalog: catalog, boardPanels: [])  gameStationPrototypes() }
+//   placements { gameStationPlacements(stations: stations, catalog: catalog) }
 //   state { world { gameStationState(stations: stations, catalog: catalog) } }
 //   commands: gameStationCommands(stations: stations, catalog: catalog)
 //   gameStationRules(stations: stations, catalog: catalog)
@@ -74,6 +85,22 @@
 import "architecture"
 import "displays"
 import "contexts/tabletop"
+
+// The instance token (WorldPlacementInstances.Token): where a station's place in the world's list reads in an instanced
+// placement or a prototype's paints. `gameStationId` names station i's rows (`station0-table`), and
+// `gameStationTemplate` is the station every game writes its placements and creations against, once for every station:
+// its id the instance's, standing at its table's frame (the table being the instanced placement), so a member placed at
+// `station.at` with `station.parent` stands where it stood on each station's own frame.
+let gameStationInstance = "$instance"
+function gameStationId(index) = $"station{index}"
+let gameStationTemplate = {
+  id: gameStationId(gameStationInstance)
+  at [0, 0, 0]
+  yaw: 0
+  parent: $"{gameStationId(gameStationInstance)}-table"
+}
+// The stations of a world as their rules and state name them: each named after its place in the list.
+function gameStationsNamed(stations) = map(stations, (station, index) => station with { id: gameStationId(index) })
 
 // The station's frame, in metres from its placement: the floor, the glass's height (0.95 m over the floor, a standing
 // player's hip) and the table's half extents, room for a player at each of its four edges.
@@ -415,7 +442,7 @@ function gameStationChairAt(station, name) = gameStationPoint(
 )
 function gameStationChairYaw(station, name) = ((gameStationYaw(station) + gameStationPlaceNamed(name).yaw) + 180)
 // The subjects a world's visitors need Control over to sit at `stations` (`visitorAdmissionRow`'s `controls`).
-function gameStationControls(stations) = map(stations, station => $"placement:{station.id}-table")
+function gameStationControls(stations) = map(range(0, length(stations)), index => $"placement:{gameStationId(index)}-table")
 
 function gameStationReading(station, reading = displayReading) = compose(gameStationTurn(station), reading)
 // A filled rectangle on a level glass, centred at the world point `at`, `half` its half extents across and away, laid by
@@ -908,27 +935,23 @@ function gameStationChooserBoard(station, index, count, look, lift) = concat(
   )
 )
 
-// The station's prototypes: `<id>-table`, the table with its glass; `<id>-chooser`, what the board area shows while the
-// station is choosing; and for each place `<id>-console-<place>-choose` and `<id>-console-<place>-play`, the console a
-// seated player has while the station is choosing and while it shows a game. `boardPanels` is the board area's split and
-// the paints each panel carries (the games' boards); a station with none draws a bare board area. Their paints read the
-// world's rows at the station's place in the list, `index`. Every world standing stations also expands
+// The stations' prototypes, one each for every station: `gameStationTable`, the table with its glass;
+// `gameStationChooser`, what the board area shows while a station is choosing; and for each place
+// `gameStationConsole-<place>-choose` and `gameStationConsole-<place>-play`, the console a seated player has while the
+// station is choosing and while it shows a game. `boardPanels` is the board area's split and the paints each panel
+// carries (the games' boards, written against `gameStationInstance`); a world with none draws a bare board area. Their
+// paints read the rows of the station wearing them (`gameStationInstance`). Every world standing stations also expands
 // `gameStationPrototypes` once.
-template gameStationPrototype(
-  station,
-  index,
-  catalog,
-  boardPanels = [],
-  look = gameStationLook,
-  holo = gameStationHoloLook
-) {
+template gameStationPrototype(catalog, boardPanels = [], look = gameStationLook, holo = gameStationHoloLook) {
+  let station = gameStationTemplate
+  let index = gameStationInstance
   let panels = gameStationPanels(
     ((length(boardPanels) == 0) ? [{ z0: gameStationBoard.z0, z1: gameStationBoard.z1, paints [] }] : boardPanels)
   )
-  prototype $"{station.id}-table" {
+  prototype "gameStationTable" {
     localMaterials: true
     document {
-      name: $"{station.id}-table"
+      name: "gameStationTable"
       schema: "puck.creation.v2"
       palette: concat(look.table, [look.glass], map(panels, panel => (look.glass with { paints: panel.paints })))
       gameStationTable(panels: panels)
@@ -947,15 +970,15 @@ let gameStationSkin = 0.0005
 let gameStationSkinLift = 0.0013
 let gameStationConsoleLift = 0.0021
 
-// What the board area shows while the station is choosing, `<id>-chooser`, in the station's frame: a skin over the
+// What the board area shows while the station is choosing, `gameStationChooser`, in the station's frame: a skin over the
 // board area carrying the projector's paints, and the beam rising from the projector's ring to the hologram.
 template gameStationChooser(station, index, count, look, holo) {
   let lift = gameStationSkinLift
   let beam = gameStationHoloLift - 0.01
-  prototype $"{station.id}-chooser" {
+  prototype "gameStationChooser" {
     localMaterials: true
     document {
-      name: $"{station.id}-chooser"
+      name: "gameStationChooser"
       schema: "puck.creation.v2"
       palette [
         (look.glass with { paints: gameStationChooserBoard(station, index, count, look, lift) })
@@ -1005,7 +1028,7 @@ let gameStationPromptLean = (arcTangent2(
 ) * 1rad)
 function gameStationPromptTurn(place) = compose(gameStationPlaceTurn(place), rotate([1, 0, 0], gameStationPromptLean))
 
-// A place's two consoles, `<id>-console-<place>-choose` and `<id>-console-<place>-play`, each a skin over the place's
+// A place's two consoles, `gameStationConsole-<place>-choose` and `gameStationConsole-<place>-play`, each a skin over the place's
 // band carrying its paints; while choosing, a second skin over the glass inboard of the band carries the browsed game's
 // description, and the prompt hangs over the hologram facing the place's chair.
 template gameStationConsole(station, index, place, look, holo) {
@@ -1027,10 +1050,10 @@ template gameStationConsole(station, index, place, look, holo) {
     ((gameStationSurface + gameStationPromptLift) + (gameStationPromptDepth * sine(gameStationPromptLean / 1rad)))
   )
   for mode in ["choose", "play"] {
-    prototype $"{station.id}-console-{place.name}-{mode}" {
+    prototype $"gameStationConsole-{place.name}-{mode}" {
       localMaterials: true
       document {
-        name: $"{station.id}-console-{place.name}-{mode}"
+        name: $"gameStationConsole-{place.name}-{mode}"
         schema: "puck.creation.v2"
         palette [
           (look.glass with {
@@ -1101,15 +1124,19 @@ template gameStationPrototypes() {
   gameStationTokenBlank(id: "gameStationNothing")
 }
 
-// The station's placements: the table, solid, carrying its pick grid (its member of `gameStationCells`, at its place in
-// the list, `index`) as a board a chair at each place sits at; the chooser over its glass, worn while the station is
-// choosing; the hologram, turning over the projector's ring, wearing the emblem of the game browsed while the station is
-// choosing (`gameStationHolo`); and each place's console, worn while a player sits there (`gameStationConsoleOf`). The
-// context button within 2.5 m of the table's centre sits the seat down in the free chair at the edge it faces most
-// squarely, and the camera looks down on the glass from there; the pointer picks 2 cm over the glass.
-template gameStationPlacement(station, index, catalog) {
+// The stations' placements, one definition every station stands (WorldPlacementInstances): the table, solid, carrying
+// its station's pick grid (its member of `gameStationCells`) as a board a chair at each place sits at, the instanced
+// placement standing at each station's frame; and its members, written once against `gameStationTemplate`: the chooser
+// over its glass, worn while the station is choosing; the hologram, turning over the projector's ring, wearing the
+// emblem of the game browsed while the station is choosing (`gameStationHolo`); and each place's console, worn while a
+// player sits there (`gameStationConsoleOf`). The context button within 2.5 m of the table's centre sits the seat down in
+// the free chair at the edge it faces most squarely, and the camera looks down on the glass from there; the pointer
+// picks 2 cm over the glass.
+template gameStationPlacements(stations, catalog) {
+  let station = gameStationTemplate
+  let index = gameStationInstance
   placement $"{station.id}-table" {
-    prototype: $"{station.id}-table"
+    prototype: "gameStationTable"
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
@@ -1120,37 +1147,35 @@ template gameStationPlacement(station, index, catalog) {
         seats: map(gameStationPlaces, place => { yawDegrees: (place.yaw + 180), setback: gameStationChairSetback })
       )
     }
-    if not isAbsent(station.parent) {
-      parent: station.parent
-    }
-    position: station.at
-    yawDegrees: gameStationYaw(station)
+    position [0, 0, 0]
+    instances: map(
+      stations,
+      stood => (isAbsent(stood.parent) ? { position: stood.at, yawDegrees: gameStationYaw(stood) } : {
+          position: stood.at
+          yawDegrees: gameStationYaw(stood)
+          parent: stood.parent
+        })
+    )
     solid
   }
   placement $"{station.id}-chooser" {
     prototype: "gameStationNothing"
-    if not isAbsent(station.parent) {
-      parent: station.parent
-    }
+    parent: station.parent
     position: station.at
-    yawDegrees: gameStationYaw(station)
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: -1)
-        prototypeId: $"{station.id}-chooser"
+        prototypeId: "gameStationChooser"
       }
     ]
   }
   placement $"{station.id}-holo" {
     prototype: "gameStationNothing"
-    if not isAbsent(station.parent) {
-      parent: station.parent
-    }
+    parent: station.parent
     position: gameStationPoint(
       station,
       [gameStationBoardMid[0], (gameStationSurface + gameStationHoloLift), gameStationBoardMid[1]]
     )
-    yawDegrees: gameStationYaw(station)
     scale: gameStationHoloScale
     turn {
       clock: "state.gameStationClock"
@@ -1167,16 +1192,13 @@ template gameStationPlacement(station, index, catalog) {
   for place in gameStationPlaces {
     placement $"{station.id}-console-{place.name}" {
       prototype: "gameStationNothing"
-      if not isAbsent(station.parent) {
-        parent: station.parent
-      }
+      parent: station.parent
       position: station.at
-      yawDegrees: gameStationYaw(station)
       respond: map(
         ["choose", "play"],
         (mode, row) => {
           when: state(state: $"gameStationConsoleOf{index}", key: place.name, comparison: Equal, value: (row + 1))
-          prototypeId: $"{station.id}-console-{place.name}-{mode}"
+          prototypeId: $"gameStationConsole-{place.name}-{mode}"
         }
       )
     }
@@ -1339,8 +1361,8 @@ template gameStationRules(stations, catalog) {
   // chair, and its lift or cancel ends the press it made; a second finger while the chair's press is held is not read.
   // The mouse's own contact is left to the pick button above, which presses for it.
   for (station, index) in stations {
-    rule $"game-station-touch-{station.id}" {
-      forEach: contacts($"{station.id}-table")
+    rule $"game-station-touch-{gameStationId(index)}" {
+      forEach: contacts($"{gameStationId(index)}-table")
       local side = contact(each, side)
       local phase = contact(each, phase)
       local by = 2 + (16 * contact(each, device)) + contact(each, id)

@@ -118,18 +118,23 @@ template crazyEightsStationSet(stations) {
   prototypes {
     crazyEightsStationEmblem()
   }
+  // Written once against the station template (game-station.puck): every station stands them.
   placements {
-    for (station, index) in stations {
-      cardStationHandsPlacements(game: crazyEightsNames, station: station, index: index, seats: 4)
-      cardRackPlacements(game: crazyEightsNames, rack: crazyEightsShownRack, station: station, index: index, seats: 4)
-      holodeckPool(
-        bodies: crazyEightsMarkers(station),
-        kit: "cardSlab",
-        pool: $"{index}",
-        parent: (station.parent ?? null),
-        rows: crazyEightsMarkerRows
-      )
-    }
+    cardStationHandsPlacements(game: crazyEightsNames, station: gameStationTemplate, index: gameStationInstance, seats: 4)
+    cardRackPlacements(
+      game: crazyEightsNames,
+      rack: crazyEightsShownRack,
+      station: gameStationTemplate,
+      index: gameStationInstance,
+      seats: 4
+    )
+    holodeckPool(
+      bodies: crazyEightsMarkers(gameStationTemplate),
+      kit: "cardSlab",
+      pool: $"{gameStationInstance}",
+      parent: gameStationTemplate.parent,
+      rows: crazyEightsMarkerRows
+    )
   }
 }
 

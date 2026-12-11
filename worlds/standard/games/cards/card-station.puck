@@ -143,10 +143,11 @@ template cardStationOutline(name, color) {
   }
 }
 
-// One station's cards, a holodeck pool keyed by the station's place in the list, `index`.
+// A station's cards, a holodeck pool keyed by the station's place in the list, `index`: written once against the
+// station template (game-station.puck), every station's pool.
 template cardStationCards(station, index) {
   placements {
-    holodeckPool(bodies: cardStationPool(station), kit: "cardSlab", pool: $"{index}", parent: (station.parent ?? null))
+    holodeckPool(bodies: cardStationPool(station), kit: "cardSlab", pool: $"{index}", parent: station.parent)
   }
 }
 
@@ -296,9 +297,7 @@ template cardStationRules(games) {
 // standing a station's cards while it shows a game whose record says `deck: true`, with the cards' patterns.
 template cardStationKitWorld(stations, games) {
   cardStationDeck()
-  for (station, index) in stations {
-    cardStationCards(station: station, index: index)
-  }
+  cardStationCards(station: gameStationTemplate, index: gameStationInstance)
   state {
     world {
       cardStationState(stations: stations)

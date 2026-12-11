@@ -158,7 +158,9 @@ public static partial class WorldPlacementStamper {
     /// static placement.</param>
     /// <param name="hidden">The shapes the isolation hides, whose parented paints are dropped, or <see langword="null"/>.</param>
     /// <param name="motion">The actual shape-to-motion-owner slot mapping.</param>
-    internal static int[] RegisterPalette(SdfProgramBuilder builder, WorldBakedColors colors, CreationDocument document, (Vector3 Color, float Blend)? tint, (int RootSlot, float Scale)? pool = null, bool[]? hidden = null, CreationMotionPlan? motion = null) {
+    /// <param name="instance">The instance the placement stands for, whose state a paint spelling the instance token
+    /// reads (<see cref="WorldPlacementInstances"/>), or -1 for none.</param>
+    internal static int[] RegisterPalette(SdfProgramBuilder builder, WorldBakedColors colors, CreationDocument document, (Vector3 Color, float Blend)? tint, (int RootSlot, float Scale)? pool = null, bool[]? hidden = null, CreationMotionPlan? motion = null, int instance = -1) {
         var ids = new int[PaletteLength(document: document)];
 
         FillPalette(
@@ -167,6 +169,7 @@ public static partial class WorldPlacementStamper {
             document: document,
             hidden: hidden,
             ids: ids,
+            instance: instance,
             motion: motion,
             pool: pool,
             tint: tint
@@ -184,7 +187,8 @@ public static partial class WorldPlacementStamper {
             val2: 1
         );
     // Registers a creation's palette into ids, which holds PaletteLength(document) entries.
-    internal static void FillPalette(SdfProgramBuilder builder, WorldBakedColors colors, CreationDocument document, (Vector3 Color, float Blend)? tint, Span<int> ids, (int RootSlot, float Scale)? pool = null, bool[]? hidden = null, CreationMotionPlan? motion = null) {
+    // A paint spelling the instance token reads instance `instance`'s state (WorldPlacementInstances), -1 for none.
+    internal static void FillPalette(SdfProgramBuilder builder, WorldBakedColors colors, CreationDocument document, (Vector3 Color, float Blend)? tint, Span<int> ids, (int RootSlot, float Scale)? pool = null, bool[]? hidden = null, CreationMotionPlan? motion = null, int instance = -1) {
         var palette = (document.Palette ?? []);
         var count = Math.Min(
             val1: palette.Count,
@@ -214,7 +218,7 @@ public static partial class WorldPlacementStamper {
                 albedo: albedo,
                 colors: colors,
                 scale: (pool?.Scale ?? 1f),
-                paints: Paints(colors: colors, document: document, entry: entry, hidden: hidden, motion: motion, pool: pool)
+                paints: Paints(colors: colors, document: document, entry: entry, hidden: hidden, instance: instance, motion: motion, pool: pool)
             ));
         }
     }
@@ -223,7 +227,7 @@ public static partial class WorldPlacementStamper {
     // scales it by the placement; a static placement shares one palette across its placements and has no slot, so it
     // draws only the paints that ride the winning frame, as authored. A paint parented to a shape the isolation hides
     // goes with it.
-    private static SdfPaint[]? Paints(WorldBakedColors colors, CreationDocument document, PaletteEntryDocument? entry, (int RootSlot, float Scale)? pool, bool[]? hidden, CreationMotionPlan? motion) {
+    private static SdfPaint[]? Paints(WorldBakedColors colors, CreationDocument document, PaletteEntryDocument? entry, (int RootSlot, float Scale)? pool, bool[]? hidden, CreationMotionPlan? motion, int instance) {
         if (entry?.Paints is not { Count: > 0 } paints) {
             return null;
         }
@@ -232,10 +236,11 @@ public static partial class WorldPlacementStamper {
         var resolved = new List<SdfPaint>(capacity: paints.Count);
 
         foreach (var paint in paints) {
-            var text = colors.SurfaceTextSlot(paint: paint);
+            var text = colors.SurfaceTextSlot(instance: instance, paint: paint);
+            var color = colors.AtInstance(instance: instance, token: paint.Color);
 
             if (paint.Parent is not { } parent) {
-                resolved.Add(item: paint.ToPaint(resolve: colors.LayerColor, scale: (pool?.Scale ?? 1f), text: text, whole: colors.Whole));
+                resolved.Add(item: paint.ToPaint(color: color, resolve: colors.LayerColor, scale: (pool?.Scale ?? 1f), text: text, whole: colors.Whole));
 
                 continue;
             }
@@ -252,7 +257,7 @@ public static partial class WorldPlacementStamper {
             if ((hidden is not null) && hidden[shapeIndex]) {
                 continue;
             }
-            var authored = paint.ToPaint(resolve: colors.LayerColor, scale: frames.Scale, slot: (frames.RootSlot + (motion?.ShapeSlots[shapeIndex] ?? 0)), text: text, whole: colors.Whole);
+            var authored = paint.ToPaint(color: color, resolve: colors.LayerColor, scale: frames.Scale, slot: (frames.RootSlot + (motion?.ShapeSlots[shapeIndex] ?? 0)), text: text, whole: colors.Whole);
             var shape = shapes[shapeIndex];
 
             resolved.Add(item: authored with {
@@ -944,7 +949,7 @@ public static partial class WorldPlacementStamper {
             var id = ((index < 0) ? placement.PrototypeId : responses[index].PrototypeId);
 
             if (WorldDefinitionRows.FindCreation(creations: creations, id: id) is { } creation) {
-                _ = registered.Resolve(builder: builder, colors: colors, creation: creation);
+                _ = registered.Resolve(builder: builder, colors: colors, creation: creation, instance: InstanceOf(creation: creation, placement: placement));
             }
         }
     }
@@ -1019,16 +1024,19 @@ public static partial class WorldPlacementStamper {
                 RegisterAlternatives(builder: builder, colors: baked, creations: creations, placement: placement, registered: registered, responses: responses);
             }
 
+            var instance = InstanceOf(creation: creation, placement: placement);
             var paletteIds = ((tint is null)
                 ? registered.Resolve(
                     builder: builder,
                     colors: baked,
-                    creation: creation
+                    creation: creation,
+                    instance: instance
                 )
                 : RegisterPalette(
                     builder: builder,
                     colors: baked,
                     document: creation.Document,
+                    instance: instance,
                     tint: tint
                 )
             );
@@ -1145,6 +1153,15 @@ public static partial class WorldPlacementStamper {
     /// <param name="creation">The creation row.</param>
     /// <returns><see langword="true"/> when the creation's drivers, effectors or frames move a shape.</returns>
     public static bool IsAnimated(WorldPrototype creation) => creation.Rig.Animates;
+    /// <summary>Returns the instance a still placement reads a prototype at: the row's
+    /// <see cref="WorldPlacement.Instance"/> when the prototype's paints read an instance's state
+    /// (<see cref="WorldPlacementInstances.ReadsInstance(WorldPrototype)"/>), else -1, so the placements of a prototype
+    /// that reads none share one palette whatever instances they stand for.</summary>
+    /// <param name="creation">The prototype.</param>
+    /// <param name="placement">The placement showing it.</param>
+    /// <returns>The instance, or -1.</returns>
+    public static int InstanceOf(WorldPrototype creation, WorldPlacement placement) =>
+        (((placement.Instance is { } instance) && WorldPlacementInstances.ReadsInstance(creation: creation)) ? instance : -1);
     /// <summary>Whether a placement renders as a STATIC furniture stamp — not when it is animated (the stamp pool replays
     /// it), not when it INHABITS (a live body renders its creation through a body-rooted stamp instead), and not when it
     /// ATTACHES (the stamp pool roots it on a live body's pose plus the facet's local offset, so its authored transform
@@ -1154,8 +1171,7 @@ public static partial class WorldPlacementStamper {
     /// static stamps.</summary>
     /// <param name="placement">The placement row.</param>
     /// <param name="creation">The placement's resolved creation.</param>
-    public static bool IsStaticStamp(WorldPlacement placement, WorldPrototype creation) =>
-        (!IsAnimated(creation: creation) && (placement.Inhabit is null) && !placement.MovesRoot && (placement.Deal is null) && (placement.Scatter is null));
+    public static bool IsStaticStamp(WorldPlacement placement, WorldPrototype creation) => WorldPlacementStamp.IsStatic(creation: creation, placement: placement);
     /// <summary>The total static stamp instances of a placement set (animated rows ride the constant replay pool and
     /// charge nothing here) — the apply-time measure's placement charge unit.</summary>
     /// <param name="definition">The world supplying canonical placement and surface dependencies.</param>

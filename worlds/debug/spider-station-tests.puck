@@ -83,8 +83,8 @@ test "while Spider is shown every card stands in its slot and no piece does" {
     holodeckShown["0"] == 0
     chessShown[0] == 0
     chessHold0 == 1
-    spiderBodyAt["station-spider0"] >= 0
-    spiderBodyAt["station-spider103"] >= 0
+    spiderBodyAt["station0-spider0"] >= 0
+    spiderBodyAt["station0-spider103"] >= 0
     spiderMarkerShown["0"] == 1
   }
 }

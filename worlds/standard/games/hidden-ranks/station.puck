@@ -168,13 +168,14 @@ function hiddenRanksStationLinePaints(index, seat, line, reading) = [
   ) with { inks: hiddenRanksStationLineInks }
 ]
 
-// Station `index`'s board, `<id>-hidden-ranks`, in the station's own frame: a panel a row of squares and one each
-// place's line, all a millimetre over the glass.
+// The board every station wears, `hiddenRanksStationBoard`, in the station's own frame: a panel a row of squares and
+// one each place's line, all a millimetre over the glass, its paints reading the rows of station `index`
+// (`gameStationInstance`, the station wearing it).
 template hiddenRanksStationPrototype(station, index, look = hiddenRanksStationLook) {
-  prototype $"{station.id}-hidden-ranks" {
+  prototype "hiddenRanksStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-hidden-ranks"
+      name: "hiddenRanksStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(range(0, 10), row => (look.glass with { paints: hiddenRanksStationRowPaints(index, row, look) })),
@@ -471,7 +472,7 @@ template hiddenRanksStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-hidden-ranks"
+        prototypeId: "hiddenRanksStationBoard"
       }
     ]
   }
@@ -1047,14 +1048,10 @@ function hiddenRanksCommands(stations) = [
 template hiddenRanksStationWorld(stations, row, game, options) {
   hiddenRanksStationSet()
   placements {
-    for (station, index) in stations {
-      hiddenRanksStationBoard(station: station, index: index, game: row)
-    }
+    hiddenRanksStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      hiddenRanksStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    hiddenRanksStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     hiddenRanksStationPrototypes()
   }
   state {

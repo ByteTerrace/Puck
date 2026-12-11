@@ -835,7 +835,7 @@ Places: `hero` on the floor and `figure` just before the figure.
 [board-games.puck](board-games.puck) holds one game station playing every game
 of the gallery's catalog; its header says what it holds. Its four chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
-station-table` lists who holds which;
+station0-table` lists who holds which;
 `WorldEngagement` is the engine's chair contract),
 and its admission lets a remote player sit too: `puck benchmark serve --world
 worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`
