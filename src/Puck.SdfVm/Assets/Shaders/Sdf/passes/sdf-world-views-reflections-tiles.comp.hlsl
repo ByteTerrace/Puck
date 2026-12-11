@@ -31,7 +31,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
 
     if (lane == 0u) {
         sdfReflectionTilesRW[sdfReflectTileWord(viewIndex, tile)] = (listed ? 1u : 0u);
-        if (listed) {
+        // A header another group has set already needs no atomic of this one, so most listed tiles skip it.
+        if (listed && (sdfReflectionTilesRW[sdfReflectTilesHeaderWord(viewIndex)] == 0u)) {
             InterlockedOr(sdfReflectionTilesRW[sdfReflectTilesHeaderWord(viewIndex)], 1u);
         }
     }
