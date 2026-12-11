@@ -56,7 +56,7 @@ public sealed class WorldCreationInstancesAirborneSpeedLawTests {
             placements: []
         );
 
-        return (client, pool, new DynamicTransform[pool.DynamicSlotCount]);
+        return (client, pool, new DynamicTransform[pool.Seats.End]);
     }
     // Moves the body to `Speed` metres a second times `frame` seconds a tick along +X, holding the facts, packs a frame
     // that charges `seconds`, and returns the limb's orientation.
@@ -85,7 +85,7 @@ public sealed class WorldCreationInstancesAirborneSpeedLawTests {
         var moved = new SdfMovedTransforms();
 
         moved.Begin(everything: false, tableRows: transforms.Length);
-        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
 
         return transforms[1].Orientation;
     }

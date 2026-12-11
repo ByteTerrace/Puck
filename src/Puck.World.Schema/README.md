@@ -2928,7 +2928,7 @@ depenetrates from the ground at a proportionally gentler rate too, rather than
 free-falling one tick of full-scale gravity into a collider whose own skin
 margin it can no longer absorb—and, client-side, reading the same register
 through the snapshot's body state (the `$bodyState:<register>` presentation row),
-its composed render scale (`Client.WorldSceneEmitter.ResolveStampCreation`)
+its composed render scale (`Client.WorldBodyStampCensus.ResolveStamp`)
 and the seat chase camera's orbit distance and look-at height
 (`Client.WorldFramePresenter.ResolveCamera`, scaled about the body's own root
 so a shrunk body stays framed instead of shrinking to a speck on screen).

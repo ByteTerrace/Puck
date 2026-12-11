@@ -4130,9 +4130,12 @@ presented`), written beside the report with their per-frame lines on the World's
 `stderr.log`. A reading no console line answers is printed `absent` with the step
 of the build order that supplies it; a read the World refused is `unmeasured`
 with its answer, never zero. A route stop whose arrival box the body misses fails
-the sample as off course. `<stop>.window.frames.{avg,p50,p99,max,over}` and
-`<stop>.window.steps.shed` are the metrics, and `<stop>/window.txt` holds the
-whole report. `--headless` boots without a renderer, so every reading that needs
+the sample as off course. `<stop>.window.frames.{avg,p50,p99,max,over,missed}`,
+`<stop>.window.produce-work.{avg,p50,p99,max}` and `<stop>.window.steps.shed`
+are the metrics, and `<stop>/window.txt` holds the whole report. The
+`produce-work` figures are the frame thread's own work in each iteration: a
+display-paced interval moves only by whole refresh periods, so work that grows
+inside one period shows there and not in `frames`. `--headless` boots without a renderer, so every reading that needs
 one reads absent or unmeasured; it proves the timeline and the arrival. Each stop
 of each sample is a fresh process, so a window reads the first crossing after
 boot:

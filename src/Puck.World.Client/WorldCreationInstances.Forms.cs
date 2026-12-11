@@ -1,4 +1,3 @@
-using System.Numerics;
 using Puck.Abstractions.Memory;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -10,7 +9,17 @@ namespace Puck.World.Client;
 // (m_bodySlots); the bake draws one form of the owner (SdfMeshPathBake's forms: the named one once every group of it has
 // landed, the one it drew until then) and answers which through SdfMeshForm.Drawn.
 //
-// Which forms a body keeps (ReconcileBodies): the one its look wears; every other look of each resident set naming the
+// What a change of a body's form costs the frame thread: that body. The scene names the bodies whose stamp moved (the
+// census's journal-named refresh, WorldBodyStampCensus.TryRefreshChanged) and the pool reconciles each alone
+// (ReconcileBodies, ReconcileBody): its forms come, go or are worn again, its rigid copy follows
+// (WorldRigidAssets.ReconcileBodies), and the indexes (body readers, wakes, the state watch, held cells, clips, mesh
+// draws) let go of an entry as it is vacated (Vacate) and take one as it is placed (Place), so no placement, template,
+// other body or other body's registration is visited and the next pack visits only that body's entries. Only a document
+// delivery reconciles every row and body (Reconcile). What a new form's registration derives from its creation and look
+// (the rig, the followed rig and its motion plan, the part table) was derived on a worker before the census stamped the
+// body with it (WorldLookCompositions.TryPrepared), so admitting it derives nothing.
+//
+// Which forms a body keeps (ReconcileBody): the one its look wears; every other look of each resident set naming the
 // one it wears (WorldRowSelector.Resident, read through WorldRowAssignment.ResidentBeside), each look wearing a creation
 // the pool draws (FormCreation), for as long as the body stays; and any form the bake still draws or whose leave effect
 // still plays. A body wearing a look no resident set names keeps only that look's form, so a world pays for a resident
@@ -19,7 +28,19 @@ namespace Puck.World.Client;
 // library and its store) and changes only which form is named: no registration comes or goes, the program is not
 // composed again (EmissionRevision stands), the bake starts nothing, and the body draws its old form until the new one's
 // meshes have landed in the mesh region. A switch to a look outside the body's resident sets registers the new form then,
-// and the body draws its old form until the new one's meshes land. Forms that share parts share their meshes too, since a
+// and the body draws its old form until the new one's meshes land, when the old form leaves.
+//
+// What a form coming or going costs the program: its own part and nothing else. Each registration is a segment of the
+// composed program (EmitSegments, SdfProgramSegments), emitted alone when it is admitted or what it emits moves, kept
+// while it stands and dropped when it leaves, and it holds seats nothing else moves: its instance ordinals and material
+// ids in the program, and its dynamic slots in the one seat space every owner of the composition's transform table takes
+// its rows from (SeatPool, SdfSlotSeats), so no other registration, rigid template, screen or emitter shifts when it
+// comes, goes or the table grows. So admitting a form emits that form, releasing one emits nothing, no other owner's
+// instances, materials or slots move, and the program's words go back to what they were once the old form has left. The pool keeps no form the authored resident sets do not name: a form kept dormant
+// stays in the program, a power suit's is about a quarter of a million words, and a switch back costs one form's
+// emission, so which forms are worth their words is the author's to say (WorldRowSelector.Resident).
+//
+// Forms that share parts share their meshes too, since a
 // dynamic group's geometry is its slot's frame and names materials by place: a group whose slot holds the same shapes in
 // two forms is one mesh. A creation a look composes from attachments (WorldBodyStampCensus) is one more form of this
 // kind, and each attachment shape hanging from the base owns a slot (CreationRigWriters.Attached), so a composition holds
@@ -39,15 +60,12 @@ public sealed partial class WorldCreationInstances {
     private readonly List<int> m_formBodies = [];
     private readonly List<SdfMeshFormRange> m_formRanges = [];
     private bool m_formRangesDirty = true;
-    private int m_formRangesSlotBase = -1;
     // The forms a body wearing each look keeps resident, kept between reconciles: the reconcile that admitted them already
     // resolved the looks and their creations, and every later one asks again only once the looks or the assignment move.
     private Dictionary<string, SwitchingLook[]> m_switching = new(comparer: StringComparer.Ordinal);
     private IReadOnlyList<WorldLook>? m_switchingLooks;
     private WorldRowAssignment? m_switchingAssignment;
     private IReadOnlyList<WorldPrototype>? m_switchingCreations;
-    private readonly Dictionary<int, BodyStamp> m_reconcileStamps = [];
-    private readonly List<int> m_reconcileOwnerBodies = [];
     private readonly List<int> m_reconcileKept = [];
     private readonly Dictionary<string, BodyStamp> m_reconcileChoices = new(comparer: StringComparer.Ordinal);
 
@@ -59,25 +77,35 @@ public sealed partial class WorldCreationInstances {
 
     /// <summary>Gets the slots each form of every body with several forms rides, as the latest
     /// <see cref="PackTransforms"/> placed them (<see cref="ISdfSceneEmitter.MeshForms"/>): the named form first, then
-    /// the rest, body by body. The same list for as long as the pool lives, rewritten by a pack after a reconcile or a
-    /// moved slot base.</summary>
+    /// the rest, body by body in body order; each form's range is its seat, so the ranges are not in slot order. The same
+    /// list for as long as the pool lives, rewritten by a pack after a reconcile or a moved slot base.</summary>
     public IReadOnlyList<SdfMeshFormRange> MeshForms => m_formRanges;
 
     /// <summary>Wakes each form whose drawn flag the bake moved, so the next pack poses it as what it now is, and answers
     /// whether a form the pool keeps must leave: one neither named, drawn, lingering nor resident beside the look its body
     /// wears, such as the form a body wore before a look outside its resident sets. Called once a frame by the owning emitter
-    /// before it decides whether to reconcile; a <see langword="true"/> answer owes a reconcile, which releases it.</summary>
+    /// before it decides whether to reconcile; a <see langword="true"/> answer owes a reconcile of the bodies it names, which
+    /// releases those forms.</summary>
+    /// <param name="bodies">The list each body whose forms must change is appended to, or <see langword="null"/> to
+    /// collect none.</param>
     /// <returns><see langword="true"/> when the forms the pool keeps must change.</returns>
-    public bool TryTakeFormsMove() {
+    public bool TryTakeFormsMove(List<int>? bodies = null) {
         var moved = false;
 
         foreach (var body in m_formBodies) {
             if (TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex)) { NoteDrawn(index: namedIndex, live: named); }
             if (!m_bodyForms.TryGetValue(key: body, value: out var forms)) { continue; }
+
+            var leaves = false;
+
             foreach (var index in forms) {
                 if (m_pool[index] is not { Form: { } form } live) { continue; }
                 NoteDrawn(index: index, live: live);
-                moved |= (!form.Drawn && !live.FormLingers && !live.FormChosen);
+                leaves |= (!form.Drawn && !live.FormLingers && !live.FormChosen);
+            }
+            if (leaves) {
+                bodies?.Add(item: body);
+                moved = true;
             }
         }
         return moved;
@@ -95,121 +123,113 @@ public sealed partial class WorldCreationInstances {
     // precedes its geometry.
     private static bool Shows(Registration live) => ((live.Form?.Drawn ?? true) || live.FormLingers);
 
-    // Reconciles every body's forms against the census: a body that left releases every form; a body's look's creation
-    // names the form it wears (an existing one, updated in place, or a new registration); every form resident beside that
-    // look stays, or is registered once, dormant; and any other stays while the bake draws it or its leave effect plays,
-    // and leaves otherwise.
-    private void ReconcileBodies(IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
-        var stamps = m_reconcileStamps;
+    // Reconciles one body's forms against the stamp it draws now, and touches no other body's: a body with none releases
+    // every form; otherwise the stamp's creation names the form it wears (an existing one, updated in place, or a new
+    // registration); every form resident beside that look stays, or is registered once, dormant; and any other stays
+    // while the bake draws it or its leave effect plays, and leaves otherwise. Every form the body keeps is indexed again
+    // and woken, since which one is named may have moved. Returns the registrations visited.
+    private int ReconcileBody(int body, BodyStamp? drawnStamp, Dictionary<string, SwitchingLook[]> switching, IReadOnlyList<DynamicsRow> dynamics) {
+        var others = (m_bodyForms.Remove(key: body, value: out var held) ? held : []);
+        var visited = others.Count;
+        var formed = m_formBodies.BinarySearch(item: body);
 
-        stamps.Clear();
-        for (var index = 0; (index < bodyStamps.Count); index++) {
-            var stamp = bodyStamps[index];
-
-            _ = stamps.TryAdd(key: stamp.BodyIndex, value: stamp);
-        }
-        for (var index = 0; (index < m_poolCount); index++) {
-            if ((m_pool[index] is { BodyIndex: { } body }) && !stamps.ContainsKey(key: body)) {
-                Release(index: index);
-                if (body < m_bodySlots.Length) { m_bodySlots[body] = 0; }
+        if (formed >= 0) { m_formBodies.RemoveAt(index: formed); }
+        if (drawnStamp is not { } stamp) {
+            if (TryFindBody(bodyIndex: body, live: out _, poolIndex: out var namedIndex)) {
+                Release(index: namedIndex);
+                visited++;
             }
-        }
-        m_reconcileOwnerBodies.Clear();
-        foreach (var body in m_formOwners.Keys) {
-            if (!stamps.ContainsKey(key: body)) {
-                m_reconcileOwnerBodies.Add(item: body);
-            }
-        }
-        for (var index = 0; (index < m_reconcileOwnerBodies.Count); index++) {
-            var body = m_reconcileOwnerBodies[index];
-
+            foreach (var index in others) { Release(index: index); }
+            if (body < m_bodySlots.Length) { m_bodySlots[body] = 0; }
             _ = m_formOwners.Remove(key: body);
-            _ = m_bodyForms.Remove(key: body);
+            return visited;
         }
 
-        var switching = SwitchingLooks(assignment: lookAssignment, creations: creations, looks: looks);
+        var owner = (m_formOwners.TryGetValue(key: body, value: out var known) ? known : (m_formOwners[body] = new object()));
+        var worn = -1;
         var kept = m_reconcileKept;
 
-        m_formBodies.Clear();
-        foreach (var (body, stamp) in stamps) {
-            var owner = (m_formOwners.TryGetValue(key: body, value: out var known) ? known : (m_formOwners[body] = new object()));
-            var others = (m_bodyForms.Remove(key: body, value: out var held) ? held : []);
-            var worn = -1;
-
-            if (TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex)) {
-                if (SameCreation(live: named, creation: stamp.Creation) || Restyles(live: named, stamp: stamp)) { worn = namedIndex; } else { others.Add(item: namedIndex); }
-            }
-            for (var at = 0; ((worn < 0) && (at < others.Count)); at++) {
-                if (SameCreation(live: m_pool[others[at]]!, creation: stamp.Creation)) {
-                    worn = others[at];
-                    others.RemoveAt(index: at);
-                }
-            }
-            if (worn < 0) {
-                worn = Admit(dynamics: dynamics, owner: owner, stamp: stamp);
-            } else {
-                Wear(dynamics: dynamics, live: m_pool[worn]!, stamp: stamp);
-            }
-
-            var wearing = m_pool[worn]!;
-
-            wearing.Form ??= new SdfMeshForm(Owner: owner);
-            wearing.FormNamed = true;
-            wearing.FormChosen = false;
-            ForgetLinger(live: wearing);
-            ArrayCapacity.EnsureLength(array: ref m_bodySlots, required: (body + 1));
-            m_bodySlots[body] = (worn + 1);
-
-            // The forms the body keeps resident besides the one it wears, by creation.
-            var choices = Choices(stamp: stamp, switching: switching);
-
-            kept.Clear();
-            for (var otherAt = 0; (otherAt < others.Count); otherAt++) {
-                var index = others[otherAt];
-                var form = m_pool[index]!;
-
-                // A form that loses the name while drawn lingers if its look plays a leave effect, so the bake keeps it
-                // drawn past the hand-over (SdfMeshFormRange.Lingers) until the effect has played.
-                if (form.FormNamed && (form.Form?.Drawn == true) && (form.Look?.Transition?.LeaveTo(look: wearing.Look?.Name.Value) is not null)) { form.FormLingers = true; }
-                form.FormNamed = false;
-
-                var choice = default(BodyStamp);
-
-                form.FormChosen = ((choices is not null) && choices.Remove(key: form.Creation.Hash, value: out choice));
-                if (form.FormChosen) {
-                    Wear(dynamics: dynamics, live: form, stamp: choice);
-                    kept.Add(item: index);
-                } else if ((form.Form?.Drawn == true) || form.FormLingers) {
-                    kept.Add(item: index);
-                } else {
-                    Release(index: index);
-                }
-            }
-            if (choices is not null) {
-                foreach (var choice in choices.Values) {
-                    var index = Admit(dynamics: dynamics, owner: owner, stamp: choice);
-
-                    m_pool[index]!.FormNamed = false;
-                    m_pool[index]!.FormChosen = true;
-                    kept.Add(item: index);
-                }
-            }
-            // A body drawn in no form it keeps has nothing to hold, so the form it wears is drawn.
-            var drawn = wearing.Form.Drawn;
-
-            for (var keptAt = 0; (!drawn && (keptAt < kept.Count)); keptAt++) {
-                drawn = (m_pool[kept[keptAt]]!.Form?.Drawn == true);
-            }
-
-            if (!drawn) { wearing.Form.Drawn = true; }
-            if (kept.Count == 0) { continue; }
-            others.Clear();
-            others.AddRange(collection: kept);
-            m_bodyForms[body] = others;
-            m_formBodies.Add(item: body);
+        if (TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var wornBefore)) {
+            visited++;
+            if (SameCreation(live: named, creation: stamp.Creation) || Restyles(live: named, stamp: stamp)) { worn = wornBefore; } else { others.Add(item: wornBefore); }
         }
-        m_formBodies.Sort();
-        m_formRangesDirty = true;
+        for (var at = 0; ((worn < 0) && (at < others.Count)); at++) {
+            if (SameCreation(live: m_pool[others[at]]!, creation: stamp.Creation)) {
+                worn = others[at];
+                others.RemoveAt(index: at);
+            }
+        }
+        if (worn < 0) {
+            worn = Admit(dynamics: dynamics, owner: owner, stamp: stamp);
+            visited++;
+        } else {
+            Wear(dynamics: dynamics, index: worn, stamp: stamp);
+        }
+
+        var wearing = m_pool[worn]!;
+
+        wearing.Form ??= new SdfMeshForm(Owner: owner);
+        wearing.FormNamed = true;
+        wearing.FormChosen = false;
+        ForgetLinger(live: wearing);
+        ArrayCapacity.EnsureLength(array: ref m_bodySlots, required: (body + 1));
+        m_bodySlots[body] = (worn + 1);
+        Reindex(index: worn);
+        WakeEntry(index: worn);
+
+        // The forms the body keeps resident besides the one it wears, by creation.
+        var choices = Choices(stamp: stamp, switching: switching);
+
+        kept.Clear();
+        for (var otherAt = 0; (otherAt < others.Count); otherAt++) {
+            var index = others[otherAt];
+            var form = m_pool[index]!;
+
+            // A form that loses the name while drawn lingers if its look plays a leave effect, so the bake keeps it
+            // drawn past the hand-over (SdfMeshFormRange.Lingers) until the effect has played.
+            if (form.FormNamed && (form.Form?.Drawn == true) && (form.Look?.Transition?.LeaveTo(look: wearing.Look?.Name.Value) is not null)) { form.FormLingers = true; }
+            form.FormNamed = false;
+
+            var choice = default(BodyStamp);
+
+            form.FormChosen = ((choices is not null) && choices.Remove(key: form.Creation.Hash, value: out choice));
+            if (form.FormChosen) {
+                Wear(dynamics: dynamics, index: index, stamp: choice);
+                kept.Add(item: index);
+            } else if ((form.Form?.Drawn == true) || form.FormLingers) {
+                kept.Add(item: index);
+            } else {
+                Release(index: index);
+            }
+        }
+        if (choices is not null) {
+            foreach (var choice in choices.Values) {
+                var index = Admit(dynamics: dynamics, owner: owner, stamp: choice);
+
+                m_pool[index]!.FormNamed = false;
+                m_pool[index]!.FormChosen = true;
+                kept.Add(item: index);
+                visited++;
+            }
+        }
+        foreach (var index in kept) {
+            Reindex(index: index);
+            WakeEntry(index: index);
+        }
+        // A body drawn in no form it keeps has nothing to hold, so the form it wears is drawn.
+        var drawn = wearing.Form.Drawn;
+
+        for (var keptAt = 0; (!drawn && (keptAt < kept.Count)); keptAt++) {
+            drawn = (m_pool[kept[keptAt]]!.Form?.Drawn == true);
+        }
+
+        if (!drawn) { wearing.Form.Drawn = true; }
+        if (kept.Count == 0) { return visited; }
+        others.Clear();
+        others.AddRange(collection: kept);
+        m_bodyForms[body] = others;
+        m_formBodies.Insert(index: ~m_formBodies.BinarySearch(item: body), item: body);
+        return visited;
     }
     // Registers a new form of a body in a free pool entry, drawn by nothing yet, and returns its pool index.
     private int Admit(BodyStamp stamp, object owner, IReadOnlyList<DynamicsRow> dynamics) {
@@ -219,7 +239,7 @@ public sealed partial class WorldCreationInstances {
         ApplyMotion(dynamics: dynamics, live: fresh, motion: stamp.Look.Motion);
         fresh.LatchedDynamics = dynamics;
         fresh.Form = new SdfMeshForm(Owner: owner);
-        m_pool[index] = fresh;
+        Place(index: index, live: fresh);
         EmissionRevision++;
         return index;
     }
@@ -227,21 +247,26 @@ public sealed partial class WorldCreationInstances {
     // restyle (Restyles), whose creation draws the same field in other colours: its palette emits anew, so the program is
     // composed again, as an appearance alone, with no form admitted or released and nothing baked. A form handed the look
     // and the dynamics rows it already latched keeps its motion plan, and only takes the stamp's size; a new look moves
-    // what the form emits (its motion plan partitions its shapes), so the program is composed again.
-    private void Wear(Registration live, BodyStamp stamp, IReadOnlyList<DynamicsRow> dynamics) {
+    // what the form emits (its motion plan partitions its shapes), so the program is composed again and the form owes a
+    // seat of its new plan's length.
+    private void Wear(int index, BodyStamp stamp, IReadOnlyList<DynamicsRow> dynamics) {
+        var live = m_pool[index]!;
+
         if (!SameCreation(live: live, creation: stamp.Creation)) { EmissionRevision++; }
+        CountVolumes(live: live, sign: -1);
         live.Creation = stamp.Creation;
+        CountVolumes(live: live, sign: 1);
         live.Scale = stamp.Scale;
         if (ReferenceEquals(objA: live.Look, objB: stamp.Look) && ReferenceEquals(objA: live.LatchedDynamics, objB: dynamics)) { return; }
         if (live.Look != stamp.Look) { EmissionRevision++; }
         LatchLook(live: live, stamp: stamp);
         ApplyMotion(dynamics: dynamics, live: live, motion: stamp.Look.Motion);
         live.LatchedDynamics = dynamics;
+        m_seatOwed.Add(item: index);
     }
-    // Releases a pool entry's registration and its reads.
+    // Releases a pool entry's registration (Vacate) and frees the entry.
     private void Release(int index) {
-        m_pool[index]!.Reads.Release();
-        m_pool[index] = null;
+        Vacate(index: index);
         m_freeSlots.Push(item: index);
         EmissionRevision++;
     }
@@ -328,29 +353,25 @@ public sealed partial class WorldCreationInstances {
 
     private static bool SameHash(WorldPrototype creation, WorldPrototype other) => string.Equals(a: creation.Hash, b: other.Hash, comparisonType: StringComparison.Ordinal);
 
-    // Publishes each body's forms' slots once a reconcile or the slot base moved them, the named form first.
-    private void PublishForms(int slotBase) {
-        if (!m_formRangesDirty && (slotBase == m_formRangesSlotBase)) { return; }
+    // Publishes each body's forms' slots once a reconcile or a seat moved them, the named form first.
+    private void PublishForms() {
+        if (!m_formRangesDirty) { return; }
         m_formRangesDirty = false;
-        m_formRangesSlotBase = slotBase;
         m_formRanges.Clear();
         foreach (var body in m_formBodies) {
-            if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex) || (named.Form is not { } namedForm)) { continue; }
-            m_formRanges.Add(item: new SdfMeshFormRange(Form: namedForm, FirstSlot: (slotBase + RootSlotOffset(index: namedIndex)), Named: true, SlotCount: SlotsAt(index: namedIndex)));
+            if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out _) || (named.Form is not { } namedForm)) { continue; }
+            m_formRanges.Add(item: new SdfMeshFormRange(Form: namedForm, FirstSlot: named.SeatStart, Named: true, SlotCount: named.SeatLength));
             foreach (var index in m_bodyForms[body]) {
-                if (m_pool[index] is { Form: { } form } other) { m_formRanges.Add(item: new SdfMeshFormRange(Form: form, FirstSlot: (slotBase + RootSlotOffset(index: index)), Named: false, SlotCount: SlotsAt(index: index), Lingers: other.FormLingers)); }
+                if (m_pool[index] is { Form: { } form } other) { m_formRanges.Add(item: new SdfMeshFormRange(Form: form, FirstSlot: other.SeatStart, Named: false, SlotCount: other.SeatLength, Lingers: other.FormLingers)); }
             }
         }
     }
     // The first pass for a resting form: it holds the rest pose on its body's root (every slot the root's pose at the
     // registration's scale), rewritten only when the root moves or the slots changed owner.
-    private void RestStep(int index, Registration live, ref PackStep step, SdfMovedTransforms moved, Vector3 parkPosition, Span<DynamicTransform> transforms) {
+    private void RestStep(int index, Registration live, ref PackStep step, SdfMovedTransforms moved, Span<DynamicTransform> transforms) {
         var rootSlot = step.RootSlot;
         var packedBefore = (live.Rested && ReferenceEquals(objA: m_packedRegistrations[index], objB: live));
 
-        if (!packedBefore && !moved.Everything) {
-            WorldTransformOwners.Park(count: (step.Slots - step.PackedSlots), moved: moved, parkPosition: parkPosition, start: (rootSlot + step.PackedSlots), table: transforms);
-        }
         live.Rested = true;
         live.RateOwed = false;
         m_packedRegistrations[index] = live;

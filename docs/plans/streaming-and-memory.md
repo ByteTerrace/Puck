@@ -2095,6 +2095,24 @@ that closes it.
   does `SdfLightingHold`'s coarsest rung. Check: the 2060's route holds
   device memory under its cap and the second loop matches the first;
   `host.memory families` names the owners first.
+- [high] **A restore the store declines for workspace memory loses the
+  mesh.** A published mesh whose planes were let go takes them back from its
+  store entry (`SdfMesh.Hold`); when the account has no room for the read's
+  workspace inside its patience (`SdfMeshStore.WorkspaceRefusal`, "waits for
+  workspace memory"), `Restorable.RunClaimed` ends the storage lost
+  (`src/Puck.SdfVm/SdfMesh.Restore.cs:381`) and the mesh's groups bake again,
+  though the refusal is a wait by its own name. A cold bake of the gallery or
+  the debug world on the RTX 2060 with other builds running loses two to seven
+  meshes a boot this way (`[sdf.mesh-bake] lost` in the log), each a bake paid
+  twice. The restore wants to ask again when the account has room, as a
+  deferred device block does (`GpuMemoryProvisioning.Defer`), and to end lost
+  only when the entry itself cannot be read. Check: a cold debug world boot
+  beside a solution build logs no `lost` line.
+- [low] The half gallery (`worlds/gallery/gallery-half.puck`) spawns its
+  stand-in peers at the origin, where it has no ground: `world.population 3`
+  leaves each falling without end (`body.where 4` reads a height a thousand
+  metres below the floor). Its spawn distribution wants a point on the
+  forecourt.
 - [high] **Host memory: the large object heap is mostly gaps** held open by a
   few long-lived arrays (4.4 GB managed, 2.8 GB LOH, about 0.2 GB live large
   objects on the 2060's player build). The rule is in

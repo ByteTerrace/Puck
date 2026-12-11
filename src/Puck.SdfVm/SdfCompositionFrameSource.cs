@@ -100,15 +100,23 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // emitter i owns [m_revisionOffsets[i], m_revisionOffsets[i + 1]) and the last entry is the total length. Sized
     // once at construction from each emitter's RevisionComponentCount, which its contract pins for the emitter's life.
     private readonly int[] m_revisionOffsets;
-    private readonly int[] m_slotBases;
+    // The one seat space every emitter's slots and every copy's root row are taken from (SdfSlotSeats): no owner's rows
+    // are placed relative to another's, so nothing an owner does, nor the table growing, moves another owner's rows.
+    //
+    // The invariant: every slot a program word, a bake plan, a form range, a clip or a draw carries names one owner's row
+    // for as long as that owner holds its seat. What enforces it: the space, which hands out no row twice and is the only
+    // place a row is assigned; the constructor, which refuses emitters that take slots from two spaces; the table, laid
+    // over the space's rows (ResizesTable keeps it at least End long, and resizing copies every row in place).
+    private readonly SdfSlotSeats m_seats;
+    // The seats of the copies' root rows, RootChunk rows a seat: copy position p roots at row RootOf(p), which stands for
+    // as long as the roster holds p.
+    private readonly List<int> m_rootChunks = [];
     // Every emitter's mesh draws composed in list order, with the journal of the composed rows that changed: recomposed
     // only where some emitter's list or revision moved, so an unchanged frame hands the engine what it already packed.
     private readonly SdfMeshDrawComposer m_meshDraws = new();
     // The shared table: it keeps every slot's last packed transform across frames, so an owner at rest costs nothing.
-    private DynamicTransform[] m_transforms;
-    private int m_programSlots;
-    // The copies' root rows the table was laid for, past the program's slots (ResizesTable), and the copies the last pack
-    // seated (PackTransforms).
+    private DynamicTransform[] m_transforms = [];
+    // The copies the latest preparation counted (PrepareCapture), and the copies the last pack seated (PackTransforms).
     private int m_tableRoots;
     private int m_packedRoots;
 
@@ -132,12 +140,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private readonly int[] m_buildingRevisions;
 
     private Task<(SdfProgram Program, SdfProgramDelta? Delta)>? m_building;
-    // The slot layout: it moves whenever a change of an emitter's dynamic slot count moves a slot base or the total, and
-    // the layouts the held program and the build in flight were emitted under. A frame packs and dresses only under a
-    // program emitted with the current layout (CaptureFrame), since the program addresses the slots by those bases.
-    private int m_layout;
-    private int m_programLayout;
-    private int m_buildingLayout;
+    // Whether the build in flight was emitted with other template ranges than the held program's: the copies the packs
+    // seat name their templates by the emitters' latest ranges, which the held program does not hold, so no frame is
+    // filmed until the build lands (LayoutWaiting).
     private bool m_templateLayoutChanged;
     private Puck.Abstractions.Presentation.FrameCaptureRequest? m_convergence;
     private float m_interpolationAlpha;
@@ -154,7 +159,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private SdfProgramDelta? m_programDelta;
     // What a background build hands the program it finished (ObserveBuilds), and the transforms the build's program was
     // emitted under, copied at the emission: one build runs at a time, so the next emission waits for this one's to finish.
-    private Action<SdfProgram, IReadOnlyList<DynamicTransform>>? m_built;
+    private Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?>? m_built;
 
     private DynamicTransform[] m_builtTransforms = [];
 
@@ -166,9 +171,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     /// <summary>The <see cref="Waiting"/> reason of a frame that films nothing while the first program builds.</summary>
     public const string FirstProgramWaiting = "the composition's first program is building";
-    /// <summary>The <see cref="Waiting"/> reason of a frame that films nothing while the program for a changed slot
-    /// layout builds: the held program addresses the slots by the bases before the change.</summary>
-    public const string LayoutWaiting = "the composition's program for its changed slot layout is building";
+    /// <summary>The <see cref="Waiting"/> reason of a frame that films nothing while the program for changed template
+    /// ranges builds: the copies name their templates by instance ranges the held program does not hold.</summary>
+    public const string LayoutWaiting = "the composition's program for its changed template ranges is building";
     /// <summary>The <see cref="Waiting"/> reason of a tick-locked or converging frame that carries the held program
     /// while the program its content calls for builds.</summary>
     public const string LockedWaiting = "the composition's program is building, and a tick-locked or converging frame shows only the program its content calls for";
@@ -265,10 +270,28 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_convergence = request;
     }
     /// <inheritdoc/>
-    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) {
+    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?> built) {
         ArgumentNullException.ThrowIfNull(argument: built);
         Volatile.Write(location: ref m_built, value: built);
     }
+    /// <inheritdoc/>
+    public void AdmitBuilds(Func<SdfProgram, bool> admits) {
+        ArgumentNullException.ThrowIfNull(argument: admits);
+        Volatile.Write(location: ref m_admits, value: admits);
+    }
+    // What a finished build's program is asked of before a frame carries it (AdmitBuilds).
+    private Func<SdfProgram, bool>? m_admits;
+
+    /// <summary>Gets the captures that left a finished build unadopted because its reader had no room for the program
+    /// yet (<see cref="AdmitBuilds"/>).</summary>
+    public long AdoptionWaits { get; private set; }
+    /// <summary>Gets the captures that filmed nothing because the build in flight changes the template ranges the held
+    /// program was emitted with (<see cref="LayoutWaiting"/>): each is a frame the residency went on showing its last
+    /// complete frame.</summary>
+    public long LayoutWaits { get; private set; }
+    /// <summary>Gets the most captures in a row that waited for one layout's program (<see cref="LayoutWaits"/>).</summary>
+    public long LongestLayoutWait { get; private set; }
+    private long m_layoutWaitRun;
 
     /// <inheritdoc/>
     /// <remarks>The dresser's (<see cref="ISdfFrameDresser.FarDistance"/>).</remarks>
@@ -288,8 +311,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     /// <summary>Composes <paramref name="emitters"/> into one frame source, dressed each frame by
     /// <paramref name="dresser"/>.</summary>
-    /// <param name="emitters">The fixed emitter list, in emission order (also the order their dynamic-transform slot
-    /// ranges are assigned — see the type remarks). Copied defensively; mutating the source list afterward has no
+    /// <param name="emitters">The fixed emitter list, in emission order. Every emitter that takes dynamic-transform slots
+    /// takes them from one seat space (<see cref="ISdfSceneEmitter.Seats"/>), which the composition lays its table over
+    /// and takes its copies' root rows from. Copied defensively; mutating the source list afterward has no
     /// effect.</param>
     /// <param name="dresser">Builds each frame's <see cref="SdfFrame"/> from the composed program/transforms.</param>
     /// <param name="storage">Where the programs it builds hold their words and instructions: native blocks the composition
@@ -297,6 +321,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <see cref="Dispose"/> lets go of; managed arrays when <see langword="null"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="emitters"/> or <paramref name="dresser"/> is
     /// <see langword="null"/>, or <paramref name="emitters"/> contains a <see langword="null"/> entry.</exception>
+    /// <exception cref="ArgumentException">Two of <paramref name="emitters"/> take their slots from different seat
+    /// spaces.</exception>
     public SdfCompositionFrameSource(IReadOnlyList<ISdfSceneEmitter> emitters, ISdfFrameDresser dresser, SdfProgramStorage? storage = null) {
         ArgumentNullException.ThrowIfNull(emitters);
         ArgumentNullException.ThrowIfNull(dresser);
@@ -306,11 +332,11 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_emitters = [.. emitters];
         m_emitterNames = [.. m_emitters.Select(selector: static emitter => emitter.GetType().Name)];
         m_dresser = dresser;
-        m_slotBases = new int[m_emitters.Count];
         m_revisionOffsets = new int[(m_emitters.Count + 1)];
 
-        var slotCursor = 0;
         var revisionCursor = 0;
+        SdfSlotSeats? seats = null;
+        var seated = -1;
 
         for (var index = 0; (index < m_emitters.Count); index++) {
             if (m_emitters[index] is not { } emitter) {
@@ -319,14 +345,15 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                     message: $"emitters[{index}] is null."
                 );
             }
-
-            m_slotBases[index] = slotCursor;
-            slotCursor += Math.Max(
-                val1: 0,
-                val2: emitter.DynamicSlotCount
-            );
-            // Both counts are read exactly ONCE, here, and both are contract-pinned for the emitter's lifetime — an
-            // emitter that grew a component later would silently overrun the slice this layout handed it.
+            if (emitter.Seats is { } own) {
+                if ((seats is not null) && !ReferenceEquals(objA: own, objB: seats)) {
+                    throw new ArgumentException(paramName: nameof(emitters), message: $"emitters[{index}] ({m_emitterNames[index]}) takes its dynamic-transform slots from another seat space than emitters[{seated}] ({m_emitterNames[seated]}): one composition lays one table, so every emitter that takes slots takes them from one space.");
+                }
+                seats = own;
+                seated = ((seated < 0) ? index : seated);
+            }
+            // The count is read exactly once, here, and is contract-pinned for the emitter's lifetime — an emitter that
+            // grew a component later would silently overrun the slice this layout handed it.
             m_revisionOffsets[index] = revisionCursor;
             revisionCursor += Math.Max(
                 val1: 0,
@@ -339,9 +366,12 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_builtRevisions = new int[(revisionCursor + 1)];
         m_pendingRevisions = new int[(revisionCursor + 1)];
         m_buildingRevisions = new int[(revisionCursor + 1)];
-        m_transforms = new DynamicTransform[slotCursor];
-
-        m_programSlots = slotCursor;
+        m_emittedRevisions = new int[(revisionCursor + 1)];
+        m_emitted = new bool[m_emitters.Count];
+        m_seats = (seats ?? new SdfSlotSeats());
+        // The rows the emitters' seats hold now; the first frame parks and packs the whole table, and room past the seats
+        // comes with the first growth (ResizesTable).
+        m_transforms = new DynamicTransform[m_seats.End];
     }
 
     /// <summary>Gets or sets where a hidden/unused dynamic-transform slot parks this frame (<see cref="SdfEmitContext.ParkPosition"/>)
@@ -352,30 +382,46 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <summary>Gets the dynamic-transform table's moved set, which also counts the packing work as
     /// <see cref="SdfMovedTransforms.SourceName"/>.</summary>
     public SdfMovedTransforms MovedTransforms => m_moved;
-    /// <summary>Gets the dynamic-transform slot floor the render assembly must reserve — the sum of every registered
-    /// emitter's <see cref="ISdfSceneEmitter.DynamicSlotCount"/>.</summary>
+    /// <summary>Gets the dynamic-transform slot floor the render assembly must reserve: the table's length, which holds
+    /// every row of <see cref="Seats"/> and room past them.</summary>
     public int DynamicTransformCapacity => m_transforms.Length;
+    /// <summary>Gets the seat space the table is laid over: the emitters' (<see cref="ISdfSceneEmitter.Seats"/>), or the
+    /// composition's own when none takes a slot, which the copies' root rows are taken from too. Read on the frame's
+    /// thread.</summary>
+    public SdfSlotSeats Seats => m_seats;
     /// <summary>Gets the live program's instance count, or zero before its first build.</summary>
     public int InstanceCapacity => (m_program?.Instances.Count ?? 0);
     /// <summary>Gets the live program's word count, or zero before its first build.</summary>
     public int ProgramWordCapacity => (m_program?.WordCount ?? 0);
+    /// <summary>Gets whether the live program packs each segment's words at its seats (<see cref="SdfProgram.Seated"/>),
+    /// so a program change writes the words of the segments it changed; <see langword="false"/> before its first build.</summary>
+    public bool ProgramSeated => (m_program?.Seated ?? false);
 
-    // The composition owns its emission storage. Capture emits only after the previous asynchronous build has joined;
-    // Build snapshots its inputs, so neither a built program nor an observer borrows this builder after that join.
+    // The builder the background build links the composition's segments into. Only the build in flight touches it, and
+    // one build runs at a time.
     private readonly SdfProgramBuilder m_builder = new();
+    // The program's retained segments: each emitter's, emitted when its own revision components move and kept otherwise.
+    // Only the frame thread runs its passes, and only while no build is in flight.
+    private readonly SdfProgramSegments m_segments = new();
+    // The revision components and the code revision each emitter's segments were last emitted from, and whether each
+    // emitter has emitted. They lead the built record while a build is in flight and after one fails, so the retry emits
+    // only what moved since.
+    private readonly int[] m_emittedRevisions;
+    private readonly bool[] m_emitted;
+    // The segments the held program and the build in flight link. The segments return one composition until a pass
+    // changes what they hold, so an emission whose composition is the held program's changed nothing.
+    private SdfProgramSegments.Composition? m_programComposition;
+    private SdfProgramSegments.Composition? m_buildingComposition;
 
-    private SdfProgramBuilder EmitProgram(SdfEmitContext context) {
-        var builder = m_builder;
-
-        builder.Clear();
-
-        Emit(
-            builder: builder,
-            context: context
-        );
-
-        return builder;
-    }
+    /// <summary>Gets the number of emissions that emitted every segment the composition holds, as its first does: the
+    /// whole program composed on the frame's thread. An emission that keeps a segment is not one.</summary>
+    public long WholeEmissions { get; private set; }
+    /// <summary>Gets the number of emissions that changed no segment, so built no program: the components that moved
+    /// changed nothing any emitter emits.</summary>
+    public long StandingEmissions { get; private set; }
+    /// <summary>Gets the composition's retained segments, whose counters say how many segments its emissions emitted,
+    /// kept and dropped. Read on the frame's thread.</summary>
+    public SdfProgramSegments Segments => m_segments;
     private double m_emitMilliseconds;
     private double m_buildMilliseconds;
 
@@ -390,15 +436,22 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // record of the held program in place so the next capture retries. Only offline captures can wait here.
     private bool AdoptBuild(bool waitForBuild) {
         if ((m_building is { } building) && (waitForBuild || building.IsCompleted)) {
+            // A reader still making room for the program leaves the build standing: the frames go on carrying the held
+            // program, live, until the reader takes the new one. An offline capture and the first program do not wait.
+            if (!waitForBuild && (m_program is not null) && building.IsCompletedSuccessfully &&
+                (Volatile.Read(location: ref m_admits) is { } admits) && !admits(arg: building.Result.Program)) {
+                AdoptionWaits++;
+                return false;
+            }
             m_building = null;
             var held = m_program;
             var (built, delta) = building.GetAwaiter().GetResult();
 
             Adopt(built: built);
             ProgramEmission = m_buildingEmission;
+            m_programComposition = m_buildingComposition;
             m_programDelta = delta;
             CountBuild(built: built, held: held);
-            m_programLayout = m_buildingLayout;
             Array.Copy(
                 sourceArray: m_buildingRevisions,
                 destinationArray: m_builtRevisions,
@@ -409,43 +462,61 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         return false;
     }
-    // Shared by construction's probe and every live rebuild: every emitter's Emit in list order, wrapped in a material
-    // scope for any OwnsMaterialScope emitter (the only behavior difference from calling Emit directly; see
-    // SdfMaterialScope). context.SlotBase is overwritten per emitter from m_slotBases; the caller's context otherwise
-    // carries Probe/Time/RenderOrigin/ParkPosition through unchanged.
-    private void Emit(SdfProgramBuilder builder, SdfEmitContext context) {
+    // One emission pass over the segments: an emitter is asked for its segments when it has not emitted yet, or a revision
+    // component of its own or the emitting code moved since its segments were last emitted, and is kept whole otherwise.
+    // A moved code revision makes everything the emitter holds stale, so it emits them all; a moved component leaves that
+    // to the emitter, which names a revision for each segment. Each segment of an OwnsMaterialScope emitter is emitted in
+    // a material scope. A segment's slots are its owners' seats, which no other emitter's change moves.
+    private SdfProgramSegments.Pass EmitSegments(SdfEmitContext context) {
+        var code = CodeComponent;
+        var codeMoved = (m_pendingRevisions[code] != m_emittedRevisions[code]);
+
+        // Seats too sparse to settle start over; otherwise the owner of a segment that would settle is asked whatever its
+        // revisions say, which moves that one segment down. Starting over lets go of every segment, so every emitter is
+        // asked in this pass: one kept on its standing revisions would be kept holding nothing.
+        var reseated = m_segments.MustReseat;
+
+        if (reseated) { m_segments.Reseat(); }
+        var settling = m_segments.SettlingOwner;
+
+        m_segments.BeginPass();
+        try {
+            for (var index = 0; (index < m_emitters.Count); index++) {
+                var emitter = m_emitters[index];
+                var start = m_revisionOffsets[index];
+                var length = (m_revisionOffsets[(index + 1)] - start);
+                var emitted = m_emitted[index];
+
+                if (emitted && !codeMoved && !reseated && (index != settling) && m_pendingRevisions.AsSpan(length: length, start: start).SequenceEqual(other: m_emittedRevisions.AsSpan(length: length, start: start))) {
+                    m_segments.KeepOwner(owner: index);
+                    continue;
+                }
+                if (!emitted || codeMoved) { m_segments.Invalidate(owner: index); }
+                m_segments.BeginOwner(materialScope: emitter.OwnsMaterialScope, owner: index);
+                emitter.EmitSegments(context: in context, segments: m_segments);
+                m_emitted[index] = true;
+                m_pendingRevisions.AsSpan(length: length, start: start).CopyTo(destination: m_emittedRevisions.AsSpan(length: length, start: start));
+            }
+        } catch {
+            m_segments.AbandonPass();
+            throw;
+        }
+        m_emittedRevisions[code] = m_pendingRevisions[code];
+        return m_segments.EndPass();
+    }
+    // The instance runs the incidental emitters' segments hold in a composition. A new array each time: a frame holding
+    // the previous program keeps the runs it was emitted with.
+    private SdfInstanceSpan[] IncidentalOf(SdfProgramSegments.Composition composition) {
         List<SdfInstanceSpan>? incidental = null;
 
-        for (var index = 0; (index < m_emitters.Count); index++) {
-            var emitter = m_emitters[index];
-            var firstInstance = builder.InstanceCount;
-            var emitContext = new SdfEmitContext(
-                Probe: context.Probe,
-                RenderOrigin: context.RenderOrigin,
-                ParkPosition: context.ParkPosition,
-                SlotBase: m_slotBases[index],
-                InterpolationAlpha: context.InterpolationAlpha
-            );
+        for (var index = 0; (index < composition.Segments.Count); index++) {
+            var segment = composition.Segments[index];
 
-            if (emitter.OwnsMaterialScope) {
-                using var scope = builder.BeginMaterialScope();
-
-                emitter.Emit(
-                    builder: builder,
-                    context: in emitContext
-                );
-            } else {
-                emitter.Emit(
-                    builder: builder,
-                    context: in emitContext
-                );
-            }
-            if (emitter.Incidental && (builder.InstanceCount > firstInstance)) {
-                (incidental ??= []).Add(item: new SdfInstanceSpan(FirstInstance: firstInstance, InstanceCount: (builder.InstanceCount - firstInstance)));
+            if ((segment.InstanceCount > 0) && m_emitters[composition.Owners[index]].Incidental) {
+                (incidental ??= []).Add(item: new SdfInstanceSpan(FirstInstance: segment.InstanceBase, InstanceCount: segment.InstanceCount));
             }
         }
-        // A new array each emission: a frame holding the previous program keeps the runs it was emitted with.
-        m_emittedIncidental = ((incidental is null) ? [] : incidental.ToArray());
+        return ((incidental is null) ? [] : incidental.ToArray());
     }
     // The program instances each incidental emitter declared in the latest emission, and in the program the frames carry
     // (FinishCapture adopts the former once no build is in flight, as it does the template ranges).
@@ -586,34 +657,47 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <see langword="null"/> when this source is not attached to a residency.</summary>
     public SdfCadenceMoves? CadenceMoves { get; set; }
 
-    // The table as the frame before left it, which names the emitters whose slots moved (SdfCadenceMoves).
+    // The table as the frame before left it, which names the owners whose rows moved (SdfCadenceMoves), and the rows
+    // each seat tag's moved seats changed this frame.
     private DynamicTransform[] m_ledgerTransforms = [];
     private bool m_ledgerValid;
+    private readonly List<(string Tag, int Changed)> m_ledgerTags = [];
 
-    // Names each emitter whose slots differ from the frame before's, with the rows they cover, so a still scene whose
-    // transforms keep moving names who moves them.
-    private void NoteEmitterMoves() {
+    // Names each kind of owner (its seats' tag) whose rows differ from the frame before's, with how many rows changed, so
+    // a still scene whose transforms keep moving names who moves them. Nothing is kept with no ledger to note in.
+    private void NoteSeatMoves() {
+        if (CadenceMoves is not { } ledger) {
+            m_ledgerValid = false;
+            return;
+        }
         if (m_ledgerValid && (m_ledgerTransforms.Length == m_transforms.Length)) {
-            for (var index = 0; (index < m_emitters.Count); index++) {
-                var emitter = m_emitters[index];
-                var start = m_slotBases[index];
-                var count = Math.Min(val1: emitter.DynamicSlotCount, val2: (m_transforms.Length - start));
+            var end = Math.Min(val1: m_seats.End, val2: m_transforms.Length);
 
-                if (count > 0) {
-                    var now = m_transforms.AsSpan(start: start, length: count);
-                    var before = m_ledgerTransforms.AsSpan(start: start, length: count);
-
-                    if (!now.SequenceEqual(other: before)) {
-                        // Whether the slice moved whole or a few slots did names where the repack's cost sits.
-                        var changed = 0;
-
-                        for (var slot = 0; (slot < count); slot++) {
-                            changed += ((now[slot] != before[slot]) ? 1 : 0);
-                        }
-
-                        CadenceMoves?.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}] changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
-                    }
+            m_ledgerTags.Clear();
+            for (var row = 0; (row < end);) {
+                if (!m_seats.TrySeatAt(length: out var length, row: row, tag: out var tag)) {
+                    row++;
+                    continue;
                 }
+                var count = Math.Min(val1: length, val2: (end - row));
+                var now = m_transforms.AsSpan(start: row, length: count);
+                var before = m_ledgerTransforms.AsSpan(start: row, length: count);
+
+                row += length;
+                if (now.SequenceEqual(other: before)) { continue; }
+                // Whether a seat moved whole or a few rows did names where the repack's cost sits.
+                var changed = 0;
+
+                for (var slot = 0; (slot < count); slot++) {
+                    changed += ((now[slot] != before[slot]) ? 1 : 0);
+                }
+                var at = (m_ledgerTags.Count - 1);
+
+                while ((at >= 0) && !string.Equals(a: m_ledgerTags[at].Tag, b: tag, comparisonType: StringComparison.Ordinal)) { at--; }
+                if (at < 0) { m_ledgerTags.Add(item: (tag, changed)); } else { m_ledgerTags[at] = (tag, (m_ledgerTags[at].Changed + changed)); }
+            }
+            foreach (var (tag, changed) in m_ledgerTags) {
+                ledger.Note(input: $"slots.{tag} changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
             }
         } else {
             m_ledgerTransforms = new DynamicTransform[m_transforms.Length];
@@ -653,27 +737,26 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             );
             m_packedParkPosition = ParkPosition;
         }
+        // Rows no seat holds park before any owner writes its own seat.
+        _ = m_seats.ParkUnheld(moved: m_moved, parkPosition: ParkPosition, table: m_transforms);
+
+        // An emitter packs whatever seats it holds: its pack also keeps what it derives from its slots (a pool's media,
+        // cues and forms) in step with them, so one that empties drops them the frame it does.
+        var context = new SdfEmitContext(
+            Probe: false,
+            RenderOrigin: Vector3.Zero,
+            ParkPosition: ParkPosition,
+            InterpolationAlpha: m_interpolationAlpha
+        );
 
         for (var index = 0; (index < m_emitters.Count); index++) {
-            var emitter = m_emitters[index];
-            // An emitter packs whatever its slot count: its pack also keeps what it derives from its slots (a pool's
-            // media, cues and forms) in step with them, so one that empties drops them the frame it does.
-            var context = new SdfEmitContext(
-                Probe: false,
-                RenderOrigin: Vector3.Zero,
-                ParkPosition: ParkPosition,
-                SlotBase: m_slotBases[index],
-                InterpolationAlpha: m_interpolationAlpha
-            );
-
-            emitter.PackDynamicTransforms(
+            m_emitters[index].PackDynamicTransforms(
                 context: in context,
                 moved: m_moved,
                 slots: m_transforms
             );
         }
 
-        NoteEmitterMoves();
         // The template slots first: a frame whose slots moved owes every copy, since a copy's group membership reads them.
         var slots = 0;
         var slotsMoved = false;
@@ -690,12 +773,14 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
         if (slots < m_meshAssetSlots.Count) { m_meshAssetSlots.RemoveRange(index: slots, count: (m_meshAssetSlots.Count - slots)); slotsMoved = true; }
         // The copies are the ones the packs posed (ISdfSceneEmitter.MeshInstances), and a pack may lengthen a roster
-        // PrepareCapture counted before it ran (a copy left behind by a leaving body): the root rows grow to the roster
-        // the packs left, and the frame owes the whole table. This is the one place copies are read into the table.
-        var grown = ((m_programSlots + copyCount) > m_transforms.Length);
+        // PrepareCapture counted before it ran (a copy left behind by a leaving body): the root seats grow to the roster
+        // the packs left, and a table they outgrow is laid again, which owes the whole table. This is the one place copies
+        // are read into the table.
+        SeatRoots(copies: copyCount);
+        var grown = (m_seats.End > m_transforms.Length);
 
         if (grown) {
-            _ = ResizesTable(rows: (m_programSlots + copyCount));
+            _ = ResizesTable(rows: m_seats.End);
             m_moved.Grow(tableRows: m_transforms.Length);
         }
         m_tableRoots = copyCount;
@@ -708,9 +793,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
         m_copyChanges.Begin(everything: slotsMoved, rows: copyCount);
 
-        // The copies stand where the last pack left them unless the table was parked, the roots moved, or an emitter's
-        // roster changed or names no changed copies; then only the copies each emitter's pack rewrote are read.
-        var standing = (!everything && !repack && !slotsMoved && !resized && !grown && (m_copyRoot == m_programSlots));
+        // The copies stand where the last pack left them unless the table was parked or laid again, or an emitter's roster
+        // changed or names no changed copies; then only the copies each emitter's pack rewrote are read.
+        var standing = (!everything && !repack && !slotsMoved && !resized && !grown);
 
         if (m_copyRevisions.Length != m_emitters.Count) {
             m_copyRevisions = new long[m_emitters.Count];
@@ -724,17 +809,13 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_copyRevisions[owner] = revision;
         }
 
-        m_copyRoot = m_programSlots;
-
         var position = 0;
 
         for (var owner = 0; (owner < m_emitters.Count); owner++) {
             var copies = m_emitters[owner].MeshInstances;
 
-            // An emitter's change list names the rows its pack rewrote on this frame. One with no dynamic slot was not
-            // packed above, so its list is an earlier frame's and may name rows its roster no longer holds: every copy
-            // it has is read instead.
-            if (standing && (m_emitters[owner].DynamicSlotCount != 0)) {
+            // An emitter's change list names the rows its pack rewrote on this frame: every emitter packs every frame.
+            if (standing) {
                 if (m_emitters[owner].MeshInstanceChanges is { } changes) {
                     for (var at = 0; (at < changes.Count); at++) {
                         ReadCopy(copy: copies[changes[at]], position: (position + changes[at]));
@@ -748,17 +829,20 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
             position += copies.Count;
         }
-        // The root rows of copies the last pack seated that are gone park again, so the table past the copies holds what
-        // a table laid for them alone would: its content is a function of the copies standing, whatever came before.
-        var rootsEnd = Math.Min(val1: (m_programSlots + m_packedRoots), val2: m_transforms.Length);
+        // The root rows of copies the last pack seated that are gone park again, then the root seats the roster no longer
+        // reaches are given back: a root row holds a standing copy's pose or reads parked, whatever came before.
         var parked = new DynamicTransform(Position: ParkPosition, Orientation: Quaternion.Identity);
 
-        for (var root = (m_programSlots + copyCount); (!everything && !repack && (root < rootsEnd)); root++) {
+        for (var gone = copyCount; (!everything && !repack && (gone < m_packedRoots)); gone++) {
+            var root = RootOf(position: gone);
+
             if (m_transforms[root] == parked) { continue; }
             m_transforms[root] = parked;
             m_moved.Owe(count: 1, start: root);
         }
         m_packedRoots = copyCount;
+        UnseatRoots(copies: copyCount);
+        NoteSeatMoves();
         if (repack) {
             m_moved.CompleteRepack(
                 current: m_transforms,
@@ -768,11 +852,35 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         m_transformsPacked = true;
     }
-    // Sizes the table for `rows` rows (the program's slots, then a root row a copy) with room past them, so a copy count
-    // that rises and falls by a stream step leaves the table, its rows and every consumer's journal window in place: a
-    // resize allocates a new table, which every consumer of the moved set refreshes whole. The table is laid again only
-    // past its length, or once it holds four times the rows it needs. True when it was. Rows past the copies are
-    // never named by a slot or a draw.
+    // The rows a root seat holds (m_rootChunks), as a shift: a copy's position names its seat and its row in the seat.
+    private const int RootChunkShift = 6;
+    private const int RootChunk = (1 << RootChunkShift);
+    // The tag the root seats carry (SdfSlotSeats.Take).
+    private const string RootTag = "roots";
+
+    // The root row of the copy at a roster position, which stands for as long as the roster holds the position.
+    private int RootOf(int position) => (m_rootChunks[(position >> RootChunkShift)] + (position & (RootChunk - 1)));
+    // Takes root seats until every one of `copies` positions has a row.
+    private void SeatRoots(int copies) {
+        var needed = ((copies + (RootChunk - 1)) >> RootChunkShift);
+
+        while (m_rootChunks.Count < needed) { m_rootChunks.Add(item: m_seats.Take(count: RootChunk, tag: RootTag)); }
+    }
+    // Gives back the root seats past the one beyond those `copies` positions need, so a roster that rises and falls across
+    // a seat's edge keeps its rows; the rows of a seat given back park with every other row given back.
+    private void UnseatRoots(int copies) {
+        var kept = (((copies + (RootChunk - 1)) >> RootChunkShift) + 1);
+
+        while (m_rootChunks.Count > kept) {
+            m_seats.Give(start: m_rootChunks[^1]);
+            m_rootChunks.RemoveAt(index: (m_rootChunks.Count - 1));
+        }
+    }
+    // Sizes the table for `rows` rows (the seat space's End) with room past them, so seats that come and go by a stream
+    // step leave the table, its rows and every consumer's journal window in place: a resize allocates a new table with
+    // every row where it was, which every consumer of the moved set refreshes whole. The table is laid again only past its
+    // length, or once it holds four times the rows it needs. True when it was. Rows past End are never named by a slot or
+    // a draw.
     private bool ResizesTable(int rows) {
         if ((rows <= m_transforms.Length) && (m_transforms.Length <= Math.Max(val1: (4 * rows), val2: LeastTableRows))) { return false; }
         var held = m_transforms.Length;
@@ -787,7 +895,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // Reads one rigid copy into the composition at its position: seats its root row, owes the row and the copy where
     // either differs from what the composition held, and keeps the set of copies drawn clipped at a door.
     private void ReadCopy(SdfMeshInstance copy, int position) {
-        var root = (m_programSlots + position);
+        var root = RootOf(position: position);
         // A copy the producer rewrote in place (a moving body's pose) is the same row at another revision.
         var held = ((position < m_meshInstances.Count) && ReferenceEquals(objA: m_meshInstances[position], objB: copy) &&
             (m_meshInstanceRevisions[position] == copy.Revision) && (copy.FrameSlot == root));
@@ -810,15 +918,17 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     // The positions in m_meshInstances of the copies that straddle a door, in order: the only copies ComposeSlotClips reads.
     private readonly SortedSet<int> m_clippedCopies = [];
-    // The root slot the copies were last seated from, and each emitter's MeshInstancesRevision at the last pack.
-    private int m_copyRoot = -1;
+    // Each emitter's MeshInstancesRevision at the last pack.
     private long[] m_copyRevisions = [];
 
     // Apart from CaptureFrame, whose closure scope would otherwise cover every frame: a steady frame starts no build.
-    private void StartBuild(SdfProgramBuilder builder) {
+    private void StartBuild(SdfProgramSegments.Composition composition) {
+        var builder = m_builder;
         var held = m_program;
         // The delta that led to the held program, which the build's delta follows (SdfProgramDelta.TryRunsFrom).
         var after = m_programDelta;
+        // The composition the held program was linked from, which names what this one changes (SdfProgramDelta.Changes).
+        var heldComposition = m_programComposition;
         var observer = Volatile.Read(location: ref m_built);
         var emittedUnder = m_builtTransforms;
 
@@ -839,15 +949,18 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         // The worker holds the maker's claim until packing, delta creation and the observer all succeed.
         m_building = Task.Run(function: () => {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            composition.Link(builder: builder);
             var built = builder.Build(replaces: held, storage: m_storage);
 
             try {
                 built.Pack();
+                built.ValidateIsa();
                 Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
-                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, from: held, to: built)));
+                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition, fromProgram: held, program: built)), from: held, to: built)));
 
                 // A program sharing the held field already has the plans the observer made for it.
-                if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder); }
+                if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder, arg3: delta); }
                 return (built, delta);
             } catch {
                 built.Release();
@@ -857,9 +970,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     }
 
     /// <inheritdoc/>
-    /// <remarks>Never waits for a build. A frame with no program emitted under the
-    /// current slot layout films nothing and packs nothing, so the frame a residency holds keeps its transforms and the
-    /// moved set loses no row; <see cref="Waiting"/> names why.</remarks>
+    /// <remarks>Never waits for a build. A frame before the first program, or while a build that changes the template
+    /// ranges stands, films nothing and packs nothing, so the frame a residency holds keeps its transforms and the moved
+    /// set loses no row; <see cref="Waiting"/> names why.</remarks>
     public SdfFrame? CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) =>
         Capture(width: width, height: height, deltaSeconds: deltaSeconds, interpolationAlpha: interpolationAlpha, waitForBuild: false);
 
@@ -879,9 +992,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     internal bool Refits => (m_dresser is ISdfRefitDresser);
     /// <summary>Returns the views and settings a capture now would give a frame of <paramref name="held"/>'s content, in
     /// place of the capture, when the composition would compose that same content: its dresser fits views again
-    /// (<see cref="ISdfRefitDresser"/>), no build is in flight, the held frame carries the program the composition holds
-    /// under the current slot layout, and every emitter, prepared for the frame, writes the revision components the held
-    /// program was built from. Prepares every emitter for the frame (<see cref="ISdfSceneEmitter.PrepareFrame"/>), as a
+    /// (<see cref="ISdfRefitDresser"/>), no build is in flight, the held frame carries the program the composition holds,
+    /// the table holds every seat and copy, and every emitter, prepared for the frame, writes the revision components the
+    /// held program was built from. Prepares every emitter for the frame (<see cref="ISdfSceneEmitter.PrepareFrame"/>), as a
     /// capture does first; a capture that follows a <see langword="false"/> answer prepares them again, which finds them
     /// prepared.</summary>
     /// <param name="held">The frame the residency holds.</param>
@@ -896,21 +1009,18 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         views = [];
         settings = held.Settings;
         if (m_disposed || (m_dresser is not ISdfRefitDresser refit) || (m_building is not null) || !m_transformsPacked ||
-            (m_program is not { } program) || !ReferenceEquals(objA: program, objB: held.Program) || (m_programLayout != m_layout)) {
+            (m_program is not { } program) || !ReferenceEquals(objA: program, objB: held.Program)) {
             return false;
         }
         PrepareEmitters();
 
-        var slots = 0;
         var roots = 0;
 
         for (var index = 0; (index < m_emitters.Count); index++) {
-            if (m_slotBases[index] != slots) { return false; }
-            slots += m_emitters[index].DynamicSlotCount;
             roots += m_emitters[index].MeshInstances.Count;
         }
 
-        return ((slots == m_programSlots) && (roots == m_tableRoots) && !CaptureRevisions() &&
+        return ((m_seats.End <= m_transforms.Length) && (roots == m_tableRoots) && !CaptureRevisions() &&
             refit.TryRefit(held: held, height: height, settings: out settings, views: out views, width: width));
     }
 
@@ -946,68 +1056,77 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         PrepareEmitters();
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
-        var slots = 0;
-        var layoutChanged = false;
-
-        for (var index = 0; (index < m_emitters.Count); index++) {
-            layoutChanged |= (m_slotBases[index] != slots);
-            m_slotBases[index] = slots;
-            slots = checked((slots + m_emitters[index].DynamicSlotCount));
-        }
-        layoutChanged |= (slots != m_programSlots);
-        m_programSlots = slots;
-        if (layoutChanged) { m_layout++; }
         var roots = 0;
 
         for (var index = 0; (index < m_emitters.Count); index++) { roots += m_emitters[index].MeshInstances.Count; }
-
-        // A resize allocates a new table, so a frame captured before it keeps the one it carries.
-        if (ResizesTable(rows: (slots + roots))) { m_transformsPacked = false; }
+        // The emitters' preparation took and gave their seats; the copies' root seats follow the roster, and the table
+        // grows past the space's End. A resize allocates a new table with every row in place, so a frame captured before
+        // it keeps the one it carries, and the next pack owes the whole new one.
+        SeatRoots(copies: roots);
+        if (ResizesTable(rows: m_seats.End)) { m_transformsPacked = false; }
         m_tableRoots = roots;
         rebuilt = AdoptBuild(waitForBuild: waitForBuild);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         var moved = CaptureRevisions();
-        var fits = ((m_program is not null) && (m_programLayout == m_layout));
+        var fits = (m_program is not null);
 
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        if ((m_building is null) && (!fits || moved)) {
+        if ((m_building is null) && (!fits || moved || (m_segments.SettlingOwner >= 0) || m_segments.MustReseat)) {
             var emitted = marks[3];
-            var builder = EmitProgram(
+            var pass = EmitSegments(
                 context: new SdfEmitContext(
                     Probe: false,
                     RenderOrigin: Vector3.Zero,
                     ParkPosition: ParkPosition,
-                    SlotBase: 0,
                     InterpolationAlpha: interpolationAlpha
                 )
             );
 
             Volatile.Write(location: ref m_emitMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: emitted).TotalMilliseconds);
-            Array.Copy(
-                sourceArray: m_pendingRevisions,
-                destinationArray: m_buildingRevisions,
-                length: m_buildingRevisions.Length
-            );
-            m_buildingLayout = m_layout;
-            m_templateLayoutChanged = !TemplateLayoutFits();
-            m_buildingEmission = ++Emissions;
+            var composition = m_segments.Compose();
 
-            StartBuild(builder: builder);
-            if (waitForBuild) {
-                rebuilt |= AdoptBuild(waitForBuild: true);
-                fits = true;
+            if (fits && ReferenceEquals(objA: composition, objB: m_programComposition)) {
+                // The components that moved changed no segment: the held program is the one this content calls for.
+                StandingEmissions++;
+                Array.Copy(
+                    sourceArray: m_pendingRevisions,
+                    destinationArray: m_builtRevisions,
+                    length: m_builtRevisions.Length
+                );
+            } else {
+                if (pass.Whole) { WholeEmissions++; }
+                Array.Copy(
+                    sourceArray: m_pendingRevisions,
+                    destinationArray: m_buildingRevisions,
+                    length: m_buildingRevisions.Length
+                );
+                m_templateLayoutChanged = !TemplateLayoutFits();
+                m_buildingEmission = ++Emissions;
+                m_buildingComposition = composition;
+                m_emittedIncidental = IncidentalOf(composition: composition);
+                StartBuild(composition: composition);
+                if (waitForBuild) {
+                    rebuilt |= AdoptBuild(waitForBuild: true);
+                    fits = true;
+                }
             }
         }
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: PrepareSteps, source: "Puck.SdfVm", tag: "[sdf.capture] long prepare", countName: "emitters", count: m_emitters.Count);
 
-        // Emit updated the owners of slots, copies and templates together. Keep the previous complete frame until
-        // its successor can present all three with the program that addresses them.
+        // Every slot keeps its row while its owner stands, so the held program reads the table the packs write. Copies name
+        // their templates by instance ranges, which an emission may move: keep the previous complete frame until the
+        // program holding the new ranges lands.
         if (!fits || (m_building is not null && m_templateLayoutChanged)) {
             Waiting = ((m_program is null) ? FirstProgramWaiting : LayoutWaiting);
+            if (m_program is not null) {
+                LayoutWaits++;
+                LongestLayoutWait = Math.Max(val1: LongestLayoutWait, val2: ++m_layoutWaitRun);
+            }
 
             return false;
         }
+        m_layoutWaitRun = 0;
 
         Waiting = ((WaitsForBuild && (m_building is not null)) ? LockedWaiting : null);
         return true;

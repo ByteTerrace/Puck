@@ -44,7 +44,8 @@ public sealed unsafe class DirectXShaderVisibleHeaps : IDisposable {
 
     private readonly GpuDescriptorHeapBudget m_budget;
     private readonly GpuDescriptorAdmission m_clearAdmission;
-    private readonly GpuRangeAllocator m_clears;
+    // The clear slots, one view each, taken and given back in a few word steps however many are held.
+    private readonly Puck.Abstractions.Collections.SlotAllocator m_clears;
     private readonly nint m_device;
     private readonly Lock m_gate = new();
     private readonly GpuDeviceMemoryWork? m_memory;
@@ -57,10 +58,7 @@ public sealed unsafe class DirectXShaderVisibleHeaps : IDisposable {
         m_budget = budget;
         m_device = device;
         m_memory = memory;
-        m_clears = new GpuRangeAllocator(
-            maxRanges: ((int)ClearDescriptors),
-            size: ClearDescriptors
-        );
+        m_clears = new Puck.Abstractions.Collections.SlotAllocator(size: ((int)ClearDescriptors));
 
         if (!budget.TryAdmit(
             admission: out var clears,
@@ -366,7 +364,15 @@ public sealed unsafe class DirectXShaderVisibleHeaps : IDisposable {
                 condition: (0 == m_viewHeap),
                 instance: this
             );
-            slot = ((uint)m_clears.Allocate(count: 1U));
+            if (!m_clears.TryAllocate(slot: out var taken)) {
+                throw new GpuRangeExhaustedException(
+                    largestFree: 0UL,
+                    message: $"A clear view is refused: all {ClearDescriptors} clear slots are held by live resources.",
+                    request: 1UL,
+                    size: ClearDescriptors
+                );
+            }
+            slot = ((uint)taken);
         }
 
         var heapSlot = (m_clearAdmission.Ranges[0].Start + slot);
@@ -382,7 +388,7 @@ public sealed unsafe class DirectXShaderVisibleHeaps : IDisposable {
 
     internal void ReleaseClear(uint slot) {
         lock (m_gate) {
-            _ = m_clears.Free(start: slot);
+            m_clears.Free(slot: (int)slot);
         }
     }
 

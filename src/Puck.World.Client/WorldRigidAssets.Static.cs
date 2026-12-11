@@ -413,13 +413,31 @@ public sealed partial class WorldRigidAssets {
     // the one door the bake reads an asset's size through. The group's mesh budget (SdfMeshBakeGroup.ScaleSteps), its
     // demanded tiers (SdfMeshPathBake.UnitsOf) and its geometry key all read this row, so a card drawn small is baked as
     // coarsely as it is seen. The copies draw through their own matrices (SdfMeshInstance.Scale), never through this row.
-    private void PackTemplates(Span<DynamicTransform> transforms, int slotBase) {
+    // A row a pack changes is owed, since its seat may hold another asset than it did, or none before.
+    // A catalogue whose bodies another packs (a neighbour's rows drawn across a seam) writes its template rows alone
+    // through PackTemplateRows.
+    private void PackTemplates(Span<DynamicTransform> transforms, SdfMovedTransforms moved) {
         for (var asset = 0; (asset < m_offsets.Count); asset++) {
-            var end = (((asset + 1) < m_offsets.Count) ? m_offsets[(asset + 1)] : m_slotCount);
             var scale = ((m_drawnScales[asset] > 0f) ? m_drawnScales[asset] : 1f);
+            var row = new DynamicTransform(Vector3.Zero, Quaternion.Identity) { Scale = scale };
+            var first = m_offsets[asset];
+            var changed = false;
 
-            for (var index = m_offsets[asset]; (index < end); index++) { transforms[(slotBase + index)] = new DynamicTransform(Vector3.Zero, Quaternion.Identity) { Scale = scale }; }
+            for (var slot = first; (slot < (first + m_assetSlots[asset])); slot++) { changed |= SdfMovedTransforms.Write(slot: slot, table: transforms, value: row); }
+            if (changed) { moved.Owe(count: m_assetSlots[asset], start: first); }
         }
+    }
+    /// <summary>Writes each template's rows for a catalogue whose copies no <see cref="Pack"/> of its own poses (a
+    /// neighbour's rows drawn across a seam): the rows its templates' seats hold, each at the largest scale a copy of the
+    /// asset draws at, owing the rows that changed.</summary>
+    /// <param name="transforms">The whole shared dynamic-transform table, at least <see cref="SdfSlotSeats.End"/> rows of
+    /// <see cref="Seats"/> long.</param>
+    /// <param name="moved">The frame's moved set.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="moved"/> is <see langword="null"/>.</exception>
+    public void PackTemplateRows(Span<DynamicTransform> transforms, SdfMovedTransforms moved) {
+        ArgumentNullException.ThrowIfNull(argument: moved);
+
+        PackTemplates(moved: moved, transforms: transforms);
     }
     private void EmitStaticAssets(SdfProgramBuilder builder, WorldBakedColors colors, WorldPickMapBuilder picks, WorldShapeIsolation? isolation, PackedFontAtlasCatalog? text) {
         foreach (var asset in m_staticAssets) {

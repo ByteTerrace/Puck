@@ -203,15 +203,28 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
         // frames before it (or the source's own far distance before the first frame), which a restart at another plans
         // again.
-        frameSource.ObserveBuilds(built: (program, transforms) => {
+        frameSource.ObserveBuilds(built: (program, transforms, delta) => {
             FollowRunningCode();
             MeshPathBake.PlanAhead(
+                delta: delta,
                 farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
                 program: program,
                 transforms: transforms
             );
         });
+        // A program the tables have no room for is wanted, and the pack that follows makes the room without making a
+        // device block on the frame's thread (PrepareTables), so the source hands the program over once it fits.
+        frameSource.AdmitBuilds(admits: program => {
+            if ((m_tables is not { } tables) || tables.FitsProgram(program: program)) { return true; }
+            Volatile.Write(location: ref m_programWanted, value: program);
+            return false;
+        });
     }
+    // The built program the source holds back until the tables have room for it (AdmitBuilds), or null.
+    private SdfProgram? m_programWanted;
+
+    /// <summary>Gets the packs that asked for the room a built program needs and found its memory still being made.</summary>
+    public long ProgramRoomWaits { get; private set; }
 
     // A hot-reload update applied to code the bake runs keys the meshes it bakes and stores from then on apart from the
     // build's (SdfMeshBakeIdentity.UnderRunningCode); an update elsewhere leaves the identity, and the store, as they are.
@@ -374,6 +387,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the last uploaded program's packed word count, or 0 before the first upload — the live half of the
     /// <c>world.budget</c> cost sheet against <see cref="ProgramWordCapacity"/>.</summary>
     public int LiveProgramWords { get; private set; }
+    /// <summary>Gets the number of programs the tables have uploaded and the words those uploads wrote on the frame
+    /// thread (<see cref="SdfWorldTables.ProgramWordsWritten"/>); zeros while no tables stand.</summary>
+    public (long Uploads, long Words) ProgramUploads => ((m_tables is { } tables) ? (tables.ProgramUploads, tables.ProgramWordsWritten) : (0L, 0L));
     /// <summary>Gets the last uploaded program's instance count, or 0 before the first upload.</summary>
     public int LiveProgramInstances { get; private set; }
     public int LiveProgramMaterials => (m_frame?.Program.MaterialCount ?? 0);
@@ -963,6 +979,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         var tables = m_tables!;
 
+        if (Volatile.Read(location: ref m_programWanted) is { } wanted) {
+            if (tables.TryReserveProgram(program: wanted)) { Volatile.Write(location: ref m_programWanted, value: null); } else { ProgramRoomWaits++; }
+        }
         ApplyPendingShaderReload();
         tables.ReconcileGlyphAtlas(atlas: m_frameSource.GlyphAtlas);
         tables.DebugMode = m_debugMode;
@@ -1770,11 +1789,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         Volatile.Write(location: ref m_shownAt, value: 0L);
         Wake();
         var bakeWork = new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables);
-        var gpuWork = tables.GpuWork;
 
-        gpuWork.Add(client: bakeWork);
-        // The done line reports the dispatches and how the bake's client priced them.
-        MeshPathBake.DispatchReport = () => (gpuWork.Describe() + bakeWork.DescribePrice());
+        tables.GpuWork.Add(client: bakeWork);
+        // The done line reports the dispatches and how the bake's client priced them. This method captures no local in a
+        // lambda: the closure would be allocated on every entry, on frames that find the tables built.
+        MeshPathBake.DispatchReport = bakeWork.DescribeDispatches;
         // A lattice a worker readies is taken when it is ready, not at the next frame.
         MeshPathBake.Offered = tables.GpuWork.Wake;
         // The construction uploaded the frame's program; the frame is packed afresh.

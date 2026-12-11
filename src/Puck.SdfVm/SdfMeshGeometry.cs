@@ -144,16 +144,85 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         var at = 0;
 
         foreach (var (slot, reach) in m_operandReads) {
-            var positionSteps = (1f / cell);
-            var orientationSteps = Math.Clamp(max: OrientationSteps, min: 1f, value: ((2f * reach) / cell));
-            var pose = RelativePose(orientationSteps: orientationSteps, ownSlot: m_ownSlot, positionSteps: positionSteps, slot: slot, transforms: transforms);
-            var key = new OperandKey(offset: (slot - m_ownSlot), orientationSteps: orientationSteps, pose: pose, positionSteps: positionSteps);
+            var key = KeyOf(cell: cell, pose: out var pose, reach: reach, slot: slot, transforms: transforms);
 
-            Hash(fact: Fact.OperandPose, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<OperandKey>(reference: in key)));
-            Keep(orientationSteps: orientationSteps, pose: pose, positionSteps: positionSteps, slot: slot, transforms: transforms);
+            Keep(orientationSteps: key.OrientationSteps, pose: pose, positionSteps: key.PositionSteps, slot: slot, transforms: transforms);
             m_operandSlots[at] = slot;
             m_operandKeys[at++] = key;
         }
+    }
+    // An operand's key at a step: its slot's pose in the group's frame snapped to the cell, and the steps it snapped to.
+    private OperandKey KeyOf(int slot, float reach, float cell, IReadOnlyList<DynamicTransform> transforms, out Pose pose) {
+        var positionSteps = (1f / cell);
+        var orientationSteps = Math.Clamp(max: OrientationSteps, min: 1f, value: ((2f * reach) / cell));
+
+        pose = RelativePose(orientationSteps: orientationSteps, ownSlot: m_ownSlot, positionSteps: positionSteps, slot: slot, transforms: transforms);
+        return new OperandKey(offset: (slot - m_ownSlot), orientationSteps: orientationSteps, pose: pose, positionSteps: positionSteps);
+    }
+
+    // The digests of the two streams as Seal found them, before the tail joined: everything appended but the operands'
+    // snapped poses, the tier and the staged poses, which Tail hashes over the digest. A group's key at another tier is
+    // therefore its head with another tail (FormAt, GeometryAt), with no instruction hashed again.
+    private UInt128 m_headHash;
+    private UInt128 m_headForm;
+    // The tier AppendTier took, and the rows StagePoseRows staged; none and empty under neither.
+    private int? m_tier;
+    private Vector4[] m_stagedRows = [];
+
+    // The key of a head with its tail: the operands' keys, the tier and the staged pose rows, in that order, each a fact.
+    // The one definition a sealed geometry, its form and their keys at another tier share.
+    private static UInt128 Tail(XxHash128 hasher, UInt128 head, ReadOnlySpan<OperandKey> operands, int? tier, ReadOnlySpan<Vector4> rows) {
+        AppendFact(fact: Fact.Head, hasher: hasher, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<UInt128>(reference: in head)));
+        foreach (ref readonly var key in operands) {
+            AppendFact(fact: Fact.OperandPose, hasher: hasher, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<OperandKey>(reference: in key)));
+        }
+        if (tier is { } held) { AppendFact(fact: Fact.Tier, hasher: hasher, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in held))); }
+        if (!rows.IsEmpty) { AppendFact(fact: Fact.StagedPoses, hasher: hasher, source: MemoryMarshal.AsBytes(span: rows)); }
+        return hasher.GetCurrentHashAsUInt128();
+    }
+    /// <summary>Returns the form the sealed geometry would have at another tier (<see cref="Form"/>): the same shapes
+    /// with each operand keyed where it snaps at that tier's cell. It hashes the operands' keys and the tier over the
+    /// form's head, so its cost is the operands', never the instructions'.</summary>
+    /// <param name="tier">The tier, as <see cref="AppendTier"/> takes it.</param>
+    /// <param name="cell">The tier's cell in the group's units, as <see cref="AppendOperands"/> takes it; positive.</param>
+    /// <param name="transforms">The frame's dynamic transforms the operands are keyed at.</param>
+    /// <returns>The form.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell"/> is not positive.</exception>
+    /// <exception cref="InvalidOperationException">The geometry is not sealed.</exception>
+    public UInt128 FormAt(int tier, float cell, IReadOnlyList<DynamicTransform> transforms) {
+        ArgumentNullException.ThrowIfNull(argument: transforms);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: cell);
+        if (m_hash is not null) { throw new InvalidOperationException(message: "Only a sealed geometry answers its form at another tier."); }
+
+        var operands = ((m_operandReads is { Count: > 0 } reads) ? new OperandKey[reads.Count] : []);
+
+        if (m_operandReads is not null) {
+            var at = 0;
+
+            foreach (var (slot, reach) in m_operandReads) { operands[at++] = KeyOf(cell: cell, pose: out _, reach: reach, slot: slot, transforms: transforms); }
+        }
+
+        var hasher = RentHasher();
+
+        try {
+            return Tail(hasher: hasher, head: m_headForm, operands: operands, rows: [], tier: tier);
+        } finally { ReturnHasher(hasher: hasher); }
+    }
+    /// <summary>Returns the geometry a sealed builder that reads no operand would have at another tier
+    /// (<see cref="Geometry"/>): its head with that tier and the pose rows it staged, none of which the tier moves.</summary>
+    /// <param name="tier">The tier, as <see cref="AppendTier"/> takes it.</param>
+    /// <returns>The geometry.</returns>
+    /// <exception cref="InvalidOperationException">The geometry is not sealed, or reads an operand, whose snapped pose
+    /// and staged row move with the tier's cell.</exception>
+    public SdfMeshGeometry GeometryAt(int tier) {
+        if ((m_hash is not null) || ReadsOperands) { throw new InvalidOperationException(message: "Only a sealed geometry that reads no operand answers its geometry at another tier."); }
+
+        var hasher = RentHasher();
+
+        try {
+            return new SdfMeshGeometry(Dynamic: dynamic, Hash: Tail(hasher: hasher, head: m_headHash, operands: [], rows: m_stagedRows, tier: tier));
+        } finally { ReturnHasher(hasher: hasher); }
     }
     /// <summary>Returns whether every operand the geometry keyed (<see cref="AppendOperands"/>) still snaps to the pose it
     /// keyed at a frame's transforms: one snap and compare an operand, the door the bake plans a group again by when one
@@ -207,16 +276,22 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         }
     }
 
-    /// <summary>Fixes the geometry and form appended so far, which <see cref="Geometry"/> and <see cref="Form"/> then
-    /// answer, and hands the hashers they were taken with to the builders made after it. Nothing is appended after it;
-    /// a second call does nothing.</summary>
+    /// <summary>Fixes the geometry and form, which <see cref="Geometry"/> and <see cref="Form"/> then answer: what was
+    /// appended, with the operands' snapped poses (<see cref="AppendOperands"/>), the tier (<see cref="AppendTier"/>) and,
+    /// for the geometry, the staged pose rows (<see cref="StagePoseRows"/>) hashed over it. It hands the hashers they
+    /// were taken with to the builders made after it. Nothing is appended after it; a second call does nothing.</summary>
     public void Seal() {
         if ((m_hash is not { } hash) || (m_form is not { } form)) {
             return;
         }
 
-        m_sealedHash = hash.GetCurrentHashAsUInt128();
-        m_sealedForm = form.GetCurrentHashAsUInt128();
+        m_headHash = hash.GetCurrentHashAsUInt128();
+        m_headForm = form.GetCurrentHashAsUInt128();
+        hash.Reset();
+        form.Reset();
+        // The form leaves out the staged rows: they hold the poses of the slots skin members ride.
+        m_sealedHash = Tail(hasher: hash, head: m_headHash, operands: m_operandKeys, rows: m_stagedRows, tier: m_tier);
+        m_sealedForm = Tail(hasher: form, head: m_headForm, operands: m_operandKeys, rows: [], tier: m_tier);
         m_hash = null;
         m_form = null;
         ReturnHasher(hasher: hash);
@@ -274,8 +349,8 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     /// geometry was appended from. A slot the frame held no transform for is absent.</summary>
     public IReadOnlyDictionary<int, DynamicTransform> Poses => (((IReadOnlyDictionary<int, DynamicTransform>?)m_poses) ?? NoPoses);
 
-    /// <summary>Stages the rows the bake kernel reads in place of the frame's transforms and appends them to the geometry,
-    /// which therefore keys every row a lattice of the group reads beside the program: first the turn from world axes into
+    /// <summary>Stages the rows the bake kernel reads in place of the frame's transforms, which <see cref="Seal"/> hashes
+    /// into the geometry, which therefore keys every row a lattice of the group reads beside the program: first the turn from world axes into
     /// the group's frame where an instance's world-axis bound offset reads it (the geometry keyed that turn), the identity
     /// otherwise; then, from the lowest kept slot (<see cref="PoseSlots"/>), three rows a slot as the dynamic-transform
     /// table lays one out: its position, its orientation, and its lanes where an appended instruction reads them, zero
@@ -301,7 +376,8 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
             rows[(row + 1)] = new Vector4(x: pose.Orientation.X, y: pose.Orientation.Y, z: pose.Orientation.Z, w: pose.Orientation.W);
             rows[(row + 2)] = (((m_laneSlots is { } read) && read.Contains(item: slot)) ? pose.Lanes : Vector4.Zero);
         }
-        HashGeometry(fact: Fact.StagedPoses, source: MemoryMarshal.AsBytes(span: rows.AsSpan()));
+        _ = Hashing();
+        m_stagedRows = rows;
 
         return rows;
     }
@@ -356,11 +432,15 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     /// <summary>Gets the thinnest stroke the group's glyphs are taken to have, in units of a glyph's distance scale
     /// (<see cref="SdfProgram.GlyphStroke"/>), which the geometry holds; zero for a group with no glyph.</summary>
     public float GlyphStroke { get; private set; }
-    /// <summary>Gets the geometry of everything appended so far.</summary>
+    /// <summary>Gets the geometry: once sealed, everything appended with the operands' snapped poses, the tier and the
+    /// staged pose rows hashed over it (<see cref="GeometryAt"/> answers another tier's); before <see cref="Seal"/>, what
+    /// was appended so far without them.</summary>
     public SdfMeshGeometry Geometry => new(Dynamic: dynamic, Hash: ((m_hash is { } hash) ? hash.GetCurrentHashAsUInt128() : m_sealedHash));
-    /// <summary>Gets the form of everything appended so far: the geometry without the poses of the slots besides the
-    /// group's own that skin members ride; an operand's snapped pose stays in it. Two groups of one form are one creation's shapes standing in different
-    /// relative poses, whose skinned mesh carries each member through its own slot (<see cref="SdfMesh.Members"/>).</summary>
+    /// <summary>Gets the form: the geometry without the poses of the slots besides the group's own that skin members
+    /// ride; an operand's snapped pose stays in it. Once sealed it is the shape (what was appended, which the form answers
+    /// before <see cref="Seal"/>) with the operands' snapped poses and the tier hashed over it, so <see cref="FormAt"/>
+    /// answers another tier's. Two groups of one form are one creation's shapes standing in different relative poses,
+    /// whose skinned mesh carries each member through its own slot (<see cref="SdfMesh.Members"/>).</summary>
     public UInt128 Form => ((m_form is { } form) ? form.GetCurrentHashAsUInt128() : m_sealedForm);
 
     /// <summary>Appends one instance of a program: its instructions, each shape's material by its place among the
@@ -495,7 +575,10 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
     /// aims for, so each tier of a geometry is its own mesh and its own cache entry. Every sealed group appends one
     /// (<see cref="SdfMeshBakeGroup.Seal"/>).</summary>
     /// <param name="tier">The tier, from zero to <see cref="SdfMeshTier.Last"/>.</param>
-    public void AppendTier(int tier) => Hash(fact: Fact.Tier, source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in tier)));
+    public void AppendTier(int tier) {
+        _ = Hashing();
+        m_tier = tier;
+    }
     /// <summary>Appends the steps a dynamic group's slot scale moves the bake's metre spacings by
     /// (<see cref="SdfMeshTier.ScaleSteps"/>), which set its lattice's least and fine cells and its finest tier in its own
     /// units, to the geometry and its form. A group whose steps are zero appends none.</summary>
@@ -703,6 +786,7 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
         ScaleSteps,
         MaterialVariant,
         StagedPoses,
+        Head,
     }
     // An operand's key as the bytes the geometry hashes: its slot's offset from the group's own, the steps its pose
     // rounds to, and that pose rounded.

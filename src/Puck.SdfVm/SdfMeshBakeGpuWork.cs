@@ -369,12 +369,12 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         });
     }
 
-    // The done line's account of the pricing (the residency's SdfMeshPathBake.DispatchReport): the price a row is charged at,
-    // the jobs' rate's fit and each kernel's.
-    internal string DescribePrice() {
+    // The done line's account of the dispatches (the residency's SdfMeshPathBake.DispatchReport): the jobs' work, then the
+    // price a row is charged at, the jobs' rate's fit and each kernel's.
+    internal string DescribeDispatches() {
         var price = Price;
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+        return m_tables.GpuWork.Describe() + string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
             handler: $" price=[gradient:{price.Gradient:0.###},search:{price.Search:0.###},setup:{price.Setup:0.#}] rate=[{m_rate.Describe()}] kernel-rates=[value:{m_kernelRates[0].SecondsPerUnit:G3}s,gradient:{m_kernelRates[1].SecondsPerUnit:G3}s,surface:{m_kernelRates[2].SecondsPerUnit:G3}s]");
     }
 

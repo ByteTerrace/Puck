@@ -64,7 +64,7 @@ public sealed partial class SdfWorldTables {
 
     private int m_meshCutTransformCount;
     // The slots a program geometry change cut whose draws the next committed mesh staging has yet to cut (UploadProgram).
-    private int m_programSlotCut;
+    private readonly GpuUploadRuns m_programSlotCuts = new(capacity: GpuRegion.MaxCopyRuns);
     private bool m_meshTransformCutsAll;
 
     private readonly GpuUploadRuns m_meshTransformReseats = new(capacity: GpuRegion.MaxCopyRuns);
@@ -80,7 +80,7 @@ public sealed partial class SdfWorldTables {
         m_meshTransformCutsAll = m_meshTransformCursor.Collect(moved?.Changes, frame.MovedTransformsSerial,
             frame.DynamicTransforms, m_meshCutTransformCount, 0, m_meshTransformChanges, m_meshTransformReseats);
         // A program geometry change cuts the slots the program reads (UploadProgram), never the copies' roots past them.
-        if (!m_meshTransformCutsAll && (m_programSlotCut > 0)) { m_meshTransformReseats.Add(length: Math.Min(val1: m_programSlotCut, val2: m_meshCutTransformCount), start: 0); }
+        if (!m_meshTransformCutsAll) { m_meshTransformReseats.Append(source: m_programSlotCuts, limit: m_meshCutTransformCount); }
 
         if (m_meshTransformCutsAll) { SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.ReseatFallbacks); }
         if (!m_meshTransformCutsAll && (m_meshTransformReseats.Count == 0)) { return; }
@@ -98,7 +98,7 @@ public sealed partial class SdfWorldTables {
     }
     private void CommitMeshTransformCuts(SdfFrame frame) {
         m_meshTransformCursor.Commit();
-        m_programSlotCut = 0;
+        m_programSlotCuts.Clear();
     }
     private bool MeshTransformWasReseated(in SdfMeshDraw draw) {
         if (!m_meshTransformCutsAll && (m_meshTransformReseats.Count == 0)) { return false; }

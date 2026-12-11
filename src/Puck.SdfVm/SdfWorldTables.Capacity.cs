@@ -108,6 +108,34 @@ public sealed partial class SdfWorldTables {
     // earlier view and background job that bound it has finished. A grown region keeps every word it held (GpuRegion.Grow),
     // so no caller writes the program again after growth, and a size past the ring's share of the aperture restages it
     // there. No per-frame allocations.
+    /// <summary>Returns whether the program region and the instance capacity hold <paramref name="program"/> as they
+    /// stand, so <see cref="UploadProgram"/> would grow nothing. Reads two counts, on any thread.</summary>
+    /// <param name="program">The program to hold.</param>
+    /// <returns><see langword="true"/> when nothing would grow.</returns>
+    public bool FitsProgram(SdfProgram program) {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        return ((ProgramRegionWords(program: program, tailWords: m_shadeTailWords) <= m_programWordCapacity) && (program.Instances.Count <= m_instanceCapacity));
+    }
+    /// <summary>Grows the program region and the instance capacity to hold <paramref name="program"/> ahead of its
+    /// upload, deferring any device memory block the growth needs to the provisioning thread
+    /// (<see cref="Puck.Abstractions.Gpu.GpuMemoryProvisioning.Defer"/>), so the frame's thread makes none.</summary>
+    /// <param name="program">The program to hold.</param>
+    /// <returns><see langword="true"/> when the tables hold the program's size; <see langword="false"/> while a block the
+    /// growth needs is being made, when the caller asks again at a later frame.</returns>
+    /// <exception cref="Puck.Abstractions.Gpu.GpuMemoryRefusedException">The account or the device refused the memory.</exception>
+    public bool TryReserveProgram(SdfProgram program) {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        if (FitsProgram(program: program)) { return true; }
+
+        using var deferral = Puck.Abstractions.Gpu.GpuMemoryProvisioning.Defer();
+
+        try {
+            EnsureProgramCapacity(program: program, tailWords: m_shadeTailWords);
+            return true;
+        } catch (Puck.Abstractions.Gpu.GpuMemoryRefusedException refusal) when (refusal.Deferred) {
+            return false;
+        }
+    }
     private void EnsureProgramCapacity(SdfProgram program, int tailWords) {
         var requiredWords = ProgramRegionWords(program: program, tailWords: tailWords);
         if ((requiredWords <= m_programWordCapacity) && (program.Instances.Count <= m_instanceCapacity)) {

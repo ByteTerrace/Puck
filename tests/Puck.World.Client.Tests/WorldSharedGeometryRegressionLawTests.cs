@@ -90,9 +90,11 @@ public sealed class WorldSharedGeometryRegressionLawTests {
 
         public Scene(WorldDefinition definition, bool session = false) {
             Client = ClientFixtures.Client(definition);
+            ClientFixtures.PrepareForms(definition: Client.Definition);
             if (session) {
                 m_session = new WorldSessionMirror(definition);
                 m_session.DeliverDefinition(definition, default, stream: default);
+                ClientFixtures.PrepareForms(definition: m_session.Definition);
                 var emitter = new WorldSessionSceneEmitter(domains: new WorldValueDomainGuard(), mirror: m_session, effectiveCameraName: null);
 
                 m_frames = new SdfCompositionFrameSource([emitter], emitter);

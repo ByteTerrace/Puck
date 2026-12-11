@@ -46,11 +46,16 @@ public sealed partial class SdfProgram {
     // Whether the field constructor, handed a graph's schedule, would read exactly what this program's derivation read:
     // the graph's root names every value it reads, and what a key names by place (a sampled field, a height field's
     // displacement) is compared by identity.
-    private bool FieldInputsMatch(SdfFieldGraph field, SdfAppearanceOutline appearance) {
+    // A program packed at a composition's seats shares only a derivation packed at the same field seats; one packed at its
+    // own counts, only one packed so too (a field of the same key holds world instructions in both or in neither).
+    private bool FieldInputsMatch(SdfFieldGraph field, SdfAppearanceOutline appearance, SdfProgramPlacement? placement) {
         if ((m_appearance is null) || (field.Root != FieldKey) || !appearance.Matches(other: m_outline) ||
             (field.SampledBindings.Count != m_sampledBindings.Length) || (field.Instances.Count != m_instances.Length)) {
             return false;
         }
+        var seated = ((WorldInstructionCount == 0) ? placement : null);
+
+        if ((m_placement is null) ? (seated is not null) : !m_placement.SeatsFieldAs(other: seated)) { return false; }
         for (var index = 0; (index < m_sampledBindings.Length); index++) {
             if (!ReferenceEquals(objA: field.SampledBindings[index].Field, objB: m_sampledBindings[index].Field)) { return false; }
         }
@@ -62,7 +67,9 @@ public sealed partial class SdfProgram {
     // Returns a program sharing this one's field derivation and field words with another appearance of the same outline,
     // whose appearance section packs lazily on first GPU read. The copy holds its first claim and a claim of its own on
     // the field's storage; the caller holds a claim on this program throughout.
-    private SdfProgram WithAppearance(SdfAppearance appearance) {
+    // The copy packs its appearance at the placement it was linked at, whose field seats are this program's
+    // (FieldInputsMatch).
+    private SdfProgram WithAppearance(SdfAppearance appearance, SdfProgramPlacement? placement) {
         var program = ((SdfProgram)MemberwiseClone());
 
         program.m_claims = new ClaimCount(claims: 1);
@@ -70,9 +77,20 @@ public sealed partial class SdfProgram {
         program.m_appearanceLock = null;
         m_storage.Acquire();
         program.m_appearance = appearance;
+        if (m_placement is not null) {
+            program.m_placement = placement;
+            program.m_appearanceWordCount = AppearanceWordsOf(outline: m_outline, placement: placement);
+        }
         program.MeasureAppearance();
 
         return program;
+    }
+    // Whether a placement seats this program's appearance where it is packed: both pack at their own counts, or at the
+    // same appearance seats.
+    private bool SeatsAppearanceAs(SdfProgramPlacement? placement) {
+        var seated = ((WorldInstructionCount == 0) ? placement : null);
+
+        return ((m_placement is null) ? (seated is null) : m_placement.SeatsAppearanceAs(other: seated));
     }
     // Whether an appearance is this program's own in every material and screen surface, so the program packs it already.
     private bool HasAppearance(SdfAppearance appearance) =>

@@ -5,16 +5,27 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
     // Lists the groups whose geometry reads a frame input (SdfMeshInputs), after Restart planned the groups: a sampled
-    // field's snapshot or an operand's snapped pose.
-    private void ListReaders() {
-        m_inputReaders.Clear();
-        m_operandReaders = 0;
-        for (var index = 0; (index < m_groups.Count); index++) {
-            var geometry = m_groups[index].Geometry;
+    // field's snapshot or an operand's snapped pose. With `indices`, the places a restart that keeps the rest set or moved
+    // a group into are listed again and every other place keeps its entry, so the work is those places' and the readers'.
+    private void ListReaders(IReadOnlyCollection<int>? indices = null) {
+        if (indices is null) {
+            m_inputReaders.Clear();
+            for (var index = 0; (index < m_groups.Count); index++) {
+                if (Reads(geometry: m_groups[index].Geometry)) { m_inputReaders.Add(item: index); }
+            }
+        } else {
+            var changed = new HashSet<int>(collection: indices);
+            var count = m_groups.Count;
 
-            if (geometry.ReadsOperands) { m_operandReaders++; }
-            if (geometry.ReadsSampled || geometry.ReadsOperands) { m_inputReaders.Add(item: index); }
+            _ = m_inputReaders.RemoveAll(match: index => ((index >= count) || changed.Contains(item: index)));
+            foreach (var index in changed) {
+                if ((index < count) && Reads(geometry: m_groups[index].Geometry)) { m_inputReaders.Add(item: index); }
+            }
         }
+        m_operandReaders = 0;
+        foreach (var index in m_inputReaders) { m_operandReaders += (m_groups[index].Geometry.ReadsOperands ? 1 : 0); }
+
+        static bool Reads(SdfMeshGeometryBuilder geometry) => (geometry.ReadsSampled || geometry.ReadsOperands);
     }
     // Plans again, at a frame's inputs, the groups of the same program whose geometry hashed an input the frame no longer
     // holds: a snapshot its baked sampled set replaced, or an operand standing a step from where the geometry snapped it
@@ -39,19 +50,32 @@ public sealed partial class SdfMeshPathBake {
         }
         return (++group.SettlingFrames >= OperandSettleFrames);
     }
-    private void Revisit(SdfFrame frame) {
+    // Takes a frame's baked sampled set as the one the bake plans at (m_sampled), before anything plans at the frame:
+    // returns whether it moved, which Revisit then reads to visit every reader. A frame that keeps groups planned at the
+    // set before passes here before it plans or places a group, so a group it places and the rungs it asks for
+    // (StoredRung, RungOf) read the frame's set, never the one it replaced.
+    private bool Resample(SdfSampledSet sampled) {
+        if (ReferenceEquals(objA: sampled, objB: m_sampled)) { return false; }
+        m_sampled = sampled;
+        m_resamples++;
+        ReclassifyReaderMisses(sampled: sampled);
+        // A slice samples every baked handle.
+        m_slice?.Reset();
+        return true;
+    }
+    // Visits the input readers of a frame that keeps the groups planned before it, as every such frame does: an ordinary
+    // frame of the held program and an adoption of a program's changes alike (PrepareFrame, Restart). With `resampled`
+    // (Resample moved the set) every reader is visited; otherwise only the operands' readers, and nothing without any.
+    // The visit is its own method so the closures it captures its locals in are allocated only when a frame reaches a
+    // reader, not on every frame that returns here.
+    private void Revisit(SdfFrame frame, bool resampled) {
+        if (!resampled && (m_operandReaders == 0)) { return; }
+        VisitReaders(frame: frame, resampled: resampled);
+    }
+    private void VisitReaders(SdfFrame frame, bool resampled) {
         var restarted = Stopwatch.GetTimestamp();
         var sampled = frame.Sampled.Baked;
         var transforms = frame.DynamicTransforms;
-        var resampled = !ReferenceEquals(objA: sampled, objB: m_sampled);
-
-        if (resampled) {
-            m_sampled = sampled;
-            m_resamples++;
-            ReclassifyReaderMisses(sampled: sampled);
-            // A slice samples every baked handle.
-            m_slice?.Reset();
-        }
 
         List<Group>? stale = null;
         List<int>? indices = null;

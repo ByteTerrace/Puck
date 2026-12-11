@@ -52,20 +52,22 @@ public sealed partial class SdfMeshPathBake {
     internal sealed record SampleKeys(SdfMeshStore Store, UInt128 Sampling, UInt128 Geometry, int PoseFirst, int PoseRowCount);
 
     /// <summary>Everything a group's checkpoints are kept and found under, taken from one program: the bake identity whose
-    /// stage keys name its contour and simplified meshes, the count of the program the keys were taken under
-    /// (<c>m_field</c>), the geometry key those meshes are kept under and the keys its sample sets are kept under. Immutable and replaced whole (<c>KeyCheckpoints</c>), so a worker reading a group's keys
+    /// stage keys name its contour and simplified meshes, the count of the field the group's instructions were placed under
+    /// (<c>Group.FieldCount</c>), the geometry key those meshes are kept under and the keys its sample sets are kept under. Immutable and replaced whole (<c>KeyCheckpoints</c>), so a worker reading a group's keys
     /// off the gate reads one consistent set, never a field from one and a geometry key from another. It names the field by
     /// its count rather than holding the program, since every group of a bake holds a set and a program's tables run to
     /// tens of megabytes.</summary>
     internal sealed record CheckpointKeys(SdfMeshBakeIdentity Identity, long Field, SdfMeshGeometry Geometry, SampleKeys Samples);
 
-    // Under the gate: keys a group's checkpoints under the bake's identity and the program it meshes, kept in a store. Begin
-    // keys a group as it begins; a group a new program keeps mid-bake (Place) is keyed again under that program, so its
-    // later stages and lattices are kept where a later bake of that program finds them.
+    // Under the gate: keys a group's checkpoints under the bake's identity and the field its instructions were placed under,
+    // kept in a store. Begin keys a group as it begins; a group a new program keeps mid-bake (Place) is keyed again under
+    // that program, so its later stages and lattices are kept where a later bake of that program finds them, and a group a
+    // program's change set leaves untouched keeps its keys (Group.FieldCount).
     private void KeyCheckpoints(Group group, SdfMeshStore store) {
+        PlaceField(group: group);
         group.Checkpoints = new CheckpointKeys(
             Geometry: CheckpointInput(group),
-            Field: m_field,
+            Field: group.FieldCount,
             Identity: Identity,
             Samples: new SampleKeys(Store: store, Sampling: Identity.Sampling, Geometry: SampleFieldInput(group).Hash, PoseFirst: group.PoseFirst, PoseRowCount: group.PoseRows.Length)
         );
@@ -98,10 +100,11 @@ public sealed partial class SdfMeshPathBake {
     private SampleKeys? SampleKeysOf(Group group) => CurrentCheckpoints(group)?.Samples;
 
     // A group's checkpoint keys while they key what the bake now meshes: taken under the bake's current code and identity,
-    // from the field it meshes; null otherwise, and for a group that keeps none. Read once by each caller, off the gate
-    // or under it: the keys are one immutable set (CheckpointKeys).
+    // under the field the group's instructions still stand at (Group.Stands, which no retired group passes); null
+    // otherwise, and for a group that keeps none. Read once by each caller, off the gate or under it: the keys are one
+    // immutable set (CheckpointKeys).
     private CheckpointKeys? CurrentCheckpoints(Group group) =>
-        ((group.Checkpoints is { } keys) && CodeCurrent(keys.Identity) && (keys.Field == Volatile.Read(location: ref m_field)) ? keys : null);
+        ((group.Checkpoints is { } keys) && CodeCurrent(keys.Identity) && group.Stands(field: keys.Field) ? keys : null);
 
     private bool StageCodeCurrent(Group group) => (group.Checkpoints is not { } keys) || CodeCurrent(keys.Identity);
 

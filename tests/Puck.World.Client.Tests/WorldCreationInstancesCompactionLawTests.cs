@@ -8,7 +8,16 @@ namespace Puck.World.Client.Tests;
 
 /// <summary>Unused render capacity must not widen a live program's masks or move surviving transform addresses.</summary>
 public sealed class WorldCreationInstancesCompactionLawTests {
+    // The rows another owner of the table holds before the pool takes any: the pool's slots are seats of the one space,
+    // so its first lands past them.
     private const int SlotBase = 23;
+
+    private static WorldCreationInstances Pool() {
+        var seats = new Puck.SdfVm.SdfSlotSeats();
+
+        _ = seats.Take(count: SlotBase, tag: "other");
+        return new WorldCreationInstances(seats: seats);
+    }
 
     private static WorldPrototype Creation(params ShapeDocument[] shapes) {
         var canonical = CreationCanonicalizer.Canonicalize(
@@ -62,8 +71,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
 
         pool.Emit(
             builder: builder,
-            colors: WorldBakedColors.Of(definition: Fixtures.BuildGradientUpDocument(gradientUp: false)),
-            slotBase: SlotBase
+            colors: WorldBakedColors.Of(definition: Fixtures.BuildGradientUpDocument(gradientUp: false))
         );
         return builder.Build();
     }
@@ -97,7 +105,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
 
     [Fact]
     public void AFrameMovingAUnionMemberIsIncludedInTheBound() {
-        var pool = new WorldCreationInstances();
+        var pool = Pool();
         var first = Shape(
             id: 0,
             group: 7
@@ -132,7 +140,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
     }
     [Fact]
     public void ARemoteCutterDoesNotWidenTheGroupsSolidBound() {
-        var pool = new WorldCreationInstances();
+        var pool = Pool();
         var solid = Shape(
             id: 0,
             group: 7
@@ -218,7 +226,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
                 )
             : null)
         );
-        var pool = new WorldCreationInstances();
+        var pool = Pool();
         var bodies = new[] { new WorldCreationInstances.BodyStamp(
             0,
             creation,
@@ -271,7 +279,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
     }
     [Fact]
     public void EmptyPoolEmitsNoGeometry() {
-        var program = Emit(pool: new WorldCreationInstances());
+        var program = Emit(pool: Pool());
 
         Assert.Empty(collection: program.Instances);
         Assert.DoesNotContain(
@@ -281,7 +289,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
     }
     [Fact]
     public void GroupsAndNewShapesUseAuthorSlotsWithoutPlaceholderInstances() {
-        var pool = new WorldCreationInstances();
+        var pool = Pool();
         var shapes = new[] { Shape(
             id: 0,
             group: 7
@@ -318,7 +326,7 @@ public sealed class WorldCreationInstancesCompactionLawTests {
     [InlineData(true)]
     [Theory]
     public void OnlyMembersSharingTheSameRigidMotionUseATightBound(bool inheritMotion) {
-        var pool = new WorldCreationInstances();
+        var pool = Pool();
         var first = Shape(
             id: 0,
             group: 7
@@ -369,9 +377,30 @@ public sealed class WorldCreationInstancesCompactionLawTests {
             group.Slot
         );
     }
-    // A small creation takes a compact registration and a creation past the compact shape count a full one, after every
-    // compact range; once every compact registration is taken a small creation takes a full one too; and a body whose
-    // creation grows past the compact shape count leaves its compact registration for a full one.
+    // A body leaving moves no other body's slots and lays nothing out again, and a body of the same size coming back
+    // takes the slots it left; another owner of the table taking rows meanwhile moves none of them either.
+    [Fact]
+    public void ABodyLeavingOrComingMovesNoOtherBodysSlots() {
+        var pool = Pool();
+        var mover = Shape(id: 1, group: 7);
+        var creation = MovedByAFrame(mover: mover, position: new Vector3(x: 2f, y: 0f, z: 0f), Shape(id: 0, group: 7), mover);
 
+        Reconcile(pool, creation, 0, 1, 2);
+        var all = Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).ToArray();
+        var reserved = pool.Seats.End;
 
+        Assert.Equal(expected: 3, actual: all.Distinct().Count());
+        Reconcile(pool, creation, 0, 2);
+        Assert.Equal(expected: [all[0], all[2]], actual: Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).ToArray());
+        Assert.Equal(expected: reserved, actual: pool.Seats.End);
+        Reconcile(pool, creation, 0, 1, 2);
+        Assert.Equal(expected: all.Order().ToArray(), actual: Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).Order().ToArray());
+        Assert.Equal(expected: reserved, actual: pool.Seats.End);
+        _ = pool.Seats.Take(count: 64, tag: "other");
+        Reconcile(pool, creation, 0, 1, 2, 3);
+        var joined = Emit(pool: pool).Instances.Select(selector: static instance => instance.Slot).ToHashSet();
+
+        Assert.Equal(expected: 4, actual: joined.Count);
+        Assert.Subset(joined, all.ToHashSet());
+    }
 }

@@ -83,11 +83,16 @@ public sealed partial class SdfProgram {
     // a claim on a native program.
     private Span<SdfInstruction> InstructionRows => m_storage.Instructions.Span;
 
-    private sealed class PackedField(OwnedBuffer<uint>? ownedWords, Memory<uint> words, int wordCount, int materialOffsetVectors) {
+    // The packed field and where it put each instruction (null where rows are the indices) and each directory segment:
+    // the readers that name a record by its index (SdfProgram.Inspection.cs) find its words through these.
+    private sealed class PackedField(OwnedBuffer<uint>? ownedWords, Memory<uint> words, int wordCount, int materialOffsetVectors, int[]? rows, (int Row, int First, int End)[] directory) {
         public OwnedBuffer<uint>? OwnedWords { get; } = ownedWords;
         public Memory<uint> Words { get; } = words;
         public int WordCount { get; } = wordCount;
         public int MaterialOffsetVectors { get; } = materialOffsetVectors;
+        public (int Row, int First, int End)[] Directory { get; } = directory;
+
+        public int Row(int instruction) => ((rows is null) ? instruction : rows[instruction]);
     }
 
     private sealed class PackedAppearance(OwnedBuffer<uint>? ownedWords, Memory<uint> words) {

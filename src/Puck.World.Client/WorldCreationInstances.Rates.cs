@@ -355,15 +355,16 @@ public sealed partial class WorldCreationInstances {
 
         return largest;
     }
-    // Starts a pack's tiers: sizes the codes to every slot the pool packs and clears them, and clears the readings.
-    private void BeginRateCodes(int slotBase) {
+    // Starts a pack's tiers: sizes the codes to every row of the pool's seat space and clears them, and clears the
+    // readings.
+    private void BeginRateCodes() {
         m_bodyReadings.Clear();
 
         if (!m_writesRateCodes) {
             return;
         }
 
-        var length = (slotBase + DynamicSlotCount);
+        var length = Seats.End;
 
         if (m_slotRateCodes.Length != length) {
             m_slotRateCodes = new byte[length];

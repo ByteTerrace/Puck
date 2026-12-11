@@ -506,6 +506,15 @@ public sealed partial class SdfProgram {
     }
 
     public void ValidateIsa() {
+        if (Volatile.Read(location: ref m_isaValidated)) { return; }
+        ValidateEveryOpcode();
+        Volatile.Write(location: ref m_isaValidated, value: true);
+    }
+    // Whether every opcode has been checked: the instructions never change, so one walk answers every later call, and the
+    // build worker makes it (SdfCompositionFrameSource.StartBuild) before a frame thread asks.
+    private bool m_isaValidated;
+
+    private void ValidateEveryOpcode() {
         for (var index = 0; (index < InstructionRows.Length); index++) {
             var opcode = InstructionRows[index].Op;
 

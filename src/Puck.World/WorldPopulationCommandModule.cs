@@ -29,7 +29,9 @@ namespace Puck.World;
 /// accessories from; absent in a headless host or off Windows.</param>
 /// <param name="authority">The console's resolver of a trailing <c>instance:&lt;name&gt;</c> token; absent, the token
 /// names no instance.</param>
-public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServer server, IServerLink link, WorldRenderProbe? renderProbe = null, GamepadManager? gamepads = null, IWorldConsoleAuthority? authority = null) : ICommandModule {
+/// <param name="stamps">The world's creation-stamp pool, whose dynamic slots <c>world.budget</c> reports as used against
+/// capacity; absent, the line says so.</param>
+public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServer server, IServerLink link, WorldRenderProbe? renderProbe = null, GamepadManager? gamepads = null, IWorldConsoleAuthority? authority = null, WorldCreationInstances? stamps = null) : ICommandModule {
     private WorldPopulation Population => server.Population;
 
     private static readonly CommandForms WorldPopulationForms = CommandForms.Of(verb: "world.population", "[count] [idle|producer:<name>]");
@@ -358,6 +360,26 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         ),
         comparisonType: StringComparison.Ordinal
     );
+    // What the composition's emissions cost: how many composed the whole program on the frame thread against how many
+    // segments they emitted and kept, the seats (instance ordinals and material ids) the segments span, and the packed
+    // stream's lanes (instruction rows, directory rows, field heap and appearance heap vectors): each lane's top, free runs
+    // and room, whether the program packs at those seats, and how often a seat moved without an emission or the rooms grew.
+    private static string DescribeEmissions(Puck.SdfVm.SdfCompositionFrameSource? composition) {
+        if (composition is null) { return string.Empty; }
+        var segments = composition.Segments;
+
+        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s); {composition.AdoptionWaits} capture(s) waited for room, {composition.LayoutWaits} held for a layout and at most {composition.LongestLayoutWait} in a row), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped, {segments.SegmentsSettled} settled), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s); stream {(composition.ProgramSeated ? "seated" : "at its own counts")}: {Lane(space: segments.Rows, unit: "row")}, {Lane(space: segments.DirectoryRows, unit: "directory row")}, {Lane(space: segments.HeapVectors, unit: "heap vector")}, {Lane(space: segments.AppearanceVectors, unit: "appearance vector")}, {segments.SeatsMoved} seat(s) moved, rooms grown {segments.RoomsGrown} time(s)";
+
+        static string Lane(Puck.SignedDistance.SdfProgramSegments.Space space, string unit) => $"{space.Top}/{space.Room} {unit}(s) with {space.FreeRuns} free run(s)";
+    }
+    // What the stamp pool's reconciles visited since the world started, by kind: a body's change of form reconciles that
+    // body (a bodies reconcile, its registrations and itself), and only a document delivery reconciles everything.
+    private static string DescribeReconciles(WorldCreationInstances? stamps) {
+        if (stamps?.ReconcileWork is not { } work) { return "reconciles unavailable: no stamp pool"; }
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"reconciles {work.Read(kind: WorldCreationWork.ReconcilesWhole)} whole and {work.Read(kind: WorldCreationWork.ReconcilesBodies)} of named bodies, visiting {work.Read(kind: WorldCreationWork.ReconciledPlacements)} placement(s), {work.Read(kind: WorldCreationWork.ReconciledBodies)} body(ies), {work.Read(kind: WorldCreationWork.ReconciledRegistrations)} registration(s) and {work.Read(kind: WorldCreationWork.ReconciledTemplates)} rigid template(s)");
+    }
     private string DescribeBudget(CommandContext context) {
         if (context.Principal.Kind != PrincipalKind.Console) {
             var definition = server.ReadView(context: context).Definition;
@@ -367,7 +389,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         }
         var (visibilityBytes, meshAttachmentBytes, glassBytes) = WorldViewBytes();
         var render = ((renderProbe?.Residency is { } node)
-            ? $"program {node.LiveProgramWords}/{node.ProgramWordCapacity} word(s), {node.LiveProgramInstances} instance(s), {node.LiveProgramMaterials} material(s), {node.LiveDynamicTransforms} dynamic slot(s), {node.LiveEmitterFaces} emitter face(s), screen slots {node.ScreenSlots.Resident} resident ({node.ScreenSlots.Emitters} emitter(s), {node.ScreenSlots.Degraded} degraded), {(renderProbe.ProgramBuildsSource?.Invoke() ?? 0)} program build(s), queryStepScale {node.LiveProgramStepScale.ToString(
+            ? $"program {node.LiveProgramWords}/{node.ProgramWordCapacity} word(s) ({node.ProgramUploads.Uploads} upload(s) writing {node.ProgramUploads.Words} word(s)), {node.LiveProgramInstances} instance(s), {node.LiveProgramMaterials} material(s), {node.LiveDynamicTransforms} dynamic slot(s), {node.LiveEmitterFaces} emitter face(s), screen slots {node.ScreenSlots.Resident} resident ({node.ScreenSlots.Emitters} emitter(s), {node.ScreenSlots.Degraded} degraded), {(renderProbe.ProgramBuildsSource?.Invoke() ?? 0)} program build(s){DescribeEmissions(composition: renderProbe.Composition)}, queryStepScale {node.LiveProgramStepScale.ToString(
                 format: "G6",
                 provider: CultureInfo.InvariantCulture
             )}{((node.LiveProgramStepScale is > 0f and < 1f)
@@ -434,8 +456,11 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 );
             }
         }
+        var slotUse = ((stamps?.Seats is { } seats)
+            ? $"dynamic slot seats: {seats.Describe()}"
+            : "dynamic slot seats unavailable: no stamp pool");
         var stampPool = string.Create(CultureInfo.InvariantCulture,
-            $"geometry assets shared; transforms and draws allocated from the live scene; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
+            $"geometry assets shared; transforms and draws allocated from the live scene; {slotUse}; {DescribeReconciles(stamps: stamps)}; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
         var farDistance = WorldRenderFarDistance.Resolve(defaults: server.Definition.Render);
         // A keyed fog is judged at its thinnest key, where the most of the far plane shows through.
         var atmosphere = server.Definition.Render.Atmosphere;
@@ -796,7 +821,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.budget",
-            description: "Prints the immediate compose-time cost sheet, one line per section (and per field region, live instance and infinity root, so the answer narrows by line): rendering (the live program's words, instances, step scale, the indirect volume's probes per level, bytes a probe, budget and lighting age, volumes, scoped clamps and segments), the creation-stamp pool's per-stamp shape ceiling and worst-case instance draw, far-distance, fields, gravity, placements (static instances, rows, and the offsets every dealt template reserves), state/rules, curves, bounded navigation, local flock perception work, and every views.graphs instance with its extent ceiling, rate and planned passes against the scheduler's pass-pixel budget, the live infinity plans with each root's count against its cap and named fallbacks, then the live budget: every instance the render graph runtime scheduled in its latest frame, with what it decided, its extent, frame divisor, passes and pass-pixels, and the passes, dispatches and draws its newest completed submission counted (counts, never timing). Rendering and the live budget read 'not built yet' under a headless host; authoritative costs remain available.",
+            description: "Prints the immediate compose-time cost sheet, one line per section (and per field region, live instance and infinity root, so the answer narrows by line): rendering (the live program's words, instances, step scale, the indirect volume's probes per level, bytes a probe, budget and lighting age, volumes, scoped clamps and segments), the creation-stamp pool's per-stamp shape ceiling and worst-case instance draw and its dynamic slots (articulated seats, rigid templates and guess rows, each used against capacity, with the free runs below it) and its reconciles (whole and of named bodies, with the placements, bodies, registrations and rigid templates they visited), far-distance, fields, gravity, placements (static instances, rows, and the offsets every dealt template reserves), state/rules, curves, bounded navigation, local flock perception work, and every views.graphs instance with its extent ceiling, rate and planned passes against the scheduler's pass-pixel budget, the live infinity plans with each root's count against its cap and named fallbacks, then the live budget: every instance the render graph runtime scheduled in its latest frame, with what it decided, its extent, frame divisor, passes and pass-pixels, and the passes, dispatches and draws its newest completed submission counted (counts, never timing). Rendering and the live budget read 'not built yet' under a headless host; authoritative costs remain available.",
             handler: (context, args) => ((CommandResult.RequireNoArguments(
                 args: args,
                 verb: "world.budget"

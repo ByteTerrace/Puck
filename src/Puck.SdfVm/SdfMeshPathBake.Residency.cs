@@ -254,7 +254,7 @@ public sealed partial class SdfMeshPathBake {
                 for (var at = 0; (at < followers.Count); at++) {
                     var follower = followers[at];
 
-                    if (follower.Done || !ReferenceEquals(objA: follower.Leader, objB: group)) { continue; }
+                    if (!follower.Follows(leader: group)) { continue; }
                     priority = MathF.Max(x: priority, y: follower.Priority);
                     inView |= follower.InView;
                 }
@@ -306,7 +306,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // Finishes one follower of a leader that is done, unless it no longer waits on that leader.
     private void FollowDone(Group group, Group leader) {
-        if (group.Done || !ReferenceEquals(objA: group.Leader, objB: leader)) { return; }
+        if (!group.Follows(leader: leader)) { return; }
         group.Leader = null;
         if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
             CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
@@ -318,20 +318,25 @@ public sealed partial class SdfMeshPathBake {
         ScheduleFollowed(group: group);
     }
     // The closure lives here so that Follow's visit of a follower allocates none unless it schedules.
-    private void ScheduleFollowed(Group group) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: null));
+    private void ScheduleFollowed(Group group, bool form = false) => ScheduleStage(group: group, work: () => TakeLanded(form: form, group: group, share: null));
     // Queues the take of a waiter whose share resolved, on the pool, off the leader's gate; false for a waiter retired since.
     private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: share));
     // Takes the mesh another group of the group's geometry landed, renumbered for the group's materials, or the empty
     // result it found: a follower's leader in this bake (no share), or the leader of the share the group waits on. A group
     // whose leader left nothing in the library (it retired or failed, or the library let its mesh go) starts its geometry
-    // again (Start), waiting on another group that started it meanwhile or leading it itself. On the pool.
-    private void TakeLanded(Group group, SdfMeshBakeShare? share) {
-        var taken = Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refused: out var refused);
+    // again (Start), waiting on another group that started it meanwhile or leading it itself. With `form` it takes the
+    // latest mesh of the group's form, as the frame's own take found the library to hold it (TakeFor). On the pool.
+    private void TakeLanded(Group group, SdfMeshBakeShare? share, bool form = false) {
+        SdfMesh? mesh;
+        Puck.Abstractions.Memory.HostMemoryRefusedException? refused;
+        var taken = (form
+            ? Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused)
+            : Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out mesh, refused: out refused));
 
         // A take that renumbers the leader's mesh copies its materials into the library under the account; one it has no
         // room for waits parked rather than baking the geometry again (Park).
         if (refused is not null) {
-            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(group: group, share: share));
+            Park(bytes: refused.Bytes, group: group, refused: refused, work: () => TakeLanded(form: form, group: group, share: share));
             return;
         }
 
@@ -1080,7 +1085,7 @@ public sealed partial class SdfMeshPathBake {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-last={lastNear.Selector}{(lastNear.Dynamic ? "/dynamic" : ((lastNear.Instances > 1) ? $"/union{lastNear.Instances}" : "/static"))}/{(lastNear.Mesh?.TriangleCount ?? 0)}tri");
             }
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" bake-age={((start == 0) ? 0d : Stopwatch.GetElapsedTime(startingTimestamp: start).TotalSeconds):0.000}s loads={m_loadsDone}/{m_loadsQueued} load-span={loadSpan:0.000}s plan-ms={m_planMilliseconds:0.0} restart-ms={m_restartMilliseconds:0.0}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} exchanged={m_exchanged}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} adoptions={m_adoptions} adopt-placed={m_adoptPlaced} adopt-kept={m_adoptKept} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} exchanged={m_exchanged}");
             DescribeForms(line: line);
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" vertex-bytes={vertexBytes}");
             for (var level = 0; (level < levelTriangles.Length); level++) {

@@ -34,13 +34,18 @@ public sealed partial class WorldCreationInstances {
     private readonly List<(Registration Live, int Index)> m_detachBodies = [];
     private readonly Dictionary<Registration, DetachState> m_detaches = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly List<Registration> m_detachGone = [];
+    // The bodies whose named form's creation declares a piece with a lane, each with that form's pool index, and those
+    // bodies in body order (WorldCreationInstances.Index, Unindex).
+    private readonly Dictionary<int, int> m_detaching = [];
+    private readonly List<int> m_detachingBodies = [];
 
     // Reads each drawn form's off set, begins the plays a crossing owes, steps them, and hides what is off and unmoved.
-    private void StepDetaches(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
-        // Every body's worn form while it is drawn, not only the bodies a form change keeps a second form for.
+    private void StepDetaches(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, float deltaSeconds) {
+        // Every body's worn form while it is drawn, not only the bodies a form change keeps a second form for: of the
+        // bodies whose named form has lane pieces (m_detaching, kept by entry), those drawn now.
         m_detachBodies.Clear();
-        for (var body = 0; (body < m_bodySlots.Length); body++) {
-            if ((m_bodySlots[body] <= 0) || !TryFindBody(bodyIndex: body, live: out var worn, poolIndex: out var wornIndex)) { continue; }
+        foreach (var body in m_detachingBodies) {
+            if (!TryFindBody(bodyIndex: body, live: out var worn, poolIndex: out var wornIndex)) { continue; }
             if ((worn.Form?.Drawn != false) && worn.Motion.Pieces.Detaches) { m_detachBodies.Add(item: (worn, wornIndex)); }
         }
         m_detachGone.Clear();
@@ -53,7 +58,7 @@ public sealed partial class WorldCreationInstances {
 
             if ((index >= m_poolCount) || !ReferenceEquals(objA: m_pool[index], objB: live)) { continue; }
 
-            var rootSlot = (slotBase + RootSlotOffset(index: index));
+            var rootSlot = live.SeatStart;
             var pieces = live.Motion.Pieces;
             bool[] now;
 

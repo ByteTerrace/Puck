@@ -260,7 +260,11 @@ public sealed class SdfAppearance {
     /// <returns>The vectors.</returns>
     public static int VectorsOf(IReadOnlyList<SdfMaterial> materials) {
         ArgumentNullException.ThrowIfNull(argument: materials);
-
+        return checked(((MaterialVectorsPerEntry * materials.Count) + TailVectorsOf(materials: materials)));
+    }
+    // The vectors a palette's materials take after their own rows: each paint's PaintVectorsPerEntry and its side table,
+    // and each shade program's code and parameters.
+    internal static int TailVectorsOf(IReadOnlyList<SdfMaterial> materials) {
         var paints = 0;
         var shades = 0;
 
@@ -269,7 +273,7 @@ public sealed class SdfAppearance {
             if (material.Shade is { } shade) { shades = checked((shades + ((shade.Words.Length + shade.ParameterWords.Length) / WordsPerVector))); }
         }
 
-        return checked((((MaterialVectorsPerEntry * materials.Count) + paints) + shades));
+        return checked((paints + shades));
     }
 
     /// <summary>The words a shade binding spans: two vectors (<see cref="WriteShadeBinding"/>).</summary>
@@ -440,16 +444,59 @@ public sealed class SdfAppearance {
     /// material table, then the paints after it, every paint and side-table reference naming its absolute vector in the
     /// whole stream. The section is a buffer of its own, so programs that share a field share its words
     /// (<see cref="SdfProgram.SharesField"/>) and each holds only this section.</summary>
-    /// <param name="section">The appearance section, <see cref="SdfAppearanceOutline.Vectors"/> vectors long, cleared;
-    /// its first word is the stream's word <paramref name="materialVector"/> times four.</param>
+    /// <param name="section">The appearance section, cleared: <see cref="SdfAppearanceOutline.Vectors"/> vectors long, or
+    /// the placement's material table and appearance heap; its first word is the stream's word
+    /// <paramref name="materialVector"/> times four.</param>
     /// <param name="materialVector">The vector the material table starts at (the header's material offset).</param>
-    internal void Pack(Span<uint> section, int materialVector) {
-        var paintCursor = (materialVector + (MaterialVectorsPerEntry * m_materials.Length));
-        var tableCursor = checked((paintCursor + m_materials.Sum(selector: static m => ((m.Paints?.Count ?? 0) * PaintVectorsPerEntry))));
-        var shadeCursor = checked((tableCursor + m_materials.Sum(selector: static m => (m.Paints?.Sum(selector: PaintSideVectors) ?? 0))));
+    /// <param name="placement">The seats the program's segments stand at, or <see langword="null"/> for a program packed at
+    /// its own counts. At a placement the material table holds the placement's material rows and each segment's paints,
+    /// paint side tables and shade programs stand together in its appearance seat, after the table; otherwise all the
+    /// paints follow the table, then all the side tables, then all the shade programs.</param>
+    /// <exception cref="InvalidOperationException">A segment's materials take more appearance vectors than its seat
+    /// holds.</exception>
+    internal void Pack(Span<uint> section, int materialVector, SdfProgramPlacement? placement) {
+        var heap = (materialVector + (MaterialVectorsPerEntry * ((placement is null) ? m_materials.Length : placement.Materials)));
+        var spans = ((placement is null) ? 1 : placement.Spans.Length);
+        // Each span's cursors: its paints, then its paints' side tables, then its shade programs; and where its seat ends.
+        var paintCursors = new int[spans];
+        var tableCursors = new int[spans];
+        var shadeCursors = new int[spans];
+        var ends = new int[spans];
+        var spanOf = new int[m_materials.Length];
+
+        if (placement is null) {
+            ends[0] = int.MaxValue;
+        } else {
+            Array.Fill(array: spanOf, value: -1);
+            for (var span = 0; (span < spans); span++) {
+                var seat = placement.Spans[span];
+
+                for (var id = seat.MaterialBase; (id < Math.Min(val1: m_materials.Length, val2: (seat.MaterialBase + seat.MaterialCount))); id++) { spanOf[id] = span; }
+                paintCursors[span] = (heap + seat.AppearanceBase);
+                ends[span] = (paintCursors[span] + seat.AppearanceVectors);
+            }
+        }
+        if (placement is null) { paintCursors[0] = heap; }
+        for (var id = 0; (id < m_materials.Length); id++) {
+            if (spanOf[id] >= 0) { tableCursors[spanOf[id]] += ((m_materials[id].Paints?.Count ?? 0) * PaintVectorsPerEntry); }
+        }
+        for (var span = 0; (span < spans); span++) { tableCursors[span] = checked((paintCursors[span] + tableCursors[span])); }
+        for (var id = 0; (id < m_materials.Length); id++) {
+            if (spanOf[id] >= 0) { shadeCursors[spanOf[id]] += (m_materials[id].Paints?.Sum(selector: PaintSideVectors) ?? 0); }
+        }
+        for (var span = 0; (span < spans); span++) { shadeCursors[span] = checked((tableCursors[span] + shadeCursors[span])); }
 
         for (var index = 0; (index < m_materials.Length); index++) {
             var m = m_materials[index];
+            var owner = spanOf[index];
+
+            if ((owner < 0) && ((m.Paints is { Count: > 0 }) || (m.Shade is not null))) {
+                throw new InvalidOperationException(message: $"Material {index} carries paints or a shade program but no segment seats it.");
+            }
+            var span = Math.Max(val1: owner, val2: 0);
+            ref var paintCursor = ref paintCursors[span];
+            ref var tableCursor = ref tableCursors[span];
+            ref var shadeCursor = ref shadeCursors[span];
             var bleed = (m.Bleed ?? Vector3.One);
             var materialBase = ((MaterialVectorsPerEntry * index) * WordsPerVector);
 
@@ -568,6 +615,11 @@ public sealed class SdfAppearance {
                 var turn = Quaternion.Normalize(value: (w.Turn ?? Quaternion.Identity));
 
                 Row(words: section, row: 26, value: new(w: turn.W, x: turn.X, y: turn.Y, z: turn.Z));
+            }
+        }
+        for (var span = 0; (span < spans); span++) {
+            if (shadeCursors[span] > ends[span]) {
+                throw new InvalidOperationException(message: $"Segment {span}'s materials take appearance vectors past their seat (vector {shadeCursors[span]} past {ends[span]}).");
             }
         }
     }

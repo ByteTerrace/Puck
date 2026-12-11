@@ -209,6 +209,9 @@ public sealed partial class SdfProgramBuilder {
         m_bakeUnionOwner = 0;
         m_objectEpoch = 0;
         m_shapeCount = 0;
+        m_materialBase = 0;
+        m_instanceBase = 0;
+        m_placement = null;
     }
 
     // Allocated only when a scope opens. Each entry owns its pop parameters and empty-scope admission count.
@@ -274,7 +277,7 @@ public sealed partial class SdfProgramBuilder {
         // Seal the scope's span for the Build()-time recolor gate: a window recorded inside this scope could not know
         // where the scope would end (more AddMaterial calls could still land), so the end is stamped here, at the one
         // moment it becomes final.
-        scope.MaterialEnd = m_materials.Count;
+        scope.MaterialEnd = MaterialEnd;
 
         m_materialScopes.RemoveAt(index: (m_materialScopes.Count - 1));
     }
@@ -308,12 +311,12 @@ public sealed partial class SdfProgramBuilder {
         // silently mis-clamping.
         if (
             (material < scope.MaterialBase) ||
-            (material >= m_materials.Count)
+            (material >= MaterialEnd)
         ) {
-            throw new InvalidOperationException(message: $"A positionally-recolored shape's material (index {material}) does not belong to the open material scope (base {scope.MaterialBase}, {(m_materials.Count - scope.MaterialBase)} material(s) added so far). Add every material a scope's positional fold recolors through AddMaterial before emitting the fold and the shapes that use it.");
+            throw new InvalidOperationException(message: $"A positionally-recolored shape's material (index {material}) does not belong to the open material scope (base {scope.MaterialBase}, {(MaterialEnd - scope.MaterialBase)} material(s) added so far). Add every material a scope's positional fold recolors through AddMaterial before emitting the fold and the shapes that use it.");
         }
 
-        var allowedReach = ((m_materials.Count - 1) - material);
+        var allowedReach = ((MaterialEnd - 1) - material);
         var maxReach = (fold.ReachPerUnit * fold.RawValue);
 
         if (maxReach <= allowedReach) {
@@ -1281,6 +1284,6 @@ public sealed partial class SdfProgramBuilder {
             }
         );
 
-        return SdfProgram.Of(field: field, replaces: replaces, storage: storage);
+        return SdfProgram.Placed(field: field, placement: m_placement, replaces: replaces, storage: storage);
     }
 }

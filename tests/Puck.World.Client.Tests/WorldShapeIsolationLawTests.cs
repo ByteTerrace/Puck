@@ -47,8 +47,7 @@ public sealed class WorldShapeIsolationLawTests {
         pool.Isolation.Set(selection: new WorldShapeIsolation.Selection(Names: ["thigh-l*"], Prototype: "creature"));
         pool.Emit(
             builder: builder,
-            colors: WorldBakedColors.Of(definition: CreationDomainParentLawTests.Definition(creation: creation)),
-            slotBase: 0
+            colors: WorldBakedColors.Of(definition: CreationDomainParentLawTests.Definition(creation: creation))
         );
 
         var program = builder.Build();

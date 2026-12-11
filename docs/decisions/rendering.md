@@ -51,7 +51,11 @@ price what the mesh pipeline costs instead:
   draw, never a stamp registration, program instances or a palette copy.
   Spawning, despawning or restyling such a body never rebuilds the program.
   An articulated creation takes a root transform plus one slot per part that
-  moves on its own, not one per shape.
+  moves on its own, not one per shape. Those slots are a seat the creation's
+  registration keeps for its life, and each region of the stamp pool (the
+  articulated seats, the rigid templates, the guess rows) grows geometrically
+  and otherwise stands, so a body coming, going or changing form moves no
+  other body's slots and lays nothing out again.
 - **No scene ceiling is sized for a worst case.** There is no per-creation
   shape cap, no fixed registration pool and no transform reservation for
   shapes a world does not have; buffers are allocated for what the world holds
@@ -82,6 +86,152 @@ price what the mesh pipeline costs instead:
 - **Performance is read, not ledgered.** [The frame-rate
   bar](#the-pipeline-foundation) is the worst frame at the highest quality,
   read on a quiet machine with GPU counts beside it.
+
+## A program is composed from segments that keep their seats
+
+A scene's program is one packed stream. Emitting it whole on every change runs
+every emitter on the frame thread, so one body changing form costs the frame
+what the world costs. A program is therefore linked from retained **segments**
+(`SdfProgramSegments`). Each emitter names the
+segments it owns and a revision for each; a segment is emitted alone when its
+revision moves, kept while it stands and dropped when its owner stops naming
+it. The frame thread emits what changed; a worker links the kept segments and
+builds the program (`SdfCompositionFrameSource.StartBuild`).
+
+**A segment holds a seat.** Everything a program addresses by number is
+positional (instance ordinals, material ids, dynamic slots), and other systems
+key by those numbers: the pick map, the mesh rows, the bake's groups, the slot
+histories. A segment therefore keeps the range of ordinals and of ids it was
+emitted at for as long as its sizes stand, and emits against a builder that
+hands out those absolute numbers (`SdfProgramBuilder.BeginSegment`). An
+ordinal nothing holds is a vacant instance and an id nothing holds a neutral
+material. So a segment coming, going or changing moves no other segment's
+numbers. Renumbering at link was rejected: it would keep emission proportional
+and leave every consumer keyed by a number paying for the whole program again.
+
+**A slot is a seat of one space.** Every owner of a row in the composition's
+dynamic-transform table takes it from one seat space (`SdfSlotSeats`): an
+articulated registration (`WorldCreationInstances.SeatPool`), a rigid template,
+the guess layer, a screen's placement, a body drawn across a seam, and a rigid
+copy's root, which the composition seats itself. An emitter names the space it
+takes from (`ISdfSceneEmitter.Seats`), and a composition refuses emitters that
+name two. A seat is taken first fit and kept until its owner gives it back, so
+no owner's rows are placed after another's capacity: an owner coming, going or
+resizing, or the table growing past the space's end, moves no other row, emits
+no other segment, holds no capture and leaves every bake plan that reads the
+rows it read standing (`SdfMeshPathBake.PosesHeld` compares those rows alone).
+A row given back reads parked from the next pack (`SdfSlotSeats.ParkUnheld`), and
+each seat carries a tag the cadence ledger and `world.budget` name rows by. Laying
+emitters' slots contiguously, one region after another, was rejected: a region
+that grows shifts everything laid after it, and a padded or relocating layout only
+moves where the shift lands. The one capture the composition still holds back is
+a build that changes the rigid templates' instance ranges, which the copies name
+(`SdfCompositionFrameSource.LayoutWaiting`).
+
+**A build names what it changed.** The link knows which segments only one of
+two programs holds. A segment both hold can still change: its hard shapes lose
+their step scales when a segment linked after it starts to read their
+magnitude. The build compares the step scales the two built programs computed
+(`SdfProgram.ShapeStepScaleAt`, after admission rewrote the instructions) and
+names every such segment as well; an estimate from the instructions as emitted
+can disagree with the program and is not used. `SdfProgramDelta` carries the
+ordinals, ids and slots of all these segments (`SdfProgramChanges`) beside the
+words that differ. A reader that holds the
+earlier program takes everything outside them as it stands. A reader that
+cannot use them falls back to treating the whole program as changed, which is
+always correct.
+
+**A segment's words hold a seat too.** The packed stream addresses its tables by
+number as well: an instruction's row in the header, data and bound tables, a
+directory entry's row, and the absolute vectors that locate rigid leaves, side
+tables, part records, paints and shade programs. Laid from the counts, one
+segment changing size moved every later table base and every record that named
+one, so a body's form switch wrote nearly the whole program on the frame thread.
+A segment therefore also holds a seat in four lanes of the stream
+(`SdfProgramSegments`): instruction rows, directory rows, field heap vectors and
+appearance heap vectors, each sized by a bound the segment states from its own
+instructions as emitted (`SdfProgram.SegmentStartsOf`, `HeapVectorBoundOf`,
+`SdfAppearance.TailVectorsOf`). A composed program declares each table at the
+room the composition provisioned (`SdfProgramPlacement`, `SdfProgram.Layout`)
+and packs each segment's records at its seats, translating every number it
+writes. No kernel walk changes: the kernels find the tables from the header's
+counts, which are now rooms, and every other table from the absolute offsets the
+stream carries, and a row no segment holds is never reached, since no instance or
+world-list entry names it. The segment directory is walked in the order of the
+instance ordinals, so a segment's directory rows are taken in the gap between its
+instance neighbours' (`SdfProgramSegments.DirectoryGap`); one whose rows do not
+fit there is emitted again at the top, as one that outgrew its ordinals is.
+Parts share leaves by geometry within one segment, since a record in one
+segment's seat may name only that segment's rows. Rooms grow by a quarter again
+past a top, and a grown room lays the stream again.
+
+The delta is then named from the seats (`SdfProgram.TryAddRunsFrom`): a segment
+seated where the held program held none is owed whole, a seat the held program
+held exactly and the tables every program holds are compared, and a seat no
+segment holds is owed nothing, whatever stale words the device still holds
+there. A switch writes the arriving form's words and the instance and directory
+words around it, and a departure only those. A freed seat may be taken by
+another segment in the next build: every frame reads the words its own flush
+gave it (`GpuRegion`'s residency contract), so a frame in flight never reads the
+new segment's words under the old directory. Reserving headroom per segment,
+laying volatile segments last and relocating the stream were rejected: each
+moves where the shift lands without removing it.
+
+**What the scene emitter names.** Its screens and static placements are one
+segment, each stamp-pool registration one, and the rigid templates one, each
+emitted when a revision component it reads moves (`WorldSceneEmitter.EmitSegments`).
+An emitter that names nothing is one segment, emitted whenever it is asked.
+
+**A reconcile follows the rows that changed.** What the stamp pool registers
+is reconciled before the emission, and the same rule holds there: a body's
+change of look, cases, scale, occupant or activity reconciles that body's
+forms and rigid copy alone (`WorldCreationInstances.ReconcileBodies`), named
+by the client's appearance journal (`IWorldStampSource.AppearanceChanges`) and
+the census (`WorldBodyStampCensus.TryRefreshChanged`). The pool keeps its
+indexes (body readers, wakes, the state watch, held cells, clips, mesh draws)
+by entry, so the next pack visits only that body's registrations. Only a
+document delivery reconciles every row and body. What a new form's
+registration derives (its rig, followed rig, motion plan and part table) is
+derived on a worker before the census stamps the body with it
+(`WorldLookCompositions.TryPrepared`); the body draws its old form meanwhile,
+as it does while the new form's meshes bake.
+
+**Holes are bounded.** A segment never seen is emitted at the top of the seats.
+While holes outweigh what is held, the topmost segment is emitted again into
+the lowest hole that fits it, one a pass, and seats that cannot settle start
+over before a ceiling.
+
+**The pool keeps no form an author did not ask for.** A released form's segment
+is dropped at once, so the program's words return to what they were; a form
+kept dormant would stay in the program, and which forms are worth their words
+is authored (`WorldRowSelector.Resident`).
+
+**A program larger than its tables waits for room.** The tables grow at run time,
+and the memory a growth needs is made on the provisioning thread: the source
+asks its reader before a frame first carries a built program
+(`ISdfFrameSource.AdmitBuilds`), the residency reserves the room at its next
+pack (`SdfWorldTables.TryReserveProgram`), and until it stands the frames go on
+carrying the held program with live poses. A refused growth is the reader's
+refusal, never a stall.
+
+**The bake follows the change set.** The mesh bake keeps every group the change
+set does not reach as it stands, and plans and places only the rest
+(`SdfMeshPathBake.Restart`). A placed group takes what the library holds of its
+geometry, or for a dynamic group of its form, without a copy. A mesh's triangles
+carry material ids, so a mesh held under ids that all moved alike (a form
+admitted again at another seat) is drawn at that offset
+(`SdfMeshLibrary.TryTakeCarried`). Only a mesh held under ids that moved apart is
+renumbered by a copy, and never under the gate the frame takes: the build's
+thread makes it ahead of the frame, or a pool worker after it
+(`SdfMeshPathBake.TakeFor`). A geometry's key is hashed in two levels, the
+instruction stream once and each tier's tail over that digest, so asking which
+rung of a group's ladder a store holds reads no instruction
+(`SdfMeshGeometryBuilder.FormAt`).
+
+The packed stream itself still shifts: its tables are laid out from their
+counts, so a segment that changes size moves the words after it, and the upload
+copies what moved. Giving each segment its own addressed words is [open
+work](../plans/open-items.md).
 
 ## Scene light is converted to display values once, at the end of each view's graph
 

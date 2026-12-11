@@ -23,7 +23,7 @@ public sealed class GroundedPlacementEmissionLawTests {
             assets.ReconcileStatic(current, [roots]);
             assets.Reconcile(current.Creations, [], null, [roots]);
             var builder = new SdfProgramBuilder();
-            assets.Emit(builder, WorldBakedColors.Of(current), 0, null, new WorldPickMapBuilder());
+            assets.Emit(builder, WorldBakedColors.Of(current), null, new WorldPickMapBuilder());
             return (builder.Build().CopyWords(), assets.Copies.Select(c => c.Transform.Position).ToArray(),
                 assets.Copies.Select(c => c.Identity).ToArray());
         }
