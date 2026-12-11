@@ -63,11 +63,9 @@ public sealed class HgdClock : ISnapshotable {
     }
     /// <summary>Gets the master-tick phase within the CPU divider.</summary>
     public int CpuPhase => m_cpuPhase;
-    /// <summary>Gets the master-tick phase within the PPU divider.</summary>
-    public int PpuPhase => m_ppuPhase;
     /// <summary>Gets whether every CPU cycle holds the same events in the same order: three dots, with M2's rise after the
-    /// first and the read point after the second, which is what <see cref="AdvanceCycles"/> lets a machine step a whole
-    /// cycle at a time by. Derived from the model's dividers and edge positions.</summary>
+    /// first and the read point after the second, the shape that lets a machine run whole cycles and account for them with
+    /// <see cref="AdvanceCycles"/>. Derived from the model's dividers and edge positions.</summary>
     public bool StepsWholeCycles => ((m_cpuDivider == (3 * m_ppuDivider)) && (RiseTick > m_ppuDivider) && (RiseTick <= (m_ppuDivider + 1)) &&
         (m_readTick >= (2 * m_ppuDivider)) && (m_readTick < ((2 * m_ppuDivider) + 1)));
     /// <summary>Gets the master tick the next PPU dot ends on.</summary>

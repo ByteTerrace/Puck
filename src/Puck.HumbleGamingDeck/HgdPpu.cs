@@ -254,8 +254,6 @@ public sealed partial class HgdPpu : ISnapshotable {
             register: 4,
             value: value
         );
-    /// <summary>Gets the master tick the next dot ends on.</summary>
-    public ulong NextDotTick => m_nextDotTick;
     /// <summary>Gets a master tick no later than the next dot that sets or clears the vertical-blank flag, the only dots
     /// that move <see cref="NmiOutput"/> without a register access. It is one dot early when no dot is skipped on the
     /// way.</summary>

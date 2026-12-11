@@ -1,10 +1,12 @@
 namespace Puck.HumbleGamingDeck;
 
 /// <summary>
-/// The NTSC Deck driven one master tick at a time: the CPU and its DMA unit, the PPU and the console's nametable RAM, the
-/// APU, two standard controllers, and the cartridge board. Within a master tick that ends both a PPU dot and a CPU cycle
-/// the PPU dot comes first, so the CPU cycle sees the dot's effects; the NMI line follows the PPU after every dot and the
-/// IRQ line, the board's and the APU's requests together, is sampled at every CPU cycle.
+/// The NTSC Deck on a master clock: the CPU and its DMA unit, the PPU and the console's nametable RAM, the APU, two
+/// standard controllers, and the cartridge board. Within a master tick that ends both a PPU dot and a CPU cycle the PPU
+/// dot comes first, so the CPU cycle sees the dot's effects; the NMI line follows the PPU after every dot and the IRQ line,
+/// the board's and the APU's requests together, is sampled at every CPU cycle. <see cref="StepMasterTick"/> is the
+/// one-tick reference; <see cref="RunCycles"/> reaches the same state running whole CPU cycles with the PPU caught up
+/// lazily.
 /// </summary>
 public sealed class HgdMachine : ISnapshotableMachine {
     private readonly HgdMachineIdentity m_identity;
@@ -100,9 +102,10 @@ public sealed class HgdMachine : ISnapshotableMachine {
     /// <summary>Gets the completed master-tick count.</summary>
     public ulong MasterTicks => Clock.MasterTicks;
 
-    /// <summary>Advances a cumulative budget of master ticks; previous manual stepping overshoot is carried. Ticks that end
-    /// no dot and carry no M2 edge or read point are skipped as a run, which leaves the state stepping each through
-    /// <see cref="StepMasterTick"/> would.</summary>
+    /// <summary>Advances a cumulative budget of master ticks; previous manual stepping overshoot is carried. Every
+    /// component ends where stepping each tick through <see cref="StepMasterTick"/> would leave it: whole CPU cycles run
+    /// with the PPU caught up only before what can observe or change it, and the ticks that end no dot and carry no M2
+    /// edge or read point are skipped as a run.</summary>
     /// <param name="masterTicks">The master-tick budget, independent of instruction boundaries.</param>
     /// <exception cref="OverflowException">The accumulated run target exceeds <see cref="ulong.MaxValue"/>.</exception>
     public void RunCycles(ulong masterTicks) {
