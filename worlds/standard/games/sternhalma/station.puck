@@ -162,10 +162,10 @@ function sternhalmaStationScore(index) = $"CYAN  {{state.sternhalmaWins0.{index}
 // Station `index`'s board, `<id>-sternhalma`, in the station's own frame: a panel a band of rows and one a score strip,
 // all a millimetre over the glass.
 template sternhalmaStationPrototype(station, index, look = sternhalmaStationLook) {
-  prototype $"{station.id}-sternhalma" {
+  prototype "sternhalmaStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-sternhalma"
+      name: "sternhalmaStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(
@@ -347,7 +347,7 @@ template sternhalmaStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-sternhalma"
+        prototypeId: "sternhalmaStationBoard"
       }
     ]
   }
@@ -729,14 +729,10 @@ function sternhalmaCommands(stations) = [
 template sternhalmaStationWorld(stations, row, game, options) {
   sternhalmaStationSet()
   placements {
-    for (station, index) in stations {
-      sternhalmaStationBoard(station: station, index: index, game: row)
-    }
+    sternhalmaStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      sternhalmaStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    sternhalmaStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     sternhalmaStationPrototypes()
   }
   state {

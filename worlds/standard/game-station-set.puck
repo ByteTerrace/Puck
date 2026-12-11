@@ -104,53 +104,52 @@ function gameStationCommandsOf(stations, games) = concat(
 )
 
 // The world's part of every station it stands, in one call at the world's top level: the commands, each kit's and each
-// game's world part, each station's table (its placement, its prototype carrying every game's paints on its board panels,
-// and its state), then the rules in the order a tick runs them: the kits', every game's rules of play, the stations' own
-// (the chairs, the presses and the chooser), and every game's play at the glass. Each station boots choosing a game, on
-// the game `start` names (a row), or on its own of `starts` (one row a station). A world sizes its population for
+// game's world part, the stations' table (its placements and its prototype carrying every game's paints on its board
+// panels, each one definition every station stands, game-station.puck) and their state, then the rules in the order a
+// tick runs them: the kits', every game's rules of play, the stations' own (the chairs, the presses and the chooser),
+// and every game's play at the glass. Each station boots choosing a game, on the game `start` names (a row), or on its
+// own of `starts` (one row a station). Every part of a game sees the stations named after their places in the list
+// (`gameStationsNamed`), as their placements are. A world sizes its population for
 // `gameStationBodiesOf(length(stations), games)`.
 template gameStationSetOf(stations, games, start = -1, starts = null, options = {}) {
   let kits = gameStationKits(games)
-  commands: gameStationCommandsOf(stations, games)
+  let named = gameStationsNamed(stations)
+  commands: gameStationCommandsOf(named, games)
 
   for kit in kits {
-    kit.world(stations: stations, games: games)
+    kit.world(stations: named, games: games)
   }
   for (game, row) in games {
-    game.world(stations: stations, row: row, game: game, options: options)
+    game.world(stations: named, row: row, game: game, options: options)
   }
 
   placements {
-    for (station, index) in stations {
-      gameStationPlacement(station: station, index: index, catalog: games)
-    }
+    gameStationPlacements(stations: named, catalog: games)
   }
   prototypes {
-    for (station, index) in stations {
-      let surface = (station with { at [0, 0, 0], yaw: 0 })
-      gameStationPrototype(
-        station: surface,
-        index: index,
-        catalog: games,
-        boardPanels: gameStationBoardPanels(gameStationBands, flatMap(games, game => game.paints(surface, index)))
+    gameStationPrototype(
+      catalog: games,
+      boardPanels: gameStationBoardPanels(
+        gameStationBands,
+        flatMap(games, game => game.paints(gameStationTemplate, gameStationInstance))
       )
-    }
+    )
     gameStationPrototypes()
   }
   state {
     world {
-      gameStationState(stations: stations, catalog: games, start: start, starts: starts)
+      gameStationState(stations: named, catalog: games, start: start, starts: starts)
     }
   }
 
   for kit in kits {
-    kit.rules(stations: stations, games: games)
+    kit.rules(stations: named, games: games)
   }
   for (game, row) in games {
-    game.rules(stations: stations, row: row, game: game, options: options)
+    game.rules(stations: named, row: row, game: game, options: options)
   }
-  gameStationRules(stations: stations, catalog: games)
+  gameStationRules(stations: named, catalog: games)
   for (game, row) in games {
-    game.play(stations: stations, row: row, game: game, options: options)
+    game.play(stations: named, row: row, game: game, options: options)
   }
 }

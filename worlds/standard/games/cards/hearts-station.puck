@@ -102,19 +102,18 @@ template heartsStationSet(stations) {
   prototypes {
     heartsStationEmblem()
   }
+  // Written once against the station template (game-station.puck): every station stands them.
   placements {
-    for (station, index) in stations {
-      cardStationHandsPlacements(game: heartsNames, station: station, index: index, seats: 4)
-      cardRackPlacements(
-        game: heartsNames,
-        rack: heartsPassRack,
-        station: station,
-        index: index,
-        seats: 4,
-        out: heartsPassOut,
-        lifted: true
-      )
-    }
+    cardStationHandsPlacements(game: heartsNames, station: gameStationTemplate, index: gameStationInstance, seats: 4)
+    cardRackPlacements(
+      game: heartsNames,
+      rack: heartsPassRack,
+      station: gameStationTemplate,
+      index: gameStationInstance,
+      seats: 4,
+      out: heartsPassOut,
+      lifted: true
+    )
   }
 }
 

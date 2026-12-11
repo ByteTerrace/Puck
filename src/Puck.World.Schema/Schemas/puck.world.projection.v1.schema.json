@@ -4772,6 +4772,19 @@
             "description": "The row\u0027s tilt about its own \u002BZ after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.",
             "type": "number",
             "default": 0
+          },
+          "instances": {
+            "$ref": "#/$defs/WorldPlacementInstanceList",
+            "description": "The frames the row stands at, one an instance, or null for a row that stands once: an instanced row and every row whose id spells Token and reaches it through its Parent or Attach placement are one definition the document carries once and the world stands once an instance (WorldPlacementInstances). Every Token a member spells reads as the instance\u0027s ordinal, and instance k of the instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the instances only, so no reader past the load meets this member.",
+            "default": null
+          },
+          "instance": {
+            "description": "The ordinal of the instance this row stands for (WorldPlacementInstances), which every Token a prototype it shows spells reads as, so one prototype draws each instance\u0027s own state; null for a row that stands for none, whose prototypes spell no token.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
@@ -20899,6 +20912,46 @@
       "additionalProperties": false,
       "title": "WorldPlacementMount"
     },
+    "WorldPlacementInstance": {
+      "description": "One frame an instanced placement stands at (Instances): instance k of the row stands here in place of the row\u0027s own position, yaw and parent.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/WorldPlacementTranslation",
+          "description": "The instance\u0027s local offset, in its Parent\u0027s frame or the world\u0027s."
+        },
+        "yawDegrees": {
+          "description": "The instance\u0027s yaw about \u002BY, degrees, added to its parent\u0027s.",
+          "type": "number",
+          "default": 0
+        },
+        "parent": {
+          "description": "The placement the instance\u0027s frame composes over, or null for a world-space instance.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementInstance"
+    },
+    "WorldPlacementInstanceList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/WorldPlacementInstance"
+      }
+    },
     "WorldSpeakerSourceNone": {
       "description": "No signal is bound \u2014 honest silence (the emitter holds its place; audio.emitters reads the state).",
       "properties": {
@@ -24065,6 +24118,19 @@
           "description": "The row\u0027s tilt about its own \u002BZ after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.",
           "type": "number",
           "default": 0
+        },
+        "instances": {
+          "$ref": "#/$defs/WorldPlacementInstanceList",
+          "description": "The frames the row stands at, one an instance, or null for a row that stands once: an instanced row and every row whose id spells Token and reaches it through its Parent or Attach placement are one definition the document carries once and the world stands once an instance (WorldPlacementInstances). Every Token a member spells reads as the instance\u0027s ordinal, and instance k of the instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the instances only, so no reader past the load meets this member.",
+          "default": null
+        },
+        "instance": {
+          "description": "The ordinal of the instance this row stands for (WorldPlacementInstances), which every Token a prototype it shows spells reads as, so one prototype draws each instance\u0027s own state; null for a row that stands for none, whose prototypes spell no token.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

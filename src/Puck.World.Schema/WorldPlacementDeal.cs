@@ -145,7 +145,8 @@ public sealed record WorldPlacementDeal(
         Parent: template.Id,
         DealSlot: slot,
         Spatial: template.Spatial,
-        Surface: template.Surface
+        Surface: template.Surface,
+        Instance: template.Instance
     );
     /// <summary>Returns <paramref name="child"/> as this deal holds it at <paramref name="slot"/>: the stamp
     /// (<see cref="Child"/>) with <paramref name="prototype"/>, except for what <see cref="Preserve"/> names, which
@@ -182,7 +183,9 @@ public sealed record WorldPlacementDeal(
     // may carry, by JSON name: what the re-deal already discloses (the identity and parent, the prototype the disclosed
     // face selects, the child's own displacement, yaw and scale, which the re-deal carries to the re-dealt slot) and
     // presentation that composes over that transform. Every other member, a member added to WorldPlacement later included, is refused.
-    private static readonly HashSet<string> Disclosing = new(collection: ["id", "prototypeId", "position", "yawDegrees", "pitchDegrees", "rollDegrees", "scale", "parent", "dealSlot", "distribution", "mirror", "surface", "presentationFrame"], comparer: StringComparer.Ordinal);
+    // The instance ordinal names which instance of a definition the row stands for, the same for the template and every
+    // child whatever its slot, so it discloses nothing a re-deal does not.
+    private static readonly HashSet<string> Disclosing = new(collection: ["id", "prototypeId", "position", "yawDegrees", "pitchDegrees", "rollDegrees", "scale", "parent", "dealSlot", "distribution", "mirror", "surface", "presentationFrame", "instance"], comparer: StringComparer.Ordinal);
 
     /// <summary>Returns, by JSON name, every member <paramref name="placement"/> carries beyond what a re-deal discloses,
     /// the members a placement under a template whose dealt or variant row can withhold may not carry. Only the

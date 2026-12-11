@@ -258,13 +258,14 @@ function backgammonStationTrayPaints(index, look) = flatMap(
 // Station `index`'s score line: each side's points and the cube's stake.
 function backgammonStationScore(index) = $"WHITE  {{state.backgammonScore1.{index}}}      BLACK  {{state.backgammonScore2.{index}}}      CUBE  {{state.backgammonCube.{index}}}"
 
-// Station `index`'s board, `<id>-backgammon`, in the station's own frame: its frame, a panel a quarter, the bar, the
-// trays and a score strip on each player's side, all a millimetre over the glass.
+// The board every station wears, `backgammonStationBoard`, in the station's own frame: its frame, a panel a quarter,
+// the bar, the trays and a score strip on each player's side, all a millimetre over the glass, its paints reading the
+// rows of station `index` (`gameStationInstance`, the station wearing it).
 template backgammonStationPrototype(station, index, look = backgammonStationLook) {
-  prototype $"{station.id}-backgammon" {
+  prototype "backgammonStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-backgammon"
+      name: "backgammonStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         concat(
@@ -622,7 +623,7 @@ template backgammonStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-backgammon"
+        prototypeId: "backgammonStationBoard"
       }
     ]
   }
@@ -1052,14 +1053,10 @@ function backgammonCommands(stations) = concat(
 template backgammonStationWorld(stations, row, game, options) {
   backgammonStationSet()
   placements {
-    for (station, index) in stations {
-      backgammonStationBoard(station: station, index: index, game: row)
-    }
+    backgammonStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      backgammonStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    backgammonStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     backgammonStationPrototypes()
   }
   state {

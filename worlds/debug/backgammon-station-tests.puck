@@ -23,10 +23,10 @@ test "the computer plays both empty chairs" {
     backgammonTable[0] == 1
     backgammonHoloShown[0] == 1
     backgammonSteps[0] >= 4
-    backgammonHoloLive["station-backgammon-checker0"] == 1
-    backgammonHoloLive["station-backgammon-checker29"] == 1
-    backgammonHoloLive["station-backgammon-cube64"] == 1
-    backgammonHoloLive["station-backgammon-cube2"] == 0
+    backgammonHoloLive["station0-backgammon-checker0"] == 1
+    backgammonHoloLive["station0-backgammon-checker29"] == 1
+    backgammonHoloLive["station0-backgammon-cube64"] == 1
+    backgammonHoloLive["station0-backgammon-cube2"] == 0
   }
 }
 
@@ -168,7 +168,7 @@ test "a pick on the cube offers a double the computer takes" {
     backgammonCube[0] == 2
     backgammonOwner[0] == 2
     backgammonOffer[0] == 0
-    backgammonHoloLive["station-backgammon-cube2"] == 1
+    backgammonHoloLive["station0-backgammon-cube2"] == 1
   }
 }
 

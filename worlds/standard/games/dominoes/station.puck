@@ -283,58 +283,60 @@ template dominoRackDeal(station, id, rack, origin, row, faces, places, maxPip = 
   }
 }
 
-template dominoStationPlacements(stations, maxPip = 6) {
+// Every station's racks and pools, one definition each station stands (game-station.puck): written once against the
+// station template, every row and pool read at the station standing it.
+template dominoStationPlacements(maxPip = 6) {
   let places = dominoTileCount(maxPip)
+  let station = gameStationTemplate
+  let index = gameStationInstance
   placements {
-    for (station, index) in stations {
-      for s in range(1, 5) {
-        let rack = dominoRacks[s - 1]
-        dominoRackDeal(
-          station: station,
-          id: $"{station.id}-domino-rack{s}",
-          rack: rack,
-          origin: dominoRackOrigin(rack, places),
-          row: $"dominoRack{s}Of{index}",
-          faces: $"dominoRackFace{s}Of{index}",
-          places: places,
-          maxPip: maxPip
-        )
-        dominoRackDeal(
-          station: station,
-          id: $"{station.id}-domino-rack-lift{s}",
-          rack: rack,
-          origin: dominoRackLiftOrigin(rack, places),
-          row: $"dominoRackLift{s}Of{index}",
-          faces: $"dominoRackFace{s}Of{index}",
-          places: places,
-          maxPip: maxPip
-        )
-        dominoRackDeal(
-          station: station,
-          id: $"{station.id}-domino-shown{s}",
-          rack: rack,
-          origin: dominoRackOrigin(rack, places),
-          row: $"dominoShownRack{s}Of{index}",
-          faces: $"dominoShownRackFace{s}Of{index}",
-          places: places,
-          maxPip: maxPip
-        )
-      }
-      holodeckPool(
-        bodies: dominoTileBodies(station, maxPip),
-        kit: "dominoTile",
-        pool: $"{index}",
-        parent: (station.parent ?? null),
-        rows: dominoHoloRows
+    for s in range(1, 5) {
+      let rack = dominoRacks[s - 1]
+      dominoRackDeal(
+        station: station,
+        id: $"{station.id}-domino-rack{s}",
+        rack: rack,
+        origin: dominoRackOrigin(rack, places),
+        row: $"dominoRack{s}Of{index}",
+        faces: $"dominoRackFace{s}Of{index}",
+        places: places,
+        maxPip: maxPip
       )
-      holodeckPool(
-        bodies: dominoMarkerBodies(station),
-        kit: "dominoMarker",
-        pool: $"{index}",
-        parent: (station.parent ?? null),
-        rows: dominoMarkerRows
+      dominoRackDeal(
+        station: station,
+        id: $"{station.id}-domino-rack-lift{s}",
+        rack: rack,
+        origin: dominoRackLiftOrigin(rack, places),
+        row: $"dominoRackLift{s}Of{index}",
+        faces: $"dominoRackFace{s}Of{index}",
+        places: places,
+        maxPip: maxPip
+      )
+      dominoRackDeal(
+        station: station,
+        id: $"{station.id}-domino-shown{s}",
+        rack: rack,
+        origin: dominoRackOrigin(rack, places),
+        row: $"dominoShownRack{s}Of{index}",
+        faces: $"dominoShownRackFace{s}Of{index}",
+        places: places,
+        maxPip: maxPip
       )
     }
+    holodeckPool(
+      bodies: dominoTileBodies(station, maxPip),
+      kit: "dominoTile",
+      pool: $"{index}",
+      parent: station.parent,
+      rows: dominoHoloRows
+    )
+    holodeckPool(
+      bodies: dominoMarkerBodies(station),
+      kit: "dominoMarker",
+      pool: $"{index}",
+      parent: station.parent,
+      rows: dominoMarkerRows
+    )
   }
 }
 
@@ -1090,7 +1092,7 @@ template dominoesStationWorld(stations, row, game, options) {
   let handSize = game.handSize
   let target = game.target
   dominoStationAssets(maxPip: maxPip)
-  dominoStationPlacements(stations: stations, maxPip: maxPip)
+  dominoStationPlacements(maxPip: maxPip)
   state {
     dominoSlotsGraph(maxPip: maxPip)
     world {

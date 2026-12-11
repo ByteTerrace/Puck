@@ -144,10 +144,10 @@ template snakeStationPrototype(station, index, size = 16, wrap = false, look = s
   let rimColor = wrap ? look.wrapEdge : look.wall
   let scoreMid = (gameStationInner - 0.03)
   let scoreHalf = [0.6, 0.022]
-  prototype $"{station.id}-snake" {
+  prototype "snakeStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-snake"
+      name: "snakeStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(
@@ -279,7 +279,7 @@ template snakeStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-snake"
+        prototypeId: "snakeStationBoard"
       }
     ]
   }
@@ -516,16 +516,11 @@ template snakeStationWorld(stations, row, game, options) {
   let size = game.size
   let wrap = game.wrap
   prototypes {
-    for (station, index) in stations {
-      let surface = (station with { at [0, 0, 0], yaw: 0 })
-      snakeStationPrototype(station: surface, index: index, size: size, wrap: wrap)
-    }
+    snakeStationPrototype(station: gameStationTemplate, index: gameStationInstance, size: size, wrap: wrap)
     snakeStationPrototypes()
   }
   placements {
-    for (station, index) in stations {
-      snakeStationBoard(station: station, index: index, game: row)
-    }
+    snakeStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   state {
     world {

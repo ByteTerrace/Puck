@@ -9,6 +9,12 @@ namespace Puck.World.Client;
 /// <param name="Binding">The parsed binding.</param>
 /// <param name="Conversion">How the reader converts the cell.</param>
 public readonly record struct WorldPresentationBinding(StateBinding Binding, WorldStateConversion Conversion);
+/// <summary>One surface text a world draws: a text paint, read at the instance whose state it shows
+/// (<see cref="WorldPlacementInstances"/>) or at none.</summary>
+/// <param name="Paint">The text paint.</param>
+/// <param name="Instance">The instance whose state the paint's template reads, or -1 for a paint that reads no
+/// instance's.</param>
+public readonly record struct WorldSurfaceText(PalettePaintDocument Paint, int Instance);
 /// <summary>
 /// The presentation manifest: every state read a document's presentation makes, compiled once from the document and
 /// deduplicated. <see cref="Bindings"/> are the reads that last as long as the document, which a
@@ -68,14 +74,14 @@ public sealed class WorldPresentationManifest {
     private readonly WorldClock[] m_clocks;
     private readonly Lazy<HashSet<(string Path, StateBinding Binding)>> m_authored;
     private readonly Dictionary<object, WorldPresentationBinding[]> m_templates;
-    private readonly PalettePaintDocument[] m_surfaceTexts;
-    // Each text paint's slot, its position in m_surfaceTexts, built on the first lookup.
-    private readonly Lazy<Dictionary<PalettePaintDocument, int>> m_surfaceTextSlots;
+    private readonly WorldSurfaceText[] m_surfaceTexts;
+    // Each text paint's slot at each instance it reads, its position in m_surfaceTexts, built on the first lookup.
+    private readonly Lazy<Dictionary<WorldSurfaceText, int>> m_surfaceTextSlots;
 
-    private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, PalettePaintDocument[]? surfaceTexts = null, WorldDefinition? definition = null) {
+    private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, WorldSurfaceText[]? surfaceTexts = null, WorldDefinition? definition = null) {
         m_surfaceTexts = (surfaceTexts ?? []);
-        m_surfaceTextSlots = new Lazy<Dictionary<PalettePaintDocument, int>>(valueFactory: () => {
-            var slots = new Dictionary<PalettePaintDocument, int>(capacity: m_surfaceTexts.Length);
+        m_surfaceTextSlots = new Lazy<Dictionary<WorldSurfaceText, int>>(valueFactory: () => {
+            var slots = new Dictionary<WorldSurfaceText, int>(capacity: m_surfaceTexts.Length);
 
             for (var slot = 0; (slot < m_surfaceTexts.Length); slot++) { slots[m_surfaceTexts[slot]] = slot; }
 
@@ -106,22 +112,27 @@ public sealed class WorldPresentationManifest {
         return m_authored.Value.Contains(item: (path, binding));
     }
 
-    /// <summary>Gets the document's text paints (a creation palette paint that authors
-    /// <see cref="PalettePaintDocument.Text"/>), each distinct paint once, in document order: a paint's position here
-    /// is the surface text slot (<see cref="Puck.SignedDistance.SdfPaint.Text"/>) its program names and its glyphs are
-    /// supplied under, so the two agree by reading one list. Paints equal in every field share a slot, since they draw
-    /// the same lettering.</summary>
-    public ReadOnlySpan<PalettePaintDocument> SurfaceTexts => m_surfaceTexts;
-    /// <summary>Returns the surface text slot a text paint draws through.</summary>
+    /// <summary>Gets the document's surface texts: each distinct text paint (a creation palette paint that authors
+    /// <see cref="PalettePaintDocument.Text"/>) once in document order, then each paint whose text reads an instance's
+    /// state (<see cref="WorldPlacementInstances"/>) once for each instance a still placement shows its prototype at. A
+    /// text's position here is the surface text slot (<see cref="Puck.SignedDistance.SdfPaint.Text"/>) its program names
+    /// and its glyphs are supplied under, so the two agree by reading one list. Paints equal in every field share a slot
+    /// at one instance, since they draw the same lettering.</summary>
+    public ReadOnlySpan<WorldSurfaceText> SurfaceTexts => m_surfaceTexts;
+    /// <summary>Returns the surface text slot a text paint draws through at an instance.</summary>
     /// <param name="paint">The paint.</param>
+    /// <param name="instance">The instance the placement drawing it stands for, or -1 for none; a paint whose text reads
+    /// no instance's state draws through one slot at every instance.</param>
     /// <returns>The slot, or <see cref="Puck.SignedDistance.SdfPaint.NoText"/> for a paint that authors no text, one
-    /// the document does not hold, or one past the renderer's
+    /// the document does not hold at that instance, or one past the renderer's
     /// <see cref="Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts"/> slots, which draws nothing.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="paint"/> is <see langword="null"/>.</exception>
-    public int SurfaceTextSlot(PalettePaintDocument paint) {
+    public int SurfaceTextSlot(PalettePaintDocument paint, int instance = -1) {
         ArgumentNullException.ThrowIfNull(argument: paint);
 
-        return (((paint.Text is not null) && m_surfaceTextSlots.Value.TryGetValue(key: paint, value: out var slot) && (slot < Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts))
+        var key = new WorldSurfaceText(Paint: paint, Instance: (WorldPlacementInstances.ReadsInstance(paint: paint) ? instance : -1));
+
+        return (((paint.Text is not null) && m_surfaceTextSlots.Value.TryGetValue(key: key, value: out var slot) && (slot < Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts))
             ? slot
             : Puck.SignedDistance.SdfPaint.NoText);
     }
@@ -226,6 +237,7 @@ public sealed class WorldPresentationManifest {
             root: definition,
             visitor: builder
         );
+        builder.AddInstances(placements: definition.Placements);
         WorldBootWork.Count(kind: WorldBootWork.ManifestCompiles);
         WorldBootWork.Count(amount: builder.PartsWalked, kind: WorldBootWork.ManifestPartsWalked);
         WorldBootWork.Count(amount: builder.PartsReplayed, kind: WorldBootWork.ManifestPartsReplayed);
@@ -383,6 +395,8 @@ public sealed class WorldPresentationManifest {
         Body,
         // A distinct text paint.
         Text,
+        // A paint reading an instance's state, recorded under its prototype's id.
+        Instance,
     }
     private readonly record struct PartEntry(PartEntryKind Kind, StateBinding Binding, WorldStateConversion Conversion, object? Owner, PalettePaintDocument? Paint);
     private sealed class Part(PartEntry[] entries) {
@@ -411,9 +425,11 @@ public sealed class WorldPresentationManifest {
 
         public List<WorldPresentationBinding> BodyBindings { get; } = [];
 
-        // The document's distinct text paints, in walk order: a paint's index is its surface text slot.
-        public List<PalettePaintDocument> SurfaceTexts { get; } = [];
-        private readonly HashSet<PalettePaintDocument> m_surfaceTextsSeen = [];
+        // The document's distinct surface texts, in walk order then instance order: a text's index is its slot.
+        public List<WorldSurfaceText> SurfaceTexts { get; } = [];
+        private readonly HashSet<WorldSurfaceText> m_surfaceTextsSeen = [];
+        // The paints reading an instance's state, by the id of the prototype carrying them, in walk order.
+        private readonly Dictionary<string, List<PalettePaintDocument>> m_instancePaints = new(comparer: StringComparer.Ordinal);
 
         // The look or creation whose members the walk is inside, which each template is recorded under.
         public object? Owner { get; set; }
@@ -445,6 +461,13 @@ public sealed class WorldPresentationManifest {
                 if (paint is null) {
                     continue;
                 }
+                // A paint reading an instance's state is read at each instance a placement shows its prototype at
+                // (AddInstances), never as authored.
+                if (WorldPlacementInstances.ReadsInstance(paint: paint) && (Owner is WorldPrototype prototype)) {
+                    AddInstancePaint(prototype: prototype.Id.Value, paint: paint);
+
+                    continue;
+                }
 
                 // A paint with inks reads its cell as the number that picks its ink, not as a colour.
                 if (paint.Inks is not null) {
@@ -456,22 +479,59 @@ public sealed class WorldPresentationManifest {
                     continue;
                 }
                 AddText(paint: paint);
-                foreach (var line in new[] { paintText.Template, paintText.Scroll }) {
-                    foreach (var (_, placeholder) in WorldScreenText.Placeholders(line: line)) {
-                        Add(
-                            binding: placeholder,
-                            conversion: WorldStateConversion.Number
-                        );
-                    }
+                AddPlaceholders(text: paintText);
+            }
+        }
+        private void AddPlaceholders(PalettePaintTextDocument text, int instance = -1) {
+            foreach (var line in new[] { text.Template, text.Scroll }) {
+                if (line is null) { continue; }
+                foreach (var (_, placeholder) in WorldScreenText.Placeholders(line: WorldPlacementInstances.Resolve(text: line, instance: instance))) {
+                    Add(
+                        binding: placeholder,
+                        conversion: WorldStateConversion.Number
+                    );
                 }
             }
         }
-        private void AddText(PalettePaintDocument paint) {
-            if (m_recording.Count > 0) {
+        private void AddText(PalettePaintDocument paint, int instance = -1) {
+            if ((m_recording.Count > 0) && (instance < 0)) {
                 m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Text, Binding: default, Conversion: default, Owner: null, Paint: paint));
             }
-            if (m_surfaceTextsSeen.Add(item: paint)) {
-                SurfaceTexts.Add(item: paint);
+            if (m_surfaceTextsSeen.Add(item: new WorldSurfaceText(Paint: paint, Instance: instance))) {
+                SurfaceTexts.Add(item: new WorldSurfaceText(Paint: paint, Instance: instance));
+            }
+        }
+        private void AddInstancePaint(string prototype, PalettePaintDocument paint) {
+            if (m_recording.Count > 0) {
+                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Instance, Binding: default, Conversion: default, Owner: prototype, Paint: paint));
+            }
+            if (!m_instancePaints.TryGetValue(key: prototype, value: out var paints)) {
+                paints = [];
+                m_instancePaints.Add(key: prototype, value: paints);
+            }
+            paints.Add(item: paint);
+        }
+        // Each paint reading an instance's state, read at every instance a placement shows its prototype at: its colour or
+        // ink cell and its text's placeholders as reads that last as long as the document, and its text as a surface
+        // text of that instance. A placement standing for no instance reads none (validation refuses it).
+        public void AddInstances(IReadOnlyList<WorldPlacement> placements) {
+            if (m_instancePaints.Count == 0) { return; }
+            foreach (var (prototype, instances) in WorldPlacementInstances.InstancesShowing(placements: placements)) {
+                if (!m_instancePaints.TryGetValue(key: prototype, value: out var paints)) { continue; }
+                foreach (var instance in instances) {
+                    foreach (var paint in paints) {
+                        var color = WorldPlacementInstances.Resolve(text: paint.Color, instance: instance);
+
+                        if (paint.Inks is not null) {
+                            Add(binding: StateBinding.Parse(token: color), conversion: WorldStateConversion.Number);
+                        } else {
+                            AddColor(token: color);
+                        }
+                        if (paint.Text is not { } text) { continue; }
+                        AddText(paint: paint, instance: instance);
+                        AddPlaceholders(instance: instance, text: text);
+                    }
+                }
             }
         }
         private void AddRead(StateBinding? binding, WorldStateConversion conversion) {
@@ -645,6 +705,9 @@ public sealed class WorldPresentationManifest {
                         break;
                     case PartEntryKind.Text:
                         AddText(paint: entry.Paint!);
+                        break;
+                    case PartEntryKind.Instance:
+                        AddInstancePaint(paint: entry.Paint!, prototype: (string)entry.Owner!);
                         break;
                 }
             }

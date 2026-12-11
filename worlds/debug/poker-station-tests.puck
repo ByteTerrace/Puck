@@ -199,7 +199,7 @@ test "the community cards stand while the station shows poker" {
   }
   expect {
     holodeckShown["0"] == 1
-    holodeckAt["station-card0"] >= 0
+    holodeckAt["station0-card0"] >= 0
     count(pokerBoardOf0) == 0
   }
 }

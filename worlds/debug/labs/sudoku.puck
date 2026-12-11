@@ -82,18 +82,13 @@ interText()
 commands: concat(gameStationCommands(sudokuLabStations, sudokuLabCatalog), sudokuCommands(sudokuLabStations))
 
 placements {
-  for (station, index) in sudokuLabStations {
-    gameStationPlacement(station: station, index: index, catalog: sudokuLabCatalog)
-    sudokuStationBoard(station: station, index: index, game: 0)
-  }
+  gameStationPlacements(stations: sudokuLabStations, catalog: sudokuLabCatalog)
+  sudokuStationBoard(station: gameStationTemplate, index: gameStationInstance, game: 0)
 }
 
 prototypes {
-  for (station, index) in sudokuLabStations {
-    let surface = (station with { at [0, 0, 0], yaw: 0 })
-    gameStationPrototype(station: surface, index: index, catalog: sudokuLabCatalog)
-    sudokuStationPrototype(station: surface, index: index)
-  }
+  gameStationPrototype(catalog: sudokuLabCatalog)
+  sudokuStationPrototype(station: gameStationTemplate, index: gameStationInstance)
   gameStationPrototypes()
   sudokuStationPrototypes()
 }
@@ -101,7 +96,7 @@ prototypes {
 state {
   world {
     gameStationState(stations: sudokuLabStations, catalog: sudokuLabCatalog, start: 0)
-    sudokuStationState(stations: sudokuLabStations)
+    sudokuStationState(stations: gameStationsNamed(sudokuLabStations))
     sudokuAnswerState(count: length(sudokuLabStations))
 
     // The 4x4 solve: each cell's allowed values (bit v admits digit v + 1), its answer, and the count.

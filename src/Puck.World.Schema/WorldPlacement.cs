@@ -886,6 +886,16 @@ public interface IWorldCarriers {
 /// (<see cref="TiltedMembers"/>). Zero, omitted from the wire, keeps the row level.</param>
 /// <param name="RollDegrees">The row's tilt about its own +Z after its yaw and pitch, degrees. Zero, omitted from the
 /// wire, keeps the row level.</param>
+/// <param name="Instances">The frames the row stands at, one an instance, or <see langword="null"/> for a row that stands
+/// once: an instanced row and every row whose id spells <see cref="WorldPlacementInstances.Token"/> and reaches it
+/// through its <paramref name="Parent"/> or <paramref name="Attach"/> placement are one definition the document
+/// carries once and the world stands once an instance (<see cref="WorldPlacementInstances"/>). Every
+/// <see cref="WorldPlacementInstances.Token"/> a member spells reads as the instance's ordinal, and instance k of the
+/// instanced row stands at the k-th frame in place of its own position, yaw and parent. A loaded document holds the
+/// instances only, so no reader past the load meets this member.</param>
+/// <param name="Instance">The ordinal of the instance this row stands for (<see cref="WorldPlacementInstances"/>), which
+/// every <see cref="WorldPlacementInstances.Token"/> a prototype it shows spells reads as, so one prototype draws each
+/// instance's own state; <see langword="null"/> for a row that stands for none, whose prototypes spell no token.</param>
 public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Declares)] string Id,
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId,
@@ -923,14 +933,16 @@ public sealed record WorldPlacement(
     [property: DocumentUnit("deg")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float PitchDegrees = 0f,
     [property: DocumentUnit("deg")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldPlacementInstance>? Instances = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Instance = null
 ) {
     /// <summary>The members a tilted row (<see cref="IsTilted"/>), or a row under one, may carry, by JSON name: its
     /// identity, prototype, transform, parent, presentation frame, a distribution and a deal with its slot. Their readers
     /// compose the frame's whole rotation (<see cref="CompiledPlacementFrame.FixedRotation"/>); every other facet reads a
     /// level frame's yaw alone (a region, a board, a collider, a face, a spawn) and is refused under a tilt until its
     /// reader composes the rotation too.</summary>
-    public static IReadOnlySet<string> TiltedMembers { get; } = new HashSet<string>(collection: ["id", "prototypeId", "position", "yawDegrees", "pitchDegrees", "rollDegrees", "scale", "parent", "presentationFrame", "distribution", "deal", "dealSlot"], comparer: StringComparer.Ordinal);
+    public static IReadOnlySet<string> TiltedMembers { get; } = new HashSet<string>(collection: ["id", "prototypeId", "position", "yawDegrees", "pitchDegrees", "rollDegrees", "scale", "parent", "presentationFrame", "distribution", "deal", "dealSlot", "instance"], comparer: StringComparer.Ordinal);
     /// <summary>Gets whether the row tilts out of level: a nonzero <see cref="PitchDegrees"/> or <see cref="RollDegrees"/>.</summary>
     [JsonIgnore]
     public bool IsTilted => ((PitchDegrees != 0f) || (RollDegrees != 0f));
@@ -1057,6 +1069,21 @@ public static partial class WorldPlacementStamp {
         ArgumentNullException.ThrowIfNull(argument: creation);
 
         return ((creation.Document.SizeBy is not null) || placement.MovesRoot || (placement.Net is not null) || (placement.Solid?.Gated ?? false));
+    }
+    /// <summary>Returns whether a placement renders as a static stamp, emitted once into its world's static program: not
+    /// when its creation is animated (the stamp pool replays it), not when it inhabits (a live body renders it), not when
+    /// its root moves (riding a body, turning or shifting, the stamp pool poses it), and not for a deal template, which
+    /// renders nothing itself, or a scattered row. The static program is the one path that reads a prototype at a
+    /// placement's <see cref="WorldPlacement.Instance"/>.</summary>
+    /// <param name="placement">The placement row.</param>
+    /// <param name="creation">The creation it shows.</param>
+    /// <returns><see langword="true"/> when the row renders as a static stamp.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static bool IsStatic(WorldPlacement placement, WorldPrototype creation) {
+        ArgumentNullException.ThrowIfNull(argument: placement);
+        ArgumentNullException.ThrowIfNull(argument: creation);
+
+        return (!creation.Rig.Animates && (placement.Inhabit is null) && !placement.MovesRoot && (placement.Deal is null) && (placement.Scatter is null));
     }
     /// <summary>Returns the placement's shared reflection plane.</summary>
     public static CreationStampPlane? MirrorFor(WorldPlacement placement) => ((placement.Mirror is { } mirror)

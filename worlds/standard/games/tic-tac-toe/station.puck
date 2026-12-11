@@ -88,10 +88,10 @@ template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) 
   let wide = ((ticTacToeStationBoard.x1 - ticTacToeStationBoard.x0) / 2)
   let midX = ((ticTacToeStationBoard.x0 + ticTacToeStationBoard.x1) / 2)
   let midZ = ((ticTacToeStationBoard.z0 + ticTacToeStationBoard.z1) / 2)
-  prototype $"{station.id}-ticTacToe" {
+  prototype "ticTacToeStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-ticTacToe"
+      name: "ticTacToeStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(
@@ -215,7 +215,7 @@ template ticTacToeStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-ticTacToe"
+        prototypeId: "ticTacToeStationBoard"
       }
     ]
   }
@@ -377,14 +377,10 @@ function ticTacToeCommands(stations) = [
 // shared prototypes, each station's game, and the station's rules after the stations'.
 template ticTacToeStationWorld(stations, row, game, options) {
   placements {
-    for (station, index) in stations {
-      ticTacToeStationBoard(station: station, index: index, game: row)
-    }
+    ticTacToeStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      ticTacToeStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    ticTacToeStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     ticTacToeStationPrototypes()
   }
   state {

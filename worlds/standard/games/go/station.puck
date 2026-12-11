@@ -186,13 +186,14 @@ function goStationBlockPaints(index, block, look) = concat(
 )
 function goStationScore(index) = $"BLACK  {{state.goWins1.{index}}}      TAKEN  {{state.goCaptures1.{index}}} : {{state.goCaptures2.{index}}}      AREA  {{state.goArea1.{index}}} : {{state.goArea2.{index}}}      WHITE  {{state.goWins2.{index}}}"
 
-// Station `index`'s board, `<id>-go`, in the station's own frame: a panel a block of the board and one a score strip, all
-// a millimetre over the glass.
+// The board every station wears, `goStationBoard`, in the station's own frame: a panel a block of the board and one a
+// score strip, all a millimetre over the glass, its paints reading the rows of station `index` (`gameStationInstance`,
+// the station wearing it).
 template goStationPrototype(station, index, look = goStationLook) {
-  prototype $"{station.id}-go" {
+  prototype "goStationBoard" {
     localMaterials: true
     document {
-      name: $"{station.id}-go"
+      name: "goStationBoard"
       schema: "puck.creation.v2"
       palette: concat(
         map(goStationBlocks, block => (look.glass with { paints: goStationBlockPaints(index, block, look) })),
@@ -288,7 +289,7 @@ template goStationBoard(station, index, game) {
     respond [
       {
         when: state(state: gameStationGame, key: $"{index}", comparison: Equal, value: game)
-        prototypeId: $"{station.id}-go"
+        prototypeId: "goStationBoard"
       }
     ]
   }
@@ -482,14 +483,10 @@ function goCommands(stations) = [
 // prototypes and grids, each station's game, and the station's rules after the stations'.
 template goStationWorld(stations, row, game, options) {
   placements {
-    for (station, index) in stations {
-      goStationBoard(station: station, index: index, game: row)
-    }
+    goStationBoard(station: gameStationTemplate, index: gameStationInstance, game: row)
   }
   prototypes {
-    for (station, index) in stations {
-      goStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
-    }
+    goStationPrototype(station: gameStationTemplate, index: gameStationInstance)
     goStationPrototypes()
   }
   state {

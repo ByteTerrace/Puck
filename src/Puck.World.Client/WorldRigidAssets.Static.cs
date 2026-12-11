@@ -448,6 +448,9 @@ public sealed partial class WorldRigidAssets {
         if (!IsRigid(creation)) { return "not-rigid"; }
         if (placement.Net is not null) { return "net"; }
         if (WorldStateDocumentValues.HasReference(graph: creation.Document)) { return "state-reference"; }
+        // A template's one palette cannot read each copy's instance (WorldPlacementInstances); the static program reads
+        // it at each placement's.
+        if (WorldPlacementInstances.ReadsInstance(creation: creation)) { return "instance-reading"; }
         if (placement.Mirror is not null) { return "reflection"; }
         if (creation.Mesh is not null) { return "authored-mesh"; }
         if ((document.Shapes is not { Count: > 0 }) && (document.TextRuns is not { Count: > 0 })) { return "no-shapes"; }
