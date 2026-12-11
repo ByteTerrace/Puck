@@ -1496,8 +1496,6 @@ public static class WorldSearchCompilation {
         return true;
     }
 
-    // Price only after the plan's authored inputs are validated. Keeping this separate lets admission reserve every
-    // job's stamp rows before giving any job the remainder, without compiling its score a second time.
     // The most cells a row the plan names can hold, read from declarations: what the job's per-token and per-seat state
     // and its work are priced at. Zero for a row the plan does not name.
     private static int CapacityOf(WorldFactsCompileContext context, string? row) => ((row is null)
@@ -1507,6 +1505,8 @@ public static class WorldSearchCompilation {
             val2: context.RowCapacity(name: row)
         ))
     );
+    // Price only after the plan's authored inputs are validated. Keeping this separate lets admission reserve every
+    // job's stamp rows before giving any job the remainder, without compiling its score a second time.
     private static bool TryPrice(WorldDefinition definition, WorldSearchRow row, long judgeCost, long allowance, long position, long upkeep,
         WorldFactsCompileContext context, SearchShapePlan[] shapes, int cellCount, SearchChancePlan? chance, CompiledProgram? score,
         out SearchWork work, out string reason) {
