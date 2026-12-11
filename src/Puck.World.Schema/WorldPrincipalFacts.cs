@@ -35,7 +35,7 @@ public sealed class WorldPrincipalOperand : WorldFactOperand, ITextOperand {
     public string Describe { get; }
 
     /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => ArgumentNullException.ThrowIfNull(argument: into);
+    public override void CollectReads(List<CellAccess> into) => WorldBodyRefReads.Collect(body: Body, into: into);
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => RuleWork.Known(units: 1L);
     /// <inheritdoc/>
