@@ -617,6 +617,78 @@ bool sdfLightOnSide(inout SdfLightSource light, uint sides) {
     }
     return ((sides == SdfLightSidesDirectional) == directional);
 }
+// The light lists a wave's lanes walk, visited one run at a time by the lanes whose lists lie in it, so the walk's state
+// and the light records it reads are the wave's (scalar registers) rather than each lane's. A walk's lists are its
+// view's selection (sdfViewLightList), the same for every lane, which one visit walks; or a tile's near and far lists,
+// which a binned tile stores as one run (its near list's other lights, the lights both keep, its far list's other
+// lights: sdf-views-lights.hlsli), so one visit walks the run once and each lane takes the entries of its own list, a
+// light both keep evaluated for every lane of the tile in one pass. A visit walks the run of the least key among the
+// lanes yet to walk theirs, from that key as far as the furthest of their lists' ends. The visits end once every active
+// lane has walked, at most one a lane, so a loop of them bounded by WaveGetLaneCount() ends on any device.
+struct SdfLightVisits {
+    // The visited run, uniform across the wave: the view's selection (SdfLightVisitSelection) or a run's first entry,
+    // and the entries from it to the furthest end of a list in it.
+    uint key;
+    uint count;
+    // This lane's run and its own list's first entry and count, whether it has walked it, and whether the visit is of it.
+    uint laneKey;
+    uint laneStart;
+    uint laneCount;
+    bool walked;
+    bool mine;
+};
+static const uint SdfLightVisitSelection = 0xFFFFFFFFu;
+void sdfLightVisitsChoose(inout SdfLightVisits visits) {
+    visits.key = WaveActiveMin(visits.walked ? SdfLightVisitSelection : visits.laneKey);
+    visits.mine = (!visits.walked && (visits.laneKey == visits.key));
+    visits.count = WaveActiveMax(visits.mine ? ((visits.laneStart + visits.laneCount) - visits.key) : 0u);
+}
+// Starts the visits of a list that lies in the run starting at entry `run` (the list's own first entry where it shares
+// no run).
+SdfLightVisits sdfLightVisitsStart(SdfLightList list, uint run) {
+    SdfLightVisits visits;
+
+    visits.laneKey = ((list.direct != 0u) ? SdfLightVisitSelection : run);
+    visits.laneStart = list.offset;
+    visits.laneCount = list.count;
+    visits.walked = false;
+    sdfLightVisitsChoose(visits);
+    return visits;
+}
+// The visited list, every member uniform across the wave.
+SdfLightList sdfLightVisitList(SdfLightVisits visits) {
+    SdfLightList list = sdfViewLightList();
+
+    if (visits.key != SdfLightVisitSelection) {
+        list.offset = visits.key;
+        list.count = visits.count;
+        list.direct = 0u;
+    }
+    return list;
+}
+// Whether this lane takes the light the walk just gave: a lane holding the visited list takes each light of the view's
+// selection, and each entry of the run within its own list. A light it does not take is not counted as its visit
+// (sdfLightNext counts every light it gives).
+bool sdfLightVisitTakes(SdfLightVisits visits, SdfLightWalk walk, SdfLightSource light) {
+    bool takes = (visits.mine && ((walk.direct != 0u) || (((walk.cursor - 1u) - visits.laneStart) < visits.laneCount)));
+
+    if (!takes) {
+        sdfWorkLights--;
+        sdfWorkFaceLights -= ((light.kind == SDF_LIGHT_FACE) ? 1u : 0u);
+    }
+    return takes;
+}
+// Ends a visit: true once every active lane has walked its list, otherwise chooses the next list.
+bool sdfLightVisitsDone(inout SdfLightVisits visits) {
+    visits.walked = (visits.walked || visits.mine);
+
+    bool done = WaveActiveAllTrue(visits.walked);
+
+    if (!done) {
+        sdfLightVisitsChoose(visits);
+    }
+    return done;
+}
 // What `light` adds at `surface`:
 // - a directional or a point or spot light its wrapped Lambert term and its own GGX lobe, scaled by its reach (one for a
 //   directional; the windowed inverse square and the spot's cone for a point, sdfPointReach) and its visibility

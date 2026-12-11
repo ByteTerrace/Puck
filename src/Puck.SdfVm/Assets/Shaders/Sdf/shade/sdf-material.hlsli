@@ -303,25 +303,28 @@ float3 sdfMaterialEnvironmentBrdf(float3 f0, float roughness, float nDotV) {
 
     return ((f0 * scaleBias.x) + scaleBias.y);
 }
-// The ONE lit-surface shade funnel: a metal-scaled lambert term, an emissive lift, and a fresnel sheen edge-lift.
-// `diffuse` is the caller's accumulated irradiance over pi, in nits a white surface would show (ambient, the lights'
-// diffuse terms — a float3 so colored lights tint the surface); each light's GGX and clearcoat lobe is its own response
-// (sdfLightResponse), added after the shade. The emissive is a luminance in nits the albedo tints. KEEP IN SYNC across
-// every caller (passes/sdf-light-stage.hlsli).
-float3 sdfMaterialShade(SdfMaterialData material, float3 diffuse, float3 normal, float3 rayDirection) {
-    float3 diffuseAlbedo = (material.albedo * (1.0 - material.metal));
-    float3 color = (diffuseAlbedo * diffuse);
-
-    if (material.emissive > 0.0) {
-        color += (material.albedo * material.emissive);
-    }
+// The ONE lit-surface shade funnel: a metal-scaled lambert term, an emissive lift, and a fresnel sheen edge-lift over
+// both. It is affine in the diffuse light: the shade of `diffuse` (the caller's accumulated irradiance over pi, in nits a
+// white surface would show: ambient and the lights' diffuse terms, a float3 so colored lights tint the surface) is
+// `gain * diffuse + offset`, so a light walk resolves the map before it runs and holds two colours across it rather than
+// the material. Each light's GGX and clearcoat lobe is its own response (sdfLightResponse), added after the shade. The
+// emissive is a luminance in nits the albedo tints.
+struct SdfMaterialShadeMap {
+    float3 gain;
+    float3 offset;
+};
+SdfMaterialShadeMap sdfMaterialShadeMap(SdfMaterialData material, float3 normal, float3 rayDirection) {
+    float lift = 1.0;
 
     if (material.sheen > 0.0) {
-        float fresnel = pow(saturate(1.0 - saturate(dot(normal, -rayDirection))), SdfSheenFresnelExponent);
-        color += (color * (material.sheen * fresnel));
+        lift += (material.sheen * pow(saturate(1.0 - saturate(dot(normal, -rayDirection))), SdfSheenFresnelExponent));
     }
 
-    return color;
+    SdfMaterialShadeMap map;
+
+    map.gain = ((material.albedo * (1.0 - material.metal)) * lift);
+    map.offset = (((material.emissive > 0.0) ? (material.albedo * material.emissive) : float3(0.0, 0.0, 0.0)) * lift);
+    return map;
 }
 
 #endif
